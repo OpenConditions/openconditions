@@ -8,6 +8,7 @@ import { loadIngestCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -728,8 +729,7 @@ describe("registry and coverage routes", () => {
 
   it("counts live situations per country, kind and access mode with their sources", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("c1", 6.81, 51.2), at("c2", 6.82, 51.2)]);
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-autobahn-events', ${NOW}, 900)`;
+    await succeededAt(sql, "de-autobahn-events", NOW);
     const { body } = await get("/coverage");
     expect(body["coverage"]).toEqual([
       {

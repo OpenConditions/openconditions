@@ -92,6 +92,8 @@ function resourceOf(endpoint: FeedEndpoint, searched: boolean): Json {
       : undefined,
     impersonatesBrowser: endpoint.impersonate || undefined,
     maxAgeSec: endpoint.maxPayloadAgeSec,
+    // Its own statement and licence; what they do to the feed's rights shows in the terms.
+    terms: endpoint.terms ? ({ ...endpoint.terms, reviewedAt: undefined } as Json) : undefined,
   };
 }
 
@@ -238,12 +240,6 @@ export function fingerprintOf(instanceId: string, feedId: string, digest: string
 export function reviewOf(epoch: number, fingerprint: string): string {
   const [version, hash] = fingerprint.split(".");
   return `${version}.${epoch}.${hash}`;
-}
-
-/** The fingerprint a configured review names, whatever its epoch. */
-export function reviewedFingerprint(review: string): string {
-  const [version, , hash] = review.split(".");
-  return `${version}.${hash}`;
 }
 
 /** Names whose literal value in an address an operator's own catalogue may mean as a secret. */

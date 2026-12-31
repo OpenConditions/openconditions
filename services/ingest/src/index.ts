@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   assertStoredCodesRegistered,
   coreLog,
@@ -10,8 +11,8 @@ import { resolveCrowdCredit } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   eventClassesFromEnv,
-  reconcileFederation,
-  refreshOutdatedFusions,
+  type InstanceRevision,
+  readInstanceRevision,
   syncEventPublication,
   writeBatchSizeFromEnv,
 } from "@openconditions/storage";
@@ -23,22 +24,23 @@ import {
   verifyDelegation,
 } from "./acquisition/approvals.js";
 import { logAcquisition } from "./acquisition/log.js";
-import { claimableFeeds, readSelection } from "./acquisition/selection.js";
+import { readSelection } from "./acquisition/selection.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
-import { claimIngestWork } from "./claims.js";
+import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
+import { closeAbandonedAttempts } from "./authority/permit.js";
+import { Retirements } from "./authority/retirements.js";
+import { createRevisionWatch } from "./authority/revision.js";
+import {
+  assertHandoverSchema,
+  handoverCompatibility,
+  handoverTimeoutMs,
+  takeRole,
+} from "./authority/takeover.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { loadIngestCatalog } from "./domains.js";
-import { startFederationReconcile } from "./federation-reconcile.js";
 import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
-import { startFusedRefresh } from "./fused-refresh.js";
-import {
-  beginHandover,
-  handoverTimeoutMs,
-  rollingSession,
-  verifyRollingSession,
-} from "./handover.js";
 import { closeImporters } from "./importers/installed.js";
 import { ingestRoleFromEnv } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
@@ -47,15 +49,12 @@ import {
   metricsListenerFromEnv,
   startStatusRefresh,
 } from "./metrics-server.js";
-import { activeCellAttempts } from "./on-demand/fetch-cell.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
-import {
-  closeAbandonedPollAttempts,
-  readSourceOperationalStatus,
-} from "./pipeline/source-status.js";
+import { readSourceOperationalStatus } from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
 import { RateLimiter, registerRateLimit } from "./rate-limit.js";
 import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
+import { cleanUpAfterPolicyChange } from "./restriction-cleanup.js";
 import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
 import { checkIngestSecrets, readIngestSecretsKey } from "./secrets-boot.js";
 import { type BackgroundJob, InFlight, onceShutdown } from "./shutdown.js";
@@ -72,6 +71,8 @@ const TRUST_PROXY_CIDRS = process.env["TRUST_PROXY_CIDRS"];
 const TRUST_PROXY_CHAIN_CIDRS = process.env["TRUST_PROXY_CHAIN_CIDRS"];
 
 async function boot() {
+  const controller = new AbortController();
+  const { signal } = controller;
   const role = ingestRoleFromEnv();
   const timeoutMs = handoverTimeoutMs();
   // A malformed operator token fails boot before anything else runs.
@@ -103,29 +104,36 @@ async function boot() {
   const catalog = await loadIngestCatalog();
   // A selection that cannot be read fails here, before any database is touched.
   const selection = readSelection(catalog, instanceId);
-  const work = { role, feeds: claimableFeeds(selection) };
   const primary = role === "primary";
-  const session = timeoutMs ? rollingSession(work) : undefined;
-  const { sql, apiSql, maintenanceSql, claimsSql } = openIngestDatabase(session);
+  const { sql, apiSql, maintenanceSql, leaseSql } = openIngestDatabase();
+  if (timeoutMs) await assertHandoverSchema(leaseSql);
   // What a rolling replacement has to agree on before it may answer a read.
-  const foretold = session
+  const foretold = timeoutMs
     ? primary
-      ? await previewAcquisition(claimsSql, selection)
-      : { plan: await verifyDelegation(claimsSql, selection), changes: 0 }
+      ? await previewAcquisition(sql, selection)
+      : { plan: await verifyDelegation(sql, selection), changes: 0 }
     : undefined;
-  const handover =
-    session && foretold
-      ? await beginHandover(claimsSql, work, foretold.plan, timeoutMs, session)
-      : undefined;
-  if (!handover) {
-    // A conflicting process must fail before it changes the running service's schema.
-    await claimIngestWork(claimsSql, work);
+  // Follows the instance once this process is at work; a lease renews before then.
+  let follow: ((revision: InstanceRevision) => void) | undefined;
+  const take = async () =>
+    takeRole(leaseSql, {
+      role,
+      onRevision: (revision) => follow?.(revision),
+      ...(foretold ? { compatibility: handoverCompatibility(foretold.plan), timeoutMs } : {}),
+    });
+  // A conflicting process must fail before it changes the running service's
+  // schema; only a database that has no roles yet is migrated first.
+  let takeover = foretold || (await rolesKnown(leaseSql)) ? await take() : undefined;
+  if (!foretold) {
     coreLog.info("[ingest] applying database migrations…");
     await runMigrations(DATABASE_URL);
     coreLog.info("[ingest] migrations applied");
+    takeover ??= await take();
   }
-  if (session) await verifyRollingSession(sql, session);
-  let standby = handover?.standby ?? false;
+  if (takeover === undefined) throw new Error("no role was taken");
+  if (takeover.state === "active") held = takeover.lease;
+  else leaveStandby = takeover.leave;
+  let standby = takeover.state === "standby";
   await checkIngestSecrets(sql, secretsKey, standby ? "verify" : "seal");
   if (standby) {
     if ((await verifyInstanceId(sql, instanceId)) !== "match") {
@@ -143,13 +151,13 @@ async function boot() {
     primary
       ? commitAcquisition(sql, selection, foretold?.plan.authority)
       : verifyDelegation(sql, selection, foretold?.plan.authority);
-  // A standby reads through under the authority the running process has. It
+  // A standby answers from storage under the authority the running process has. It
   // is checked again, and committed, before the standby takes over.
   const plan = standby && foretold ? foretold.plan : await settle();
   await assertStoredCodesRegistered(sql, model);
   logAcquisition(plan, coreLog);
 
-  // A feeds process serves its health only: the primary serves the API.
+  // A heavy process serves its health only: the primary serves the API.
   const app = Fastify(
     primary
       ? {
@@ -170,11 +178,24 @@ async function boot() {
     return reply.send({
       status: "ok",
       service: "openconditions-ingest",
-      ...(handover && { work: standby ? "standby" : "active" }),
+      ...(timeoutMs > 0 && { work: standby ? "standby" : "active" }),
     });
   });
 
   const statusStore = new FeedStatusStore();
+  // What the API may ask publishers under: nothing while another process holds the role.
+  const authority: WorkAuthority = {
+    get owner() {
+      if (held === undefined) throw new Error("this process holds no role");
+      return held.owner;
+    },
+    get assured() {
+      return !standby && held?.assured === true;
+    },
+    get signal() {
+      return held?.signal ?? controller.signal;
+    },
+  };
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
   if (primary && apiSql) {
@@ -191,6 +212,7 @@ async function boot() {
         deadlineMs: onDemandDeadlineMsFromEnv(),
         instanceId,
         inFlight,
+        authority,
       },
     });
   }
@@ -198,75 +220,84 @@ async function boot() {
   // A standby can serve scrapes but reports no feeds until it owns their polls.
   const metrics = metricsListener && new FeedMetrics();
   const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
-  const controller = new AbortController();
-  const { signal } = controller;
   const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
   const background: BackgroundJob[] = [inFlight];
 
-  async function startWork() {
+  const retirements = new Retirements();
+  async function startWork(lease: RoleLease) {
     if (primary) {
       await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
       await syncEventPublication(sql, eventClasses);
     }
-    const abandoned = await closeAbandonedPollAttempts(
-      sql,
-      plan.scope,
-      primary && standby ? activeCellAttempts : undefined,
-    );
+    const abandoned = await closeAbandonedAttempts(sql);
     if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
     if (signal.aborted) return;
     const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, plan, {
       secretsKey,
       inFlight,
+      authority: lease,
+      retirements,
       ...(metrics ? { metrics } : {}),
     });
     const stopRecordJobs = startRecordJobs(sql, maintenanceSql, {
       registry: model,
       instanceId,
-      feeds: catalog.feeds,
-      primary,
+      authority: lease,
     });
     stop.push(stopScheduler, stopRecordJobs);
     if (metrics) stop.push(startStatusRefresh(metrics, () => readSourceOperationalStatus(sql)));
-    if (primary) {
-      // The fusions a catalogue change (or an unfinished refresh) left outdated,
-      // in the background; until a feature's batch commits, the read-time check
-      // on `fused_sources` withholds a public fused reading a now-restricted source
-      // contributed to.
-      const fusedRefresh = startFusedRefresh((opts) =>
-        refreshOutdatedFusions(sql, {
-          registry: model,
-          instanceId,
-          now: () => new Date().toISOString(),
-          ...opts,
-        }),
-      );
-      // The events a catalogue flip of `restricted` (or an unfinished
-      // reconcile) left owed, in the background: deletes for a source turned
-      // restricted, creates for one turned public. Until then the outbox
-      // withholds a now-restricted source's earlier changes.
-      const federationReconcile = startFederationReconcile((opts) =>
-        reconcileFederation(sql, opts),
-      );
-      background.unshift(fusedRefresh, federationReconcile);
-    }
+    const cleanUp = () =>
+      cleanUpAfterPolicyChange({
+        sql,
+        maintenanceSql,
+        role,
+        registry: model,
+        instanceId,
+        background: (job) => background.unshift(job),
+      });
+    // What the start's own changes left to do, or an earlier process did not finish.
+    cleanUp();
+    follow = createRevisionWatch({
+      sql,
+      role,
+      feeds: [...plan.bulk, ...plan.onDemand],
+      retirements,
+      onRestricted: cleanUp,
+      adopted: (revision) => lease.adopted(revision),
+    });
+    // From here a renewal tells of every change; this is the one the start made.
+    follow(await readInstanceRevision(sql));
+    lease.started();
+    // Losing the role ends the process: a restart takes up whatever there is to do by then.
+    lease.signal.addEventListener(
+      "abort",
+      () => {
+        if (!signal.aborted) void loseRole(lease.signal.reason);
+      },
+      { once: true },
+    );
   }
 
-  if (!standby) await startWork();
+  if (takeover.state === "active") await startWork(takeover.lease);
   const close = onceShutdown({
     stop,
     background,
     app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
-    databases: apiSql ? [sql, apiSql, maintenanceSql] : [sql, maintenanceSql],
+    // Free for a successor at once; cut short, the lease has to lapse first.
+    drained: async () => held?.release(),
+    databases: apiSql ? [sql, apiSql, maintenanceSql, leaseSql] : [sql, maintenanceSql, leaseSql],
   });
-  // Keep the claims session until process exit. A fetch that outlives the
-  // drain budget must not resume after the replacement starts polling.
   const stopProcess = async () => {
     await close();
     // A reader still at work when the budget ended is stopped with the service.
     await closeImporters();
     process.exit(0);
   };
+  async function loseRole(reason: unknown) {
+    coreLog.error("[ingest] stopping:", reason);
+    await close();
+    process.exit(1);
+  }
   process.on("SIGTERM", stopProcess);
   process.on("SIGINT", stopProcess);
 
@@ -278,21 +309,22 @@ async function boot() {
   }
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
-  if (handover && !signal.aborted) {
+  if (timeoutMs > 0 && !signal.aborted) {
     // Drain promotion like a poll. A stop during the wait must never arm timers.
     const promote = async () => {
-      if (standby) {
+      if (takeover.state === "standby") {
         coreLog.info("[ingest] standby, waiting for the previous process to stop");
-        await handover.wait(signal);
+        const lease = await takeover.wait(signal);
+        if (lease === undefined) return;
+        held = lease;
         if (signal.aborted) return;
         await settle();
         await assertStoredCodesRegistered(sql, model);
         if (signal.aborted) return;
-        await startWork();
+        await startWork(lease);
         if (signal.aborted) return;
         standby = false;
       }
-      await handover.ready();
       coreLog.info("[ingest] active");
     };
     try {
@@ -305,7 +337,15 @@ async function boot() {
   }
 }
 
-boot().catch((err) => {
+/** The role this process holds, once it does. */
+let held: RoleLease | undefined;
+/** Gives up its place as the one that waits for the role. */
+let leaveStandby: (() => Promise<void>) | undefined;
+
+boot().catch(async (err) => {
   coreLog.error("[ingest] fatal:", err);
+  // A start that failed holds nothing up: the next one need not wait for a lapse.
+  const gaveUp = Promise.allSettled([held?.release(), leaveStandby?.()]);
+  await Promise.race([gaveUp, sleep(2_000)]);
   process.exit(1);
 });

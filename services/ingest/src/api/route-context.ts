@@ -25,6 +25,7 @@ import { type FeedInfo, nextEffectTransition } from "@openconditions/publishers"
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { z } from "zod";
+import type { WorkAuthority } from "../authority/lease.js";
 import {
   type OnDemandCoverage,
   type ReadThroughQuery,
@@ -166,6 +167,8 @@ interface OnDemandReads {
   deadlineMs: number;
   /** The instance on-demand records are written as. */
   instanceId: string;
+  /** The role the cells are fetched under: a process that does not hold it answers from storage. */
+  authority: WorkAuthority;
   /** Where credentials are read; defaults to `process.env`. */
   env?: Env;
   /** Overrides the DNS resolver of the egress guard; tests only. */
@@ -191,12 +194,13 @@ export interface ApiRoutesDeps {
 }
 
 /**
- * The response headers and body fields a read-through adds: a partial answer
- * is not cached, since the missing cells may land within seconds.
+ * The response headers and body fields a read-through adds. An answer with
+ * on-demand records is not cached: what it lacks may land within seconds, and what
+ * it has expires with its cell or goes when its source is withdrawn.
  */
 export function withCoverage(reply: FastifyReply, coverage: OnDemandCoverage | undefined) {
   if (coverage === undefined) return {};
-  if (coverage.partial) reply.header("Cache-Control", "no-store");
+  reply.header("Cache-Control", "no-store");
   return { coverage };
 }
 
@@ -263,16 +267,17 @@ export function parse<S extends z.ZodType>(
   return undefined;
 }
 
+/** What a read asks of the on-demand sources; with a `cursor` it asks nothing. */
+type OnDemandRequest = Partial<Omit<ReadThroughQuery, "scope" | "class">> &
+  Pick<ReadThroughQuery, "class"> & { cursor?: string | undefined };
+
 /** Shared database, clock, scope, and on-demand read helpers for all record API route groups. */
 export interface ApiContext {
   sql: postgres.Sql;
   db: QueryRunner;
   deps: ApiRoutesDeps;
   now: () => Date;
-  readOnDemand: (
-    req: FastifyRequest,
-    q: Partial<Omit<ReadThroughQuery, "scope" | "class">> & Pick<ReadThroughQuery, "class">,
-  ) => Promise<OnDemandCoverage | undefined>;
+  readOnDemand: (req: FastifyRequest, q: OnDemandRequest) => Promise<OnDemandCoverage | undefined>;
   restrictedOf: (sourceIds: readonly string[]) => Promise<Set<string>>;
   servable: (records: readonly Rec[], scope: Scope) => Promise<Rec[]>;
   restrictedFeatures: (featureIds: readonly string[]) => Promise<Set<string>>;
@@ -285,15 +290,16 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
   /**
    * Fetches the stale cells of the on-demand sources a bbox read touches
    * before it reads storage; undefined when the read has no bbox or no
-   * on-demand source applies. Never fails the read: a fault of the
-   * read-through itself is logged and the read answers from storage.
+   * on-demand source applies, or it is a later page: the first one asked for the
+   * whole area. Never fails the read: a fault of the
+   * read-through itself is logged and the read answers from storage, as partial.
    */
   async function readOnDemand(
     req: FastifyRequest,
-    q: Partial<Omit<ReadThroughQuery, "scope" | "class">> & Pick<ReadThroughQuery, "class">,
+    q: OnDemandRequest,
   ): Promise<OnDemandCoverage | undefined> {
     const reads = deps.onDemand;
-    if (reads === undefined || q.bbox === undefined) return undefined;
+    if (reads === undefined || q.bbox === undefined || q.cursor !== undefined) return undefined;
     try {
       return await readThrough(
         sql,
@@ -312,6 +318,7 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
           fetch: reads.fetch,
           now,
           deadlineMs: reads.deadlineMs,
+          authority: reads.authority,
           registry: deps.registry,
           instanceId: reads.instanceId,
           ...(reads.env ? { env: reads.env } : {}),
@@ -322,7 +329,7 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
       );
     } catch (err) {
       req.log.error(err, "[on-demand] read-through failed");
-      return undefined;
+      return { partial: true, sources: [] };
     }
   }
 

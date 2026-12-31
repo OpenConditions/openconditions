@@ -3,6 +3,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { scheduleFeed } from "../scheduler.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -15,7 +16,12 @@ describe("a feed slower than an hour", () => {
     const job = scheduleFeed(vienna, {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => "2026-10-05T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => "2026-10-05T00:00:00.000Z",
+      },
       env: {},
     });
     try {
@@ -36,6 +42,7 @@ describe("a feed slower than an hour", () => {
     roles.lastFetchedAt["main"] = now - 4 * DAY_MS;
     const fetch = vi.fn();
     const result = await runSource(vienna, {
+      authority: stubAuthority(),
       sql: {} as never,
       fetch,
       now: () => new Date(now).toISOString(),
@@ -50,17 +57,18 @@ describe("a feed slower than an hour", () => {
     const now = Date.parse("2026-10-05T12:00:00.000Z");
     const roles = createRoleState();
     roles.lastFetchedAt["main"] = now - 7 * DAY_MS + 60_000;
-    const sql = vi.fn(() => {
+    const begin = vi.fn(() => {
       throw new Error("polled");
     });
     await expect(
       runSource(vienna, {
-        sql: sql as never,
+        authority: stubAuthority(),
+        sql: { begin } as never,
         fetch: vi.fn(),
         now: () => new Date(now).toISOString(),
         roles,
       }),
     ).rejects.toThrow(/^polled$/);
-    expect(sql).toHaveBeenCalledOnce();
+    expect(begin).toHaveBeenCalledOnce();
   });
 });

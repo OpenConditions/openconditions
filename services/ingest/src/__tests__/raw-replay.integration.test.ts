@@ -6,8 +6,8 @@ import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runRawCommand } from "../ops/raw.js";
 import { replayRaw } from "../ops/raw-replay.js";
-import { runSource } from "../pipeline/run.js";
 import { createRawArchive } from "../raw/archive.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 

@@ -31,6 +31,10 @@ const overpass = JSON.stringify({
 });
 const fetchFn = (async () => new Response(overpass, { status: 200 })) as unknown as typeof fetch;
 
+/** Commits as a job does whose authority holds. */
+const commit = <T>(write: (tx: postgres.TransactionSql) => Promise<T>) =>
+  sql.begin(write) as Promise<T>;
+
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
@@ -56,6 +60,7 @@ describe("resolveOsmMaxspeed", () => {
       return new Response(overpass, { status: 200 });
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
+      commit,
       fetch: recording,
       now: () => new Date().toISOString(),
       batchCap: 50,
@@ -87,6 +92,7 @@ describe("resolveOsmMaxspeed", () => {
       throw new Error("overpass down");
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
+      commit,
       fetch: bad,
       now: () => new Date().toISOString(),
       batchCap: 50,
@@ -108,6 +114,7 @@ describe("resolveOsmMaxspeed", () => {
     const asked = vi.fn(fetchFn);
     const run = (sources: string[]) =>
       resolveOsmMaxspeed(sql, sources, {
+        commit,
         fetch: asked,
         now: () => new Date().toISOString(),
         batchCap: 1,
@@ -132,6 +139,7 @@ describe("resolveOsmMaxspeed", () => {
       return new Response(overpass, { status: 200 });
     }) as unknown as typeof fetch;
     const { updated } = await resolveOsmMaxspeed(sql, ["src"], {
+      commit,
       fetch: flaky,
       now: () => new Date().toISOString(),
       batchCap: 50,

@@ -200,6 +200,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       domain: q.domain,
       sources: q.source,
       at: q.at ? new Date(q.at) : undefined,
+      cursor: q.cursor,
     });
     const at = q.at ? new Date(q.at) : now();
     const expand = expansionsOf(q.expand);
@@ -286,6 +287,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       domain: q.domain,
       sources: q.source,
       at: q.at ? new Date(q.at) : undefined,
+      cursor: q.cursor,
     });
     const read = await listOffers(db, {
       scope,

@@ -31,6 +31,7 @@ import {
   writeSnapshotIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
+import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authority/permit.js";
 import { assertSlotFormat } from "../source-formats.js";
 import { checkDwdRetained } from "./dwd-retained.js";
 import {
@@ -272,6 +273,8 @@ export interface PollIdentity {
   at: string;
   /** The poll attempt row, closed by the publication; also the raw payloads' fetch id. */
   id: number;
+  /** The authority the publication commits under. */
+  permit: WorkPermit;
   payloadHashes?: readonly string[];
 }
 
@@ -301,8 +304,8 @@ async function recordPublication(
   counts: PublicationCounts,
   outcome: PublicationOutcome,
   warning?: string,
-): Promise<void> {
-  await upsertSourceStatus(tx, src.id, {
+): Promise<AttemptTerminal> {
+  return upsertSourceStatus(tx, src.id, {
     freshnessWindowSec: src.freshnessWindowSec,
     outcome,
     attemptAt: input.poll.at,
@@ -430,7 +433,7 @@ export async function publishSituations(
     const counts = summary.counts.situation;
     if (repeated && (counts.created || counts.restored || counts.updated || counts.withdrawn))
       throw new Error("conflicting situation snapshots at the same publication time");
-    await upsertSourceStatus(tx, src.id, {
+    const terminal = await upsertSourceStatus(tx, src.id, {
       freshnessWindowSec: src.freshnessWindowSec,
       outcome,
       attemptAt: input.poll.at,
@@ -456,6 +459,7 @@ export async function publishSituations(
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
+    await guardEffects(tx, input.poll.permit, terminal);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }
@@ -592,7 +596,8 @@ export async function publishFlows(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = "changed";
-    await recordPublication(tx, src, input, counts, outcome);
+    const terminal = await recordPublication(tx, src, input, counts, outcome);
+    await guardEffects(tx, input.poll.permit, terminal);
     return { summary, counts, outcome };
   }) as Promise<Published>;
   return withCache(cache, published);
@@ -809,7 +814,7 @@ export async function publishFeatures(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = output.features.length === 0 ? "complete_empty" : "changed";
-    await recordPublication(
+    const terminal = await recordPublication(
       tx,
       src,
       input,
@@ -822,6 +827,7 @@ export async function publishFeatures(
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
         WHERE source = ${src.id}`;
     }
+    await guardEffects(tx, input.poll.permit, terminal);
     return { summary, counts, outcome };
   }) as Promise<Published>;
   return withCache(cache, published);
@@ -887,7 +893,8 @@ export async function publishReadings(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = "changed";
-    await recordPublication(tx, src, input, counts, outcome, input.warning);
+    const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
+    await guardEffects(tx, input.poll.permit, terminal);
     return { summary, counts, outcome };
   }) as Promise<Published>;
   return withCache(cache, published);

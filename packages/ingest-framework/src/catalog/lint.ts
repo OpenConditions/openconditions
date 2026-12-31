@@ -19,7 +19,7 @@ import {
   materializeCatalogChildren,
   registryUrl,
 } from "./resolvers.js";
-import { licenseEvidence } from "./terms.js";
+import { type ResourceTerms, resourceDeclaration } from "./terms.js";
 import type { FeedDefinition } from "./types.js";
 
 /** One finding of the catalogue checks; an `error` stops the catalogue from loading. */
@@ -351,8 +351,18 @@ function envNameIssues(declarations: readonly CredentialDeclaration[]): CatalogI
   return issues;
 }
 
+const isEvidenced = (feed: FeedDefinition, own: ResourceTerms | undefined) =>
+  resourceDeclaration(feed, own).evidence !== null;
+
+/** The licences a feed and its resources name that the registry does not know. */
+function unknownLicenses(feed: FeedDefinition): string[] {
+  const own = Object.values(feed.endpoints).flatMap(({ terms }) => terms?.license ?? []);
+  return [...new Set([feed.license, ...own])].filter((license) => !licenseInfo(license));
+}
+
 function rightsIssues(feed: FeedDefinition): string[] {
-  if (!licenseInfo(feed.license)) return [`unknown licence ${feed.license}`];
+  const unknown = unknownLicenses(feed);
+  if (unknown.length > 0) return unknown.map((license) => `unknown licence ${license}`);
   if (feed.license === "NOASSERTION" && !feed.terms) {
     return ["licence NOASSERTION needs terms saying what is known"];
   }
@@ -460,7 +470,10 @@ export function lintCatalog(
         messages.push(`disabled.since ${feed.disabled.since} is in the future`);
       }
       if (pendingReview && !feed.disabled) {
-        const reviewed = licenseEvidence(feed.terms) !== null;
+        // A resource's own licence needs its own statement: see `resourceDeclaration`.
+        const reviewed = [undefined, ...Object.values(feed.endpoints).map((e) => e.terms)].every(
+          (own) => !licenseInfo(own?.license ?? feed.license) || isEvidenced(feed, own),
+        );
         unreviewedLeft.delete(id);
         if (!reviewed && !pendingReview.has(id)) {
           messages.push(
@@ -482,7 +495,7 @@ export function lintCatalog(
       for (const message of messages) error(message, id);
       declarations.push(...feedDeclarations(id, feed, file.path, id));
 
-      if (!licenseInfo(feed.license)) continue;
+      if (unknownLicenses(feed).length > 0) continue;
       try {
         const resolved = toCatalogFeed(feed, {
           domain: file.domain,

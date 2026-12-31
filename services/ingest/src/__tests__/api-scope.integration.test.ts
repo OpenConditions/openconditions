@@ -1,4 +1,4 @@
-import type { Catalog } from "@openconditions/ingest-framework";
+import { type Catalog, effectiveRights } from "@openconditions/ingest-framework";
 import { RESOLVER_VERSION } from "@openconditions/roads";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -109,6 +109,8 @@ const source = (id: string, restricted: boolean) => ({
   operator: id,
   license: "CC0-1.0",
   attribution: id,
+  // Withheld for its share-alike terms, which leave the operator's own use alone.
+  rights: { ...effectiveRights("CC0-1.0"), shareAlike: restricted },
   restricted,
   cadenceSec: 60,
   freshnessWindowSec: 3600,
@@ -147,8 +149,8 @@ beforeAll(async () => {
       'motorway', 'A57', 7000, 5, 100, ${NOW})`;
   for (const feed of [SEG_PUBLIC, SEG_RESTRICTED, SEG_STORED_RESTRICTED]) {
     await sql`INSERT INTO conditions.source_status
-      (source,last_success_at,last_network_success_at,freshness_deadline,freshness_window_sec,updated_at)
-      VALUES (${feed},${NOW},${NOW},'2030-01-01T00:00:00Z',3600,${NOW})`;
+      (source,last_success_at,last_network_success_at,freshness_deadline,updated_at)
+      VALUES (${feed},${NOW},${NOW},'2030-01-01T00:00:00Z',${NOW})`;
     await writeSituations(sql, feed, [closure(feed, "c1")]);
     await bindSituation(sql, situationId(feed, "c1"), {
       status: "exact",

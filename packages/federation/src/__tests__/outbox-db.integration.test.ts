@@ -9,8 +9,8 @@ import {
   SOURCE_LIVENESS_INTERVAL_SEC,
   type SourcePublication,
   seedFederation,
+  syncSources as syncCatalogue,
   syncEventPublication,
-  syncSources,
   tombstoneRecords,
   writeRecord,
   writeRecordIn,
@@ -65,6 +65,10 @@ const NOW = "2026-10-01T10:10:00.000Z";
 
 // Each test starts with a truncated journal. Polls after writes query its actual frontier.
 const base = OUTBOX_CURSOR_START;
+
+/** The catalogue as given, a source it opens again having been reviewed for that. */
+const syncSources = (client: postgres.Sql, sources: Parameters<typeof syncCatalogue>[1]) =>
+  syncCatalogue(client, sources, { restore: true });
 
 function source(
   id: string,

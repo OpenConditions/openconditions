@@ -1,19 +1,20 @@
 import { JMA_FAMILIES } from "@openconditions/hazards";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { writeSnapshotIn } from "@openconditions/storage";
+import { guardEffects } from "../authority/permit.js";
 import { JmaAcquisition } from "./jma-acquisition.js";
 import { jmaDownloadStore } from "./jma-download-store.js";
 import { type JmaNativeSession, jmaNative } from "./jma-native-process.js";
 import { type JmaPersistentState, reconcileJmaIn, unpackJmaState } from "./jma-state-store.js";
 import { stampAttribution, writeContext, writeModel } from "./publish.js";
-import type { RunDeps, RunResult } from "./run.js";
+import type { PollAttempt, RunDeps, RunResult } from "./run-types.js";
 import { upsertSourceStatus } from "./source-status.js";
 
 /** Dedicated rolling-report path: the generic snapshot parser cannot own JMA state. */
 export async function runJma(
   src: CatalogFeed,
   deps: RunDeps,
-  attempt: { id: number; at: string; closed: boolean },
+  attempt: PollAttempt,
 ): Promise<RunResult> {
   const start = Date.now();
   if (deps.raw)
@@ -37,15 +38,19 @@ export async function runJma(
   const at = Date.parse(attempt.at);
   const native: JmaNativeSession = { entry: deps.jmaNativeEntry };
   const acquisition = new JmaAcquisition(
-    jmaDownloadStore(deps.sql),
+    jmaDownloadStore(deps.sql, attempt.permit),
     egress,
     () => Date.parse(deps.now()),
     deps.fetch,
     deps.lookup,
     undefined,
     native,
+    deps.egress?.gate,
   );
-  const signal = AbortSignal.timeout(120_000);
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(120_000),
+    ...(deps.egress ? [deps.egress.signal] : []),
+  ]);
   const budget = { used: 0 };
   try {
     const result = await acquisition.poll(
@@ -71,7 +76,7 @@ export async function runJma(
     signal.throwIfAborted();
     if (result.reports.some(({ report }) => Date.parse(report.controlAt) > at + 60_000))
       throw new Error("JMA: future report revision clock");
-    const summary = await reconcileJmaIn(
+    const { summary } = await reconcileJmaIn(
       deps.sql,
       src.id,
       result.reports.map((r) => r.report),
@@ -93,7 +98,7 @@ export async function runJma(
           { situations: drafts },
           {
             ...writeContext({
-              poll: { id: attempt.id, at: attempt.at },
+              poll: { id: attempt.id, at: attempt.at, permit: attempt.permit },
               now: attempt.at,
               model: writeModel(deps.model),
             }),
@@ -104,7 +109,7 @@ export async function runJma(
         if (summary.rejected.length)
           throw new Error("JMA: canonical draft validation failed; poll rolled back");
         const counts = summary.counts.situation;
-        await upsertSourceStatus(publication.tx, src.id, {
+        const terminal = await upsertSourceStatus(publication.tx, src.id, {
           freshnessWindowSec: src.freshnessWindowSec,
           attemptId: attempt.id,
           attemptAt: attempt.at,
@@ -122,7 +127,7 @@ export async function runJma(
           },
         });
         signal.throwIfAborted();
-        return summary;
+        return { summary, terminal };
       },
       warnings
         ? {
@@ -136,6 +141,7 @@ export async function runJma(
       warnings,
       signal,
       native,
+      (tx, { terminal }) => guardEffects(tx, attempt.permit, terminal),
     );
     attempt.closed = true;
     const c = summary.counts.situation;

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { openAttempt } from "../../__tests__/helpers/authority.js";
+import { WorkSuperseded } from "../../authority/permit.js";
 import { JMA_DAILY_BYTES, JmaAcquisition } from "../jma-acquisition.js";
 import { jmaDownloadStore } from "../jma-download-store.js";
 
@@ -42,6 +44,22 @@ test("persisted bytes prevent repeated message downloads across acquisition inst
     await db.sql`SELECT used, reserved FROM conditions.jma_budget WHERE egress = 'test-egress'`;
   expect(Number(budget!.used)).toBe(body.length);
   expect(Number(budget!.reserved)).toBe(0);
+});
+
+test("a download whose poll lost its approval is not kept, and what it cost still counts", async () => {
+  const permit = await openAttempt(db.sql, "jp-jma-quakes");
+  const store = jmaDownloadStore(db.sql, permit);
+  const withdrawn = vi.fn<typeof fetch>(async () => {
+    await db.sql`UPDATE conditions.source_approval SET epoch = epoch + 1 WHERE source_id = 'jp-jma-quakes'`;
+    return new Response(body);
+  });
+  await expect(
+    new JmaAcquisition(store, "lost-egress", at, withdrawn, lookup).read(url, signal()),
+  ).rejects.toThrow(WorkSuperseded);
+  expect(await db.sql`SELECT 1 FROM conditions.jma_download`).toHaveLength(0);
+  const [budget] =
+    await db.sql`SELECT used, reserved FROM conditions.jma_budget WHERE egress = 'lost-egress'`;
+  expect(Number(budget!.used) + Number(budget!.reserved)).toBeGreaterThanOrEqual(body.length);
 });
 
 test("both source channels share an atomic budget; reservations are not reported as bytes", async () => {

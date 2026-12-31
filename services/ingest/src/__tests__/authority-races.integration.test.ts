@@ -1,0 +1,723 @@
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { REVISIONED_CLASSES, sealInstanceId } from "@openconditions/core/server";
+import { type CatalogFeed, createFetchState, guardedFetch } from "@openconditions/ingest-framework";
+import {
+  ensureObservationPartitions,
+  retentionClasses,
+  syncEventPublication,
+  syncSources,
+} from "@openconditions/storage";
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { denySources } from "../acquisition/deny.js";
+import { runJob } from "../authority/auxiliary.js";
+import { settleDispatch, workGate } from "../authority/dispatch.js";
+import { claimRole, releaseRole, type WorkAuthority } from "../authority/lease.js";
+import {
+  admitWork,
+  closeAbandonedAttempts,
+  guardEffects,
+  type WorkPermit,
+  WorkSuperseded,
+} from "../authority/permit.js";
+import { Retirements } from "../authority/retirements.js";
+import { createRevisionWatch } from "../authority/revision.js";
+import * as publish from "../pipeline/publish.js";
+import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
+import { recordUnpolled } from "../pipeline/source-status.js";
+import { approveFeed, pollOf, testAuthority } from "./helpers/authority.js";
+import { fakeLookup, LIST_FORMAT, onDemandFeed, registry, START } from "./helpers/on-demand.js";
+
+vi.mock("../domains.js", async (importOriginal) => {
+  const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
+  return mockOnDemandDomain(importOriginal);
+});
+vi.mock("../importers/installed.js", async () => {
+  const { mockOnDemandImporters } = await import("./helpers/on-demand.js");
+  return mockOnDemandImporters();
+});
+
+const INSTANCE = "races.example.org";
+
+let db: TestDatabase;
+/** The process under test, and whatever acts beside it: another process or an operator's command. */
+let sql: postgres.Sql;
+let other: postgres.Sql;
+
+beforeAll(async () => {
+  db = await createTestDatabase({ pool: { max: 4 } });
+  sql = db.sql;
+  other = postgres(db.url, { max: 2, onnotice: () => {} });
+  await ensureObservationPartitions(sql, { classes: retentionClasses(registry), now: START });
+  await sealInstanceId(sql, INSTANCE);
+  // Every class has events, so that a poll without effect shows in the journal too.
+  await syncEventPublication(sql, REVISIONED_CLASSES);
+  await sql`CREATE TABLE conditions.job_probe (job text)`;
+}, 120_000);
+beforeEach(async () => {
+  await sql`TRUNCATE conditions.ingest_role_lease, conditions.source_approval,
+    conditions.source_poll_attempt, conditions.source_status, conditions.dispatch_reservation,
+    conditions.federation_outbox, conditions.federation_subscription`;
+});
+afterEach(() => vi.restoreAllMocks());
+afterAll(async () => {
+  await other?.end();
+  await db?.close();
+}, 30_000);
+
+/** A polled source of one fuel station list, as each test names it. */
+function polledFeed(operator: string, over: { cadenceSec?: number; url?: string } = {}) {
+  const { onDemand: _, ...feed } = onDemandFeed(operator);
+  const cadenceSec = over.cadenceSec ?? 900;
+  const url = over.url ?? `https://example.test/${operator}`;
+  return Object.assign(onDemandFeed(operator), {
+    ...feed,
+    format: LIST_FORMAT,
+    onDemand: undefined,
+    accessMode: "bulk",
+    cadenceSec,
+    endpoints: { main: { url, cadenceSec } },
+  }) as CatalogFeed;
+}
+
+const station = (id: string, e5 = "1.799") => ({ id, lon: 8.4, lat: 49.4, e5 });
+const answer = (...stations: object[]) =>
+  new Response(JSON.stringify(stations), {
+    headers: { "content-type": "application/json", etag: '"v1"' },
+  });
+
+/** One process that polls `feed`, whose publisher answers with what `respond` says. */
+async function poller(
+  feed: CatalogFeed,
+  respond: (init: RequestInit | undefined) => Promise<Response> | Response,
+  authority?: WorkAuthority,
+) {
+  const roles = createRoleState();
+  const fetchState = createFetchState();
+  const requests: string[] = [];
+  const held = authority ?? (await testAuthority(sql));
+  const poll = (at: string, over: Partial<RunDeps> = {}) =>
+    runSource(feed, {
+      sql,
+      authority: held,
+      roles,
+      fetchState,
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        requests.push(String(url));
+        return respond(init);
+      }) as typeof fetch,
+      lookup: fakeLookup,
+      now: () => at,
+      model: { registry, instanceId: INSTANCE },
+      ...over,
+    });
+  return { poll, roles, fetchState, requests };
+}
+
+const at = (minutes: number) => new Date(START.getTime() + minutes * 60_000).toISOString();
+
+const stored = async (feed: CatalogFeed) =>
+  (
+    await sql<{ id: string }[]>`
+      SELECT id FROM conditions.feature WHERE source_id = ${feed.id} AND tombstoned_at IS NULL
+       ORDER BY id`
+  ).map((r) => r.id.slice(r.id.lastIndexOf(":") + 1));
+const statusOf = async (feed: Pick<CatalogFeed, "id">) =>
+  (await sql`SELECT * FROM conditions.source_status WHERE source = ${feed.id}`)[0];
+const outcomes = async (source: string) =>
+  (
+    await sql<{ outcome: string }[]>`
+      SELECT outcome FROM conditions.source_poll_attempt WHERE source = ${source} ORDER BY id`
+  ).map((r) => r.outcome);
+const journalled = async (feed: CatalogFeed) =>
+  (
+    await sql<{ operation: string }[]>`
+      SELECT operation FROM conditions.federation_outbox
+       WHERE record_id LIKE ${`%${feed.id}%`} ORDER BY seq`
+  ).map((r) => r.operation);
+
+const subscribeAll = () => sql`
+  INSERT INTO conditions.federation_subscription
+    (id, peer_id, delivery_mode, filter, created_at, updated_at)
+  VALUES ('sub-races', 'peer-races', 'pull', ${sql.json({ sourceLiveness: true })}, now(), now())`;
+
+const deny = (feed: CatalogFeed) =>
+  denySources(other, INSTANCE, { ids: [feed.id], uses: ["redistribute"] });
+
+/** The primary's lease lapses, by the database's clock. */
+const lapse = () => other`
+  UPDATE conditions.ingest_role_lease SET expires_at = clock_timestamp() - interval '6 seconds'
+   WHERE role = 'primary'`;
+
+/** Another process takes the primary role over once it lapsed. */
+async function succeed(): Promise<WorkAuthority> {
+  await lapse();
+  const owner = await claimRole(other, {
+    role: "primary",
+    holder: "successor",
+    compatibility: "c",
+  });
+  if (!owner) throw new Error("the role was not free");
+  return { owner, assured: true, signal: new AbortController().signal };
+}
+
+/** Lets every request that may still be under way count as over. */
+const settleAll = () =>
+  other`UPDATE conditions.dispatch_reservation SET clear_at = clock_timestamp()`;
+
+/** A response the test gives when it wants to, once the request is out. */
+function heldBack() {
+  let give!: (response: Response) => void;
+  let sent!: () => void;
+  const out = new Promise<void>((resolve) => {
+    sent = resolve;
+  });
+  const response = new Promise<Response>((resolve) => {
+    give = resolve;
+  });
+  return {
+    out,
+    give,
+    respond: () => {
+      sent();
+      return response;
+    },
+  };
+}
+
+/** What a poll may leave behind when it changed nothing. */
+async function expectNothingOf(feed: CatalogFeed, p: Awaited<ReturnType<typeof poller>>) {
+  expect(await stored(feed)).toEqual([]);
+  expect(await statusOf(feed)).toBeUndefined();
+  expect(await journalled(feed)).toEqual([]);
+  expect(p.roles.lastFetchedAt).toEqual({});
+  expect(p.roles.payloads).toEqual({});
+}
+
+describe("a poll whose authority ends while it runs", () => {
+  it("publishes, for comparison, while nothing changes", async () => {
+    const feed = polledFeed("race-plain");
+    await syncSources(sql, [feed]);
+    await approveFeed(sql, feed);
+    await subscribeAll();
+    const p = await poller(feed, () => answer(station("a")));
+    expect(await p.poll(at(0))).toMatchObject({ outcome: "changed" });
+    expect(await stored(feed)).toEqual(["a"]);
+    expect(await outcomes(feed.id)).toEqual(["changed"]);
+    expect(p.roles.lastFetchedAt).toHaveProperty("main");
+    expect(await journalled(feed)).toContain("create");
+    // Its request ended, and was noted as ended.
+    expect(await sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
+  });
+
+  it("writes nothing after a denial, in the database or in memory", async () => {
+    const feed = polledFeed("race-denied");
+    await syncSources(sql, [feed]);
+    await approveFeed(sql, feed);
+    await subscribeAll();
+    const p = await poller(feed, async () => {
+      await deny(feed);
+      return answer(station("a"));
+    });
+    expect(await p.poll(at(0))).toMatchObject({ superseded: true, count: 0 });
+    await expectNothingOf(feed, p);
+    expect(await outcomes(feed.id)).toEqual(["superseded"]);
+    // Nor is a request made for it any more.
+    expect(await p.poll(at(20))).toMatchObject({ refused: { reason: "not_approved" } });
+    expect(p.requests).toHaveLength(1);
+  });
+
+  it("rolls back what it wrote when the denial comes during the write, and holds the denial up by nothing", async () => {
+    const feed = polledFeed("race-writing");
+    await syncSources(sql, [feed]);
+    await approveFeed(sql, feed);
+    await subscribeAll();
+    const block = await other.reserve();
+    await sql.unsafe(`
+      CREATE FUNCTION conditions.pause_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(424242); RETURN NULL; END $$;
+      CREATE TRIGGER pause_write AFTER INSERT ON conditions.feature
+        FOR EACH STATEMENT EXECUTE FUNCTION conditions.pause_write()`);
+    try {
+      await block`SELECT pg_advisory_lock(424242)`;
+      const p = await poller(feed, () => answer(station("a"), station("b")));
+      const running = p.poll(at(0));
+      await expect
+        .poll(
+          async () =>
+            (await sql`SELECT 1 FROM pg_locks WHERE NOT granted AND objid = 424242`).length,
+          { timeout: 10_000 },
+        )
+        .toBe(1);
+      // The poll holds the source's writer lock and has its rows written: the denial waits for neither.
+      const [lock] = await sql<{ free: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtext(${feed.id})) AS free`;
+      expect(lock?.free).toBe(false);
+      const started = performance.now();
+      expect((await deny(feed)).denied).toEqual([feed.id]);
+      expect(performance.now() - started).toBeLessThan(5_000);
+      await block`SELECT pg_advisory_unlock(424242)`;
+      expect(await running).toMatchObject({ superseded: true });
+      await expectNothingOf(feed, p);
+      expect(await outcomes(feed.id)).toEqual(["superseded"]);
+    } finally {
+      await block`SELECT pg_advisory_unlock_all()`;
+      block.release();
+      await sql`DROP FUNCTION conditions.pause_write CASCADE`;
+    }
+  });
+
+  it("does not renew freshness by a not-modified answer to a request of before", async () => {
+    const changeNothing = async () => {};
+    for (const [operator, meanwhile, renewed] of [
+      ["race-same", changeNothing, true],
+      ["race-withdrawn", (feed: CatalogFeed) => deny(feed), false],
+    ] as const) {
+      const feed = polledFeed(operator);
+      await syncSources(sql, [feed]);
+      await approveFeed(sql, feed);
+      await sql`TRUNCATE conditions.federation_outbox, conditions.federation_subscription`;
+      await subscribeAll();
+      let conditional = false;
+      const p = await poller(feed, async (init) => {
+        if (new Headers(init?.headers).get("if-none-match") !== '"v1"') return answer(station("a"));
+        conditional = true;
+        await meanwhile(feed);
+        return new Response(null, { status: 304 });
+      });
+      await p.poll(at(0));
+      const before = await statusOf(feed);
+      const fetched = { ...p.roles.lastFetchedAt };
+      await sql`TRUNCATE conditions.federation_outbox`;
+      const result = await p.poll(at(20));
+      expect(conditional).toBe(true);
+      const after = await statusOf(feed);
+      if (renewed) {
+        expect(result.outcome).toBe("validated_unchanged");
+        expect(after!["accepted_attempt_id"]).not.toBe(before!["accepted_attempt_id"]);
+        expect(await journalled(feed)).toContain("liveness");
+      } else {
+        expect(result).toMatchObject({ superseded: true });
+        expect(after).toEqual(before);
+        expect(await journalled(feed)).not.toContain("liveness");
+        expect(p.roles.lastFetchedAt).toEqual(fetched);
+      }
+    }
+  });
+
+  it("neither fails nor renews the status of a feed that was withdrawn, whatever its publisher answers", async () => {
+    for (const [operator, body] of [
+      ["race-error", new Response("down", { status: 503 })],
+      ["race-garbage", new Response("not json", { headers: { "content-type": "text/plain" } })],
+    ] as const) {
+      const feed = polledFeed(operator);
+      await syncSources(sql, [feed]);
+      await approveFeed(sql, feed);
+      const p = await poller(feed, async () => {
+        await deny(feed);
+        return body;
+      });
+      expect(await p.poll(at(0))).toMatchObject({ superseded: true });
+      expect(await statusOf(feed)).toBeUndefined();
+      expect(await outcomes(feed.id)).toEqual(["superseded"]);
+    }
+  });
+
+  it("changes nothing once its lease lapsed, although nobody took the role", async () => {
+    const feed = polledFeed("race-lapsed");
+    await approveFeed(sql, feed);
+    const p = await poller(feed, async () => {
+      await lapse();
+      return answer(station("a"));
+    });
+    expect(await p.poll(at(0))).toMatchObject({ superseded: true });
+    await expectNothingOf(feed, p);
+    expect(await p.poll(at(20))).toMatchObject({ refused: { reason: "not_owner" } });
+    expect(p.requests).toHaveLength(1);
+  });
+
+  it("is not taken for its successor's when the definition went and came back", async () => {
+    const a = polledFeed("race-aba");
+    const b = polledFeed("race-aba", { url: "https://example.test/race-aba/v2" });
+    await approveFeed(sql, a);
+    const p = await poller(a, async () => {
+      await approveFeed(other, b);
+      await approveFeed(other, a);
+      return answer(station("a"));
+    });
+    expect(await p.poll(at(0))).toMatchObject({ superseded: true });
+    await expectNothingOf(a, p);
+    // A poll admitted now is the feed's, though it looks just as the first one did.
+    const next = await poller(a, () => answer(station("a")));
+    expect(await next.poll(at(1))).toMatchObject({ outcome: "changed" });
+    expect(await outcomes(a.id)).toEqual(["superseded", "changed"]);
+  });
+
+  it("does not begin with a definition or timing other than the approved one", async () => {
+    const approved = polledFeed("race-timing", { cadenceSec: 600 });
+    await approveFeed(sql, approved);
+    for (const feed of [
+      polledFeed("race-timing", { cadenceSec: 900 }),
+      polledFeed("race-timing", { cadenceSec: 600, url: "https://example.test/elsewhere" }),
+    ]) {
+      const p = await poller(feed, () => answer(station("a")));
+      expect(await p.poll(at(0))).toMatchObject({ refused: { reason: "outdated" } });
+      expect(p.requests).toEqual([]);
+    }
+    // Nor does the process of the other role.
+    const p = await poller(approved, () => answer(station("a")), await testAuthority(sql, "heavy"));
+    expect(await p.poll(at(0))).toMatchObject({ refused: { reason: "not_approved" } });
+    expect(await outcomes(approved.id)).toEqual([]);
+  });
+
+  it("follows no redirect and asks for nothing more once its approval ended", async () => {
+    const feed = polledFeed("race-redirect");
+    await syncSources(sql, [feed]);
+    await approveFeed(sql, feed);
+    let denied = false;
+    const p = await poller(feed, async () => {
+      if (denied) await deny(feed);
+      return p.requests.length % 2 === 1
+        ? new Response(null, {
+            status: 302,
+            headers: { location: `${feed.endpoints["main"]!.url}/2` },
+          })
+        : answer(station("a"));
+    });
+    expect(await p.poll(at(0))).toMatchObject({ outcome: "changed" });
+    expect(p.requests).toHaveLength(2);
+    denied = true;
+    expect(await p.poll(at(20))).toMatchObject({ superseded: true });
+    expect(p.requests).toHaveLength(3);
+    // The request that was refused left no reservation behind, and the one before it ended.
+    expect(await sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
+  });
+
+  it("stops at once when its process follows the change", async () => {
+    const feed = polledFeed("race-retired");
+    await approveFeed(sql, feed);
+    const retirements = new Retirements();
+    const held = heldBack();
+    const p = await poller(feed, held.respond);
+    const running = p.poll(at(0), { retired: retirements.signalFor(feed.id) });
+    await held.out;
+    retirements.retire(feed.id);
+    expect(await running).toMatchObject({ superseded: true });
+    await expectNothingOf(feed, p);
+  });
+});
+
+describe("a publication under a permit that ended", () => {
+  const source = { id: "race-publication", freshnessWindowSec: 900 };
+  const input = (poll: publish.PollIdentity) => ({
+    poll,
+    now: at(0),
+    durationMs: 1,
+    rejected: 0,
+    model: publish.writeModel({ registry, instanceId: INSTANCE }),
+  });
+  const none = { features: [], observations: [], offers: [], situations: [] };
+  it.each([
+    [
+      "situations",
+      (poll: publish.PollIdentity) =>
+        publish.publishSituations(sql, source, { ...input(poll), situations: [] }),
+    ],
+    [
+      "flows",
+      (poll: publish.PollIdentity) =>
+        publish.publishFlows(sql, source, { ...input(poll), output: none }),
+    ],
+    [
+      "features",
+      (poll: publish.PollIdentity) =>
+        publish.publishFeatures(sql, source, { ...input(poll), output: none }),
+    ],
+    [
+      "readings",
+      (poll: publish.PollIdentity) =>
+        publish.publishReadings(sql, source, { ...input(poll), observations: [] }),
+    ],
+  ])("commits nothing of %s", async (_what, publication) => {
+    const poll = await pollOf(sql, source, at(0));
+    await other`UPDATE conditions.source_approval SET epoch = epoch + 1 WHERE source_id = ${source.id}`;
+    await expect(publication(poll)).rejects.toThrow(WorkSuperseded);
+    expect(await statusOf(source)).toBeUndefined();
+    expect(await outcomes(source.id)).toEqual(["running"]);
+    // The same under the authority that stands.
+    await closeAbandonedAttempts(sql);
+    await publication(await pollOf(sql, source, at(1)));
+    expect(await statusOf(source)).toBeDefined();
+  });
+});
+
+describe("an abandoned poll and its successor", () => {
+  it("keeps the successor out while a request may be under way, and then loses to it", async () => {
+    const feed = polledFeed("race-successor");
+    await approveFeed(sql, feed);
+    const held = heldBack();
+    const old = await poller(feed, held.respond);
+    const abandoned = old.poll(at(0));
+    await held.out;
+
+    const authority = await succeed();
+    const next = await poller(feed, () => answer(station("new", "1.599")), authority);
+    const early = await admitWork(sql, authority, { feed, purpose: "poll", at: at(1) });
+    expect(early).toMatchObject({ refused: { reason: "outstanding" } });
+    const { refused } = early as { refused: { waitMs: number } };
+    // The request's own deadline and a margin, by the database's clock.
+    expect(refused.waitMs).toBeGreaterThan(30_000);
+    expect(refused.waitMs).toBeLessThan(75_000);
+
+    await settleAll();
+    expect(await next.poll(at(1))).toMatchObject({ outcome: "changed" });
+    const won = await statusOf(feed);
+    held.give(answer(station("old"), station("older")));
+    expect(await abandoned).toMatchObject({ superseded: true });
+    expect(await stored(feed)).toEqual(["new"]);
+    expect(await statusOf(feed)).toEqual(won);
+    expect(old.roles.lastFetchedAt).toEqual({});
+    expect(await outcomes(feed.id)).toEqual(["superseded", "changed"]);
+    // The late answer ends its own reservation and no other's.
+    expect(await sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
+  });
+
+  it("admits one of two processes that ask at the same moment", async () => {
+    const feed = polledFeed("race-pair");
+    await approveFeed(sql, feed);
+    const authority = await testAuthority(sql);
+    const both = await Promise.all(
+      [sql, other].map((c) => admitWork(c, authority, { feed, purpose: "poll", at: at(0) })),
+    );
+    expect(both.filter((a) => "permit" in a)).toHaveLength(1);
+    expect(both.filter((a) => "refused" in a && a.refused.reason === "busy")).toHaveLength(1);
+  });
+
+  it("closes an attempt once, whoever is first", async () => {
+    const feed = polledFeed("race-close");
+    await approveFeed(sql, feed);
+    const authority = await testAuthority(sql);
+    const admission = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const { permit } = admission as { permit: WorkPermit };
+    await lapse();
+    expect(await closeAbandonedAttempts(other)).toBe(1);
+    expect(await closeAbandonedAttempts(sql)).toBe(0);
+    await sql`UPDATE conditions.ingest_role_lease SET expires_at = now() + interval '1 hour'`;
+    // Even with the role's lease back in force, the closed attempt commits nothing.
+    await expect(sql.begin((tx) => guardEffects(tx, permit))).rejects.toThrow(WorkSuperseded);
+    await expect(
+      workGate(sql, authority, permit).gate({ host: "example.test", timeoutMs: 1000 }),
+    ).rejects.toThrow(WorkSuperseded);
+  });
+});
+
+describe("a request on the wire", () => {
+  let server: Server;
+  let url: string;
+  const waiting: ServerResponse[] = [];
+  beforeAll(async () => {
+    server = createServer((_req, res) => waiting.push(res)).listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/feed`;
+  });
+  afterAll(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  /** One admitted attempt with a real request at the server, by a process that then disappears. */
+  async function requested(operator: string) {
+    const feed = polledFeed(operator);
+    await approveFeed(sql, feed);
+    const authority = await testAuthority(sql);
+    const admission = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const { permit } = admission as { permit: WorkPermit };
+    const work = workGate(sql, authority, permit);
+    const send = guardedFetch(undefined, {
+      maxBytes: 1000,
+      timeoutMs: 20_000,
+      maxRedirects: 0,
+      allowedHosts: new Set(["127.0.0.1"]),
+      dispatch: work.gate,
+    });
+    const cut = new AbortController();
+    const response = send(url, { signal: cut.signal });
+    response.catch(() => {});
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    return { feed, authority, work, response, cut, server: waiting.shift()! };
+  }
+
+  it("outlives its owner: the role is not given up, nor the source asked again, until it ended", async () => {
+    const r = await requested("wire-owner");
+    expect(await releaseRole(sql, r.authority.owner)).toBe(false);
+    const successor = await succeed();
+    const ask = () => admitWork(other, successor, { feed: r.feed, purpose: "poll", at: at(1) });
+    expect(await ask()).toMatchObject({ refused: { reason: "outstanding" } });
+    // Closing its attempt does not end it.
+    expect(await outcomes(r.feed.id)).toEqual(["superseded"]);
+    expect(await ask()).toMatchObject({ refused: { reason: "outstanding" } });
+
+    r.server.end("late");
+    expect(await (await r.response).text()).toBe("late");
+    await r.work.drained();
+    expect(await ask()).toHaveProperty("permit");
+  });
+
+  it("counts as under way until its deadline when it was cut off", async () => {
+    const r = await requested("wire-cut");
+    r.cut.abort(new Error("stopped"));
+    await expect(r.response).rejects.toThrow("stopped");
+    await r.work.drained();
+    const successor = await succeed();
+    const ask = () => admitWork(other, successor, { feed: r.feed, purpose: "poll", at: at(1) });
+    expect(await ask()).toMatchObject({ refused: { reason: "outstanding" } });
+    await settleAll();
+    expect(await ask()).toHaveProperty("permit");
+    r.server.destroy();
+  });
+
+  it("leaves the pause its publisher asked for to whoever takes over, and to no other work", async () => {
+    const feed = polledFeed("wire-pause");
+    await approveFeed(sql, feed);
+    const authority = await testAuthority(sql);
+    const first = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const { permit } = first as { permit: WorkPermit };
+    const settled = await workGate(sql, authority, permit).gate({ host: "x", timeoutMs: 1000 });
+    settled?.(new Response(null, { status: 429, headers: { "retry-after": "3600" } }));
+    await vi.waitFor(async () =>
+      expect(
+        await sql`SELECT 1 FROM conditions.dispatch_reservation WHERE settled_at IS NOT NULL`,
+      ).toHaveLength(1),
+    );
+    await sql`UPDATE conditions.source_poll_attempt SET outcome = 'failed'`;
+    // The process that was told keeps to it itself; its other cells or a later poll are its business.
+    expect(await admitWork(sql, authority, { feed, purpose: "poll", at: at(1) })).toHaveProperty(
+      "permit",
+    );
+    const successor = await succeed();
+    const refused = await admitWork(sql, successor, { feed, purpose: "poll", at: at(2) });
+    expect(refused).toMatchObject({ refused: { reason: "outstanding" } });
+    expect((refused as { refused: { waitMs: number } }).refused.waitMs).toBeGreaterThan(3_500_000);
+  });
+
+  it("ends its own reservation, never one of a later request", async () => {
+    const feed = polledFeed("wire-ids");
+    await approveFeed(sql, feed);
+    const authority = await testAuthority(sql);
+    const admission = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const { gate } = workGate(sql, authority, (admission as { permit: WorkPermit }).permit);
+    await gate({ host: "one", timeoutMs: 1000 });
+    const [first] = await sql<{ id: string }[]>`SELECT id FROM conditions.dispatch_reservation`;
+    await gate({ host: "two", timeoutMs: 1000 });
+    await settleDispatch(sql, Number(first!.id));
+    await settleDispatch(sql, Number(first!.id));
+    expect([...(await sql`SELECT host FROM conditions.dispatch_reservation`)]).toEqual([
+      { host: "two" },
+    ]);
+  });
+});
+
+describe("work beside the polls", () => {
+  it("commits a job's writes only while its process holds the role", async () => {
+    const authority = await testAuthority(sql);
+    const write = (tx: postgres.TransactionSql) =>
+      tx`INSERT INTO conditions.job_probe VALUES ('ran')`;
+    const ran = async () => (await sql`SELECT 1 FROM conditions.job_probe`).length;
+    let successor: WorkAuthority | undefined;
+    const result = await runJob(
+      { sql, authority, fetch },
+      { name: "@osm-maxspeed" },
+      async ({ commit }) => {
+        // The same job elsewhere is not started beside it.
+        expect(
+          await runJob(
+            { sql: other, authority, fetch },
+            { name: "@osm-maxspeed" },
+            async () => "twice",
+          ),
+        ).toBeUndefined();
+        successor = await succeed();
+        await commit(write);
+        return "done";
+      },
+    );
+    expect(result).toBeUndefined();
+    expect(await ran()).toBe(0);
+    expect(await outcomes("@osm-maxspeed")).toEqual(["superseded"]);
+
+    expect(
+      await runJob(
+        { sql, authority: successor!, fetch },
+        { name: "@osm-maxspeed" },
+        async ({ commit }) => {
+          await commit(write);
+          return "done";
+        },
+      ),
+    ).toBe("done");
+    expect(await ran()).toBe(1);
+  });
+
+  it("records no skipped tick for a process that lost its role", async () => {
+    const { owner } = await testAuthority(sql);
+    await succeed();
+    await expect(
+      recordUnpolled(sql, owner, "race-skip", {
+        outcome: "skipped_overlap",
+        freshnessWindowSec: 900,
+      }),
+    ).rejects.toThrow(WorkSuperseded);
+    expect(await outcomes("race-skip")).toEqual([]);
+  });
+});
+
+describe("a process that follows the instance's revision", () => {
+  it("stops the feeds that moved on, leaves the others, and says so once it did", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const [kept, edited, taken, dropped] = ["kept", "edited", "taken", "dropped"].map((name) =>
+      polledFeed(`watch-${name}`),
+    ) as [CatalogFeed, CatalogFeed, CatalogFeed, CatalogFeed];
+    const feeds = [kept, edited, taken, dropped];
+    await syncSources(sql, feeds);
+    for (const feed of feeds) await approveFeed(sql, feed);
+    const retirements = new Retirements();
+    const adopted: number[] = [];
+    let restricted = 0;
+    let failing = false;
+    const watched = new Proxy(sql, {
+      apply: (target, self, args) =>
+        failing
+          ? Promise.reject(new Error("the database is away"))
+          : Reflect.apply(target as never, self, args),
+    });
+    const follow = createRevisionWatch({
+      sql: watched,
+      role: "primary",
+      feeds,
+      retirements,
+      onRestricted: () => restricted++,
+      adopted: (revision) => adopted.push(revision),
+    });
+    const stopped = () => feeds.filter((f) => retirements.signalFor(f.id).aborted);
+    follow({ revision: 1, restrictedRevision: 0 });
+    await vi.waitFor(() => expect(adopted).toEqual([1]));
+    expect(stopped()).toEqual([]);
+
+    await approveFeed(other, polledFeed("watch-edited", { cadenceSec: 300 }));
+    await approveFeed(other, taken, "heavy");
+    await deny(dropped);
+    failing = true;
+    follow({ revision: 2, restrictedRevision: 2 });
+    await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+    expect([adopted, stopped()]).toEqual([[1], []]);
+    // Told again by the next renewal, it catches up.
+    failing = false;
+    follow({ revision: 2, restrictedRevision: 2 });
+    await vi.waitFor(() => expect(adopted).toEqual([1, 2]));
+    expect(stopped()).toEqual([edited, taken, dropped]);
+    expect(restricted).toBe(1);
+  });
+});

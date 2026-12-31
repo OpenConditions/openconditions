@@ -32,6 +32,7 @@ export default defineConfig({
     raw: "src/ops/raw.ts",
     bootstrap: "src/ops/bootstrap.ts",
     "feed-auth": "src/ops/feed-auth.ts",
+    "feed-deny": "src/ops/feed-deny.ts",
     "feed-review": "src/ops/feed-review.ts",
   },
   format: ["esm"],

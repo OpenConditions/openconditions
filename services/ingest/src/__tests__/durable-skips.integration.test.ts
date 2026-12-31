@@ -6,13 +6,11 @@ import { slotOf } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { PollSteps } from "../pipeline/poll-steps.js";
 import { finishPoll } from "../pipeline/run-finish.js";
-import {
-  openPollAttempt,
-  readSourceOperationalStatus,
-  upsertSourceStatus,
-} from "../pipeline/source-status.js";
+import { readSourceOperationalStatus } from "../pipeline/source-status.js";
 import { registerFeedStatusRoute } from "../publish-routes.js";
+import { pollOf, recordPoll } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 test("a separate primary sees parser reasons, independent of rejections, until the next clean success", async () => {
   const db = await createTestDatabase();
@@ -20,7 +18,7 @@ test("a separate primary sees parser reasons, independent of rejections, until t
   const { sql } = db;
   const src = repoFeed("nl-ndw-events");
   const poll = async (at: string, skipped: SkipCounts = {}) => {
-    const identity = { at, id: await openPollAttempt(sql, src.id, at) };
+    const identity = await pollOf(sql, src, at);
     const start = Date.now();
     return finishPoll(
       {
@@ -29,7 +27,13 @@ test("a separate primary sees parser reasons, independent of rejections, until t
         start,
         steps: new PollSteps(start),
         attempt: { ...identity, closed: false },
-        deps: { sql, now: () => at, fetch: vi.fn(), model: { instanceId: "test.local" } },
+        deps: {
+          authority: stubAuthority(),
+          sql,
+          now: () => at,
+          fetch: vi.fn(),
+          model: { instanceId: "test.local" },
+        },
         recordStatus: async () => {},
         statesComplete: true,
         offersLeftOut: false,
@@ -63,7 +67,7 @@ test("a separate primary sees parser reasons, independent of rejections, until t
       lastSkipped: { unknown_value: 5, no_geometry: 1 },
     });
     const write = (attemptAt: string, outcome: "failed" | "validated_unchanged") =>
-      upsertSourceStatus(sql, src.id, { outcome, attemptAt, freshnessWindowSec: 900 });
+      recordPoll(sql, src, { outcome, attemptAt, freshnessWindowSec: 900 });
     await write("2026-09-11T11:01:00Z", "failed");
     await write("2026-09-11T10:00:00Z", "validated_unchanged");
     expect(await status()).toMatchObject({ lastSkipped: { unknown_value: 5, no_geometry: 1 } });

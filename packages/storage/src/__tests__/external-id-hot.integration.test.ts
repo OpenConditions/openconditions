@@ -574,7 +574,7 @@ describe("external-ID generated representation experiment", () => {
     expect(restored.rejected).toEqual([]);
     expect(restored.counts.feature.restored).toBe(1);
     await generatedIsExact();
-    await syncSources(sql, [flowSource(false)]);
+    await syncSources(sql, [flowSource(false)], { restore: true });
     await reconcileFederation(sql);
     expect(
       (

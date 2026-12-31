@@ -12,6 +12,7 @@ import {
   pruneRecordArchive,
   writeRecordArchive,
 } from "@openconditions/publishers";
+import { readInstanceRevision } from "@openconditions/storage";
 import { fileWriter } from "hyparquet-writer";
 import type postgres from "postgres";
 import { runner } from "../query-runner.js";
@@ -44,7 +45,8 @@ export interface ArchiveBuildDeps {
 
 export type ArchiveBuildResult = Record<RecordClass, { path: string; bytes: number }>;
 
-function resolveOutputDir(override?: string): string {
+/** Where the archives are written and served from. */
+export function archiveDir(override?: string): string {
   // `||`, not `??`: Compose injects an empty string for an unset `${VAR:-}`,
   // which must fall through to the default rather than become the output dir.
   return override || process.env.OPENCONDITIONS_ARCHIVE_DIR || DEFAULT_ARCHIVE_DIR;
@@ -72,19 +74,21 @@ async function* polledPages(
 
 const DATED_ARCHIVE = /^archive-(situation|feature|offer|observation)-\d{4}-\d{2}-\d{2}\.parquet$/;
 
-/**
- * Removes erased records from the dated archive files kept in `dir`, which
- * may predate a local erasure. Match the entire record id, even when the
- * source publishes several classes under the same native id. The stable
- * name moves with the dated file.
- * A file dated after an erasure's day was built
- * without it and is not read for it. Best-effort per file: a file that cannot
- * be rewritten is logged and tried again the next night.
- */
-export async function pruneErasedArchives(sql: Sql, dir: string, now: string): Promise<number> {
-  // Each erasure in force, with the UTC day it took effect.
+/** Something that has to leave the kept files: an erased record, or a source withheld since. */
+interface Withdrawal {
+  /** What `archive_erasure` remembers it by, once no kept file holds it: an erasure's is the record id's digest. */
+  key: string;
+  /** The UTC day it took effect: a file of a later day was built without it. */
+  day: string;
+  /** The withheld source. A file that cannot be freed of one goes whole. */
+  sourceId?: string;
+}
+
+const dayOf = (at: Date) => at.toISOString().slice(0, 10);
+
+/** The erasures in force, by the digest of the whole record id. */
+async function erasuresInForce(sql: Sql, now: string): Promise<Withdrawal[]> {
   const inForce = new Map<string, string>();
-  const dayOf = (at: Date) => at.toISOString().slice(0, 10);
   for (const cls of ["situation", "feature", "offer"] as const) {
     const rows = await sql.unsafe<{ id: string; tombstoned_at: Date }[]>(
       `SELECT id, tombstoned_at FROM conditions.${cls} WHERE tombstone_reason = 'rights_revoked'
@@ -98,37 +102,65 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
     const day = dayOf(r.tombstoned_at);
     if ((inForce.get(r.record_id_hash) ?? "") < day) inForce.set(r.record_id_hash, day);
   }
-  // Only an erasure not yet applied sends the night through the kept files:
-  // each file is rewritten once per erasure, not every night it is in force.
+  return [...inForce].map(([key, day]) => ({ key, day }));
+}
+
+/** The sources whose data was public here and is withheld now, each since its own instant. */
+async function sourcesWithdrawn(sql: Sql): Promise<Withdrawal[]> {
+  const rows = await sql<{ id: string; restricted_since: Date }[]>`
+    SELECT id, restricted_since FROM conditions.source
+     WHERE restricted AND restricted_since IS NOT NULL
+       AND effective_reason IN ('terms', 'evidence', 'operator')`;
+  return rows.map(({ id, restricted_since }) => ({
+    key: sha256Hex(`source ${id} ${restricted_since.toISOString()}`),
+    day: dayOf(restricted_since),
+    sourceId: id,
+  }));
+}
+
+/**
+ * Takes erased records, and all records of a source withheld since, out of the
+ * dated archive files kept in `dir`, which may predate either. An erasure
+ * matches the entire record id, even when the
+ * source publishes several classes under the same native id. The stable
+ * name moves with the dated file.
+ * A file dated after a withdrawal's day was built
+ * without it and is not read for it. Best-effort per file: one that cannot
+ * be rewritten is logged and tried again the next night, unless it holds a
+ * withheld source's records: it is then removed, since it is served as it is.
+ */
+export async function pruneWithdrawnArchives(sql: Sql, dir: string, now: string): Promise<number> {
+  const inForce = [...(await erasuresInForce(sql, now)), ...(await sourcesWithdrawn(sql))];
+  // Only what is not yet applied sends the night through the kept files:
+  // each file is rewritten once for it, not every night it is in force.
   const applied = new Set(
     (await sql<{ key: string }[]>`SELECT key FROM conditions.archive_erasure`).map((r) => r.key),
   );
-  const ended = [...applied].filter((key) => !inForce.has(key));
+  const known = new Set(inForce.map(({ key }) => key));
+  const ended = [...applied].filter((key) => !known.has(key));
   if (ended.length > 0) await sql`DELETE FROM conditions.archive_erasure WHERE key = ANY(${ended})`;
-  const pending = [...inForce.keys()].filter((key) => !applied.has(key));
+  const pending = inForce.filter(({ key }) => !applied.has(key));
   if (pending.length === 0) return 0;
 
   let removed = 0;
   let failed = false;
-  for (const name of (await readdir(dir)).sort()) {
+  for (const name of (await namesIn(dir)).sort()) {
     const match = DATED_ARCHIVE.exec(name);
     if (match === null) continue;
     const fileDay = name.slice(-"YYYY-MM-DD.parquet".length, -".parquet".length);
-    const erased = new Set(
-      pending.filter((key) => {
-        const day = inForce.get(key);
-        return day !== undefined && day >= fileDay;
-      }),
-    );
-    if (erased.size === 0) continue;
-    const drop = (key: ArchiveRowKey) => erased.has(sha256Hex(key.id));
+    const due = pending.filter(({ day }) => day >= fileDay);
+    if (due.length === 0) continue;
+    const erased = new Set(due.flatMap(({ key, sourceId }) => (sourceId ? [] : key)));
+    const withheld = new Set(due.flatMap(({ sourceId }) => sourceId ?? []));
+    const drop = ({ id, sourceId }: ArchiveRowKey) =>
+      withheld.has(sourceId) || (erased.size > 0 && erased.has(sha256Hex(id)));
     const cls = match[1] as RecordClass;
     const file = path.join(dir, name);
+    const alias = path.join(dir, latestArchiveFileName(cls));
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
       const dropped = await pruneRecordArchive(cls, file, drop, () => fileWriter(temp));
       if (dropped === 0) continue;
-      const alias = path.join(dir, latestArchiveFileName(cls));
       const aliased = await sameFile(alias, file);
       await rename(temp, file);
       if (aliased) {
@@ -142,21 +174,38 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
         UPDATE conditions.archive_file SET sha256 = ${await sha256Of(file)}, bytes = ${size}
          WHERE file_name = ${name}`;
       removed += dropped;
-      coreLog.info(`[archive] removed ${dropped} erased record(s) from ${file}`);
+      coreLog.info(`[archive] took ${dropped} withdrawn record(s) out of ${file}`);
     } catch (err) {
-      failed = true;
       await rm(temp, { force: true }).catch(() => {});
-      coreLog.error(`[archive] failed to remove erased records from ${file}`, err);
+      coreLog.error(`[archive] failed to take withdrawn records out of ${file}`, err);
+      if (withheld.size === 0) {
+        failed = true;
+        continue;
+      }
+      if (await sameFile(alias, file)) await rm(alias, { force: true });
+      await rm(file, { force: true });
+      await sql`DELETE FROM conditions.archive_file WHERE file_name = ${name}`;
+      coreLog.warn(`[archive] removed ${file}: it may hold records of a withheld source`);
     }
   }
-  // An erasure is applied once every file is free of it; a file that failed
+  // A withdrawal is applied once every file is free of it; a file that failed
   // keeps it pending, and the next night tries every file again.
   if (!failed) {
     await sql`
       INSERT INTO conditions.archive_erasure (key)
-      SELECT unnest(${pending}::text[]) ON CONFLICT DO NOTHING`;
+      SELECT unnest(${pending.map(({ key }) => key)}::text[]) ON CONFLICT DO NOTHING`;
   }
   return removed;
+}
+
+/** The names in `dir`; none before the first archive made it. */
+async function namesIn(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
 }
 
 /** Dated archive files kept by default: as far back as a Tier 1 peer's backfill window. */
@@ -192,32 +241,57 @@ async function sha256Of(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+/** One class's file of the night, complete under its temporary name. */
+interface WrittenArchive {
+  temp: string;
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+/** A use was withdrawn while the archive was built: it may hold what no longer goes out. */
+class ArchiveOutdated extends Error {}
+
 /**
- * Notes the night's files as the archive a peer fetches (`archive_file`):
- * each class's dated file, its SHA-256 and size, and when the build began.
+ * Puts the night's files in place and notes them as the archive a peer fetches
+ * (`archive_file`), unless a use was withdrawn since the build began. The
+ * revision stays locked while the names move, so a restriction either comes
+ * first and stops this, or withdraws what is in place by then. The
+ * stable names move last, each atomically, once every dated file exists.
  */
-async function recordArchiveFiles(
+async function putInPlace(
   sql: Sql,
-  result: ArchiveBuildResult,
+  dir: string,
+  files: Record<RecordClass, WrittenArchive>,
   builtAt: string,
+  restrictedRevision: number,
 ): Promise<void> {
-  const files = await Promise.all(
-    ARCHIVE_CLASSES.map(async (cls) => ({
-      cls,
-      name: path.basename(result[cls].path),
-      sha256: await sha256Of(result[cls].path),
-      bytes: result[cls].bytes,
-    })),
-  );
-  await sql`
-    INSERT INTO conditions.archive_file (record_class, file_name, sha256, bytes, built_at)
-    SELECT c, n, h, b, ${builtAt}
-      FROM unnest(${files.map((f) => f.cls)}::text[], ${files.map((f) => f.name)}::text[],
-                  ${files.map((f) => f.sha256)}::text[], ${files.map((f) => f.bytes)}::bigint[])
-        AS f(c, n, h, b)
-    ON CONFLICT (record_class) DO UPDATE SET
-      file_name = excluded.file_name, sha256 = excluded.sha256, bytes = excluded.bytes,
-      built_at = excluded.built_at`;
+  await sql.begin(async (tx) => {
+    const [state] = await tx<{ restricted_revision: string }[]>`
+      SELECT restricted_revision FROM conditions.instance_state FOR SHARE`;
+    if (Number(state?.restricted_revision ?? 0) !== restrictedRevision) {
+      throw new ArchiveOutdated("a source was restricted while the archive was built");
+    }
+    for (const cls of ARCHIVE_CLASSES) await rename(files[cls].temp, files[cls].path);
+    for (const cls of ARCHIVE_CLASSES) {
+      const alias = path.join(dir, latestArchiveFileName(cls));
+      const aliasTemp = `${alias}.${randomUUID()}.tmp`;
+      await link(files[cls].path, aliasTemp);
+      await rename(aliasTemp, alias);
+    }
+    const of = <K extends keyof WrittenArchive>(key: K) =>
+      ARCHIVE_CLASSES.map((cls) => files[cls][key]);
+    await tx`
+      INSERT INTO conditions.archive_file (record_class, file_name, sha256, bytes, built_at)
+      SELECT c, n, h, b, ${builtAt}
+        FROM unnest(${[...ARCHIVE_CLASSES]}::text[],
+                    ${of("path").map((file) => path.basename(file))}::text[],
+                    ${of("sha256")}::text[], ${of("bytes")}::bigint[])
+          AS f(c, n, h, b)
+      ON CONFLICT (record_class) DO UPDATE SET
+        file_name = excluded.file_name, sha256 = excluded.sha256, bytes = excluded.bytes,
+        built_at = excluded.built_at`;
+  });
 }
 
 async function sameFile(a: string, b: string): Promise<boolean> {
@@ -254,46 +328,11 @@ export async function buildDailyArchive(
   const now = (deps.now ?? (() => new Date()))();
   const nowIso = now.toISOString();
   const day = nowIso.slice(0, 10);
-  const dir = resolveOutputDir(deps.outputDir);
+  const dir = archiveDir(deps.outputDir);
   const registry = deps.registry ?? productionRegistry();
-  const temporary: string[] = [];
   try {
     await mkdir(dir, { recursive: true });
-    const sources = await sql<{ id: string; extras_federate: boolean; restricted: boolean }[]>`
-      SELECT id, extras_federate, restricted FROM conditions.source
-       WHERE extras_federate OR restricted`;
-    const federated = new Set(sources.filter((s) => s.extras_federate).map((s) => s.id));
-    const restricted = new Set(sources.filter((s) => s.restricted).map((s) => s.id));
-    const opts = {
-      federateExtras: (sourceId: string) => federated.has(sourceId),
-      restricted: (sourceId: string) => restricted.has(sourceId),
-    };
-    const written = {} as Record<RecordClass, { temp: string; path: string }>;
-    await sql.begin("isolation level repeatable read read only", async (tx) => {
-      for (const cls of ARCHIVE_CLASSES) {
-        const outPath = path.join(dir, archiveFileName(cls, day));
-        const temp = `${outPath}.${randomUUID()}.tmp`;
-        temporary.push(temp);
-        await writeRecordArchive(cls, pagesOf(tx, cls, registry), nowIso, fileWriter(temp), opts);
-        written[cls] = { temp, path: outPath };
-      }
-    });
-    const result = {} as ArchiveBuildResult;
-    for (const cls of ARCHIVE_CLASSES) {
-      const { temp, path: outPath } = written[cls];
-      const { size: bytes } = await stat(temp);
-      await rename(temp, outPath);
-      result[cls] = { path: outPath, bytes };
-    }
-    // The stable names move last, each atomically, once every dated file exists.
-    for (const cls of ARCHIVE_CLASSES) {
-      const alias = path.join(dir, latestArchiveFileName(cls));
-      const aliasTemp = `${alias}.${randomUUID()}.tmp`;
-      temporary.push(aliasTemp);
-      await link(result[cls].path, aliasTemp);
-      await rename(aliasTemp, alias);
-    }
-    await recordArchiveFiles(sql, result, nowIso);
+    const result = await buildCurrent(sql, dir, registry, nowIso);
     for (const cls of ARCHIVE_CLASSES) {
       coreLog.info(`[archive] wrote ${result[cls].path} (${result[cls].bytes} bytes)`);
     }
@@ -303,14 +342,60 @@ export async function buildDailyArchive(
       coreLog.error(`[archive] failed to remove old nights from ${dir}`, err);
     }
     try {
-      await pruneErasedArchives(sql, dir, nowIso);
+      await pruneWithdrawnArchives(sql, dir, nowIso);
     } catch (err) {
-      coreLog.error(`[archive] failed to remove erased records from ${dir}`, err);
+      coreLog.error(`[archive] failed to take withdrawn records out of ${dir}`, err);
     }
     return result;
   } catch (err) {
-    await Promise.all(temporary.map((t) => rm(t, { force: true }).catch(() => {})));
     coreLog.error(`[archive] failed to write the ${day} archive in ${dir}`, err);
     return null;
+  }
+}
+
+/** Builds that a restriction may outdate before the night is given up. */
+const BUILD_ATTEMPTS = 3;
+
+/** One build of every class, begun again when a use is withdrawn meanwhile. */
+async function buildCurrent(
+  sql: Sql,
+  dir: string,
+  registry: Registry,
+  now: string,
+): Promise<ArchiveBuildResult> {
+  for (let attempt = 1; ; attempt++) {
+    const temporary: string[] = [];
+    try {
+      // Read before the sources: a restriction after it is seen at the end.
+      const { restrictedRevision } = await readInstanceRevision(sql);
+      const sources = await sql<{ id: string; extras_federate: boolean; restricted: boolean }[]>`
+        SELECT id, extras_federate, restricted FROM conditions.source
+         WHERE extras_federate OR restricted`;
+      const federated = new Set(sources.filter((s) => s.extras_federate).map((s) => s.id));
+      const restricted = new Set(sources.filter((s) => s.restricted).map((s) => s.id));
+      const opts = {
+        federateExtras: (sourceId: string) => federated.has(sourceId),
+        restricted: (sourceId: string) => restricted.has(sourceId),
+      };
+      const files = {} as Record<RecordClass, WrittenArchive>;
+      await sql.begin("isolation level repeatable read read only", async (tx) => {
+        for (const cls of ARCHIVE_CLASSES) {
+          const outPath = path.join(dir, archiveFileName(cls, now.slice(0, 10)));
+          const temp = `${outPath}.${randomUUID()}.tmp`;
+          temporary.push(temp);
+          await writeRecordArchive(cls, pagesOf(tx, cls, registry), now, fileWriter(temp), opts);
+          const { size } = await stat(temp);
+          files[cls] = { temp, path: outPath, bytes: size, sha256: await sha256Of(temp) };
+        }
+      });
+      await putInPlace(sql, dir, files, now, restrictedRevision);
+      return Object.fromEntries(
+        ARCHIVE_CLASSES.map((cls) => [cls, { path: files[cls].path, bytes: files[cls].bytes }]),
+      ) as ArchiveBuildResult;
+    } catch (err) {
+      await Promise.all(temporary.map((t) => rm(t, { force: true }).catch(() => {})));
+      if (!(err instanceof ArchiveOutdated) || attempt === BUILD_ATTEMPTS) throw err;
+      coreLog.warn(`[archive] ${err.message}; building it again`);
+    }
   }
 }

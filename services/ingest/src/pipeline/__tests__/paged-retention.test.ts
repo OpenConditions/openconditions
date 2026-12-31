@@ -1,6 +1,7 @@
 import { createFetchState, heldBuffers, heldBytes } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
 import { repoFeed } from "../../__tests__/helpers/catalog.js";
+import { stubAuthority } from "../../__tests__/helpers/stub-authority.js";
 import { slotOf } from "../../domains.js";
 import { fetchDataRoles } from "../run-fetch.js";
 import { createRoleState } from "../run-types.js";
@@ -22,6 +23,7 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
       src,
       slot: slotOf(src),
       deps: {
+        authority: stubAuthority("heavy"),
         sql: {} as never,
         fetch,
         signal,

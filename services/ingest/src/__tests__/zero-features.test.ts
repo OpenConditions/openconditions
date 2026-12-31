@@ -5,13 +5,14 @@ import { PollSteps } from "../pipeline/poll-steps.js";
 import { finishPoll } from "../pipeline/run-finish.js";
 import type { PollContext } from "../pipeline/run-types.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { stubAuthority, stubPermit } from "./helpers/stub-authority.js";
 
 const AT = "2026-12-28T10:00:00Z";
 const src = repoFeed("be-vlg-mow-charging");
 
 function finishEmpty(skipped: SkipCounts = {}) {
   const recordStatus = vi.fn<PollContext["recordStatus"]>(async () => {});
-  const identity = { at: AT, id: 1 };
+  const identity = { at: AT, id: 1, permit: stubPermit(src.id) };
   const result = finishPoll(
     {
       src,
@@ -20,6 +21,7 @@ function finishEmpty(skipped: SkipCounts = {}) {
       steps: new PollSteps(Date.now()),
       attempt: { ...identity, closed: false },
       deps: {
+        authority: stubAuthority(),
         sql: vi.fn() as never,
         now: () => AT,
         fetch: vi.fn(),

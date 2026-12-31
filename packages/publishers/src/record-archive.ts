@@ -396,15 +396,17 @@ export async function* readRecordArchive(
   }
 }
 
-/** The keys of an archive row an erasure is matched by. */
+/** What a row to take out of a kept archive is matched by. */
 export interface ArchiveRowKey {
   id: string;
   canonicalId: string;
+  sourceId: string;
 }
 
 /**
- * Rewrites one class's archive file without the rows `drop` names — an erased
- * record must not stay in a night's file that is kept — copying every other
+ * Rewrites one class's archive file without the rows `drop` names (an erased
+ * record, or one of a source withheld since, must not stay in a night's file
+ * that is kept), copying every other
  * row as it was written, a bounded row group at a time. Returns how many rows
  * went; when none would, `writer` is never asked for and nothing is written.
  */
@@ -415,8 +417,14 @@ export async function pruneRecordArchive(
   writer: () => Writer,
 ): Promise<number> {
   const file = await asyncBufferFromFile(filePath);
-  const keys = (await parquetReadObjects({ file, columns: ["id", "canonical_id"] })).map(
-    (r): ArchiveRowKey => ({ id: r["id"] as string, canonicalId: r["canonical_id"] as string }),
+  const keys = (
+    await parquetReadObjects({ file, columns: ["id", "canonical_id", "source_id"] })
+  ).map(
+    (r): ArchiveRowKey => ({
+      id: r["id"] as string,
+      canonicalId: r["canonical_id"] as string,
+      sourceId: r["source_id"] as string,
+    }),
   );
   const dropped = keys.filter(drop).length;
   if (dropped === 0) return 0;

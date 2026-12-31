@@ -14,6 +14,13 @@ import { permittedFeed } from "./helpers/catalog.js";
 import { itemStation, lastAttempt, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
 import { defineStubDomain } from "./helpers/stub-importers.js";
 
+/** The requests in order, the items of one sweep by name: those are asked for at once. */
+function asked(requests: readonly string[]): string[] {
+  const sweep = requests.findIndex((r) => r.startsWith("detail:"));
+  if (sweep < 0) return [...requests];
+  return [...requests.slice(0, sweep), ...requests.slice(sweep).sort()];
+}
+
 const FORMAT = "station-details";
 
 /** One fuel station per `detail` payload, a JSON `{ id, lon, lat }`. */
@@ -144,7 +151,7 @@ describe("poll of a feed with a per-item role", () => {
     const h = harness("each-fresh");
     const result = await h.tick(0);
     expect(result.error).toBeUndefined();
-    expect(h.requested).toEqual(["sites", "detail:a", "detail:b"]);
+    expect(asked(h.requested)).toEqual(["sites", "detail:a", "detail:b"]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
 
     // The next day both are due again: the ids come from the new sites payload.
@@ -152,7 +159,7 @@ describe("poll of a feed with a per-item role", () => {
     h.requested.length = 0;
     const next = await h.tick(DAY);
     expect(next.error).toBeUndefined();
-    expect(h.requested).toEqual(["sites", "detail:b", "detail:c"]);
+    expect(asked(h.requested)).toEqual(["sites", "detail:b", "detail:c"]);
   }, 60_000);
 
   it("fetches the other roles before the per-item sweep, so their payloads date from the poll's start", async () => {
@@ -161,7 +168,7 @@ describe("poll of a feed with a per-item role", () => {
     const h = harness("each-order", { status: true });
     const result = await h.tick(0);
     expect(result.error).toBeUndefined();
-    expect(h.requested).toEqual(["sites", "status", "detail:a", "detail:b"]);
+    expect(asked(h.requested)).toEqual(["sites", "status", "detail:a", "detail:b"]);
   }, 60_000);
 
   it("uses the held sites payload when the source is not due", async () => {
@@ -172,7 +179,7 @@ describe("poll of a feed with a per-item role", () => {
     h.answer.ids = ["z"];
     const result = await h.tick(300_000);
     expect(result.error).toBeUndefined();
-    expect(h.requested).toEqual(["detail:a", "detail:b"]);
+    expect(asked(h.requested)).toEqual(["detail:a", "detail:b"]);
   }, 60_000);
 
   it("reads a source more often than its per-item role without sweeping the items again", async () => {
@@ -194,7 +201,7 @@ describe("poll of a feed with a per-item role", () => {
     h.answer.sitesFail = true;
     const result = await h.tick(DAY);
     expect(result.error).toBeUndefined();
-    expect(h.requested).toEqual(["sites", "detail:a", "detail:b"]);
+    expect(asked(h.requested)).toEqual(["sites", "detail:a", "detail:b"]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
   }, 60_000);
 
@@ -205,7 +212,7 @@ describe("poll of a feed with a per-item role", () => {
     const result = await h.tick(0);
     expect(result.error).toBeUndefined();
     expect(result.outcome).toBe("changed");
-    expect(h.requested).toEqual(["sites", "detail:a", "detail:b", "detail:c"]);
+    expect(asked(h.requested)).toEqual(["sites", "detail:a", "detail:b", "detail:c"]);
     expect(await h.liveFeatures()).toEqual(["a", "c"]);
     expect((await h.lastAttempt()).error).toMatch(/detail: 1\/3 items failed/);
 
@@ -227,7 +234,7 @@ describe("poll of a feed with a per-item role", () => {
     expect(result.error).toBeUndefined();
     expect(result.outcome).toBe("changed");
     expect((await h.lastAttempt()).error).toMatch(/detail: 1\/3 items failed/);
-    expect(h.requested).toEqual(["detail:a", "detail:b", "detail:c"]);
+    expect(asked(h.requested)).toEqual(["detail:a", "detail:b", "detail:c"]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
 
     h.requested.length = 0;

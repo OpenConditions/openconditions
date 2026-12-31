@@ -30,8 +30,9 @@ import type { ImporterRunner } from "../importers/runner.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
 import { plainPayloads } from "../pipeline/facts.js";
 import { publishSituations, stampAttribution } from "../pipeline/publish.js";
-import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
+import { createRoleState, type RunResult } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
+import { endAttempts, pollOf, runSource, withdrawAtWrite } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
@@ -387,8 +388,8 @@ describe("hazards alerts through the pipeline", () => {
     // Three messages of one chain: the latest stands for the warning, one
     // situation per hazard it warns of.
     expect(await eccc.live()).toEqual(ECCC_CHAIN);
-    // The days walked: the day before yesterday, yesterday and today.
-    expect(eccc.requested.filter((u) => /\/cap\/\d{8}\/$/.test(u))).toEqual([
+    // The days walked: the day before yesterday, yesterday and today, asked for at once.
+    expect(eccc.requested.filter((u) => /\/cap\/\d{8}\/$/.test(u)).sort()).toEqual([
       "https://dd.example.org/20261006/WXO-DD/alerts/cap/20261006/",
       "https://dd.example.org/20261007/WXO-DD/alerts/cap/20261007/",
       "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/",
@@ -620,7 +621,7 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
     expect(bearers).toEqual(new Set(["Bearer access-1"]));
     const downloads = () => slstr.requested.filter((url) => url.includes("/data/download/2.0.0/"));
     expect(downloads()).toHaveLength(3);
-    expect(downloads()[0]).toBe(
+    expect(downloads()).toContain(
       "https://api.eumetsat.int/data/download/2.0.0/collections/EO%3AEUM%3ADAT%3A0417/products/S3B_SL_2_FRP____20261016T191036_20261016T191336_20261016T200123_0179_125_370______MAR_O_NR_003.SEN3/entry?name=S3B_SL_2_FRP____20261016T191036_20261016T191336_20261016T200123_0179_125_370______MAR_O_NR_003.SEN3%2FFRP_MWIR1km_standard.csv",
     );
     expect(await series()).toBe(14);
@@ -817,6 +818,24 @@ describe("JMA durable worker publication", () => {
     const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
     expect(after!.value).toEqual(before!.value);
     expect((await get("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
+
+    // Withdrawn as it commits, a poll moves neither its state nor its status.
+    clock = "2012-02-14T12:47:00Z";
+    index = `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated></feed>`;
+    const statusRow = () => sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`;
+    const statusBefore = await statusRow();
+    const restore = await withdrawAtWrite(sql, feed.id, "jma_state");
+    try {
+      expect(await runSource(feed, deps)).toMatchObject({ superseded: true, count: 0 });
+    } finally {
+      await restore();
+    }
+    const [kept] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    expect(kept!.value).toEqual(before!.value);
+    expect(await statusRow()).toEqual(statusBefore);
+    const [last] =
+      await sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source=${feed.id} ORDER BY id DESC LIMIT 1`;
+    expect(last!.outcome).toBe("superseded");
     await expect(runSource(repoFeed("jp-jma-alerts"), deps)).rejects.toThrow("bootstrap");
   });
   it("serves complementary earthquake families and independent cancellations through the portable API", async () => {
@@ -1882,16 +1901,13 @@ it("retains newer instructions against fresh-window source clock rollback throug
       "2026-11-09T20:11:15+11:00",
     ),
   );
-  const [attempt] = await sql<
-    { id: number }[]
-  >`SELECT id FROM conditions.source_poll_attempt WHERE source = ${h.feed.id} ORDER BY id DESC LIMIT 1`;
-  const commit = (output: Awaited<ReturnType<typeof parsed>>) =>
+  const commit = async (output: typeof olderParsed) =>
     publishSituations(sql, h.feed, {
       situations: output.situations.map((d) => stampAttribution(d, h.feed, new Date(at))),
       nswRfsOrdering: output.nswRfsOrdering,
       situationsComplete: false,
       rejected: 0,
-      poll: { id: attempt!.id, at },
+      poll: await pollOf(sql, h.feed, at),
       now: at,
       durationMs: 1,
       model: { registry, instanceId: "test.local" },
@@ -1917,6 +1933,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   await expect(commit(invalid)).rejects.toThrow(/model rejected/);
   expect(await durable()).toEqual(newestClock);
   expect(await rows()).toEqual(newestRows);
+  await endAttempts(sql, h.feed.id);
   // Receipt persists after ordinary sweep and physical history/row removal.
   await sweepRecords(sql, {
     now: "2026-11-09T11:00:00Z",

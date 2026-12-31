@@ -17,7 +17,7 @@ import { ImporterError } from "../../importers/child-process.js";
 import type { ImporterRunner } from "../../importers/runner.js";
 
 /** A format of a test's own, with the functions that read it. */
-interface StubFormat {
+export interface StubFormat {
   kind: SlotDescriptor["kind"];
   products: readonly string[];
   roles: SlotDescriptor["roles"];

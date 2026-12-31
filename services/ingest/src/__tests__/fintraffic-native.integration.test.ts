@@ -54,6 +54,10 @@ const fetchFn = (async (url: string) =>
     status: 200,
   })) as unknown as typeof fetch;
 
+/** Commits as a job does whose authority holds. */
+const commit = <T>(write: (tx: postgres.TransactionSql) => Promise<T>) =>
+  sql.begin(write) as Promise<T>;
+
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
@@ -66,6 +70,7 @@ afterAll(async () => {
 describe("updateFintrafficNativeBaselines", () => {
   it("upserts a native VVAPAAS baseline by direction and updates it in place on re-run", async () => {
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: fetchFn,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -95,6 +100,7 @@ describe("updateFintrafficNativeBaselines", () => {
       })) as unknown as typeof fetch;
 
     await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: bumpedFetch,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -131,6 +137,7 @@ describe("updateFintrafficNativeBaselines", () => {
     }) as unknown as typeof fetch;
 
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: flaky,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -147,6 +154,7 @@ describe("updateFintrafficNativeBaselines", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const result = await updateFintrafficNativeBaselines(sql, feed, {
+        commit,
         fetch: async () => response,
         now: () => new Date(),
         batchCap: 50,
@@ -179,6 +187,7 @@ describe("updateFintrafficNativeBaselines", () => {
       }),
     );
     const result = await updateFintrafficNativeBaselines(sql, mixed, {
+      commit,
       fetch: async (url) => {
         if (String(url).includes("/23004/")) return dropped;
         if (String(url).includes("/23001/")) return new Response(constants);
@@ -206,6 +215,7 @@ describe("updateFintrafficNativeBaselines", () => {
       throw new Error("down");
     }) as unknown as typeof fetch;
     const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: bad,
       now: () => new Date(),
       batchCap: 50,
@@ -217,6 +227,7 @@ describe("updateFintrafficNativeBaselines", () => {
     const noRegistry = testFeed({ id: "fi-fintraffic-flow" });
     const transport = vi.fn(fetchFn);
     const { updated } = await updateFintrafficNativeBaselines(sql, noRegistry, {
+      commit,
       fetch: transport,
       now: () => new Date(),
       batchCap: 50,
@@ -229,6 +240,7 @@ describe("updateFintrafficNativeBaselines", () => {
     const ids = Array.from({ length: 5 }, (_, i) => 30000 + i);
     const seen: string[] = [];
     await updateFintrafficNativeBaselines(sql, feed, {
+      commit,
       fetch: trackingFetch(ids, seen),
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 2,
@@ -256,6 +268,7 @@ describe("updateFintrafficNativeBaselines", () => {
     };
 
     await updateFintrafficNativeBaselines(sql, feedWithHeaders, {
+      commit,
       fetch: headerFetch,
       now: () => new Date("2026-07-15T00:00:00Z"),
       batchCap: 50,
@@ -286,6 +299,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       await updateFintrafficNativeBaselines(sql, priorityFeed, {
+        commit,
         fetch: trackingFetch(REGISTRY_IDS, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
@@ -309,6 +323,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       const { updated } = await updateFintrafficNativeBaselines(throwingSql, priorityFeed, {
+        commit,
         fetch: trackingFetch(REGISTRY_IDS, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,
@@ -337,6 +352,7 @@ describe("updateFintrafficNativeBaselines", () => {
 
       const seen: string[] = [];
       await updateFintrafficNativeBaselines(sql, coveredFeed, {
+        commit,
         fetch: trackingFetch(ids, seen),
         now: () => new Date("2026-07-15T00:00:00Z"),
         batchCap: 3,

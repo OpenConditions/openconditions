@@ -14,7 +14,8 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 
 const registry = buildRegistry(productionModules);
@@ -234,6 +235,8 @@ async function publicationSnapshot() {
 }
 
 async function resetPublication() {
+  // The suite's clock is its own: a request an earlier poll cut off is not waited for here.
+  await db.sql`DELETE FROM conditions.dispatch_reservation`;
   metadataMode = "normal";
   correction = failing = missingWind = restricted = missingTu = badZip = overflow = false;
   roles = createRoleState();

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fetch as undiciFetch } from "undici";
-import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
+import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
 import { envInt } from "./env-number.js";
 
 const GB = 1024 * 1024 * 1024;
@@ -34,6 +34,8 @@ export interface DownloadArtifactDeps {
    * validation, per-redirect re-check, and connection pinning.
    */
   fetchImpl?: typeof fetch;
+  /** What every request, redirect hops included, has to pass before it is sent. */
+  dispatch?: DispatchGate;
   /** Max streamed bytes. Default `OPENCONDITIONS_DOWNLOAD_MAX_BYTES` or 8GB. */
   maxBytes?: number;
   /** Overall download timeout (ms). Default `OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS` or 30 min. */
@@ -76,6 +78,7 @@ export async function downloadLargeArtifact(
       ...guardOptionsFromEnv(env),
       maxBytes,
       timeoutMs,
+      ...(deps.dispatch ? { dispatch: deps.dispatch } : {}),
     });
 
   const dir = await mkdtemp(join(deps.tmpDir ?? tmpdir(), "oc-artifact-"));

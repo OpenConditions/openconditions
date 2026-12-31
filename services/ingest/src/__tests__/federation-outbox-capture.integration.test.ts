@@ -11,7 +11,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { publishSituations, writeModel } from "../pipeline/publish.js";
-import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { pollOf, recordPoll } from "./helpers/authority.js";
 import { draft } from "./helpers/flow-series.js";
 import { registry, situationDraft } from "./helpers/situations.js";
 
@@ -47,11 +47,10 @@ async function journal(): Promise<JournalRow[]> {
 
 /** One complete poll of the Autobahn feed, published as the ingest run does. */
 async function poll(situations: Rec[], now: string): Promise<void> {
-  const id = await openPollAttempt(sql, SOURCE, now);
   const { summary } = await publishSituations(sql, src, {
     situations,
     rejected: 0,
-    poll: { at: now, id },
+    poll: await pollOf(sql, src, now),
     durationMs: 1,
     now,
     model: writeModel({ registry, instanceId: INSTANCE }),
@@ -288,7 +287,7 @@ describe("source liveness through the ingest poll status", () => {
         SELECT operation, record_id, txid::text AS txid FROM conditions.federation_outbox
          WHERE source_id = ${LIVE} ORDER BY txid, seq`;
     const at = "2026-09-06T11:00:00.000Z";
-    await upsertSourceStatus(sql, LIVE, { freshnessWindowSec: 600, outcome: "success" });
+    await recordPoll(sql, LIVE, { freshnessWindowSec: 600, outcome: "success" });
     expect(await entries()).toEqual([]);
 
     await sql`
@@ -297,17 +296,16 @@ describe("source liveness through the ingest poll status", () => {
       VALUES ('sub-live', 'peer-live', 'pull',
         ${sql.json({ classes: ["observation", "situation"], properties: ["traffic.speed"], sourceLiveness: true })},
         now(), now())`;
-    await upsertSourceStatus(sql, LIVE, { freshnessWindowSec: 600, outcome: "error", error: "x" });
+    await recordPoll(sql, LIVE, { freshnessWindowSec: 600, outcome: "error", error: "x" });
     expect(await entries()).toEqual([]);
 
-    const id = await openPollAttempt(sql, LIVE, at);
     await publishSituations(
       sql,
       { id: LIVE, freshnessWindowSec: 600 },
       {
         situations: [situationDraft("L1", {}, LIVE)],
         rejected: 0,
-        poll: { at, id },
+        poll: await pollOf(sql, { id: LIVE, freshnessWindowSec: 600 }, at),
         durationMs: 1,
         now: at,
         model: writeModel({ registry, instanceId: INSTANCE }),

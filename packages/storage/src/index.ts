@@ -1,3 +1,4 @@
+export { ATTEMPT_AUTHORIZED } from "./attempt-authority.js";
 export {
   type ColumnSpec,
   DEFAULT_WRITE_BATCH_SIZE,
@@ -13,6 +14,7 @@ export * from "./federation-lapse.js";
 export * from "./federation-liveness.js";
 export * from "./federation-reconcile.js";
 export * from "./fused-rows.js";
+export * from "./instance-state.js";
 export * from "./latest-cache.js";
 export * from "./observation-partitions.js";
 export * from "./observation-rollup.js";
@@ -28,6 +30,7 @@ export { isPeerCopy, type SelectionFacts } from "./record-events.js";
 export * from "./record-rows.js";
 export * from "./revision-retention.js";
 export * from "./shrink.js";
+export * from "./source-policy.js";
 export * from "./sources.js";
 export * from "./sweep.js";
 export * from "./write-observations.js";

@@ -10,8 +10,9 @@ import { expect, it, onTestFinished } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import type { ImporterRunner } from "../importers/runner.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
 import { checkSmnWindow, smnMessages } from "../pipeline/smn-messages.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 

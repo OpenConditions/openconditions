@@ -9,17 +9,6 @@ type PropertyRetention = Pick<Registry, "property">;
 export const MIN_POLLED_VALIDITY_SEC = 1800;
 
 /**
- * SQL for when the last successful poll of the `source_status` row aliased
- * `t` finished (its publication committed), else when it began: what read
- * validity, fusion freshness and freshness flips all date a source by.
- */
-export function lastSuccessEnd(t: string): string {
-  return `COALESCE((SELECT max(pa.finished_at) FROM conditions.source_poll_attempt pa
-                     WHERE pa.source = ${t}.source AND pa.attempted_at = ${t}.last_success_at),
-                   ${t}.last_success_at)`;
-}
-
-/**
  * Whether a reading is current for as long as its source keeps polling: a
  * bulk feed's reading of a change-only property. Such a reading is written
  * once per change and stores no `validUntil`; it is current until
@@ -83,7 +72,8 @@ const peerKey = (peer: string, source: string) => `${peer}\u0000${source}`;
  * The records with the `validUntil` their sources' polling gives them: a
  * reading {@link validWhilePolled} is current until its source's last
  * successful poll finished plus `max(30 min, two of its shortest data
- * cadences)`; one a peer sent, until this instance last received its source
+ * cadences)`, both as that poll was admitted: an interval edited since, a source
+ * no longer catalogued or a failed poll changes nothing about it; one a peer sent, until this instance last received its source
  * from that peer plus that window of the cadence the peer states it polls
  * the source at (`federation_source_receipt`), else of this catalogue's (30
  * min where neither says); a fused reading of a change-only
@@ -110,11 +100,10 @@ export async function withPolledValidity<T extends Rec>(
     // committed), not when it began: a long poll would otherwise commit an
     // already lapsed success.
     const rows = await db.execute<{ source: string; valid_until: Date | string }[]>(
-      `SELECT ss.source, ${lastSuccessEnd("ss")}
-                + make_interval(secs => GREATEST(${MIN_POLLED_VALIDITY_SEC}, 2 * s.cadence_sec)) AS valid_until
+      `SELECT ss.source, ss.accepted_finished_at + make_interval(
+                secs => GREATEST(${MIN_POLLED_VALIDITY_SEC}, 2 * ss.accepted_cadence_sec)) AS valid_until
          FROM conditions.source_status ss
-         JOIN conditions.source s ON s.id = ss.source
-        WHERE ss.source = ANY($1::text[]) AND ss.last_success_at IS NOT NULL`,
+        WHERE ss.source = ANY($1::text[]) AND ss.accepted_finished_at IS NOT NULL`,
       [local],
     );
     for (const r of rows) until.set(r.source, new Date(r.valid_until).getTime());

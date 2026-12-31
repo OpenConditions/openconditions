@@ -4,7 +4,8 @@ import { writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { prepareTaipeiApp, taipeiFeed, taipeiFixture } from "./taipei-fixtures.js";
 
 let db: TestDatabase;

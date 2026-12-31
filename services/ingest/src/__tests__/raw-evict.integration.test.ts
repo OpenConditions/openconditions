@@ -132,7 +132,7 @@ describe("evictRawPayloads", () => {
     }
 
     it("evicts a moved feed's earlier payloads from the old process's directory on the normal schedule", async () => {
-      // Polled by the primary until ten hours ago, by the feeds process since.
+      // Polled by the primary until ten hours ago, by the heavy process since.
       await archive("nl-ndw-flow", "hot", 60, 10);
       await archive("nl-ndw-flow", "hot", 10, 0, "/feed", heavyDir);
 
@@ -151,7 +151,7 @@ describe("evictRawPayloads", () => {
         "held:heavy": 10,
       });
 
-      // Once past the window, every one goes: the source's newest are the feeds process's.
+      // Once past the window, every one goes: the source's newest are the heavy process's.
       const later = { ...policy(), now: NOW + 60 * HOUR };
       await evictRawPayloads(sql, { dir, policy: later, historyDays: 90 });
       expect(await flowBlobs()).toEqual({ "evicted:gone": 60, "held:heavy": 10 });
@@ -256,7 +256,7 @@ describe("evictRawPayloads", () => {
   });
 
   it("over the cap, warns on the sources that lost hot-window payloads", async () => {
-    await sql`INSERT INTO conditions.source_status (source, freshness_window_sec) VALUES ('nl-ndw-events', 900)`;
+    await sql`INSERT INTO conditions.source_status (source) VALUES ('nl-ndw-events')`;
     await archive("nl-ndw-events", "situation", 20);
     const result = await evictRawPayloads(sql, {
       dir,
@@ -271,7 +271,7 @@ describe("evictRawPayloads", () => {
 
   it("keeps a concurrent pin and reports only applied hot-window losses", async () => {
     const source = "nl-ndw-events";
-    await sql`INSERT INTO conditions.source_status (source, freshness_window_sec) VALUES (${source}, 900)`;
+    await sql`INSERT INTO conditions.source_status (source) VALUES (${source})`;
     const hashes = await archive(source, "hot", 4);
     const pinned = hashes[3]!;
     const [cold] = await archive(source, "hot", 1, 60);

@@ -6,7 +6,7 @@ import {
   propagateSegmentSpeed,
   writeSensorObservations,
 } from "../pipeline/segment-speed.js";
-import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { pollOf, recordPoll } from "./helpers/authority.js";
 import {
   bindSite,
   draft,
@@ -509,7 +509,7 @@ describe("declared LoS fusion (Verkehrslage)", () => {
         now: at,
         durationMs: 1,
         rejected: 0,
-        poll: { id: await openPollAttempt(sql, source.id, at), at },
+        poll: await pollOf(sql, source, at),
       });
       expect(summary.rejected).toEqual([]);
     };
@@ -520,7 +520,7 @@ describe("declared LoS fusion (Verkehrslage)", () => {
       await seedSensorSegment(String(segment), `${segment}:f`);
     }
     await poll("2025-12-31T23:55:00.000Z", ["405"]);
-    await upsertSourceStatus(sql, source.id, {
+    await recordPoll(sql, source, {
       outcome: "validated_unchanged",
       networkValidated: true,
       attemptAt: "2025-12-31T23:59:00.000Z",

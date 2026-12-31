@@ -5,8 +5,6 @@ import {
   type CatalogFeed,
   createFetchState,
   type Env,
-  guardedFetch,
-  guardOptionsFromEnv,
   hasCredentials,
   missingCredentials,
 } from "@openconditions/ingest-framework";
@@ -15,6 +13,10 @@ import type postgres from "postgres";
 import { fetch as undiciFetch } from "undici";
 import { assertPermitted, type PermittedFeed } from "./acquisition/permit.js";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
+import { runJob } from "./authority/auxiliary.js";
+import type { WorkAuthority } from "./authority/lease.js";
+import { closeAbandonedAttempts } from "./authority/permit.js";
+import type { Retirements } from "./authority/retirements.js";
 import { feedErrorMessage } from "./feed-error.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
@@ -28,7 +30,7 @@ import { overpassInterpreterUrls } from "./pipeline/osm-import.js";
 import { resolveOsmMaxspeed } from "./pipeline/osm-maxspeed.js";
 import { createParseGate } from "./pipeline/parse-gate.js";
 import { rebindOnBoot } from "./pipeline/rebind.js";
-import type { RunDeps } from "./pipeline/run.js";
+import type { RunDeps, RunResult } from "./pipeline/run.js";
 import {
   createOpenlrClient,
   createRoleState,
@@ -41,9 +43,9 @@ import { refreshSegmentSpeed } from "./pipeline/segment-speed.js";
 import {
   pruneSourcePollAttempts,
   readSourceOperationalStatus,
+  recordUnpolled,
   type SourceOperationalStatus,
   type SourceStatusReader,
-  upsertSourceStatus,
 } from "./pipeline/source-status.js";
 import { bindTravelTimeRoutes, travelTimeRoutingFromEnv } from "./pipeline/travel-time-match.js";
 import { createRawArchive, rawArchiveOptionsFromEnv } from "./raw/archive.js";
@@ -112,13 +114,13 @@ export function createBindingDrain(
   };
 }
 
-/** Run one feed once and record the outcome in the status store. */
+/** Run one feed once and record the outcome in the status store; undefined when it threw. */
 export async function runFeedOnce(
   src: CatalogFeed,
   deps: RunDeps,
   statusStore: FeedStatusStore,
   o: RunFeedOnceDeps = {},
-): Promise<void> {
+): Promise<RunResult | undefined> {
   const run = o.runSource ?? defaultRunSource;
   const now = o.now ?? (() => new Date().toISOString());
   const finishPoll = o.metrics?.startPoll(src);
@@ -127,7 +129,13 @@ export async function runFeedOnce(
     finishPoll?.(result);
     // No endpoint was due: the tick did no poll work, so there is nothing to
     // record; the shared binding queue is drained by the ticks that poll.
-    if (result.notDue) return;
+    if (result.notDue) return result;
+    if (result.refused || result.superseded) {
+      coreLog.info(
+        `[scheduler] ${src.id}: ${result.refused ? `not started (${result.refused.reason})` : "superseded"}`,
+      );
+      return result;
+    }
     if (result.error) {
       // runSource is fault-tolerant and swallows fetch/timeout/DNS/site-table
       // failures, returning {count:0, error} instead of throwing — record
@@ -140,11 +148,13 @@ export async function runFeedOnce(
     }
     // Flow feeds derive congestion situations too, so every poll may have queued work.
     o.bindingDrain?.request();
+    return result;
   } catch (err) {
     const message = feedErrorMessage(src, err, deps.env);
     finishPoll?.({ error: message });
     coreLog.error(`[scheduler] ${src.id}: ${message}`);
     statusStore.recordError(src.id, now(), message);
+    return undefined;
   }
 }
 
@@ -370,10 +380,6 @@ export function validatePrimarySchedules(): void {
   }
 }
 
-function schedulerJob(expression: string, name: string, run: () => Promise<void>): Cron {
-  return new Cron(expression, { catch: true }, singleFlight(`[scheduler] ${name}`, run));
-}
-
 /** What every feed job shares. */
 export interface FeedJobContext {
   sql: Sql;
@@ -388,6 +394,8 @@ export interface FeedJobContext {
   bindingDrain?: Pick<BindingDrain, "request">;
   /** Where the feed's polls are measured. */
   metrics?: FeedMetrics;
+  /** Ends the feed's work here once its approval or definition moved on. */
+  retirements?: Retirements;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -403,6 +411,7 @@ export interface FeedJobContext {
 export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | undefined {
   assertPermitted(feed);
   const { sql, statusStore } = ctx;
+  const { owner } = ctx.deps.authority;
   if (feed.accessMode === "on_demand") return undefined;
   const env = ctx.env ?? process.env;
   if (feed.format === "pun" && feed.disabled) return undefined;
@@ -411,18 +420,22 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
     coreLog.warn(
       `[scheduler] ${feed.domain}/${feed.id}: skipped — set ${missing.join(", ")} to enable`,
     );
-    void upsertSourceStatus(sql, feed.id, {
+    void recordUnpolled(sql, owner, feed.id, {
       freshnessWindowSec: feed.freshnessWindowSec,
       outcome: "missing_configuration",
-      attemptAt: new Date().toISOString(),
-      networkValidated: false,
       error: `missing required configuration: ${missing.join(", ")}`,
     }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: status write failed`, err));
     return undefined;
   }
 
   const cronExpr = feedCron(feed.id, feed.cadenceSec, feed.product);
-  const deps: RunDeps = { ...ctx.deps, env, roles: createRoleState() };
+  const retired = ctx.retirements?.signalFor(feed.id);
+  const deps: RunDeps = {
+    ...ctx.deps,
+    env,
+    roles: createRoleState(),
+    ...(retired ? { retired } : {}),
+  };
   const cacheConfig = createHash("sha256").update(JSON.stringify(feed)).digest("hex");
   const cachePath =
     feed.format === "dwd-cdc-10min"
@@ -434,15 +447,14 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
     if (running) {
       coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
       ctx.metrics?.skipOverlap(feed);
-      void upsertSourceStatus(sql, feed.id, {
+      void recordUnpolled(sql, owner, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: "skipped_overlap",
-        attemptAt: new Date().toISOString(),
-        networkValidated: false,
       }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
     running = true;
+    let result: RunResult | undefined;
     try {
       if (cachePath && !loaded) {
         const cache = await loadAcquisitionCache(cachePath, cacheConfig);
@@ -455,13 +467,15 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
         });
         loaded = true;
       }
-      await runFeedOnce(feed, deps, statusStore, {
+      result = await runFeedOnce(feed, deps, statusStore, {
         ...(ctx.bindingDrain ? { bindingDrain: ctx.bindingDrain } : {}),
         ...(ctx.metrics ? { metrics: ctx.metrics } : {}),
         ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
       });
     } finally {
-      if (cachePath && deps.roles && deps.fetchState) {
+      // A poll that lost its authority leaves nothing behind, on disk neither.
+      const kept = !result?.superseded && !retired?.aborted;
+      if (cachePath && kept && deps.roles && deps.fetchState) {
         await saveAcquisitionCache(cachePath, cacheConfig, deps.roles, deps.fetchState).catch(
           (error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
         );
@@ -473,6 +487,7 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
     const work = run();
     return ctx.inFlight?.track(work) ?? work;
   });
+  retired?.addEventListener("abort", () => job.stop(), { once: true });
   ctx.metrics?.schedule(feed);
   coreLog.info(
     `[scheduler] registered ${feed.domain}/${feed.id} every ${feed.cadenceSec}s (${cronExpr})`,
@@ -481,6 +496,10 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
 }
 
 export interface SchedulerOptions {
+  /** The role every job runs under. */
+  authority: WorkAuthority;
+  /** Ends single feeds' work while the process runs on. */
+  retirements?: Retirements;
   /** The key the OAuth2 grants' tokens are sealed with in the database. */
   secretsKey: SecretsKey;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
@@ -499,7 +518,7 @@ export interface SchedulerOptions {
  * Starts one job per feed `plan` has this process poll and, on the primary,
  * the work one process of a deployment runs: the binding queue's drain, the
  * segment-speed refresh, poll-history pruning, the nightly and weekly jobs and
- * the boot rebind. A feeds process's polls leave their binding work queued for
+ * the boot rebind. A heavy process's polls leave their binding work queued for
  * the primary's next drain. The jobs contact no publisher the plan does not
  * name; the catalogue in it is only read for shared settings. Any scheduled feed whose last
  * durable network success and last recorded attempt are absent or at least one
@@ -518,11 +537,21 @@ export function startScheduler(
   opts: SchedulerOptions,
 ): () => void {
   const primary = plan.role === "primary";
-  const { inFlight } = opts;
+  const { inFlight, authority } = opts;
   const jobs: Cron[] = [];
+  const jobDeps = {
+    sql: maintenanceSql,
+    authority,
+    fetch: undiciFetch as unknown as typeof fetch,
+  };
   const scheduled: { feed: CatalogFeed; job: Cron }[] = [];
   const cancelCatchUps: (() => void)[] = [];
   let stopped = false;
+  /** A job of the role: it does not begin once the role is in doubt. */
+  const schedulerJob = (expression: string, name: string, run: () => Promise<void>): Cron => {
+    const once = singleFlight(`[scheduler] ${name}`, run);
+    return new Cron(expression, { catch: true }, () => (authority.assured ? once() : undefined));
+  };
   const punShutdown = new AbortController();
   const openlrClient = createOpenlrClient();
   const raw = createRawArchive(sql, rawArchiveOptionsFromEnv());
@@ -550,6 +579,7 @@ export function startScheduler(
       deps: {
         sql,
         fetch: undiciFetch as unknown as typeof fetch,
+        authority,
         now: () => new Date().toISOString(),
         openlrClient,
         // Keep raw capture out of JMA's dedicated acquisition path.
@@ -560,6 +590,7 @@ export function startScheduler(
       },
       ...(inFlight ? { inFlight } : {}),
       ...(bindingDrain ? { bindingDrain } : {}),
+      ...(opts.retirements ? { retirements: opts.retirements } : {}),
       ...(opts.metrics ? { metrics: opts.metrics } : {}),
       ...(opts.runSource ? { runSource: opts.runSource } : {}),
     });
@@ -605,9 +636,6 @@ export function startScheduler(
 
   if (!primary) return stop;
 
-  // Same egress-guarded dispatcher the per-feed jobs use, reused for the
-  // low-frequency Fintraffic native-baseline refresh below.
-  const guarded = guardedFetch(undiciFetch as unknown as typeof fetch, guardOptionsFromEnv());
   // Use the same interpreters as the on-demand OpenStreetMap feeds.
   const overpassUrl = overpassInterpreterUrls(plan.catalog.credentials);
 
@@ -642,6 +670,9 @@ export function startScheduler(
   // Poll history is independent of publishing a source's records. Keep each
   // cleanup bounded and single-flight, including during a catch-up backlog.
   const pollHistoryJob = schedulerJob(POLL_HISTORY_CRON, "source-poll retention", async () => {
+    // A worker that stopped for good closes nothing itself.
+    const abandoned = await closeAbandonedAttempts(maintenanceSql);
+    if (abandoned > 0) coreLog.warn(`[scheduler] closed ${abandoned} abandoned poll attempt(s)`);
     const { deleted } = await pruneSourcePollAttempts(maintenanceSql);
     if (deleted > 0) coreLog.info(`[scheduler] pruned ${deleted} old source-poll attempt(s)`);
   });
@@ -650,12 +681,16 @@ export function startScheduler(
   const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
     for (const feed of plan.baseline) {
       if (feed.format !== "fintraffic-tms" || !hasCredentials(feed)) continue;
-      const { updated } = await updateFintrafficNativeBaselines(maintenanceSql, feed, {
-        fetch: guarded,
-        now: () => new Date(),
-        batchCap: 200,
-      });
-      coreLog.info(`[scheduler] fintraffic native baselines: ${updated} updated`);
+      const native = await runJob(jobDeps, { feed }, ({ fetch, commit }) =>
+        updateFintrafficNativeBaselines(maintenanceSql, feed, {
+          fetch,
+          commit,
+          now: () => new Date(),
+          batchCap: 200,
+        }),
+      );
+      if (native)
+        coreLog.info(`[scheduler] fintraffic native baselines: ${native.updated} updated`);
     }
     const { upserted } = await deriveBaselines(maintenanceSql);
     coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
@@ -663,13 +698,17 @@ export function startScheduler(
     // Fills sensors that still lack any baseline (native/derived always win —
     // this only runs after both, so it never clobbers a better method). Off
     // unless the operator turned it on: the plan then names the sources.
-    const osm = await resolveOsmMaxspeed(maintenanceSql, plan.maxspeedSources, {
-      fetch: guarded,
-      now: () => new Date().toISOString(),
-      batchCap: 200,
-      overpassUrl,
-    });
-    coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
+    if (plan.maxspeedSources.length === 0) return;
+    const osm = await runJob(jobDeps, { name: "@osm-maxspeed" }, ({ fetch, commit }) =>
+      resolveOsmMaxspeed(maintenanceSql, plan.maxspeedSources, {
+        fetch,
+        commit,
+        now: () => new Date().toISOString(),
+        batchCap: 200,
+        overpassUrl,
+      }),
+    );
+    if (osm) coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
   });
   coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
@@ -713,11 +752,15 @@ export function startScheduler(
 
   if (segmentCron) {
     const segmentJob = schedulerJob(segmentCron, "segment rebuild", async () => {
-      const counts = await runSegmentRebuild(maintenanceSql, {
-        fetch: guarded,
-        now: () => new Date().toISOString(),
-        overpassUrl,
-      });
+      const counts = await runJob(jobDeps, { name: "@road-graph" }, ({ fetch, gate }) =>
+        runSegmentRebuild(maintenanceSql, {
+          fetch,
+          gate,
+          now: () => new Date().toISOString(),
+          overpassUrl,
+        }),
+      );
+      if (!counts) return;
       coreLog.info(
         `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
           `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,

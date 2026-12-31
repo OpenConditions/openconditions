@@ -3,11 +3,22 @@ import type postgres from "postgres";
 import { describe, expect, it, vi } from "vitest";
 import { runSource } from "../pipeline/run.js";
 import { testFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
+
+vi.mock("../authority/permit.js", async (original) =>
+  (await import("./helpers/stub-authority.js")).admittingAll(await original()),
+);
+vi.mock("../authority/dispatch.js", async () =>
+  (await import("./helpers/stub-authority.js")).sendingAll(),
+);
+vi.mock("../pipeline/source-status.js", async (original) => ({
+  ...(await original<typeof import("../pipeline/source-status.js")>()),
+  recordAttempt: vi.fn(async () => {}),
+}));
 
 /**
  * A sql double whose transaction opener throws if the pipeline ever reaches
- * the publication. Every statement answers with one row, as opening the
- * poll's attempt does.
+ * the publication. Every statement answers with one row.
  */
 const noSwapSql = Object.assign(
   ((..._args: unknown[]) => Promise.resolve([{ id: "1" }])) as unknown as Record<string, unknown>,
@@ -31,6 +42,7 @@ describe("runSource egress guard", () => {
   it("blocks a feed pointing at the metadata IP and preserves last-good (no publication)", async () => {
     const upstream = vi.fn(async () => new Response("secret", { status: 200 }));
     const res = await runSource(blockedFeed("http://169.254.169.254/latest/meta-data"), {
+      authority: stubAuthority(),
       sql: noSwapSql,
       fetch: upstream,
       now: () => new Date().toISOString(),
@@ -56,6 +68,7 @@ describe("runSource egress guard", () => {
     // here it would throw, and runSource would swallow it into count:0 without
     // seenHosts ever being populated by our fake.
     await runSource(blockedFeed("https://feed.this-host-does-not-exist.invalid/feed.json"), {
+      authority: stubAuthority(),
       sql: noSwapSql,
       fetch: upstream,
       now: () => new Date().toISOString(),

@@ -7,18 +7,45 @@ import {
   hasCredentials,
 } from "@openconditions/ingest-framework";
 import type { KindClass, Registry } from "@openconditions/model";
+import { readSourceStandings } from "@openconditions/storage";
 import type postgres from "postgres";
 import { isPermitted } from "../acquisition/permit.js";
 import { slotOf } from "../domains.js";
 import type { InFlight } from "../shutdown.js";
-import { type CellOutcome, type FetchCellDeps, fetchCell } from "./fetch-cell.js";
+import { SearchBudget } from "./budget.js";
+import { type CellInterest, type CellOutcome, type FetchCellDeps, wantCell } from "./fetch-cell.js";
 import { cellState, readLedger } from "./ledger.js";
 
 type BBox = [number, number, number, number];
 
-/** Why an on-demand source did not answer a read in full. */
+/**
+ * Why an on-demand source did not answer a read in full: the area has more cells
+ * than one read may ask for (a smaller one helps), its request limit is spent
+ * (time helps), its fetch `failed`, the read did not wait long enough
+ * (`deadline`), this process may not ask the publisher now (`unavailable`), a
+ * credential is missing (`missing_configuration`), or its answer itself falls
+ * short, now and on every read until it expires: the publisher cut it
+ * (`capped`) or some of its records could not be used (`partial`).
+ */
 type OnDemandShortfall =
-  "too_many_cells" | "limited" | "failed" | "deadline" | "missing_configuration";
+  | "too_many_cells"
+  | "limited"
+  | "failed"
+  | "deadline"
+  | "unavailable"
+  | "missing_configuration"
+  | "capped"
+  | "partial";
+
+interface SourceCoverage {
+  id: string;
+  complete: boolean;
+  reason?: OnDemandShortfall;
+  /** The publisher answered, and has nothing in the read's area. */
+  empty?: true;
+  /** What the source answered for part of the area before has expired and was not renewed. */
+  stale?: true;
+}
 
 /** Which on-demand sources a read's area was complete for. */
 export interface OnDemandCoverage {
@@ -28,7 +55,7 @@ export interface OnDemandCoverage {
    * the read partial.
    */
   partial: boolean;
-  sources: { id: string; complete: boolean; reason?: OnDemandShortfall }[];
+  sources: SourceCoverage[];
 }
 
 /** What a read asks for: the area, the class it lists, and the kinds, properties or domain it filters by. */
@@ -50,6 +77,8 @@ export interface ReadThroughQuery {
 export interface ReadThroughDeps extends FetchCellDeps {
   /** How long the read waits for its fetches before it answers from storage. */
   deadlineMs: number;
+  /** The most requests the whole read may cause; default {@link MAX_REQUESTS_PER_READ}. */
+  maxRequests?: number;
   /** Tracks each cell fetch, so shutdown waits for one the read left running. */
   inFlight?: Pick<InFlight, "track">;
 }
@@ -114,16 +143,16 @@ function answers(feed: CatalogFeed, q: ReadThroughQuery, registry: Registry): bo
   return true;
 }
 
-/** A cell fetch whose outcome is known once it settles. */
-interface Pending {
+/** One cell of a read: what is stored for it, or the fetch the read waits for. */
+interface CellRead {
   outcome?: CellOutcome;
-  settled: Promise<void>;
+  /** It was answered before, and that answer no longer holds. */
+  answeredBefore: boolean;
+  interest?: CellInterest;
 }
 
-/** What one source's part of a read came to: its report now, or the cells it waits for. */
-type Plan =
-  | { id: string; report: OnDemandShortfall | "complete" }
-  | { id: string; pending: Pending[]; backoff: boolean };
+/** What one source's part of a read came to: its report now, or its cells. */
+type Plan = { id: string; report: OnDemandShortfall } | { id: string; cells: CellRead[] };
 
 /**
  * Brings the on-demand sources a bbox read touches up to date before it is
@@ -144,12 +173,14 @@ type Plan =
  *   `onDemand.maxCellsPerRead` fetches none (`too_many_cells`), counted
  *   before any cell is built or the ledger read;
  * - otherwise the cells are read from the ledger, and every stale cell not
- *   backing off from a failure is fetched
- *   (`fetchCell`), in id order while the source's tokens last; the rest are
- *   `limited`; a failed or backing-off cell makes the source `failed`.
- * The read waits up to `deadlineMs`. A fetch still running then goes on and
- * writes when it lands; its source is reported `deadline`, as is a source
- * whose cell another process has claimed and is fetching. No upstream or
+ *   backing off from a failure is wanted (`wantCell`), in id order. The read
+ *   has one budget of requests for all its sources: the cells past it are
+ *   `too_many_cells` as well, and past the source's own tokens `limited`.
+ * The read waits up to `deadlineMs`. A fetch whose request is under way then goes
+ * on and writes when it lands; one that has not begun is dropped unless another
+ * read waits for it. Its source is reported `deadline`, as is a source
+ * whose cell another process is fetching. What a stored answer lacks is
+ * reported with it for as long as it is served. No upstream or
  * fetch error fails the read: each is logged and reported here.
  */
 export async function readThrough(
@@ -162,17 +193,16 @@ export async function readThrough(
   // What a source said in the past is not fetched now.
   if (q.at !== undefined && q.at < now) return undefined;
   const env = deps.env ?? process.env;
-  const sources = catalog.feeds.flatMap((feed) => {
+  const candidates = catalog.feeds.flatMap((feed) => {
     if (feed.accessMode !== "on_demand" || feed.onDemand === undefined || feed.disabled) return [];
     if (!isPermitted(feed)) return [];
-    if (q.scope !== "operator" && feed.restricted) return [];
     if (q.sources !== undefined && !q.sources.includes(feed.id)) return [];
     const bbox = feed.coverage.bbox;
     const area = bbox === undefined ? undefined : clip(q.bbox, bbox);
     if (area === undefined || !answers(feed, q, deps.registry)) return [];
     return [{ feed, area, onDemand: feed.onDemand }];
   });
-  if (sources.length === 0) return undefined;
+  if (candidates.length === 0) return undefined;
 
   // One deadline for planning and fetching. A late ledger must not start new
   // work after the response, but already-started fetches can still publish.
@@ -181,8 +211,15 @@ export async function readThrough(
     timer = setTimeout(() => resolve(undefined), deps.deadlineMs);
     timer.unref();
   });
+  const track = <T>(work: Promise<T>) => deps.inFlight?.track(work) ?? work;
+  const budget = new SearchBudget(deps.maxRequests);
   let plans: Plan[];
   try {
+    const sources =
+      q.scope === "operator"
+        ? candidates
+        : await publicSources(sql, candidates, (work) => Promise.race([track(work), deadline]));
+    if (sources.length === 0) return undefined;
     plans = await Promise.all(
       sources.map(async ({ feed, area, onDemand }): Promise<Plan> => {
         const id = feed.id;
@@ -191,39 +228,42 @@ export async function readThrough(
           return { id, report: "too_many_cells" };
         }
         try {
-          const cells = cellsCovering(area, onDemand.cellDeg);
+          const cells = cellsCovering(area, onDemand.cellDeg).sort((a, b) =>
+            a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+          );
           const reading = readLedger(
             sql,
             id,
             cells.map((c) => c.id),
           );
-          const ledger = await Promise.race([deps.inFlight?.track(reading) ?? reading, deadline]);
+          const ledger = await Promise.race([track(reading), deadline]);
           if (!ledger) return { id, report: "deadline" };
-          const states = cells.map((cell) => ({
-            cell,
-            state: cellState(ledger.get(cell.id), now),
-          }));
-          const stale = states.filter((s) => s.state !== "fresh");
-          if (stale.length === 0) return { id, report: "complete" };
-          const due = stale
-            .filter((s) => s.state === "due")
-            .map((s) => s.cell)
-            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-          const pending = due.map((cell): Pending => {
-            const p: Pending = { settled: Promise.resolve() };
-            const fetched = fetchCell(sql, feed, cell, deps);
-            p.settled = (deps.inFlight?.track(fetched) ?? fetched).then(
-              (outcome) => {
-                p.outcome = outcome;
-              },
-              (err: unknown) => {
-                coreLog.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
-                p.outcome = "failed";
-              },
-            );
-            return p;
-          });
-          return { id, pending, backoff: stale.length > due.length };
+          return {
+            id,
+            cells: cells.map((cell): CellRead => {
+              const entry = ledger.get(cell.id);
+              const state = cellState(entry, now);
+              if (state === "fresh" && entry?.answer) {
+                return { outcome: entry.answer, answeredBefore: false };
+              }
+              const read: CellRead = { answeredBefore: entry?.answer != null };
+              if (state === "backoff") return { ...read, outcome: "failed" };
+              const interest = wantCell(sql, feed, cell, deps, budget);
+              read.interest = interest;
+              void track(
+                interest.outcome.then(
+                  (outcome) => {
+                    read.outcome = outcome;
+                  },
+                  (err: unknown) => {
+                    coreLog.error(`[on-demand] ${id} cell ${cell.id}: fetch failed`, err);
+                    read.outcome = "failed";
+                  },
+                ),
+              );
+              return read;
+            }),
+          };
         } catch (err) {
           coreLog.error(`[on-demand] ${id}: read-through failed`, err);
           return { id, report: "failed" };
@@ -231,18 +271,23 @@ export async function readThrough(
       }),
     );
 
-    const waiting = plans.flatMap((p) => ("pending" in p ? p.pending.map((c) => c.settled) : []));
-    if (waiting.length > 0) await Promise.race([Promise.all(waiting), deadline]);
+    const interests = plans.flatMap((p) =>
+      "cells" in p ? p.cells.flatMap((c) => c.interest ?? []) : [],
+    );
+    const landed = Promise.allSettled(interests.map((i) => i.outcome));
+    if (interests.length > 0) await Promise.race([landed, deadline]);
+    // What has not begun by now is only fetched for a read that still waits.
+    for (const interest of interests) interest.leave();
   } finally {
     clearTimeout(timer);
   }
 
-  const reports = plans.map((plan): OnDemandCoverage["sources"][number] => {
-    const reason = "report" in plan ? plan.report : shortfallOf(plan.pending, plan.backoff);
-    return reason === "complete"
-      ? { id: plan.id, complete: true }
-      : { id: plan.id, complete: false, reason };
-  });
+  const reports = plans.map(
+    (plan): SourceCoverage =>
+      "report" in plan
+        ? { id: plan.id, complete: false, reason: plan.report }
+        : coverageOf(plan.id, plan.cells),
+  );
   // A source that cannot run for want of configuration will not answer however
   // long the client waits or far it zooms in, so it is listed but is no gap.
   const partial = reports.some((r) => !r.complete && r.reason !== "missing_configuration");
@@ -250,13 +295,47 @@ export async function readThrough(
 }
 
 /**
- * Why a source's fetched cells fell short, or `complete`: a cell refused for
- * want of tokens first (it will not land soon), then a failed or backing-off
- * cell, then one still running at the deadline, here or in another process.
+ * The sources a public read may ask: none the instance withholds from the public
+ * now, which an operator can decide while the service runs. None at all when
+ * that cannot be read in time.
  */
-function shortfallOf(cells: readonly Pending[], backoff: boolean): OnDemandShortfall | "complete" {
-  if (cells.some((c) => c.outcome === "limited")) return "limited";
-  if (backoff || cells.some((c) => c.outcome === "failed")) return "failed";
-  if (cells.some((c) => c.outcome === undefined || c.outcome === "busy")) return "deadline";
-  return "complete";
+async function publicSources<T extends { feed: CatalogFeed }>(
+  sql: postgres.Sql,
+  sources: readonly T[],
+  inTime: <R>(work: Promise<R>) => Promise<R | undefined>,
+): Promise<T[]> {
+  const open = sources.filter(({ feed }) => !feed.restricted);
+  if (open.length === 0) return [];
+  const standings = await inTime(
+    readSourceStandings(
+      sql,
+      open.map(({ feed }) => feed.id),
+    ),
+  );
+  if (standings === undefined) return [];
+  return open.filter(({ feed }) => standings.get(feed.id)?.restricted !== true);
+}
+
+/** What a source's cells came to, the shortfall a reader can do most about first. */
+const SHORTFALLS: readonly [OnDemandShortfall, (cell: CellRead) => boolean][] = [
+  ["too_many_cells", (c) => c.outcome === "over_budget"],
+  ["limited", (c) => c.outcome === "limited"],
+  ["failed", (c) => c.outcome === "failed"],
+  ["unavailable", (c) => c.outcome === "unavailable"],
+  // Still running at the deadline, here or in another process.
+  ["deadline", (c) => c.outcome === undefined || c.outcome === "busy"],
+  ["capped", (c) => c.outcome === "capped"],
+  ["partial", (c) => c.outcome === "partial"],
+];
+
+const ANSWERS: ReadonlySet<unknown> = new Set(["complete", "empty", "capped", "partial"]);
+
+function coverageOf(id: string, cells: readonly CellRead[]): SourceCoverage {
+  const reason = SHORTFALLS.find(([, falls]) => cells.some(falls))?.[0];
+  const stale = cells.some((c) => c.answeredBefore && !ANSWERS.has(c.outcome));
+  if (reason === undefined) {
+    const empty = cells.length > 0 && cells.every((c) => c.outcome === "empty");
+    return { id, complete: true, ...(empty ? { empty } : {}) };
+  }
+  return { id, complete: false, reason, ...(stale ? { stale } : {}) };
 }

@@ -11,6 +11,7 @@ import {
 } from "@openconditions/test-database/profile";
 import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
+import { approveFeed, testAuthority } from "../__tests__/helpers/authority.js";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { loadIngestCatalog } from "../domains.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
@@ -164,7 +165,10 @@ export async function runRestrictionSmokeWithDatabase(
       // the changed rows itself, so no second binding pass is issued — a
       // redundant pass would report every record as unchanged and hide the
       // result of the real one.
+      const authority = await testAuthority(sql);
+      await approveFeed(sql, feed);
       const run = await runSource(feed, {
+        authority,
         sql,
         fetch: (await import("undici")).fetch as unknown as typeof fetch,
         now: () => checkedAt,

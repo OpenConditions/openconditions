@@ -11,10 +11,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import {
   archiveKeepNights,
   buildDailyArchive,
-  pruneErasedArchives,
+  pruneWithdrawnArchives,
 } from "../pipeline/archive-build.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 async function archiveDirectory() {
   const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
@@ -163,8 +164,7 @@ describe("nightly static archive", () => {
       ["nl-polled", "2026-09-07T03:28:00.000Z"],
       ["nl-stopped", "2026-09-07T01:00:00.000Z"],
     ] as const) {
-      await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-        VALUES (${source}, ${lastSuccess}, 300)`;
+      await succeededAt(sql, source, lastSuccess, { freshnessWindowSec: 300 });
     }
     const dir = await archiveDirectory();
     const result = await buildDailyArchive(sql, {
@@ -247,13 +247,13 @@ describe("nightly static archive", () => {
         tombstoned_at = '2026-09-07T09:00:00Z',
         record = jsonb_set(record, '{provenance,originChain}', '[{"instanceId":"peer.example"}]')
         WHERE id = 'oc:situation:de-autobahn-events:kept'`;
-      expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
+      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
       await sql`
         INSERT INTO conditions.federation_tombstone
           (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
         SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', '2026-09-07T09:00:00Z', '2026-10-07T09:00:00Z'
           FROM conditions.situation WHERE id = 'oc:situation:de-autobahn-events:erased'`;
-      expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
+      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
       const latest = path.join(dir, "archive-situation.parquet");
       const dated = path.join(dir, "archive-situation-2026-09-07.parquet");
       expect(await readIds(latest)).toEqual(["oc:situation:de-autobahn-events:kept"]);
@@ -263,7 +263,7 @@ describe("nightly static archive", () => {
         sha256: await sha256Of(dated),
         bytes: (await stat(dated)).size,
       });
-      expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
+      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
     }
@@ -285,25 +285,25 @@ describe("nightly static archive", () => {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
       const dated = path.join(dir, "archive-situation-2026-09-07.parquet");
       await erase("erased", "2026-09-07T09:00:00Z");
-      expect(await pruneErasedArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
+      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
 
       // A file the night's scan would choke on proves it is not read again.
       const good = await readFile(dated);
       await writeFile(dated, "not parquet");
       const failed = vi.spyOn(console, "error").mockImplementation(() => {});
       try {
-        expect(await pruneErasedArchives(sql, dir, "2026-09-08T10:00:00Z")).toBe(0);
+        expect(await pruneWithdrawnArchives(sql, dir, "2026-09-08T10:00:00Z")).toBe(0);
         expect(failed).not.toHaveBeenCalled();
 
         // A new erasure is scanned for, and stays pending while a file fails.
         await erase("later", "2026-09-08T11:00:00Z");
-        expect(await pruneErasedArchives(sql, dir, "2026-09-08T12:00:00Z")).toBe(0);
+        expect(await pruneWithdrawnArchives(sql, dir, "2026-09-08T12:00:00Z")).toBe(0);
         expect(failed).toHaveBeenCalled();
       } finally {
         failed.mockRestore();
       }
       await writeFile(dated, good);
-      expect(await pruneErasedArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
+      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
       expect(await readIds(dated)).toEqual(["oc:situation:de-autobahn-events:kept"]);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
@@ -327,7 +327,7 @@ describe("nightly static archive", () => {
       await writeFile(path.join(dir, "archive-situation-2026-09-09.parquet"), "not parquet");
       const failed = vi.spyOn(console, "error").mockImplementation(() => {});
       try {
-        expect(await pruneErasedArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
+        expect(await pruneWithdrawnArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
         expect(failed).not.toHaveBeenCalled();
       } finally {
         failed.mockRestore();

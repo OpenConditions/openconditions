@@ -22,7 +22,7 @@ import { rawTierFor } from "../raw/tiers.js";
 import { plainPayloads } from "./facts.js";
 import { LARGE_PAYLOAD_BYTES, payloadBytes } from "./parse-gate.js";
 import type { WriteModel } from "./publish.js";
-import type { RunResult } from "./run-types.js";
+import type { PollAttempt, RunResult } from "./run-types.js";
 import type { SourcePollOutcome } from "./source-status.js";
 
 type Rec = Record<string, unknown>;
@@ -246,7 +246,6 @@ export async function runGeonet(
   deps: {
     sql: postgres.Sql;
     fetch: typeof fetch;
-    now: () => string;
     model: WriteModel;
     signal?: AbortSignal;
     raw?: RawArchive;
@@ -254,16 +253,16 @@ export async function runGeonet(
     /** The size from which the reader decodes the acquisition again; tests lower it. */
     recheckBytes?: number;
   },
+  { id: attempt, at, permit }: PollAttempt,
 ): Promise<RunResult> {
   // Acquisition is also used by the domain-only checker, which has no storage build.
   const { openSourcePublication, tombstoneRecords, writeSnapshotIn } = await import(
     "@openconditions/storage"
   );
   const { stampAttribution } = await import("./publish.js");
-  const { openPollAttempt, upsertSourceStatus } = await import("./source-status.js");
+  const { recordAttempt, upsertSourceStatus } = await import("./source-status.js");
+  const { guardEffects, WorkSuperseded } = await import("../authority/permit.js");
   const started = Date.now();
-  const at = deps.now();
-  const attempt = await openPollAttempt(deps.sql, src.id, at);
   try {
     const [prior] = await deps.sql<
       { covered_until: string; revisions: RevisionState }[]
@@ -286,7 +285,7 @@ export async function runGeonet(
         const tier = rawTierFor(src, "feed");
         if (deps.raw && tier)
           await deps.raw.capture(
-            { sourceId: src.id, fetchId: attempt, fetchedAt: new Date(at), tier, url },
+            { sourceId: src.id, fetchId: attempt, fetchedAt: new Date(at), tier, url, permit },
             body,
             { url, sha256: createHash("sha256").update(body).digest("hex"), bytes: body.length },
           );
@@ -352,7 +351,7 @@ export async function runGeonet(
       >`SELECT count(*)::int AS n FROM conditions.situation WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
       const n = countRow?.n ?? 0;
       const outcome: SourcePollOutcome = n > 0 ? "changed" : "complete_empty";
-      await upsertSourceStatus(tx, src.id, {
+      const terminal = await upsertSourceStatus(tx, src.id, {
         freshnessWindowSec: src.freshnessWindowSec,
         outcome,
         attemptAt: at,
@@ -368,6 +367,7 @@ export async function runGeonet(
           rejected: 0,
         },
       });
+      await guardEffects(tx, permit, terminal);
       return { counts: result.counts, outcome };
     });
     return {
@@ -379,12 +379,12 @@ export async function runGeonet(
       outcome: summary.outcome,
     };
   } catch (err) {
+    if (err instanceof WorkSuperseded || deps.signal?.aborted) throw err;
     const error = err instanceof Error ? err.message : String(err);
-    await upsertSourceStatus(deps.sql, src.id, {
+    await recordAttempt(deps.sql, permit, {
       freshnessWindowSec: src.freshnessWindowSec,
       outcome: "error",
       attemptAt: at,
-      attemptId: attempt,
       error,
     });
     return { count: 0, durationMs: Date.now() - started, error };

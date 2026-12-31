@@ -11,16 +11,23 @@ import type { RunResult } from "../pipeline/run.js";
 import type { SourceOperationalStatus } from "../pipeline/source-status.js";
 import { runFeedOnce, scheduleFeed } from "../scheduler.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/source-status.js")>()),
-  upsertSourceStatus: vi.fn(async () => {}),
+  recordUnpolled: vi.fn(async () => {}),
 }));
 
 const TOKEN = "t".repeat(32);
 const feed = testFeed({ id: "demo" });
 const labels = 'feed="demo",domain="roads"';
-const deps = { sql: {} as never, fetch: vi.fn(), now: () => "2026-12-28T00:00:00.000Z", env: {} };
+const deps = {
+  authority: stubAuthority(),
+  sql: {} as never,
+  fetch: vi.fn(),
+  now: () => "2026-12-28T00:00:00.000Z",
+  env: {},
+};
 
 function scheduled(): FeedMetrics {
   const metrics = new FeedMetrics();

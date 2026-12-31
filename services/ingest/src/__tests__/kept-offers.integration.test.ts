@@ -8,7 +8,8 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 const base = repoFeed("fr-irve-charging");

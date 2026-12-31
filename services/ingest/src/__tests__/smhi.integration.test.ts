@@ -13,7 +13,8 @@ import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { attributionStamp, publishFeatures } from "../pipeline/publish.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { endAttempts, pollOf, runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 import { registry } from "./helpers/situations.js";
@@ -210,8 +211,6 @@ test("real worker/API publication, correction, acquisition rollback, membership 
     cadenceSec: 600,
     reference: {},
   });
-  const [attempt] =
-    await db.sql`SELECT id FROM conditions.source_poll_attempt WHERE source = ${feed.id} ORDER BY id DESC LIMIT 1`;
   for (const invalid of ["component", "observation"]) {
     const stamp = attributionStamp(feed, new Date(clock));
     const output = {
@@ -227,7 +226,7 @@ test("real worker/API publication, correction, acquisition rollback, membership 
         output,
         atomicCoherence: true,
         rejected: 0,
-        poll: { id: Number(attempt!.id), at: clock },
+        poll: await pollOf(db.sql, feed, clock),
         durationMs: 0,
         now: clock,
         model: { registry, instanceId: "test.local" },
@@ -235,6 +234,7 @@ test("real worker/API publication, correction, acquisition rollback, membership 
     ).rejects.toThrow(/SMHI.*reject/);
     expect(await stored()).toEqual(baseline);
   }
+  await endAttempts(db.sql, feed.id);
   revision = false;
   missing = true;
   feed.license = "ODbL-1.0";

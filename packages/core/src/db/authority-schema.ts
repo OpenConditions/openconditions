@@ -1,0 +1,125 @@
+import { enumCheckSql } from "@openconditions/model";
+import { sql } from "drizzle-orm";
+import { bigint, check, index, integer, primaryKey, smallint, text } from "drizzle-orm/pg-core";
+import { conditionsSchema, tstz } from "./columns.js";
+
+/**
+ * What one ingest process of a deployment does: the `primary` serves the API,
+ * runs the work only one process may run and polls every approved feed not
+ * assigned away; the optional `heavy` one polls the feeds assigned to it.
+ */
+export const INGEST_ROLES = ["primary", "heavy"] as const;
+export type IngestRole = (typeof INGEST_ROLES)[number];
+
+/**
+ * One row: how far the instance's configuration has moved. `revision` advances
+ * with every committed change to what the instance may do, so a process learns
+ * that something changed without a signal, and an edit made against an older
+ * state is refused even where the newer one looks the same.
+ * `restricted_revision` is the revision of the last change that took a use
+ * away: output assembled since an earlier one may hold what no longer goes out.
+ * Without the row, nothing was ever committed.
+ */
+export const instanceState = conditionsSchema.table(
+  "instance_state",
+  {
+    id: smallint("id").primaryKey().default(1),
+    revision: bigint("revision", { mode: "number" }).notNull(),
+    restrictedRevision: bigint("restricted_revision", { mode: "number" }).notNull().default(0),
+    updatedAt: tstz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("instance_state_id_check", sql`${t.id} = 1`),
+    check("instance_state_restricted_check", sql`${t.restrictedRevision} <= ${t.revision}`),
+  ],
+);
+
+/**
+ * Who does each role's work, one row per role that ever ran. The owner renews
+ * its lease against the database's clock; another process may take the role
+ * only after a release or an expiry plus a margin, and every takeover advances
+ * `incarnation`, which each unit of work carries: what an earlier owner still
+ * has under way can send and commit nothing more. An expired owner cannot renew
+ * itself back, whether or not a successor came.
+ */
+export const ingestRoleLease = conditionsSchema.table(
+  "ingest_role_lease",
+  {
+    role: text("role").primaryKey(),
+    incarnation: bigint("incarnation", { mode: "number" }).notNull(),
+    /** The process that holds the role: random per start, for diagnosis and renewal. */
+    holder: text("holder").notNull(),
+    /** What a replacement must share to take over while the holder still runs. */
+    compatibility: text("compatibility").notNull(),
+    /** The instance revision the holder last acted on. */
+    adoptedRevision: bigint("adopted_revision", { mode: "number" }).notNull().default(0),
+    acquiredAt: tstz("acquired_at").notNull(),
+    expiresAt: tstz("expires_at").notNull(),
+    /** Set by an owner that stopped with nothing outstanding: the role is free at once. */
+    releasedAt: tstz("released_at"),
+    /** The one process waiting to take over, and until when that is taken to be so. */
+    candidate: text("candidate"),
+    candidateExpiresAt: tstz("candidate_expires_at"),
+  },
+  () => [
+    check("ingest_role_lease_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check("ingest_role_lease_incarnation_check", sql`incarnation > 0`),
+    check(
+      "ingest_role_lease_candidate_check",
+      sql`(candidate IS NULL) = (candidate_expires_at IS NULL)`,
+    ),
+  ],
+);
+
+/**
+ * One request to a publisher, written before it is sent and answered for until
+ * it certainly ended: `clear_at` is the latest it can still be under way, send
+ * delay and the publisher's pacing included. Neither the end of its attempt nor
+ * the loss of its owner's lease removes it, since neither ends the request, so
+ * no other work of the source starts over it. A confirmed end removes its own
+ * row, or keeps it settled until `clear_at` where the publisher asks for a
+ * pause, which then only a process that did not send it has to observe.
+ */
+export const dispatchReservation = conditionsSchema.table(
+  "dispatch_reservation",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    sourceId: text("source_id").notNull(),
+    /** The part of the source's work it belongs to; see `source_poll_attempt.scope`. */
+    scope: text("scope").notNull(),
+    attemptId: bigint("attempt_id", { mode: "number" }).notNull(),
+    role: text("role").notNull(),
+    incarnation: bigint("incarnation", { mode: "number" }).notNull(),
+    generation: integer("generation").notNull(),
+    host: text("host").notNull(),
+    reservedAt: tstz("reserved_at").notNull(),
+    clearAt: tstz("clear_at").notNull(),
+    settledAt: tstz("settled_at"),
+  },
+  (t) => [
+    index("dispatch_reservation_source_id_clear_at_idx").on(t.sourceId, t.clearAt),
+    check("dispatch_reservation_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check("dispatch_reservation_order_check", sql`${t.clearAt} >= ${t.reservedAt}`),
+  ],
+);
+
+/**
+ * The raw files of a source that may be kept no longer, by the process role
+ * whose archive volume they lie on: only that role reaches its volume, so a
+ * role that is stopped leaves its row open. `completed_at` is set once the
+ * volume holds nothing of the source and no poll that could still write there
+ * is left from before the request.
+ */
+export const rawPurge = conditionsSchema.table(
+  "raw_purge",
+  {
+    sourceId: text("source_id").notNull(),
+    role: text("role").notNull(),
+    requestedAt: tstz("requested_at").notNull().defaultNow(),
+    completedAt: tstz("completed_at"),
+  },
+  (t) => [
+    primaryKey({ name: "raw_purge_pkey", columns: [t.sourceId, t.role] }),
+    check("raw_purge_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+  ],
+);

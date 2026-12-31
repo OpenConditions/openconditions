@@ -5,7 +5,6 @@ import {
   fingerprintOf,
   reviewChanges,
   reviewDescription,
-  reviewedFingerprint,
   reviewOf,
   shownDescription,
 } from "../acquisition/review.js";
@@ -60,7 +59,6 @@ describe("the review of a feed", () => {
   it("carries the epoch beside the fingerprint", () => {
     const review = reviewOf(3, "r1.0123456789abcdef0123");
     expect(review).toBe("r1.3.0123456789abcdef0123");
-    expect(reviewedFingerprint(review)).toBe("r1.0123456789abcdef0123");
   });
 
   it("covers every role of a feed: IRVE's sites, status and tariffs", () => {

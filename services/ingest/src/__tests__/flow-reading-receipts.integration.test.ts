@@ -15,6 +15,7 @@ import {
   siteKey,
   writeSiteReadings,
 } from "./helpers/flow-series.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -374,7 +375,7 @@ it("captures a first legacy receipt only when the writer receives explicit fresh
   await acquire([{ site: "a", speed: 40, at: NOW }]);
   await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL`;
   await changedCatalogue();
-  await sql`INSERT INTO conditions.source_status(source,last_success_at,freshness_window_sec) VALUES ('child-a',${LATER},900)`;
+  await succeededAt(sql, "child-a", LATER);
   await writeSensorObservations(sql, () => LATER);
   const [unknown] =
     await sql`SELECT field_contributors,field_lineage_complete FROM conditions.segment_observation WHERE segment_id='21:f'`;

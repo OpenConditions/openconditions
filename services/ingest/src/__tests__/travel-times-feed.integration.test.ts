@@ -7,7 +7,8 @@ import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createParseGate, type ParseGate } from "../pipeline/parse-gate.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
-import { type RunDeps, runSource } from "../pipeline/run.js";
+import type { RunDeps } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
@@ -272,25 +273,29 @@ describe("a streamed feed at the parse gate", () => {
     // Both are downloaded. Neither is parsed beside the large poll under way.
     expect([running, await written(feed.id), await written(flow.id)]).toEqual([0, 0, 0]);
 
-    // A streamed feed whose document is small does not queue behind them.
-    const small: string[] = [];
-    const result = await poll(0, {
-      parseGate: {
-        run: (bytes, task, label) => {
-          small.push(label ?? "");
-          return createParseGate(bytes + 1).run(bytes, task, label);
-        },
-      },
-    });
-    expect(result.error).toBeUndefined();
-    expect(small).toEqual([feed.id]);
-
     release();
     await buffered;
     expect((await times).error).toBeUndefined();
     expect((await speeds).error).toBeUndefined();
     expect(most).toBe(1);
     expect(await written(flow.id)).toBeGreaterThan(0);
+
+    // A streamed feed whose document is small does not queue behind a large one.
+    const large = createParseGate(20_000);
+    const held = large.run(20_000, () => new Promise<void>((resolve) => (release = resolve)));
+    const small: string[] = [];
+    const result = await poll(1, {
+      parseGate: {
+        run: (bytes, task, label) => {
+          small.push(label ?? "");
+          return large.run(bytes, task, label);
+        },
+      },
+    });
+    expect(result.error).toBeUndefined();
+    expect(small).toEqual([feed.id]);
+    release();
+    await held;
   });
 
   it("sizes a document by what it decodes to and dates it by its download", async () => {

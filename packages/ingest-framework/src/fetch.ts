@@ -204,10 +204,21 @@ async function fetchRole(
     throw new Error("impersonate cannot be combined with mtls auth");
   }
   const transport = endpoint.impersonate
-    ? guardedImpersonatingFetch(opts.impersonation)
+    ? guardedImpersonatingFetch({
+        ...opts.impersonation,
+        ...(opts.dispatch ? { dispatch: opts.dispatch } : {}),
+      })
     : baseFetch;
   const base = endpointFetch(transport, endpoint, feed.rawRetention);
-  const authorized = makeAuthorizedFetch(feed, base, env, Date.now, opts.grants, endpoint);
+  const authorized = makeAuthorizedFetch(
+    feed,
+    base,
+    env,
+    Date.now,
+    opts.grants,
+    endpoint,
+    opts.dispatch,
+  );
   // A bulk fetch keeps to the feed's stated rate here; a cell read is paced
   // by the on-demand request budget instead. A followed URL is not the
   // publisher's API and goes unpaced.

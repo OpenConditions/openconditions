@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 

@@ -9,6 +9,7 @@ import Fastify from "fastify";
 import { describe, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { approveFeed, testAuthority } from "./helpers/authority.js";
 import { canonicalOf, north } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { fakeLookup } from "./helpers/on-demand.js";
@@ -202,12 +203,15 @@ describe("on-demand charging", () => {
       },
     };
     const plain: string[] = [];
+    await approveFeed(api.sql, ocmCharging);
+    const authority = await testAuthority(api.sql);
     const ocmApp = Fastify();
     registerScope(ocmApp, TOKEN);
     registerApiRoutes(ocmApp, api.sql, {
       registry: productionRegistry(),
       now: () => NOW,
       onDemand: {
+        authority,
         catalog: { feeds: [ocmCharging] },
         fetch: (async (input: string | URL | Request) => {
           plain.push(input instanceof Request ? input.url : String(input));

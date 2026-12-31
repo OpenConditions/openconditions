@@ -50,6 +50,8 @@ export interface ServiceParts {
   stop: readonly (() => void)[];
   background: readonly BackgroundJob[];
   app: { close(): Promise<unknown> };
+  /** Runs when everything ended within the budget, before the pools close. */
+  drained?: () => Promise<unknown>;
   /** The connection pools, closed last. */
   databases: readonly { end(): Promise<unknown> }[];
   /** Default {@link SHUTDOWN_BUDGET_MS}. */
@@ -62,18 +64,20 @@ export interface ServiceParts {
  * streams), the batches and the work in flight finish (for at most the
  * budget), and the database closes last, so a stopped job ends stopped
  * rather than failed; a batch the budget cuts short is logged as stopped at
- * shutdown.
+ * shutdown. `drained` is run before that, once nothing is under way any more, and
+ * not at all when the budget cut something short.
  */
 export async function shutdown(parts: ServiceParts): Promise<void> {
   for (const stop of parts.stop) stop();
   for (const job of parts.background) job.stop();
   await parts.app.close();
   let timer: NodeJS.Timeout | undefined;
-  const budget = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, parts.budgetMs ?? SHUTDOWN_BUDGET_MS);
+  const budget = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), parts.budgetMs ?? SHUTDOWN_BUDGET_MS);
   });
+  const done = Promise.all(parts.background.map((job) => job.done)).then(() => true as const);
   try {
-    await Promise.race([Promise.all(parts.background.map((job) => job.done)), budget]);
+    if (await Promise.race([done, budget])) await parts.drained?.();
   } finally {
     clearTimeout(timer);
   }

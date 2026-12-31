@@ -10,7 +10,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { loadIngestCatalog } from "../domains.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { testImporters } from "./helpers/importers.js";
 
 const directory = process.env["PUN_CAPTURE_DIR"];

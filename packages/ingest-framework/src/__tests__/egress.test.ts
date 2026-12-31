@@ -12,6 +12,7 @@ import {
   assertResolvesToPublicIp,
   boundedGunzip,
   DEFAULT_MAX_FEED_BYTES,
+  type DispatchGate,
   guardedFetch,
   guardOptionsFromEnv,
   isPublicUrl,
@@ -21,6 +22,7 @@ import {
   parseAllowedHosts,
   resolvePublicIps,
 } from "../egress.js";
+import { guardedImpersonatingFetch } from "../impersonate.js";
 
 describe("assertPublicUrl", () => {
   it("accepts ordinary public https/http URLs", () => {
@@ -670,5 +672,147 @@ describe("guardedFetch lifetime", () => {
     caller.abort(new Error("caller stopped"));
     await expect(res.text()).rejects.toThrow("caller stopped");
     expect(cancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the dispatch gate", () => {
+  const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+  const limits = { maxBytes: 1000, timeoutMs: 200, maxRedirects: 3 };
+
+  /** A gate that notes each request it lets through and how it ended. */
+  function recorder(refuseAfter = Number.POSITIVE_INFINITY) {
+    const log: string[] = [];
+    let passed = 0;
+    const dispatch: DispatchGate = async ({ host, timeoutMs }) => {
+      expect(timeoutMs).toBeGreaterThan(0);
+      expect(timeoutMs).toBeLessThanOrEqual(limits.timeoutMs);
+      if (passed >= refuseAfter) throw new Error("superseded");
+      passed += 1;
+      log.push(`pass ${host}`);
+      return (response) => log.push(`end ${host} ${response?.status ?? "without an answer"}`);
+    };
+    return { log, dispatch };
+  }
+
+  it("is passed before every hop, and told of each end by itself", async () => {
+    const { log, dispatch } = recorder();
+    const base = (async (url: string) => {
+      log.push(`send ${new URL(url).host}`);
+      return url.includes("/first")
+        ? new Response(null, { status: 302, headers: { location: "https://b.test/second" } })
+        : new Response("data");
+    }) as unknown as typeof fetch;
+    const res = await guardedFetch(
+      base,
+      { ...limits, dispatch },
+      {},
+      lookup,
+    )("https://a.test/first");
+    expect(log).toEqual([
+      "pass a.test",
+      "send a.test",
+      "end a.test 302",
+      "pass b.test",
+      "send b.test",
+    ]);
+    // It is under way until its body was read.
+    expect(await res.text()).toBe("data");
+    expect(log.at(-1)).toBe("end b.test 200");
+  });
+
+  it("keeps a refused hop from being sent, the first or a later one", async () => {
+    for (const refuseAfter of [0, 1]) {
+      const { dispatch } = recorder(refuseAfter);
+      const base = vi.fn(
+        async () => new Response(null, { status: 307, headers: { location: "https://b.test/" } }),
+      ) as unknown as typeof fetch;
+      await expect(
+        guardedFetch(base, { ...limits, dispatch }, {}, lookup)("https://a.test/"),
+      ).rejects.toThrow("superseded");
+      expect(base).toHaveBeenCalledTimes(refuseAfter);
+    }
+  });
+
+  it("is not told of an end nobody saw: a deadline or a cancellation before any answer", async () => {
+    const silent = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const timed = recorder();
+    await expect(
+      guardedFetch(
+        silent,
+        { ...limits, timeoutMs: 20, dispatch: timed.dispatch },
+        {},
+        lookup,
+      )("https://a.test/"),
+    ).rejects.toThrow(/timed out/);
+    expect(timed.log).toEqual(["pass a.test"]);
+
+    const stopped = recorder();
+    const caller = new AbortController();
+    const held = guardedFetch(
+      silent,
+      { ...limits, dispatch: stopped.dispatch },
+      {},
+      lookup,
+    )("https://a.test/", { signal: caller.signal });
+    await vi.waitFor(() => expect(stopped.log).toEqual(["pass a.test"]));
+    caller.abort(new Error("stopped"));
+    await expect(held).rejects.toThrow("stopped");
+    expect(stopped.log).toEqual(["pass a.test"]);
+  });
+
+  it("is told of the end of an answer that was cut off: its connection is closed", async () => {
+    const stalled = (async () => new Response(new ReadableStream({}))) as unknown as typeof fetch;
+    const { log, dispatch } = recorder();
+    const late = await guardedFetch(
+      stalled,
+      { ...limits, timeoutMs: 20, dispatch },
+      {},
+      lookup,
+    )("https://a.test/");
+    expect(log).toEqual(["pass a.test"]);
+    await expect(late.text()).rejects.toThrow(/timed out/);
+    expect(log).toEqual(["pass a.test", "end a.test 200"]);
+  });
+
+  it("is told of a connection that failed and of a body its reader gave up", async () => {
+    const refused = recorder();
+    await expect(
+      guardedFetch(
+        (async () => {
+          throw new TypeError("fetch failed");
+        }) as unknown as typeof fetch,
+        { ...limits, dispatch: refused.dispatch },
+        {},
+        lookup,
+      )("https://a.test/"),
+    ).rejects.toThrow("fetch failed");
+    expect(refused.log).toEqual(["pass a.test", "end a.test without an answer"]);
+
+    const dropped = recorder();
+    const res = await guardedFetch(
+      (async () => new Response("no", { status: 500 })) as unknown as typeof fetch,
+      { ...limits, dispatch: dropped.dispatch },
+      {},
+      lookup,
+    )("https://a.test/");
+    await res.body?.cancel();
+    expect(dropped.log).toEqual(["pass a.test", "end a.test 500"]);
+  });
+
+  it("stands before a browser-like client as well", async () => {
+    const { log, dispatch } = recorder(1);
+    const client = {
+      fetch: vi.fn(async () => ({
+        status: 302,
+        headers: new Headers({ location: "https://b.test/" }),
+        body: null,
+      })),
+    };
+    const guard = { ...limits };
+    await expect(
+      guardedImpersonatingFetch({ client, lookup, guard, dispatch })("https://a.test/"),
+    ).rejects.toThrow("superseded");
+    expect(client.fetch).toHaveBeenCalledOnce();
+    expect(log).toEqual(["pass a.test", "end a.test 302"]);
   });
 });

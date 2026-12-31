@@ -414,8 +414,8 @@ describe("a cleanup of many sources", () => {
       });
     try {
       for (const src of [EVENTS, "de-events"]) {
-        await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-          VALUES (${src}, ${T2}, 600)`;
+        await sql`INSERT INTO conditions.source_status (source, last_success_at)
+          VALUES (${src}, ${T2})`;
       }
       await holder`SELECT pg_advisory_lock(hashtext('de-events'))`;
       expect(await sweep()).toMatchObject({ purged: 1, busy: 1 });
@@ -576,8 +576,8 @@ describe("what an accepted poll confirms", () => {
 
   it("is said again by an unchanged answer, only for what the last accepted poll confirmed", async () => {
     const accepted = (src: string, polledAt: string) => sql`
-      INSERT INTO conditions.source_status (source, last_publication_at, freshness_window_sec)
-      VALUES (${src}, ${polledAt}, 600)
+      INSERT INTO conditions.source_status (source, last_publication_at)
+      VALUES (${src}, ${polledAt})
       ON CONFLICT (source) DO UPDATE SET last_publication_at = excluded.last_publication_at`;
     const T3 = "2026-10-01T10:10:05.000Z";
     await writeSnapshot(sql, EVENTS, { situations: [incident("a")] }, ctx(T1, { complete: true }));

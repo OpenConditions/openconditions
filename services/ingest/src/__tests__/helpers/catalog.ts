@@ -29,7 +29,7 @@ export const REPO_CATALOG = {
 export const permittedFeed = (...args: Parameters<typeof toCatalogFeed>): PermittedFeed =>
   permitAcquisition(toCatalogFeed(...args));
 
-/** What a scheduler is given to poll `bulk` as the primary, or as a feeds process. */
+/** What a scheduler is given to poll `bulk` as the primary, or as a heavy process. */
 export function testPlan(
   bulk: readonly CatalogFeed[],
   over: Partial<AcquisitionPlan> = {},

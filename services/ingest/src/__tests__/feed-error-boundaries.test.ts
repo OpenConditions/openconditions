@@ -1,16 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
 import { importers } from "../importers/installed.js";
-import type { RunDeps } from "../pipeline/run.js";
-import { runSource } from "../pipeline/run.js";
-import { upsertSourceStatus } from "../pipeline/source-status.js";
+import { type RunDeps, runSource } from "../pipeline/run.js";
+import { recordAttempt } from "../pipeline/source-status.js";
 import { runFeedOnce } from "../scheduler.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
+vi.mock("../authority/permit.js", async (original) =>
+  (await import("./helpers/stub-authority.js")).admittingAll(await original()),
+);
+vi.mock("../authority/dispatch.js", async () =>
+  (await import("./helpers/stub-authority.js")).sendingAll(),
+);
 vi.mock("../pipeline/source-status.js", async (original) => ({
   ...(await original<typeof import("../pipeline/source-status.js")>()),
-  openPollAttempt: vi.fn(async () => 1),
-  upsertSourceStatus: vi.fn(async () => {}),
+  recordAttempt: vi.fn(async () => {}),
 }));
 
 const secret = "fixture-subscription-7f02";
@@ -35,6 +40,7 @@ const failure = (marker = "upstream failed") => {
   return error;
 };
 const deps = (over: Partial<RunDeps> = {}): RunDeps => ({
+  authority: stubAuthority(),
   sql: {} as never,
   now: () => "2026-10-28T00:00:00.000Z",
   env,
@@ -76,7 +82,7 @@ describe("feed error disclosure boundaries", () => {
     "scrubs %s poll failures before logs, results and durable status",
     async (kind) => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
-      vi.mocked(upsertSourceStatus).mockClear();
+      vi.mocked(recordAttempt).mockClear();
       const selected =
         kind === "streamed" ? { ...feed, format: repoFeed("nl-ndw-flow").format } : feed;
       const options = deps(
@@ -96,24 +102,24 @@ describe("feed error disclosure boundaries", () => {
       expect(result.count).toBe(0);
       expectSafe(result.error);
       expectSafe(log.mock.calls);
-      expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
+      expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
       expect(log.mock.calls.flat().every((arg) => typeof arg === "string")).toBe(true);
     },
   );
 
   it("scrubs an escaped poll failure before closing its attempt and scheduler reporting", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(upsertSourceStatus).mockClear();
+    vi.mocked(recordAttempt).mockClear();
     const store = new FeedStatusStore();
     await runEscapedPoll(store);
-    expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
+    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
     expectSafe(log.mock.calls);
     expectSafe(store.get(feed.id)?.lastError);
   });
 
   it("scrubs a failed attempt-close diagnostic without replacing the original failure", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(upsertSourceStatus).mockClear().mockRejectedValueOnce(failure("close failed"));
+    vi.mocked(recordAttempt).mockClear().mockRejectedValueOnce(failure("close failed"));
     const store = new FeedStatusStore();
     await runEscapedPoll(store);
     const diagnostic = log.mock.calls.find(([line]) =>
@@ -125,12 +131,12 @@ describe("feed error disclosure boundaries", () => {
     const original = store.get(feed.id)?.lastError;
     expectSafe(original);
     expect(original).not.toContain("close failed");
-    expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
+    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
   });
 
   it("retains query-token scrubbing when a transport repeats an undeclared token", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(upsertSourceStatus).mockClear();
+    vi.mocked(recordAttempt).mockClear();
     const result = await runSource(
       feed,
       deps({
@@ -143,7 +149,7 @@ describe("feed error disclosure boundaries", () => {
     );
     expectSafe(result.error);
     expectSafe(log.mock.calls);
-    expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
+    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
   });
 
   it.each(["returned", "thrown", "non-error"])(

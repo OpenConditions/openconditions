@@ -1,9 +1,317 @@
 {
-  "id": "38268ae6-a9b0-4fa1-9eda-aa2b03f6e910",
-  "prevId": "a7dd87ab-c0e3-467a-8c82-4cb2eece5e98",
+  "id": "4a2e480a-19c7-4fcb-908b-a2051bc2a4ab",
+  "prevId": "bfdb91f9-5af7-4c2a-826f-fd31bcabf3a2",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "conditions.dispatch_reservation": {
+      "name": "dispatch_reservation",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "name": "dispatch_reservation_id_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "conditions",
+            "type": "byDefault"
+          }
+        },
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "incarnation": {
+          "name": "incarnation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "host": {
+          "name": "host",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reserved_at": {
+          "name": "reserved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "clear_at": {
+          "name": "clear_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "dispatch_reservation_source_id_clear_at_idx": {
+          "name": "dispatch_reservation_source_id_clear_at_idx",
+          "columns": [
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "clear_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "dispatch_reservation_role_check": {
+          "name": "dispatch_reservation_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        },
+        "dispatch_reservation_order_check": {
+          "name": "dispatch_reservation_order_check",
+          "value": "\"conditions\".\"dispatch_reservation\".\"clear_at\" >= \"conditions\".\"dispatch_reservation\".\"reserved_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.ingest_role_lease": {
+      "name": "ingest_role_lease",
+      "schema": "conditions",
+      "columns": {
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "incarnation": {
+          "name": "incarnation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "holder": {
+          "name": "holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "compatibility": {
+          "name": "compatibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "adopted_revision": {
+          "name": "adopted_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "acquired_at": {
+          "name": "acquired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "candidate": {
+          "name": "candidate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "candidate_expires_at": {
+          "name": "candidate_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ingest_role_lease_role_check": {
+          "name": "ingest_role_lease_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        },
+        "ingest_role_lease_incarnation_check": {
+          "name": "ingest_role_lease_incarnation_check",
+          "value": "incarnation > 0"
+        },
+        "ingest_role_lease_candidate_check": {
+          "name": "ingest_role_lease_candidate_check",
+          "value": "(candidate IS NULL) = (candidate_expires_at IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.instance_state": {
+      "name": "instance_state",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "restricted_revision": {
+          "name": "restricted_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "instance_state_id_check": {
+          "name": "instance_state_id_check",
+          "value": "\"conditions\".\"instance_state\".\"id\" = 1"
+        },
+        "instance_state_restricted_check": {
+          "name": "instance_state_restricted_check",
+          "value": "\"conditions\".\"instance_state\".\"restricted_revision\" <= \"conditions\".\"instance_state\".\"revision\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.raw_purge": {
+      "name": "raw_purge",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "raw_purge_pkey": {
+          "name": "raw_purge_pkey",
+          "columns": [
+            "source_id",
+            "role"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "raw_purge_role_check": {
+          "name": "raw_purge_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "conditions.binding_queue": {
       "name": "binding_queue",
       "schema": "conditions",
@@ -5466,14 +5774,26 @@
           "primaryKey": false,
           "notNull": true
         },
-        "retry_at": {
-          "name": "retry_at",
-          "type": "timestamp with time zone",
+        "answer": {
+          "name": "answer",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "claimed_until": {
-          "name": "claimed_until",
+        "approval_epoch": {
+          "name": "approval_epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_at": {
+          "name": "retry_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -5495,7 +5815,11 @@
       "checkConstraints": {
         "on_demand_fetch_status_check": {
           "name": "on_demand_fetch_status_check",
-          "value": "\"conditions\".\"on_demand_fetch\".\"status\" IN ('pending','fresh','failed')"
+          "value": "\"conditions\".\"on_demand_fetch\".\"status\" IN ('fresh','failed')"
+        },
+        "on_demand_fetch_answer_check": {
+          "name": "on_demand_fetch_answer_check",
+          "value": "\"conditions\".\"on_demand_fetch\".\"answer\" IN ('complete','empty','capped','partial') AND (\"conditions\".\"on_demand_fetch\".\"status\" <> 'fresh' OR \"conditions\".\"on_demand_fetch\".\"answer\" IS NOT NULL)\n        OR \"conditions\".\"on_demand_fetch\".\"answer\" IS NULL AND \"conditions\".\"on_demand_fetch\".\"status\" <> 'fresh'"
         }
       },
       "isRLSEnabled": false
@@ -6858,6 +7182,71 @@
           "primaryKey": false,
           "notNull": false
         },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'poll'"
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'source'"
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'primary'"
+        },
+        "incarnation": {
+          "name": "incarnation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "approval_epoch": {
+          "name": "approval_epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "cadence_sec": {
+          "name": "cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "slowest_cadence_sec": {
+          "name": "slowest_cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "freshness_window_sec": {
+          "name": "freshness_window_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "build": {
+          "name": "build",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "outcome": {
           "name": "outcome",
           "type": "text",
@@ -6986,13 +7375,44 @@
           "with": {},
           "method": "btree",
           "concurrently": false
+        },
+        "source_poll_attempt_running_idx": {
+          "name": "source_poll_attempt_running_idx",
+          "columns": [
+            {
+              "expression": "source",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scope",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "\"conditions\".\"source_poll_attempt\".\"outcome\" = 'running'",
+          "concurrently": false
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "source_poll_attempt_purpose_check": {
+          "name": "source_poll_attempt_purpose_check",
+          "value": "\"conditions\".\"source_poll_attempt\".\"purpose\" IN ('poll','cell','baseline','auxiliary')"
+        },
+        "source_poll_attempt_role_check": {
+          "name": "source_poll_attempt_role_check",
+          "value": "\"conditions\".\"source_poll_attempt\".\"role\" IN ('primary','heavy')"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.source_shrink": {
@@ -7116,11 +7536,41 @@
           "primaryKey": false,
           "notNull": false
         },
-        "freshness_window_sec": {
-          "name": "freshness_window_sec",
+        "accepted_attempt_id": {
+          "name": "accepted_attempt_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_finished_at": {
+          "name": "accepted_finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_cadence_sec": {
+          "name": "accepted_cadence_sec",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "accepted_slowest_cadence_sec": {
+          "name": "accepted_slowest_cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_freshness_window_sec": {
+          "name": "accepted_freshness_window_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fresh_since": {
+          "name": "fresh_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "last_row_count": {
           "name": "last_row_count",
@@ -7208,7 +7658,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "source_status_accepted_check": {
+          "name": "source_status_accepted_check",
+          "value": "num_nulls(\"conditions\".\"source_status\".\"accepted_finished_at\", \"conditions\".\"source_status\".\"accepted_cadence_sec\", \"conditions\".\"source_status\".\"accepted_slowest_cadence_sec\", \"conditions\".\"source_status\".\"accepted_freshness_window_sec\") IN (0, 4)"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.speed_coverage": {
@@ -7778,6 +8233,27 @@
           "primaryKey": false,
           "notNull": false
         },
+        "effective_policy": {
+          "name": "effective_policy",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"permissions\":{\"display\":\"unknown\",\"redistribute\":\"unknown\",\"derive\":\"unknown\",\"retain\":\"unknown\",\"commercial\":\"unknown\"},\"duties\":{\"attributionRequired\":null,\"changeNotice\":null,\"shareAlike\":false,\"notices\":[]},\"denied\":[],\"hold\":null}'::jsonb"
+        },
+        "effective_reason": {
+          "name": "effective_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'declared'"
+        },
+        "effective_since": {
+          "name": "effective_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
         "restricted": {
           "name": "restricted",
           "type": "boolean",
@@ -7933,6 +8409,25 @@
           "notNull": true,
           "default": false
         },
+        "execution": {
+          "name": "execution",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "schedule": {
+          "name": "schedule",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -7954,6 +8449,10 @@
         "source_approval_delegated_check": {
           "name": "source_approval_delegated_check",
           "value": "review IS NOT NULL OR NOT delegated"
+        },
+        "source_approval_execution_check": {
+          "name": "source_approval_execution_check",
+          "value": "review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL)"
         }
       },
       "isRLSEnabled": false

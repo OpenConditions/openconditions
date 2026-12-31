@@ -31,18 +31,45 @@ export const source = conditionsSchema.table(
     creditName: text("credit_name"),
     creditUrl: text("credit_url"),
     creditNotice: text("credit_notice"),
+    /** What the source's current definition declares; never the authority for a use. */
     rights: jsonb("rights"),
     /**
-     * Withheld from the public scope: share-alike, or redistribution not
-     * affirmatively granted by the source's effective rights. Its records
+     * What the source's data may be used for now: the permission of each use,
+     * the duties that go with it, the uses the operator denied and what the
+     * definition would allow again but may not (`StandingPolicy`). It outlives
+     * the definition: one that disappears, is disabled or rolled back leaves it
+     * alone, and only a review that covers the retained material widens it. A
+     * row written without one has nothing established.
+     */
+    effectivePolicy: jsonb("effective_policy")
+      .notNull()
+      .default({
+        permissions: {
+          display: "unknown",
+          redistribute: "unknown",
+          derive: "unknown",
+          retain: "unknown",
+          commercial: "unknown",
+        },
+        duties: { attributionRequired: null, changeNotice: null, shareAlike: false, notices: [] },
+        denied: [],
+        hold: null,
+      }),
+    /** Why the policy is what it is: `declared`, `terms`, `evidence`, `operator` or `restored`. */
+    effectiveReason: text("effective_reason").notNull().default("declared"),
+    /** When what the policy allows last changed. */
+    effectiveSince: tstz("effective_since").notNull().defaultNow(),
+    /**
+     * Withheld from the public scope under the effective policy: share-alike,
+     * or redistribution not affirmatively granted. Its records
      * are stored and fused like any other, but only operator reads see them,
      * and they never reach federation or the archive.
      */
     restricted: boolean("restricted").notNull().default(false),
     /**
-     * When `restricted` last turned true: the catalogue sync sets it on the
-     * flip, or at the source's creation when it is added restricted, and
-     * clears it when the source turns public. A record stored before it may
+     * When `restricted` last turned true: the policy change that withholds the
+     * source sets it, as does the source's creation when it is added restricted,
+     * and the source turning public clears it. A record stored before it may
      * have reached a federation peer while the source was public; one stored
      * since never did (`federation_was_shared`). Null while public.
      */
@@ -110,14 +137,19 @@ export const oauthGrant = conditionsSchema.table(
 );
 
 /**
- * The primary ingest process's record of what the operator approved for each
+ * What the operator approved for each
  * source it was once allowed to contact, apart from the catalogue's own
  * `active` flag. `review` is the accepted fingerprint of the source's terms
  * and resources, null once the approval ended. Ending one advances `epoch`,
  * which is part of every reviewed value, so going back to an earlier
  * catalogue or configuration cannot revive it. `reviewed` keeps the last
- * accepted description, to show what changed since. `delegated` says another
- * ingest process polls the source, which that process checks before it starts.
+ * accepted description, to show what changed since. `delegated` says the heavy
+ * process polls the source, which that process checks before it starts.
+ * `execution` identifies how the approved source is read, apart from its
+ * schedule, and `generation` advances whenever that changes, back to an earlier
+ * one included: work admitted under another generation ends without effect.
+ * `schedule` is the timing new work is admitted under; work under way finishes
+ * at its own.
  * It holds no credential, and a source never approved has no row.
  */
 export const sourceApproval = conditionsSchema.table(
@@ -128,10 +160,17 @@ export const sourceApproval = conditionsSchema.table(
     review: text("review"),
     reviewed: jsonb("reviewed").notNull(),
     delegated: boolean("delegated").notNull().default(false),
+    execution: text("execution"),
+    generation: integer("generation").notNull().default(0),
+    schedule: text("schedule"),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
   () => [
     check("source_approval_epoch_check", sql`epoch >= 0`),
     check("source_approval_delegated_check", sql`review IS NOT NULL OR NOT delegated`),
+    check(
+      "source_approval_execution_check",
+      sql`review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL)`,
+    ),
   ],
 );

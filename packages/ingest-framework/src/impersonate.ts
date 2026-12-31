@@ -11,6 +11,8 @@ import {
   assertPublicUrl,
   BODY_HEADERS,
   CROSS_HOST_HEADERS,
+  type DispatchGate,
+  type DispatchSettled,
   type FetchGuardOptions,
   guardOptionsFromEnv,
   type LookupFn,
@@ -40,6 +42,8 @@ export interface ImpersonationOptions {
   lookup?: LookupFn;
   /** Replaces the guard caps read from the environment. */
   guard?: FetchGuardOptions;
+  /** What every request, redirect hops included, has to pass before it is sent. */
+  dispatch?: DispatchGate;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -119,10 +123,21 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
       guard.timeoutMs,
     );
     timer.unref();
-    const finish = () => clearTimeout(timer);
+    const deadline = performance.now() + guard.timeoutMs;
     const signal = init?.signal
       ? AbortSignal.any([controller.signal, init.signal])
       : controller.signal;
+    let settled: DispatchSettled | undefined;
+    let answer: { status: number; headers: Headers } | undefined;
+    const settle = () => {
+      if (answer !== undefined || !signal.aborted) settled?.(answer);
+      settled = undefined;
+      answer = undefined;
+    };
+    const finish = () => {
+      settle();
+      clearTimeout(timer);
+    };
     try {
       let url = input instanceof Request ? input.url : String(input);
       let method = init?.method ?? "GET";
@@ -160,6 +175,14 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
           signal,
         );
 
+        settled = await withinDeadline(
+          options.dispatch?.({
+            host: parsed.host,
+            timeoutMs: Math.max(0, deadline - performance.now()),
+          }) ?? Promise.resolve(undefined),
+          signal,
+        );
+        signal.throwIfAborted();
         const res = await client.fetch(url, {
           method,
           headers,
@@ -168,9 +191,11 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
           redirect: "manual",
         });
 
+        answer = res;
         if (REDIRECT_STATUSES.has(res.status)) {
           const location = res.headers.get("location");
           void res.body?.cancel().catch(() => {});
+          settle();
           if (!location) throw new Error(`redirect ${res.status} without Location`);
           const next = new URL(location, url);
           // As fetch does: 303 always becomes a GET, 301 and 302 do for a POST.

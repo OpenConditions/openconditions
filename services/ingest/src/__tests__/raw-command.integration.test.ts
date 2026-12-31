@@ -1,13 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { IngestRole } from "@openconditions/core/server";
 import { digestPayload } from "@openconditions/ingest-framework";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import postgres from "postgres";
+import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { claimIngestWork } from "../claims.js";
 import { runRawCommand } from "../ops/raw.js";
 import { createRawArchive } from "../raw/archive.js";
+import { openAttempt } from "./helpers/authority.js";
 
 const HOUR = 3_600_000;
 const NOW = new Date("2026-10-20T12:00:00Z");
@@ -92,14 +93,13 @@ describe("raw command", () => {
     expect(lines[0]).toBe("evicted 0 payload(s); cap rung 0");
   });
 
-  describe("forget-missing, once a feeds process and its volume are gone", () => {
+  describe("forget-missing, once a heavy process and its volume are gone", () => {
     let gone: string;
-    const claims: postgres.Sql[] = [];
     beforeEach(() => {
       gone = mkdtempSync(path.join(tmpdir(), "oc-raw-gone-"));
       return async () => {
         rmSync(gone, { recursive: true, force: true });
-        for (const c of claims.splice(0)) await c.end();
+        await sql`TRUNCATE conditions.ingest_role_lease, conditions.source_approval`;
       };
     });
 
@@ -123,7 +123,7 @@ describe("raw command", () => {
       }
     }
 
-    /** nl-ndw-flow archived by a feeds process, now retired with its volume, then by the primary. */
+    /** nl-ndw-flow archived by a heavy process, now retired with its volume, then by the primary. */
     async function retired() {
       await archiveInto(gone, "nl-ndw-flow", 4, 10);
       rmSync(gone, { recursive: true, force: true });
@@ -137,11 +137,9 @@ describe("raw command", () => {
          WHERE evicted_at IS NOT NULL GROUP BY source_id ORDER BY source_id`;
     }
 
-    /** Another ingest process's claims session. */
-    async function claimed(role: "primary" | "feeds", feed: string) {
-      const c = postgres(db.url, { max: 1 });
-      claims.push(c);
-      await claimIngestWork(c, { role, feeds: [{ id: feed }] as never });
+    /** Another ingest process, which holds `role` and polls `feed`. */
+    async function polledBy(role: IngestRole, feed: string) {
+      await openAttempt(sql, feed, NOW.toISOString(), {}, role);
     }
 
     it("counts, on a dry run, the payloads whose blob no directory here holds", async () => {
@@ -175,7 +173,7 @@ describe("raw command", () => {
 
     it("leaves a feed another live ingest process polls", async () => {
       await retired();
-      await claimed("feeds", "nl-ndw-flow");
+      await polledBy("heavy", "nl-ndw-flow");
       expect(await run("forget-missing", "--apply")).toBe(0);
       expect(lines).toContain(
         "  nl-ndw-flow: left, another ingest process polls it (its blobs lie in that one's archive)",
@@ -185,14 +183,14 @@ describe("raw command", () => {
 
     it("forgets for a feed the primary polls", async () => {
       await retired();
-      await claimed("primary", "nl-ndw-flow");
+      await polledBy("primary", "nl-ndw-flow");
       expect(await run("forget-missing", "--apply")).toBe(0);
       expect(await evicted()).toEqual([{ source_id: "nl-ndw-flow", n: 4 }]);
     });
 
-    it("refuses to run in a feeds process, whose archive is not the primary's", async () => {
+    it("refuses to run in a heavy process, whose archive is not the primary's", async () => {
       await retired();
-      const feeds = { OPENCONDITIONS_RAW_DIR: dir, OPENCONDITIONS_INGEST_ROLE: "feeds" };
+      const feeds = { OPENCONDITIONS_RAW_DIR: dir, OPENCONDITIONS_INGEST_ROLE: "heavy" };
       expect(
         await runRawCommand(sql, ["forget-missing", "--apply"], (l) => lines.push(l), feeds, NOW),
       ).toBe(2);

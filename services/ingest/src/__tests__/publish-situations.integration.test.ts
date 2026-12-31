@@ -2,7 +2,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { publishSituations, UnlocatableRetainedError, writeModel } from "../pipeline/publish.js";
-import { openPollAttempt } from "../pipeline/source-status.js";
+import { pollOf } from "./helpers/authority.js";
 import { registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
 type Rec = Record<string, unknown>;
@@ -53,13 +53,12 @@ const accident = (effects: Rec[]) =>
   );
 
 async function publish(situations: Rec[], unlocatable: string[], unlocatableRecords: string[]) {
-  const id = await openPollAttempt(sql, src.id, NOW);
   return publishSituations(sql, src, {
     situations,
     unlocatable,
     unlocatableRecords,
     rejected: 0,
-    poll: { at: NOW, id },
+    poll: await pollOf(sql, src, NOW),
     durationMs: 1,
     now: NOW,
     // The instance the seeded rows were written as: another's would be taken over.

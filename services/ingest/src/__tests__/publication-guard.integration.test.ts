@@ -24,8 +24,7 @@ import {
   publishSituations,
   writeModel,
 } from "../pipeline/publish.js";
-import { runSource } from "../pipeline/run.js";
-import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { pollOf, recordPoll, runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { draft } from "./helpers/flow-series.js";
 import { fakeLookup } from "./helpers/on-demand.js";
@@ -110,10 +109,9 @@ const los = (local: string, minute: number, value: string) =>
 
 /** What each poll of `source` at `minute` hands the publication beside its records. */
 async function poll(source: string, minute: number) {
-  const id = await openPollAttempt(sql, source, at(minute));
   const input = {
     rejected: 0,
-    poll: { at: at(minute), id },
+    poll: await pollOf(sql, source, at(minute)),
     durationMs: 1,
     now: at(minute),
     model,
@@ -335,12 +333,10 @@ describe("a poll that changes nothing", () => {
     await events(0, [situationDraft("a")]);
     const watched = await guard.watch(async () => {
       await events(1, [situationDraft("a")]);
-      const id = await openPollAttempt(sql, EVENTS, at(2));
-      await upsertSourceStatus(sql, EVENTS, {
+      await recordPoll(sql, EVENTS, {
         freshnessWindowSec: 900,
         outcome: "validated_unchanged",
         attemptAt: at(2),
-        attemptId: id,
         networkValidated: true,
         confirms: ["situation", "feature", "offer", "state", "transient"],
       });
@@ -355,7 +351,7 @@ describe("a poll that changes nothing", () => {
 
   it("confirms nothing when it failed, and a level of service it saw again stays its row's", async () => {
     await events(0, [situationDraft("a")]);
-    await upsertSourceStatus(sql, EVENTS, {
+    await recordPoll(sql, EVENTS, {
       freshnessWindowSec: 900,
       outcome: "failed",
       attemptAt: at(1),

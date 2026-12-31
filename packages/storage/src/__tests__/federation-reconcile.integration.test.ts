@@ -44,11 +44,12 @@ const source = (id: string, restricted: boolean): SourceEntry => ({
   freshnessWindowSec: 600,
 });
 
-/** Syncs the catalogue with the given sources restricted, as a boot does. */
+/** Brings the sources to a catalogue with the given ones restricted, a use held back restored. */
 async function syncRestricted(...restricted: string[]) {
   await syncSources(
     sql,
     [EVENTS, FLOW, PARKING].map((id) => source(id, restricted.includes(id))),
+    { restore: true },
   );
 }
 

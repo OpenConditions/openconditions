@@ -4,11 +4,13 @@ import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcquisitionRefused, permitAcquisition } from "../acquisition/permit.js";
-import { nextApprovals, planAcquisition, requiredReview } from "../acquisition/plan.js";
+import { nextState, planAcquisition, requiredReview } from "../acquisition/plan.js";
 import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
+import { NO_STATE } from "../acquisition/stored.js";
 import { loadIngestCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { fetchCell } from "../on-demand/fetch-cell.js";
+import { SearchBudget } from "../on-demand/budget.js";
+import { wantCell } from "../on-demand/fetch-cell.js";
 import { type ReadThroughQuery, readThrough } from "../on-demand/read-through.js";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
@@ -16,8 +18,13 @@ import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
 import { runSource } from "../pipeline/run.js";
 import { scheduleFeed, startScheduler } from "../scheduler.js";
 import { fakeLookup, registry } from "./helpers/on-demand.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
+// What a job may do is its permit's business; here only which jobs run counts.
+vi.mock("../authority/auxiliary.js", () => ({
+  runJob: vi.fn((_deps, _job, run: (work: object) => unknown) => run({})),
+}));
 vi.mock("../pipeline/baseline-derive.js", () => ({
   deriveBaselines: vi.fn(async () => ({ upserted: 0 })),
 }));
@@ -58,7 +65,7 @@ function planOf(ids: string[], env: NodeJS.ProcessEnv = {}) {
     OPENCONDITIONS_INGEST_FEEDS: entries.join(","),
     ...env,
   });
-  return planAcquisition(selection, nextApprovals(selection, new Map()));
+  return planAcquisition(selection, nextState(selection, NO_STATE).approvals, new Map());
 }
 
 /** Every way out of the process, each recorded: statements, requests and lookups. */
@@ -93,6 +100,7 @@ describe("an unapproved feed", () => {
       const accessToken = vi.fn();
       await expect(
         runSource(feedOf(id), {
+          authority: stubAuthority(),
           sql: out.sql,
           fetch: out.fetch as never,
           lookup: out.lookup,
@@ -108,6 +116,7 @@ describe("an unapproved feed", () => {
   it("gets no job, cell fetch or baseline refresh", async () => {
     const out = outside();
     const deps = {
+      authority: stubAuthority(),
       fetch: out.fetch as never,
       lookup: out.lookup,
       now: () => new Date(NOW),
@@ -123,12 +132,13 @@ describe("an unapproved feed", () => {
       }),
     ).toThrow(AcquisitionRefused);
     const cell = { id: "0.1/23/488", west: 2.3, south: 48.8, east: 2.4, north: 48.9 };
-    await expect(fetchCell(out.sql, feedOf("osm-charging"), cell, deps)).rejects.toThrow(
+    expect(() => wantCell(out.sql, feedOf("osm-charging"), cell, deps, new SearchBudget())).toThrow(
       AcquisitionRefused,
     );
     await expect(
       updateFintrafficNativeBaselines(out.sql, feedOf("fi-fintraffic-flow"), {
         ...deps,
+        commit: vi.fn(),
         batchCap: 1,
       }),
     ).rejects.toThrow(AcquisitionRefused);
@@ -146,6 +156,7 @@ describe("a search of Paris", () => {
   });
   const read = (feeds: readonly CatalogFeed[], out: ReturnType<typeof outside>, q = search()) =>
     readThrough(out.sql, { feeds }, q, {
+      authority: stubAuthority(),
       fetch: out.fetch as never,
       lookup: out.lookup,
       now: () => new Date(NOW),
@@ -193,6 +204,7 @@ describe("the nightly jobs of the primary", () => {
     vi.mocked(updateFintrafficNativeBaselines).mockResolvedValue({ updated: 0 });
     const maxspeed = vi.mocked(resolveOsmMaxspeed).mockResolvedValue({ updated: 0 });
     const stop = startScheduler(out.sql, out.sql, new FeedStatusStore(), plan, {
+      authority: stubAuthority(),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
       runSource: async () => ({ count: 0, durationMs: 0 }),
@@ -210,7 +222,10 @@ describe("the nightly jobs of the primary", () => {
   }
 
   it("derive baselines offline and ask no one for an instance without Finnish flow", async () => {
-    expect(await overnight(planOf(["fr-irve-charging"]))).toEqual({ refreshed: [], sources: [] });
+    expect(await overnight(planOf(["fr-irve-charging"]))).toEqual({
+      refreshed: [],
+      sources: undefined,
+    });
   });
 
   it("ask Fintraffic for its approved flow feed, also when a worker polls it", async () => {
@@ -237,12 +252,13 @@ it("an approval is a property of the feed object the plan hands out", async () =
     ...feedOf("fr-irve-charging"),
     endpoints: { main: { url: "https://x.invalid/", cadenceSec: 60 } },
   };
-  // Approved, it goes on to open its attempt.
+  // Approved, it goes on to ask the database for its admission.
   await runSource(permitAcquisition(feed), {
+    authority: stubAuthority(),
     sql: out.sql,
     fetch: out.fetch as never,
     lookup: out.lookup,
     now: () => NOW,
   }).catch(() => {});
-  expect(out.statements[0]).toContain("source_poll_attempt");
+  expect(out.statements[0]).toContain("openconditions-admission");
 });

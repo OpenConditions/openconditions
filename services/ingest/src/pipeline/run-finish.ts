@@ -11,6 +11,7 @@ import { skippedRecords } from "@openconditions/ingest-framework";
 import type { FlowOutput } from "@openconditions/roads";
 import { enrichReadings } from "@openconditions/roads";
 import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
+import { WorkSuperseded } from "../authority/permit.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
 import {
@@ -129,6 +130,8 @@ async function fail(
  * fetches and publishes again.
  */
 function failPublish(poll: PollContext, err: unknown): Promise<RunResult> {
+  // Not a failure of the publication, and nothing this poll may record any more.
+  if (err instanceof WorkSuperseded) throw err;
   coreLog.error(`[ingest] publish failed for source ${poll.src.id}:`, err);
   const message = err instanceof Error ? err.message : String(err);
   return fail(poll, "failed", isDbTimeout(err) ? `db_timeout: ${message}` : message);

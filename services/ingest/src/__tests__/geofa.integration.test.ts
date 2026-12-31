@@ -6,7 +6,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 
@@ -247,9 +247,13 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     expect((await read())[0].components.length).toBeGreaterThan(0);
     await db.sql`truncate conditions.feature cascade`;
     minute++;
+    // Of two polls at once one is not admitted; run after the other, it meets what that one kept.
     const racing = await Promise.all([go([a]), go([b])]);
-    expect(racing.filter((r) => r.error === undefined)).toHaveLength(1);
-    expect(racing.filter((r) => r.error?.includes("retained EVSE"))).toHaveLength(1);
+    expect(racing.filter((r) => r.refused?.reason === "busy")).toHaveLength(1);
+    expect(racing.filter((r) => r.outcome === "changed")).toHaveLength(1);
+    expect(await read()).toHaveLength(1);
+    minute++;
+    expect((await go(racing[0]!.refused ? [a] : [b])).error).toMatch(/retained EVSE/);
     expect(await read()).toHaveLength(1);
   } finally {
     await app.close();

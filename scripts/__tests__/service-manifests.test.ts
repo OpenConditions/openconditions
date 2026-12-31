@@ -426,7 +426,7 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(m.container.environment).toEqual({
       PORT: "4100",
       HOST: "0.0.0.0",
-      OPENCONDITIONS_INGEST_ROLE: "feeds",
+      OPENCONDITIONS_INGEST_ROLE: "heavy",
       OPENCONDITIONS_INGEST_HANDOVER_MS: "0",
       OPENCONDITIONS_RAW_DIR: "/data/raw",
       OPENCONDITIONS_STATE_DIR: "/data",
@@ -736,6 +736,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/bootstrap.ts",
       "services/ingest/src/ops/feed-auth.ts",
+      "services/ingest/src/ops/feed-deny.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
     ];
@@ -752,6 +753,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/ingest/src/db.ts": 4,
       "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
+      "services/ingest/src/ops/feed-deny.ts": 1,
       "services/ingest/src/ops/feed-review.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,
