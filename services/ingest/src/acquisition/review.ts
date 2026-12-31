@@ -92,6 +92,8 @@ function resourceOf(endpoint: FeedEndpoint, searched: boolean): Json {
       : undefined,
     impersonatesBrowser: endpoint.impersonate || undefined,
     maxAgeSec: endpoint.maxPayloadAgeSec,
+    // Its own statement and licence; what they do to the feed's rights shows in the terms.
+    terms: endpoint.terms ? ({ ...endpoint.terms, reviewedAt: undefined } as Json) : undefined,
   };
 }
 

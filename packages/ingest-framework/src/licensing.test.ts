@@ -100,3 +100,30 @@ it("does not treat prototype names as reviewed custom licences", () => {
   for (const id of ["__proto__", "constructor", "toString"])
     expect(reviewedAttributionPolicy(id)).toBeUndefined();
 });
+
+it("credits a resource under its own licence or notice beside the feed", () => {
+  const captured = captureLicensing({
+    id: "xx-example-charging",
+    name: "Example",
+    license: "CC-BY-4.0",
+    endpoints: {
+      main: {},
+      tariffs: { terms: { license: "ODbL-1.0", notice: "Contains tariff data." } },
+      status: { terms: { notice: "Live states are indicative." } },
+    },
+  });
+  expect(captured.bindings).toMatchObject([
+    { subject: "Example", license: { expression: "CC-BY-4.0" } },
+    {
+      subject: "Example (tariffs)",
+      license: { expression: "ODbL-1.0" },
+      notice: "Contains tariff data.",
+    },
+    {
+      subject: "Example (status)",
+      license: { expression: "CC-BY-4.0" },
+      notice: "Live states are indicative.",
+    },
+  ]);
+  expect(captured.declarations?.map((d) => d.text)).toEqual(["CC-BY-4.0", "ODbL-1.0"]);
+});

@@ -56,6 +56,21 @@ describe("lintCatalog", () => {
         (i) => `${i.feedId ?? ""}: ${i.message}`,
       );
 
+    test("a resource under another licence needs a statement of its own", () => {
+      const terms = { license: "ODbL-1.0", note: "the tariff file states another licence" };
+      const feed = def({ terms: reviewed });
+      const main = feed.endpoints["main"]!;
+      const charged = (own: object) => ({
+        ...feed,
+        endpoints: { main: { ...main, terms: { ...terms, ...own } } },
+      });
+      expect(lint([charged({})], [])).toEqual([expect.stringMatching(/no licence evidence/)]);
+      expect(lint([charged(reviewed)], [])).toEqual([]);
+      expect(lint([charged({ ...reviewed, license: "Nope-1.0" })], [])).toContain(
+        "de-op-events: unknown licence Nope-1.0",
+      );
+    });
+
     test("a feed needs evidence unless the pending list names it", () => {
       expect(lint([def()], [])).toEqual([
         "de-op-events: no licence evidence: set terms.url to the publisher's statement of its licence or terms and terms.reviewedAt to the date it was read",

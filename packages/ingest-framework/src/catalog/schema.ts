@@ -179,6 +179,47 @@ const eachSchema = z
     }
   });
 
+/** The fields of a feed's own terms; see `FeedTerms`. */
+const termsShape = {
+  url: z.string().url().optional(),
+  reviewedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
+  /**
+   * Changed by hand when what a feed may be used or contacted for changes
+   * and nothing else the catalogue states does: terms rewritten at the same
+   * URL, or another dataset behind the same address. Operators then review
+   * the feed again.
+   */
+  revision: z.string().min(1).optional(),
+  note: z.string().min(1).optional(),
+  notice: z.string().min(1).optional(),
+  display: z.boolean().nullable().optional(),
+  redistribution: z.boolean().nullable().optional(),
+  derivedRedistribution: z.boolean().nullable().optional(),
+  commercialUse: z.boolean().nullable().optional(),
+  attributionRequired: z.boolean().nullable().optional(),
+  changeNotice: z.boolean().nullable().optional(),
+  retention: z.boolean().nullable().optional(),
+};
+
+type StatedTerms = { url?: string; reviewedAt?: string; note?: string; notice?: string };
+const TERMS_NEED_BASIS = { message: "terms need a url, a note or a notice" };
+const statesBasis = (t: StatedTerms) =>
+  t.url !== undefined || t.note !== undefined || t.notice !== undefined;
+const REVIEW_NEEDS_URL = { message: "a review date needs the url of the statement it reviewed" };
+const datesStatement = (t: StatedTerms) => t.reviewedAt === undefined || t.url !== undefined;
+
+/** A feed's own terms; see `FeedTerms`. */
+export const feedTermsSchema = z
+  .strictObject(termsShape)
+  .refine(statesBasis, TERMS_NEED_BASIS)
+  .refine(datesStatement, REVIEW_NEEDS_URL);
+
+/** One endpoint's terms where they differ from its feed's; see `ResourceTerms`. */
+const resourceTermsSchema = z
+  .strictObject({ license: z.string().min(1).optional(), ...termsShape })
+  .refine(statesBasis, TERMS_NEED_BASIS)
+  .refine(datesStatement, REVIEW_NEEDS_URL);
+
 export const endpointSchema = z
   .object({
     url: z.string().min(1).optional(),
@@ -314,6 +355,12 @@ export const endpointSchema = z
     gzip: z.boolean().optional(),
     decoder: z.string().min(1).optional(),
     cadenceSec: z.number().int().positive(),
+    /**
+     * This resource's terms, where they differ from the feed's. The feed's
+     * records come from all its endpoints together, so its rights are what
+     * every one of them grants, with the duties of each.
+     */
+    terms: resourceTermsSchema.optional(),
     /**
      * A held answer of this role (the role's, or one URL's of a tolerant
      * `urls` role) older than this never stands in for a failed request: data
@@ -453,36 +500,6 @@ export const endpointSchema = z
         });
       }
     }
-  });
-
-/** A feed's own terms; see `FeedTerms`. */
-export const feedTermsSchema = z
-  .object({
-    url: z.string().url().optional(),
-    reviewedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
-    /**
-     * Changed by hand when what a feed may be used or contacted for changes
-     * and nothing else the catalogue states does: terms rewritten at the same
-     * URL, or another dataset behind the same address. Operators then review
-     * the feed again.
-     */
-    revision: z.string().min(1).optional(),
-    note: z.string().min(1).optional(),
-    notice: z.string().min(1).optional(),
-    display: z.boolean().nullable().optional(),
-    redistribution: z.boolean().nullable().optional(),
-    derivedRedistribution: z.boolean().nullable().optional(),
-    commercialUse: z.boolean().nullable().optional(),
-    attributionRequired: z.boolean().nullable().optional(),
-    changeNotice: z.boolean().nullable().optional(),
-    retention: z.boolean().nullable().optional(),
-  })
-  .strict()
-  .refine((t) => t.url !== undefined || t.note !== undefined || t.notice !== undefined, {
-    message: "terms need a url, a note or a notice",
-  })
-  .refine((t) => t.reviewedAt === undefined || t.url !== undefined, {
-    message: "a review date needs the url of the statement it reviewed",
   });
 
 /**

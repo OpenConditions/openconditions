@@ -1,6 +1,12 @@
 import { credentialRefs, isSettingsGroup } from "./credentials.js";
 import { deriveFeedId, type Region } from "./ids.js";
-import { effectiveRights, isRestricted, licenseEvidence, permissionsOf } from "./terms.js";
+import {
+  composeDeclarations,
+  isRestricted,
+  permissionsOf,
+  type RightsDeclaration,
+  resourceDeclaration,
+} from "./terms.js";
 import type { CatalogFeed, CredentialField, FeedDefinition, Maintainer } from "./types.js";
 
 /**
@@ -92,9 +98,22 @@ export function deriveHomepage(endpoints: FeedDefinition["endpoints"]): string |
 }
 
 /**
+ * What a feed declares over all its resources. Reference data counts: the
+ * records take their places and names from it.
+ */
+function feedDeclaration(def: FeedDefinition): RightsDeclaration {
+  return composeDeclarations([
+    resourceDeclaration(def),
+    ...Object.values(def.endpoints).flatMap(({ terms }) =>
+      terms === undefined ? [] : [resourceDeclaration(def, terms)],
+    ),
+  ]);
+}
+
+/**
  * A written feed definition as the catalogue hands it out: the id derived from
  * its region and tokens, the country of a country region, the rights its licence
- * and terms grant, its coverage (the country when unwritten), its cadence and its
+ * and terms grant over all its resources, its coverage (the country when unwritten), its cadence and its
  * homepage. Throws on an unknown licence, a feed whose every endpoint is
  * reference data, or one whose homepage is neither written nor derivable.
  */
@@ -108,8 +127,7 @@ export function toCatalogFeed(def: FeedDefinition, origin: FeedOrigin): CatalogF
   });
   const country =
     origin.region === "eu" || origin.region === "global" ? undefined : origin.region.toUpperCase();
-  const rights = effectiveRights(def.license, def.terms);
-  const evidence = licenseEvidence(def.terms);
+  const { rights, evidence } = feedDeclaration(def);
   const cadenceSec = dataCadenceSec(def, id);
   const homepage = def.homepage ?? deriveHomepage(def.endpoints);
   if (homepage === undefined) {
