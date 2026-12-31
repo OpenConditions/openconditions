@@ -416,6 +416,22 @@ describe("time", () => {
     expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(2);
   });
 
+  it("ends a reading replaced by one that is yet to begin, as a fresh read leaves it out", async () => {
+    await poll(a, FLOW, clock.now, { observations: [speed("s1", 50, clock.now)] });
+    await exchange.ask([speeds()]);
+    await exchange.walk(FLOW);
+    expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(1);
+
+    const ahead = new Date(Date.parse(clock.advance(120)) + 300_000).toISOString();
+    await poll(a, FLOW, clock.now, { observations: [speed("s1", 70, ahead)] });
+    expect(await exchange.round()).toMatchObject([{ walk: true }]);
+    expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(0);
+
+    clock.advance(280);
+    await exchange.round();
+    expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(1);
+  });
+
   it("renews warnings without sending or writing one again, and lets them run out when the source is silent", async () => {
     const warnings = () => {
       const expiresAt = new Date(Date.parse(clock.now) + 180_000).toISOString();

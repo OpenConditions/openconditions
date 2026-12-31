@@ -191,6 +191,8 @@ export interface Scan {
  *  - one inserted after the subscriber's fence was never told to it: nothing;
  *  - one of the grant's kind and place whose standing changed since the base
  *    was last told as such: its position ended;
+ *  - a series whose reading was replaced by one that is yet to begin: what
+ *    was told of it holds no more, so its position ended too;
  *  - one that moved, or changed what it is, since: whether it was in the
  *    grant cannot be told from the row, so its whole unit is stated.
  * A row past its own deadline is still in the grant until its source ends it.
@@ -241,7 +243,7 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
                                         THEN 'body' END
                    WHEN member AND (written OR begun) THEN 'body'
                    WHEN member AND renewed THEN 'renewal'
-                   WHEN NOT member AND NOT upcoming AND reselected AND fits
+                   WHEN NOT member AND (reselected OR (upcoming AND written)) AND fits
                         AND at <= ${p(q.base?.fence ?? 0)}::bigint THEN 'end' END AS say
          FROM judged
      )
