@@ -3,7 +3,8 @@
   "extends": ["//"],
   "tasks": {
     "build": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/feeds/**"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/feeds/**", "$TURBO_ROOT$/importers/dist/**"],
+      "env": ["OPENCONDITIONS_NATIVE_IMPORTERS"]
     }
   }
 }

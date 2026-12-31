@@ -10,9 +10,6 @@ import {
   type FlowGeometry,
   type Los,
   losFromSpeedRatio,
-  OCCUPANCY,
-  SPEED,
-  VOLUME,
 } from "@openconditions/road-network";
 import type { TimePosition } from "./feed-schema.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
@@ -244,17 +241,6 @@ const DATEX_VEHICLE_CLASSES: Record<string, string> = {
 
 export function datexVehicleClass(raw: string | undefined): string | undefined {
   return raw === undefined ? undefined : DATEX_VEHICLE_CLASSES[raw.trim().toLowerCase()];
-}
-
-/** DATEX measured value types as the properties they report. */
-const DATEX_VALUE_TYPES: Record<string, string> = {
-  trafficspeed: SPEED,
-  trafficflow: VOLUME,
-  trafficconcentration: OCCUPANCY,
-};
-
-export function datexValueProperty(raw: string | undefined): string | undefined {
-  return raw === undefined ? undefined : DATEX_VALUE_TYPES[raw.trim().toLowerCase()];
 }
 
 /**

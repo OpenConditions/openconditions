@@ -713,9 +713,9 @@ describe("ingest and federation database connection budgets", () => {
     const heavyLimits = resolveIngestPoolLimits(heavyEnv);
 
     const primaryMax =
-      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.claims;
+      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.lease;
     const heavyMax =
-      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.claims;
+      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.lease;
     const federationMax =
       (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
     const migrationMax = MIGRATION_POOL_MAX;

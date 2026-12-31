@@ -130,6 +130,8 @@ Some answers are no feed's payload, such as an OpenStreetMap extract, a station'
 
 A source checkout builds an importer the first time a poll or test needs it. The importer build stops if a file loads something an importer may not contain, or serves other formats than its descriptors declare. Run `pnpm check-import-boundaries` after adding imports.
 
+Write parsers in TypeScript. A format too large for that can have a native importer instead, as the [DATEX II traffic measurements](https://github.com/OpenConditions/openconditions/tree/main/importers) do. Its descriptor says `target: "native"` and the reader is a crate in `importers/`. `importers/build.sh` builds it, in Docker if the machine has no Rust. A Linux checkout picks up the result. Other systems report the format as unavailable, and there is no second implementation to fall back to. Read the [workspace guide](https://github.com/OpenConditions/openconditions/blob/main/importers/README.md) first.
+
 Add small fixtures you have permission to keep. Record provenance, licence and any reductions alongside them. Exercise malformed and repeated input, time zones, stale data and withdrawals. Where the source can change published records, test the worker and API against disposable PostGIS as well as the parser.
 
 ## Checking the catalogue

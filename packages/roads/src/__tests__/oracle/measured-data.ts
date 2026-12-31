@@ -1,4 +1,7 @@
 /**
+ * The reference the native `roads/datex2-measured` importer is held to: the
+ * same document read in TypeScript, for tests alone.
+ *
  * Streaming parser for a DATEX II MeasuredDataPublication — the recurring
  * traffic-speed/flow feed that pairs with a MeasurementSiteTablePublication.
  *
@@ -36,8 +39,8 @@ import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-fra
 import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
-import type { TimePosition } from "./feed-schema.js";
-import type { FlowContext, FlowSites } from "./flow-output.js";
+import type { TimePosition } from "../../feed-schema.js";
+import type { FlowContext, FlowSites } from "../../flow-output.js";
 import {
   type ChannelReading,
   type ChannelSpec,
@@ -50,8 +53,8 @@ import {
   siteSpeed,
   siteVolume,
   unreadStatus,
-} from "./flow-reading.js";
-import type { SourceDescriptor } from "./types.js";
+} from "../../flow-reading.js";
+import type { SourceDescriptor } from "../../types.js";
 
 /** Incremental, streaming DATEX MeasuredData parser. */
 export interface MeasuredDataParser {

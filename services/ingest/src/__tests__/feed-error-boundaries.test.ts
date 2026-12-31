@@ -84,7 +84,7 @@ describe("feed error disclosure boundaries", () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       vi.mocked(recordAttempt).mockClear();
       const selected =
-        kind === "streamed" ? { ...feed, format: repoFeed("nl-ndw-flow").format } : feed;
+        kind === "streamed" ? { ...feed, format: repoFeed("nl-ndw-traveltimes").format } : feed;
       const options = deps(
         kind === "parse"
           ? {

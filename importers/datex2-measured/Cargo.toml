@@ -1,0 +1,18 @@
+[package]
+name = "roads-datex2-measured"
+description = "Reads DATEX II measured traffic and the site tables it joins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+memchr.workspace = true
+oc-importer-protocol = { path = "../protocol" }
+sha2.workspace = true
+
+[dev-dependencies]
+oc-importer-protocol = { path = "../protocol", features = ["host"] }
+
+[lints]
+workspace = true

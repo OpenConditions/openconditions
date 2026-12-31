@@ -308,6 +308,104 @@ jobs:
       - name: Registry TUF repositories through python-tuf
         run: bash scripts/tuf-interop/check.sh
 
+  # The Rust importers, on the CPU of each platform they ship for: only a kernel
+  # of that kind can show that it contains them.
+  native:
+    needs: source
+    if: github.event_name != 'schedule'
+    name: native importers (${{ matrix.cpu }})
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x64, arm64]
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # The version, components and targets are those of importers/rust-toolchain.toml.
+      - name: Install the pinned Rust toolchain
+        working-directory: importers
+        run: rustup toolchain install
+
+      - name: Check formatting and lints
+        working-directory: importers
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked
+
+      - name: Test the protocol vectors, the containment and the readers
+        working-directory: importers
+        run: cargo test --workspace --locked
+
+      - name: Build for every platform
+        shell: bash
+        run: importers/build.sh | tee "$RUNNER_TEMP/native-digests.txt"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build ingest dependencies
+        run: >-
+          pnpm turbo run build --output-logs=errors-only
+          --filter=@openconditions/ingest^...
+
+      # Without a native reader these run its TypeScript reference instead.
+      - name: Compare the native readers with their references
+        run: >-
+          pnpm exec vitest run --project unit
+          services/ingest/src/__tests__/native-measured.test.ts
+          services/ingest/src/__tests__/build-importers.test.ts
+          services/ingest/src/__tests__/skip-reasons-gate.test.ts
+        env:
+          OPENCONDITIONS_NATIVE_IMPORTERS: required
+
+      - name: Retain the digests of what was built
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-digests-${{ matrix.cpu }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-digests.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  # Builds them once more on another machine, in another place. The bytes depend
+  # on the build machine's CPU, so the x64 runner's are the ones to match.
+  native-reproducible:
+    needs: native
+    if: github.event_name != 'schedule'
+    name: native importers are reproducible
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: elsewhere/openconditions
+      - name: Build again
+        working-directory: elsewhere/openconditions
+        shell: bash
+        run: |
+          (cd importers && rustup toolchain install)
+          CARGO_HOME="$RUNNER_TEMP/cargo" importers/build.sh | tee "$RUNNER_TEMP/again.txt"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-digests-x64-${{ github.run_attempt }}
+          path: first
+      - name: Compare the digests
+        run: diff first/native-digests.txt "$RUNNER_TEMP/again.txt"
+
   production-audit:
     needs: source
     name: production dependency audit
@@ -511,7 +609,19 @@ jobs:
   required-ci:
     name: required CI
     if: always()
-    needs: [source, ci, tests, python-ci, interop, production-audit, images, integrations]
+    needs:
+      [
+        source,
+        ci,
+        tests,
+        python-ci,
+        interop,
+        native,
+        native-reproducible,
+        production-audit,
+        images,
+        integrations,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -533,7 +643,19 @@ jobs:
       always() && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs:
-      [source, ci, tests, python-ci, interop, production-audit, images, integrations, required-ci]
+      [
+        source,
+        ci,
+        tests,
+        python-ci,
+        interop,
+        native,
+        native-reproducible,
+        production-audit,
+        images,
+        integrations,
+        required-ci,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

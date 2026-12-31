@@ -7,13 +7,15 @@ import { PROTOCOL_VERSION } from "./protocol.js";
 export const familyKeySchema = z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/);
 
 /**
- * One built reader package. A `node` target is a single ESM file. A `native`
- * one is an executable for the platform it names (`linux-arm64`).
+ * What a native reader package may be built for: the system, the CPU as Node
+ * names it, and the C library. `static` carries its own and runs beside any.
  */
-export const importerArtifactSchema = z.strictObject({
+export const NATIVE_PLATFORMS = ["linux-arm64-static", "linux-x64-static"] as const;
+
+export type NativePlatform = (typeof NATIVE_PLATFORMS)[number];
+
+const artifactBase = {
   family: familyKeySchema,
-  target: z.enum(["node", "native"]),
-  platform: z.string().optional(),
   /** Relative to the index, without a directory. */
   file: z.string().regex(/^[a-z0-9][a-z0-9.-]*$/),
   digest: sha256Schema,
@@ -25,11 +27,27 @@ export const importerArtifactSchema = z.strictObject({
   data: z.array(
     z.strictObject({ path: z.string(), digest: sha256Schema, bytes: z.int().nonnegative() }),
   ),
-});
+};
+
+/**
+ * One built reader package. A `node` target is a single ESM file. A `native`
+ * one is an executable for the one platform it names.
+ */
+export const importerArtifactSchema = z.discriminatedUnion("target", [
+  z.strictObject({ ...artifactBase, target: z.literal("node") }),
+  z.strictObject({
+    ...artifactBase,
+    target: z.literal("native"),
+    platform: z.enum(NATIVE_PLATFORMS),
+  }),
+]);
 
 export type ImporterArtifact = z.infer<typeof importerArtifactSchema>;
 
-/** The built artifacts of one directory: what a host may run from it, and nothing else. */
+/**
+ * The built artifacts of one directory: what a host may run from it, and
+ * nothing else. A family is listed once, a native one once for each platform.
+ */
 export const artifactIndexSchema = z.strictObject({
   protocol: z.literal(PROTOCOL_VERSION),
   artifacts: z.array(importerArtifactSchema),

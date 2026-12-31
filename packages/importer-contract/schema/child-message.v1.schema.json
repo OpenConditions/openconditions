@@ -80,6 +80,30 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
           }
+        },
+        "containment": {
+          "type": "object",
+          "properties": {
+            "noNewPrivileges": {
+              "type": "boolean",
+              "const": true
+            },
+            "seccomp": {
+              "type": "boolean",
+              "const": true
+            },
+            "landlock": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "noNewPrivileges",
+            "seccomp",
+            "landlock"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

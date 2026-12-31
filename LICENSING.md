@@ -20,6 +20,8 @@ Each name identifies a directory under the given path. For example, `packages/fe
 
 The [OpenMapX extension](extension.json) bundles the four optional AGPL services and two AGPL integrations, `openconditions` and `crowd-reports`. Heavy ingest runs a second copy of the ingest service. The extension, service and integration manifests each declare AGPL-3.0-or-later. The `integrations/acceptance` directory contains test and build tooling.
 
+The native importers in `importers` are Apache-2.0 as well. Each crate declares it, and one [license](importers/LICENSE) covers the workspace. The ingest image carries the notices of the crates linked into them in `dist/importers/native-notices.txt`.
+
 Run `pnpm check:license-metadata` after adding, removing or renaming a component. It checks the manifests and license files and prints the expected inventory if this list is out of date.
 
 Vendored third-party code keeps its upstream license. Third-party images such as PostGIS and, with OpenMapX, Valhalla and Redis run in separate containers. They communicate with OpenConditions over the network and retain their own licenses.

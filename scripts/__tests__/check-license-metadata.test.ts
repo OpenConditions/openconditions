@@ -25,6 +25,7 @@ describe("license metadata", () => {
         "package.json",
         "integrations/package.json",
         "extension.json",
+        "importers/{Cargo.toml,LICENSE}",
         "{packages,services,integrations}/*/{package.json,pyproject.toml,service.json,manifest.json,LICENSE}",
       ],
       { cwd: repo },

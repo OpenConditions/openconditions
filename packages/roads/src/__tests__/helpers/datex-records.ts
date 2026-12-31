@@ -1,8 +1,8 @@
 import { drainSkipped, type SkipCounts } from "@openconditions/ingest-framework";
 import { parseDatexSituations } from "../../datex.js";
-import { parseDatexMeasuredData } from "../../measuredData.js";
 import type { RoadEvent, UnresolvedRoadEvent } from "../../model.js";
 import type { SourceDescriptor } from "../../types.js";
+import { parseDatexMeasuredData } from "../oracle/measured-data.js";
 
 /**
  * Minimal DATEX II situation documents of one record, in the shape each

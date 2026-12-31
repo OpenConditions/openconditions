@@ -1,4 +1,7 @@
 /**
+ * The reference the native `roads/datex2-measured` importer is held to, for
+ * tests alone.
+ *
  * Streaming parser for a DATEX II MeasurementSiteTablePublication — the static
  * site registry that pairs with a MeasuredDataPublication. Many real feeds
  * (notably NDW) ship measurements in one document keyed only by a site id, and
@@ -21,10 +24,11 @@
  * a display point — the same priority the DOM parser used.
  */
 import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
+import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import type { LineString, Point } from "geojson";
-import type { FlowChannel, FlowSite, FlowSites } from "./flow-output.js";
-import { datexLaneNumber, datexValueProperty, datexVehicleClass } from "./flow-reading.js";
-import { createSiteXmlReader, readSites, type SiteTableParser } from "./site-xml.js";
+import type { FlowChannel, FlowSite, FlowSites } from "../../flow-output.js";
+import { datexLaneNumber, datexVehicleClass } from "../../flow-reading.js";
+import { createSiteXmlReader, readSites, type SiteTableParser } from "../../site-xml.js";
 
 const carriageways = new Map<string, NonNullable<FlowSite["road"]>["carriageway"]>([
   ["mainCarriageway", "main"],
@@ -34,10 +38,21 @@ const carriageways = new Map<string, NonNullable<FlowSite["road"]>["carriageway"
   ["slipRoad", "ramp"],
 ] as const);
 
+/** DATEX measured value types as the properties they report. */
+const DATEX_VALUE_TYPES: Record<string, string> = {
+  trafficspeed: SPEED,
+  trafficflow: VOLUME,
+  trafficconcentration: OCCUPANCY,
+};
+
+function datexValueProperty(raw: string | undefined): string | undefined {
+  return raw === undefined ? undefined : DATEX_VALUE_TYPES[raw.trim().toLowerCase()];
+}
+
 /** Geometry shapes a measurement site can resolve to. */
 type SiteGeometry = Point | LineString;
 
-export type { SiteTableParser } from "./site-xml.js";
+export type { SiteTableParser } from "../../site-xml.js";
 
 /**
  * A free-text equipment description (DATEX `measurementEquipmentTypeUsed`,
