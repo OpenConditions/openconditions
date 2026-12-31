@@ -23,5 +23,10 @@ seccompiler.workspace = true
 [dev-dependencies]
 oc-importer-protocol = { path = ".", features = ["host"] }
 
+# It starts itself as the contained process, which a test harness's threads would not allow.
+[[test]]
+name = "contain"
+harness = false
+
 [lints]
 workspace = true

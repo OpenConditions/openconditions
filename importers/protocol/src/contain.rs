@@ -124,7 +124,9 @@ mod linux {
             .and_then(landlock::RulesetCreated::restrict_self)
             .map_err(named)?;
         Ok(match status.landlock {
-            LandlockStatus::Available { effective_abi, .. } => effective_abi as u32,
+            LandlockStatus::Available { effective_abi, .. } => {
+                (effective_abi as u32).min(abi as u32)
+            }
             _ => 0,
         })
     }

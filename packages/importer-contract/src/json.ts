@@ -47,8 +47,19 @@ export function decodeJson(payload: Uint8Array): unknown {
   // Text that reads back as itself names no member twice, since parsing keeps
   // only one of them. Anything else, such as a writer's own number format, is
   // read member by member.
-  if (LARGE_NUMBER.test(text) || JSON.stringify(value) !== text) scan(text);
+  if (holdsUnsafe(value) || JSON.stringify(value) !== text) scan(text);
   return value;
+}
+
+/** Whether a parsed value has a number its text may have written with other digits. */
+function holdsUnsafe(value: unknown): boolean {
+  if (typeof value === "number") return unsafe(value);
+  if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return value.some(holdsUnsafe);
+  for (const name in value) {
+    if (holdsUnsafe((value as Record<string, unknown>)[name])) return true;
+  }
+  return false;
 }
 
 /** Reads valid JSON text for what parsing does not report. */
