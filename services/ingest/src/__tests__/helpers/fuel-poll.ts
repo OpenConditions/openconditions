@@ -1,7 +1,8 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
-import { type RunDeps, runSource } from "../../pipeline/run.js";
+import type { RunDeps } from "../../pipeline/run.js";
+import { runSource } from "./authority.js";
 
 /** One synthetic station. The parser's claimed attribution is deliberately untrusted. */
 export function itemStation(buffer: Buffer, source: string, format: string, fetchedAt: string) {

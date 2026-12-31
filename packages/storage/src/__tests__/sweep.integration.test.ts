@@ -45,9 +45,11 @@ async function reporterActive(key: string, at: string, entitledFor = "1 day") {
 }
 
 /** The source polled successfully at `at`. */
-async function polled(source: string, at: string) {
-  await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-    VALUES (${source}, ${at}, 900)`;
+async function polled(source: string, at: string, slowestCadenceSec = 60) {
+  await sql`INSERT INTO conditions.source_status
+      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+       accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+    VALUES (${source}, ${at}, ${at}, 60, ${slowestCadenceSec}, 900)`;
 }
 
 async function state(id: string) {
@@ -194,7 +196,7 @@ describe("sweepRecords", () => {
   });
 
   it("keeps the records of a source whose poll is still running, however long it runs", async () => {
-    await sql`TRUNCATE conditions.source_poll_attempt`;
+    await sql`TRUNCATE conditions.source_poll_attempt, conditions.ingest_role_lease`;
     await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
     await writeSnapshot(
       sql,
@@ -202,10 +204,16 @@ describe("sweepRecords", () => {
       { situations: [situationDraft("publishing")] },
       { ...write, complete: true },
     );
+    await sql`
+      INSERT INTO conditions.ingest_role_lease
+        (role, incarnation, holder, compatibility, acquired_at, expires_at)
+      VALUES ('primary', 1, 'test', 'test', now(), now() + interval '1 hour')`;
     // A first publish that has been writing since 10:30.
     const [attempt] = await sql<{ id: string }[]>`
-      INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
-      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false) RETURNING id`;
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, outcome, network_validated, role, incarnation)
+      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false, 'primary', 1)
+      RETURNING id`;
     expect(await sweep(LATER)).toMatchObject({ orphaned: 0 });
     expect(await state("oc:situation:nl-ndw-events:publishing")).toMatchObject({
       tombstone_reason: null,
@@ -214,6 +222,63 @@ describe("sweepRecords", () => {
     await sql`UPDATE conditions.source_poll_attempt SET outcome = 'failed', finished_at = now()
       WHERE id = ${attempt!.id}`;
     expect(await sweep(LATER)).toMatchObject({ orphaned: 1 });
+  });
+
+  it("does not take the open attempt of a process that is gone for a running poll", async () => {
+    await sql`TRUNCATE conditions.source_poll_attempt, conditions.ingest_role_lease`;
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [situationDraft("abandoned")] },
+      { ...write, complete: true },
+    );
+    await sql`
+      INSERT INTO conditions.ingest_role_lease
+        (role, incarnation, holder, compatibility, acquired_at, expires_at)
+      VALUES ('primary', 2, 'successor', 'test', now(), now() + interval '1 hour')`;
+    await sql`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, outcome, network_validated, role, incarnation)
+      VALUES ('nl-ndw-events', '2026-10-01T10:30:00Z', 'running', false, 'primary', 1)`;
+    expect(await sweep(LATER)).toMatchObject({ orphaned: 1 });
+  });
+
+  it("keeps a source's records for twice the slowest interval its last success was accepted at", async () => {
+    await sql`TRUNCATE conditions.source_poll_attempt`;
+    // A daily snapshot beside a role polled every minute; the source is in no catalogue any more.
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z", 86_400);
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [situationDraft("daily")] },
+      { ...write, complete: true },
+    );
+    // A later failure under a longer window moves nothing: only a success does.
+    await sql`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, finished_at, outcome, network_validated, cadence_sec,
+         slowest_cadence_sec, freshness_window_sec)
+      VALUES ('nl-ndw-events', '2026-10-01T11:30:00Z', now(), 'failed', false, 604800, 604800, 604800)`;
+    expect(await sweep("2026-10-03T08:59:00Z")).toMatchObject({ orphaned: 0 });
+    expect(await sweep("2026-10-03T09:01:00Z")).toMatchObject({ orphaned: 1 });
+  });
+
+  it("ends nothing once the caller may not any more", async () => {
+    await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
+    await writeSnapshot(
+      sql,
+      "nl-ndw-events",
+      { situations: [situationDraft("guarded")] },
+      { ...write, complete: true },
+    );
+    const guard = async () => {
+      throw new Error("the role is gone");
+    };
+    await expect(sweep(LATER, { guard })).rejects.toThrow("the role is gone");
+    expect(await state("oc:situation:nl-ndw-events:guarded")).toMatchObject({
+      tombstone_reason: null,
+    });
   });
 
   it("deletes on-demand rows at expiry, records and series alike", async () => {

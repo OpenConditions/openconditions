@@ -79,12 +79,23 @@ export async function seedSources(sql: postgres.Sql, tiers: Record<string, strin
   );
 }
 
-/** Records the sources' last successful poll, which their staleness is read from. */
-export async function polled(sql: postgres.Sql, sourceId: string, at: string) {
+/**
+ * Records a source's last accepted success, which its staleness is read from;
+ * `freshSince` where that success brought it back after a lapse.
+ */
+export async function polled(
+  sql: postgres.Sql,
+  sourceId: string,
+  at: string,
+  freshSince: string | null = null,
+) {
   await sql`
-    INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-    VALUES (${sourceId}, ${at}, 900)
-    ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at`;
+    INSERT INTO conditions.source_status
+      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+       accepted_slowest_cadence_sec, accepted_freshness_window_sec, fresh_since)
+    VALUES (${sourceId}, ${at}, ${at}, 300, 300, 900, ${freshSince})
+    ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at,
+      accepted_finished_at = excluded.accepted_finished_at, fresh_since = excluded.fresh_since`;
 }
 
 const feed = (

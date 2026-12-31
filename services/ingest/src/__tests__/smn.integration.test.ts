@@ -8,7 +8,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 
 const dir = new URL("../../../../packages/hazards/src/__tests__/fixtures/smn/", import.meta.url);

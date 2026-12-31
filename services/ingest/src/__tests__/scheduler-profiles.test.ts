@@ -6,7 +6,11 @@ import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
 import { startScheduler } from "../scheduler.js";
 import { testPlan } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
+vi.mock("../authority/auxiliary.js", () => ({
+  runJob: async (_deps: unknown, _job: unknown, run: (work: object) => unknown) => run({}),
+}));
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: async () => ({ rebound: 0 }) }));
 vi.mock("../pipeline/segment-rebuild.js", () => ({ runSegmentRebuild: vi.fn() }));
 vi.mock("../pipeline/segment-profile.js", () => ({ deriveSegmentProfiles: vi.fn() }));
@@ -37,6 +41,7 @@ it.each([
     });
     vi.mocked(deriveSegmentProfiles).mockResolvedValue({ upserted: 0 });
     const stop = startScheduler({} as never, {} as never, new FeedStatusStore(), testPlan([]), {
+      authority: stubAuthority(),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
     });
     try {

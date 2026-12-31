@@ -1,27 +1,23 @@
-import type { IngestRole } from "@openconditions/core/server";
 import type { Catalog } from "@openconditions/ingest-framework";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
-import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type postgres from "postgres";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   commitAcquisition,
   previewAcquisition,
   verifyDelegation,
 } from "../acquisition/approvals.js";
-import { claimableFeeds, readSelection } from "../acquisition/selection.js";
+import { readSelection } from "../acquisition/selection.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { registerScope } from "../api/scope.js";
-import { claimIngestWork, IngestClaimConflict } from "../claims.js";
+import { closeAbandonedAttempts } from "../authority/permit.js";
 import { loadIngestCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { runFeedReviewCommand } from "../ops/feed-review.js";
-import {
-  closeAbandonedPollAttempts,
-  openPollAttempt,
-  upsertSourceStatus,
-} from "../pipeline/source-status.js";
+import { recordUnpolled } from "../pipeline/source-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
+import { testAuthority } from "./helpers/authority.js";
 
 const INSTANCE = "test.example.org";
 const TOKEN = "operator-token-of-at-least-32-characters";
@@ -34,7 +30,6 @@ const ROLE = "OPENCONDITIONS_INGEST_ROLE";
 let catalog: Catalog;
 let db: TestDatabase;
 let sql: postgres.Sql;
-const open: postgres.Sql[] = [];
 
 beforeAll(async () => {
   catalog = await loadIngestCatalog({});
@@ -43,10 +38,7 @@ beforeAll(async () => {
 }, 60_000);
 beforeEach(async () => {
   await sql`TRUNCATE conditions.source_approval, conditions.source, conditions.source_status,
-            conditions.source_poll_attempt`;
-});
-afterEach(async () => {
-  for (const claims of open.splice(0)) await claims.end();
+            conditions.source_poll_attempt, conditions.ingest_role_lease`;
 });
 afterAll(async () => {
   await db?.close();
@@ -72,15 +64,6 @@ const select = (env: NodeJS.ProcessEnv, from = catalog) => readSelection(from, I
 const primary = (env: NodeJS.ProcessEnv, from = catalog, expected?: string) =>
   commitAcquisition(sql, select(env, from), expected);
 const ids = (feeds: readonly { id: string }[]) => feeds.map((f) => f.id);
-
-/** The claims of a running process of `role`, held until the test ends. */
-async function running(env: NodeJS.ProcessEnv, role: IngestRole) {
-  const claims = postgres(db.url, { max: 1, idle_timeout: 0, max_lifetime: null });
-  open.push(claims);
-  const feeds = claimableFeeds(select({ ...env, [ROLE]: role }));
-  await claimIngestWork(claims, { role, feeds });
-  return claims;
-}
 
 const moved = (id: string): Catalog => ({
   ...catalog,
@@ -138,36 +121,34 @@ describe("the primary's start", () => {
   it("leaves the catalogue and the approvals alone when it fails", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
     await primary(env);
-    await running(env, "heavy");
     const before = await readApprovals(sql);
     const disabled: Catalog = {
       ...catalog,
       feeds: catalog.feeds.filter((f) => f.id !== IRVE && f.id !== FLOW),
     };
-    await expect(primary(env, disabled)).rejects.toThrow(IngestClaimConflict);
+    await expect(primary(env, disabled, "another plan")).rejects.toThrow(/stop-first/);
     expect(await readApprovals(sql)).toEqual(before);
     const [row] = await sql<{ active: boolean }[]>`
       SELECT active FROM conditions.source WHERE id = ${IRVE}`;
     expect(row?.active).toBe(true);
   });
 
-  it("goes on alone with feeds the worker does not hold", async () => {
+  it("reassigns or drops a feed under a worker that runs, whose poll has no authority left", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
-    await primary(env);
-    await running(env, "heavy");
-    const plan = await primary({ ...env, [FEEDS]: (await review([FLOW])).value });
-    expect(plan.bulk).toEqual([]);
-    expect(ids(plan.delegated)).toEqual([FLOW]);
-  });
-
-  it("refuses to reassign or drop a feed a worker still polls", async () => {
-    const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
-    await primary(env);
-    const worker = await running(env, "heavy");
-    await expect(primary({ ...env, [WORKER]: "" })).rejects.toThrow(/nl-ndw-flow/);
-    await expect(primary({})).rejects.toThrow(/nl-ndw-flow/);
-    await worker.end();
-    expect(ids((await primary({ ...env, [WORKER]: "" })).bulk).sort()).toEqual([IRVE, FLOW]);
+    for (const change of [{ [WORKER]: "" }, { [FEEDS]: "", [WORKER]: "" }]) {
+      await sql`TRUNCATE conditions.source_approval, conditions.source_poll_attempt`;
+      await primary(env);
+      await testAuthority(sql, "heavy");
+      await sql`
+        INSERT INTO conditions.source_poll_attempt
+          (source, attempted_at, outcome, network_validated, role, incarnation, approval_epoch, generation)
+        SELECT source_id, now(), 'running', false, 'heavy', 1, epoch, generation
+          FROM conditions.source_approval WHERE source_id = ${FLOW}`;
+      expect(await closeAbandonedAttempts(sql)).toBe(0);
+      const plan = await primary({ ...env, ...change });
+      expect(ids(plan.bulk).includes(FLOW)).toBe(change[FEEDS] === undefined);
+      expect(await closeAbandonedAttempts(sql)).toBe(1);
+    }
   });
 
   it("refuses an authority that is no longer the one it was admitted with", async () => {
@@ -190,7 +171,6 @@ describe("the worker's start", () => {
     await primary(env);
     const plan = await worker(env);
     expect(ids(plan.bulk)).toEqual([FLOW]);
-    expect(plan.scope).toEqual({ only: [FLOW] });
   });
 
   it("refuses a stale review, list or catalogue", async () => {
@@ -214,29 +194,6 @@ describe("the worker's start", () => {
   });
 });
 
-describe("work left behind", () => {
-  it("of a deselected feed is settled by the primary, and of a delegated one by its worker", async () => {
-    const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
-    await primary(env);
-    const at = new Date().toISOString();
-    for (const id of [IRVE, FLOW, "xx-gone-events"]) await openPollAttempt(sql, id, at);
-    const left = async () =>
-      (
-        await sql<{ source: string }[]>`
-          SELECT source FROM conditions.source_poll_attempt WHERE outcome = 'running' ORDER BY 1`
-      ).map((r) => r.source);
-    const plan = await primary({ ...env, [FEEDS]: (await review([FLOW])).value });
-    await closeAbandonedPollAttempts(sql, plan.scope);
-    expect(await left()).toEqual([FLOW]);
-    const worker = await verifyDelegation(
-      sql,
-      select({ [FEEDS]: (await review([FLOW])).value, [WORKER]: FLOW, [ROLE]: "heavy" }),
-    );
-    await closeAbandonedPollAttempts(sql, worker.scope);
-    expect(await left()).toEqual([]);
-  });
-});
-
 describe("the operator's view", () => {
   const status = async (env: NodeJS.ProcessEnv, from = catalog) => {
     const plan = await primary(env, from);
@@ -256,11 +213,11 @@ describe("the operator's view", () => {
   it("shows why a feed waits and the value it needs, and the public only its state", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
     await primary(env);
-    await upsertSourceStatus(sql, FLOW, {
+    const { owner } = await testAuthority(sql, "heavy");
+    await recordUnpolled(sql, owner, FLOW, {
       freshnessWindowSec: 60,
       outcome: "missing_configuration",
     });
-    await running(env, "heavy");
     const [open, operator] = await status(
       { ...env, [FEEDS]: `${env[FEEDS]},ca-eccc-alerts,nope-events` },
       moved(IRVE),

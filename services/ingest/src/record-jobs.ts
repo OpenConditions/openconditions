@@ -1,5 +1,4 @@
 import { coreLog } from "@openconditions/core/server";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import {
   analyzeClosedObservationPartitions,
@@ -14,6 +13,8 @@ import {
 } from "@openconditions/storage";
 import { Cron } from "croner";
 import type postgres from "postgres";
+import type { WorkAuthority } from "./authority/lease.js";
+import { guardRole } from "./authority/permit.js";
 import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads } from "./raw/evict.js";
 import { purgeForbiddenRaw } from "./raw/purge.js";
@@ -30,41 +31,19 @@ const HOURLY_ROLLUP_CRON = "15 * * * *";
 const DAILY_ROLLUP_CRON = "45 6 * * *";
 /** Raw payloads are evicted by their tiers and the cap every 15 minutes. */
 const RAW_EVICTION_CRON = "*/15 * * * *";
-/** A feed record outlives its source's last success by at least this much. */
+/** A feed record outlives its source's last success by at least this much, and by twice its slowest interval. */
 export const ORPHAN_MAX_AGE_SEC = 3600;
-
-/**
- * How long each feed's records outlive its last success, where that is
- * longer than the hour: twice its slowest data role's cadence. A site of a
- * daily snapshot stays while the snapshot holds, though the five-minute
- * status beside it fails; its readings lapse by their own `validUntil`.
- */
-export function orphanMaxAges(feeds: readonly CatalogFeed[]): Record<string, number> {
-  const ages: Record<string, number> = {};
-  for (const feed of feeds) {
-    const cadences = Object.values(feed.endpoints)
-      .filter((e) => e.decoder === undefined)
-      .map((e) => e.cadenceSec);
-    const age = 2 * Math.max(0, ...cadences);
-    if (age > ORPHAN_MAX_AGE_SEC) ages[feed.id] = age;
-  }
-  return ages;
-}
 
 export interface RecordJobsOptions {
   registry: Registry;
   instanceId: string;
   /**
-   * The catalogue's feeds, whichever process polls them: their snapshot
-   * cadences set their records' orphan age.
+   * The role the jobs run under. The primary runs those one process of a
+   * deployment runs: partitions, rollups, the sweep and the fusion refresh;
+   * every process looks after the raw payloads in its own archive directory. None
+   * begins once the role is in doubt.
    */
-  feeds?: readonly CatalogFeed[];
-  /**
-   * Whether this process runs the jobs one process of a deployment runs
-   * (default true): partitions, rollups, the sweep and the fusion refresh.
-   * Every process evicts the raw payloads in its own archive directory.
-   */
-  primary?: boolean;
+  authority: WorkAuthority;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -170,9 +149,12 @@ export function startRecordJobs(
   const now = opts.now ?? (() => new Date());
   const historyDays = historyDaysFromEnv(env);
   const jobs: Cron[] = [];
+  const every = (expression: string, job: () => Promise<void>) =>
+    new Cron(expression, { catch: true }, () => (opts.authority.assured ? job() : undefined));
 
   const { dir } = rawArchiveOptionsFromEnv(env);
-  const role = opts.primary === false ? "heavy" : "primary";
+  const { authority } = opts;
+  const { role } = authority.owner;
   const purge = singleFlight("[records] raw purge", async () => {
     const { removed, pending } = await purgeForbiddenRaw(maintenanceSql, { dir, role, now: now() });
     for (const [source, n] of removed) {
@@ -184,8 +166,7 @@ export function startRecordJobs(
       coreLog.warn(`[records] raw files still to be deleted on another volume: ${volumes}`);
     }
   });
-  jobs.push(new Cron(RAW_EVICTION_CRON, { catch: true }, purge));
-  void purge();
+  jobs.push(every(RAW_EVICTION_CRON, purge));
   const evict = singleFlight("[records] raw eviction", async () => {
     const result = await evictRawPayloads(maintenanceSql, {
       dir,
@@ -198,17 +179,17 @@ export function startRecordJobs(
       );
     }
   });
-  jobs.push(new Cron(RAW_EVICTION_CRON, { catch: true }, evict));
+  jobs.push(every(RAW_EVICTION_CRON, evict));
   const stop = () => {
     for (const job of jobs) job.stop();
   };
-  if (opts.primary === false) return stop;
+  if (role !== "primary") return stop;
 
   const rollupDays = rollupRetentionDaysFromEnv(env);
   const partitions = singleFlight("[records] partitions", () =>
     maintainPartitionsHourly(maintenanceSql, opts.registry, now()),
   );
-  jobs.push(new Cron(PARTITION_CRON, { catch: true }, partitions));
+  jobs.push(every(PARTITION_CRON, partitions));
 
   for (const [period, cron] of [
     ["hourly", HOURLY_ROLLUP_CRON],
@@ -236,18 +217,17 @@ export function startRecordJobs(
         }
       }
     });
-    jobs.push(new Cron(cron, { catch: true }, rollup));
+    jobs.push(every(cron, rollup));
   }
 
-  const orphanAges = orphanMaxAges(opts.feeds ?? []);
   const sweep = singleFlight("[records] sweep", async () => {
     const counts = await sweepRecords(maintenanceSql, {
       registry: opts.registry,
       instanceId: opts.instanceId,
       now: now().toISOString(),
       maxAgeSec: ORPHAN_MAX_AGE_SEC,
-      sourceMaxAgeSec: orphanAges,
       historyDays,
+      guard: (tx) => guardRole(tx, authority.owner),
     });
     if (Object.values(counts).some((n) => n > 0)) {
       coreLog.info(`[records] sweep ${JSON.stringify(counts)}`);
@@ -258,7 +238,7 @@ export function startRecordJobs(
     });
     if (revisions > 0) coreLog.info(`[records] pruned ${revisions} revision(s)`);
   });
-  jobs.push(new Cron(RECORD_SWEEP_CRON, { catch: true }, sweep));
+  jobs.push(every(RECORD_SWEEP_CRON, sweep));
 
   const flips = windowedRuns(
     (window) =>
@@ -269,7 +249,7 @@ export function startRecordJobs(
     const flipped = await flips();
     if (flipped > 0) coreLog.info(`[records] refreshed the fusions of ${flipped} source(s)`);
   });
-  jobs.push(new Cron(FUSION_FLIP_CRON, { catch: true }, fusionFlips));
+  jobs.push(every(FUSION_FLIP_CRON, fusionFlips));
 
   return stop;
 }

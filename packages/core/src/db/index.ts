@@ -1,4 +1,5 @@
 export {
+  dispatchReservation,
   INGEST_ROLES,
   type IngestRole,
   ingestRoleLease,

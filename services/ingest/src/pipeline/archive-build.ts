@@ -45,7 +45,8 @@ export interface ArchiveBuildDeps {
 
 export type ArchiveBuildResult = Record<RecordClass, { path: string; bytes: number }>;
 
-function resolveOutputDir(override?: string): string {
+/** Where the archives are written and served from. */
+export function archiveDir(override?: string): string {
   // `||`, not `??`: Compose injects an empty string for an unset `${VAR:-}`,
   // which must fall through to the default rather than become the output dir.
   return override || process.env.OPENCONDITIONS_ARCHIVE_DIR || DEFAULT_ARCHIVE_DIR;
@@ -327,7 +328,7 @@ export async function buildDailyArchive(
   const now = (deps.now ?? (() => new Date()))();
   const nowIso = now.toISOString();
   const day = nowIso.slice(0, 10);
-  const dir = resolveOutputDir(deps.outputDir);
+  const dir = archiveDir(deps.outputDir);
   const registry = deps.registry ?? productionRegistry();
   try {
     await mkdir(dir, { recursive: true });

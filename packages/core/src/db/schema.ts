@@ -49,33 +49,56 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * after `ORPHAN_MAX_AGE_SEC` — a write leaves unchanged records untouched, so
  * a per-record freshness check would otherwise treat an unchanged-but-healthy
  * source as gone stale.
+ *
+ * The `accepted_*` columns are the last success as it was: which attempt won,
+ * when it was committed, and the intervals and freshness window that attempt was
+ * admitted with. They move together and only with a success, so neither a
+ * failed attempt, another one of the same instant nor an edited schedule changes
+ * how long what is stored counts as current; a source with one complete answer
+ * has one row, and a partial answer renews nothing. `fresh_since` is when the
+ * source last came back after its window had lapsed, null while it never did.
  */
-export const sourceStatus = conditionsSchema.table("source_status", {
-  source: text("source").primaryKey(),
-  lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
-  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
-  lastNetworkSuccessAt: timestamp("last_network_success_at", { withTimezone: true }),
-  freshnessDeadline: timestamp("freshness_deadline", { withTimezone: true }),
-  sourcePublishedAt: timestamp("source_published_at", { withTimezone: true }),
-  lastPublicationAt: timestamp("last_publication_at", { withTimezone: true }),
-  publicationRevision: bigint("publication_revision", { mode: "number" }).notNull().default(0),
-  lastOutcome: text("last_outcome"),
-  freshnessWindowSec: integer("freshness_window_sec").notNull(),
-  lastRowCount: integer("last_row_count"),
-  activeEventCount: integer("active_event_count"),
-  lastInserted: integer("last_inserted"),
-  lastUpdated: integer("last_updated"),
-  lastDeleted: integer("last_deleted"),
-  lastRejected: integer("last_rejected"),
-  lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
-  lastDurationMs: integer("last_duration_ms"),
-  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
-  lastError: text("last_error"),
-  lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
-  /** When the raw archive, over its cap, last evicted payloads from this source's hot window. */
-  rawHotEvictedAt: timestamp("raw_hot_evicted_at", { withTimezone: true }),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const sourceStatus = conditionsSchema.table(
+  "source_status",
+  {
+    source: text("source").primaryKey(),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    lastNetworkSuccessAt: timestamp("last_network_success_at", { withTimezone: true }),
+    freshnessDeadline: timestamp("freshness_deadline", { withTimezone: true }),
+    sourcePublishedAt: timestamp("source_published_at", { withTimezone: true }),
+    lastPublicationAt: timestamp("last_publication_at", { withTimezone: true }),
+    publicationRevision: bigint("publication_revision", { mode: "number" }).notNull().default(0),
+    lastOutcome: text("last_outcome"),
+    acceptedAttemptId: bigint("accepted_attempt_id", { mode: "number" }),
+    acceptedFinishedAt: timestamp("accepted_finished_at", { withTimezone: true }),
+    acceptedCadenceSec: integer("accepted_cadence_sec"),
+    acceptedSlowestCadenceSec: integer("accepted_slowest_cadence_sec"),
+    acceptedFreshnessWindowSec: integer("accepted_freshness_window_sec"),
+    freshSince: timestamp("fresh_since", { withTimezone: true }),
+    lastRowCount: integer("last_row_count"),
+    activeEventCount: integer("active_event_count"),
+    lastInserted: integer("last_inserted"),
+    lastUpdated: integer("last_updated"),
+    lastDeleted: integer("last_deleted"),
+    lastRejected: integer("last_rejected"),
+    lastSkipped: jsonb("last_skipped").$type<Record<string, number>>(),
+    lastDurationMs: integer("last_duration_ms"),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    lastError: text("last_error"),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    /** When the raw archive, over its cap, last evicted payloads from this source's hot window. */
+    rawHotEvictedAt: timestamp("raw_hot_evicted_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // A success is recorded whole: all of its facts or none.
+    check(
+      "source_status_accepted_check",
+      sql`num_nulls(${t.acceptedFinishedAt}, ${t.acceptedCadenceSec}, ${t.acceptedSlowestCadenceSec}, ${t.acceptedFreshnessWindowSec}) IN (0, 4)`,
+    ),
+  ],
+);
 
 /**
  * A shrink of a source that its complete polls state and that has not yet
@@ -107,8 +130,14 @@ export const sourceShrink = conditionsSchema.table(
   ],
 );
 
-/** Bounded operational audit trail. A separate scheduled task prunes old rows;
- * source_status remains the current authority used by routing. */
+/**
+ * One admitted piece of work of a source, and the audit trail of those that
+ * ended; a scheduled task prunes old rows, and source_status remains the current
+ * authority used by routing. A row is opened under the authority its work was
+ * admitted with (role, incarnation, approval epoch, generation and schedule)
+ * and closes once: as what it came to while that authority still held, else as
+ * `superseded`, having changed nothing.
+ */
 export const sourcePollAttempt = conditionsSchema.table(
   "source_poll_attempt",
   {
@@ -117,6 +146,22 @@ export const sourcePollAttempt = conditionsSchema.table(
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
     /** Null while the poll is still running: its id is the fetch id its raw payloads are filed under. */
     finishedAt: timestamp("finished_at", { withTimezone: true }),
+    /** What the work is for: a scheduled `poll`, one `cell` of a read, a `baseline` or `auxiliary` job. */
+    purpose: text("purpose").notNull().default("poll"),
+    /** What no two pieces of work may do at once: `source`, or the one cell. */
+    scope: text("scope").notNull().default("source"),
+    role: text("role").notNull().default("primary"),
+    /** 0 for work no lease covered, which nothing admits. */
+    incarnation: bigint("incarnation", { mode: "number" }).notNull().default(0),
+    /** Null for a job of the service's own, of no reviewed source. */
+    approvalEpoch: integer("approval_epoch"),
+    generation: integer("generation").notNull().default(0),
+    /** The timing it was admitted with: its shortest and longest data interval and freshness window. */
+    cadenceSec: integer("cadence_sec"),
+    slowestCadenceSec: integer("slowest_cadence_sec"),
+    freshnessWindowSec: integer("freshness_window_sec"),
+    /** The build that did it, for diagnosis. */
+    build: text("build"),
     outcome: text("outcome").notNull(),
     networkValidated: boolean("network_validated").notNull(),
     published: boolean("published").notNull().default(false),
@@ -136,6 +181,14 @@ export const sourcePollAttempt = conditionsSchema.table(
   (t) => [
     index("source_poll_attempt_source_attempted_at_idx").on(t.source, t.attemptedAt),
     index("source_poll_attempt_attempted_at_id_idx").on(t.attemptedAt, t.id),
+    index("source_poll_attempt_running_idx")
+      .on(t.source, t.scope)
+      .where(sql`${t.outcome} = 'running'`),
+    check(
+      "source_poll_attempt_purpose_check",
+      sql`${t.purpose} IN ('poll','cell','baseline','auxiliary')`,
+    ),
+    check("source_poll_attempt_role_check", sql`${t.role} IN ('primary','heavy')`),
   ],
 );
 
@@ -810,12 +863,12 @@ export const archiveFile = conditionsSchema.table("archive_file", {
 });
 
 /**
- * The cells of on-demand sources this instance has fetched: a `fresh` cell
+ * The cells of on-demand sources whose fetch ended: a `fresh` cell
  * is not fetched again before `expires_at`, a `failed` one not before
  * `retry_at`. A cell is the id of a fixed grid square of the source's cell
- * size, so reads of overlapping boxes share it. A reader fetching a cell
- * claims it until `claimed_until`, so no other reader, in any process,
- * fetches it meanwhile; a claim its claimant never cleared lapses then.
+ * size, so reads of overlapping boxes share it. A cell that is being fetched is
+ * claimed by its running attempt (`source_poll_attempt.scope`), and one that was
+ * refused, for want of permission, quota or a reader, has no row.
  */
 export const onDemandFetch = conditionsSchema.table(
   "on_demand_fetch",
@@ -825,14 +878,26 @@ export const onDemandFetch = conditionsSchema.table(
     /** When the cell was last answered; null until its first answer. */
     fetchedAt: timestamp("fetched_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
-    /** `pending` until the cell's first fetch ends, then `fresh` or `failed`. */
     status: text("status").notNull(),
+    /**
+     * What the last answer was: `complete`, `empty` where the publisher has
+     * nothing there, `capped` where it cut the list, `partial` where records of
+     * it could not be used.
+     */
+    answer: text("answer"),
+    /** The approval and the reading of the source that answer came under: it is reused under no other. */
+    approvalEpoch: integer("approval_epoch"),
+    generation: integer("generation"),
     retryAt: timestamp("retry_at", { withTimezone: true }),
-    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
   },
   (t) => [
     primaryKey({ name: "on_demand_fetch_pkey", columns: [t.sourceId, t.cell] }),
-    check("on_demand_fetch_status_check", sql`${t.status} IN ('pending','fresh','failed')`),
+    check("on_demand_fetch_status_check", sql`${t.status} IN ('fresh','failed')`),
+    check(
+      "on_demand_fetch_answer_check",
+      sql`${t.answer} IN ('complete','empty','capped','partial') AND (${t.status} <> 'fresh' OR ${t.answer} IS NOT NULL)
+        OR ${t.answer} IS NULL AND ${t.status} <> 'fresh'`,
+    ),
   ],
 );
 

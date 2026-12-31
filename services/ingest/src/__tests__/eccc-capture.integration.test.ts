@@ -10,7 +10,8 @@ import Fastify from "fastify";
 import { expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 
 // External immutable capture plus an independently computed oracle. No provider requests,

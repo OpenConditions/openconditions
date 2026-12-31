@@ -11,7 +11,8 @@ import { expect, test } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 const fixture = (n: string) =>

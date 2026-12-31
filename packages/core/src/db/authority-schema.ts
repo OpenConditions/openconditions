@@ -1,6 +1,6 @@
 import { enumCheckSql } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { bigint, check, primaryKey, smallint, text } from "drizzle-orm/pg-core";
+import { bigint, check, index, integer, primaryKey, smallint, text } from "drizzle-orm/pg-core";
 import { conditionsSchema, tstz } from "./columns.js";
 
 /**
@@ -68,6 +68,38 @@ export const ingestRoleLease = conditionsSchema.table(
       "ingest_role_lease_candidate_check",
       sql`(candidate IS NULL) = (candidate_expires_at IS NULL)`,
     ),
+  ],
+);
+
+/**
+ * One request to a publisher, written before it is sent and answered for until
+ * it certainly ended: `clear_at` is the latest it can still be under way, send
+ * delay and the publisher's pacing included. Neither the end of its attempt nor
+ * the loss of its owner's lease removes it, since neither ends the request, so
+ * no other work of the source starts over it. A confirmed end removes its own
+ * row, or keeps it settled until `clear_at` where the publisher asks for a
+ * pause, which then only a process that did not send it has to observe.
+ */
+export const dispatchReservation = conditionsSchema.table(
+  "dispatch_reservation",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    sourceId: text("source_id").notNull(),
+    /** The part of the source's work it belongs to; see `source_poll_attempt.scope`. */
+    scope: text("scope").notNull(),
+    attemptId: bigint("attempt_id", { mode: "number" }).notNull(),
+    role: text("role").notNull(),
+    incarnation: bigint("incarnation", { mode: "number" }).notNull(),
+    generation: integer("generation").notNull(),
+    host: text("host").notNull(),
+    reservedAt: tstz("reserved_at").notNull(),
+    clearAt: tstz("clear_at").notNull(),
+    settledAt: tstz("settled_at"),
+  },
+  (t) => [
+    index("dispatch_reservation_source_id_clear_at_idx").on(t.sourceId, t.clearAt),
+    check("dispatch_reservation_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check("dispatch_reservation_order_check", sql`${t.clearAt} >= ${t.reservedAt}`),
   ],
 );
 

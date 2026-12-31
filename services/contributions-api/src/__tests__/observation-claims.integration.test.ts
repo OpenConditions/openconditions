@@ -335,8 +335,10 @@ describe("a charge point two sources describe", () => {
     )! as Rec;
     expect(await fused()).toEqual([feedStatus["id"]]);
     await sql`
-      INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', '2026-10-01T05:00:00Z', 900)`;
+      INSERT INTO conditions.source_status
+        (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+      VALUES ('de-bw-mobidata-charging', '2026-10-01T05:00:00Z', '2026-10-01T05:00:00Z', 300, 300, 900)`;
     const { key, grant } = await reporter();
     const res = await post(
       await signReport(
@@ -616,13 +618,16 @@ describe("a charge point the operator reports out of order", () => {
   }, 60_000);
 
   it("does not resolve a driver against a feed that stopped polling hours ago", async () => {
-    const [status] = await sql<{ last_success_at: Date | null }[]>`
-      SELECT last_success_at FROM conditions.source_status
+    const [status] = await sql<{ last_success_at: Date | null; accepted_finished_at: Date }[]>`
+      SELECT last_success_at, accepted_finished_at FROM conditions.source_status
        WHERE source = 'de-bw-mobidata-charging'`;
     await sql`
-      INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', '2026-09-22T10:00:00Z', 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at`;
+      INSERT INTO conditions.source_status
+        (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+      VALUES ('de-bw-mobidata-charging', '2026-09-22T10:00:00Z', '2026-09-22T10:00:00Z', 300, 300, 900)
+      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,
+        accepted_finished_at = EXCLUDED.accepted_finished_at`;
     try {
       clock.now = "2026-09-22T12:51:00.000Z";
       const { key, grant } = await reporter();
@@ -642,7 +647,8 @@ describe("a charge point the operator reports out of order", () => {
       if (status === undefined) {
         await sql`DELETE FROM conditions.source_status WHERE source = 'de-bw-mobidata-charging'`;
       } else {
-        await sql`UPDATE conditions.source_status SET last_success_at = ${status.last_success_at}
+        await sql`UPDATE conditions.source_status SET last_success_at = ${status.last_success_at},
+            accepted_finished_at = ${status.accepted_finished_at}
           WHERE source = 'de-bw-mobidata-charging'`;
       }
     }
@@ -1221,9 +1227,13 @@ describe("a deleted reporter's key", () => {
       SET last_active_at = '2025-09-01T00:00:00Z', entitlement_expires_at = '2025-09-02T00:00:00Z'
       WHERE key_id = ${gone.key.keyId}`;
     // The feeds count as polling, so the sweep ends none of their records.
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', ${clock.now}, 900), ('es-minetur-fuel', ${clock.now}, 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at`;
+    await sql`INSERT INTO conditions.source_status
+        (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+      VALUES ('de-bw-mobidata-charging', ${clock.now}, ${clock.now}, 300, 300, 900),
+             ('es-minetur-fuel', ${clock.now}, ${clock.now}, 300, 300, 900)
+      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,
+        accepted_finished_at = EXCLUDED.accepted_finished_at`;
 
     await expectStripped(gone.key, kept.key, landed, async () => {
       const counts = await sweepRecords(sql, {

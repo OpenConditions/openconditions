@@ -11,9 +11,9 @@ import { FeedStatusStore } from "../feed-status.js";
 import { bindRecords, drainBindingQueue } from "../pipeline/bind-records.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
-import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
 import { spineToWays } from "./helpers/restrictions.js";
 import { registry as model, situationDraft, writeSituations } from "./helpers/situations.js";
@@ -538,9 +538,8 @@ describe("stored restriction publication through the real HTTP path", () => {
       },
     ]);
     await sql`INSERT INTO conditions.source_status
-      (source, last_success_at, last_network_success_at, freshness_deadline,
-       freshness_window_sec, updated_at)
-      VALUES ('control-source', now(), now(), now() + interval '600 seconds', 600, now())`;
+      (source, last_success_at, last_network_success_at, freshness_deadline, updated_at)
+      VALUES ('control-source', now(), now(), now() + interval '600 seconds', now())`;
     const controlId = "oc:situation:control-source:closure";
     await bind([controlId]);
     const instance = await app();

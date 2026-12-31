@@ -21,6 +21,7 @@ import {
 } from "./helpers/facilities.js";
 import { seedHourly, siteKey, speedSeriesId, writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 /**
  * The feature, offer and observation routes over the facilities golden
@@ -721,8 +722,7 @@ describe("GET /observations/latest", () => {
     expect(speeds.map((r) => (r["result"] as Rec)["value"]).sort()).toEqual([60, 80]);
     expect(speeds.every((r) => r["validUntil"] === undefined)).toBe(true);
     // Its source's last success two hours back: the price reads stale.
-    await sql`UPDATE conditions.source_status SET last_success_at = ${"2026-09-22T09:20:00.000Z"}
-      WHERE source = 'es-minetur-fuel'`;
+    await succeededAt(sql, "es-minetur-fuel", "2026-09-22T09:20:00.000Z");
     try {
       const stale = await prices();
       expect(stale.map((r) => r["id"])).toEqual(polled.map((r) => r["id"]));
@@ -730,8 +730,7 @@ describe("GET /observations/latest", () => {
         true,
       );
     } finally {
-      await sql`UPDATE conditions.source_status SET last_success_at = ${NOW}
-        WHERE source = 'es-minetur-fuel'`;
+      await succeededAt(sql, "es-minetur-fuel", NOW);
     }
   });
 
@@ -949,9 +948,7 @@ describe("GET /observations (one series)", () => {
         at,
       );
     }
-    await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-      VALUES ('nl-ndw-flow', ${READ_AT}, 300)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at`;
+    await succeededAt(sql, "nl-ndw-flow", READ_AT, { freshnessWindowSec: 300 });
     const { body } = await get(
       `/observations?subject=${enc(los)}&property=traffic.los&from=2026-09-22T00:00:00Z&to=2026-09-22T12:00:00Z`,
     );

@@ -273,6 +273,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(eachSourceUrls ? { eachSourceUrls } : {}),
             ...(kept ? { kept } : {}),
             ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
+            ...(deps.egress ? { dispatch: deps.egress.gate } : {}),
           },
         );
       } catch (err) {

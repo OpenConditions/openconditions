@@ -9,6 +9,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { RAW_FORBIDDEN } from "@openconditions/storage";
 import type postgres from "postgres";
+import { permitHolds, type WorkPermit } from "../authority/permit.js";
 
 /** Where one raw payload came from and how long it may be kept. */
 export interface CaptureMeta {
@@ -19,6 +20,8 @@ export interface CaptureMeta {
   tier: RawTier;
   /** The response URL, credentials redacted. */
   url: string;
+  /** The authority of the poll that fetched it: nothing is kept once it ended. */
+  permit?: WorkPermit;
 }
 
 /**
@@ -61,11 +64,15 @@ export function createRawArchive(
       UPDATE conditions.raw_payload
          SET last_seen_at = GREATEST(last_seen_at, ${meta.fetchedAt}), seen_count = seen_count + 1
        WHERE source_id = ${meta.sourceId} AND hash = ${hash} AND evicted_at IS NULL
+         AND ${meta.permit === undefined ? sql`TRUE` : permitHolds(sql, meta.permit)}
        RETURNING hash`;
     return rows.length > 0;
   }
 
-  /** Indexes a stored payload, unless its source's raw files may be kept no longer: its file goes. */
+  /**
+   * Indexes a stored payload, unless its poll lost its authority or its source's
+   * raw files may be kept no longer: its file goes.
+   */
   async function index(
     meta: CaptureMeta,
     digest: PayloadDigest,
@@ -77,7 +84,8 @@ export function createRawArchive(
       SELECT ${meta.sourceId}, ${digest.sha256}, ${digest.url}, ${meta.fetchId}::bigint,
         ${digest.bytes}::bigint, ${stored.bytesStored}::bigint, ${meta.fetchedAt}::timestamptz,
         ${meta.fetchedAt}::timestamptz, 1, ${meta.tier}, ${stored.storageKey}
-       WHERE NOT EXISTS (SELECT 1 FROM conditions.source s
+       WHERE ${meta.permit === undefined ? sql`TRUE` : permitHolds(sql, meta.permit)}
+         AND NOT EXISTS (SELECT 1 FROM conditions.source s
                           WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_FORBIDDEN)})
       ON CONFLICT (source_id, hash) DO UPDATE SET
         storage_key = excluded.storage_key, bytes_stored = excluded.bytes_stored,

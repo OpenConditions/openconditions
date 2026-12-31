@@ -4,7 +4,7 @@ import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
 import type { SourceOperationalStatus } from "../pipeline/source-status.js";
-import { upsertSourceStatus } from "../pipeline/source-status.js";
+import { recordUnpolled } from "../pipeline/source-status.js";
 import {
   feedCron,
   feedHost,
@@ -18,13 +18,14 @@ import {
 } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed, testFeed, testPlan } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
 vi.mock("../pipeline/segment-speed.js", () => ({ refreshSegmentSpeed: vi.fn(async () => {}) }));
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/source-status.js")>()),
   pruneSourcePollAttempts: vi.fn(async () => ({ deleted: 0 })),
-  upsertSourceStatus: vi.fn(async () => {}),
+  recordUnpolled: vi.fn(async () => {}),
 }));
 
 const START_ISO = "2026-10-15T00:02:00.000Z";
@@ -330,6 +331,7 @@ function startFeedScheduler({
     testPlan(feeds, { role: "heavy" }),
     {
       ...options,
+      authority: stubAuthority("heavy"),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
     },
   );
@@ -520,10 +522,11 @@ describe("startScheduler startup catch-up", () => {
 
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(runSource).toHaveBeenCalledTimes(1);
-      expect(upsertSourceStatus).toHaveBeenCalledWith(
+      expect(recordUnpolled).toHaveBeenCalledWith(
         sql,
+        stubAuthority("heavy").owner,
         cameras.id,
-        expect.objectContaining({ outcome: "skipped_overlap", networkValidated: false }),
+        expect.objectContaining({ outcome: "skipped_overlap" }),
       );
 
       releaseFirst();
@@ -547,7 +550,12 @@ describe("startScheduler startup catch-up", () => {
     const job = scheduleFeed(granica, {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => new Date().toISOString() },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => new Date().toISOString(),
+      },
       env: {},
       runSource,
     });
@@ -557,10 +565,11 @@ describe("startScheduler startup catch-up", () => {
       const manual = job!.trigger();
       await vi.advanceTimersByTimeAsync(offsetSec * 1000);
       expect(runSource).toHaveBeenCalledTimes(1);
-      expect(upsertSourceStatus).toHaveBeenCalledWith(
+      expect(recordUnpolled).toHaveBeenCalledWith(
         sql,
+        stubAuthority().owner,
         granica.id,
-        expect.objectContaining({ outcome: "skipped_overlap", networkValidated: false }),
+        expect.objectContaining({ outcome: "skipped_overlap" }),
       );
       release();
       await manual;
@@ -687,6 +696,7 @@ describe("startScheduler startup catch-up", () => {
     const runSource = vi.fn(async () => ({ count: 1, durationMs: 10 }));
 
     const stopEmpty = startScheduler(sql, maintenanceSql, new FeedStatusStore(), testPlan([]), {
+      authority: stubAuthority(),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus,
       runSource,
@@ -705,6 +715,7 @@ describe("startScheduler startup catch-up", () => {
       new FeedStatusStore(),
       testPlan([granica]),
       {
+        authority: stubAuthority(),
         secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
         readStatus,
         runSource,

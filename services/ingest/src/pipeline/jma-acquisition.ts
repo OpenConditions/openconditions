@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay, setImmediate as yieldTurn } from "node:timers/promises";
 import { type JmaFamily, type JmaReport, jmaDataUrl } from "@openconditions/hazards";
-import { guardedFetch, type LookupFn } from "@openconditions/ingest-framework";
+import { type DispatchGate, guardedFetch, type LookupFn } from "@openconditions/ingest-framework";
 import { closeJmaNative, type JmaNativeSession, jmaNative } from "./jma-native-process.js";
 
 export interface JmaDownload {
@@ -62,13 +62,19 @@ export class JmaAcquisition {
     lookup?: LookupFn,
     nativeEntry?: URL,
     private readonly session?: JmaNativeSession,
+    dispatch?: DispatchGate,
   ) {
     this.native = session ?? {};
     this.native.entry ??= nativeEntry;
     if (!egress.trim()) throw new Error("JMA: shared egress identity required");
     this.fetch = guardedFetch(
       transport,
-      { maxBytes: MAX_BYTES, timeoutMs: 20_000, maxRedirects: 0 },
+      {
+        maxBytes: MAX_BYTES,
+        timeoutMs: 20_000,
+        maxRedirects: 0,
+        ...(dispatch ? { dispatch } : {}),
+      },
       {},
       lookup,
     );

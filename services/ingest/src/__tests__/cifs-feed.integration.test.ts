@@ -12,7 +12,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedMetrics } from "../feed-metrics.js";
-import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
+import { createRoleState, type RunResult } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import {
   registry,

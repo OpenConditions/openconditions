@@ -3,6 +3,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import * as storage from "@openconditions/storage";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeAbandonedAttempts } from "../authority/permit.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { rebindOnBoot } from "../pipeline/rebind.js";
 import { refreshSegmentSpeed } from "../pipeline/segment-speed.js";
@@ -13,6 +14,7 @@ import { purgeForbiddenRaw } from "../raw/purge.js";
 import { startRecordJobs } from "../record-jobs.js";
 import { startScheduler } from "../scheduler.js";
 import { testPlan } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("@openconditions/storage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@openconditions/storage")>()),
@@ -26,6 +28,10 @@ vi.mock("@openconditions/storage", async (importOriginal) => ({
 vi.mock("../raw/evict.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../raw/evict.js")>()),
   evictRawPayloads: vi.fn(async () => ({ evict: [], purged: 0, rung: 0, hotEvicted: [] })),
+}));
+vi.mock("../authority/permit.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../authority/permit.js")>()),
+  closeAbandonedAttempts: vi.fn(async () => 0),
 }));
 vi.mock("../raw/purge.js", () => ({
   purgeForbiddenRaw: vi.fn(async () => ({ removed: new Map(), pending: [] })),
@@ -70,7 +76,9 @@ describe("the record jobs", () => {
   const options = { registry: productionRegistry(), instanceId: "local", env };
 
   it("all run on the primary, raw eviction of its own archive included", async () => {
-    await anHourOf(() => startRecordJobs(sql, maintenanceSql, { ...options, primary: true }));
+    await anHourOf(() =>
+      startRecordJobs(sql, maintenanceSql, { ...options, authority: stubAuthority("primary") }),
+    );
     expect(storage.maintainObservationPartitions).toHaveBeenCalled();
     expect(storage.rollupObservations).toHaveBeenCalled();
     expect(storage.sweepRecords).toHaveBeenCalled();
@@ -86,7 +94,9 @@ describe("the record jobs", () => {
   });
 
   it("leave a heavy process only the eviction of its own archive", async () => {
-    await anHourOf(() => startRecordJobs(sql, maintenanceSql, { ...options, primary: false }));
+    await anHourOf(() =>
+      startRecordJobs(sql, maintenanceSql, { ...options, authority: stubAuthority("heavy") }),
+    );
     expect(storage.maintainObservationPartitions).not.toHaveBeenCalled();
     expect(storage.rollupObservations).not.toHaveBeenCalled();
     expect(storage.sweepRecords).not.toHaveBeenCalled();
@@ -110,6 +120,7 @@ describe("the scheduler", () => {
       new FeedStatusStore(),
       testPlan([], { role: primary ? "primary" : "heavy" }),
       {
+        authority: stubAuthority(primary ? "primary" : "heavy"),
         secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       },
     );
@@ -118,6 +129,7 @@ describe("the scheduler", () => {
     await anHourOf(start(true));
     expect(rebindOnBoot).toHaveBeenCalledOnce();
     expect(refreshSegmentSpeed).toHaveBeenCalled();
+    expect(closeAbandonedAttempts).toHaveBeenCalled();
     expect(pruneSourcePollAttempts).toHaveBeenCalled();
   });
 

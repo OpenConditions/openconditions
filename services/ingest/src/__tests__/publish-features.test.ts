@@ -16,6 +16,7 @@ vi.mock("@openconditions/storage", () => ({
 vi.mock("../pipeline/source-status.js", () => ({ upsertSourceStatus }));
 
 import { publishFeatures, writeModel } from "../pipeline/publish.js";
+import { stubPermit } from "./helpers/stub-authority.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -96,7 +97,7 @@ it.each([
         output: { features: [], observations: [], offers: [], publication },
         featuresComplete: input,
         statesComplete: true,
-        poll: { id: 1, at: "2026-11-10T00:00:00Z" },
+        poll: { id: 1, at: "2026-11-10T00:00:00Z", permit: stubPermit(source) },
         now: "2026-11-10T00:00:00Z",
         model: writeModel({ instanceId: "test.local" }),
         rejected: 0,

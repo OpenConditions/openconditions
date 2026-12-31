@@ -7,8 +7,8 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { runSource } from "../pipeline/run.js";
 import { registerPublishRoutes } from "../publish-routes.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 
 const feed = repoFeed("us-ca-caltrans-d04-events");

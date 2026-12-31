@@ -9,33 +9,33 @@ describe("ingest database pool budget", () => {
       writer: 4,
       api: 3,
       maintenance: 2,
-      claims: 1,
+      lease: 1,
     });
-    expect(limits.writer + limits.api + limits.maintenance + limits.claims).toBe(10);
+    expect(limits.writer + limits.api + limits.maintenance + limits.lease).toBe(10);
 
     const options = ingestPoolOptions({});
     expect(options.writer.max).toBe(INGEST_POOL_DEFAULTS.primary.writer);
     expect(options.api?.max).toBe(INGEST_POOL_DEFAULTS.primary.api);
     expect(options.maintenance.max).toBe(INGEST_POOL_DEFAULTS.primary.maintenance);
-    expect(options.claims.max).toBe(INGEST_POOL_DEFAULTS.primary.claims);
+    expect(options.lease.max).toBe(INGEST_POOL_DEFAULTS.primary.lease);
   });
 
-  it("sizes feeds-role pools to 5 connections and omits the API pool", () => {
+  it("sizes heavy-role pools to 5 connections and omits the API pool", () => {
     const limits = resolveIngestPoolLimits({ OPENCONDITIONS_INGEST_ROLE: "heavy" });
     expect(limits).toEqual({
       role: "heavy",
       writer: 3,
       api: 0,
       maintenance: 1,
-      claims: 1,
+      lease: 1,
     });
-    expect(limits.writer + limits.api + limits.maintenance + limits.claims).toBe(5);
+    expect(limits.writer + limits.api + limits.maintenance + limits.lease).toBe(5);
 
     const options = ingestPoolOptions({ OPENCONDITIONS_INGEST_ROLE: "heavy" });
     expect(options.writer.max).toBe(INGEST_POOL_DEFAULTS.heavy.writer);
     expect(options.api).toBeUndefined();
     expect(options.maintenance.max).toBe(INGEST_POOL_DEFAULTS.heavy.maintenance);
-    expect(options.claims.max).toBe(INGEST_POOL_DEFAULTS.heavy.claims);
+    expect(options.lease.max).toBe(INGEST_POOL_DEFAULTS.heavy.lease);
   });
 
   it("lets standalone deployments override writer, API and maintenance pool maxima", () => {
@@ -49,7 +49,7 @@ describe("ingest database pool budget", () => {
       writer: 8,
       api: 10,
       maintenance: 3,
-      claims: 1,
+      lease: 1,
     });
 
     const feeds = resolveIngestPoolLimits({
@@ -63,7 +63,7 @@ describe("ingest database pool budget", () => {
       writer: 6,
       api: 0,
       maintenance: 2,
-      claims: 1,
+      lease: 1,
     });
   });
 

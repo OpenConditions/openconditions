@@ -73,8 +73,8 @@ beforeAll(async () => {
     (singleton,generation,regions,highway_classes,pbf_provenance,imported_at,activated_at)
     VALUES (true,${GENERATION},'[]','["motorway"]','[]',${NOW},${NOW})`;
   await sql`INSERT INTO conditions.source_status
-    (source,last_success_at,last_network_success_at,freshness_deadline,freshness_window_sec,updated_at)
-    VALUES (${SOURCE},${NOW},${NOW},'2030-01-01T00:00:00Z',3600,${NOW})`;
+    (source,last_success_at,last_network_success_at,freshness_deadline,updated_at)
+    VALUES (${SOURCE},${NOW},${NOW},'2030-01-01T00:00:00Z',${NOW})`;
   await sql`
     INSERT INTO conditions.road_segment
       (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)

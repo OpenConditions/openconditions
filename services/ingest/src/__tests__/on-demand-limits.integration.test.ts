@@ -3,7 +3,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { takeCellTokens } from "../on-demand/limits.js";
-import { readThrough } from "../on-demand/read-through.js";
+import { readThrough } from "./helpers/authority.js";
 import { onDemandFeed, readThroughDeps, registry, START, upstream } from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
@@ -54,6 +54,11 @@ describe("on-demand request limits", () => {
     });
     expect(up.calls).toHaveLength(1);
     expect(await fetchedCells()).toEqual(["0.1/80/490"]);
+    // A cell the limit refused is nowhere: no row to scan, no attempt to prune.
+    const [left] = await sql<{ rows: number; attempts: number }[]>`
+      SELECT (SELECT count(*)::int FROM conditions.on_demand_fetch WHERE source_id = ${feed.id}) AS rows,
+             (SELECT count(*)::int FROM conditions.source_poll_attempt WHERE source = ${feed.id}) AS attempts`;
+    expect(left).toEqual({ rows: 1, attempts: 1 });
 
     clock.now = at(30);
     await read();

@@ -15,6 +15,7 @@ import {
 } from "../pipeline/archive-build.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 async function archiveDirectory() {
   const dir = await mkdtemp(path.join(tmpdir(), "oc-archive-"));
@@ -163,8 +164,7 @@ describe("nightly static archive", () => {
       ["nl-polled", "2026-09-07T03:28:00.000Z"],
       ["nl-stopped", "2026-09-07T01:00:00.000Z"],
     ] as const) {
-      await sql`INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-        VALUES (${source}, ${lastSuccess}, 300)`;
+      await succeededAt(sql, source, lastSuccess, { freshnessWindowSec: 300 });
     }
     const dir = await archiveDirectory();
     const result = await buildDailyArchive(sql, {

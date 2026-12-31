@@ -244,12 +244,6 @@ export function reviewOf(epoch: number, fingerprint: string): string {
   return `${version}.${epoch}.${hash}`;
 }
 
-/** The fingerprint a configured review names, whatever its epoch. */
-export function reviewedFingerprint(review: string): string {
-  const [version, , hash] = review.split(".");
-  return `${version}.${hash}`;
-}
-
 /** Names whose literal value in an address an operator's own catalogue may mean as a secret. */
 const SECRET_NAME = /key|token|secret|pass|auth|sig|credential|account|user/i;
 

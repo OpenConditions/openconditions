@@ -60,6 +60,7 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   situation_review_queue_idx: "situation",
   situation_id_bytes_idx: "situation",
   situation_id_rights_revoked_idx: "situation",
+  source_poll_attempt_running_idx: "source_poll_attempt",
 };
 
 const NAME_SUFFIX: Record<string, string> = { p: "pkey", u: "key", f: "fkey", U: "key", i: "idx" };
@@ -98,6 +99,14 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
   federation_tombstone_reason_check: {
     table: "federation_tombstone",
     values: ["expired", "withdrawn", "superseded", "cancelled", "rights_revoked", "rejected"],
+  },
+  ingest_role_lease_role_check: { table: "ingest_role_lease", values: ["primary", "heavy"] },
+  dispatch_reservation_role_check: { table: "dispatch_reservation", values: ["primary", "heavy"] },
+  raw_purge_role_check: { table: "raw_purge", values: ["primary", "heavy"] },
+  source_poll_attempt_role_check: { table: "source_poll_attempt", values: ["primary", "heavy"] },
+  source_poll_attempt_purpose_check: {
+    table: "source_poll_attempt",
+    values: ["poll", "cell", "baseline", "auxiliary"],
   },
 };
 
@@ -260,6 +269,7 @@ describe("schema conventions", () => {
        ORDER BY 1`;
     expect(identity).toEqual(
       [
+        "dispatch_reservation.id",
         "federation_outbox.seq",
         "observation_latest.series_id",
         "report_evidence.id",

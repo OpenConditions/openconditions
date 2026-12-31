@@ -1,11 +1,12 @@
 import { productionRegistry } from "@openconditions/model-registry";
 import { expect, test, vi } from "vitest";
-import { type CellOutcome, fetchCell } from "../on-demand/fetch-cell.js";
+import { type CellOutcome, wantCell } from "../on-demand/fetch-cell.js";
 import { readThrough } from "../on-demand/read-through.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
-vi.mock("../on-demand/fetch-cell.js", () => ({ fetchCell: vi.fn() }));
+vi.mock("../on-demand/fetch-cell.js", () => ({ wantCell: vi.fn() }));
 
 test("the read deadline covers slow ledgers and already-running fetches together", async () => {
   vi.useFakeTimers();
@@ -19,7 +20,8 @@ test("the read deadline covers slow ledgers and already-running fetches together
     if (id === "osm-fuel") await new Promise((resolve) => setTimeout(resolve, 4000));
     return [];
   };
-  vi.mocked(fetchCell).mockReturnValue(late);
+  const leave = vi.fn();
+  vi.mocked(wantCell).mockReturnValue({ outcome: late, leave });
   try {
     const reported = vi.fn();
     void readThrough(
@@ -32,6 +34,7 @@ test("the read deadline covers slow ledgers and already-running fetches together
         scope: "operator",
       },
       {
+        authority: stubAuthority(),
         env: { DE_TANKERKOENIG_FUEL_API_KEY: "fixture" },
         now: () => new Date(),
         registry: productionRegistry(),
@@ -42,7 +45,7 @@ test("the read deadline covers slow ledgers and already-running fetches together
       },
     ).then(reported);
     await vi.advanceTimersByTimeAsync(2999);
-    expect(fetchCell).toHaveBeenCalledOnce();
+    expect(wantCell).toHaveBeenCalledOnce();
     expect(reported).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(reported).toHaveBeenCalledWith({
@@ -56,12 +59,12 @@ test("the read deadline covers slow ledgers and already-running fetches together
     void inFlight.done.then(stopped);
     await vi.advanceTimersByTimeAsync(1000);
     expect(stopped).not.toHaveBeenCalled();
-    expect(fetchCell).toHaveBeenCalledOnce();
-    finish("fresh");
+    expect(wantCell).toHaveBeenCalledOnce();
+    finish("complete");
     await inFlight.done;
     expect(stopped).toHaveBeenCalledOnce();
   } finally {
-    finish("fresh");
+    finish("complete");
     vi.useRealTimers();
   }
 });

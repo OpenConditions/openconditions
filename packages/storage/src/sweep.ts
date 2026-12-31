@@ -1,6 +1,7 @@
 import type { RevisionedClass } from "@openconditions/core/server";
 import { REPORT_ADMISSION_WINDOW_MS, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
+import { ATTEMPT_AUTHORIZED } from "./attempt-authority.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { isLockTimeout } from "./db-timeouts.js";
 import { PEER_LAPSED, PEER_LIVENESS_LAPSE_SEC, recordLapsedCopies } from "./federation-lapse.js";
@@ -14,14 +15,11 @@ export interface SweepOptions {
   now: string;
   /**
    * A feed record is expired once its source has had no successful poll for
-   * this long. Must comfortably exceed the slowest feed's cadence.
+   * this long, or for twice the slowest interval its last success was admitted
+   * with, whichever is longer: a feed whose snapshot is fetched once a day keeps
+   * its records while that snapshot holds, however its faster roles fare.
    */
   maxAgeSec: number;
-  /**
-   * A longer max age per source: a feed whose snapshot is fetched once a day
-   * keeps its records while that snapshot holds, however its faster roles fare.
-   */
-  sourceMaxAgeSec?: Readonly<Record<string, number>>;
   /** How long a tombstoned record and its revisions are kept for the history API (see `pruneRevisions` for a live one's). */
   historyDays: number;
   /**
@@ -29,6 +27,8 @@ export interface SweepOptions {
    * its copies of the source end (default {@link PEER_LIVENESS_LAPSE_SEC}).
    */
   peerLapseSec?: number;
+  /** The last step of every transaction that ends records: throws where the caller may not any more. */
+  guard?: (tx: postgres.TransactionSql) => Promise<void>;
 }
 
 export interface SweepCounts {
@@ -86,26 +86,26 @@ const EXPIRED = `r.tombstoned_at IS NULL AND r.access_mode = 'bulk' AND r.expire
 /**
  * A live record of this instance's feeds whose source has had no successful
  * poll for the max age and is not polling now: a national register's first
- * publish may run past the max age, and its source is not gone while it does.
- * ($1 = now, $2 = instance id, $3 = max age in seconds, $4 = max age by
- * source, a JSON object)
+ * publish may run past the max age, and its source is not gone while it does. A
+ * poll that lost its authority publishes nothing, so it holds nothing up.
+ * ($1 = now, $2 = instance id, $3 = max age in seconds)
  */
 const ORPHANED = `r.tombstoned_at IS NULL AND r.instance_id = $2 AND r.origin IN ('feed', 'derived')
   AND NOT EXISTS (
     SELECT 1 FROM conditions.source_status ss
      WHERE ss.source = r.source_id
        AND ss.last_success_at >= $1::timestamptz - make_interval(
-             secs => COALESCE(($4::text::jsonb ->> r.source_id)::int, $3)))
+             secs => GREATEST($3::int, 2 * COALESCE(ss.accepted_slowest_cadence_sec, 0))))
   AND NOT EXISTS (
-    SELECT 1 FROM conditions.source_poll_attempt pa
-     WHERE pa.source = r.source_id AND pa.outcome = 'running')`;
+    SELECT 1 FROM conditions.source_poll_attempt a
+     WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
 
 /**
  * Ends what should no longer be served, without losing its history:
  *  - a record whose `freshness.expiresAt` has passed is tombstoned `expired`
  *    (a crowd report's lifetime, a feed's own expiry);
  *  - a feed record of this instance whose source has had no successful poll
- *    for `maxAgeSec` (its own `sourceMaxAgeSec` when longer), and is not
+ *    for `maxAgeSec` (twice its slowest interval when longer), and is not
  *    polling now, is tombstoned `expired` — a still-polling source ends
  *    its records itself, by leaving them out of its snapshot;
  *  - a peer's copy without an expiry, of a peer that sends liveness of its
@@ -149,12 +149,7 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     busy: 0,
   };
   const busy = () => counts.busy++;
-  const params = [
-    opts.now,
-    opts.instanceId,
-    opts.maxAgeSec,
-    JSON.stringify(opts.sourceMaxAgeSec ?? {}),
-  ];
+  const params = [opts.now, opts.instanceId, opts.maxAgeSec];
   const relink = (tx: postgres.TransactionSql, sourceId: string, featureIds: string[]) =>
     updateCanonicalView(tx, opts.registry, { sourceId, featureIds, observations: [] }, opts);
   const tombstone =
@@ -195,21 +190,31 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
       await removeRecords(cls)(tx, ids);
       if (cls === "feature") await relink(tx, sourceId, ids);
     };
-  for (const cls of CLASSES) {
-    const rows = { table: cls, key: "id" };
-    counts.dropped += await perSource(
+  const end = (
+    rows: { table: string; key: string },
+    where: string,
+    values: Parameters<typeof perSource>[4],
+    act: Parameters<typeof perSource>[5],
+    batch?: number,
+  ) =>
+    perSource(
       sql,
       busy,
       rows,
-      ON_DEMAND_EXPIRED,
-      [opts.now],
-      dropOnDemand(cls),
+      where,
+      values,
+      async (tx, ids, sourceId) => {
+        await act(tx, ids, sourceId);
+        await opts.guard?.(tx);
+      },
+      batch,
     );
-    counts.expired += await perSource(sql, busy, rows, EXPIRED, [opts.now], tombstone(cls));
-    counts.orphaned += await perSource(sql, busy, rows, ORPHANED, params, tombstone(cls));
-    counts.lapsed += await perSource(
-      sql,
-      busy,
+  for (const cls of CLASSES) {
+    const rows = { table: cls, key: "id" };
+    counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
+    counts.expired += await end(rows, EXPIRED, [opts.now], tombstone(cls));
+    counts.orphaned += await end(rows, ORPHANED, params, tombstone(cls));
+    counts.lapsed += await end(
       rows,
       PEER_LAPSED,
       [opts.now, opts.instanceId, opts.peerLapseSec ?? PEER_LIVENESS_LAPSE_SEC],
@@ -218,19 +223,11 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
         await recordLapsedCopies(tx, cls, ids, opts.now);
       },
     );
-    counts.purged += await perSource(
-      sql,
-      busy,
-      rows,
-      PURGEABLE,
-      [opts.now, opts.historyDays],
-      removeRecords(cls),
-    );
+    counts.purged += await end(rows, PURGEABLE, [opts.now, opts.historyDays], removeRecords(cls));
   }
-  counts.dropped += await perSource(
-    sql,
-    busy,
-    { table: "observation_latest", key: "series_id" },
+  const series = { table: "observation_latest", key: "series_id" };
+  counts.dropped += await end(
+    series,
     ON_DEMAND_EXPIRED,
     [opts.now],
     remove("observation_latest", "series_id", "bigint"),
@@ -240,10 +237,8 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     .filter((p) => p.transient)
     .map((p) => p.code);
   if (transient.length > 0) {
-    counts.transient = await perSource(
-      sql,
-      busy,
-      { table: "observation_latest", key: "series_id" },
+    counts.transient = await end(
+      series,
       TRANSIENT_EXPIRED,
       [opts.now, transient],
       remove("observation_latest", "series_id", "bigint"),

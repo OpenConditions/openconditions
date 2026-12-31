@@ -11,8 +11,8 @@ import {
   withholdsFromPublic,
 } from "@openconditions/ingest-framework";
 import { formatOf } from "../domains.js";
-import type { SourceScope } from "../ingest-role.js";
 import { catalogueSources } from "../sources.js";
+import { executionDigest, scheduleKey } from "./execution.js";
 import { type PermittedFeed, permitAcquisition } from "./permit.js";
 import {
   type ReviewChange,
@@ -22,7 +22,7 @@ import {
   shownDescription,
 } from "./review.js";
 import { RETAINED, type Selection } from "./selection.js";
-import type { Approval, StoredState } from "./stored.js";
+import { type Approval, NEVER_APPROVED, type StoredState } from "./stored.js";
 
 /** What the operator's configuration offers for a source the catalogue holds. */
 export interface OfferedReview {
@@ -156,8 +156,6 @@ export interface AcquisitionPlan {
   baseline: PermittedFeed[];
   /** The sources whose sensors the optional speed limit lookup may name; empty while it is off. */
   maxspeedSources: string[];
-  /** The sources whose unfinished work this process settles. */
-  scope: SourceScope;
   decisions: ReadonlyMap<string, FeedDecision>;
   /** Every stored approval as it stands under this configuration. */
   approvals: ReadonlyMap<string, Approval>;
@@ -189,20 +187,20 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
       step && demandOf(step),
     );
     if (step) policies.set(id, restores ? step.restored() : step);
+    const before = prior ?? NEVER_APPROVED;
     if (review !== null && candidate) {
+      const execution = executionDigest(candidate.feed);
       approvals.set(id, {
         epoch,
         review,
         reviewed: shownDescription(candidate.description),
         delegated: selection.workerFeeds.has(id),
+        execution,
+        generation: before.generation + (before.execution === execution ? 0 : 1),
+        schedule: scheduleKey(candidate.feed),
       });
     } else if (prior || epoch > 0) {
-      approvals.set(id, {
-        reviewed: prior?.reviewed ?? {},
-        epoch,
-        review: null,
-        delegated: false,
-      });
+      approvals.set(id, { ...before, epoch, review: null, delegated: false });
     }
   }
   return { approvals, policies };
@@ -325,9 +323,6 @@ export function planAcquisition(
     delegated,
     baseline: primary ? bulk.filter((feed) => (formatOf(feed).alsoRequests ?? []).length > 0) : [],
     maxspeedSources: primary && selection.networkJobs.osmMaxspeed ? ids(bulk) : [],
-    // A delegated feed's leftovers are the worker's. Everything else, a feed
-    // no process polls any longer included, is the primary's to settle.
-    scope: primary ? { except: delegatedIds } : { only: delegatedIds },
     decisions,
     approvals,
     policies,

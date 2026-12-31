@@ -18,7 +18,6 @@ import {
   standingPolicies,
 } from "../acquisition/plan.js";
 import {
-  claimableFeeds,
   osmMaxspeedEnabled,
   readSelection,
   requestedFeedsFromEnv,
@@ -177,7 +176,20 @@ describe("the plan", () => {
       {
         [FEEDS]: `${reviewed(["fr-irve-charging"])},fr-irve-chargign,xx-old-events@r1.2.ab,ca-eccc-alerts,us-wzdx-events`,
       },
-      new Map([["xx-old-events", { epoch: 2, review: "r1.ab", reviewed: {}, delegated: false }]]),
+      new Map([
+        [
+          "xx-old-events",
+          {
+            epoch: 2,
+            review: "r1.ab",
+            reviewed: {},
+            delegated: false,
+            execution: "x1.ab",
+            generation: 1,
+            schedule: "main=60;fresh=900",
+          },
+        ],
+      ]),
     );
     expect(ids(plan.bulk)).toEqual(["fr-irve-charging"]);
     expect(plan.decisions.get("fr-irve-chargign")).toMatchObject({ state: "unknown" });
@@ -222,21 +234,9 @@ describe("the assignment to a worker", () => {
     const primary = start(env());
     expect(ids(primary.plan.bulk)).toEqual(["fr-irve-charging"]);
     expect(ids(primary.plan.delegated)).toEqual(["nl-ndw-flow"]);
-    expect(ids(claimableFeeds(primary.selection))).toEqual(["fr-irve-charging"]);
     const worker = start({ ...env(), [ROLE]: "heavy" });
     expect(ids(worker.plan.bulk)).toEqual(["nl-ndw-flow"]);
-    expect(ids(claimableFeeds(worker.selection))).toEqual(["nl-ndw-flow"]);
     expect([worker.plan.onDemand, worker.plan.baseline]).toEqual([[], []]);
-  });
-
-  it("leaves the primary to settle everything but what the worker polls", () => {
-    expect(start(env()).plan.scope).toEqual({ except: ["nl-ndw-flow"] });
-    expect(start({ ...env(), [ROLE]: "heavy" }).plan.scope).toEqual({ only: ["nl-ndw-flow"] });
-    // Nobody polls a delegated feed that awaits its review.
-    expect(start({ [FEEDS]: "nl-ndw-flow", [WORKER]: "nl-ndw-flow" }).plan.scope).toEqual({
-      except: [],
-    });
-    expect(start({}).plan.scope).toEqual({ except: [] });
   });
 
   it("refuses a worker without a list, and lists that contradict each other", () => {
@@ -342,7 +342,10 @@ describe("a catalogue change", () => {
     const renamed = edit("fr-irve-charging", () => ({ name: "IRVE", cadenceSec: 60 }));
     const second = start(env, first.approvals, renamed);
     expect(ids(second.plan.bulk)).toEqual(["fr-irve-charging"]);
-    expect(second.approvals).toEqual(first.approvals);
+    const [before, after] = [first, second].map((s) => s.approvals.get("fr-irve-charging")!);
+    expect([after!.epoch, after!.review]).toEqual([before!.epoch, before!.review]);
+    // Work admitted under the old name is not taken for the renamed feed's.
+    expect(after!.generation).toBe(before!.generation + 1);
   });
 
   it("ends the approval of a feed it disables, and of one the operator drops for a while", () => {

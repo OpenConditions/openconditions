@@ -1,6 +1,7 @@
 import { coreLog, type RawTier } from "@openconditions/core/server";
 import type {
   CatalogFeed,
+  DispatchGate,
   Env,
   FetchState,
   HeldPayload,
@@ -21,6 +22,8 @@ import {
 import type { MapMatchClient } from "@openconditions/openlr";
 import { createResolverClient } from "@openconditions/openlr";
 import type postgres from "postgres";
+import type { WorkAuthority } from "../authority/lease.js";
+import type { Refusal, WorkPermit } from "../authority/permit.js";
 import { formatOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import type { RawArchive } from "../raw/archive.js";
@@ -66,6 +69,13 @@ export interface RunResult {
    * not a poll, and not to be recorded as one.
    */
   notDue?: true;
+  /**
+   * Set when nothing began: the work was not admitted. The feed waits for its
+   * next tick, or for a restart where its definition or approval moved on.
+   */
+  refused?: Refusal;
+  /** Set when the poll lost its authority on the way: it changed nothing, and its attempt says so. */
+  superseded?: true;
   outcome?: SourcePollOutcome;
   activeEvents?: number;
   inserted?: number;
@@ -98,7 +108,20 @@ export interface RunResult {
   };
 }
 
+/** What every request of admitted work passes, and what ends it from outside. */
+export interface WorkEgress {
+  gate: DispatchGate;
+  /** Aborts when the work's process loses its role, or its feed is withdrawn or changed. */
+  signal: AbortSignal;
+}
+
 export interface RunDeps {
+  /** The role the poll runs under: it is admitted, sends and commits by it. */
+  authority: WorkAuthority;
+  /** Aborts when the feed was withdrawn or changed; the poll under way ends without effect. */
+  retired?: AbortSignal;
+  /** Set for admitted work by the poll itself. */
+  egress?: WorkEgress;
   /** Native child entry override, matching ParseProcess entry injection for built-runtime tests. */
   jmaNativeEntry?: URL;
   fetchState?: FetchState;
@@ -192,6 +215,8 @@ export interface RoleState {
 export interface PollAttempt {
   id: number;
   at: string;
+  /** The authority the attempt was opened under. */
+  permit: WorkPermit;
   closed: boolean;
 }
 
@@ -203,6 +228,7 @@ export interface RawCaptureTarget {
     fetchId: number;
     fetchedAt: Date;
     tier: RawTier;
+    permit: WorkPermit;
   };
 }
 
@@ -247,7 +273,13 @@ export function createRoleState(): RoleState {
  */
 export function feedFetch(
   src: CatalogFeed,
-  deps: { fetch: typeof fetch; lookup?: LookupFn; env?: Env; grants?: OAuthGrants },
+  deps: {
+    fetch: typeof fetch;
+    lookup?: LookupFn;
+    env?: Env;
+    grants?: OAuthGrants;
+    egress?: WorkEgress;
+  },
   role?: string,
 ): typeof fetch {
   const timeoutSec = role === undefined ? undefined : src.endpoints[role]?.timeoutSec;
@@ -262,6 +294,7 @@ export function feedFetch(
     Date.now,
     deps.grants,
     role === undefined ? undefined : src.endpoints[role],
+    deps.egress?.gate,
   );
 }
 
@@ -270,17 +303,25 @@ export function feedFetch(
  * authorizes it itself, so a followed URL never receives the feed's
  * authorization. An endpoint's `timeoutSec` lengthens the operator's
  * `OPENCONDITIONS_FETCH_TIMEOUT_MS` for a publisher known to be slower; it
- * never shortens it.
+ * never shortens it. Every request of admitted work passes its gate, and ends
+ * with it.
  */
 export function guardedFeedFetch(
-  deps: { fetch: typeof fetch; lookup?: LookupFn },
+  deps: { fetch: typeof fetch; lookup?: LookupFn; egress?: WorkEgress },
   timeoutSec?: number,
   maxResponseBytes?: number,
 ): typeof fetch {
   const opts = guardOptionsFromEnv();
+  if (deps.egress) opts.dispatch = deps.egress.gate;
   if (maxResponseBytes !== undefined) opts.maxBytes = Math.min(opts.maxBytes, maxResponseBytes);
   if (timeoutSec !== undefined) opts.timeoutMs = Math.max(opts.timeoutMs, timeoutSec * 1000);
-  return guardedFetch(deps.fetch, opts, {}, deps.lookup);
+  const guarded = guardedFetch(deps.fetch, opts, {}, deps.lookup);
+  const ended = deps.egress?.signal;
+  if (ended === undefined) return guarded;
+  return ((input, init) => {
+    const own = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return guarded(input, { ...init, signal: own ? AbortSignal.any([own, ended]) : ended });
+  }) as typeof fetch;
 }
 
 /** The data endpoints of a feed: those its format parses itself, not reference data. */

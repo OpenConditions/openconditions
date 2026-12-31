@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { deserialize, serialize } from "node:v8";
 import { coreLog, type RawTier } from "@openconditions/core/server";
 import type {
@@ -8,11 +9,14 @@ import type {
 } from "@openconditions/ingest-framework";
 import {
   drainSkipped,
+  FRAMEWORK_VERSION,
   feedSecretValues,
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
 import { assertPermitted } from "../acquisition/permit.js";
+import { workGate } from "../authority/dispatch.js";
+import { type Admission, admitWork, closeSuperseded, WorkSuperseded } from "../authority/permit.js";
 import { formatOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
@@ -39,9 +43,10 @@ import {
   type RunDeps,
   type RunResult,
   rolesDue,
+  type WorkEgress,
 } from "./run-types.js";
 import type { SmnWindow } from "./smn-messages.js";
-import { openPollAttempt, type SourceStatusUpdate, upsertSourceStatus } from "./source-status.js";
+import { recordAttempt, type SourceStatusUpdate } from "./source-status.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
 export {
@@ -66,7 +71,12 @@ export {
  *      situations in one transaction.
  *   6. Bind the situations that changed to the segment spine.
  *
- * A feed this instance has not approved is refused before anything else.
+ * A feed this instance has not approved is refused before anything else, and
+ * so is a poll the database does not admit: its process has to hold its role, the
+ * feed to be approved for it as it is read here, and no earlier work of it, nor a
+ * request of any, to be under way (`admitWork`). A poll that loses that
+ * authority later sends and changes nothing more, in memory included, and closes
+ * its attempt as superseded.
  *
  * A poll on which no data endpoint is due (the scheduler's role state says
  * each was fetched within its cadence) does nothing, opens no attempt and
@@ -91,16 +101,6 @@ export {
 export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunResult> {
   // Before the formats with an acquisition of their own as well.
   assertPermitted(src);
-  if (src.format === "geonet") {
-    return runGeonet(src, {
-      sql: deps.sql,
-      fetch: feedFetch(src, deps),
-      now: deps.now,
-      model: writeModel(deps.model),
-      raw: deps.raw,
-      parseProcess: deps.parseProcess,
-    });
-  }
   if (src.format === "smhi-metobs" && src.disabled) {
     return {
       count: 0,
@@ -109,22 +109,6 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       error: `SMHI qualification gate: ${src.disabled.reason}`,
     };
   }
-  const priorRoles =
-    (formatOf(src).atomicCandidate ||
-      formatOf(src).atomicMeasurements ||
-      src.format === "smhi-metobs") &&
-    deps.roles
-      ? (deserialize(serialize(deps.roles)) as RoleState)
-      : undefined;
-  const restoreRoles = () => {
-    if (priorRoles && deps.roles) {
-      const failing = deps.roles.failing;
-      for (const key of Object.keys(deps.roles))
-        delete (deps.roles as unknown as Record<string, unknown>)[key];
-      Object.assign(deps.roles, priorRoles);
-      if (formatOf(src).atomicMeasurements) deps.roles.failing = failing;
-    }
-  };
   const attemptAt = deps.now();
   if (src.rawRetention === "none" && deps.roles !== undefined) {
     deps.roles.payloads = {};
@@ -134,36 +118,39 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   }
   const due = rolesDue(src, deps.roles, Date.parse(attemptAt));
   if (due.length === 0) return { count: 0, durationMs: 0, notDue: true };
-  const attempt: PollAttempt = {
-    id: await openPollAttempt(deps.sql, src.id, attemptAt),
-    at: attemptAt,
-    closed: false,
+  const admission = await admitPoll(src, deps, attemptAt);
+  if ("refused" in admission) return { count: 0, durationMs: 0, refused: admission.refused };
+  const { permit } = admission;
+  const attempt: PollAttempt = { id: permit.attemptId, at: attemptAt, permit, closed: false };
+  const started = Date.now();
+  const ended = new AbortController();
+  const work = workGate(deps.sql, deps.authority, permit, {
+    perMinute: src.requestLimits?.perMinute,
+  });
+  const egress: WorkEgress = {
+    // Once one request was refused, the rest of a fan-out need not ask.
+    gate: (request) =>
+      work.gate(request).catch((err: unknown) => {
+        if (err instanceof WorkSuperseded) ended.abort(err);
+        throw err;
+      }),
+    signal: AbortSignal.any([
+      ended.signal,
+      deps.authority.signal,
+      ...(deps.retired ? [deps.retired] : []),
+    ]),
   };
+  const roles = pollRoles(src, deps.roles);
   const budget = src.acquisitionLimits
     ? acquisitionBudget(src.acquisitionLimits, deps.fetch, deps.signal)
     : undefined;
   try {
-    if (src.format === "jma-xml") return await runJma(src, deps, attempt);
-    const accepted = deps.roles;
-    const candidate =
-      accepted && formatOf(src).transactionalRoles
-        ? {
-            ...accepted,
-            lastFetchedAt: { ...accepted.lastFetchedAt },
-            payloads: { ...accepted.payloads },
-            urls: { ...accepted.urls },
-            items: { ...accepted.items },
-            failing: { ...accepted.failing },
-            answers: Object.fromEntries(
-              Object.entries(accepted.answers).map(([role, answers]) => [role, { ...answers }]),
-            ),
-          }
-        : undefined;
-    const result = await runAttempt(
+    const result = await runAdmitted(
       src,
       {
         ...deps,
-        ...(candidate ? { roles: candidate } : {}),
+        egress,
+        ...(roles ? { roles: roles.candidate } : {}),
         ...(budget
           ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
           : {}),
@@ -171,45 +158,190 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       attempt,
       due,
     );
-    if (
-      candidate &&
-      accepted &&
-      result.error === undefined &&
-      (result.outcome === undefined ||
-        result.outcome === "validated_unchanged" ||
-        result.outcome === "changed" ||
-        result.outcome === "complete_empty")
-    ) {
-      Object.assign(accepted, candidate);
-      if (candidate.statusIndex === undefined) delete accepted.statusIndex;
-    }
-    if (
-      result.error ||
-      result.outcome === "partial" ||
-      (formatOf(src).atomicMeasurements && (result.rejected ?? 0) > 0)
-    )
-      restoreRoles();
+    roles?.settle(result);
     return result;
   } catch (err) {
-    restoreRoles();
+    if (err instanceof WorkSuperseded || egress.signal.aborted) {
+      // Whatever it read into memory goes with it: the next poll starts from the last accepted one.
+      const why = egress.signal.aborted ? egress.signal.reason : err;
+      await retire(deps, attempt, why instanceof Error ? why.message : String(why));
+      return { count: 0, durationMs: Date.now() - started, superseded: true };
+    }
+    roles?.settle(undefined);
     if (!attempt.closed) {
-      await upsertSourceStatus(deps.sql, src.id, {
+      await recordAttempt(deps.sql, permit, {
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "error",
         attemptAt,
-        attemptId: attempt.id,
         error: feedErrorMessage(src, err, deps.env),
-      }).catch((closeErr) =>
-        coreLog.error(
-          `[ingest] ${src.id}: could not close poll attempt ${attempt.id}`,
-          feedErrorMessage(src, closeErr, deps.env),
-        ),
-      );
+      }).catch((closeErr: unknown) => {
+        const why = feedErrorMessage(src, closeErr, deps.env);
+        coreLog.error(`[ingest] ${src.id}: could not close poll attempt ${attempt.id}:`, why);
+        return retire(deps, attempt, why);
+      });
     }
     throw err;
   } finally {
     budget?.close();
+    await work.drained();
   }
+}
+
+/** The attempts of this process that ended without their row saying so: the database was away. */
+const unclosed = new Map<string, Set<number>>();
+
+/** The longest a poll waits for a request of earlier work before it leaves its tick. */
+const MAX_ADMISSION_WAIT_MS = 120_000;
+
+/**
+ * Admits the poll, waiting a while where only a request of earlier work is in
+ * the way: after a restart that is the last request of the process before, and
+ * a feed polled once a day should not lose its day to it.
+ */
+async function admitPoll(src: CatalogFeed, deps: RunDeps, at: string): Promise<Admission> {
+  const deadline = performance.now() + MAX_ADMISSION_WAIT_MS;
+  const ended = [...(unclosed.get(src.id) ?? [])];
+  for (;;) {
+    const admission = await admitWork(
+      deps.sql,
+      deps.authority,
+      { feed: src, purpose: "poll", at },
+      { ended, build: FRAMEWORK_VERSION },
+    );
+    if ("permit" in admission) {
+      unclosed.delete(src.id);
+      return admission;
+    }
+    const { refused } = admission;
+    if (refused.reason !== "outstanding") return admission;
+    const waitMs = refused.waitMs + 100;
+    if (performance.now() + waitMs > deadline) return admission;
+    const signal = AbortSignal.any([
+      deps.authority.signal,
+      ...[deps.retired, deps.signal].filter((s) => s !== undefined),
+    ]);
+    try {
+      await delay(waitMs, undefined, { signal });
+    } catch {
+      return admission;
+    }
+  }
+}
+
+/** Closes a poll that lost its authority, once; it changed nothing. */
+async function retire(deps: RunDeps, attempt: PollAttempt, why: string): Promise<void> {
+  try {
+    await closeSuperseded(deps.sql, attempt.permit, why.slice(0, 1_000));
+  } catch (err) {
+    coreLog.error(
+      `[ingest] ${attempt.permit.sourceId}: could not close attempt ${attempt.id}`,
+      err,
+    );
+    // The next poll of the feed closes it: this process knows that nothing of it runs.
+    const { sourceId } = attempt.permit;
+    unclosed.set(sourceId, (unclosed.get(sourceId) ?? new Set()).add(attempt.id));
+  }
+}
+
+/** What a poll reads and changes of its feed's memory, and what of it the next one sees. */
+interface PollRoles {
+  candidate: RoleState;
+  /** Makes the poll's changes the feed's, as its outcome allows; never called for a superseded one. */
+  settle: (result: RunResult | undefined) => void;
+}
+
+/**
+ * A poll works on a copy of its feed's memory: its payloads, cadences and
+ * index only become the feed's once it ended under its authority. A format that
+ * accepts a poll whole or not at all takes nothing over from a failed one; any other
+ * keeps what it fetched, so a payload that did not parse is still there to stand in.
+ */
+function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles | undefined {
+  if (accepted === undefined) return undefined;
+  const format = formatOf(src);
+  const whole =
+    format.atomicCandidate === true ||
+    format.atomicMeasurements === true ||
+    src.format === "smhi-metobs";
+  if (whole) {
+    // These change their memory in place, and their pacing goes by its identity.
+    const prior = deserialize(serialize(accepted)) as RoleState;
+    let settled = false;
+    const restore = () => {
+      const { failing } = accepted;
+      for (const key of Object.keys(accepted)) {
+        delete (accepted as unknown as Record<string, unknown>)[key];
+      }
+      Object.assign(accepted, prior);
+      if (format.atomicMeasurements) accepted.failing = failing;
+    };
+    return {
+      candidate: accepted,
+      settle(result) {
+        if (settled) return;
+        settled = true;
+        const kept =
+          result !== undefined &&
+          !result.superseded &&
+          result.error === undefined &&
+          result.outcome !== "partial" &&
+          !(format.atomicMeasurements && (result.rejected ?? 0) > 0);
+        if (!kept) restore();
+      },
+    };
+  }
+  const candidate: RoleState = {
+    ...accepted,
+    lastFetchedAt: { ...accepted.lastFetchedAt },
+    payloads: { ...accepted.payloads },
+    urls: { ...accepted.urls },
+    items: { ...accepted.items },
+    failing: { ...accepted.failing },
+    answers: Object.fromEntries(
+      Object.entries(accepted.answers).map(([role, answers]) => [role, { ...answers }]),
+    ),
+  };
+  return {
+    candidate,
+    settle(result) {
+      const succeeded =
+        result !== undefined &&
+        result.error === undefined &&
+        (result.outcome === undefined ||
+          result.outcome === "validated_unchanged" ||
+          result.outcome === "changed" ||
+          result.outcome === "complete_empty");
+      if (format.transactionalRoles && !succeeded) return;
+      Object.assign(accepted, candidate);
+      if (candidate.statusIndex === undefined) delete accepted.statusIndex;
+      if (candidate.statusIndexWhole === undefined) delete accepted.statusIndexWhole;
+    },
+  };
+}
+
+/** Runs an admitted poll by the acquisition its format has. */
+function runAdmitted(
+  src: CatalogFeed,
+  deps: RunDeps,
+  attempt: PollAttempt,
+  due: readonly string[],
+): Promise<RunResult> {
+  if (src.format === "geonet") {
+    return runGeonet(
+      src,
+      {
+        sql: deps.sql,
+        fetch: feedFetch(src, deps),
+        model: writeModel(deps.model),
+        signal: deps.egress?.signal,
+        raw: deps.raw,
+        parseProcess: deps.parseProcess,
+      },
+      attempt,
+    );
+  }
+  if (src.format === "jma-xml") return runJma(src, deps, attempt);
+  return runAttempt(src, deps, attempt, due);
 }
 
 async function runAttempt(
@@ -229,13 +361,14 @@ async function runAttempt(
   const statusState: AttemptStatusState = { sourceClockNetworkValidated: false };
   const format = formatOf(src);
   const recordStatus = async (update: SourceStatusUpdate) => {
-    await upsertSourceStatus(deps.sql, src.id, {
+    // What a poll came to because this process cut it short says nothing of its publisher.
+    deps.egress?.signal.throwIfAborted();
+    await recordAttempt(deps.sql, attempt.permit, {
       ...update,
       ...(format.sourceClock ? { attemptAt } : {}),
       ...(format.sourceClock
         ? { publicationFresh: false, networkValidated: statusState.sourceClockNetworkValidated }
         : {}),
-      attemptId,
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
     });
     attempt.closed = true;
@@ -244,7 +377,13 @@ async function runAttempt(
     deps.raw !== undefined && tier !== undefined
       ? {
           archive: deps.raw,
-          meta: { sourceId: src.id, fetchId: attemptId, fetchedAt: new Date(attemptAt), tier },
+          meta: {
+            sourceId: src.id,
+            fetchId: attemptId,
+            fetchedAt: new Date(attemptAt),
+            tier,
+            permit: attempt.permit,
+          },
         }
       : undefined;
   const feedCapture = capture(rawTierFor(src, "feed"));
@@ -324,6 +463,7 @@ async function runAttempt(
     identity: {
       at: attemptAt,
       id: attemptId,
+      permit: attempt.permit,
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
       ...(opts.captureEvidence ? { captureEvidence: "acquired" as const } : {}),
     },

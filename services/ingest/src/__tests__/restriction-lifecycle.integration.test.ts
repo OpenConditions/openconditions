@@ -5,7 +5,7 @@ import { RESOLVER_VERSION } from "@openconditions/roads";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createBindingMetricsReader } from "../pipeline/binding-metrics.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { testFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { liveSituationIds, storedSituation } from "./helpers/restrictions.js";

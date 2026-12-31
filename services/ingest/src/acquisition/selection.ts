@@ -12,7 +12,6 @@ import {
   fingerprintOf,
   type ReviewDescription,
   reviewDescription,
-  reviewedFingerprint,
 } from "./review.js";
 
 const FEED_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -183,19 +182,4 @@ export function readSelection(
       segmentRebuild: env["SEGMENT_REBUILD_CRON"]?.trim() ?? "",
     },
   };
-}
-
-/**
- * The bulk feeds this process claims before it may read the approvals: its
- * side of the assignment, where the configured review names what the
- * catalogue holds now. The approval epoch can still refuse one, which is then
- * claimed and not polled.
- */
-export function claimableFeeds(selection: Selection): CatalogFeed[] {
-  return [...selection.requested.values()].flatMap(({ id, review }) => {
-    const candidate = selection.reviewable.get(id);
-    if (!candidate || candidate.feed.accessMode === "on_demand" || review === undefined) return [];
-    if (selection.workerFeeds.has(id) !== (selection.role === "heavy")) return [];
-    return reviewedFingerprint(review) === candidate.fingerprint ? [candidate.feed] : [];
-  });
 }

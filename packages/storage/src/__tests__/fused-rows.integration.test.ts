@@ -18,7 +18,7 @@ import {
   refreshOutdatedFusions,
 } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
-import { type SourceEntry, syncSources } from "../sources.js";
+import { type SourceEntry, syncSources as syncCatalogue } from "../sources.js";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot } from "../write-records.js";
 import { expectAdvisoryWait } from "./advisory-wait.integration.js";
@@ -112,6 +112,10 @@ const upstream = { upstream: [{ publisher: "OpenStreetMap", license: "ODbL-1.0" 
 const relay = twinOf(RELAY, [0, 0.00002], [componentOf("sp98")], upstream);
 /** The relay's SP98 price, the register's value at the register's time: both contribute. */
 const relaySp98 = priceDraft(RELAY, relay["id"], "sp98", priceOf("sp98"), {}, upstream);
+
+/** The catalogue as given, a source it opens again having been reviewed for that. */
+const syncSources = (client: postgres.Sql, sources: readonly SourceEntry[]) =>
+  syncCatalogue(client, sources, { restore: true });
 
 const source = (id: string, restricted: boolean): SourceEntry => ({
   id,
@@ -242,7 +246,7 @@ describe("a refresh that finds nothing new", () => {
 });
 
 describe("a contributor's source going stale, or fresh again", () => {
-  test("checks continuously fresh sources without reading a day of earlier polls", async () => {
+  test("finds no flip among continuously fresh sources without reading any poll history", async () => {
     const reader = postgres(db.url, { max: 1 });
     try {
       await reader`BEGIN`;
@@ -270,32 +274,21 @@ describe("a contributor's source going stale, or fresh again", () => {
           instanceId: INSTANCE,
         }),
       ).toBe(0);
-      // Each source needs its last finish and a recent previous success.
-      const fetched = (await visits()) - before;
-      expect(fetched).toBeGreaterThanOrEqual(6);
-      expect(fetched).toBeLessThan(30);
+      expect((await visits()) - before).toBe(0);
     } finally {
       await reader`ROLLBACK`;
       await reader.end();
     }
   });
 
-  test("an earlier poll finishing exactly at the freshness cutoff prevents a false recovery", async () => {
-    // The mirror's first success alone cannot be a recovery.
+  test("counts a source's return once, and a first or an unbroken success as none", async () => {
     expect(await flips(NOW, LATER)).toBe(0);
     try {
-      await sql`
-        INSERT INTO conditions.source_poll_attempt
-          (source, attempted_at, finished_at, outcome, network_validated)
-        VALUES (${RESTRICTED}, '2026-09-22T11:10:00Z', '2026-09-22T11:50:00Z', 'changed', true),
-               (${RESTRICTED}, '2026-09-22T11:20:00Z', '2026-09-22T11:21:00Z', 'changed', true),
-               (${RESTRICTED}, '2026-09-22T12:04:00Z', '2026-09-22T12:04:30Z', 'failed', false)`;
-      expect(await flips(NOW, LATER)).toBe(0);
-      await sql`UPDATE conditions.source_poll_attempt SET finished_at = '2026-09-22T11:49:59Z'
-                  WHERE source = ${RESTRICTED} AND attempted_at = '2026-09-22T11:10:00Z'`;
+      await polled(sql, RESTRICTED, LATER, LATER);
       expect(await flips(NOW, LATER)).toBe(1);
+      expect(await flips(LATER, "2026-09-22T12:10:00Z")).toBe(0);
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
+      await polled(sql, RESTRICTED, LATER);
     }
   });
 
@@ -304,26 +297,18 @@ describe("a contributor's source going stale, or fresh again", () => {
     expect(amountOf(await fullE5())).toBe("1.999");
     // The mirror's last success, at 11:40, goes stale at 11:55: nothing it
     // writes says so, yet the register's fresh price takes over.
-    await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T11:40:00Z'
-      WHERE source = ${RESTRICTED}`;
+    await polled(sql, RESTRICTED, "2026-09-22T11:40:00Z");
     try {
       expect(await flips("2026-09-22T11:50:00Z", "2026-09-22T12:00:00Z")).toBe(1);
       expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
       // Polled again at 12:20 after its 11:40 success: fresh again, it wins again.
-      await sql`
-        INSERT INTO conditions.source_poll_attempt
-          (source, attempted_at, finished_at, outcome, network_validated, published)
-        VALUES (${RESTRICTED}, '2026-09-22T11:40:00Z', '2026-09-22T11:41:00Z', 'changed', true, true),
-               (${RESTRICTED}, '2026-09-22T12:20:00Z', '2026-09-22T12:21:00Z', 'changed', true, true)`;
-      await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T12:20:00Z'
-        WHERE source = ${RESTRICTED}`;
+      await polled(sql, RESTRICTED, "2026-09-22T12:21:00Z", "2026-09-22T12:21:00Z");
       // The register and the relay, last polled at 12:05, go stale at 12:20 too.
       expect(await flips("2026-09-22T12:15:00Z", "2026-09-22T12:25:00Z")).toBe(3);
       expect(amountOf(await fullE5())).toBe("1.999");
       // Nothing flipped since: nothing is refreshed.
       expect(await flips("2026-09-22T12:25:00Z", "2026-09-22T12:30:00Z")).toBe(0);
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
       await polled(sql, RESTRICTED, LATER);
       await refresh();
     }
@@ -333,22 +318,17 @@ describe("a contributor's source going stale, or fresh again", () => {
 describe("a contributor's poll that ran long", () => {
   test("counts as fresh from when it finished, for fusion and for its flips", async () => {
     // The mirror's success began at 11:30 (stale by 12:05 if dated so) and finished at 12:03.
-    await sql`
-      INSERT INTO conditions.source_poll_attempt
-        (source, attempted_at, finished_at, outcome, network_validated, published)
-      VALUES (${RESTRICTED}, '2026-09-22T11:00:00Z', '2026-09-22T11:01:00Z', 'changed', true, true),
-             (${RESTRICTED}, '2026-09-22T11:30:00Z', '2026-09-22T12:03:00Z', 'changed', true, true)`;
+    await polled(sql, RESTRICTED, "2026-09-22T12:03:00Z", "2026-09-22T12:03:00Z");
     await sql`UPDATE conditions.source_status SET last_success_at = '2026-09-22T11:30:00Z'
       WHERE source = ${RESTRICTED}`;
     try {
       await refresh();
       expect(amountOf(await fullE5())).toBe("1.999");
-      // Back fresh when the 12:03 finish landed, after the 11:01 one lapsed.
+      // Back fresh when the 12:03 finish landed.
       expect(await flips("2026-09-22T12:00:00Z", "2026-09-22T12:05:00Z")).toBe(1);
       // Stale fifteen minutes after that finish, not after the start.
       expect(await flips("2026-09-22T11:40:00Z", "2026-09-22T11:50:00Z")).toBe(0);
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${RESTRICTED}`;
       await polled(sql, RESTRICTED, LATER);
       await refresh();
     }

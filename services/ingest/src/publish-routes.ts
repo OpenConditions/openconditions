@@ -6,7 +6,7 @@ import {
   type Scope,
   type SegmentConditionRow,
 } from "@openconditions/core";
-import { resolveInstanceId } from "@openconditions/core/server";
+import { type IngestRole, resolveInstanceId } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
@@ -26,14 +26,19 @@ import {
   segmentsToGeoJSON,
 } from "@openconditions/publishers";
 import { RESOLVER_VERSION } from "@openconditions/roads";
-import { readSourceStandings, type SourceStanding } from "@openconditions/storage";
+import {
+  readInstanceRevision,
+  readSourceStandings,
+  type SourceStanding,
+} from "@openconditions/storage";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
-import { claimedFeeds } from "./acquisition/approvals.js";
 import type { AcquisitionPlan, FeedState, HeldUse } from "./acquisition/plan.js";
 import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
+import { readApprovals } from "./acquisition/stored.js";
 import { parseBbox } from "./api/query.js";
 import { scopeOf } from "./api/scope.js";
+import { type RoleHolder, readRoleHolders } from "./authority/lease.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
 import {
   type BindingMetrics,
@@ -59,6 +64,7 @@ import {
   travelTimeRowsSql,
 } from "./pipeline/travel-time-speed.js";
 import { runner } from "./query-runner.js";
+import { type PendingPurge, pendingPurges } from "./raw/purge.js";
 
 type Sql = postgres.Sql;
 
@@ -342,6 +348,56 @@ interface SelectionStatus {
   unavailable: { id: string; state: FeedState }[];
 }
 
+/** What the database says of the instance's decisions and processes at a request. */
+interface AcquisitionNow {
+  revision: number;
+  /** The feeds whose approval stands. */
+  approved: ReadonlySet<string>;
+  roles: ReadonlyMap<IngestRole, RoleHolder>;
+  purges: readonly PendingPurge[];
+}
+
+async function acquisitionNow(sql: Sql): Promise<AcquisitionNow> {
+  const [{ revision }, approvals, roles, purges] = await Promise.all([
+    readInstanceRevision(sql),
+    readApprovals(sql),
+    readRoleHolders(sql),
+    pendingPurges(sql),
+  ]);
+  const approved = [...approvals].filter(([, a]) => a.review !== null).map(([id]) => id);
+  return { revision, approved: new Set(approved), roles, purges };
+}
+
+/** Operator scope: how far each process has followed the instance, and what is still owed. */
+interface InstanceStatus {
+  /** The revision last committed. */
+  revision: number;
+  /** Each role that ever ran: whether a process holds it, and the revision that one acts on. */
+  roles: { role: IngestRole; running: boolean; adoptedRevision: number }[];
+  /** Raw files that may be kept no longer, by the volume that may still hold them. */
+  rawPurges?: { feed: string; role: IngestRole; since: string }[];
+}
+
+function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceStatus {
+  return {
+    revision,
+    roles: [...roles.values()].map(({ role, live, adoptedRevision }) => ({
+      role,
+      running: live,
+      adoptedRevision,
+    })),
+    ...(purges.length > 0
+      ? {
+          rawPurges: purges.map(({ sourceId, role, requestedAt }) => ({
+            feed: sourceId,
+            role,
+            since: requestedAt.toISOString(),
+          })),
+        }
+      : {}),
+  };
+}
+
 function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
   const requested = [...plan.decisions.values()].filter((d) => d.requested);
   const held = requested.flatMap(({ id, held }) => (held ? [{ id, ...held }] : []));
@@ -387,8 +443,7 @@ export function registerFeedStatusRoute(
   travelTimes?: () => Promise<Map<string, TravelTimeCoverage>>,
   acquisition?: {
     plan: AcquisitionPlan;
-    /** Which of the given feeds a running process holds. */
-    claimed: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+    now: () => Promise<AcquisitionNow>;
   },
 ): void {
   // The service validated it at boot, before any route was registered.
@@ -434,14 +489,15 @@ export function registerFeedStatusRoute(
       }
     }
     const operator = scopeOf(req) === "operator";
-    let running: ReadonlySet<string> | undefined;
-    if (acquisition && operator && acquisition.plan.delegated.length > 0) {
+    let since: AcquisitionNow | undefined;
+    if (acquisition) {
       try {
-        running = await acquisition.claimed(acquisition.plan.delegated.map((feed) => feed.id));
+        since = await acquisition.now();
       } catch (err) {
-        app.log.error({ err }, "feed claims unavailable for /feeds/status");
+        app.log.error({ err }, "approvals and roles unavailable for /feeds/status");
       }
     }
+    const heavy = since?.roles.get("heavy");
     // A review is long and this answer is polled: the selected feeds' and the ones asked for.
     const named = (req.query as { review?: unknown }).review;
     const asked = new Set(typeof named === "string" ? named.split(",").map((s) => s.trim()) : []);
@@ -450,8 +506,11 @@ export function registerFeedStatusRoute(
       if (!decision) return {};
       const outcome = durable.get(id)?.lastOutcome;
       const { required, held, description, changes } = decision;
+      // An operator can have withdrawn it since this process started.
+      const withdrawn = decision.state === "approved" && since?.approved.has(id) === false;
+      const state = withdrawn ? "review_required" : decision.state;
       return {
-        acquisition: decision.state,
+        acquisition: state,
         ...(decision.delegated
           ? {
               worker: {
@@ -461,7 +520,9 @@ export function registerFeedStatusRoute(
                     : outcome === "missing_configuration"
                       ? "missing"
                       : "present",
-                ...(running && decision.state === "approved" ? { running: running.has(id) } : {}),
+                ...(operator && since && state === "approved"
+                  ? { running: heavy?.live === true }
+                  : {}),
               },
             }
           : {}),
@@ -536,6 +597,7 @@ export function registerFeedStatusRoute(
       collectedAt,
       graph,
       ...(acquisition && operator ? { selection: selectionStatus(acquisition.plan) } : {}),
+      ...(since && operator ? { instance: instanceStatus(since) } : {}),
       feeds,
     };
   });
@@ -937,6 +999,6 @@ export function registerPublishRoutes(
     () => readFeedGraphStatus(sql),
     () => readSpeedCoverage(sql),
     () => readTravelTimeCoverage(sql),
-    plan ? { plan, claimed: (ids) => claimedFeeds(sql, ids) } : undefined,
+    plan ? { plan, now: () => acquisitionNow(sql) } : undefined,
   );
 }

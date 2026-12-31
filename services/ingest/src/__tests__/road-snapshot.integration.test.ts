@@ -2,7 +2,7 @@ import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import {

@@ -2,11 +2,12 @@ import { coreLog } from "@openconditions/core/server";
 import { fetchOverpass } from "@openconditions/ingest-framework";
 import { parseMaxspeedKph } from "@openconditions/roads";
 import type postgres from "postgres";
+import type { JobWork } from "../authority/auxiliary.js";
+import { WorkSuperseded } from "../authority/permit.js";
 
 type Sql = postgres.Sql;
 
-export interface OsmMaxspeedDeps {
-  fetch: typeof fetch;
+export interface OsmMaxspeedDeps extends Pick<JobWork, "fetch" | "commit"> {
   now: () => string;
   /** Hard cap on sensor lookups per run. Each lookup can try every interpreter in `overpassUrl`. */
   batchCap: number;
@@ -24,8 +25,8 @@ interface OverpassElement {
  * history in the last 7 days that have NO baseline of any method, query
  * Overpass for the nearest highway way's maxspeed at the site and upsert it as
  * a per-site overall osm_maxspeed baseline. Bounded (batchCap), egress-guarded (caller's
- * fetch), rate-limited by the batch cap, and tolerant of Overpass errors — it
- * never throws. Runs after deriveBaselines so native/derived always win.
+ * fetch), rate-limited by the batch cap, and tolerant of Overpass errors: it only
+ * throws when its own authority ended. Runs after deriveBaselines so native/derived always win.
  */
 export async function resolveOsmMaxspeed(
   sql: Sql,
@@ -69,14 +70,17 @@ export async function resolveOsmMaxspeed(
       const raw = body.elements?.[0]?.tags?.maxspeed;
       const kph = typeof raw === "string" ? parseMaxspeedKph(raw) : null;
       if (kph == null) continue;
-      await sql`
+      await deps.commit(
+        (tx) => tx`
         INSERT INTO conditions.sensor_baseline
           (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
         VALUES (${t.subject_key}, ${t.source}, -1, -1, ${kph}, 'osm_maxspeed', 0, ${deps.now()})
         ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
-        DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`;
+        DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`,
+      );
       updated += 1;
     } catch (err) {
+      if (err instanceof WorkSuperseded) throw err;
       coreLog.warn(`[ingest] osm-maxspeed: site ${t.subject_key} failed:`, err);
     }
   }

@@ -1,12 +1,13 @@
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
+import { closeAbandonedAttempts, guardEffects } from "../authority/permit.js";
 import {
-  closeAbandonedPollAttempts,
-  openPollAttempt,
   pruneSourcePollAttempts,
   readSourceOperationalStatus,
+  recordUnpolled,
   upsertSourceStatus,
 } from "../pipeline/source-status.js";
+import { openAttempt, recordPoll, testAuthority } from "./helpers/authority.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -19,20 +20,21 @@ useTestSql(
 );
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status`;
+  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status,
+            conditions.source_approval, conditions.ingest_role_lease`;
 });
 
 describe("durable source operational status", () => {
   it("records the payload hashes an attempt received, and none when it downloaded nothing", async () => {
     const hashes = ["a".repeat(64), "b".repeat(64)];
-    await upsertSourceStatus(sql, "status-payloads", {
+    await recordPoll(sql, "status-payloads", {
       attemptAt: "2026-09-11T10:00:00.000Z",
       freshnessWindowSec: 900,
       outcome: "partial",
       networkValidated: false,
       payloadHashes: hashes,
     });
-    await upsertSourceStatus(sql, "status-payloads", {
+    await recordPoll(sql, "status-payloads", {
       attemptAt: "2026-09-11T10:05:00.000Z",
       freshnessWindowSec: 900,
       outcome: "validated_unchanged",
@@ -45,18 +47,18 @@ describe("durable source operational status", () => {
   });
 
   it("does not renew network freshness for an overlap skip", async () => {
-    await upsertSourceStatus(sql, "status-cadence", {
+    await recordPoll(sql, "status-cadence", {
       attemptAt: "2026-09-11T10:00:00.000Z",
       freshnessWindowSec: 900,
       outcome: "validated_unchanged",
       networkValidated: true,
       durationMs: 20,
     });
-    await upsertSourceStatus(sql, "status-cadence", {
+    const { owner } = await testAuthority(sql);
+    await recordUnpolled(sql, owner, "status-cadence", {
       attemptAt: "2026-09-11T10:05:00.000Z",
       freshnessWindowSec: 900,
       outcome: "skipped_overlap",
-      networkValidated: false,
       durationMs: 0,
     });
 
@@ -70,7 +72,7 @@ describe("durable source operational status", () => {
   });
 
   it("keeps publication facts through failures and records a complete empty publication as zero", async () => {
-    await upsertSourceStatus(sql, "status-stock", {
+    await recordPoll(sql, "status-stock", {
       attemptAt: "2026-09-11T11:00:00.000Z",
       freshnessWindowSec: 600,
       outcome: "changed",
@@ -78,7 +80,7 @@ describe("durable source operational status", () => {
       publication: { activeEvents: 4, inserted: 3, updated: 1, deleted: 2, rejected: 1 },
       durationMs: 80,
     });
-    await upsertSourceStatus(sql, "status-stock", {
+    await recordPoll(sql, "status-stock", {
       attemptAt: "2026-09-11T11:01:00.000Z",
       freshnessWindowSec: 600,
       outcome: "failed",
@@ -100,7 +102,7 @@ describe("durable source operational status", () => {
     });
     expect(status?.lastError).not.toContain("SECRET");
 
-    await upsertSourceStatus(sql, "status-stock", {
+    await recordPoll(sql, "status-stock", {
       attemptAt: "2026-09-11T11:02:00.000Z",
       freshnessWindowSec: 600,
       outcome: "complete_empty",
@@ -118,7 +120,7 @@ describe("durable source operational status", () => {
   });
 
   it("does not let an older completion replace the latest attempt", async () => {
-    await upsertSourceStatus(sql, "status-order", {
+    await recordPoll(sql, "status-order", {
       attemptAt: "2026-09-11T12:05:00.000Z",
       freshnessWindowSec: 300,
       outcome: "failed",
@@ -126,7 +128,7 @@ describe("durable source operational status", () => {
       error: "new failure",
       durationMs: 4,
     });
-    await upsertSourceStatus(sql, "status-order", {
+    await recordPoll(sql, "status-order", {
       attemptAt: "2026-09-11T12:00:00.000Z",
       freshnessWindowSec: 300,
       outcome: "changed",
@@ -146,7 +148,7 @@ describe("durable source operational status", () => {
 
   it("keeps a restart-safe seven-day attempt history", async () => {
     for (const [index, outcome] of ["changed", "failed", "complete_empty"].entries()) {
-      await upsertSourceStatus(sql, "status-history", {
+      await recordPoll(sql, "status-history", {
         attemptAt: `2026-09-11T11:0${index}:00.000Z`,
         freshnessWindowSec: 600,
         outcome: outcome as "changed" | "failed" | "complete_empty",
@@ -169,7 +171,7 @@ describe("durable source operational status", () => {
   it("prunes only expired history in bounded batches and never while publishing status", async () => {
     const now = "2026-09-11T12:00:00.000Z";
     for (let index = 0; index < 4; index++) {
-      await upsertSourceStatus(sql, `old-${index}`, {
+      await recordPoll(sql, `old-${index}`, {
         attemptAt: "2026-08-01T12:00:00.000Z",
         freshnessWindowSec: 600,
         outcome: "failed",
@@ -179,7 +181,7 @@ describe("durable source operational status", () => {
       ["boundary", "2026-08-11T12:00:00.000Z"],
       ["recent", now],
     ]) {
-      await upsertSourceStatus(sql, source!, {
+      await recordPoll(sql, source!, {
         attemptAt,
         freshnessWindowSec: 600,
         outcome: "validated_unchanged",
@@ -201,63 +203,49 @@ describe("durable source operational status", () => {
   });
 
   it("rolls back publication status and its poll fact with the caller's transaction", async () => {
+    const permit = await openAttempt(sql, "rolled-back");
     await expect(
       sql.begin(async (tx) => {
-        await upsertSourceStatus(tx, "rolled-back", {
+        const terminal = await upsertSourceStatus(tx, "rolled-back", {
           freshnessWindowSec: 600,
           outcome: "changed",
           networkValidated: true,
           publication: { activeEvents: 1, inserted: 1, updated: 0, deleted: 0, rejected: 0 },
+          attemptId: permit.attemptId,
         });
+        await guardEffects(tx, permit, terminal);
         throw new Error("publication failed");
       }),
     ).rejects.toThrow("publication failed");
     expect(await sql`SELECT source FROM conditions.source_status`).toHaveLength(0);
-    expect(await sql`SELECT source FROM conditions.source_poll_attempt`).toHaveLength(0);
-  });
-
-  it("closes, at boot, the attempts a stopped service left running", async () => {
-    const abandoned = await openPollAttempt(sql, "nl-ndw-events", "2026-10-01T10:00:00.000Z");
-    const finished = await openPollAttempt(sql, "nl-ndw-events", "2026-10-01T10:05:00.000Z");
-    await upsertSourceStatus(sql, "nl-ndw-events", {
-      freshnessWindowSec: 900,
-      outcome: "changed",
-      attemptAt: "2026-10-01T10:05:00.000Z",
-      attemptId: finished,
-    });
-    expect(await closeAbandonedPollAttempts(sql)).toBe(1);
-    const rows = await sql<{ id: string; outcome: string; finished: boolean }[]>`
-      SELECT id, outcome, finished_at IS NOT NULL AS finished
-        FROM conditions.source_poll_attempt ORDER BY id`;
-    expect(rows).toEqual([
-      { id: String(abandoned), outcome: "failed", finished: true },
-      { id: String(finished), outcome: "changed", finished: true },
+    expect([...(await sql`SELECT outcome FROM conditions.source_poll_attempt`)]).toEqual([
+      { outcome: "running" },
     ]);
   });
 
-  it("closes only the attempts of the sources the booting process owns", async () => {
+  it("closes the attempts a stopped process left running, and none of a live one's", async () => {
     const at = "2026-10-01T10:00:00.000Z";
-    const events = await openPollAttempt(sql, "nl-ndw-events", at);
-    const flow = await openPollAttempt(sql, "nl-ndw-flow", at);
-    const running = async () =>
-      (
-        await sql<{ id: string }[]>`
-          SELECT id FROM conditions.source_poll_attempt WHERE outcome = 'running' ORDER BY id`
-      ).map((r) => Number(r.id));
-
-    // The primary, booting while another process polls nl-ndw-flow.
-    expect(await closeAbandonedPollAttempts(sql, { except: ["nl-ndw-flow"] })).toBe(1);
-    expect(await running()).toEqual([flow]);
-    const again = await openPollAttempt(sql, "nl-ndw-events", at);
-    // The heavy process, booting while the primary polls nl-ndw-events.
-    expect(await closeAbandonedPollAttempts(sql, { only: ["nl-ndw-flow"] })).toBe(1);
-    expect(await running()).toEqual([again]);
-    expect(events).not.toBe(again);
+    const abandoned = await openAttempt(sql, "nl-ndw-events", at);
+    const worker = await openAttempt(sql, "nl-ndw-flow", at, {}, "heavy");
+    // The primary was replaced; the heavy role goes on.
+    await sql`UPDATE conditions.ingest_role_lease SET incarnation = 2 WHERE role = 'primary'`;
+    const next = await openAttempt(sql, "nl-ndw-events", at);
+    expect(await closeAbandonedAttempts(sql)).toBe(1);
+    expect(await closeAbandonedAttempts(sql)).toBe(0);
+    const rows = await sql<{ id: string; outcome: string; finished: boolean }[]>`
+      SELECT id, outcome, finished_at IS NOT NULL AS finished
+        FROM conditions.source_poll_attempt ORDER BY id`;
+    expect([...rows]).toEqual([
+      { id: String(abandoned.attemptId), outcome: "superseded", finished: true },
+      { id: String(worker.attemptId), outcome: "running", finished: false },
+      { id: String(next.attemptId), outcome: "running", finished: false },
+    ]);
   });
 });
+
 describe("upsertSourceStatus — the unchanged/304 write path", () => {
   it("advances last_success_at and clears last_error on an unchanged (304) success", async () => {
-    await upsertSourceStatus(sql, "upsert-src", {
+    await recordPoll(sql, "upsert-src", {
       freshnessWindowSec: 120,
       outcome: "error",
       error: "boom",
@@ -269,7 +257,7 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
 
     // Simulates the 304/unchanged early-return path in runSource: a success
     // with no row-count recomputation.
-    await upsertSourceStatus(sql, "upsert-src", { freshnessWindowSec: 120, outcome: "success" });
+    await recordPoll(sql, "upsert-src", { freshnessWindowSec: 120, outcome: "success" });
 
     row = await sql<{ last_error: string | null; last_success_at: Date | null }[]>`
       SELECT last_error, last_success_at FROM conditions.source_status WHERE source = 'upsert-src'`;
@@ -278,12 +266,12 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
   }, 30_000);
 
   it("keeps the prior last_row_count when a success omits rowCount (304 case)", async () => {
-    await upsertSourceStatus(sql, "upsert-rowcount", {
+    await recordPoll(sql, "upsert-rowcount", {
       freshnessWindowSec: 60,
       outcome: "success",
       rowCount: 42,
     });
-    await upsertSourceStatus(sql, "upsert-rowcount", {
+    await recordPoll(sql, "upsert-rowcount", {
       freshnessWindowSec: 60,
       outcome: "success",
     });

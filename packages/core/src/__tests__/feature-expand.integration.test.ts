@@ -468,8 +468,10 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
         VALUES (${id}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${id}, 'CC-BY-4.0', ${id},
                 300, 900)`;
       await sql`
-        INSERT INTO conditions.source_status (source, last_success_at, freshness_window_sec)
-        VALUES (${id}, ${lastSuccess}, 900)`;
+        INSERT INTO conditions.source_status
+          (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+           accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+        VALUES (${id}, ${lastSuccess}, ${lastSuccess}, 300, 300, 900)`;
     }
     await sql`
       INSERT INTO conditions.feature_canonical
@@ -544,12 +546,9 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
 
   test("a poll that ran long is dated by when it finished, not when it began", async () => {
     // The status poll began 40 minutes back and committed a minute ago.
-    await sql`UPDATE conditions.source_status SET last_success_at = ${ago(2400)}
+    await sql`UPDATE conditions.source_status
+      SET last_success_at = ${ago(2400)}, accepted_finished_at = ${ago(60)}
       WHERE source = ${POLLED}`;
-    await sql`
-      INSERT INTO conditions.source_poll_attempt
-        (source, attempted_at, finished_at, outcome, network_validated, published)
-      VALUES (${POLLED}, ${ago(2400)}, ${ago(60)}, 'changed', true, true)`;
     try {
       const latest = await latestOfFeatures(runner, {
         registry,
@@ -562,9 +561,45 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
         new Date(AT.getTime() - 60_000 + 1800_000).toISOString(),
       );
     } finally {
-      await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${POLLED}`;
-      await sql`UPDATE conditions.source_status SET last_success_at = ${ago(120)}
+      await sql`UPDATE conditions.source_status
+        SET last_success_at = ${ago(120)}, accepted_finished_at = ${ago(120)}
         WHERE source = ${POLLED}`;
+    }
+  });
+
+  test("a reading holds for the interval its poll was accepted at, not for one edited since", async () => {
+    const validUntil = async () =>
+      byKey(
+        (
+          await latestOfFeatures(runner, {
+            registry,
+            features: [{ id: SITE }],
+            canonical: false,
+            scope: "operator",
+            at: AT,
+          })
+        ).get(SITE),
+      )["e5"]?.validUntil;
+    const accepted = (cadence: number) => sql`
+      UPDATE conditions.source_status SET accepted_cadence_sec = ${cadence},
+             accepted_slowest_cadence_sec = ${cadence} WHERE source = ${POLLED}`;
+    const heldFor = (sec: number) => new Date(AT.getTime() - 120_000 + sec * 1000).toISOString();
+    try {
+      // The catalogue now says half an hour; the poll was accepted at ten minutes, then at fifteen.
+      await sql`UPDATE conditions.source SET cadence_sec = 1800 WHERE id = ${POLLED}`;
+      await accepted(600);
+      expect(await validUntil()).toBe(heldFor(1800));
+      await accepted(900);
+      expect(await validUntil()).toBe(heldFor(1800));
+      // The first success at the new interval is what makes it count.
+      await accepted(1800);
+      expect(await validUntil()).toBe(heldFor(3600));
+      // Edited back, the last success still promised an hour.
+      await sql`UPDATE conditions.source SET cadence_sec = 300 WHERE id = ${POLLED}`;
+      expect(await validUntil()).toBe(heldFor(3600));
+    } finally {
+      await sql`UPDATE conditions.source SET cadence_sec = 300 WHERE id = ${POLLED}`;
+      await accepted(300);
     }
   });
 

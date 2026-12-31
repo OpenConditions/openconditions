@@ -22,8 +22,9 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createRoleState, runSource } from "../pipeline/run.js";
-import { ORPHAN_MAX_AGE_SEC, orphanMaxAges } from "../record-jobs.js";
+import { createRoleState } from "../pipeline/run.js";
+import { ORPHAN_MAX_AGE_SEC } from "../record-jobs.js";
+import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import { lastAttempt, tickFor } from "./helpers/fuel-poll.js";
 import { fuelStations } from "./helpers/fuel-stations.js";
@@ -567,18 +568,15 @@ describe("features poll with a slow endpoint", () => {
         instanceId: "test.local",
         now: at(offsetMs),
         maxAgeSec: ORPHAN_MAX_AGE_SEC,
-        sourceMaxAgeSec: orphanMaxAges([h.feed]),
         historyDays: 90,
       });
-    // Twice the daily snapshot's cadence; a feed polled every five minutes keeps the hour.
-    expect(orphanMaxAges([h.feed])).toEqual({ [h.feed.id]: 2 * 86_400 });
     await h.tick(0);
     // The status endpoint fails for two hours: no poll succeeds.
     h.answer.statusFails = true;
     for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);
     await sweep(7_200_000);
     expect(await h.liveFeatures()).toHaveLength(2);
-    // Two days without a success: the snapshot is overdue and its sites go.
+    // Twice the slowest cadence the last success was accepted at: the snapshot is overdue.
     await sweep(2 * DAY + 600_000);
     expect(await h.liveFeatures()).toEqual([]);
   }, 120_000);

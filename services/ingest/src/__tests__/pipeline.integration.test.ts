@@ -22,8 +22,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { formatOf } from "../domains.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { clearResolveCache } from "../pipeline/resolve.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
 import { catalogueSources } from "../sources.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
 

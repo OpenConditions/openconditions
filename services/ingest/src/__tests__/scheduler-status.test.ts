@@ -2,14 +2,15 @@ import { missingCredentials } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
 import { saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
-import { upsertSourceStatus } from "../pipeline/source-status.js";
+import { recordUnpolled } from "../pipeline/source-status.js";
 import { createBindingDrain, runFeedOnce, scheduleFeed } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/source-status.js")>()),
-  upsertSourceStatus: vi.fn(async () => {}),
+  recordUnpolled: vi.fn(async () => {}),
 }));
 
 vi.mock("../pipeline/acquisition-cache.js", () => ({
@@ -32,7 +33,7 @@ describe("scheduleFeed", () => {
       sql,
       statusStore: new FeedStatusStore(),
       inFlight,
-      deps: { sql, fetch, now: () => new Date().toISOString() },
+      deps: { authority: stubAuthority(), sql, fetch, now: () => new Date().toISOString() },
       runSource: async () => ({ count: 0, durationMs: 1 }),
     });
     try {
@@ -58,7 +59,7 @@ describe("scheduleFeed", () => {
     const context = {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch, now: () => "2026-11-09T02:00:00Z" },
+      deps: { authority: stubAuthority(), sql, fetch, now: () => "2026-11-09T02:00:00Z" },
       env: {},
     };
     const job = scheduleFeed(feed, context);
@@ -82,14 +83,20 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(ohgo, {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: fetchSpy, now: () => "2026-10-03T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: fetchSpy,
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
       env: {},
     });
 
     expect(job).toBeUndefined();
     expect(missingCredentials(ohgo, {})).toEqual(["US_OH_OHGO_API_KEY"]);
-    expect(upsertSourceStatus).toHaveBeenCalledWith(
+    expect(recordUnpolled).toHaveBeenCalledWith(
       sql,
+      stubAuthority().owner,
       "us-oh-ohgo-flow",
       expect.objectContaining({
         outcome: "missing_configuration",
@@ -105,7 +112,12 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(repoFeed("osm-fuel"), {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: fetchSpy, now: () => "2026-10-03T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: fetchSpy,
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
       env: {},
     });
     expect(job).toBeUndefined();
@@ -117,7 +129,12 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(repoFeed("us-oh-ohgo-flow"), {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => "2026-10-03T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
       env: { US_OH_OHGO_API_KEY: "key" },
     });
     try {
@@ -134,7 +151,12 @@ describe("scheduleFeed", () => {
     const job = scheduleFeed(repoFeed("us-oh-ohgo-flow"), {
       sql,
       statusStore: new FeedStatusStore(),
-      deps: { sql, fetch: vi.fn(), now: () => "2026-10-03T00:00:00.000Z" },
+      deps: {
+        authority: stubAuthority(),
+        sql,
+        fetch: vi.fn(),
+        now: () => "2026-10-03T00:00:00.000Z",
+      },
       env: { US_OH_OHGO_API_KEY: "key" },
       inFlight,
     });
@@ -154,7 +176,12 @@ describe("runFeedOnce", () => {
     const runSource = vi.fn(async () => ({ count: 7, durationMs: 500 }));
     await runFeedOnce(
       feed,
-      { sql: {} as never, fetch, now: () => "2026-07-01T00:00:00.000Z" },
+      {
+        authority: stubAuthority(),
+        sql: {} as never,
+        fetch,
+        now: () => "2026-07-01T00:00:00.000Z",
+      },
       store,
       {
         runSource,
@@ -171,11 +198,16 @@ describe("runFeedOnce", () => {
   it("records nothing when no endpoint was due, success or otherwise", async () => {
     const store = new FeedStatusStore();
     const bindingDrain = { request: vi.fn() };
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource: vi.fn(async () => ({ count: 0, durationMs: 0, notDue: true as const })),
-      bindingDrain,
-      now: () => "2026-07-01T00:00:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource: vi.fn(async () => ({ count: 0, durationMs: 0, notDue: true as const })),
+        bindingDrain,
+        now: () => "2026-07-01T00:00:00.000Z",
+      },
+    );
     expect(store.get("demo")).toBeUndefined();
     expect(bindingDrain.request).not.toHaveBeenCalled();
   });
@@ -185,10 +217,15 @@ describe("runFeedOnce", () => {
     const runSource = vi.fn(async () => {
       throw new Error("boom");
     });
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource,
-      now: () => "2026-07-01T00:05:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource,
+        now: () => "2026-07-01T00:05:00.000Z",
+      },
+    );
     expect(store.get("demo")).toMatchObject({
       lastError: "boom",
       lastErrorAt: "2026-07-01T00:05:00.000Z",
@@ -199,17 +236,22 @@ describe("runFeedOnce", () => {
   it("records an error when the run swallows a genuine failure (result.error set)", async () => {
     const store = new FeedStatusStore();
     const runSource = vi.fn(async () => ({ count: 0, durationMs: 100, error: "HTTP 503" }));
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource,
-      now: () => "2026-07-01T00:10:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource,
+        now: () => "2026-07-01T00:10:00.000Z",
+      },
+    );
     expect(store.get("demo")?.lastError).toBe("HTTP 503");
     expect(store.get("demo")?.lastSuccessAt).toBeUndefined();
   });
 
   it("records per-source skip counts and clears them when the next run drops nothing", async () => {
     const store = new FeedStatusStore();
-    const deps = { sql: {} as never, fetch, now: () => "x" };
+    const deps = { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" };
     await runFeedOnce(feed, deps, store, {
       runSource: vi.fn(async () => ({
         count: 40,
@@ -229,15 +271,20 @@ describe("runFeedOnce", () => {
   it("asks for the binding queue's drain after a validated unchanged event poll", async () => {
     const store = new FeedStatusStore();
     const bindingDrain = { request: vi.fn() };
-    await runFeedOnce(feed, { sql: {} as never, fetch, now: () => "x" }, store, {
-      runSource: vi.fn(async () => ({
-        count: 0,
-        durationMs: 8,
-        outcome: "validated_unchanged" as const,
-      })),
-      bindingDrain,
-      now: () => "2026-09-11T10:00:00.000Z",
-    });
+    await runFeedOnce(
+      feed,
+      { authority: stubAuthority(), sql: {} as never, fetch, now: () => "x" },
+      store,
+      {
+        runSource: vi.fn(async () => ({
+          count: 0,
+          durationMs: 8,
+          outcome: "validated_unchanged" as const,
+        })),
+        bindingDrain,
+        now: () => "2026-09-11T10:00:00.000Z",
+      },
+    );
     expect(bindingDrain.request).toHaveBeenCalledOnce();
   });
 });

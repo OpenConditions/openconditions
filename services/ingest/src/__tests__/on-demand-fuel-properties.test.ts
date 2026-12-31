@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { fakeLookup, registry, START, upstream } from "./helpers/on-demand.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 test.each([
   ["osm-fuel", "fuel.price", "fuel.product_available"],
@@ -24,6 +25,7 @@ test.each([
           scope: "operator",
         },
         {
+          authority: stubAuthority(),
           fetch: up.fetch,
           now: () => START,
           deadlineMs: 3000,

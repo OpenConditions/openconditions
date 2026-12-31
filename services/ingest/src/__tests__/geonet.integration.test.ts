@@ -13,8 +13,9 @@ import { registerScope } from "../api/scope.js";
 import { sourcesOf } from "../api/sources.js";
 import { acquireGeonet } from "../pipeline/geonet.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
 import { createRawArchive } from "../raw/archive.js";
+import { runSource, withdrawAtWrite } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 const root = new URL("../../../../", import.meta.url).pathname;
@@ -540,7 +541,7 @@ it.each(["older deleted", "equal-clock deleted", "equal-clock XML reclassificati
   },
 );
 
-it("commits one durable generation when two same-clock polls race", async () => {
+it("admits one of two polls that start together, and commits its one generation", async () => {
   Object.assign(feature, structuredClone(captured));
   xml = capturedXml;
   stampRevision("2026-11-08T12:05:30Z");
@@ -548,10 +549,39 @@ it("commits one durable generation when two same-clock polls race", async () => 
   historyRows = [];
   now = "2026-11-08T12:06:00Z";
   const results = await Promise.all([poll(), poll()]);
-  expect(results.filter((r) => r.error)).toHaveLength(1);
-  expect(results.filter((r) => !r.error)).toHaveLength(1);
+  expect(results.filter((r) => r.refused?.reason === "busy")).toHaveLength(1);
+  expect(results.filter((r) => !r.refused && !r.error)).toHaveLength(1);
   expect((await kept()).tombstone_reason).toBeNull();
   expect(await cursor()).toContain("12:06:00");
+});
+
+it("moves neither the quake nor its coverage once its approval ended, whether it read or failed", async () => {
+  const state = async () => [
+    await kept(),
+    await cursor(),
+    ...(await db.sql`SELECT * FROM conditions.source_status WHERE source = ${feed.id}`),
+  ];
+  const before = await state();
+  for (const [failing, clock] of [
+    [false, "2026-11-08T12:06:20Z"],
+    [true, "2026-11-08T12:06:40Z"],
+  ] as const) {
+    now = clock;
+    stampRevision(clock);
+    const restore = await withdrawAtWrite(
+      db.sql,
+      feed.id,
+      failing ? "source_status" : "geonet_coverage",
+    );
+    outage = failing;
+    try {
+      expect(await poll()).toMatchObject({ superseded: true });
+    } finally {
+      outage = false;
+      await restore();
+    }
+    expect(await state()).toEqual(before);
+  }
 });
 
 it("runs reconciled original XML and selected detail through the normal parse child", async () => {

@@ -8,11 +8,12 @@ import {
 } from "@openconditions/roads";
 import type postgres from "postgres";
 import { assertPermitted } from "../acquisition/permit.js";
+import type { JobWork } from "../authority/auxiliary.js";
+import { WorkSuperseded } from "../authority/permit.js";
 
 type Sql = postgres.Sql;
 
-export interface FintrafficNativeDeps {
-  fetch: typeof fetch;
+export interface FintrafficNativeDeps extends Pick<JobWork, "fetch" | "commit"> {
   now: () => Date;
   /** Hard cap on per-station constants requests per run (rate-limit courtesy). */
   batchCap: number;
@@ -95,7 +96,8 @@ async function loadStationPriority(sql: Sql, feedId: string): Promise<Map<string
  * to plain registry order. Both the registry fetch and the per-station
  * constants fetches carry the feed's `requestHeaders` (Fintraffic's
  * `Digitraffic-User` header). Bounded (batchCap), egress-guarded (the
- * caller supplies a guarded fetch), and tolerant of failure at every level —
+ * caller supplies a guarded fetch), and tolerant of failure at every level but
+ * the end of its own authority:
  * a bad station list or a single failing station never throws, leaving
  * prior baselines intact and letting the rest of the batch proceed.
  */
@@ -152,15 +154,18 @@ export async function updateFintrafficNativeBaselines(
       }
       const rows = parseFintrafficSensorConstants(await res.text(), { stationId, on });
       for (const r of rows) {
-        await sql`
+        await deps.commit(
+          (tx) => tx`
           INSERT INTO conditions.sensor_baseline
             (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
           VALUES (${siteKeyOf(feed.id, r.sensorKey)}, ${feed.id}, -1, -1, ${r.freeFlowKph}, 'native', 0, now())
           ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
-          DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`;
+          DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`,
+        );
         updated += 1;
       }
     } catch (err) {
+      if (err instanceof WorkSuperseded) throw err;
       coreLog.warn(`[ingest] fintraffic native: station ${stationId} failed:`, err);
     }
   }

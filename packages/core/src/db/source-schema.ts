@@ -151,14 +151,19 @@ export const oauthGrant = conditionsSchema.table(
 );
 
 /**
- * The primary ingest process's record of what the operator approved for each
+ * What the operator approved for each
  * source it was once allowed to contact, apart from the catalogue's own
  * `active` flag. `review` is the accepted fingerprint of the source's terms
  * and resources, null once the approval ended. Ending one advances `epoch`,
  * which is part of every reviewed value, so going back to an earlier
  * catalogue or configuration cannot revive it. `reviewed` keeps the last
- * accepted description, to show what changed since. `delegated` says another
- * ingest process polls the source, which that process checks before it starts.
+ * accepted description, to show what changed since. `delegated` says the heavy
+ * process polls the source, which that process checks before it starts.
+ * `execution` identifies how the approved source is read, apart from its
+ * schedule, and `generation` advances whenever that changes, back to an earlier
+ * one included: work admitted under another generation ends without effect.
+ * `schedule` is the timing new work is admitted under; work under way finishes
+ * at its own.
  * It holds no credential, and a source never approved has no row.
  */
 export const sourceApproval = conditionsSchema.table(
@@ -169,10 +174,17 @@ export const sourceApproval = conditionsSchema.table(
     review: text("review"),
     reviewed: jsonb("reviewed").notNull(),
     delegated: boolean("delegated").notNull().default(false),
+    execution: text("execution"),
+    generation: integer("generation").notNull().default(0),
+    schedule: text("schedule"),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
   () => [
     check("source_approval_epoch_check", sql`epoch >= 0`),
     check("source_approval_delegated_check", sql`review IS NOT NULL OR NOT delegated`),
+    check(
+      "source_approval_execution_check",
+      sql`review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL)`,
+    ),
   ],
 );

@@ -256,7 +256,7 @@ describe("evictRawPayloads", () => {
   });
 
   it("over the cap, warns on the sources that lost hot-window payloads", async () => {
-    await sql`INSERT INTO conditions.source_status (source, freshness_window_sec) VALUES ('nl-ndw-events', 900)`;
+    await sql`INSERT INTO conditions.source_status (source) VALUES ('nl-ndw-events')`;
     await archive("nl-ndw-events", "situation", 20);
     const result = await evictRawPayloads(sql, {
       dir,
@@ -271,7 +271,7 @@ describe("evictRawPayloads", () => {
 
   it("keeps a concurrent pin and reports only applied hot-window losses", async () => {
     const source = "nl-ndw-events";
-    await sql`INSERT INTO conditions.source_status (source, freshness_window_sec) VALUES (${source}, 900)`;
+    await sql`INSERT INTO conditions.source_status (source) VALUES (${source})`;
     const hashes = await archive(source, "hot", 4);
     const pinned = hashes[3]!;
     const [cold] = await archive(source, "hot", 1, 60);

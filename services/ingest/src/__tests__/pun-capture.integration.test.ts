@@ -11,7 +11,7 @@ import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { loadIngestCatalog } from "../domains.js";
 import { createParseProcess } from "../pipeline/parse-process.js";
-import { runSource } from "../pipeline/run.js";
+import { runSource } from "./helpers/authority.js";
 
 const directory = process.env["PUN_CAPTURE_DIR"];
 let sealed: FetchResult;

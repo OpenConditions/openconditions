@@ -221,8 +221,8 @@ describe("runMigrations preconditions", () => {
         { fusion_licenses: null, fusion_restricted: false, fusion_tier: "authoritative" },
       ]);
       expect(
-        await sql`INSERT INTO conditions.source_status (source, freshness_window_sec)
-        VALUES ('demo', 900) RETURNING last_skipped`,
+        await sql`INSERT INTO conditions.source_status (source)
+        VALUES ('demo') RETURNING last_skipped`,
       ).toEqual([{ last_skipped: null }]);
       expect(
         await sql`UPDATE conditions.source_status SET last_skipped = '{"invalid":3}'

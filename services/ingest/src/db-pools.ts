@@ -11,8 +11,8 @@ import { ingestRoleFromEnv } from "./ingest-role.js";
  * standalone deployments with a dedicated role can raise them via env overrides.
  */
 export const INGEST_POOL_DEFAULTS = {
-  primary: { writer: 4, api: 3, maintenance: 2, claims: 1 },
-  heavy: { writer: 3, api: 0, maintenance: 1, claims: 1 },
+  primary: { writer: 4, api: 3, maintenance: 2, lease: 1 },
+  heavy: { writer: 3, api: 0, maintenance: 1, lease: 1 },
 } as const;
 
 export interface IngestPoolLimits {
@@ -20,7 +20,7 @@ export interface IngestPoolLimits {
   writer: number;
   api: number;
   maintenance: number;
-  claims: number;
+  lease: number;
 }
 
 export interface IngestPoolOptions {
@@ -28,7 +28,7 @@ export interface IngestPoolOptions {
   /** Absent in the `heavy` role, which serves `/status` only and never runs API queries. */
   api: postgres.Options<Record<string, postgres.PostgresType>> | undefined;
   maintenance: postgres.Options<Record<string, postgres.PostgresType>>;
-  claims: postgres.Options<Record<string, postgres.PostgresType>>;
+  lease: postgres.Options<Record<string, postgres.PostgresType>>;
 }
 
 /** Resolves each ingest pool's maximum size for the process role and optional env overrides. */
@@ -40,7 +40,7 @@ export function resolveIngestPoolLimits(env: NodeJS.ProcessEnv = process.env): I
     writer: parsePoolMax(env, "OPENCONDITIONS_DB_WRITER_MAX", defaults.writer),
     api: role === "primary" ? parsePoolMax(env, "OPENCONDITIONS_DB_API_MAX", defaults.api) : 0,
     maintenance: parsePoolMax(env, "OPENCONDITIONS_DB_MAINTENANCE_MAX", defaults.maintenance),
-    claims: defaults.claims,
+    lease: defaults.lease,
   };
 }
 
@@ -84,12 +84,16 @@ export function ingestPoolOptions(env: NodeJS.ProcessEnv = process.env): IngestP
       idle_timeout: 30,
       connect_timeout: 10,
     },
-    claims: {
-      connection: { application_name: "openconditions-ingest-claims" },
-      max: limits.claims,
+    lease: {
+      connection: {
+        application_name: "openconditions-ingest-lease",
+        statement_timeout: 10_000,
+        lock_timeout: 5_000,
+        idle_in_transaction_session_timeout: 10_000,
+      },
+      max: limits.lease,
       idle_timeout: 0,
-      max_lifetime: 0,
-      connect_timeout: 10,
+      connect_timeout: 5,
     },
   };
 }

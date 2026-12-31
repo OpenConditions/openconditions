@@ -110,6 +110,8 @@ export async function reconcileJmaIn<T>(
   rightsScopedWarnings = false,
   signal: AbortSignal = AbortSignal.timeout(120_000),
   session?: JmaNativeSession,
+  /** The transaction's last step: refuses it when the poll lost its authority meanwhile. */
+  guard?: (tx: postgres.TransactionSql, result: T) => Promise<void>,
 ): Promise<T> {
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
@@ -138,6 +140,7 @@ export async function reconcileJmaIn<T>(
     await tx`INSERT INTO conditions.jma_state (source, value) VALUES (${source}, ${tx.json(packed as unknown as postgres.JSONValue)})
       ON CONFLICT (source) DO UPDATE SET value = EXCLUDED.value`;
     signal.throwIfAborted();
+    await guard?.(tx, result);
     return result;
   }) as Promise<T>;
 }

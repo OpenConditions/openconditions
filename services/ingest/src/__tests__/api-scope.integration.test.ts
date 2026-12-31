@@ -149,8 +149,8 @@ beforeAll(async () => {
       'motorway', 'A57', 7000, 5, 100, ${NOW})`;
   for (const feed of [SEG_PUBLIC, SEG_RESTRICTED, SEG_STORED_RESTRICTED]) {
     await sql`INSERT INTO conditions.source_status
-      (source,last_success_at,last_network_success_at,freshness_deadline,freshness_window_sec,updated_at)
-      VALUES (${feed},${NOW},${NOW},'2030-01-01T00:00:00Z',3600,${NOW})`;
+      (source,last_success_at,last_network_success_at,freshness_deadline,updated_at)
+      VALUES (${feed},${NOW},${NOW},'2030-01-01T00:00:00Z',${NOW})`;
     await writeSituations(sql, feed, [closure(feed, "c1")]);
     await bindSituation(sql, situationId(feed, "c1"), {
       status: "exact",

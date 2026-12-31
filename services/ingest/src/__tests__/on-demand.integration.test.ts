@@ -9,7 +9,9 @@ import Fastify, { type FastifyInstance } from "fastify";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
+import { SearchBudget } from "../on-demand/budget.js";
 import { InFlight, shutdown } from "../shutdown.js";
+import { approveFeed, lazyAuthority, testAuthority } from "./helpers/authority.js";
 import {
   fakeLookup,
   onDemandFeed,
@@ -70,10 +72,13 @@ function harness(
   const up = upstream();
   const clock = { now: new Date(START) };
   const app: FastifyInstance = Fastify();
+  const authority = lazyAuthority(sql);
+  const approved = approveFeed(sql, feed);
   registerApiRoutes(app, opts.pool ?? sql, {
     registry,
     now: () => clock.now,
     onDemand: {
+      authority,
       catalog: { feeds: [feed] },
       fetch: opts.fetch ?? up.fetch,
       ...(opts.env ? { env: opts.env } : {}),
@@ -84,6 +89,7 @@ function harness(
     },
   });
   const get = async (path: string) => {
+    await Promise.all([authority.ready, approved]);
     const res = await app.inject({ method: "GET", url: path });
     expect(res.statusCode, res.body).toBe(200);
     return res.json() as Rec & { records: Rec[]; coverage?: Rec };
@@ -94,17 +100,24 @@ function harness(
     sql<{ cell: string; status: string; expires_at: Date | null; retry_at: Date | null }[]>`
       SELECT cell, status, expires_at, retry_at FROM conditions.on_demand_fetch
        WHERE source_id = ${feed.id} ORDER BY cell`;
+  const outcomes = async () =>
+    (
+      await sql<{ outcome: string }[]>`
+        SELECT outcome FROM conditions.source_poll_attempt WHERE source = ${feed.id} ORDER BY id`
+    ).map((a) => a.outcome);
   const advance = (seconds: number) => {
     clock.now = new Date(clock.now.getTime() + seconds * 1000);
   };
-  return { feed, up, clock, app, get, features, ledger, advance };
+  return { feed, up, clock, app, get, features, ledger, outcomes, advance };
 }
 
 const complete = (id: string) => ({ partial: false, sources: [{ id, complete: true }] });
-const partial = (id: string, reason: string) => ({
+const partial = (id: string, reason: string, more: object = {}) => ({
   partial: true,
-  sources: [{ id, complete: false, reason }],
+  sources: [{ id, complete: false, reason, ...more }],
 });
+/** The part fails while an earlier answer for it is still stored. */
+const STALE = { stale: true };
 
 describe("on-demand read-through", () => {
   test.each(["transport", "parser"])(
@@ -143,7 +156,7 @@ describe("on-demand read-through", () => {
             throw error();
           });
         const read = await h.features("8,49,8.1,49.1");
-        expect(read.coverage).toEqual(partial(feed.id, "failed"));
+        expect(read.coverage).toEqual(partial(feed.id, "failed", STALE));
         const [kept] = await sql<
           { n: number }[]
         >`SELECT count(*)::int AS n FROM conditions.feature WHERE source_id = ${feed.id} AND tombstoned_at IS NULL`;
@@ -168,7 +181,9 @@ describe("on-demand read-through", () => {
         }
         const calls = transportCalls;
         h.advance(1);
-        expect((await h.features("8,49,8.1,49.1")).coverage).toEqual(partial(feed.id, "failed"));
+        expect((await h.features("8,49,8.1,49.1")).coverage).toEqual(
+          partial(feed.id, "failed", STALE),
+        );
         expect(transportCalls).toBe(calls);
       } finally {
         parse?.mockRestore();
@@ -238,24 +253,28 @@ describe("on-demand read-through", () => {
     const release = h.up.hold();
     const reads = Promise.all([h.features("8,49,8.1,49.1"), h.features("8.02,49.02,8.08,49.08")]);
     await vi.waitFor(() => expect(h.up.calls).toHaveLength(1));
-    // Another process reading the same cell finds it claimed and does not
-    // fetch it; once the claimant wrote it, it finds it fresh.
+    // Another process reading the same cell finds its attempt running and does
+    // not fetch it; once that one wrote it, it finds the answer.
     vi.resetModules();
     const other = await import("../on-demand/fetch-cell.js");
+    const authority = await testAuthority(sql);
     const otherSql = postgres(db.url, { max: 2 });
     try {
-      const elsewhere = () =>
-        other.fetchCell(otherSql, h.feed, cellAt(8, 49), {
+      const elsewhere = () => {
+        const deps = {
+          authority,
           fetch: h.up.fetch,
           now: () => h.clock.now,
           registry,
           instanceId: "test.local",
           lookup: fakeLookup,
-        });
+        };
+        return other.wantCell(otherSql, h.feed, cellAt(8, 49), deps, new SearchBudget()).outcome;
+      };
       expect(await elsewhere()).toBe("busy");
       release();
       const [first, second] = await reads;
-      expect(await elsewhere()).toBe("fresh");
+      expect(await elsewhere()).toBe("complete");
       expect(h.up.calls).toHaveLength(1);
       for (const read of [first, second]) {
         expect(read.coverage).toEqual(complete(h.feed.id));
@@ -266,58 +285,62 @@ describe("on-demand read-through", () => {
     }
   }, 60_000);
 
-  test("a claim its claimant never cleared lapses, and a running one is respected", async () => {
+  test("a cell another process is fetching is left to it, until that process is gone", async () => {
     const h = harness("claimed");
-    const claim = (until: Date) => sql`
-      INSERT INTO conditions.on_demand_fetch (source_id, cell, status, claimed_until)
-      VALUES (${h.feed.id}, '0.1/80/490', 'pending', ${until})
-      ON CONFLICT (source_id, cell) DO UPDATE SET claimed_until = EXCLUDED.claimed_until`;
-    await claim(new Date(START.getTime() + 60_000));
+    await approveFeed(sql, h.feed);
+    const { owner } = await testAuthority(sql);
+    await sql`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, outcome, network_validated, purpose, scope, role, incarnation,
+         approval_epoch, generation)
+      VALUES (${h.feed.id}, ${START}, 'running', false, 'cell', 'cell:0.1/80/490', 'primary',
+              ${owner.incarnation}, 0, 1)`;
     const running = await h.features("8,49,8.1,49.1");
     expect(h.up.calls).toHaveLength(0);
     expect(running.coverage).toEqual(partial(h.feed.id, "deadline"));
+    expect(await h.ledger()).toEqual([]);
 
-    // The claimant crashed: its claim ran out.
-    await claim(new Date(START.getTime() - 1000));
+    // Its process lost the role to this one.
+    await sql`UPDATE conditions.source_poll_attempt SET incarnation = 0 WHERE source = ${h.feed.id}`;
     const lapsed = await h.features("8,49,8.1,49.1");
     expect(h.up.calls).toHaveLength(1);
     expect(lapsed.coverage).toEqual(complete(h.feed.id));
     expect(lapsed.records).toHaveLength(1);
-    const [row] = await h.ledger();
-    expect(row).toMatchObject({ status: "fresh" });
-    const [cleared] = await sql<{ claimed_until: Date | null }[]>`
-      SELECT claimed_until FROM conditions.on_demand_fetch
-       WHERE source_id = ${h.feed.id} AND cell = '0.1/80/490'`;
-    expect(cleared!.claimed_until).toBeNull();
+    expect(await h.outcomes()).toEqual(["superseded", "changed"]);
   }, 60_000);
 
-  test("a fetch that lost its claim while it ran drops its write", async () => {
-    const inFlight = new InFlight();
-    const h = harness("lost-claim", { deadlineMs: 100, inFlight });
-    const release = h.up.hold();
-    const read = await h.features("8,49,8.1,49.1");
-    expect(read.coverage).toEqual(partial(h.feed.id, "deadline"));
+  test.each(["answered", "failed"])(
+    "a fetch whose approval ended before its publisher %s changes nothing but its quota",
+    async (how) => {
+      const inFlight = new InFlight();
+      const feed = onDemandFeed(`lost-${how}`, { requestLimits: { perDay: 5 } });
+      const h = harness(`lost-${how}`, { feed, deadlineMs: 100, inFlight });
+      h.up.fail(how === "failed");
+      const release = h.up.hold();
+      const read = await h.features("8,49,8.1,49.1");
+      expect(read.coverage).toEqual(partial(h.feed.id, "deadline"));
 
-    // The fetch outlived its claim, and another fetcher claimed the cell.
-    const taken = new Date(START.getTime() + 5 * 60_000);
-    await sql`
-      UPDATE conditions.on_demand_fetch SET claimed_until = ${taken}
-       WHERE source_id = ${h.feed.id} AND cell = '0.1/80/490'`;
-    release();
-    await inFlight.done;
+      await sql`
+      UPDATE conditions.source_approval SET epoch = epoch + 1, review = NULL
+       WHERE source_id = ${h.feed.id}`;
+      release();
+      await inFlight.done;
 
-    expect(h.up.calls).toHaveLength(1);
-    const [row] = await sql<{ status: string; claimed_until: Date | null }[]>`
-      SELECT status, claimed_until FROM conditions.on_demand_fetch
-       WHERE source_id = ${h.feed.id} AND cell = '0.1/80/490'`;
-    expect(row).toEqual({ status: "pending", claimed_until: taken });
-    const [countRow] = await sql<{ n: number }[]>`
+      expect(h.up.calls).toHaveLength(1);
+      expect(await h.ledger()).toEqual([]);
+      const [countRow] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.feature WHERE source_id = ${h.feed.id}`;
-    expect(countRow?.n).toBe(0);
-    const attempts = await sql<{ outcome: string }[]>`
-      SELECT outcome FROM conditions.source_poll_attempt WHERE source = ${h.feed.id}`;
-    expect(attempts.map((a) => a.outcome)).toEqual(["skipped_overlap"]);
-  }, 60_000);
+      expect(countRow?.n).toBe(0);
+      expect(await h.outcomes()).toEqual(["superseded"]);
+      expect(
+        await sql`SELECT 1 FROM conditions.source_status WHERE source = ${h.feed.id}`,
+      ).toHaveLength(0);
+      expect([
+        ...(await sql`SELECT day_count FROM conditions.on_demand_quota WHERE source_id = ${h.feed.id}`),
+      ]).toEqual([{ day_count: 1 }]);
+    },
+    60_000,
+  );
 
   test("a slow upstream holds no database connection", async () => {
     // A pool of one connection: a fetch holding it would starve every query.
@@ -356,19 +379,28 @@ describe("on-demand read-through", () => {
   test("a cell with no stations is recorded as an empty answer", async () => {
     const h = harness("empty");
     h.up.answerEmpty(true);
-    const read = await h.features("8,49,8.1,49.1");
-    expect(read.coverage).toEqual(complete(h.feed.id));
-    expect(read.records).toEqual([]);
+    const nothing = { partial: false, sources: [{ id: h.feed.id, complete: true, empty: true }] };
+    // Told apart from an area nobody was asked about, from the cache as well.
+    for (let read = 0; read < 2; read++) {
+      const body = await h.features("8,49,8.1,49.1");
+      expect(body.coverage).toEqual(nothing);
+      expect(body.records).toEqual([]);
+    }
+    expect(h.up.calls).toHaveLength(1);
     const [status] = await sql<{ last_outcome: string }[]>`
       SELECT last_outcome FROM conditions.source_status WHERE source = ${h.feed.id}`;
     expect(status?.last_outcome).toBe("complete_empty");
   }, 60_000);
 
-  test("a cell whose answer reached the result cap is kept and its status says it is partial", async () => {
+  test("a cell whose answer reached the result cap is kept, and every read says it was cut", async () => {
     const h = harness("capped");
     h.up.answerCapped(true);
-    const read = await h.features("8,49,8.1,49.1");
-    expect(read.records).toHaveLength(1);
+    for (let read = 0; read < 2; read++) {
+      const body = await h.features("8,49,8.1,49.1");
+      expect(body.records).toHaveLength(1);
+      expect(body.coverage).toEqual(partial(h.feed.id, "capped"));
+    }
+    expect(h.up.calls).toHaveLength(1);
     expect((await h.ledger()).map((r) => r.status)).toEqual(["fresh"]);
     const [status] = await sql<{ last_outcome: string; last_error: string | null }[]>`
       SELECT last_outcome, last_error FROM conditions.source_status WHERE source = ${h.feed.id}`;
@@ -394,7 +426,7 @@ describe("on-demand read-through", () => {
     h.up.fail(true);
     const failed = await h.features(TWO_CELLS);
     expect(h.up.calls).toHaveLength(4);
-    expect(failed.coverage).toEqual(partial(h.feed.id, "failed"));
+    expect(failed.coverage).toEqual(partial(h.feed.id, "failed", STALE));
     const retryAt = new Date(h.clock.now.getTime() + 120_000).toISOString();
     expect((await h.ledger()).map((r) => [r.status, r.retry_at?.toISOString()])).toEqual([
       ["failed", retryAt],
@@ -413,7 +445,7 @@ describe("on-demand read-through", () => {
     h.advance(119);
     const backingOff = await h.features(TWO_CELLS);
     expect(h.up.calls).toHaveLength(4);
-    expect(backingOff.coverage).toEqual(partial(h.feed.id, "failed"));
+    expect(backingOff.coverage).toEqual(partial(h.feed.id, "failed", STALE));
     h.advance(2);
     const retried = await h.features(TWO_CELLS);
     expect(h.up.calls).toHaveLength(6);
@@ -429,8 +461,9 @@ describe("on-demand read-through", () => {
     expect(Date.now() - started).toBeLessThan(3000);
     expect(read.coverage).toEqual(partial(h.feed.id, "deadline"));
     expect(read.records).toEqual([]);
-    // Claimed, not yet answered.
-    expect((await h.ledger()).map((r) => r.status)).toEqual(["pending"]);
+    // Asked for, not yet answered.
+    expect(await h.ledger()).toEqual([]);
+    expect(await h.outcomes()).toEqual(["running"]);
 
     release();
     await vi.waitFor(async () =>

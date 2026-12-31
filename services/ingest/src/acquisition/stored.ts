@@ -23,7 +23,24 @@ export interface Approval {
   /** The description last accepted, as shown; empty for a source never approved. */
   reviewed: ReviewDescription;
   delegated: boolean;
+  /** How the approved source is read; null for one never approved. */
+  execution: string | null;
+  /** Advances whenever that changes, back to an earlier one included. */
+  generation: number;
+  /** The timing new work is admitted under. */
+  schedule: string | null;
 }
+
+/** Where a source never approved starts from. */
+export const NEVER_APPROVED: Approval = {
+  epoch: 0,
+  review: null,
+  reviewed: {},
+  delegated: false,
+  execution: null,
+  generation: 0,
+  schedule: null,
+};
 
 /** What the database holds of the sources: what was approved, what is allowed, what is kept. */
 export interface StoredState {
@@ -52,14 +69,13 @@ export async function readApprovals(sql: Sql): Promise<Map<string, Approval>> {
       review: string | null;
       reviewed: ReviewDescription;
       delegated: boolean;
+      execution: string | null;
+      generation: number;
+      schedule: string | null;
     }[]
-  >`SELECT source_id, epoch, review, reviewed, delegated FROM conditions.source_approval`;
-  return new Map(
-    rows.map(({ source_id, epoch, review, reviewed, delegated }) => [
-      source_id,
-      { epoch, review, reviewed, delegated },
-    ]),
-  );
+  >`SELECT source_id, epoch, review, reviewed, delegated, execution, generation, schedule
+      FROM conditions.source_approval`;
+  return new Map(rows.map(({ source_id, ...approval }) => [source_id, approval]));
 }
 
 /** Everything a decision about the instance's sources rests on. */
@@ -84,12 +100,16 @@ export async function writeApprovals(
   tx: postgres.TransactionSql,
   changed: readonly (readonly [string, Approval])[],
 ): Promise<void> {
-  for (const [id, { epoch, review, reviewed, delegated }] of changed) {
+  // In id order, so two writers never wait for each other in a cycle.
+  for (const [id, a] of [...changed].sort(([x], [y]) => (x < y ? -1 : 1))) {
     await tx`
-      INSERT INTO conditions.source_approval (source_id, epoch, review, reviewed, delegated)
-      VALUES (${id}, ${epoch}, ${review}, ${tx.json(reviewed as never)}, ${delegated})
+      INSERT INTO conditions.source_approval
+        (source_id, epoch, review, reviewed, delegated, execution, generation, schedule)
+      VALUES (${id}, ${a.epoch}, ${a.review}, ${tx.json(a.reviewed as never)}, ${a.delegated},
+              ${a.execution}, ${a.generation}, ${a.schedule})
       ON CONFLICT (source_id) DO UPDATE SET
         epoch = excluded.epoch, review = excluded.review, reviewed = excluded.reviewed,
-        delegated = excluded.delegated, updated_at = now()`;
+        delegated = excluded.delegated, execution = excluded.execution,
+        generation = excluded.generation, schedule = excluded.schedule, updated_at = now()`;
   }
 }

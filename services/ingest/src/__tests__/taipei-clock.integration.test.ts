@@ -2,7 +2,8 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { publishFeatures, writeModel } from "../pipeline/publish.js";
-import { createRoleState, runSource } from "../pipeline/run.js";
+import { createRoleState } from "../pipeline/run.js";
+import { pollOf, runSource } from "./helpers/authority.js";
 import { prepareTaipeiApp, taipeiFeed, taipeiFixture } from "./taipei-fixtures.js";
 
 let db: TestDatabase;
@@ -167,7 +168,7 @@ it.each([
       featuresComplete,
       statesComplete: true,
       rejected: 0,
-      poll: { id: 100000, at: now },
+      poll: await pollOf(db.sql, base, now),
       durationMs: 0,
       now,
       model: writeModel(),

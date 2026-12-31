@@ -12,9 +12,9 @@ import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
 import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
-import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
+import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed, testFeed } from "./helpers/catalog.js";
 import { liveSituationIds, spineToWays, storedSituation } from "./helpers/restrictions.js";
 import { registry, sweepSituations, writeSituations } from "./helpers/situations.js";
@@ -235,10 +235,10 @@ describe("ndw record lifecycle against a real database", () => {
     expect(await ids()).toEqual(
       [ROADWORKS_ID, LORRY_POSITIVE_ID, LORRY_NEGATIVE_ID, OBSTRUCTION_ID].sort(),
     );
-    const status = await sql<{ freshness_window_sec: number | null }[]>`
-      SELECT freshness_window_sec FROM conditions.source_status WHERE source = ${SOURCE}`;
+    const status = await sql<{ accepted_freshness_window_sec: number | null }[]>`
+      SELECT accepted_freshness_window_sec FROM conditions.source_status WHERE source = ${SOURCE}`;
     // NDW's own 300 seconds, never Finland's inherited 600.
-    expect(status[0]!.freshness_window_sec).toBe(300);
+    expect(status[0]!.accepted_freshness_window_sec).toBe(300);
   }, 180_000);
 
   it("publishes the capture parsed in the child process as it does parsed inline", async () => {

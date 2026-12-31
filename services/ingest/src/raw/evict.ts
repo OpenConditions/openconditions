@@ -2,7 +2,7 @@ import { access, readdir, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { coreLog, type RawTier } from "@openconditions/core/server";
 import type postgres from "postgres";
-import { claimFeedsFor } from "../claims.js";
+import { readRoleHolders } from "../authority/lease.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -359,7 +359,7 @@ export async function evictRawPayloads(
 export interface ForgetResult {
   /** The payloads marked evicted (or, on a dry run, to be), by source. */
   forgotten: Map<string, number>;
-  /** The sources left, as another live ingest process polls them. */
+  /** The sources left, as a live heavy process polls them. */
   left: string[];
 }
 
@@ -367,9 +367,9 @@ export interface ForgetResult {
  * Marks evicted the held payloads whose blob is not in `dir`, of `sources`
  * (all with none): the hand-over of an archive no process holds any more,
  * a retired heavy process's removed volume. Run in the primary, with its own
- * directory. A source another live process polls is left, as its blobs lie
- * in that process's archive; each other source's claim is taken for the
- * transaction, so no heavy process starts polling it meanwhile. Each row is
+ * directory. A source assigned to a heavy process whose lease runs is left, as
+ * its blobs lie in that process's archive, and no heavy process takes the role
+ * up until the transaction ends. Each row is
  * locked and its blob looked for once more before it is marked, so one a
  * poll archived here since the listing stays. `apply` false only counts.
  */
@@ -385,8 +385,12 @@ export async function forgetMissingPayloads(
        ${only ? sql`AND source_id = ANY(${only}::text[])` : sql``}`;
   const missing = rows.filter((r) => !here.has(r.storage_key));
   return sql.begin(async (tx) => {
-    const claims = await claimFeedsFor(tx, [...new Set(missing.map((r) => r.source_id))]);
-    const left = new Set(claims.other);
+    await tx`SELECT 1 FROM conditions.ingest_role_lease WHERE role = 'heavy' FOR UPDATE`;
+    const heavy = (await readRoleHolders(tx)).get("heavy");
+    const assigned = await tx<{ source_id: string }[]>`
+      SELECT source_id FROM conditions.source_approval
+       WHERE delegated AND source_id = ANY(${missing.map((r) => r.source_id)}::text[])`;
+    const left = new Set(heavy?.live ? assigned.map((r) => r.source_id) : []);
     const forgotten = new Map<string, number>();
     for (const r of missing) {
       if (left.has(r.source_id)) continue;

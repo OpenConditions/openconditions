@@ -15,7 +15,10 @@ const DURATION_BUCKETS_SEC = [0.5, 1, 5, 15, 60, 300, 900, 3600, 14_400];
 const labelsOf = (feed: MeteredFeed) => ({ feed: feed.id, domain: feed.domain });
 
 /** The outcome a finished poll is counted under, failed when it only names an error. */
-function outcomeOf(result: Pick<RunResult, "outcome" | "error">): SourcePollOutcome {
+function outcomeOf(
+  result: Pick<RunResult, "outcome" | "error" | "superseded">,
+): SourcePollOutcome | "superseded" {
+  if (result.superseded) return "superseded";
   return result.outcome ?? (result.error === undefined ? "changed" : "failed");
 }
 
@@ -95,8 +98,8 @@ export class FeedMetrics {
       if (!running) return;
       running = false;
       this.#inProgress.set(labels, 0);
-      // No endpoint was due: the tick did no poll work.
-      if ("notDue" in result && result.notDue) return;
+      // No endpoint was due, or the work was not admitted: the tick polled nothing.
+      if ("count" in result && (result.notDue || result.refused)) return;
       this.#polls.inc({ ...labels, outcome: outcomeOf(result) });
       this.#duration.observe(labels, (performance.now() - startedAt) / 1000);
       if ("count" in result) this.#records.inc(labels, result.count);

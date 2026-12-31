@@ -67,7 +67,7 @@ it("retains WA rights and conditional semantics through canonical, API and publi
   expect(situationsToTraff(registry, [stamped], new Date(at))).not.toContain("<message ");
   const app = Fastify();
   registerScope(app, undefined);
-  registerApiRoutes(app, {} as unknown as postgres.Sql, {
+  registerApiRoutes(app, (async () => []) as unknown as postgres.Sql, {
     registry,
     catalog: { sources: [feed] },
   });

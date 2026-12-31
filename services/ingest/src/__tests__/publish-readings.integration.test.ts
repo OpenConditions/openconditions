@@ -10,7 +10,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { publishReadings } from "../pipeline/publish.js";
-import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
+import { pollOf, recordPoll } from "./helpers/authority.js";
 
 const source = { id: "nl-ndw-flow", freshnessWindowSec: 300 };
 const model = { registry: productionRegistry(), instanceId: "test.local" };
@@ -106,13 +106,13 @@ function reading(value: number, at: string): RecordDraft {
 }
 
 async function publish(observations: RecordDraft[], at: string, rejected = 0) {
-  const id = await openPollAttempt(sql, source.id, at);
+  const poll = await pollOf(sql, source, at);
   observing = true;
   try {
     return await publishReadings(sql, source, {
       observations,
       rejected,
-      poll: { id, at, payloadHashes: ["fixture-hash"] },
+      poll: { ...poll, payloadHashes: ["fixture-hash"] },
       now: at,
       model,
       durationMs: 25,
@@ -148,7 +148,7 @@ describe("publishReadings", () => {
     const metadata = await sql`SELECT id, record FROM conditions.feature ORDER BY id`;
     const history =
       await sql`SELECT feature_id, revision FROM conditions.feature_revision ORDER BY feature_id, revision`;
-    await upsertSourceStatus(sql, source.id, {
+    await recordPoll(sql, source, {
       freshnessWindowSec: 300,
       outcome: "failed",
       attemptAt: T1,
@@ -240,14 +240,14 @@ describe("publishReadings", () => {
     await publish([reading(70, T1)], T1);
     await publish([], T1);
     const before = await status();
-    const id = await openPollAttempt(sql, source.id, T2);
+    const poll = await pollOf(sql, source, T2);
     await sql`ALTER TABLE conditions.source_status ADD CONSTRAINT reject_readings_update CHECK (last_updated <> 1)`;
     try {
       await expect(
         publishReadings(sql, source, {
           observations: [reading(50, T2)],
           rejected: 0,
-          poll: { id, at: T2 },
+          poll,
           now: T2,
           model,
           durationMs: 25,
@@ -262,7 +262,7 @@ describe("publishReadings", () => {
     ]);
     expect(await sql`SELECT value_num FROM conditions.observation`).toEqual([{ value_num: 70 }]);
     expect(
-      await sql`SELECT outcome, published FROM conditions.source_poll_attempt WHERE id = ${id}`,
+      await sql`SELECT outcome, published FROM conditions.source_poll_attempt WHERE id = ${poll.id}`,
     ).toEqual([{ outcome: "running", published: false }]);
   });
 });

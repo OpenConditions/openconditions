@@ -10,6 +10,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect } from "vitest";
 import { registerApiRoutes } from "../../api/routes.js";
 import { registerScope } from "../../api/scope.js";
+import { approveFeed, testAuthority } from "./authority.js";
 import { fakeLookup } from "./on-demand.js";
 
 type Rec = Record<string, unknown>;
@@ -56,11 +57,13 @@ export function useOnDemandApi({
       db.sql,
       [...feeds, ...stored].map((feed) => ({ ...feed })),
     );
+    for (const feed of feeds) await approveFeed(db.sql, feed);
     registerScope(app, token);
     registerApiRoutes(app, db.sql, {
       registry,
       now: () => now,
       onDemand: {
+        authority: await testAuthority(db.sql),
         catalog: { feeds },
         fetch,
         lookup: fakeLookup,

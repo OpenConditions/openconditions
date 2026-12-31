@@ -1,9 +1,4 @@
-import {
-  canonicalKeyOf,
-  fusableProperties,
-  lastSuccessEnd,
-  seriesKeyOf,
-} from "@openconditions/core";
+import { canonicalKeyOf, fusableProperties, seriesKeyOf } from "@openconditions/core";
 import {
   type EgressRecord,
   isPublicRecord,
@@ -189,7 +184,7 @@ const comparable = (record: Rec) => {
  * canonical subject compete in `fuse`. A feed row's tier is its source's
  * (`conditions.source.tier`; a source the catalogue does not hold, a peer's,
  * does not fuse here), a crowd row's its evidence; a source is stale when its
- * last successful poll finished at least one freshness window ago (`lastSuccessEnd`; a source with no
+ * last successful poll finished at least the freshness window it was admitted with ago (a source with no
  * status row yet has never failed one, and counts as fresh). The winner is
  * written as the subject's `@fused` row (latest only: it never enters history
  * or the federation), with its contributing readings' ids in `fused_from`
@@ -358,9 +353,9 @@ async function refreshCanonical(
            l.qualifier_key, conditions.observation_record(l.template, l.reading) AS record,
            l.evidence_state, s.tier, s.restricted,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
-             AND (ss.last_success_at IS NULL
-               OR ${tx.unsafe(lastSuccessEnd("ss"))} <= ${ctx.now}::timestamptz
-                    - make_interval(secs => ss.freshness_window_sec)), false) AS stale
+             AND (ss.accepted_finished_at IS NULL
+               OR ss.accepted_finished_at <= ${ctx.now}::timestamptz
+                    - make_interval(secs => ss.accepted_freshness_window_sec)), false) AS stale
       FROM conditions.observation_latest l
       LEFT JOIN conditions.source s ON s.id = l.source_id
       LEFT JOIN conditions.source_status ss ON ss.source = l.source_id
@@ -746,9 +741,9 @@ export async function refreshOutdatedFusions(
 
 /**
  * Refreshes the fusions of the sources whose freshness flipped in
- * (`from`, `to`]: a source whose last success passed its freshness window
- * then went stale, and a source whose success then followed none within its
- * window before it came back fresh. A polled feed restating its readings
+ * (`from`, `to`]: a source whose last success passed the freshness window it was
+ * admitted with then went stale, and a source whose success then followed none within its
+ * window before it came back fresh (`source_status.fresh_since`). A polled feed restating its readings
  * writes nothing, so nothing else would refuse a stale winner, or give a
  * returning source its fusions back. Every canonical feature with a member
  * reading of a flipped source is refreshed as of `to`, 500 a transaction.
@@ -759,31 +754,16 @@ export async function refreshFlippedFusions(
   registry: Registry,
   opts: { from: string; to: string; instanceId: string },
 ): Promise<number> {
-  // Each source dated by when its last successful poll finished, as fusion
-  // and read validity date it (`lastSuccessEnd`).
+  // Each source dated by its last accepted success, as fusion and read validity date it.
   const flipped = await sql<{ source: string }[]>`
-    WITH last AS (
-      SELECT ss.source, ss.last_success_at, ss.freshness_window_sec,
-             ${sql.unsafe(lastSuccessEnd("ss"))} AS ended_at
-        FROM conditions.source_status ss WHERE ss.last_success_at IS NOT NULL
-    )
-    SELECT source FROM last
-     WHERE ended_at + make_interval(secs => freshness_window_sec) > ${opts.from}::timestamptz
-       AND ended_at + make_interval(secs => freshness_window_sec) <= ${opts.to}::timestamptz
+    SELECT source FROM conditions.source_status
+     WHERE accepted_finished_at + make_interval(secs => accepted_freshness_window_sec)
+             > ${opts.from}::timestamptz
+       AND accepted_finished_at + make_interval(secs => accepted_freshness_window_sec)
+             <= ${opts.to}::timestamptz
     UNION
-    SELECT last.source FROM last
-     WHERE ended_at > ${opts.from}::timestamptz AND ended_at <= ${opts.to}::timestamptz
-       AND EXISTS (SELECT 1 FROM conditions.source_poll_attempt pa
-                    WHERE pa.source = last.source AND pa.network_validated
-                      AND pa.attempted_at < last.last_success_at)
-       -- Search newest first so a fresh source usually needs one index hit.
-       -- Filter before limiting since an older attempt can finish later.
-       AND (SELECT 1 FROM conditions.source_poll_attempt pa
-             WHERE pa.source = last.source AND pa.network_validated
-               AND pa.attempted_at < last.last_success_at
-               AND COALESCE(pa.finished_at, pa.attempted_at)
-                     >= last.ended_at - make_interval(secs => last.freshness_window_sec)
-             ORDER BY pa.attempted_at DESC LIMIT 1) IS NULL`;
+    SELECT source FROM conditions.source_status
+     WHERE fresh_since > ${opts.from}::timestamptz AND fresh_since <= ${opts.to}::timestamptz`;
   if (flipped.length === 0) return 0;
   const fusable = [...fusableProperties(registry)];
   const features = await sql<{ feature_id: string }[]>`

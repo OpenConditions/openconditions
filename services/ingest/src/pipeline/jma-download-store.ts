@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import { permitHolds, type WorkPermit, WorkSuperseded } from "../authority/permit.js";
 import { JMA_DAILY_BYTES, type JmaDownload, type JmaDownloadStore } from "./jma-acquisition.js";
 
 // Session locks serialize each URL across workers without keeping a transaction
@@ -16,8 +17,12 @@ async function withLock<T>(
   }
 }
 
-/** One database and one egress key must cover every worker sharing the provider-visible IP. */
-export function jmaDownloadStore(sql: postgres.Sql): JmaDownloadStore {
+/**
+ * One database and one egress key must cover every worker sharing the
+ * provider-visible IP. What a poll downloaded is kept only while `permit` holds;
+ * what it cost is counted either way.
+ */
+export function jmaDownloadStore(sql: postgres.Sql, permit?: WorkPermit): JmaDownloadStore {
   return {
     ...charges(sql),
     async withUrl(url, action) {
@@ -35,8 +40,13 @@ export function jmaDownloadStore(sql: postgres.Sql): JmaDownloadStore {
               // Retention may have removed the initially held row during reservation.
               if ((countRow?.count ?? 0) >= 25000)
                 throw new Error("JMA: download-cache entry ceiling; retaining last good state");
-              await session`INSERT INTO conditions.jma_download (url, value) VALUES (${url}, ${session.json(value as unknown as postgres.JSONValue)})
+              const kept = await session`INSERT INTO conditions.jma_download (url, value)
+                SELECT ${url}, ${session.json(value as unknown as postgres.JSONValue)}
+                 WHERE ${permit === undefined ? session`TRUE` : permitHolds(session, permit)}
               ON CONFLICT (url) DO UPDATE SET value = EXCLUDED.value`;
+              if (permit !== undefined && kept.count === 0) {
+                throw new WorkSuperseded(permit, "its download was not kept");
+              }
             });
           return action(held?.value, save, charges(session));
         });

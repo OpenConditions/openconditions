@@ -39,6 +39,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       domain: q.domain,
       sources: q.source,
       at: q.at ? new Date(q.at) : undefined,
+      cursor: q.cursor,
     });
     const read = await listLatestObservations(db, deps.registry, {
       scope,

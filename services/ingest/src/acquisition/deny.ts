@@ -11,7 +11,7 @@ import {
   sourceDescendants,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { type Approval, readState, writeApprovals } from "./stored.js";
+import { type Approval, NEVER_APPROVED, readState, writeApprovals } from "./stored.js";
 
 /** Nothing was denied: the request names what this instance does not hold, or another instance. */
 export class DenialRefused extends Error {}
@@ -69,9 +69,9 @@ export async function denySources(
       approvals.push([
         id,
         {
+          ...(prior ?? NEVER_APPROVED),
           epoch: (prior?.epoch ?? 0) + 1,
           review: null,
-          reviewed: prior?.reviewed ?? {},
           delegated: false,
         },
       ]);

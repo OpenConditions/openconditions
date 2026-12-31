@@ -1,25 +1,14 @@
-import { coreLog } from "@openconditions/core/server";
 import { requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import { ingestPoolOptions } from "./db-pools.js";
-import type { RollingSession } from "./handover.js";
 
 /** The validated connection string (used both for the app pool and, by
  * runMigrations, for its own short-lived migration connection). Read from
  * `DATABASE_URL`, else the file `DATABASE_URL_FILE` names. */
 export const DATABASE_URL: string = requireCredential(process.env, "DATABASE_URL");
 
-export function openIngestDatabase(session?: RollingSession) {
+export function openIngestDatabase() {
   const poolOptions = ingestPoolOptions(process.env);
-  if (session) {
-    for (const pool of [poolOptions.writer, poolOptions.api, poolOptions.maintenance]) {
-      const connection = pool?.connection;
-      if (!connection) continue;
-      // At most 63 bytes, including the longest pool name (maintenance).
-      connection.application_name = `${connection.application_name}:${session.group}:${session.processId}`;
-      connection.client_connection_check_interval = 1000;
-    }
-  }
 
   /**
    * The pipeline's postgres-js client: feed polls, the binding drain and the
@@ -55,17 +44,11 @@ export function openIngestDatabase(session?: RollingSession) {
    */
   const maintenanceSql = postgres(DATABASE_URL, poolOptions.maintenance);
 
-  poolOptions.claims.onclose = () => {
-    // Reconnecting would silently run jobs without their session locks.
-    coreLog.error("[ingest] claims connection lost; stopping ingest");
-    process.exit(1);
-  };
-
   /**
-   * The one connection that holds the process's claims (`claimIngestWork`)
-   * for its life: it never idles out and never reaches a lifetime, as either
-   * would end the session and its advisory locks with it.
+   * The one connection that takes and renews the process's role. Apart from the
+   * others, so a renewal never waits behind a poll for a connection; its
+   * statements give up well before the lease does, to be tried again.
    */
-  const claimsSql = postgres(DATABASE_URL, poolOptions.claims);
-  return { sql, apiSql, maintenanceSql, claimsSql };
+  const leaseSql = postgres(DATABASE_URL, poolOptions.lease);
+  return { sql, apiSql, maintenanceSql, leaseSql };
 }

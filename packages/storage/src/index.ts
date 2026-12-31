@@ -1,3 +1,4 @@
+export { ATTEMPT_AUTHORIZED } from "./attempt-authority.js";
 export * from "./bulk.js";
 export * from "./canonical-view.js";
 export * from "./caps.js";

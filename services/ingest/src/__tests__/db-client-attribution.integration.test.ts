@@ -90,21 +90,24 @@ const maintenance = (max: number) => ({
     idle_in_transaction_session_timeout: 900_000,
   },
 });
-const claims = {
-  onclose: expect.any(Function),
+const lease = {
   max: 1,
   idle_timeout: 0,
-  max_lifetime: 0,
-  connect_timeout: 10,
-  connection: { application_name: "openconditions-ingest-claims" },
+  connect_timeout: 5,
+  connection: {
+    application_name: "openconditions-ingest-lease",
+    statement_timeout: 10_000,
+    lock_timeout: 5_000,
+    idle_in_transaction_session_timeout: 10_000,
+  },
 };
 
 describe("database client attribution", () => {
-  it("keeps separate writer, HTTP, maintenance and claims pools with bounded static startup names on primary", async () => {
-    const { sql, apiSql, maintenanceSql, claimsSql } = (
+  it("keeps separate writer, HTTP, maintenance and lease pools with bounded static startup names on primary", async () => {
+    const { sql, apiSql, maintenanceSql, leaseSql } = (
       await import("../db.js")
     ).openIngestDatabase();
-    expect(new Set([sql, apiSql, maintenanceSql, claimsSql]).size).toBe(4);
+    expect(new Set([sql, apiSql, maintenanceSql, leaseSql]).size).toBe(4);
     expect(postgres).toHaveBeenCalledTimes(4);
     expect(postgres.mock.calls.map((call) => call[1])).toEqual([
       writer(4),
@@ -119,19 +122,19 @@ describe("database client attribution", () => {
         },
       },
       maintenance(2),
-      claims,
+      lease,
     ]);
   });
 
   it("omits the API pool and tightens writer/maintenance caps in the heavy role", async () => {
     vi.stubEnv("OPENCONDITIONS_INGEST_ROLE", "heavy");
-    const { sql, apiSql, maintenanceSql, claimsSql } = (
+    const { sql, apiSql, maintenanceSql, leaseSql } = (
       await import("../db.js")
     ).openIngestDatabase();
     expect(apiSql).toBeUndefined();
-    expect(new Set([sql, maintenanceSql, claimsSql]).size).toBe(3);
+    expect(new Set([sql, maintenanceSql, leaseSql]).size).toBe(3);
     expect(postgres).toHaveBeenCalledTimes(3);
-    expect(postgres.mock.calls.map((call) => call[1])).toEqual([writer(3), maintenance(1), claims]);
+    expect(postgres.mock.calls.map((call) => call[1])).toEqual([writer(3), maintenance(1), lease]);
   });
 
   it("keeps contributions-api startup options static without booting the service", () => {

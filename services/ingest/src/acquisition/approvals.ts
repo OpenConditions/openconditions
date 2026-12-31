@@ -6,8 +6,8 @@ import {
   syncSourcesIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { claimFeedsFor, IngestClaimConflict } from "../claims.js";
 import { catalogueSources } from "../sources.js";
+import { executionDigest, scheduleKey } from "./execution.js";
 import { FEEDS, WORKER_FEEDS } from "./names.js";
 import {
   type AcquisitionPlan,
@@ -35,7 +35,9 @@ function changedApprovals(stored: StoredState, next: NextState): [string, Approv
     return (
       prior?.epoch !== approval.epoch ||
       prior.review !== approval.review ||
-      prior.delegated !== approval.delegated
+      prior.delegated !== approval.delegated ||
+      prior.generation !== approval.generation ||
+      prior.schedule !== approval.schedule
     );
   });
 }
@@ -98,9 +100,11 @@ export async function commitRestrictions(
  * The primary's start: puts what the catalogue tightened in force
  * ({@link commitRestrictions}), then syncs its sources and commits what is
  * approved under it in one transaction, and returns the plan that follows.
- * Run again under the same configuration it changes nothing. Throws, leaving
- * all but the restrictions as it was, when an approval another
- * running process polls under would change, or when `expected`, the authority
+ * Run again under the same configuration it changes nothing. A worker that
+ * runs under an approval or an assignment this ends can send and store nothing
+ * more from here on, and stops polling the feed when it next renews its lease.
+ * Throws, leaving
+ * all but the restrictions as it was, when `expected`, the authority
  * a rolling replacement was admitted with, no longer is what this comes to.
  */
 export async function commitAcquisition(
@@ -118,16 +122,6 @@ export async function commitAcquisition(
       throw new Error("the feed approvals changed during ingest handover; use a stop-first start");
     }
     const changed = changedApprovals(stored, next);
-    // Taken until the commit, so no worker starts on an approval as it ends.
-    const held = await claimFeedsFor(
-      tx,
-      changed.filter(([id]) => stored.approvals.get(id)?.review != null).map(([id]) => id),
-    );
-    if (held.other.length > 0) {
-      throw new IngestClaimConflict(
-        `another ingest process still polls ${held.other.join(", ")}, whose approval or assignment changes; stop it first`,
-      );
-    }
     await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);
     await writeApprovals(tx, changed);
     const policies = changedPolicies(stored, next);
@@ -143,9 +137,9 @@ export async function commitAcquisition(
 /**
  * The worker's start: its plan, after checking that the primary committed
  * exactly the feeds and reviews this process was given. It never writes an
- * approval. Call it holding the claims of the feeds, so the primary cannot
- * change one in between. A feed both sides hold back for review is left out;
- * the rest go on.
+ * approval. One the primary changes later is refused where the work is
+ * admitted, sent and committed. A feed both sides hold back for review is left
+ * out; the rest go on.
  */
 export async function verifyDelegation(
   sql: Sql,
@@ -155,13 +149,18 @@ export async function verifyDelegation(
   const state = await readState(sql);
   const stored = state.approvals;
   const stale = [...stored]
-    .filter(([id, { review, epoch, delegated }]) => {
+    .filter(([id, { review, epoch, delegated, execution, schedule }]) => {
       if (review === null || !delegated) return false;
       const requested = selection.requested.get(id);
+      const candidate = selection.reviewable.get(id);
       return !(
+        candidate !== undefined &&
         selection.workerFeeds.has(id) &&
-        selection.reviewable.get(id)?.fingerprint === review &&
-        requested?.review === reviewOf(epoch, review)
+        candidate.fingerprint === review &&
+        requested?.review === reviewOf(epoch, review) &&
+        // The same terms can still be read in another way, or at another interval.
+        executionDigest(candidate.feed) === execution &&
+        scheduleKey(candidate.feed) === schedule
       );
     })
     .map(([id]) => id);
@@ -178,7 +177,7 @@ export async function verifyDelegation(
   if (stale.length > 0 || uncommitted.length > 0) {
     throw new Error(
       `this worker's feeds differ from what the primary approved (${[...stale, ...uncommitted].sort().join(", ")}): ` +
-        `give both processes the same ${FEEDS} and ${WORKER_FEEDS}, and start the primary first`,
+        `give both processes the same catalogue, ${FEEDS} and ${WORKER_FEEDS}, and start the primary first`,
     );
   }
   const plan = planAcquisition(
@@ -191,18 +190,4 @@ export async function verifyDelegation(
     throw new Error("the feed approvals changed during ingest handover; use a stop-first start");
   }
   return plan;
-}
-
-/** Which of `ids` a running process has claimed. */
-export async function claimedFeeds(sql: Sql, ids: readonly string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const rows = await sql<{ id: string }[]>`
-    SELECT s.id FROM unnest(${[...ids]}::text[]) AS s(id)
-     WHERE EXISTS (
-       SELECT 1 FROM pg_locks l
-        WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
-          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-          AND l.classid = (hashtext('openconditions-feed')::bigint & 4294967295)::text::oid
-          AND l.objid = (hashtext(s.id)::bigint & 4294967295)::text::oid)`;
-  return new Set(rows.map((r) => r.id));
 }

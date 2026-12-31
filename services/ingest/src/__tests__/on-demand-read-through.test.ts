@@ -3,6 +3,7 @@ import type postgres from "postgres";
 import { describe, expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
 import { onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
+import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("@openconditions/ingest-framework", async (importOriginal) => {
   const original = await importOriginal<typeof import("@openconditions/ingest-framework")>();
@@ -41,7 +42,7 @@ describe("on-demand read-through limits", () => {
       sql,
       { feeds: [feed] },
       { bbox: WORLD, class: "feature", kinds: ["fuel_station"], scope: "operator" },
-      readThroughDeps(up.fetch, 3000),
+      { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
     );
     expect(performance.now() - started).toBeLessThan(500);
     expect(coverage).toEqual({
@@ -67,7 +68,7 @@ describe("on-demand read-through limits", () => {
         sources: [feed.id],
         scope: "public",
       },
-      readThroughDeps(up.fetch, 3000),
+      { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
     );
     expect(coverage).toBeUndefined();
     expect(queries).toEqual([]);
@@ -95,7 +96,7 @@ describe("on-demand read-through limits", () => {
         sql,
         { feeds },
         { bbox: [8, 49, 8.3, 49.1], class: "feature", kinds: ["fuel_station"], scope: "operator" },
-        readThroughDeps(up.fetch, 3000, { env: {} }),
+        { ...readThroughDeps(up.fetch, 3000, { env: {} }), authority: stubAuthority() },
       );
       return { coverage, queries, up };
     };
@@ -127,8 +128,8 @@ describe("on-demand read-through limits", () => {
       const coverage = readThrough(
         sql,
         { feeds: [feed] },
-        { bbox: [8, 49, 8.1, 49.1], class: "offer", scope: "public", ...q },
-        readThroughDeps(up.fetch, 3000),
+        { bbox: [8, 49, 8.1, 49.1], class: "offer", scope: "operator", ...q },
+        { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
       );
       return { coverage, queries, up };
     };

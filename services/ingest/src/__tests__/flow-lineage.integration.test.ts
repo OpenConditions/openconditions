@@ -14,6 +14,7 @@ import {
   siteKey,
   writeSiteReadings,
 } from "./helpers/flow-series.js";
+import { succeededAt } from "./helpers/source-status.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -435,8 +436,7 @@ it("keeps an unchanged speed receipt when a LOS heartbeat or independent LOS val
   const [before] =
     await sql`SELECT field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;
   await sql`UPDATE conditions.source SET attribution='Heartbeat catalog change' WHERE id='parent-a'`;
-  await sql`INSERT INTO conditions.source_status(source,last_success_at,freshness_window_sec) VALUES ('child-a','2026-01-01T00:01:00Z',900)
-    ON CONFLICT(source) DO UPDATE SET last_success_at=EXCLUDED.last_success_at`;
+  await succeededAt(sql, "child-a", "2026-01-01T00:01:00Z");
   await writeSensorObservations(sql, () => "2026-01-01T00:01:00Z");
   const [after] =
     await sql`SELECT observed_at,field_contributors FROM conditions.segment_observation WHERE segment_id='7:f'`;

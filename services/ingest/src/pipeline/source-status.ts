@@ -1,8 +1,14 @@
 import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink, journalSourceLiveness } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { RoleOwner } from "../authority/lease.js";
+import {
+  type AttemptTerminal,
+  guardEffects,
+  guardRole,
+  type WorkPermit,
+} from "../authority/permit.js";
 import { scrubFeedMessage } from "../feed-error.js";
-import { inScope, type SourceScope } from "../ingest-role.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -39,59 +45,10 @@ export interface SourceStatusUpdate {
   partitions?: { succeeded: number; failed: number; total: number };
   /** sha256 of each decoded response the attempt received; absent when nothing was downloaded. */
   payloadHashes?: readonly string[];
-  /** The attempt this poll opened ({@link openPollAttempt}); absent, a new attempt row is written. */
+  /** The attempt that came to this: the one a success is accepted from. */
   attemptId?: number;
   /** Compatibility input used by callers predating explicit publication facts. */
   rowCount?: number;
-}
-
-/**
- * Opens a poll's attempt row before anything is fetched, so its id can name
- * the raw payloads the poll archives (the fetch id). `upsertSourceStatus`
- * with `attemptId` closes it.
- */
-export async function openPollAttempt(
-  sql: Sql,
-  sourceId: string,
-  attemptedAt: string,
-): Promise<number> {
-  const [row] = await sql<{ id: string }[]>`
-    INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated)
-    VALUES (${sourceId}, ${attemptedAt}, 'running', false)
-    RETURNING id`;
-  if (row === undefined) {
-    throw new Error(`openPollAttempt: INSERT RETURNING yielded no row for ${sourceId}`);
-  }
-  return Number(row.id);
-}
-
-/**
- * Recover this assignment's unfinished attempts before scheduling. A
- * promoted primary can already have live on-demand requests. Snapshot the
- * candidates before reading their live IDs so later inserts are safe too.
- */
-export async function closeAbandonedPollAttempts(
-  sql: Sql,
-  scope?: SourceScope,
-  activeAttempts?: () => Promise<Set<number>>,
-): Promise<number> {
-  let condition = inScope(sql, "source", scope);
-  if (activeAttempts) {
-    const candidates = await sql<{ id: string }[]>`
-      SELECT id FROM conditions.source_poll_attempt WHERE outcome = 'running' AND ${condition}`;
-    if (!candidates.length) return 0;
-    const active = await activeAttempts();
-    const ids = candidates.map(({ id }) => id).filter((id) => !active.has(Number(id)));
-    if (!ids.length) return 0;
-    condition = sql`id = ANY(${ids}::bigint[])`;
-  }
-  const rows = await sql`
-    UPDATE conditions.source_poll_attempt
-       SET outcome = 'failed', finished_at = now(),
-           error = 'abandoned: the ingest service stopped during the poll'
-     WHERE outcome = 'running' AND ${condition}
-    RETURNING id`;
-  return rows.length;
 }
 
 export interface SourceOperationalStatus {
@@ -125,13 +82,19 @@ function normalizedOutcome(update: SourceStatusUpdate): SourcePollOutcome {
 const iso = (value: Date | string | null): string | undefined =>
   value == null ? undefined : new Date(value).toISOString();
 
-/** Persist one poll fact and update the source's durable current state. Network
- * validation and publication advance independently; a local skip renews neither. */
+/**
+ * Updates the source's durable current state with what one attempt came to, and
+ * returns how that attempt closes: the caller's transaction ends with it
+ * (`guardEffects`). Network
+ * validation and publication advance independently; a local skip renews neither.
+ * A success is accepted with the timing its attempt was admitted under, or with
+ * none of its facts where no attempt backs it.
+ */
 export async function upsertSourceStatus(
   sql: Sql,
   sourceId: string,
   update: SourceStatusUpdate,
-): Promise<void> {
+): Promise<AttemptTerminal> {
   const attemptedAt = update.attemptAt ?? new Date().toISOString();
   const outcome = normalizedOutcome(update);
   const networkValidated =
@@ -144,47 +107,17 @@ export async function upsertSourceStatus(
       : undefined);
   const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
-  const p = update.partitions;
   const skipped =
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
 
-  const hashes = update.payloadHashes ? [...update.payloadHashes] : null;
-  if (update.attemptId !== undefined) {
-    // The attempt was opened when the poll began; close it with what happened.
-    // It finishes now, not when its transaction began: a publication's
-    // readings hold from here (`withPolledValidity`).
-    await sql`
-      UPDATE conditions.source_poll_attempt SET
-        finished_at = clock_timestamp(), outcome = ${outcome}, network_validated = ${networkValidated},
-        published = ${publication != null},
-        active_event_count = ${publication?.activeEvents ?? null},
-        inserted = ${publication?.inserted ?? null}, updated = ${publication?.updated ?? null},
-        deleted = ${publication?.deleted ?? null}, rejected = ${publication?.rejected ?? null},
-        duration_ms = ${durationMs}, partitions_succeeded = ${p?.succeeded ?? null},
-        partitions_failed = ${p?.failed ?? null}, partitions_total = ${p?.total ?? null},
-        error = ${error ?? null}, payload_hashes = ${hashes}::text[]
-      WHERE id = ${update.attemptId}`;
-  } else {
-    await sql`
-      INSERT INTO conditions.source_poll_attempt (
-        source, attempted_at, finished_at, outcome, network_validated, published,
-        active_event_count, inserted, updated, deleted, rejected, duration_ms,
-        partitions_succeeded, partitions_failed, partitions_total, error, payload_hashes
-      ) VALUES (
-        ${sourceId}, ${attemptedAt}, clock_timestamp(), ${outcome}, ${networkValidated}, ${publication != null},
-        ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
-        ${publication?.updated ?? null}, ${publication?.deleted ?? null},
-        ${publication?.rejected ?? null}, ${durationMs}, ${p?.succeeded ?? null},
-        ${p?.failed ?? null}, ${p?.total ?? null}, ${error ?? null}, ${hashes}::text[]
-      )
-    `;
-  }
-
+  const accepted = fresh ? await acceptedTiming(sql, update) : undefined;
   await sql`
     INSERT INTO conditions.source_status (
       source, last_attempt_at, last_success_at, last_network_success_at,
       freshness_deadline, last_publication_at, publication_revision, last_outcome,
-      freshness_window_sec, last_row_count, active_event_count,
+      accepted_attempt_id, accepted_finished_at, accepted_cadence_sec,
+      accepted_slowest_cadence_sec, accepted_freshness_window_sec, last_row_count,
+      active_event_count,
       last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
       consecutive_failures, last_error, last_error_at, updated_at
     ) VALUES (
@@ -192,7 +125,10 @@ export async function upsertSourceStatus(
       ${networkValidated ? attemptedAt : null},
       ${fresh ? attemptedAt : null}::timestamptz + (${update.freshnessWindowSec} * interval '1 second'),
       ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome},
-      ${update.freshnessWindowSec}, ${publication?.rowCount ?? publication?.activeEvents ?? null},
+      ${accepted?.attemptId ?? null},
+      CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
+      ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
+      ${accepted?.freshnessWindowSec ?? null}, ${publication?.rowCount ?? publication?.activeEvents ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
       ${publication?.rejected ?? null}, ${skipped}, ${durationMs}, ${outcome === "failed" ? 1 : 0},
@@ -202,8 +138,6 @@ export async function upsertSourceStatus(
       last_attempt_at = GREATEST(conditions.source_status.last_attempt_at, excluded.last_attempt_at),
       last_outcome = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
         THEN excluded.last_outcome ELSE conditions.source_status.last_outcome END,
-      freshness_window_sec = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
-        THEN excluded.freshness_window_sec ELSE conditions.source_status.freshness_window_sec END,
       last_duration_ms = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
         THEN excluded.last_duration_ms ELSE conditions.source_status.last_duration_ms END,
       last_network_success_at = CASE WHEN excluded.last_network_success_at IS NOT NULL
@@ -218,6 +152,41 @@ export async function upsertSourceStatus(
         AND (conditions.source_status.last_network_success_at IS NULL
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.freshness_deadline ELSE conditions.source_status.freshness_deadline END,
+      accepted_attempt_id = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN excluded.accepted_attempt_id
+        ELSE conditions.source_status.accepted_attempt_id END,
+      accepted_finished_at = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN excluded.accepted_finished_at
+        ELSE conditions.source_status.accepted_finished_at END,
+      accepted_cadence_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN excluded.accepted_cadence_sec
+        ELSE conditions.source_status.accepted_cadence_sec END,
+      accepted_slowest_cadence_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN excluded.accepted_slowest_cadence_sec
+        ELSE conditions.source_status.accepted_slowest_cadence_sec END,
+      accepted_freshness_window_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN excluded.accepted_freshness_window_sec
+        ELSE conditions.source_status.accepted_freshness_window_sec END,
+      fresh_since = CASE WHEN excluded.accepted_finished_at IS NOT NULL
+        AND (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        THEN CASE
+          WHEN conditions.source_status.accepted_finished_at IS NULL THEN NULL
+          WHEN conditions.source_status.accepted_finished_at + make_interval(
+                 secs => conditions.source_status.accepted_freshness_window_sec)
+               >= excluded.accepted_finished_at THEN conditions.source_status.fresh_since
+          ELSE excluded.accepted_finished_at END
+        ELSE conditions.source_status.fresh_since END,
       last_publication_at = CASE WHEN excluded.last_publication_at IS NOT NULL
         AND (conditions.source_status.last_publication_at IS NULL
           OR excluded.last_publication_at >= conditions.source_status.last_publication_at)
@@ -279,6 +248,88 @@ export async function upsertSourceStatus(
   // After the poll's changes, in its transaction when it published: a peer
   // takes the source as polled only once it has what the poll wrote.
   if (networkValidated) await journalSourceLiveness(sql, sourceId);
+  return {
+    outcome,
+    networkValidated,
+    published: publication != null,
+    activeEvents: publication?.activeEvents ?? null,
+    inserted: publication?.inserted ?? null,
+    updated: publication?.updated ?? null,
+    deleted: publication?.deleted ?? null,
+    rejected: publication?.rejected ?? null,
+    durationMs,
+    partitions: update.partitions ?? null,
+    error: error ?? null,
+    payloadHashes: update.payloadHashes ?? null,
+  };
+}
+
+/** The timing a success is accepted with: its attempt's own, however the feed is configured by now. */
+async function acceptedTiming(sql: Sql, update: SourceStatusUpdate) {
+  if (update.attemptId === undefined) return undefined;
+  const [row] = await sql<
+    {
+      cadence_sec: number | null;
+      slowest_cadence_sec: number | null;
+      freshness_window_sec: number | null;
+    }[]
+  >`SELECT cadence_sec, slowest_cadence_sec, freshness_window_sec
+      FROM conditions.source_poll_attempt WHERE id = ${update.attemptId}`;
+  if (row?.cadence_sec == null) return undefined;
+  return {
+    attemptId: update.attemptId,
+    cadenceSec: row.cadence_sec,
+    slowestCadenceSec: row.slowest_cadence_sec ?? row.cadence_sec,
+    freshnessWindowSec: row.freshness_window_sec ?? update.freshnessWindowSec,
+  };
+}
+
+/**
+ * Records what admitted work came to where it published nothing: a not-modified
+ * answer, an empty or partial one, a failure. One transaction, which commits only while the
+ * work's authority holds, as a publication's does.
+ */
+export async function recordAttempt(
+  sql: postgres.Sql,
+  permit: WorkPermit,
+  update: Omit<SourceStatusUpdate, "attemptId">,
+): Promise<void> {
+  await sql.begin(async (tx) => {
+    const terminal = await upsertSourceStatus(tx, permit.sourceId, {
+      ...update,
+      attemptId: permit.attemptId,
+    });
+    await guardEffects(tx, permit, terminal);
+  });
+}
+
+/**
+ * Records a fact about a feed's tick that began no work: it was skipped, or lacks
+ * a credential. It leaves a closed attempt of its own, and commits only while
+ * the process holds its role.
+ */
+export async function recordUnpolled(
+  sql: postgres.Sql,
+  owner: RoleOwner,
+  sourceId: string,
+  update: Omit<SourceStatusUpdate, "attemptId"> & {
+    outcome: "skipped_overlap" | "missing_configuration";
+  },
+): Promise<void> {
+  const at = update.attemptAt ?? new Date().toISOString();
+  await sql.begin(async (tx) => {
+    const { error } = await upsertSourceStatus(tx, sourceId, {
+      ...update,
+      attemptAt: at,
+      networkValidated: false,
+    });
+    await tx`
+      INSERT INTO conditions.source_poll_attempt
+        (source, attempted_at, finished_at, outcome, network_validated, role, incarnation, error)
+      VALUES (${sourceId}, ${at}, clock_timestamp(), ${update.outcome}, false, ${owner.role},
+              ${owner.incarnation}, ${error})`;
+    await guardRole(tx, owner);
+  });
 }
 
 /**
