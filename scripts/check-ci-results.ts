@@ -6,11 +6,22 @@ const requiredJobs = [
   "tests",
   "python-ci",
   "interop",
+  "native",
+  "native-reproducible",
   "production-audit",
   "images",
   "integrations",
 ];
-const ordinaryJobs = new Set(["ci", "tests", "python-ci", "interop", "images", "integrations"]);
+const ordinaryJobs = new Set([
+  "ci",
+  "tests",
+  "python-ci",
+  "interop",
+  "native",
+  "native-reproducible",
+  "images",
+  "integrations",
+]);
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

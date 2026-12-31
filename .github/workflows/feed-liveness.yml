@@ -34,6 +34,9 @@ jobs:
         id: node
         with:
           node-version-file: .nvmrc
+      # The formats without a reader in TypeScript, Dutch and French traffic among them.
+      - name: Build the native importers
+        run: importers/build.sh linux-x64-static
       - name: Install, build, check and report with completion evidence
         id: execution
         env:

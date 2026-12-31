@@ -11,6 +11,8 @@ const jobs = {
   tests: { result: "success" },
   "python-ci": { result: "success" },
   interop: { result: "success" },
+  native: { result: "success" },
+  "native-reproducible": { result: "success" },
   images: { result: "success" },
   integrations: { result: "success" },
   "production-audit": { result: "success" },
@@ -140,6 +142,8 @@ describe("required CI command", () => {
       tests: { result: "skipped" },
       "python-ci": { result: "skipped" },
       interop: { result: "skipped" },
+      native: { result: "skipped" },
+      "native-reproducible": { result: "skipped" },
       images: { result: "skipped" },
       integrations: { result: "skipped" },
     };
@@ -200,7 +204,7 @@ describe("merge queue checks", () => {
 describe("Dependabot updates", () => {
   it("groups routine updates per workspace without delaying security updates", () => {
     const { updates } = parse(readFileSync(".github/dependabot.yml", "utf8"));
-    expect(updates).toHaveLength(8);
+    expect(updates).toHaveLength(9);
     expect(updates).toContainEqual(
       expect.objectContaining({ "package-ecosystem": "npm", directory: "/docs" }),
     );
@@ -209,7 +213,7 @@ describe("Dependabot updates", () => {
       expect(update["rebase-strategy"]).toBe("disabled");
       const [batch, ...stacks] = Object.values<Record<string, unknown>>(update.groups);
       expect(batch).toMatchObject({ "applies-to": "version-updates", patterns: ["*"] });
-      if (["npm", "pip"].includes(update["package-ecosystem"])) {
+      if (["cargo", "npm", "pip"].includes(update["package-ecosystem"])) {
         expect(batch?.["update-types"]).toEqual(["minor", "patch"]);
         for (const group of stacks) expect(group["update-types"]).toEqual(["major"]);
       }

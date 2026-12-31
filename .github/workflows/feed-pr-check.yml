@@ -48,6 +48,10 @@ jobs:
       - if: steps.selection.outputs.selected == 'true'
         run: pnpm build:domains
 
+      # The formats without a reader in TypeScript.
+      - if: steps.selection.outputs.selected == 'true'
+        run: importers/build.sh linux-x64-static
+
       # Gating: a feed whose payload does not parse fails the check; a network or
       # HTTP failure is only a warning annotation, and a feed whose credentials
       # this runner does not hold (every keyed feed) is skipped. Deleted files

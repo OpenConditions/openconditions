@@ -77,6 +77,14 @@ const EMPTY_DATEX = `<?xml version="1.0" encoding="UTF-8"?>
   </payloadPublication>
 </d2LogicalModel>`;
 
+const ROUTES = readFileSync(
+  new URL(
+    "../../packages/roads/src/__tests__/fixtures/ndw-travel-times/routes.xml",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
 /**
  * Serves each URL by its host: `down` answers 500, `bad` a body that is
  * neither JSON nor XML, `empty` an empty FeatureCollection, `emptydatex` an
@@ -90,6 +98,7 @@ const stubFetch = (async (input: string | URL | Request) => {
     return new Response(JSON.stringify({ type: "FeatureCollection", features: [] }));
   }
   if (host === "emptydatex.example.org") return new Response(EMPTY_DATEX);
+  if (host === "routes.example.org") return new Response(ROUTES);
   return new Response(GEOJSON);
 }) as typeof fetch;
 
@@ -360,18 +369,26 @@ describe("feeds:check", () => {
 
   it("streams a streaming format: a body that will not open warns, one that will not read fails", async () => {
     quiet();
-    const { dir, file } = catalogue([
-      feed("down", "https://down.example.org/flow", "", "datex2-measured", "flow"),
-      // A situation publication is not the measured-data publication the format reads.
-      feed("emptydatex", "https://emptydatex.example.org/flow", "", "datex2-measured", "flow"),
-    ]);
+    const times = (operator: string) =>
+      feed(
+        operator,
+        `https://${operator}.example.org/times`,
+        "",
+        "datex2-travel-times",
+        "traveltimes",
+      ).replace(
+        '"cadenceSec": 300 } }',
+        '"cadenceSec": 300 }, "sites": { "url": "https://routes.example.org/", "decoder": "datex2-travel-time-routes", "cadenceSec": 3600 } }',
+      );
+    // A situation publication is not the measured-data publication the format reads.
+    const { dir, file } = catalogue([times("down"), times("emptydatex")]);
     const results = await checkFeeds({ feedsDir: dir, files: [file], fetch: stubFetch, env: {} });
     expect(results.map((r) => [r.feedId, r.level])).toEqual([
-      ["lu-down-flow", "warning"],
-      ["lu-emptydatex-flow", "error"],
+      ["lu-down-traveltimes", "warning"],
+      ["lu-emptydatex-traveltimes", "error"],
     ]);
     expect(results[0]?.message).toMatch(/HTTP 500/);
-    expect(results[1]?.message).toMatch(/streaming parse failed/);
+    expect(results[1]?.message).toMatch(/no publication of readings/);
   });
 
   it("fails on a payload that is neither JSON nor XML", async () => {
