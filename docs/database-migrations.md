@@ -88,7 +88,7 @@ Contributions and federation also read the migration journal and the [instance I
 
 ## Connection budget
 
-OpenMapX limits each extension role to 20 connections. The primary can use 10 and a [second ingest process](ingest.md#a-second-ingest-process) another 5. Allow one more for a migration and one per operator command. These are maximums. Run one command at a time under load and allow for extra processes during handover.
+OpenMapX limits each extension role to 20 connections. The primary can use 10 and a [second ingest process](ingest.md#a-second-ingest-process) another 5. Allow one more for a migration and up to two per operator command. These are maximums. Run one command at a time under load and allow for extra processes during handover.
 
 | Ingest pool                         | Primary | Second process | Statement / lock / idle transaction timeout   |
 | ----------------------------------- | ------: | -------------: | --------------------------------------------- |

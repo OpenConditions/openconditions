@@ -9,7 +9,7 @@ import {
   type SkipCounts,
 } from "@openconditions/ingest-framework";
 import { z } from "zod";
-import { loadIngestCatalog } from "../domains.js";
+import { loadIngestCatalog, slotOf } from "../domains.js";
 import { type Compiled, decode } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import { plainPayloads } from "../pipeline/facts.js";
@@ -245,6 +245,14 @@ export interface IrveReport {
   problems: string[];
 }
 
+/** The feed the check is of, as the catalogue has it. */
+export async function irveFeed(): Promise<CatalogFeed> {
+  const catalog = await loadIngestCatalog({});
+  const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
+  if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
+  return feed;
+}
+
 /**
  * Downloads the French feed's files and its aggregators' health, parses the
  * files as the service does, checks the result and compares its counts with
@@ -254,16 +262,18 @@ export async function qualifyIrve(
   fetchFn: FetchFn,
   baseline?: Pick<IrveReport, "counts">,
 ): Promise<IrveReport> {
-  const catalog = await loadIngestCatalog({});
-  const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
-  if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
+  const feed = await irveFeed();
   const answer = await fetchFn(HEALTH_URL);
   if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
   const health = healthOf(await answer.json());
   const state = createFetchState();
   const payloads: Record<string, readonly Buffer[]> = {};
   for (const role of Object.keys(feed.endpoints)) {
-    const file = await fetchEndpoint(feed, role, fetchFn, { state, env: {} });
+    const file = await fetchEndpoint(feed, role, fetchFn, {
+      state,
+      env: {},
+      slot: slotOf(feed),
+    });
     if (file.status !== "fetched") throw Error(`${role} was not downloaded: ${file.status}`);
     payloads[role] = file.buffers;
   }

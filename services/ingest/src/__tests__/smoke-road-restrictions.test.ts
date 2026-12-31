@@ -3,10 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { type LookupFn, readCatalogDir } from "@openconditions/ingest-framework";
+import {
+  guardedFetch,
+  guardOptionsFromEnv,
+  type LookupFn,
+  readCatalogDir,
+} from "@openconditions/ingest-framework";
 import { roadsDomain } from "@openconditions/roads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runRestrictionSmoke } from "../ops/smoke-road-restrictions.js";
+import {
+  type RunRestrictionSmokeOptions,
+  runRestrictionSmoke as runWithGuarded,
+} from "../ops/smoke-road-restrictions.js";
 import {
   EMPTY,
   ndwRestrictionsXml,
@@ -23,6 +31,21 @@ import {
 const CHECKED_AT = "2026-09-12T07:14:00.000Z";
 
 const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
+
+/** The run over the guard its admitted work puts on a transport. */
+const runRestrictionSmoke = (
+  options: RunRestrictionSmokeOptions,
+  deps: { fetch?: typeof fetch; lookup: LookupFn; now?: () => string },
+) =>
+  runWithGuarded(options, {
+    fetch: guardedFetch(
+      deps.fetch ?? (() => Promise.reject(new Error("no transport"))),
+      guardOptionsFromEnv(),
+      {},
+      deps.lookup,
+    ),
+    ...(deps.now ? { now: deps.now } : {}),
+  });
 
 function serve(payload: unknown, opts: { failWeights?: boolean } = {}): typeof fetch {
   return (async (input: string | URL | Request) => {

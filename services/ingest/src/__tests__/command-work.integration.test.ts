@@ -1,0 +1,151 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { syncSources } from "@openconditions/storage";
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { JobRefused } from "../authority/auxiliary.js";
+import { admitWork } from "../authority/permit.js";
+import { storedAccounts } from "../authority/provider-account.js";
+import { commandWork } from "../ops/command-work.js";
+import { approveFeed, testAuthority } from "./helpers/authority.js";
+import { repoFeed } from "./helpers/catalog.js";
+
+const ROOT = join(import.meta.dirname, "../../../..");
+const feed = repoFeed("fr-irve-charging");
+const URL_ASKED = "https://93.184.216.34/file";
+let db: TestDatabase;
+
+beforeAll(async () => {
+  db = await createTestDatabase();
+});
+afterAll(() => db?.close());
+beforeEach(async () => {
+  await db.sql`TRUNCATE conditions.ingest_role_lease, conditions.source_poll_attempt,
+                        conditions.dispatch_reservation, conditions.source_approval,
+                        conditions.provider_account, conditions.source CASCADE`;
+});
+afterEach(() => vi.restoreAllMocks());
+
+const reservations = () => db.sql`SELECT role, source_id FROM conditions.dispatch_reservation`;
+
+describe("an operator's command", () => {
+  it("asks as admitted work of its feed, each request reserved, and leaves nothing behind", async () => {
+    let during: unknown;
+    const transport = vi.fn(async () => {
+      during = await reservations();
+      return new Response("ok");
+    });
+    const answer = await commandWork(
+      db.sql,
+      "test",
+      transport,
+    )(feed, async ({ fetch }) => (await fetch(URL_ASKED)).text());
+    expect(answer).toBe("ok");
+    expect(during).toEqual([{ role: "operator", source_id: feed.id }]);
+    expect(
+      await db.sql`
+      SELECT source, purpose, role, outcome, approval_epoch, published
+        FROM conditions.source_poll_attempt`,
+    ).toEqual([
+      {
+        source: feed.id,
+        purpose: "operator",
+        role: "operator",
+        outcome: "changed",
+        approval_epoch: null,
+        published: false,
+      },
+    ]);
+    const [lease] = await db.sql`SELECT released_at FROM conditions.ingest_role_lease`;
+    expect(lease!["released_at"]).not.toBeNull();
+  });
+
+  it("does not ask while the service polls the feed, nor lets it poll meanwhile", async () => {
+    const authority = await testAuthority(db.sql);
+    await approveFeed(db.sql, feed);
+    const poll = () =>
+      admitWork(db.sql, authority, { feed, purpose: "poll", at: new Date().toISOString() });
+    const transport = vi.fn(async () => new Response("ok"));
+    const work = commandWork(db.sql, "test", transport);
+
+    await work(feed, async () => {
+      expect(await poll()).toEqual({ refused: { reason: "busy" } });
+    });
+    expect(await poll()).toHaveProperty("permit");
+    await expect(work(feed, ({ fetch }) => fetch(URL_ASKED))).rejects.toThrow(JobRefused);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for a feed whose display was denied", async () => {
+    await syncSources(db.sql, [feed]);
+    await db.sql`
+      UPDATE conditions.source
+         SET effective_policy = jsonb_set(effective_policy, '{denied}', '["display"]')`;
+    const transport = vi.fn(async () => new Response("ok"));
+    const work = commandWork(db.sql, "test", transport);
+    await expect(work(feed, ({ fetch }) => fetch(URL_ASKED))).rejects.toThrow(JobRefused);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("closes the attempt as failed and gives the role up when it throws", async () => {
+    const work = commandWork(db.sql, "test", vi.fn());
+    await expect(work(feed, () => Promise.reject(new Error("no file")))).rejects.toThrow("no file");
+    expect(await db.sql`SELECT outcome, error FROM conditions.source_poll_attempt`).toEqual([
+      { outcome: "failed", error: "no file" },
+    ]);
+    expect(await work(feed, async () => "again")).toBe("again");
+  });
+});
+
+describe("a publisher's account in the database", () => {
+  const budget = { windowMs: 86_400_000, requests: 2, bytes: 100 };
+
+  it("is one for every process: charges add up and a refused one costs nothing", async () => {
+    const [one, two] = [storedAccounts(db.sql)("host"), storedAccounts(db.sql)("host")];
+    await one.charge(budget, 60);
+    await expect(two.charge(budget, 41)).rejects.toThrow(/budget exceeded/);
+    await one.refund(30);
+    await two.charge(budget, 41);
+    expect(await one.read()).toEqual({ notBefore: 0, failures: 0, requests: 2, bytes: 71 });
+    await expect(one.charge(budget, 0)).rejects.toThrow(/budget exceeded/);
+  });
+
+  it("opens a new window once the old one is over, and keeps the pause apart from it", async () => {
+    const account = storedAccounts(db.sql)("host");
+    await account.charge(budget, 100);
+    const until = Date.parse("2030-01-01T00:00:00Z");
+    await account.pause(until, 3);
+    await db.sql`UPDATE conditions.provider_account SET opened_at = now() - interval '25 hours'`;
+    await account.charge(budget, 10);
+    expect(await account.read()).toEqual({ notBefore: until, failures: 3, requests: 1, bytes: 10 });
+    await account.pause(0, 0);
+    expect(await account.read()).toMatchObject({ notBefore: 0, failures: 0 });
+  });
+
+  it("never charges two concurrent requests for one free place", async () => {
+    const charges = await Promise.allSettled(
+      Array.from({ length: 5 }, () => storedAccounts(db.sql)("host").charge(budget, 1)),
+    );
+    expect(charges.filter((c) => c.status === "fulfilled")).toHaveLength(2);
+  });
+});
+
+it("no command opens a way to a publisher of its own", () => {
+  // What may build a guarded transport beside admitted work, and why.
+  const allowed = new Map([
+    ["scripts/export-atlas.ts", "reads the registries of catalogue parents, before any instance"],
+    ["scripts/feeds-check.ts", "the catalogue's monitor, which runs where no instance is"],
+    ["scripts/lib/feed-discovery/acquire.ts", "reads national portals, which are no feed's"],
+  ]);
+  const files = ["services/ingest/src/ops", "scripts"].flatMap((directory) =>
+    readdirSync(join(ROOT, directory), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts") && !file.includes("__tests__"))
+      .map((file) => `${directory}/${file}`),
+  );
+  const open = files.filter((file) => {
+    const source = readFileSync(join(ROOT, file), "utf8");
+    // The gate that states this rule names the function in its messages.
+    return file !== "scripts/check-egress-http.ts" && /\bguardedFetch\(/.test(source);
+  });
+  expect(open.sort()).toEqual([...allowed.keys()].sort());
+});

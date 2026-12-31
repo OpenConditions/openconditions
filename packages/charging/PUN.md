@@ -23,4 +23,4 @@ pnpm exec vitest run --project unit packages/ingest-framework/src/__tests__/pun-
 pnpm exec vitest run --project integration services/ingest/src/__tests__/pun-capture.integration.test.ts
 ```
 
-Only for an intentional, coordinated full download, run `pnpm exec tsx scripts/qualify-pun.ts --full-generation` from the repository root. Stop other acquisitions first and point the command at the same coordination directory. It fetches and parses a complete generation without publishing or accepting its cache. It does not create the replay fixture.
+Only for an intentional, coordinated full download, run `pnpm exec tsx scripts/qualify-pun.ts --full-generation` from the repository root with `DATABASE_URL` set to the instance database, which holds the shared daily budget. Stop other acquisitions first and point the command at the same coordination directory. It fetches and parses a complete generation without publishing or accepting its cache. It does not create the replay fixture.

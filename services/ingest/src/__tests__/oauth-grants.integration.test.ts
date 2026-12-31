@@ -9,6 +9,7 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { JobWork } from "../authority/auxiliary.js";
 import { assertGrantsOpen, createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
 import { runFeedAuthCommand } from "../ops/feed-auth.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -243,7 +244,7 @@ describe("feed-auth", () => {
       feeds: [feed()],
       grants: createOAuthGrants(sql, secrets, () => NOW),
       store: pgOAuthGrantStore(sql, secrets),
-      fetch: fetchFn,
+      work: (_feed, run) => run({ fetch: fetchFn } as JobWork),
       ask: async (question, opts) => {
         asked.push({ question, secret: opts.secret });
         return answers.shift() ?? "";
@@ -290,7 +291,7 @@ describe("feed-auth", () => {
       feeds: [feed()],
       grants: createOAuthGrants(sql, secrets),
       store: pgOAuthGrantStore(sql, secrets),
-      fetch: endpoint.fn,
+      work: (_feed, run) => run({ fetch: endpoint.fn } as JobWork),
       ask: async () => `https://api.eumetsat.int/cli#code=OC-42&state=${state}`,
       out: (line) => {
         lines.push(line);

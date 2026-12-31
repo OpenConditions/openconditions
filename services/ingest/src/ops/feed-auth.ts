@@ -7,8 +7,6 @@ import {
   type Env,
   feedGrantRequest,
   type GrantRequest,
-  guardedFetch,
-  guardOptionsFromEnv,
   type OAuthGrantStore,
   type OAuthGrants,
   oauthState,
@@ -18,9 +16,9 @@ import {
   type StoredGrant,
 } from "@openconditions/ingest-framework";
 import postgres from "postgres";
-import { fetch as undiciFetch } from "undici";
 import { loadIngestCatalog } from "../domains.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
+import { type CommandWork, commandWork } from "./command-work.js";
 
 const USAGE = `usage: feed-auth login <grant>
        feed-auth import <grant>     (reads the refresh token from stdin)
@@ -31,8 +29,8 @@ export interface FeedAuthDeps {
   feeds: readonly CatalogFeed[];
   grants: OAuthGrants;
   store: Pick<OAuthGrantStore, "read">;
-  /** The fetch token requests go through: the egress-guarded one in production. */
-  fetch: typeof fetch;
+  /** Token requests go to a feed's provider as admitted work of that feed. */
+  work: CommandWork;
   /** Asks the operator; a `secret` answer is not echoed. */
   ask: (question: string, opts: { secret: boolean }) => Promise<string>;
   out: (line: string) => void;
@@ -40,19 +38,21 @@ export interface FeedAuthDeps {
   now?: () => number;
 }
 
+/** Stands in where a grant is only described. */
+const noRequest: typeof fetch = () => Promise.reject(new Error("no request without a permit"));
+
 /** Each grant the feeds read, with how it is obtained and the feeds that read it. */
 function catalogGrants(
   feeds: readonly CatalogFeed[],
-  fetchFn: typeof fetch,
   env: Env,
-): Map<string, { request: GrantRequest; feeds: string[] }> {
-  const grants = new Map<string, { request: GrantRequest; feeds: string[] }>();
+): Map<string, { request: GrantRequest; feed: CatalogFeed; feeds: string[] }> {
+  const grants = new Map<string, { request: GrantRequest; feed: CatalogFeed; feeds: string[] }>();
   for (const feed of feeds) {
-    const request = feedGrantRequest(feed, fetchFn, env);
+    const request = feedGrantRequest(feed, noRequest, env);
     if (request === undefined) continue;
     const known = grants.get(request.key);
     if (known) known.feeds.push(feed.id);
-    else grants.set(request.key, { request, feeds: [feed.id] });
+    else grants.set(request.key, { request, feed, feeds: [feed.id] });
   }
   return grants;
 }
@@ -122,7 +122,7 @@ export async function runFeedAuthCommand(
 ): Promise<number> {
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now;
-  const known = catalogGrants(deps.feeds, deps.fetch, env);
+  const known = catalogGrants(deps.feeds, env);
   const [command, ...names] = args;
 
   if (command === "status") {
@@ -153,6 +153,10 @@ export async function runFeedAuthCommand(
       );
       return 1;
     }
+    const { feed } = entry;
+    // Asked only once the operator answered, so no reservation waits for a person.
+    const spend = (use: (request: GrantRequest) => Promise<StoredGrant>) =>
+      deps.work(feed, ({ fetch }) => use({ ...entry.request, fetch }));
     let grant: StoredGrant;
     if (command === "login") {
       const { verifier, challenge } = pkcePair();
@@ -168,14 +172,14 @@ export async function runFeedAuthCommand(
         deps.out("the pasted redirect belongs to another login: start again");
         return 1;
       }
-      grant = await deps.grants.login(entry.request, pasted.code, verifier);
+      grant = await spend((request) => deps.grants.login(request, pasted.code, verifier));
     } else {
       const token = (await deps.ask("Refresh token: ", { secret: true })).trim();
       if (token === "" || /\s/.test(token)) {
         deps.out("no refresh token on stdin");
         return 1;
       }
-      grant = await deps.grants.import(entry.request, token);
+      grant = await spend((request) => deps.grants.import(request, token));
     }
     deps.out(`stored ${key}`);
     for (const line of describe(key, grant, entry.request, entry.feeds, now()).slice(1)) {
@@ -223,7 +227,7 @@ async function ask(question: string, opts: { secret: boolean }): Promise<string>
 async function main(): Promise<void> {
   // The ingest container's own key, which the grants' tokens are sealed with.
   const secretsKey = secretsKeyFromEnv(process.env);
-  const sql = postgres(requireCredential(process.env, "DATABASE_URL"), { max: 1 });
+  const sql = postgres(requireCredential(process.env, "DATABASE_URL"), { max: 2 });
   try {
     // A key other than the one the ingest service sealed the check row with
     // stops here, before a login is stored under it.
@@ -233,7 +237,7 @@ async function main(): Promise<void> {
       feeds: [...catalog.feeds, ...catalog.disabled],
       grants: createOAuthGrants(sql, secretsKey),
       store: pgOAuthGrantStore(sql, secretsKey),
-      fetch: guardedFetch(undiciFetch as unknown as typeof fetch, guardOptionsFromEnv()),
+      work: commandWork(sql, "feed-auth"),
       ask,
       out: (line) => process.stdout.write(`${line}\n`),
     });

@@ -36,7 +36,7 @@ The result lists the feeds checked, skipped or unavailable. You can pass several
 
 Before changing the parser or an endpoint of [`fr-irve-charging`](provider-coverage.md#french-irve-charging), save a report from the current version. Then compare the changed version with it. The status file changes every few minutes, so run both close together.
 
-**Each run downloads about 165 MB from public servers** and needs about 2 GB of memory. It writes nothing to a database. Rebuild after switching versions because the script uses the built packages.
+**Each run downloads about 165 MB from public servers** and needs about 2 GB of memory. Set `DATABASE_URL` to the instance's database. The run publishes nothing. It reserves its requests there, so it and a poll of the feed never ask at the same time. It stops without asking while a poll runs, or where you denied the feed's display. Rebuild after switching versions because the script uses the built packages.
 
 ```bash
 out=$(mktemp -d)

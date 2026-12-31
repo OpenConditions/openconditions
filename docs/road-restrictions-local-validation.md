@@ -47,7 +47,7 @@ Read applicability from the measure's `forVehiclesWithCharacteristicsOf` role. K
 
 ## Check a live snapshot
 
-Each [smoke command](../scripts/smoke-road-restrictions.ts) makes one acquisition. Check the source's terms and credentials before contacting it. Keep the output private until you review the source data and rights.
+Each [smoke command](../scripts/smoke-road-restrictions.ts) makes one acquisition. Set `DATABASE_URL` to the instance's database. The command reserves its requests there and stops without asking while a poll of the feed runs. Check the source's terms and credentials before contacting it. Keep the output private until you review the source data and rights.
 
 ```sh
 out=$(mktemp -d)

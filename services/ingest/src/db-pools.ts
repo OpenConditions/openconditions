@@ -7,7 +7,7 @@ import { ingestRoleFromEnv } from "./ingest-role.js";
  * `openconditions-ingest`, `openconditions-ingest-heavy`,
  * boot migrations and ops CLIs all share the `openconditions_ingest` role, which
  * the platform provisions with `CONNECTION LIMIT 20`. Defaults stay inside that
- * budget (10 primary + 5 feeds + 1 migration + 1 ops CLI = 17);
+ * budget (10 primary + 5 feeds + 1 migration + 2 ops CLI = 18);
  * standalone deployments with a dedicated role can raise them via env overrides.
  */
 export const INGEST_POOL_DEFAULTS = {

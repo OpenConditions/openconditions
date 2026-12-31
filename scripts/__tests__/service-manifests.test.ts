@@ -713,16 +713,17 @@ describe("ingest and federation database connection budgets", () => {
     const heavyLimits = resolveIngestPoolLimits(heavyEnv);
 
     const primaryMax =
-      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.claims;
+      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.lease;
     const heavyMax =
-      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.claims;
+      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.lease;
     const federationMax =
       (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
     const migrationMax = MIGRATION_POOL_MAX;
 
     // Every runtime `postgres(...)` call of both roles is
     // counted here: the long-running pools take the options summed above, and
-    // each ops command opens a single connection.
+    // an ops command opens a single connection, or a second one where it asks a
+    // publisher: the request is reserved while other work of it goes on.
     const pooledCalls: Record<string, RegExp> = {
       "services/federation/src/main.ts": /\bpostgres\(url, federationPoolOptions\(process\.env\)\)/,
       "services/federation/src/process-lock.ts": /\bpostgres\(url, federationLockPoolOptions\(\)\)/,
@@ -735,7 +736,6 @@ describe("ingest and federation database connection budgets", () => {
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/bootstrap.ts",
-      "services/ingest/src/ops/feed-auth.ts",
       "services/ingest/src/ops/feed-deny.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
@@ -744,7 +744,14 @@ describe("ingest and federation database connection budgets", () => {
       const text = readFileSync(new URL(file, repo), "utf8");
       expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*1\b/);
     }
-    const oneOpsCliMax = 1;
+    for (const file of [
+      "services/ingest/src/ops/command-work.ts",
+      "services/ingest/src/ops/feed-auth.ts",
+    ]) {
+      const text = readFileSync(new URL(file, repo), "utf8");
+      expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*2\b/);
+    }
+    const oneOpsCliMax = 2;
 
     expect(postgresCallCounts(["services/ingest", "services/federation"])).toEqual({
       "services/federation/src/main.ts": 1,
@@ -752,6 +759,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/federation/src/process-lock.ts": 1,
       "services/ingest/src/db.ts": 4,
       "services/ingest/src/ops/bootstrap.ts": 1,
+      "services/ingest/src/ops/command-work.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
       "services/ingest/src/ops/feed-deny.ts": 1,
       "services/ingest/src/ops/feed-review.ts": 1,

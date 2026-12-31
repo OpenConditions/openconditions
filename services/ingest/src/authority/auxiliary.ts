@@ -5,19 +5,23 @@ import {
   FRAMEWORK_VERSION,
   guardedFetch,
   guardOptionsFromEnv,
+  type ProviderAccounts,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
 import { workGate } from "./dispatch.js";
 import type { WorkAuthority } from "./lease.js";
 import {
   type Admission,
   admitAuxiliaryIn,
+  admitOperatorIn,
   admitWorkIn,
   closeSuperseded,
   guardEffects,
   NOTHING_PUBLISHED,
   WorkSuperseded,
 } from "./permit.js";
+import { storedAccounts } from "./provider-account.js";
 
 /** What a job outside the polls works with once it is admitted. */
 export interface JobWork {
@@ -25,6 +29,8 @@ export interface JobWork {
   fetch: typeof fetch;
   gate: DispatchGate;
   signal: AbortSignal;
+  /** The accounts of publishers with a budget, the same ones the polls spend from. */
+  accounts: ProviderAccounts;
   /** Runs `write` in one transaction that commits only while the job has its authority. */
   commit: <T>(write: (tx: postgres.TransactionSql) => Promise<T>) => Promise<T>;
 }
@@ -38,6 +44,11 @@ export type Job =
   | {
       /** A job of the service itself, of no reviewed source. */
       name: `@${string}`;
+    }
+  | {
+      /** A command an operator runs, and the feed it asks for something. */
+      command: string;
+      feed: CatalogFeed;
     };
 
 export interface JobDeps {
@@ -47,29 +58,40 @@ export interface JobDeps {
   fetch: typeof fetch;
 }
 
+/** A job that was not admitted, or lost its authority: it changed nothing. */
+export class JobRefused extends Error {}
+
 /**
  * Runs a job under a permit of its own, as a poll runs: admitted once at a
  * time, each request checked when it is sent, each write when it commits, and
- * closed once. Undefined when it was not admitted or lost its authority.
+ * closed once. A command keeps to the rate and the limits of its feed. Undefined
+ * when it was not admitted or lost its authority.
  */
 export async function runJob<T>(
   { sql, authority, fetch: transport }: JobDeps,
   job: Job,
   run: (work: JobWork) => Promise<T>,
 ): Promise<T | undefined> {
-  const name = "feed" in job ? `${job.feed.id} baseline` : job.name;
+  const name =
+    "command" in job
+      ? `${job.feed.id} ${job.command}`
+      : "feed" in job
+        ? `${job.feed.id} baseline`
+        : job.name;
   if (!authority.assured) return undefined;
   const at = new Date().toISOString();
   const options = { build: FRAMEWORK_VERSION };
   const admission = (await sql.begin((tx) =>
-    "feed" in job
-      ? admitWorkIn(
-          tx,
-          authority.owner,
-          { feed: job.feed, purpose: "baseline", scope: "baseline", at },
-          options,
-        )
-      : admitAuxiliaryIn(tx, authority.owner, { name: job.name, at }, options),
+    "command" in job
+      ? admitOperatorIn(tx, authority.owner, { feed: job.feed, at }, options)
+      : "feed" in job
+        ? admitWorkIn(
+            tx,
+            authority.owner,
+            { feed: job.feed, purpose: "baseline", scope: "baseline", at },
+            options,
+          )
+        : admitAuxiliaryIn(tx, authority.owner, { name: job.name, at }, options),
   )) as Admission;
   if ("refused" in admission) {
     coreLog.warn(`[ingest] ${name}: not started (${admission.refused.reason})`);
@@ -77,15 +99,22 @@ export async function runJob<T>(
   }
   const { permit } = admission;
   const started = Date.now();
-  const { gate, drained } = workGate(sql, authority, permit);
-  const guarded = guardedFetch(transport, {
+  const limits = "command" in job ? job.feed : undefined;
+  const { gate, drained } = workGate(sql, authority, permit, {
+    perMinute: limits?.requestLimits?.perMinute,
+  });
+  const budget = limits?.acquisitionLimits
+    ? acquisitionBudget(limits.acquisitionLimits, transport, authority.signal)
+    : undefined;
+  const guarded = guardedFetch(budget?.fetch ?? transport, {
     ...guardOptionsFromEnv(),
     dispatch: gate,
   });
-  const { signal } = authority;
+  const signal = budget?.signal ?? authority.signal;
   const work: JobWork = {
     gate,
     signal,
+    accounts: storedAccounts(sql),
     fetch: ((input, init) =>
       guarded(input, {
         ...init,
@@ -121,6 +150,7 @@ export async function runJob<T>(
     await close("failed", error.slice(0, 1_000)).catch(() => closeSuperseded(sql, permit));
     throw err;
   } finally {
+    budget?.close();
     await drained();
   }
 }

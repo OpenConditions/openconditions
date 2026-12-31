@@ -100,13 +100,9 @@ export const EGRESS_HTTP_EXCEPTIONS: EgressHttpExceptions = {
       count: 1,
       reason: "Wires undici fetch into the guarded egress transport stack at service boot.",
     },
-    "services/ingest/src/ops/feed-auth.ts": {
+    "services/ingest/src/ops/command-work.ts": {
       count: 1,
-      reason: "Operator CLI helper wiring undici fetch into guarded auth probe.",
-    },
-    "services/ingest/src/ops/smoke-road-restrictions.ts": {
-      count: 1,
-      reason: "Operator smoke CLI querying a local disposable ingest server.",
+      reason: "Wires undici fetch beneath the guard and the gate of every operator command.",
     },
     "services/ingest/src/scheduler.ts": {
       count: 1,
