@@ -378,6 +378,155 @@ $$;
 CREATE TRIGGER reporter_strip_key BEFORE DELETE ON "conditions"."reporter"
   FOR EACH ROW EXECUTE FUNCTION "conditions".reporter_strip_key();
 --> statement-breakpoint
+-- What is received from peers, as every reader of the present sees it. The
+-- functions below are the one place that decides whether a received record
+-- holds and until when: the APIs, the tiles, the exports and any other SQL
+-- read them, never the tables. `at` is the instant asked about.
+CREATE FUNCTION "conditions".iso_instant(t timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT to_char(t AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+$$;
+--> statement-breakpoint
+-- The grants whose records may be shown at `at`: read whole at least once,
+-- not run out, their peer not blocked here, and still the origin chosen for
+-- the source, by the same choice. The crowd's reports are each instance's own,
+-- so no choice is made between them. `polled_until` is how long the
+-- publisher's last accepted poll of the source carries a record that states
+-- no deadline; null for a source nobody polls.
+CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz)
+RETURNS TABLE (ref bigint, origin text, source_id text, baseline integer,
+  expires_at timestamptz, polled_until timestamptz, state_hold interval,
+  state_version bigint, state_polled_at timestamptz)
+LANGUAGE sql STABLE AS $$
+  SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at,
+         g.polled_at + make_interval(secs => g.record_hold_sec),
+         make_interval(secs => g.state_hold_sec), c.version, c.polled_at
+    FROM "conditions".peer_grant g
+    LEFT JOIN "conditions".peer_confirmation c ON c.grant_ref = g.ref AND c.scope = 'state'
+   WHERE g.state = 'current' AND g.expires_at > at
+     AND NOT EXISTS (SELECT 1 FROM "conditions".federation_blocklist b WHERE b.peer_id = g.origin)
+     AND (g.source_id = 'crowd' OR EXISTS (
+       SELECT 1 FROM "conditions".source_authority a
+        WHERE a.source_id = g.source_id AND a.origin = g.origin
+          AND a.generation = g.authority_generation))
+$$;
+--> statement-breakpoint
+-- Whether a source is read from a peer: this instance's own current records of
+-- it are then not shown. Its history stays.
+CREATE FUNCTION "conditions".source_is_received(source text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM "conditions".source_authority a
+                  WHERE a.source_id = source AND a.origin IS NOT NULL)
+$$;
+--> statement-breakpoint
+-- A received record as it is shown: with the receipt that says who sent it
+-- and, where the time it holds until is not the one it states, that time.
+CREATE FUNCTION "conditions".peer_shown(
+  record jsonb, origin text, received_at timestamptz, holds_until timestamptz, polled_state boolean
+) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT jsonb_set(record, '{provenance,originChain}', jsonb_build_array(jsonb_build_object(
+             'instanceId', origin, 'viaPeer', origin,
+             'receivedAt', "conditions".iso_instant(received_at))))
+      || CASE WHEN (record #>> '{freshness,expiresAt}')::timestamptz IS NOT DISTINCT FROM holds_until
+           THEN '{}'::jsonb
+           ELSE jsonb_build_object('freshness', (record -> 'freshness')
+             || jsonb_build_object('expiresAt', "conditions".iso_instant(holds_until))) END
+      || CASE WHEN polled_state
+           THEN jsonb_build_object('validUntil', "conditions".iso_instant(holds_until))
+           ELSE '{}'::jsonb END
+$$;
+--> statement-breakpoint
+-- The received situations, features and offers that hold at `at`. A record in
+-- several grants holds as long as the longest of them carries it.
+CREATE FUNCTION "conditions".peer_records(at timestamptz)
+RETURNS TABLE (ref bigint, class text, id text, instance_id text, source_id text, origin text,
+  kind text, type text, subtype text, domain text, subject_id text, geom geometry, reach geometry,
+  expires_at timestamptz, record jsonb)
+LANGUAGE sql STABLE AS $$
+  SELECT r.ref, r.class, r.record_id, r.origin, r.source_id, r.record_origin, r.kind, r.type,
+         r.subtype, r.domain, r.subject_id, r.geom, r.reach, held.until,
+         "conditions".peer_shown(r.record, r.origin, r.received_at, held.until, false)
+    FROM "conditions".peer_record r
+   CROSS JOIN LATERAL (
+     SELECT max(LEAST(
+              CASE WHEN m.renewed_version > r.version THEN m.expires_at ELSE r.expires_at END,
+              CASE WHEN r.record_origin <> 'crowd' THEN g.polled_until END,
+              g.expires_at)) AS until
+       FROM "conditions".peer_member m
+       JOIN "conditions".peer_grants_in_force(at) g
+         ON g.ref = m.grant_ref AND g.baseline = m.baseline
+      WHERE m.class = r.class AND m.item = r.ref) held
+   WHERE held.until > at
+$$;
+--> statement-breakpoint
+-- The received readings that hold at `at`. A state without an end of its own
+-- stands from the later of its own fetch and the last poll that confirmed the
+-- source's states, if that poll came after it; a measurement is dated by
+-- itself, and no poll renews it.
+CREATE FUNCTION "conditions".peer_readings(at timestamptz)
+RETURNS TABLE (ref bigint, instance_id text, source_id text, origin text, subject_key text,
+  property text, qualifier_key text, subject_kind text, feature_id text, component_key text,
+  effective_from timestamptz, value_num double precision, geom geometry, template jsonb,
+  expires_at timestamptz, record jsonb)
+LANGUAGE sql STABLE AS $$
+  SELECT s.ref, s.origin, s.source_id, s.template #>> '{provenance,origin}', s.subject_key,
+         s.property, s.qualifier_key, s.subject_kind, s.feature_id, s.component_key,
+         d.effective_from, d.value_num, s.geom, s.template, held.until,
+         "conditions".peer_shown("conditions".observation_record(s.template, d.reading),
+           s.origin, d.received_at, held.until, s.polled_state AND d.valid_until IS NULL)
+    FROM "conditions".peer_series s
+    JOIN "conditions".peer_reading d ON d.series = s.ref
+   CROSS JOIN LATERAL (
+     SELECT max(LEAST(d.valid_until,
+              CASE WHEN m.renewed_version > d.version THEN m.expires_at ELSE d.expires_at END,
+              CASE WHEN s.polled_state AND d.valid_until IS NULL THEN g.state_hold + GREATEST(
+                d.fetched_at, CASE WHEN g.state_version >= d.version THEN g.state_polled_at END) END,
+              g.polled_until, g.expires_at)) AS until
+       FROM "conditions".peer_member m
+       JOIN "conditions".peer_grants_in_force(at) g
+         ON g.ref = m.grant_ref AND g.baseline = m.baseline
+      WHERE m.class = 'observation' AND m.item = s.ref) held
+   WHERE held.until > at
+$$;
+--> statement-breakpoint
+-- The received situations with the columns of `situation` a reader filters by.
+CREATE FUNCTION "conditions".peer_situations(at timestamptz)
+RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
+  subtype text, domain text, geom geometry, reach geometry, severity text, validity_status text,
+  valid_from timestamptz, valid_to timestamptz, expires_at timestamptz, record jsonb)
+LANGUAGE sql STABLE AS $$
+  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.subtype, p.domain, p.geom, p.reach,
+         p.record #>> '{severity,label}', p.record #>> '{validity,status}',
+         (p.record #>> '{validity,start}')::timestamptz,
+         (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
+    FROM "conditions".peer_records(at) p WHERE p.class = 'situation'
+$$;
+--> statement-breakpoint
+CREATE FUNCTION "conditions".peer_features(at timestamptz)
+RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
+  domain text, geom geometry, expires_at timestamptz, record jsonb)
+LANGUAGE sql STABLE AS $$
+  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.expires_at, p.record
+    FROM "conditions".peer_records(at) p WHERE p.class = 'feature'
+$$;
+--> statement-breakpoint
+CREATE FUNCTION "conditions".peer_offers(at timestamptz)
+RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
+  domain text, geom geometry, subject_id text, valid_from timestamptz, valid_to timestamptz,
+  expires_at timestamptz, record jsonb)
+LANGUAGE sql STABLE AS $$
+  SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.subject_id,
+         (p.record #>> '{validity,start}')::timestamptz,
+         (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
+    FROM "conditions".peer_records(at) p WHERE p.class = 'offer'
+$$;
+--> statement-breakpoint
+-- A received series keeps its description out of line, and its reading in a
+-- narrow row whose updates find room on its page.
+ALTER TABLE "conditions"."peer_series" ALTER COLUMN "template" SET STORAGE EXTERNAL;
+--> statement-breakpoint
+ALTER TABLE "conditions"."peer_reading" ALTER COLUMN "reading" SET STORAGE MAIN;
+--> statement-breakpoint
+ALTER TABLE "conditions"."peer_reading" SET (fillfactor = 65);
+--> statement-breakpoint
 -- The federation journal's first epoch. The timeline is filled in by the
 -- federation service once it can read it.
 INSERT INTO "conditions"."federation_journal" (epoch, started_at, seen_xid, timeline_id)

@@ -9,9 +9,11 @@ import {
   ERASURE_REASON,
   EVENT_COLUMNS,
   endOf,
+  erasureOf,
   eventOf,
   type RecordChange,
   type RecordEvent,
+  type SelectionFacts,
 } from "./record-events.js";
 
 type Tx = postgres.TransactionSql;
@@ -207,19 +209,49 @@ export class SourcePublication {
   ): Promise<number> {
     if (changes.length === 0) return 0;
     const state = await this.#state(sourceId);
+    const erasure = (change: RecordChange) =>
+      (change.after["tombstone"] as { reason?: string } | undefined)?.reason === ERASURE_REASON;
+    // A peer reads what a source has without its events: whoever was granted
+    // the source since the record was stored may hold it though no event told of it.
+    const granted = changes.some(erasure)
+      ? `OR EXISTS (
+           SELECT 1 FROM conditions.federation_grant g
+             LEFT JOIN conditions.source s ON s.id = g.source_id
+            WHERE g.source_id = r.source_id
+              AND COALESCE(g.closed_at, 'infinity') >= r.created_at
+              AND (s.restricted IS NOT TRUE OR r.created_at <= s.restricted_since))`
+      : "";
     const rows = await this.tx.unsafe<{ id: string }[]>(
       `SELECT r.id FROM conditions.${cls} r
         WHERE r.id = ANY($1::text[])
           AND conditions.federation_is_own(r.record, r.access_mode)
-          AND conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id)`,
+          AND (conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id) ${granted})`,
       [changes.map((change) => change.after["id"] as string)],
     );
     const shared = new Set(rows.map((r) => r.id));
-    const events = changes
-      .filter((change) => shared.has(change.after["id"] as string))
-      .map((change) => endOf(cls, change, state));
-    await this.#append(sourceId, state, cls, events);
+    const told = changes.filter((change) => shared.has(change.after["id"] as string));
+    const events = told.map((change) =>
+      erasure(change) ? erasureOf(cls, change, state) : endOf(cls, change, state),
+    );
     const erased = events.filter((e) => e.tombstone_reason === ERASURE_REASON);
+    if (erased.length > 0) {
+      const ids = erased.map((e) => e.record_id);
+      const places = await this.tx<{ record_id: string; past: SelectionFacts["past"] }[]>`
+        SELECT o.record_id, jsonb_agg(DISTINCT f.facts - 'priority') AS past
+          FROM conditions.federation_outbox o
+         CROSS JOIN LATERAL (VALUES (o.before), (o.after)) AS f(facts)
+         WHERE o.record_class = ${cls} AND o.record_id = ANY(${ids}::text[])
+           AND f.facts IS NOT NULL
+         GROUP BY o.record_id`;
+      const pastOf = new Map(places.map((row) => [row.record_id, row.past ?? []]));
+      for (const event of erased) {
+        const past = pastOf.get(event.record_id) ?? [];
+        if (past.length > 0) {
+          event.before = { bbox: null, priority: false, ...event.before, past };
+        }
+      }
+    }
+    await this.#append(sourceId, state, cls, events);
     if (erased.length > 0) {
       await this.tx`
         DELETE FROM conditions.federation_outbox
