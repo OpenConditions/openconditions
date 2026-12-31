@@ -134,6 +134,11 @@ export const outputFactsSchema = z.strictObject({
   offersNamedOnly: z.literal(true).optional(),
   /** A complete-snapshot source's record accounting. */
   records: snapshotAccountingSchema.optional(),
+  /**
+   * The publisher's ids of records it has explicitly ended or taken back. The
+   * host ends them only where an answer it holds names them.
+   */
+  ended: z.array(z.string().min(1).max(256)).max(65_536).optional(),
   /** Source records the decode could not use (a station with no usable position). */
   rejected: count.optional(),
   /** Of `rejected`, the status records the index does not place, where the format tells them apart. */

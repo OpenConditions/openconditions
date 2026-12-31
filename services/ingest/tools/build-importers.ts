@@ -128,6 +128,9 @@ function declared(slots: FamilyDescriptor["slots"]): ServedSlot[] {
         ],
         decoders,
         plan: descriptor.operations !== undefined,
+        ...(descriptor.state
+          ? { state: { version: descriptor.state.version, reads: [...descriptor.state.reads] } }
+          : {}),
       };
     })
     .sort((a, b) => a.slot.localeCompare(b.slot));
@@ -141,9 +144,8 @@ export async function writeArtifact(opts: {
   /** The file's name, once its digest is known. */
   name: (digest: string) => string;
   slots: ServedSlot[];
-  stateful?: boolean;
 }): Promise<InstalledArtifact> {
-  const { family, directory, slots, stateful = false } = opts;
+  const { family, directory, slots } = opts;
   const { code, data } = await bundle(family, opts.entry);
   const digest = sha256(code);
   const file = opts.name(digest);
@@ -159,7 +161,7 @@ export async function writeArtifact(opts: {
     file,
     digest,
     bytes: code.length,
-    capabilities: capabilitiesOf(slots, stateful),
+    capabilities: capabilitiesOf(slots),
     slots,
     data,
     path,
@@ -192,7 +194,6 @@ async function buildFamily(
     directory,
     name,
     slots: served,
-    stateful: [...slots.values()].some(({ state }) => state !== undefined),
   });
   const child = await ImporterChild.start(artifact, {
     heapMb: 128,

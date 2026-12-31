@@ -1,4 +1,4 @@
-import type { Facts, OutputFacts } from "@openconditions/importer-contract";
+import type { Facts, OutputFacts, Receipt } from "@openconditions/importer-contract";
 import type { MergedSource } from "@openconditions/model";
 
 export type { SnapshotAccounting } from "@openconditions/importer-contract";
@@ -9,12 +9,17 @@ export type RecordDraft = Record<string, unknown>;
 /** Role → the payloads of that role's latest fetch. */
 export type FeedPayloads = Readonly<Record<string, readonly Buffer[]>>;
 
+/** A planned request that was answered, with its body where it had one. */
+export type AnsweredRequest = Receipt & { body?: Buffer };
+
 /** What a decode is given beside its payloads. */
 export interface ParseContext extends Facts {
   /** Decoded reference data by role. */
   reference: Readonly<Record<string, unknown>>;
-  /** The slot's state as the host last accepted it. */
-  state?: SlotState;
+  /** The slot's state as the host last accepted it, and the poll it is of. */
+  state?: SlotState & { asOf: string };
+  /** Every answer of the plan that acquired the payloads, in the order asked. */
+  answers?: readonly AnsweredRequest[];
   /**
    * Reports that the payload names something the reference data of `role` does
    * not hold, such as a newer revision of a site. The data is then loaded

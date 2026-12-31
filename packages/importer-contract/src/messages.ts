@@ -19,24 +19,31 @@ export const CAPABILITIES = ["status", "stream", "reference", "plan", "state"] a
 
 export type Capability = (typeof CAPABILITIES)[number];
 
+/** The state versions a reader writes and reads: what decides whether it may take over from another. */
+const servedStateSchema = z.strictObject({
+  version: z.int().positive(),
+  reads: z.array(z.int().positive()).min(1),
+});
+
 /** A slot a child serves, with its modes and the reference decoders it brings. */
 export const servedSlotSchema = z.strictObject({
   slot: slotKeySchema,
   modes: z.array(z.enum(DECODE_MODES)),
   decoders: z.array(decoder),
   plan: z.boolean(),
+  state: servedStateSchema.optional(),
 });
 
 export type ServedSlot = z.infer<typeof servedSlotSchema>;
 
 /** What the served slots require of a host. */
-export function capabilitiesOf(slots: readonly ServedSlot[], state = false): Capability[] {
+export function capabilitiesOf(slots: readonly ServedSlot[]): Capability[] {
   const modes = new Set<string>(slots.flatMap((slot) => slot.modes));
   return CAPABILITIES.filter((capability) =>
     capability === "plan"
       ? slots.some((slot) => slot.plan)
       : capability === "state"
-        ? state
+        ? slots.some((slot) => slot.state !== undefined)
         : modes.has(capability),
   );
 }
@@ -61,10 +68,10 @@ const inputBase = {
   role: roleSchema,
   /**
    * What the body is to the decode: a payload of its role, a reference table
-   * an earlier decode compiled, the status index of the last full decode, or
-   * the slot's state.
+   * an earlier decode compiled, the status index of the last full decode, the
+   * slot's state, or what the plan's previous round carried forward.
    */
-  use: z.enum(["payload", "reference", "status-index", "state"]),
+  use: z.enum(["payload", "reference", "status-index", "state", "progress"]),
   /** The decoder of a reference role. */
   decoder: decoder.optional(),
   encoding: z.enum(["identity", "gzip"]),
@@ -114,10 +121,31 @@ export const receiptSchema = z.strictObject({
 
 export type Receipt = z.infer<typeof receiptSchema>;
 
-/** The next requests, or the end of them. */
+/** What a reader says of an answer it read whole. */
+export const readAnswerSchema = z.strictObject({
+  /** The answer's place among the receipts of the round. */
+  receipt: count,
+  /** The publisher's own id of the message it holds. */
+  id: z.string().min(1).max(1024).optional(),
+  /** The publisher's clock of it. */
+  publishedAt: instantSchema.optional(),
+  /** The latest instant anything in it stays in force. */
+  expiresAt: instantSchema.optional(),
+});
+
+export type ReadAnswer = z.infer<typeof readAnswerSchema>;
+
+/**
+ * The answers of the round the reader read whole, which the host may keep;
+ * absent, all of them, or none where the plan refuses.
+ */
+const read = z.array(readAnswerSchema).max(65_536).optional();
+
+/** The next requests, the end of them, or why the answers so far cannot be used. */
 export const planStepSchema = z.union([
-  z.strictObject({ finish: z.literal(true) }),
-  z.strictObject({ operations: z.array(plannedOperationSchema).min(1).max(1024) }),
+  z.strictObject({ finish: z.literal(true), read }),
+  z.strictObject({ operations: z.array(plannedOperationSchema).min(1).max(1024), read }),
+  z.strictObject({ refuse: z.string().min(1).max(4096), read }),
 ]);
 
 export type PlanStep = z.infer<typeof planStepSchema>;
@@ -142,8 +170,13 @@ const invokeBase = {
   feed: looseObject,
   facts: factsSchema,
   inputs: z.array(inputSchema).max(65_536),
-  /** The state the inputs carry: its version and the revision a proposal replaces. */
-  state: z.strictObject({ version: z.int().positive(), revision: z.string() }).optional(),
+  /**
+   * The state the inputs carry: its version, the revision a proposal replaces,
+   * and the poll it is of.
+   */
+  state: z
+    .strictObject({ version: z.int().positive(), revision: z.string(), asOf: instantSchema })
+    .optional(),
   limits: invocationLimitsSchema,
   /** When the host stops waiting and ends the child. */
   deadline: instantSchema,
@@ -161,10 +194,13 @@ const invokeSchema = z.discriminatedUnion("operation", [
     roles: z.array(roleSchema).max(256),
     /** The table to compile, in `reference` mode. */
     decoder: decoder.optional(),
+    /** Every answer of the poll's plan, in the order asked, where one acquired it. */
+    receipts: z.array(receiptSchema).max(65_536).optional(),
   }),
   z.strictObject({
     ...invokeBase,
     operation: z.literal("plan"),
+    /** The answers since the previous round; what it learned before those is its progress. */
     receipts: z.array(receiptSchema).max(65_536),
   }),
 ]);
@@ -234,7 +270,7 @@ const recordsSchema = z.strictObject({
 
 export type RecordsMessage = z.infer<typeof recordsSchema>;
 
-export const ARTIFACT_NAMES = ["status-index", "reference", "state"] as const;
+export const ARTIFACT_NAMES = ["status-index", "reference", "state", "progress"] as const;
 
 export type ArtifactName = (typeof ARTIFACT_NAMES)[number];
 

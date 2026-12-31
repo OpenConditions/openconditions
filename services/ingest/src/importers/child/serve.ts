@@ -231,8 +231,9 @@ class Inputs {
     const wanted = new Map<string, number>();
     for (const [index, input] of inputs.entries()) {
       if (input.delivery === "stream" || index === main) continue;
-      const compiled = input.use === "reference" || input.use === "status-index";
-      if (compiled && this.#cache.has(input.digest)) continue;
+      // The rounds of a plan and the decode after them all read the same state.
+      const kept = ["reference", "status-index", "state"].includes(input.use);
+      if (kept && this.#cache.has(input.digest)) continue;
       const body = this.#bodies.get(input.digest);
       if (body !== undefined) body.uses++;
       else {
@@ -287,11 +288,23 @@ class Inputs {
   }
 
   /** A compiled table or index: the one decoded before, or this invocation's bytes. */
-  async compiled({ input, index }: { input: InvocationInput; index: number }): Promise<unknown> {
-    if (input.delivery !== "held") throw new Error("a compiled input is held");
-    if (this.#cache.has(input.digest)) return this.#cache.get(input.digest);
+  compiled(at: { input: InvocationInput; index: number }): Promise<unknown> {
+    return this.#kept(at, deserialize);
+  }
+
+  /** The slot's state, as the host stores it. */
+  state(at: { input: InvocationInput; index: number }): Promise<Buffer> {
+    return this.#kept(at, (bytes) => bytes);
+  }
+
+  async #kept<T>(
+    { input, index }: { input: InvocationInput; index: number },
+    read: (bytes: Buffer) => T,
+  ): Promise<T> {
+    if (input.delivery !== "held") throw new Error("an input kept between invocations is held");
+    if (this.#cache.has(input.digest)) return this.#cache.get(input.digest) as T;
     const bytes = await this.body(index);
-    const value: unknown = deserialize(bytes);
+    const value = read(bytes);
     this.#cache.set(input.digest, value, bytes.length);
     return value;
   }
@@ -415,6 +428,13 @@ class Service {
       const body = receipt.input === undefined ? undefined : await inputs.body(receipt.input);
       answers.push(body === undefined ? receipt : { ...receipt, body });
     }
+    const [carried] = inputs.of("progress");
+    const held = carried && (await inputs.body(carried.index));
+    const { progress, ...plan } = reader.plan(feed, answers, {
+      ...ctx,
+      ...(held ? { progress: deserialize(held) } : {}),
+    });
+    if (progress !== undefined) await this.#sendArtifact("progress", serialize(progress));
     await this.#channel.message({
       type: "done",
       invocation: invoke.invocation,
@@ -422,7 +442,7 @@ class Service {
       facts: {},
       counts: {},
       skips: this.#importer.drainSkips(feed.id),
-      plan: reader.plan(feed, answers, ctx),
+      plan,
     });
   }
 
@@ -439,7 +459,13 @@ class Service {
       reference,
       referenceOutdated: (role) => void this.#outdated.add(role),
       ...(state !== undefined && invoke.state !== undefined
-        ? { state: { version: invoke.state.version, data: await inputs.body(state.index) } }
+        ? {
+            state: {
+              version: invoke.state.version,
+              asOf: invoke.state.asOf,
+              data: await inputs.state(state),
+            },
+          }
         : {}),
     };
   }
@@ -497,11 +523,14 @@ class Service {
       invoke.roles.map((role) => [role, []]),
     );
     let inspection: SnapshotInspection | undefined;
+    const answered = new Map<number, Buffer>();
     await asInput(async () => {
       for (const { input, index } of inputs.of("payload")) {
         const bodies = payloads[input.role] ?? [];
         payloads[input.role] = bodies;
-        bodies.push(await inputs.body(index));
+        const body = await inputs.body(index);
+        bodies.push(body);
+        if (invoke.receipts !== undefined) answered.set(index, body);
       }
       // zlib holds its output chunks, a second copy of the bodies, until the
       // turn that ends the gunzip is over; the decode would run inside it.
@@ -511,6 +540,12 @@ class Service {
       }
     });
     const ctx = await this.#context(invoke, inputs);
+    if (invoke.receipts !== undefined) {
+      ctx.answers = invoke.receipts.map((receipt) => {
+        const body = receipt.input === undefined ? undefined : answered.get(receipt.input);
+        return body === undefined ? receipt : { ...receipt, body };
+      });
+    }
     if (mode === "status") {
       const [index] = inputs.of("status-index");
       if (reader.status === undefined) throw unserved();

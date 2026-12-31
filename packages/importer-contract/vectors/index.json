@@ -92,6 +92,20 @@
       "file": "host-plan.bin"
     },
     {
+      "name": "host-plan-round",
+      "layer": "host",
+      "about": "a later round of a plan: the new answer, the state and what the last round carried",
+      "error": null,
+      "file": "host-plan-round.bin"
+    },
+    {
+      "name": "host-state-without-clock",
+      "layer": "host",
+      "about": "a state that does not say which poll it is of",
+      "error": "invalid_message",
+      "file": "host-state-without-clock.bin"
+    },
+    {
       "name": "host-unknown-version",
       "layer": "host",
       "about": "a protocol version neither side has agreed on",
@@ -181,6 +195,27 @@
       "about": "a child that holds every input asks for none",
       "error": null,
       "file": "child-warm.bin"
+    },
+    {
+      "name": "child-plan",
+      "layer": "child",
+      "about": "the next requests, what was read of the answer, and what the next round needs",
+      "error": null,
+      "file": "child-plan.bin"
+    },
+    {
+      "name": "child-plan-refused",
+      "layer": "child",
+      "about": "answers the reader cannot use, with the one before them it could",
+      "error": null,
+      "file": "child-plan-refused.bin"
+    },
+    {
+      "name": "child-plan-url",
+      "layer": "child",
+      "about": "a plan that names a URL instead of an operation",
+      "error": "invalid_message",
+      "file": "child-plan-url.bin"
     },
     {
       "name": "child-failed",

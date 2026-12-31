@@ -2,13 +2,13 @@ import {
   type DecodeMode,
   familyKeySchema,
   type PlanStep,
-  type Receipt,
   type ServedSlot,
   type SkipCounts,
   slotKeySchema,
 } from "@openconditions/importer-contract";
 import type { Cell } from "./catalog/cells.js";
 import type {
+  AnsweredRequest,
   FeedPayloads,
   ParseContext,
   ParseOutput,
@@ -33,8 +33,18 @@ export interface ReferenceReader {
   close(): unknown;
 }
 
-/** A planned request that was answered, with its body where it had one. */
-export type AnsweredRequest = Receipt & { body?: Buffer };
+/**
+ * A reader's next step, with what it has to remember for the round after: any
+ * structured value, which the host holds for this poll alone and gives back
+ * unread. A round is given only the answers since the one before.
+ */
+export type PlanDecision = PlanStep & { progress?: unknown };
+
+/** What a round of a plan is given beside its answers. */
+export interface PlanContext extends ParseContext {
+  /** What the previous round carried forward; undefined in the first. */
+  progress?: unknown;
+}
 
 /** How a reader decodes one slot, by mode. Every function is pure: its result is all it does. */
 export interface SlotReader<F extends ReaderFeed = ReaderFeed> {
@@ -58,10 +68,13 @@ export interface SlotReader<F extends ReaderFeed = ReaderFeed> {
   /** The slot's reference decoders, by the name its descriptor gives them. */
   reference?: Readonly<Record<string, () => ReferenceReader>>;
   /**
-   * The next requests to make, from the answers so far: ids of operations the
-   * slot's descriptor declares, with their arguments, or the end of them.
+   * The next requests to make, from the answers since the last round: ids of
+   * operations the slot's descriptor declares, with their arguments, or the end
+   * of them.
    */
-  plan?(feed: F, answers: readonly AnsweredRequest[], ctx: ParseContext): PlanStep;
+  plan?(feed: F, answers: readonly AnsweredRequest[], ctx: PlanContext): PlanDecision;
+  /** The versions of the slot's state its decode writes and reads. */
+  state?: { version: number; reads: readonly number[] };
 }
 
 /** A reader package: the slots it decodes, and what its decodes left unread. */
@@ -109,6 +122,9 @@ export function servedSlots(importer: Importer): ServedSlot[] {
         ],
         decoders,
         plan: reader.plan !== undefined,
+        ...(reader.state
+          ? { state: { version: reader.state.version, reads: [...reader.state.reads] } }
+          : {}),
       };
     })
     .sort((a, b) => a.slot.localeCompare(b.slot));

@@ -4,10 +4,13 @@
  * built on it carries none of them.
  */
 export type {
+  AcquisitionDescriptor,
   ArgumentDescriptor,
+  MessageWindowDescriptor,
   OperationDescriptor,
   PlannedOperation,
   PlanStep,
+  ReadAnswer,
   RoleDescriptor,
   SlotDescriptor,
   StateDescriptor,

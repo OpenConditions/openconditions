@@ -533,8 +533,15 @@ describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
       entry: entryOf(source("./importers/paging-importer.ts")),
       directory,
       name: () => "paging.mjs",
-      slots: [{ slot: "fuel/minetur", modes: ["full"], decoders: [], plan: true }],
-      stateful: true,
+      slots: [
+        {
+          slot: "fuel/minetur",
+          modes: ["full"],
+          decoders: [],
+          plan: true,
+          state: { version: 2, reads: [1, 2] },
+        },
+      ],
     });
   });
   const limits = {
@@ -544,11 +551,18 @@ describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
     records: 10,
     artifactBytes: 1024,
   };
-  const digestOf = (body: Buffer) => createHash("sha256").update(body).digest("hex");
-  /** The next step after the pages answered so far, from a state where there is one. */
-  const next = async (runner: ImporterRunner, pages: string[], state?: string) => {
-    const bodies = [...pages, ...(state === undefined ? [] : [state])].map((b) => Buffer.from(b));
-    const { done } = await runner.run(paging, {
+  /** One round: the pages answered since the last, what that one carried, and a state. */
+  const next = async (
+    runner: ImporterRunner,
+    pages: string[],
+    given: { state?: string; progress?: Buffer } = {},
+  ) => {
+    const bodies = [
+      ...pages.map((page) => ["payload", Buffer.from(page)] as const),
+      ...(given.state === undefined ? [] : [["state", Buffer.from(given.state)] as const]),
+      ...(given.progress === undefined ? [] : [["progress", given.progress] as const]),
+    ];
+    const { done, artifacts } = await runner.run(paging, {
       lane: "small",
       bytes: 0,
       invoke: {
@@ -557,12 +571,12 @@ describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
         operation: "plan",
         feed: { id: "xx-paged" },
         facts,
-        inputs: bodies.map((body, i) => ({
+        inputs: bodies.map(([use, body]) => ({
           role: "main",
-          use: i < pages.length ? "payload" : "state",
+          use,
           encoding: "identity",
           delivery: "held",
-          digest: digestOf(body),
+          digest: createHash("sha256").update(body).digest("hex"),
           bytes: body.length,
         })),
         receipts: pages.map((_, input) => ({
@@ -572,42 +586,36 @@ describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
           input,
           fetchedAt: facts.fetchedAt,
         })),
-        ...(state === undefined ? {} : { state: { version: 2, revision: "r1" } }),
+        ...(given.state === undefined
+          ? {}
+          : { state: { version: 2, revision: "1", asOf: facts.fetchedAt } }),
         limits,
       },
-      bodies,
+      bodies: bodies.map(([, body]) => body),
       classes: new Set(),
     });
-    return done.plan;
+    return { step: done.plan, progress: artifacts.get("progress")?.data };
   };
 
-  it("names the next request from the answers so far, until there is none", async () => {
+  it("names the next request from the new answers and what it carried, until there is none", async () => {
     const runner = runnerOf({ "fuel/registers": paging });
     const page = (after: string) => ({ operations: [{ operation: "page", arguments: { after } }] });
-    expect(await next(runner, [])).toEqual(page("start"));
-    expect(await next(runner, [], "page 7")).toEqual(page("page 7"));
-    expect(await next(runner, ["page 8"], "page 7")).toEqual(page("page 8"));
-    expect(await next(runner, ["page 8", ""])).toEqual({ finish: true });
-  });
-
-  it("proposes its next state against the revision it was given, and keeps none itself", async () => {
-    const runner = runnerOf({ "fuel/registers": paging });
-    const poll = async (pages: string[], state?: { data: Uint8Array; revision: string }) => {
-      const { state: proposed } = await decode(runner, {
-        feed: fuel(),
-        mode: "full",
-        facts,
-        payloads: plainPayloads({ main: pages.map((page) => Buffer.from(page)) }),
-        ...(state ? { state: { version: 2, ...state } } : {}),
-      });
-      return { ...proposed, data: Buffer.from(proposed!.data).toString() };
-    };
-    expect(await poll(["page 1"])).toEqual({ version: 2, data: "page 1" });
-    expect(await poll([], { data: Buffer.from("page 1"), revision: "r1" })).toEqual({
-      version: 2,
-      base: "r1",
-      data: "page 1",
+    const first = await next(runner, []);
+    expect(first.step).toEqual(page("start (0)"));
+    expect((await next(runner, [], { state: "page 7" })).step).toEqual(page("page 7 (0)"));
+    const second = await next(runner, ["page 8"], { progress: first.progress! });
+    expect(second.step).toEqual(page("page 8 (1)"));
+    const third = await next(runner, ["page 9"], { progress: second.progress! });
+    expect(third.step).toEqual(page("page 9 (2)"));
+    expect((await next(runner, [""], { progress: third.progress! })).step).toEqual({
+      finish: true,
     });
+    // It keeps nothing itself: another child goes on from what the last one carried.
+    await runner.close();
+    const other = runnerOf({ "fuel/registers": paging });
+    expect((await next(other, ["page 9"], { progress: second.progress! })).step).toEqual(
+      page("page 9 (2)"),
+    );
   });
 });
 
@@ -717,10 +725,10 @@ describe("what a reader is asked and answers", { timeout: 60_000 }, () => {
     await expect(decode(runner, { feed: fuel(), mode: "status", facts })).rejects.toThrow(
       /has no status decode/,
     );
-    // JMA's reports only mean something to the worker holding the ones before.
+    // JMA's reports only mean something beside the ones before them.
     await expect(
       decode(runner, { feed: repoFeed("jp-jma-quakes"), mode: "full", facts }),
-    ).rejects.toThrow(/has no full decode/);
+    ).rejects.toThrow(/from the answers of its own plan alone/);
   });
 
   it("is refused where the host lacks a fact the slot needs, and is given no other", () => {
@@ -763,9 +771,9 @@ describe("what a reader is asked and answers", { timeout: 60_000 }, () => {
       const [mode] = SLOTS.get(`${feed.domain}/${feed.format}`)!.modes;
       if (mode === undefined) continue;
       const cell = { id: "1/0/0", west: 0, south: 0, east: 1, north: 1 };
-      const urls = { ...facts, cell, endpointUrls: {}, payloadEvidence: {} };
+      const urls = { ...facts, cell, endpointUrls: {}, payloadEvidence: {}, retained: [] };
       await decode(runner, { feed, mode, facts: urls }).catch((err: Error) => {
-        if (err.message !== "seen") expect(err.message).toMatch(/qualif/);
+        if (err.message !== "seen") expect(err.message).toMatch(/qualif|its own plan/);
       });
       const request = run.mock.lastCall as unknown as [unknown, { invoke: { feed: object } }];
       const seen = request[1].invoke.feed as Record<string, unknown>;
