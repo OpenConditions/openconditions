@@ -5,7 +5,7 @@ description: Choose roles for a feed, set request limits, handle incomplete down
 
 # Define endpoints and field mappings
 
-When [adding a feed](adding-feeds.md), check the format in the domain's `src/domain.ts` first. The format decides which roles to request, which are required and which decoders it accepts for reference data. Some formats use `sites` and `status` in place of `main`.
+When [adding a feed](adding-feeds.md), check the format in the domain's `src/descriptor.ts` first. The format decides which roles to request, which are required and which decoders it accepts for reference data. Some formats use `sites` and `status` in place of `main`.
 
 For example, [Fintraffic](https://github.com/OpenConditions/openconditions/blob/main/feeds/roads/fi.jsonc) publishes readings every few minutes. The station table that places them can refresh less often.
 
