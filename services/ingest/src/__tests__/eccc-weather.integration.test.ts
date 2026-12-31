@@ -12,16 +12,17 @@ import {
 import { syncSources } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
 import { weatherDomain } from "@openconditions/weather/descriptor";
-import { weatherReaders } from "@openconditions/weather/test/readers";
 import Fastify from "fastify";
 import { parquetReadObjects } from "hyparquet";
 import { fetch as undiciFetch } from "undici";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedMetrics } from "../feed-metrics.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { permittedFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 
 const root = join(import.meta.dirname, "../../../..");
@@ -61,6 +62,27 @@ const upstream = (async (input: unknown, init?: RequestInit) => {
     { headers: { etag: `"${at}"` } },
   );
 }) as typeof fetch;
+type Records = Awaited<ReturnType<ImporterRunner["run"]>>["records"];
+const child = testImporters();
+/** Spoils what the reader answers, for the polls of one `spoiled`. */
+let spoil: ((records: Records) => void) | undefined;
+const importers: ImporterRunner = {
+  ...child,
+  async run(artifact, request) {
+    const answer = await child.run(artifact, request);
+    spoil?.(answer.records);
+    return answer;
+  },
+};
+async function spoiled<T>(how: (records: Records) => void, job: () => Promise<T>): Promise<T> {
+  spoil = how;
+  try {
+    return await job();
+  } finally {
+    spoil = undefined;
+  }
+}
+const uncleared = [{ publisher: "uncleared", license: "NOASSERTION" }];
 const poll = (source = feed, state = roles) =>
   runSource(source, {
     sql: db.sql,
@@ -68,6 +90,7 @@ const poll = (source = feed, state = roles) =>
     lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
     now: () => at,
     roles: state,
+    importers,
     model: { registry: productionRegistry(), instanceId: "test.local" },
   });
 beforeAll(async () => {
@@ -87,6 +110,7 @@ beforeAll(async () => {
   await app.ready();
 }, 120000);
 afterAll(async () => {
+  await child.close();
   await app?.close();
   await db?.close();
 });
@@ -131,20 +155,15 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   const before = deserialize(serialize(roles));
   const [journalBefore] = await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox`;
 
-  const format = weatherReaders["eccc-swob"]!;
-  const parseStatus = format.parseStatus!;
-  const spy = vi.spyOn(format, "parseStatus").mockImplementation((...args) => {
-    const out = parseStatus(...args);
-    out.observations[0]!["result"] = { type: "quantity", value: 2, unit: "invalid" };
-    return out;
-  });
-  try {
-    at = "2026-11-08T01:30:00Z";
-    expect((await poll()).error).toContain("atomic candidate rejected");
-    expect(requests.at(-1)!.validator).toBeNull();
-  } finally {
-    spy.mockRestore();
-  }
+  at = "2026-11-08T01:30:00Z";
+  const badUnit = await spoiled(
+    ({ observations }) => {
+      observations[0]!["result"] = { type: "quantity", value: 2, unit: "invalid" };
+    },
+    () => poll(),
+  );
+  expect(badUnit.error).toContain("atomic candidate rejected");
+  expect(requests.at(-1)!.validator).toBeNull();
   const [journalAfter] = await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox`;
   expect(journalAfter!.n).toBe(journalBefore!.n);
 
@@ -161,18 +180,14 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   // Canonical failure during a full refresh must preserve features and retained readings together.
   roles.lastFetchedAt["sites"] = 0;
   const fullBefore = deserialize(serialize(roles));
-  const parse = format.parse;
-  const fullSpy = vi.spyOn(format, "parse").mockImplementation((...args) => {
-    const out = parse(...args);
-    out.features[0]!["kind"] = "invalid";
-    return out;
-  });
-  try {
-    at = "2026-11-08T01:45:00Z";
-    expect((await poll()).error).toContain("atomic candidate rejected");
-  } finally {
-    fullSpy.mockRestore();
-  }
+  at = "2026-11-08T01:45:00Z";
+  const badKind = await spoiled(
+    ({ features }) => {
+      features[0]!["kind"] = "invalid";
+    },
+    () => poll(),
+  );
+  expect(badKind.error).toContain("atomic candidate rejected");
   expect(roles).toEqual(fullBefore);
   expect((await poll()).error).toBeUndefined();
   expect(requests.filter((r) => r.url.includes("swob-stations")).at(-1)!.validator).toContain(
@@ -440,23 +455,13 @@ test("rights-changing retained features refuse the whole generation and all publ
     (SELECT jsonb_agg(to_jsonb(r) ORDER BY property) FROM conditions.observation_revision r WHERE source_id=${isolated.id}) AS authority,
     (SELECT count(*) FROM conditions.federation_outbox) AS journal`;
   const held = await snapshot();
-  const format = weatherReaders["eccc-swob"]!;
-  const parse = format.parse;
-  const spy = vi.spyOn(format, "parse").mockImplementation((...args) => {
-    const out = parse(...args);
-    out.observations = [];
-    for (const f of out.features)
-      (f["provenance"] as Record<string, unknown>)["upstream"] = [
-        { publisher: "uncleared", license: "NOASSERTION" },
-      ];
-    return out;
-  });
   at = "2026-11-08T01:20:00Z";
-  try {
-    expect((await run()).error).toContain("retained reading rights");
-  } finally {
-    spy.mockRestore();
-  }
+  const changedFeatures = await spoiled((records) => {
+    records.observations = [];
+    for (const f of records.features)
+      (f["provenance"] as Record<string, unknown>)["upstream"] = uncleared;
+  }, run);
+  expect(changedFeatures.error).toContain("retained reading rights");
   expect(state).toEqual(before);
   expect(await snapshot()).toEqual(held);
   const featureResponse = await app.inject({
@@ -467,21 +472,12 @@ test("rights-changing retained features refuse the whole generation and all publ
   // Status-only drafts must agree with the retained feature rights as well.
   state.lastFetchedAt["sites"] = Date.parse(at);
   const statusBefore = deserialize(serialize(state));
-  const parseStatus = format.parseStatus!;
-  const statusSpy = vi.spyOn(format, "parseStatus").mockImplementation((...args) => {
-    const out = parseStatus(...args);
-    for (const r of out.observations)
-      (r["provenance"] as Record<string, unknown>)["upstream"] = [
-        { publisher: "uncleared", license: "NOASSERTION" },
-      ];
-    return out;
-  });
   at = "2026-11-08T01:30:00Z";
-  try {
-    expect((await run()).error).toContain("reading and feature rights differ");
-  } finally {
-    statusSpy.mockRestore();
-  }
+  const changedReadings = await spoiled((records) => {
+    for (const r of records.observations)
+      (r["provenance"] as Record<string, unknown>)["upstream"] = uncleared;
+  }, run);
+  expect(changedReadings.error).toContain("reading and feature rights differ");
   expect(state).toEqual(statusBefore);
   expect(await snapshot()).toEqual(held);
   const response = await app.inject({ url: `/observations/latest?source=${isolated.id}` });
