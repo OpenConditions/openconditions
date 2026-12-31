@@ -267,6 +267,13 @@
         "default": "",
         "x-openmapx-secret": false
       },
+      "OPENCONDITIONS_EVENT_CLASSES": {
+        "type": "string",
+        "title": "Record classes with events",
+        "description": "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. None for no class at all: none. An unknown class fails boot. Empty: situation.",
+        "default": "",
+        "x-openmapx-secret": false
+      },
       "OPENCONDITIONS_ON_DEMAND_DEADLINE_MS": {
         "type": "string",
         "title": "On-demand read deadline (ms)",

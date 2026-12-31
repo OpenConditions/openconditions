@@ -47,7 +47,7 @@ The production registry has no crowd rules for the `authority` kind. Setting `OP
 
 The reporter row holds the public key, reputation, entitlement window and last enrollment time. It holds no email address or OpenStreetMap account ID. The [ingest sweep](storage.md) deletes the row when **both** the last enrollment and the end of entitlement are more than 12 months old. It also removes token quotas after their UTC day and spent tokens a day after the issuing key expires.
 
-Deleting a reporter removes their votes, refusals and quotas. A database trigger removes the key from retained evidence, crowd readings, situations, revisions and journal entries for situations still in storage. The reports and keyless evidence have their own retention periods. Crowd readings have no revision history.
+Deleting a reporter removes their votes, refusals and quotas. A database trigger removes the key from retained evidence, crowd readings, situations and revisions. Journal entries never contain it. The reports and keyless evidence have their own retention periods. Crowd readings have no revision history.
 
 For a verified request to delete a reporter sooner, use an authorized database login. In `psql`, set `reporter_id` to the verified key ID. Take the crowd lock in the same transaction so a concurrent submission can't write the key back.
 
@@ -59,4 +59,4 @@ DELETE FROM conditions.reporter WHERE key_id = :'reporter_id';
 
 Check for `DELETE 1` before issuing `COMMIT;`. On an unexpected result, use `ROLLBACK;` and investigate. Record the decision securely outside the database so you can [reapply it after a restore](backup-restore-upgrade.md).
 
-A manual deletion within about 37 days of a situation purge can leave a key in earlier outbox entries until the federation service prunes them. Peers don't receive the key. A local block keeps its key ID as long as the block stands. Check backups and logs separately. If the **content** itself must go, follow [record erasure and peer notification](federation-gdpr.md) too.
+Peers don't receive the key. A local block keeps its key ID as long as the block stands. Check backups and logs separately. If the **content** itself must go, follow [record erasure and peer notification](federation-gdpr.md) too.

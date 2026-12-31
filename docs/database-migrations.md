@@ -77,12 +77,12 @@ Compare the result with the last `when` in the build's `dist/drizzle/meta/_journ
 
 After migrations, the schema owner calls `conditions.grant_consumer_roles()` with its own privileges. OpenMapX provisions roles for approved services, including optional ones, and sets `search_path` to `conditions, extensions`.
 
-| Role                           | Access                                                                                                                                                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openconditions_ingest`        | Both ingest processes own the schema through this login. They migrate, manage partitions and refresh grants.                                                                     |
-| `openconditions_contributions` | Works with reporters, blocks, votes, evidence, issuer keys, tokens and affected records. Capture triggers need subscriptions and the outbox. The ingest sweep deletes reporters. |
-| `openconditions_federation`    | Reads sources and the archive index, stores keys and peer state, admits records and evidence, and maintains the journal. Only the outbox can be truncated for an epoch change.   |
-| `openmapx_tiles_owner`         | OpenMapX role without login. Reads traffic tile inputs, licence policy and the functions the tile needs. No access to credentials or crowd reports.                              |
+| Role                           | Access                                                                                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `openconditions_ingest`        | Both ingest processes own the schema through this login. They migrate, manage partitions and refresh grants.                                                                   |
+| `openconditions_contributions` | Works with reporters, blocks, votes, evidence, issuer keys, tokens and affected records. Publishes them with their version and events. The ingest sweep deletes reporters.     |
+| `openconditions_federation`    | Reads sources and the archive index, stores keys and peer state, admits records and evidence, and maintains the journal. Only the outbox can be truncated for an epoch change. |
+| `openmapx_tiles_owner`         | OpenMapX role without login. Reads traffic tile inputs, licence policy and the functions the tile needs. No access to credentials or crowd reports.                            |
 
 Contributions and federation also read the migration journal and the [instance ID and key checks](identity.md). For individual permissions, see the [grants checked by bootstrap](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/ops/consumer-grants.ts).
 

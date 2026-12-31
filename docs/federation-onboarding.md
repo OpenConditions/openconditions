@@ -8,7 +8,7 @@ description: Set up a federation peer, verify the first subscription and recover
 
 Federation is optional and off by default. Two operators can exchange records directly by verifying each other's public keys. You don't need a central account or [federation registry](federation-registry.md). The project ships no production registry root. Its [root creation tools](federation-registry.md#protect-the-trust-root) are for tests only.
 
-Each publisher sends its own eligible situations, features, offers and observations. It won't relay a third party's records. [Crowd readings](crowd-reporting-limitations.md) stay local. Check the [licence and attribution](licensing.md) for what you plan to share.
+Each publisher sends its own eligible situations. It sends features and offers only if its operator [gives them events](configuration.md#storage-and-retention). Changes to readings aren't sent. Read them from the publisher's [API](api.md) or [archive](archive.md). A publisher won't relay a third party's records. Check the [licence and attribution](licensing.md) for what you plan to share.
 
 **Before opening public routes**, agree with the other operator on what to exchange, who handles requests to remove data and how to report a compromised key. Sign the appropriate [peering agreement](federation-gdpr.md#sample-peering-agreement). Anyone with access to the routes can read the discovery documents, the public outbox window and the published archive. A subscription filter doesn't make records private.
 
@@ -130,7 +130,7 @@ curl -fsS 'https://nl.example.org/peer/outbox?limit=1'
 docker compose logs federation
 ```
 
-The peer list includes pins and any configured certificate fingerprints. It omits pull and push filters. The unsigned outbox request checks the public route only. An empty `orderedItems` array is normal when no subscription has requested a matching change.
+The peer list includes pins and any configured certificate fingerprints. It omits pull and push filters. The unsigned outbox request checks the public route only. An empty `orderedItems` array is normal when nothing eligible changed within the public window.
 
 Look for `pull subscription at de.example.org created` on the subscriber, then check for a known eligible record from the publisher in the subscriber's [read API](api.md). If the logs say `capabilities of … not refreshed` or `pull subscription at … not kept`, compare both pins, the public URL and proxy path, clocks, advertised delivery modes and [filter requirements](federation-protocol.md#7-subscriptions). The service retries after a minute, doubling the interval to at most an hour.
 
@@ -149,11 +149,11 @@ Keep a pull for completeness. For quicker delivery, add `subscribe` alongside `p
 }
 ```
 
-A webhook needs a bounded filter. If you request observations, name their `properties` and use `sourceLiveness: true` to keep unchanged readings current. When filtering by properties, also name the `kinds` of any other classes you want. Duplicate pull and push deliveries don't create two copies.
+A webhook needs a bounded filter. Use `sourceLiveness: true` to learn when a source was last polled, so copies without an expiry stay current. When filtering by `properties`, also name the `kinds` you want. Duplicate pull and push deliveries don't create two copies.
 
 Subscriptions last 30 days. Hourly upkeep creates missing subscriptions, repairs disabled pushes and renews leases with 15 days or less left. Removing `subscribe` locally stops upkeep but leaves the remote lease. Arrange termination with the publisher or send a [signed subscription delete](federation-protocol.md#7-subscriptions).
 
-Filters apply from the saved cursor. To recover unchanged situations, features and offers after widening a filter, include them in `pull.filter`, wait for a successful pull and request `reconcile`. It can't reconstruct skipped history or observations.
+Filters apply from the saved cursor. To recover unchanged situations, features and offers after widening a filter, include them in `pull.filter`, wait for a successful pull and request `reconcile`. It can't reconstruct skipped history.
 
 ## Operator commands
 
@@ -184,7 +184,7 @@ Follow the [backup and restore procedure](backup-restore-upgrade.md). Keep servi
 
 - **Registry.** Preserve `/data/registry` separately. OpenMapX excludes this volume from managed backups. Restore the latest trusted cache. If it's gone, verify the current root and metadata versions out of band before starting with a fresh cache. See [registry recovery](federation-registry.md#if-verification-fails).
 - **Journal.** Cursors belong to a database history, called an epoch. A restore to a different database, transaction IDs going backwards or a timeline change normally starts a new epoch. Detection depends on the database role's permissions. After an in-place physical rollback, or if you can't rely on detection, run `DELETE FROM conditions.federation_journal;` in the restored database before starting federation. Keep `conditions.federation_outbox` intact.
-- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, keeps delete entries and captures current records for existing subscriptions. Subscribers seeing a changed epoch or `cursorAhead` read from the beginning.
+- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, keeps delete entries and journals the current records again. Subscribers seeing a changed epoch or `cursorAhead` read from the beginning.
 
 A replay can't tell a subscriber what disappeared during a rollback. A long absence can also outlast the 37-day journal. After a reset, a page beyond the live window or a first answer in 30 days, a pulling subscriber compares its copies with the [publisher's current state](federation-protocol.md#the-publishers-record-state). The latter two triggers avoid repeating a recent comparison. The check starts at the live tail and needs protocol 0.3 or later.
 

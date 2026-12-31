@@ -335,6 +335,12 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description: "Days to keep old revisions and tombstoned records. Leave empty for 7 days.",
     default: "",
   },
+  OPENCONDITIONS_EVENT_CLASSES: {
+    title: "Record classes with events",
+    description:
+      "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. None for no class at all: none. An unknown class fails boot. Empty: situation.",
+    default: "",
+  },
   OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: {
     title: "On-demand read deadline (ms)",
     description:

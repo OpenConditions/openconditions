@@ -16,7 +16,7 @@ A publisher sends its own [model records](model.md) to a subscriber. Either side
 Start with these operations for a pull client.
 
 1. [Verify the actor](#2-discovery) against a [trusted pin](#3-trust) and negotiate compatible schemas.
-2. [Sign the request](#4-message-signing) to create a [pull subscription](#7-subscriptions). The publisher needs a matching subscription to capture changes.
+2. [Sign the request](#4-message-signing) to create a [pull subscription](#7-subscriptions). The subscription selects what the publisher delivers. The journal exists with or without subscribers.
 3. Read [backfill and outbox pages](#6-reading-the-journal). Save the epoch and cursor together after applying each page. Use [record state](#the-publishers-record-state) to recover after a reset or missed window.
 
 MUST and MUST NOT have their RFC 2119 and RFC 8174 meanings. Other details describe the reference implementation. The [test vectors](#11-test-vectors) take precedence if an example disagrees. Don't assume compatibility with earlier drafts.
@@ -183,6 +183,8 @@ For peers with `mtlsRequired`, check a verified client certificate after the sig
 
 ## 5. The journal
 
+The journal carries situations. A publisher can [add features and offers](configuration.md#storage-and-retention). It carries no observations.
+
 A cursor is `"<txid>.<seq>"`. Encode each number in decimal without leading zeros. The PostgreSQL transaction ID ranges from 0 to 2⁶⁴ − 1. The entry sequence number ranges from 0 to 2⁵³ − 1. Start at `"0.0"`. Compare transaction IDs numerically first, then sequence numbers. For example, `"1000.14"` precedes `"1001.11"`. See [cursor examples](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json).
 
 A publisher serves an entry only when no open transaction can insert an earlier one. Even a transaction elsewhere on the database server can delay publication. Check [journal lag](federation-onboarding.md#journal-lag) if the cursor stops advancing.
@@ -191,7 +193,7 @@ Save each page's `highWaterMark` and use it as `after` next time. It identifies 
 
 ### Epochs
 
-Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. It keeps deletes in order with their original `createdAt` and new cursors, then captures current records for existing subscriptions.
+Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. It keeps deletes in order with their original `createdAt` and new cursors, then journals its current records again.
 
 For a cursor beyond the journal, the publisher returns `cursorAhead: true`, no entries and the requested cursor as `highWaterMark`. A subscriber MUST save the epoch with its cursor and follow these rules.
 
@@ -273,9 +275,9 @@ Every entry has `seq` (a number), `txid` (a decimal string), `operation` and `cr
 
 | `operation`        | Further fields                                                                                                                                                                                        |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create`, `update` | `recordClass`, `recordId`, `canonicalId` (string or null), `kind`, `domain`, `property` (observations), `record` with any reporter removed                                                            |
+| `create`, `update` | `recordClass`, `recordId`, `canonicalId` (string or null), `kind`, `domain`, `record` with any reporter removed                                                                                       |
 | `delete`           | Same identifying fields, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled`, `rights_revoked` or `rejected`) and final `revision` (optional for erasures). Omit `record`. |
-| `liveness`         | `sourceId`, `domain`, `polledAt` (ISO 8601), optional `cadenceSec`. A successful poll keeps unchanged readings current. Requires `sourceLiveness`.                                                    |
+| `liveness`         | `sourceId`, `domain`, `polledAt` (ISO 8601), optional `cadenceSec`. A successful poll keeps unchanged records current. Requires `sourceLiveness`.                                                     |
 
 A withdrawn crowd report appears as a `delete` with reason `withdrawn` or `expired`.
 
@@ -304,7 +306,7 @@ Read while `next` remains, allowing each peer 20 seconds per round. Start anothe
 
 ### The publisher's record state
 
-Use these routes to compare current situations, features and offers across the entire history. Observations expire by validity or source liveness, or a newer reading replaces them. They have no state listing.
+Use these routes to compare current situations, features and offers across the entire history. Observations have no state listing.
 
 Both routes require the same signature, peer, certificate and journal budget checks as `/peer/backfill`, before parameter or body parsing. Successful responses are signed and request-bound. Public licence and source restrictions still apply.
 
@@ -360,7 +362,7 @@ A [RecordsPage](https://github.com/OpenConditions/openconditions/blob/main/packa
 - `unanswered` lists IDs beyond the 900,000-byte entry budget. Request these again.
 - `withheld` lists records that exceed the budget individually. Leave their local copies alone.
 
-A peer could hold a record if the journal contains an entry for it, or if a subscription requests the class and either the source is public or the publisher stored the record by the time the source last became restricted.
+A peer could hold a record if the journal contains an entry for it, or if the class has events and either the source is public or the publisher stored the record by the time the source last became restricted.
 
 #### Repair a local copy
 
@@ -420,7 +422,7 @@ Each peer can have one `pull` subscription and one webhook per inbox URL. A dupl
 
 A lease lasts 30 days. Each successful `PATCH`, including an empty patch, renews it for 30 days. The publisher merges the changes, validates the result, resets `pushFailures` to zero and sets `status` to `active`. Delivery resumes at the existing cursor. To pick up unchanged records after widening a filter, [compare current state](#the-publishers-record-state).
 
-At expiry the subscription disappears from listings and no longer drives delivery, capture, liveness or seeding. The publisher still journals deletes and erasures for previously shared records. The reference subscriber checks hourly. It replaces missing subscriptions and patches changed or disabled ones, leases with 15 days left or less, and leases with a missing or unreadable expiry.
+At expiry the subscription disappears from listings and no longer drives delivery or liveness. The journal continues regardless. The reference subscriber checks hourly. It replaces missing subscriptions and patches changed or disabled ones, leases with 15 days left or less, and leases with a missing or unreadable expiry.
 
 ## 8. Push
 

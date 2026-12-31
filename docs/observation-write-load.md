@@ -62,7 +62,7 @@ For PostgreSQL 18, configure `psql` for the target database. Run this [read-only
 psql -X -v ON_ERROR_STOP=1 -qAt -f scripts/snapshot-observation-writes.sql > "writes-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
 ```
 
-1. Confirm several successful polls. Then compare matched 24-hour windows covering checkpoints, derivation, rollups and retention. Keep feed and database settings constant. Discard intervals crossing a restart or statistics reset.
+1. Confirm several successful polls. Then compare matched 24-hour windows covering checkpoints, derivation, rollups and retention. Keep feed and database settings constant, including the [bundled database settings](compose.md#tuning-the-bundled-database). Change one at a time. Discard intervals crossing a restart or statistics reset.
 2. Take deltas of cumulative WAL, checkpointer, relation I/O and table counters. Capture the container's physical-device `io.stat` separately. **Never add WAL, relation writes and device bytes together.** They overlap. Do not sum virtual and physical device layers either.
 3. Compare successful polls, rejects, latest updates, HOT rate, history, maintenance and other applications' activity. Check IDs, timestamps, quality, provenance and rollup counts. Source publication counters cannot attribute physical writes to a feed.
 

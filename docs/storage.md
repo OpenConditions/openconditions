@@ -38,11 +38,21 @@ A validity end filters the result of a time query. It doesn't delete a record. T
 
 A local publication takes ownership of a matching peer ID even if its content is identical. A peer can update its own copy with a newer revision. It cannot replace another instance's record with the same ID. Local expiry of a peer copy preserves the peer's revision, so a later update can restore it. Rejected and superseded copies stay ended.
 
-Subscriptions determine which changes enter `federation_outbox`. Eligible local changes and the journal entry commit together. Seeding at startup and subscription changes covers records that would otherwise stay silent. Catalogue changes can require a background reconciliation. A source that becomes restricted stops sending changes immediately, but the service can still send deletions to peers that might have copies. Interrupted reconciliation resumes on boot.
-
 For peers sending source liveness, a copy without an expiry can lapse after two hours of silence or four source intervals, whichever is longer. A new receipt can restore the same revision unless the peer retracted or replaced it. Without liveness, silence alone can't expire such a copy. See [the federation protocol](federation-protocol.md) and [erasure requirements](federation-gdpr.md).
 
-Crowd evidence can change confidence, eligibility and expiry without creating a new record revision. The history window alone cannot tell you when a reporter's key or a signed vote disappears. Check [report retention](contributions.md) and [privacy limits](crowd-reporting-limitations.md).
+Crowd evidence can change confidence, eligibility and expiry without creating a new record revision. It does create a new [publication version](#publications-and-events). The history window alone cannot tell you when a reporter's key or a signed vote disappears. Check [report retention](contributions.md) and [privacy limits](crowd-reporting-limitations.md).
+
+### Publications and events
+
+Each source has a publication version in `source_publication`. A transaction that changes anything a reader can see locks the source, raises its version by one and stamps the changed situations, features, offers and latest readings with it. A poll that changes nothing visible leaves the version alone. A row also keeps the number it got when it was first stored. A record or series that returns after its removal gets a higher one.
+
+An accepted poll separately records in `source_confirmation` which classes it covered completely, at which version and when. That is how unchanged records stay current without being rewritten. A partial poll confirms nothing it left out.
+
+Cleanup can remove the last trace of a withdrawn record. The source's `repair_floor` then rises to the version that ended it. Someone who last read the source at a lower version has to compare everything it holds. The same applies when the source's `epoch` changes after a database is restored.
+
+Situations also have ordered events in `federation_outbox`, whether or not any peer subscribes. An event carries the public record as it was at that change. The change and its event commit together. Set [`OPENCONDITIONS_EVENT_CLASSES`](configuration.md#storage-and-retention) to add features or offers. Readings have no events. Records stored before their class had events enter the journal when the federation service starts. Ingest removes events after 37 days.
+
+Catalogue changes can require a background reconciliation. A source that becomes restricted stops publishing changes immediately, and deletions still go to peers that might have copies. Interrupted reconciliation resumes on boot.
 
 ## Observations
 
@@ -52,7 +62,9 @@ The [registry](registry.md) decides which readings have history. `changeOnly` su
 
 In the production registry only `traffic.speed` retains history. Site speeds keep one day of raw readings. Lane and vehicle-class components only keep the latest. Hourly summaries retain count, range, mean and a 2 km/h histogram for 35 days by default. The daily retention setting applies only to properties configured for daily summaries.
 
-Rollup work waits six hours after a period ends. A reading that arrives later can enter raw history without contributing to the summary. Dropping whole partitions can leave some raw rows on disk beyond the requested window. Use [the series API](api.md) to check what a client can read. A request for unsupported history returns HTTP 400.
+Raw history is partitioned by UTC day. A day of speeds is cut further into 24 hours, so a poll writes to one small index and finished hours stay untouched. An hourly job creates partitions ahead of time. A speed dated after the next UTC day can become the latest reading but is left out of the history.
+
+Rollup work waits six hours after a period ends. A reading that arrives later can enter raw history without contributing to the summary. Ingest drops a whole day once its readings are past retention and the rollup has read them, so some raw rows stay on disk beyond the requested window. Use [the series API](api.md) to check what a client can read. A request for unsupported history returns HTTP 400.
 
 ### Write batches
 

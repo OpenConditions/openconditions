@@ -44,8 +44,8 @@ export interface SourceEntry {
  * (kept, because records still name it). One transaction, so a reader never
  * sees a half-synced catalogue. The basis a source's fusions were refreshed
  * under (`fusion_restricted`, `fusion_tier`, `fusion_licenses`) is left alone: where it no
- * longer matches, `refreshOutdatedFusions` refreshes them. So is the flag the federation
- * outbox reflects (`federation_restricted`): `reconcileFederation` catches it up.
+ * longer matches, `refreshOutdatedFusions` refreshes them. So is the flag a source's
+ * publication reflects (`source_publication.restricted`): `reconcileFederation` catches it up.
  * `restricted_since` is set when a source turns restricted, or is added so, kept
  * while it stays restricted, and cleared when it turns public. It is exact only because
  * this runs at boot before the scheduler starts, so no poll transaction straddles a flip.
