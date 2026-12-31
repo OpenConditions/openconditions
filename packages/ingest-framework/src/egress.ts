@@ -163,7 +163,27 @@ export async function assertResolvesToPublicIp(
   await resolvePublicIps(hostname, lookup);
 }
 
+/** One request about to leave: a redirect hop or a token exchange is one of its own. */
+export interface DispatchRequest {
+  host: string;
+  /** How long it may still take, its body included. */
+  timeoutMs: number;
+}
+
+/**
+ * Asked immediately before every request leaves, once its address is known.
+ * Rejecting keeps it from being sent. What it returns is called when the
+ * request certainly ended, with the response where there was one: its body was
+ * read, or given up and the connection closed. It is not called for a request cut
+ * off before its answer began, by its deadline or its caller, which the publisher
+ * may still be working on.
+ */
+export type DispatchGate = (request: DispatchRequest) => Promise<DispatchSettled>;
+export type DispatchSettled = (response?: Pick<Response, "status" | "headers">) => void;
+
 export interface FetchGuardOptions {
+  /** What every request, redirect hops included, has to pass before it is sent. */
+  dispatch?: DispatchGate;
   /** Exact local interpreters granted to this service, independent of the host allowlist. */
   osmQueryInterpreters?: ReadonlySet<string>;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
@@ -332,13 +352,23 @@ export function guardedFetch(
     const signal = callerSignal
       ? AbortSignal.any([controller.signal, callerSignal])
       : controller.signal;
+    const deadline = performance.now() + opts.timeoutMs;
     const timer = setTimeout(
       () => controller.abort(new Error(`fetch timed out after ${opts.timeoutMs}ms`)),
       opts.timeoutMs,
     );
     timer.unref();
     let agent: Agent | undefined;
+    let settled: DispatchSettled | undefined;
+    let answer: Response | undefined;
+    // Cut off without an answer, a request may still be at work where it went.
+    const settle = () => {
+      if (answer !== undefined || !signal.aborted) settled?.(answer);
+      settled = undefined;
+      answer = undefined;
+    };
     const finish = (failed = false) => {
+      settle();
       clearTimeout(timer);
       if (agent) {
         void (failed ? agent.destroy() : agent.close()).catch(() => {});
@@ -392,6 +422,14 @@ export function guardedFetch(
           },
         });
 
+        settled = await withinDeadline(
+          opts.dispatch?.({
+            host: destination.host,
+            timeoutMs: Math.max(0, deadline - performance.now()),
+          }) ?? Promise.resolve(undefined),
+          signal,
+        );
+        signal.throwIfAborted();
         const res = await withinDeadline(
           baseFetch(currentUrl, {
             ...currentInit,
@@ -402,11 +440,13 @@ export function guardedFetch(
           signal,
         );
 
+        answer = res;
         if (REDIRECT_STATUSES.has(res.status)) {
           const location = res.headers.get("location");
           void res.body?.cancel().catch(() => {});
           void agent.destroy().catch(() => {});
           agent = undefined;
+          settle();
           if (grantedQuery || currentInit.redirect === "error")
             throw new Error(`redirect refused fetching ${redact(currentUrl)}`);
           if (!location) {

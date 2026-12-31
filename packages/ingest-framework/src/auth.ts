@@ -8,7 +8,7 @@ import {
   resolveCredential,
 } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./catalog/types.js";
-import { guardedFetch, guardOptionsFromEnv } from "./egress.js";
+import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
 import { endpointFetch } from "./endpoint-budget.js";
 import { abortable } from "./fetch-transport.js";
 import type { AuthorizationCodeAuth, GrantRequest, OAuthGrants } from "./oauth-grant.js";
@@ -250,7 +250,8 @@ function oauthGrantFetch(
  * gates on {@link hasCredentials} first, so this only fires on misconfiguration).
  * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the
  * role's endpoint so the pinned mTLS transport applies its limits and
- * tolerant requests can acquire OAuth client tokens independently.
+ * tolerant requests can acquire OAuth client tokens independently, and the
+ * `dispatch` gate its requests pass, which `baseFetch` does not carry for it.
  */
 export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>): typeof fetch {
   const send = authorizedFetch(...args);
@@ -268,6 +269,7 @@ function authorizedFetch(
   now: () => number = Date.now,
   grants?: OAuthGrants,
   endpoint?: FeedEndpoint,
+  dispatch?: DispatchGate,
 ): typeof fetch {
   const auth = feed.auth;
   if (!auth || auth.kind === "none") return baseFetch;
@@ -312,6 +314,7 @@ function authorizedFetch(
       // fetch (the guard's default base), version-matched to its Agent.
       const ca = auth.ca ? credentials.optional(auth.ca) : undefined;
       const guard = guardOptionsFromEnv();
+      if (dispatch) guard.dispatch = dispatch;
       if (endpoint?.maxResponseBytes !== undefined)
         guard.maxBytes = Math.min(guard.maxBytes, endpoint.maxResponseBytes);
       if (endpoint?.timeoutSec !== undefined)

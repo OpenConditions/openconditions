@@ -1,6 +1,7 @@
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogResolver } from "./catalog/resolvers.js";
+import type { DispatchGate } from "./egress.js";
 import type { HeldPayload } from "./held.js";
 import type { ImpersonationOptions } from "./impersonate.js";
 import type { OAuthGrants } from "./oauth-grant.js";
@@ -163,6 +164,11 @@ export interface FetchOptions {
   cell?: Cell;
   /** Replaces the impersonating client and DNS lookup (tests). */
   impersonation?: ImpersonationOptions;
+  /**
+   * The gate of the transports the fetch opens itself, an impersonating client or
+   * one with a client certificate; the caller's base fetch carries its own.
+   */
+  dispatch?: DispatchGate;
   /** The payloads of the role a per-item (`each`) endpoint reads its ids from. */
   eachSource?: readonly Buffer[];
   /** The URL of each `eachSource` payload, same order: where a walk resolves its links. */
