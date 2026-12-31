@@ -67,8 +67,9 @@ const ANSWER_TIMEOUT_MS = 30_000;
 /** How often grants held are asked for again: well before half their time is over, when they are extended. */
 const RENEW_MS = 86_400_000;
 
-/** How long to wait before asking again for a source refused, or one not held for a reason of this instance's own. */
+/** How long to wait before asking again for a source refused. */
 const REFUSED_RETRY_MS = 10 * 60_000;
+/** The same for one not held for a reason of this instance's own, or of which nothing is published yet. */
 const UNHELD_RETRY_MS = 60_000;
 
 /** How often a grant that ended is still asked for erasures. */
@@ -248,7 +249,9 @@ export class PeerPull {
     const outcomes = await takeGrants(ctx, peer.instanceId, this.wanted, answer.value);
     for (const outcome of outcomes) this.#say(peer, outcome);
     this.#askedAt = this.#clock();
-    this.#retryMs = outcomes.some((o) => o.status === "refused" || o.status === "malformed")
+    this.#retryMs = outcomes.some(
+      (o) => (o.status === "refused" && o.reason !== "not_published") || o.status === "malformed",
+    )
       ? REFUSED_RETRY_MS
       : UNHELD_RETRY_MS;
     for (const outcome of outcomes) {
