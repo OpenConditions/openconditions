@@ -42,7 +42,7 @@ const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).
 const PAYLOAD = Buffer.from('{"stations":[]}');
 const INDEX = Buffer.from("opaque index bytes");
 const ARTIFACT = sha256("the artifact");
-export const INVOCATION = "7f0c";
+const INVOCATION = "7f0c";
 
 /** The exchange a `child` case answers. */
 export const EXCHANGE = {
@@ -87,6 +87,7 @@ const invoke = {
   slot: "charging/ocpi",
   operation: "decode",
   mode: "full",
+  roles: ["main"],
   feed: { id: "xx-example-charging", format: "ocpi", freshnessWindowSec: 900 },
   facts: { fetchedAt: "2026-12-31T08:30:00.000+01:00", cadenceSec: 300 },
   inputs: [
@@ -107,6 +108,7 @@ const reference = {
   ...invoke,
   slot: "roads/datex2-measured",
   mode: "reference",
+  roles: ["sites"],
   decoder: "datex2-sites",
   inputs: [
     {
@@ -131,6 +133,7 @@ const plan = {
   slot: "hazards/geonet",
   operation: "plan",
   mode: undefined,
+  roles: undefined,
   receipts: [
     {
       operation: "window",

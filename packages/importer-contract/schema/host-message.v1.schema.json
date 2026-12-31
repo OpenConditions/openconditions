@@ -370,6 +370,15 @@
                 "reference"
               ]
             },
+            "roles": {
+              "maxItems": 256,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
             "decoder": {
               "type": "string",
               "minLength": 1,
@@ -386,7 +395,8 @@
             "limits",
             "deadline",
             "operation",
-            "mode"
+            "mode",
+            "roles"
           ],
           "additionalProperties": false
         },

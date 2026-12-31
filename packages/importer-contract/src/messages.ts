@@ -154,6 +154,11 @@ const invokeSchema = z.discriminatedUnion("operation", [
     ...invokeBase,
     operation: z.literal("decode"),
     mode: z.enum(DECODE_MODES),
+    /**
+     * The payload roles this decode is given. One without an input answered
+     * nothing, which a reader may tell from a role the feed does not have.
+     */
+    roles: z.array(roleSchema).max(256),
     /** The table to compile, in `reference` mode. */
     decoder: decoder.optional(),
   }),

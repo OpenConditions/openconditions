@@ -103,8 +103,8 @@ export interface StateDescriptor {
 
 /**
  * Where a decode runs: beside other small jobs, alone among the large ones, or
- * in the child that keeps a stream's reference tables. A small slot whose
- * payloads reach the large size moves to the large lane.
+ * in the child that keeps a stream's reference tables. A small slot's decode
+ * moves to the large lane when its inputs outgrow a small child's heap.
  */
 export type Lane = "small" | "large" | "stream";
 
