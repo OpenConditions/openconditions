@@ -119,9 +119,9 @@ describe("roles created before the first migrate", () => {
     await ingest`
       INSERT INTO conditions.segment_speed
         (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier,
-         contributing, is_estimated, observed_at, updated_at, permission_licenses)
+         contributing, is_estimated, observed_at, permission_licenses)
       VALUES (0, 1, '500:f', 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false,
-        now(), now(), ARRAY['CC0-1.0'])`;
+        now(), ARRAY['CC0-1.0'])`;
     // As OpenMapX serves the tile: Martin's login may call only a function in
     // the schema tiles, which runs as the tile owner and calls segment_flow.
     // PostGIS stays in public here, as in the plain image.

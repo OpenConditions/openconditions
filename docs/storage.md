@@ -66,6 +66,10 @@ Raw history is partitioned by UTC day. A day of speeds is cut further into 24 ho
 
 Rollup work waits six hours after a period ends. A reading that arrives later can enter raw history without contributing to the summary. Ingest drops a whole day once its readings are past retention and the rollup has read them, so some raw rows stay on disk beyond the requested window. Use [the series API](api.md) to check what a client can read. A request for unsupported history returns HTTP 400.
 
+### Speeds on road segments
+
+Every five minutes ingest derives the speeds for maps and routing from the latest readings into `segment_speed`. It writes only the intervals that changed, including those with just a newer observation time, credit or permission, and removes the ones that ended. `segment_speed_publication` says when the last refresh completed, on which road graph and whether it includes travel times. The speeds and this record commit together. Use `published_at` to judge how current unchanged speeds are.
+
 ### Write batches
 
 A poll can contain up to 100,000 records of a class and, by default, one million observations. An over-limit poll leaves the previous publication intact. [Write batch size](configuration.md) limits rows per bulk statement inside the transaction. Lower it on each affected process if large records exhaust PostgreSQL memory. Check that the poll still fits its interval. The setting doesn't bound bytes, index work or statements that send only IDs.

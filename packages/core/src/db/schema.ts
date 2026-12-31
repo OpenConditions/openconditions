@@ -295,7 +295,6 @@ export const travelTimeSpeed = conditionsSchema.table(
     seriesId: bigint("series_id", { mode: "bigint" }).notNull(),
     /** The definition of the route it was derived for: a row of an earlier one is not served. */
     definitionHash: text("definition_hash").notNull(),
-    graphGeneration: text("graph_generation").notNull(),
     currentKph: doublePrecision("current_kph").notNull(),
     freeFlowKph: doublePrecision("free_flow_kph"),
     los: text("los").notNull(),
@@ -304,7 +303,6 @@ export const travelTimeSpeed = conditionsSchema.table(
     permissionLicenses: text("permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (t) => [
     check(
@@ -483,7 +481,6 @@ export const segmentSpeed = conditionsSchema.table(
     /** Exact captured permission IDs; null means missing evidence and is never public. */
     permissionLicenses: text("permission_licenses").array(),
     observedAt: timestamp("observed_at", { withTimezone: true }),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (t) => [
     check(
@@ -500,6 +497,25 @@ export const segmentSpeed = conditionsSchema.table(
       sql.raw(enumCheckSql("confidence", SEGMENT_SPEED_CONFIDENCES)),
     ),
   ],
+);
+
+/**
+ * The last completed refresh of `segment_speed` and `travel_time_speed`,
+ * written in the transaction that brought both to it. A refresh leaves the rows
+ * that still hold untouched, so what it says of all of them is kept here: they
+ * were as current as the readings of `published_at`.
+ */
+export const segmentSpeedPublication = conditionsSchema.table(
+  "segment_speed_publication",
+  {
+    singleton: boolean("singleton").primaryKey().default(true),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    /** The road graph the travel times were derived on; null without one in use. */
+    graphGeneration: text("graph_generation"),
+    /** Whether `travel_time_speed` is of this refresh. If not, none of its rows may be served. */
+    travelTimesReady: boolean("travel_times_ready").notNull(),
+  },
+  (t) => [check("segment_speed_publication_singleton_check", sql`${t.singleton} IS TRUE`)],
 );
 
 /**

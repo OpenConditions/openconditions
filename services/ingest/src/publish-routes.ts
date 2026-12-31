@@ -673,7 +673,7 @@ export function registerPublishRoutes(
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               ${
                 includeSites
-                  ? `sp.speed_sites::text[] AS "speedSites", sp.updated_at AS "refreshedAt", NULL::timestamptz AS "validUntil",
+                  ? `sp.speed_sites::text[] AS "speedSites", (SELECT published_at FROM conditions.segment_speed_publication) AS "refreshedAt", NULL::timestamptz AS "validUntil",
                  sp.native_field_sources #>> '{speed,0}' AS "speedSource",`
                   : ""
               }

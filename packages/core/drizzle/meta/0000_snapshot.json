@@ -1,5 +1,5 @@
 {
-  "id": "e7060413-3352-4228-a161-de152dbbed87",
+  "id": "5914db41-8184-47fb-a21f-b467735ccb67",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -6344,12 +6344,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
         }
       },
       "indexes": {},
@@ -6378,6 +6372,49 @@
         "segment_speed_confidence_check": {
           "name": "segment_speed_confidence_check",
           "value": "\"confidence\" IN ('measured', 'estimated')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.segment_speed_publication": {
+      "name": "segment_speed_publication",
+      "schema": "conditions",
+      "columns": {
+        "singleton": {
+          "name": "singleton",
+          "type": "boolean",
+          "primaryKey": true,
+          "notNull": true,
+          "default": true
+        },
+        "published_at": {
+          "name": "published_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "graph_generation": {
+          "name": "graph_generation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "travel_times_ready": {
+          "name": "travel_times_ready",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "segment_speed_publication_singleton_check": {
+          "name": "segment_speed_publication_singleton_check",
+          "value": "\"conditions\".\"segment_speed_publication\".\"singleton\" IS TRUE"
         }
       },
       "isRLSEnabled": false
@@ -7408,12 +7445,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "graph_generation": {
-          "name": "graph_generation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "current_kph": {
           "name": "current_kph",
           "type": "double precision",
@@ -7452,12 +7483,6 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true

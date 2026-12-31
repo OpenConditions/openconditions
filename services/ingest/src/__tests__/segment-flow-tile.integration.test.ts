@@ -48,8 +48,8 @@ beforeAll(async () => {
       'motorway', 1000, 5, 100, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
+    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW})`;
   await sql`UPDATE conditions.segment_speed SET permission_licenses=ARRAY['CC0-1.0']`;
 });
 
@@ -105,8 +105,8 @@ it("clips the actual tile to the measured part of a long way", async () => {
     (segment_id,way_id,dir,geom,highway,length_m,min_zoom,computed_at)
     VALUES ('88:f',88,'f',ST_GeomFromText('LINESTRING(4.0 52.1,5.1 52.1)',4326),'primary',76000,5,${NOW})`;
   await sql`INSERT INTO conditions.segment_speed
-    (segment_id,current_kph,los,confidence,from_fraction,to_fraction,permission_licenses,updated_at)
-    VALUES ('88:f',15,'queuing','measured',0.8,1,ARRAY['CC0-1.0'],${NOW})`;
+    (segment_id,current_kph,los,confidence,from_fraction,to_fraction,permission_licenses)
+    VALUES ('88:f',15,'queuing','measured',0.8,1,ARRAY['CC0-1.0'])`;
   const at = async (lon: number) => {
     const [row] = await sql`SELECT conditions.segment_flow(12,
        floor((${lon}::float8+180)/360*4096)::int,

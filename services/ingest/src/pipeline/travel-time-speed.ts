@@ -60,23 +60,23 @@ function readingRejection(now: string): string {
 
 /**
  * The derived speeds `tt` the routing feed may carry now, as the joins and
- * conditions of a query over them. Each has to be of the refresh that wrote
- * the measured speeds now stored, of the graph now active and of the present
+ * conditions of a query over them. They have to be of the refresh that
+ * completed last (`p`) and of the graph now active, each of the present
  * definition of its route, and the reading now in effect has to qualify still.
  * A newer reading that does leaves the speed standing until the next refresh.
  * Each lookup is by key, for the few thousand rows a refresh derives at most.
  */
 const SERVED_TRAVEL_TIMES = `
+    JOIN conditions.segment_speed_publication p ON p.singleton AND p.travel_times_ready
     JOIN conditions.road_graph_state g
-      ON g.singleton AND g.status='ready' AND g.generation=tt.graph_generation
+      ON g.singleton AND g.status='ready' AND g.generation=p.graph_generation
     JOIN conditions.observation_latest l ON l.series_id=tt.series_id
     JOIN conditions.feature f ON f.id=l.feature_id AND f.tombstoned_at IS NULL
       AND f.content_hash=tt.definition_hash
     JOIN conditions.travel_time_binding b ON b.feature_id=f.id
-      AND b.definition_hash=tt.definition_hash AND b.graph_generation=tt.graph_generation
+      AND b.definition_hash=tt.definition_hash AND b.graph_generation=g.generation
       AND b.rules_version=${TRAVEL_TIME_RULES_VERSION} AND b.reason IS NULL
     WHERE tt.expires_at > now()
-      AND tt.updated_at = COALESCE((SELECT max(updated_at) FROM conditions.segment_speed), tt.updated_at)
       AND ${readingRejection("now()")} IS NULL`;
 
 function travelTimeLos(speed: string, freeFlow: string): string {
@@ -97,10 +97,10 @@ function travelTimeLos(speed: string, freeFlow: string): string {
  * a uniform speed exact at congestion thresholds. Never round a gap away.
  */
 export function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
-  const chain = `PARTITION BY segment_id, contributing, observed_at, updated_at, permission_licenses
+  const chain = `PARTITION BY segment_id, contributing, observed_at, permission_licenses
         ORDER BY from_fraction`;
   return `(WITH eligible AS MATERIALIZED (
-      SELECT tt.*, LEAST(tt.expires_at,l.expires_at,l.effective_until + make_interval(mins => ${READING_LIFETIME_MIN})) AS deadline, rs.way_id, rs.dir, rs.length_m,
+      SELECT tt.*, p.published_at, LEAST(tt.expires_at,l.expires_at,l.effective_until + make_interval(mins => ${READING_LIFETIME_MIN})) AS deadline, rs.way_id, rs.dir, rs.length_m,
         CASE WHEN tt.from_fraction > 0 OR tt.to_fraction < 1 THEN
           ST_LineSubstring(rs.geom, tt.from_fraction, tt.to_fraction) END AS path
       FROM conditions.travel_time_speed tt
@@ -124,7 +124,7 @@ export function travelTimeRowsSql(scope: Scope, includeSites: boolean): string {
     SELECT true, way_id, dir, CASE WHEN complete THEN kph ELSE current_kph END, free_flow_kph,
       CASE WHEN complete THEN ${travelTimeLos("kph", "free_flow_kph")} ELSE los END,
       permission_licenses, from_fraction, CASE WHEN complete THEN 1 ELSE to_fraction END,
-      ${includeSites ? "CASE WHEN complete THEN sites ELSE ARRAY[series_id::text] END, updated_at, CASE WHEN complete THEN first_deadline ELSE deadline END, contributing[1]," : ""}
+      ${includeSites ? "CASE WHEN complete THEN sites ELSE ARRAY[series_id::text] END, published_at, CASE WHEN complete THEN first_deadline ELSE deadline END, contributing[1]," : ""}
       CASE WHEN NOT complete THEN ST_AsGeoJSON(path)::jsonb->'coordinates' END
     FROM speeds WHERE NOT complete OR from_fraction = 0)`;
 }
@@ -164,7 +164,7 @@ export async function deriveTravelTimeSpeeds(
       SELECT id FROM conditions.source WHERE domain='roads' AND product='traveltimes'
     ), judged AS MATERIALIZED (
       SELECT f.id AS feature_id, f.source_id, l.series_id, l.contributor_receipt_id,
-        l.effective_until AS observed_at, l.expires_at, b.length_m, b.spans, b.graph_generation, b.definition_hash,
+        l.effective_until AS observed_at, l.expires_at, b.length_m, b.spans, b.definition_hash,
         3.6 * b.length_m / NULLIF(l.value_num,0) AS kph,
         CASE WHEN b.feature_id IS NULL THEN 'not_attempted'
           WHEN b.reason IS NOT NULL THEN b.reason
@@ -241,14 +241,14 @@ export async function deriveTravelTimeSpeeds(
       FROM judged j
     ), derived AS (
       INSERT INTO conditions.travel_time_speed
-        (segment_id, from_fraction, to_fraction, series_id, definition_hash, graph_generation, current_kph,
-         free_flow_kph, los, contributing, permission_licenses, observed_at, expires_at, updated_at)
+        (segment_id, from_fraction, to_fraction, series_id, definition_hash, current_kph,
+         free_flow_kph, los, contributing, permission_licenses, observed_at, expires_at)
       SELECT s.segment_id, COALESCE(i.boundary, s.from_fraction), s.to_fraction,
-        d.series_id, d.definition_hash, d.graph_generation, d.kph,
+        d.series_id, d.definition_hash, d.kph,
         rs.free_flow_kph,
         ${sql.unsafe(travelTimeLos("d.kph", "rs.free_flow_kph"))},
         d.contributing, d.permission_licenses, d.observed_at,
-        LEAST(d.expires_at, d.observed_at + make_interval(mins => ${READING_LIFETIME_MIN})), ${at}
+        LEAST(d.expires_at, d.observed_at + make_interval(mins => ${READING_LIFETIME_MIN}))
       FROM decided d JOIN spans s USING (feature_id)
       JOIN conditions.road_segment rs USING (segment_id)
       LEFT JOIN intersections i ON i.comparable AND i.adjacent AND i.segment_id=s.segment_id AND i.downstream=s.feature_id

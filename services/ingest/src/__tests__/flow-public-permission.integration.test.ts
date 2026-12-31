@@ -85,7 +85,7 @@ it("withholds captured restricted upstream speed and its propagated estimate fro
   await seedSpeed("a", [{ publisher: "Restricted authority", license: "ODbL-1.0" }]);
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const app = Fastify();
   registerScope(app, TOKEN);
   registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
@@ -116,7 +116,7 @@ it("uses exact acquired permission IDs and reevaluates the current classifier wi
   await sql`UPDATE conditions.observation_latest SET template=jsonb_set(template,'{provenance,upstream}','[{"publisher":"Later metadata","license":"ODbL-1.0"}]'::jsonb)`;
   await writeSensorObservations(sql, () => NOW);
   await fuseSegmentSpeed(sql, () => NOW);
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const held =
     await sql`SELECT permission_licenses FROM conditions.segment_speed ORDER BY segment_id`;
   expect(held.map((row) => [...row.permission_licenses].sort())).toEqual([

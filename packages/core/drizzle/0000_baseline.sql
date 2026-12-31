@@ -853,11 +853,18 @@ CREATE TABLE "conditions"."segment_speed" (
 	"field_lineage_complete" jsonb,
 	"permission_licenses" text[],
 	"observed_at" timestamp with time zone,
-	"updated_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "segment_speed_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction"),
 	CONSTRAINT "segment_speed_extent_check" CHECK (0 <= "conditions"."segment_speed"."from_fraction" AND "conditions"."segment_speed"."from_fraction" <= "conditions"."segment_speed"."to_fraction" AND "conditions"."segment_speed"."to_fraction" <= 1),
 	CONSTRAINT "segment_speed_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown')),
 	CONSTRAINT "segment_speed_confidence_check" CHECK ("confidence" IN ('measured', 'estimated'))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."segment_speed_publication" (
+	"singleton" boolean PRIMARY KEY DEFAULT true NOT NULL,
+	"published_at" timestamp with time zone NOT NULL,
+	"graph_generation" text,
+	"travel_times_ready" boolean NOT NULL,
+	CONSTRAINT "segment_speed_publication_singleton_check" CHECK ("conditions"."segment_speed_publication"."singleton" IS TRUE)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."sensor_baseline" (
@@ -1015,7 +1022,6 @@ CREATE TABLE "conditions"."travel_time_speed" (
 	"to_fraction" double precision NOT NULL,
 	"series_id" bigint NOT NULL,
 	"definition_hash" text NOT NULL,
-	"graph_generation" text NOT NULL,
 	"current_kph" double precision NOT NULL,
 	"free_flow_kph" double precision,
 	"los" text NOT NULL,
@@ -1023,7 +1029,6 @@ CREATE TABLE "conditions"."travel_time_speed" (
 	"permission_licenses" text[],
 	"observed_at" timestamp with time zone NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
-	"updated_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "travel_time_speed_pkey" PRIMARY KEY("segment_id","from_fraction","to_fraction"),
 	CONSTRAINT "travel_time_speed_extent_check" CHECK (0 <= "conditions"."travel_time_speed"."from_fraction" AND "conditions"."travel_time_speed"."from_fraction" < "conditions"."travel_time_speed"."to_fraction" AND "conditions"."travel_time_speed"."to_fraction" <= 1),
 	CONSTRAINT "travel_time_speed_los_check" CHECK ("los" IN ('free_flow', 'heavy', 'queuing', 'stationary', 'blocked', 'unknown'))

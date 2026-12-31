@@ -41,6 +41,7 @@ export {
   segmentObservation,
   segmentProfile,
   segmentSpeed,
+  segmentSpeedPublication,
   sensorBaseline,
   sensorSegment,
   sourceStatus,

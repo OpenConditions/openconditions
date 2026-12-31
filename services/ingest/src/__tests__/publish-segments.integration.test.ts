@@ -71,8 +71,8 @@ beforeAll(async () => {
       'primary', NULL, 1000, 5, 110, ${NOW})`;
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
-    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
+    VALUES (0, 1, ${SEGMENT_ID}, 50, 100, 0.5, 'heavy', 'measured', 'sensor', ARRAY['test-source'], false, ${NOW})`;
 
   await syncSources(sql, [
     {
@@ -91,9 +91,11 @@ beforeAll(async () => {
   ]);
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
     VALUES (0, 1, ${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
-      ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW}, ${NOW})`;
+      ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW})`;
+  await sql`INSERT INTO conditions.segment_speed_publication (published_at, travel_times_ready)
+    VALUES (${NOW}, false)`;
 
   // A profiled segment with both daytime (07-19) and nighttime buckets --
   // proves `hourly` is assembled at the right dow*24+tod_hour indices and
@@ -408,12 +410,12 @@ describe("GET /segments/profiles.json", () => {
 
 it("clips public geometry and routes partial links without promoting point counters", async () => {
   await sql`INSERT INTO conditions.segment_speed
-    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses,updated_at)
-    VALUES ('700:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0'],${NOW}),
-           ('700:f',0.5,0.5,80,'free_flow','measured',ARRAY['test-source'],ARRAY['CC0-1.0'],${NOW})`;
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,contributing,permission_licenses)
+    VALUES ('700:f',0.25,0.75,30,'heavy','measured',ARRAY['test-source'],ARRAY['CC0-1.0']),
+           ('700:f',0.5,0.5,80,'free_flow','measured',ARRAY['test-source'],ARRAY['CC0-1.0'])`;
   await sql`INSERT INTO conditions.segment_speed
-    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses,updated_at)
-    VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'],${NOW})`;
+    (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses)
+    VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'])`;
   await withApp(TOKEN, async (app) => {
     const scoped = await app.inject({ url: "/segments/speed.csv" });
     expect(scoped.body.split("\n")).toEqual(

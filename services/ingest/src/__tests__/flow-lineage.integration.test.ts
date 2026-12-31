@@ -111,7 +111,7 @@ it("captures only selected field suppliers, parent notices, and all native right
 });
 it("propagates the speed receipt but recomputes ratio with target OSM free flow", async () => {
   await fuseSegmentSpeed(sql, () => NOW);
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [row] = await sql`SELECT * FROM conditions.segment_speed WHERE segment_id='2:f'`;
   expect(row!.field_sources).toEqual({
     speed: ["parent-a"],
@@ -254,7 +254,7 @@ it("preserves legacy speed values while omitting unproven propagated ratio and L
   await sql`INSERT INTO conditions.road_segment
     (segment_id,way_id,dir,geom,highway,ref,length_m,min_zoom,free_flow_kph,computed_at)
     VALUES ('6:f',6,'f',ST_GeomFromText('LINESTRING(5.11 52.1,5.115 52.1)',4326),'motorway','A',1000,5,120,${NOW})`;
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [row] =
     await sql`SELECT current_kph,speed_ratio,field_sources FROM conditions.segment_speed WHERE segment_id='6:f'`;
   expect(row!.current_kph).toBe(20);
@@ -379,7 +379,7 @@ it("declared-only measured confidence credits the worst LOS ties and propagated 
   await sql`INSERT INTO conditions.road_segment
     (segment_id,way_id,dir,geom,highway,ref,length_m,min_zoom,free_flow_kph,computed_at)
     VALUES ('8:f',8,'f',ST_GeomFromText('LINESTRING(5.11 52.1,5.12 52.1)',4326),'motorway','confidence',1000,5,NULL,${NOW})`;
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [estimated] =
     await sql`SELECT confidence,speed_ratio,field_sources FROM conditions.segment_speed WHERE segment_id='8:f'`;
   expect(estimated!.confidence).toBe("estimated");
@@ -402,7 +402,7 @@ it("does not invent precise lineage for a legacy raw non-sensor observation duri
   expect(measured!.speed_ratio).toBe(0.4);
   expect(measured!.contributing).toEqual(["child-a"]);
   expect(measured!.field_sources).toEqual({ geometry: ["openstreetmap"] });
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   const [estimated] =
     await sql`SELECT current_kph,field_sources FROM conditions.segment_speed WHERE segment_id='10:f'`;
   expect(estimated!.current_kph).toBe(40);

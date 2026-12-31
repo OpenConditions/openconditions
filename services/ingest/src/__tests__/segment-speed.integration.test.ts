@@ -75,9 +75,9 @@ async function seedMeasuredSpeed(
     ratio >= 0.85 ? "free_flow" : ratio >= 0.5 ? "heavy" : ratio >= 0.15 ? "queuing" : "stationary";
   await sql`
     INSERT INTO conditions.segment_speed
-      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at, updated_at)
+      (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
     VALUES (0, 1, ${segmentId}, ${currentKph}, ${freeFlowKph}, ${ratio}, ${los},
-      'measured', 'sensor', ARRAY['test-source'], false, ${NOW}, ${NOW})`;
+      'measured', 'sensor', ARRAY['test-source'], false, ${NOW})`;
 }
 
 async function seedObservation(
@@ -352,7 +352,7 @@ describe("propagateSegmentSpeed", () => {
     // -- endpoint-adjacent to A but ~180 degrees off bearing, must be rejected.
     await seedRefSegment("903:f", 903, "b", "prop-a1", "LINESTRING(5.1 52.0, 5.0 52.0)", 100);
 
-    await propagateSegmentSpeed(sql, () => NOW);
+    await propagateSegmentSpeed(sql);
 
     const b = await sql<
       {
@@ -389,7 +389,7 @@ describe("propagateSegmentSpeed", () => {
     // Stale-estimate regression: once A's own measurement is gone, re-running
     // must clear B's estimate rather than let it survive forever via ON CONFLICT DO NOTHING.
     await sql`DELETE FROM conditions.segment_speed WHERE segment_id = '900:f'`;
-    await propagateSegmentSpeed(sql, () => NOW);
+    await propagateSegmentSpeed(sql);
 
     const bAfter =
       await sql`SELECT segment_id FROM conditions.segment_speed WHERE segment_id = '901:f'`;
@@ -414,7 +414,7 @@ describe("propagateSegmentSpeed", () => {
       4000,
     );
 
-    await propagateSegmentSpeed(sql, () => NOW);
+    await propagateSegmentSpeed(sql);
 
     const b = await sql`SELECT segment_id FROM conditions.segment_speed WHERE segment_id = '911:f'`;
     expect(b).toHaveLength(0);
@@ -440,7 +440,7 @@ describe("propagateSegmentSpeed", () => {
       120,
     );
 
-    await propagateSegmentSpeed(sql, () => NOW);
+    await propagateSegmentSpeed(sql);
 
     const p = await sql`SELECT segment_id FROM conditions.segment_speed WHERE segment_id = '921:f'`;
     expect(p).toHaveLength(0);
@@ -582,7 +582,7 @@ it("does not lend a partial speed to the next road", async () => {
   await seedRefSegment("981:f", 981, "f", "short", "LINESTRING(6.1 52.0,6.11 52.0)", 100);
   await seedMeasuredSpeed("980:f", 20, 100);
   await sql`UPDATE conditions.segment_speed SET from_fraction=0.3,to_fraction=0.6 WHERE segment_id='980:f'`;
-  await propagateSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
   expect(
     await sql`SELECT current_kph FROM conditions.segment_speed WHERE segment_id='981:f'`,
   ).toEqual([]);

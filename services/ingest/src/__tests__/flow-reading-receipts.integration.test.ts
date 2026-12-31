@@ -151,7 +151,7 @@ it("keeps numeric upstream receipts through flow selection and propagation after
   await changedCatalogue();
   await writeSensorObservations(sql, () => LATER);
   await fuseSegmentSpeed(sql, () => LATER);
-  await propagateSegmentSpeed(sql, () => LATER);
+  await propagateSegmentSpeed(sql);
   const rows =
     await sql`SELECT segment_id,field_contributors,field_lineage_complete FROM conditions.segment_speed WHERE segment_id IN ('21:f','22:f') ORDER BY segment_id`;
   expect(rows).toHaveLength(2);
@@ -247,7 +247,7 @@ it("retains each acquired input receipt when only one of two sensor readings cha
   await acquire([{ site: "b", speed: 80, at: LATER }]);
   await writeSensorObservations(sql, () => LATER);
   await fuseSegmentSpeed(sql, () => LATER);
-  await propagateSegmentSpeed(sql, () => LATER);
+  await propagateSegmentSpeed(sql);
   const [measured] = await sql`SELECT * FROM conditions.segment_speed WHERE segment_id='21:f'`;
   expect(measured!.current_kph).toBe(60);
   expect(measured!.contributing).toEqual(["child-a"]);
