@@ -10,7 +10,7 @@ import {
   recId,
   xmlNodeToArray,
 } from "@openconditions/datex2";
-import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework";
+import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework/importer";
 import {
   datexClassification,
   datexDiscriminator,

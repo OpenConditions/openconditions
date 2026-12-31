@@ -1,6 +1,6 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import {

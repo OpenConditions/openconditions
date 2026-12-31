@@ -11,8 +11,8 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import { connectorStatusDraft, type EvseInput, type EvseStatus, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveNumber, type Raw, text, unplacedReason } from "./raw.js";
@@ -76,7 +76,7 @@ function devicesOf(placemark: unknown): Raw[] {
  * connector state outside the OCPP states is no reading and counted.
  */
 export function parseChargy(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

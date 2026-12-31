@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
+import { inspectSnapshotCompleteness } from "../importers/child/snapshot-inspection.js";
 
 describe("qualified CSV inventory publication", () => {
   const snapshot = {

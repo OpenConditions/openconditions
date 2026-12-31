@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { FlowOutput, FlowSites } from "../flow-output.js";
 import { parseHkDetectors } from "../hk.js";
 import { parseMivConfig } from "../miv.js";
-import { measuredDataReader } from "../parse.js";
 import { parsePredefinedLocations } from "../predefined-locations.js";
 import { parseDatexSiteTable } from "../siteTable.js";
 import { parseBcnTramsStations } from "../stations-bcn.js";
@@ -11,6 +10,7 @@ import { parseFintrafficStations } from "../stations-fintraffic.js";
 import { parseWebtrisSites } from "../stations-webtris.js";
 import { CTX, fixture, flowFeed, flows, NOW, text } from "./flow-fixtures.js";
 import { json, sealGolden } from "./helpers/golden.js";
+import { measuredDataReader } from "./helpers/readers.js";
 
 /**
  * Golden fixtures for every flow format: the source fixture goes through
@@ -170,9 +170,7 @@ describe("measurement golden fixtures", () => {
     for (const size of [1, 7, 64, 1000]) {
       const reader = measuredDataReader(feed, sites, CTX);
       for (let i = 0; i < doc.length; i += size) reader.write(doc.subarray(i, i + size));
-      const { failed, ...streamed } = reader.close();
-      expect(failed).toBe(false);
-      expect(streamed).toEqual(buffered);
+      expect(reader.close()).toEqual(buffered);
     }
   });
 });

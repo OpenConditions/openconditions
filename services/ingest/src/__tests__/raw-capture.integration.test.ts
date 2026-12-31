@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync, zstdDecompressSync } from "node:zlib";
+import { WINDOW_BYTES } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   createFetchState,
@@ -162,8 +163,9 @@ describe("raw payload capture", () => {
   it("discards a partial archive when the parser stops reading before EOF", async () => {
     const times = feed("nl-ndw-traveltimes", { rights: affirmed });
     const routes = readFileSync(path.join(FIXTURES, "ndw-travel-times/routes.xml"));
-    // A wrong publication fails in the first decoded chunk, with more still to come.
-    const invalid = Buffer.from(`<payload>${" ".repeat(128 * 1024)}</payload>`);
+    // A wrong publication fails in the first decoded chunk. The rest is far more
+    // than may be on its way to a reader that takes nothing more.
+    const invalid = Buffer.from(`<payload>${" ".repeat(4 * WINDOW_BYTES)}</payload>`);
     let written = 0;
     const result = await poll(
       times,

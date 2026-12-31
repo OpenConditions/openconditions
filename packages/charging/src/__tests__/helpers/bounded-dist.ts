@@ -1,8 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { expect } from "vitest";
 
-/** `timeout` is part of the bound: raise it where the script checks memory, not time. */
-export function expectBoundedParse(script: string, data: string, timeout = 2000) {
+/** Runs a script against a built entry in a small heap. `timeout` is part of the bound: raise it where the script checks memory, not time. */
+export function expectBoundedParse(
+  script: string,
+  data: string,
+  timeout = 2000,
+  entry: "index" | "readers" = "index",
+) {
   const result = spawnSync(
     process.execPath,
     [
@@ -10,7 +15,7 @@ export function expectBoundedParse(script: string, data: string, timeout = 2000)
       "--input-type=module",
       "-e",
       script,
-      new URL("../../../dist/index.js", import.meta.url).href,
+      new URL(`../../../dist/${entry}.js`, import.meta.url).href,
       data,
     ],
     { encoding: "utf8", timeout, maxBuffer: 4096 },

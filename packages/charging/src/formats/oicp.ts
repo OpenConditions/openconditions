@@ -6,12 +6,12 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import { CONNECTOR_POWER_TYPES, OICP_EVSE_STATUSES } from "@openconditions/model-charging";
 import { colocateSites } from "../colocate.js";
 import type { EnergyMixInput } from "../energy-mix.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
 import { lookup, own } from "../records.js";
 import {
@@ -544,7 +544,7 @@ function statusRecords(doc: unknown): unknown[] {
  * `unknown_value`.
  */
 export function parseOicp(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -609,7 +609,7 @@ export function parseOicp(
  * status, or with a status outside OICP's list, is no reading and counted.
  */
 export function parseOicpStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

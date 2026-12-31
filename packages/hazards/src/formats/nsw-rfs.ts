@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
+import type {
+  FeedPayloads,
+  ParseContext,
+  ParseOutput,
+} from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
@@ -9,7 +13,7 @@ import { isRepeatableCap } from "../cap/repeatable.js";
 import { capDrafts, capInstant } from "../cap/situations.js";
 import type { CapAlert } from "../cap/types.js";
 import { CAP_1_2_NAMESPACE, readCapXml } from "../cap/xml.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { isRecord } from "../records.js";
 
 const DE = "urn:oasis:names:tc:emergency:EDXL:DE:1.0";
@@ -166,7 +170,7 @@ function text(nodes: Node[], key: string): string {
 }
 
 export function parseNswRfs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingUserGroup } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
@@ -301,7 +301,7 @@ function featuresOf(body: Buffer): SbbFeature[] {
  * without that area.
  */
 export function parseSbb(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

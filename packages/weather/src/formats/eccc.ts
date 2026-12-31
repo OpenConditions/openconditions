@@ -7,51 +7,13 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import { instantOf, isRecord, jsonOf, lonLat, stationFeatureId, utcInstant } from "../records.js";
 import { reading, stationDraft } from "../station.js";
+import { ECCC_MEASUREMENTS } from "./eccc-measurements.js";
 
 const DATASET = "msc-observation-atmospheric-surface_weather-ca-1.1-ascii";
-export const ECCC_MEASUREMENTS = [
-  {
-    field: "air_temp",
-    property: "weather.air_temperature",
-    unit: "°C",
-    modelUnit: "Cel",
-    min: -100,
-    max: 70,
-  },
-  { field: "rel_hum", property: "weather.humidity", unit: "%", modelUnit: "%", min: 0, max: 100 },
-  {
-    field: "avg_wnd_spd_10m_pst10mts",
-    property: "weather.wind_speed",
-    unit: "km/h",
-    modelUnit: "m/s",
-    min: 0,
-    max: 500,
-    windowSec: 600,
-  },
-  {
-    field: "avg_wnd_dir_10m_pst10mts",
-    property: "weather.wind_direction",
-    unit: "°",
-    modelUnit: "deg",
-    min: 0,
-    max: 360,
-    windowSec: 600,
-  },
-  {
-    field: "pcpn_amt_pst1hr",
-    property: "weather.precipitation_amount",
-    unit: "mm",
-    modelUnit: "mm",
-    min: 0,
-    max: 2000,
-    windowSec: 3600,
-  },
-] as const;
-
 const text = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined;
 const identity = (v: unknown): string | undefined => {
@@ -108,7 +70,7 @@ function notices(p: Record<string, unknown>): string | undefined {
 }
 
 export function parseEcccStatus(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,
@@ -261,7 +223,7 @@ export function parseEcccStatus(
 }
 
 export function parseEccc(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

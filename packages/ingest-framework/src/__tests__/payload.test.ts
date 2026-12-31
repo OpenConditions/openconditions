@@ -5,7 +5,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { zstdDecompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DigestTee, digestPayload, fsRawPayloadSink, readRawPayload } from "../payload.js";
+import { digestPayload } from "../digest.js";
+import { DigestTee, fsRawPayloadSink, readRawPayload } from "../payload.js";
 
 const BODY = Buffer.from("<d2LogicalModel>".repeat(1000));
 const SHA = "599fef382eb33850d220f9c4a55762fab897d3eb2cc6020b01ebdd97f57b37e7";

@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { LineString } from "geojson";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";

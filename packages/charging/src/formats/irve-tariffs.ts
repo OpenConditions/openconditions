@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { isRecord, normaliseTariff, OcpiDecodeError, type OcpiTariff } from "@openconditions/ocpi";
 import { instantIn } from "../site.js";
 import { tariffUnreadValues, unreadableTariff } from "../tariff.js";

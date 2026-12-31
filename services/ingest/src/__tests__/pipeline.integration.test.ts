@@ -3,12 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
-import {
-  type CatalogFeed,
-  type FeedEndpoint,
-  type LookupFn,
-  recordSkipped,
-} from "@openconditions/ingest-framework";
+import type { CatalogFeed, FeedEndpoint, LookupFn } from "@openconditions/ingest-framework";
 import { encodeOpenlrLine } from "@openconditions/openlr";
 import {
   ensureObservationPartitions,
@@ -20,7 +15,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { formatOf } from "../domains.js";
+import { importers } from "../importers/installed.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { clearResolveCache } from "../pipeline/resolve.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
@@ -210,11 +205,9 @@ describe("pipeline — open511 (DriveBC)", () => {
   }, 60_000);
 
   it("does not carry a crashed run's skip counts into the next successful run", async () => {
-    // Most failure paths return before the drain at the end of runSource, so a run
-    // that parsed and then failed leaves its count behind. Stand in for that
-    // leftover directly — the reset at the top of the run must discard it, or the
-    // next healthy cycle reports a loss that already happened.
-    recordSkipped("ca-bc-drivebc-events", "no_geometry", 999);
+    // A run whose reader dropped a record and then refused the payload.
+    const broken = JSON.stringify({ events: [{ id: "drivebc.ca/X", geography: null }, 7] });
+    await pollFixture(drivebcFeed, Buffer.from(broken));
 
     const result = await pollFixture(drivebcFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(result.error).toBeUndefined();
@@ -1241,7 +1234,7 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
       }
       return new Response(eventsBody(`main v${++mainRevision}`));
     }) as typeof globalThis.fetch;
-    const parse = vi.spyOn(formatOf(feed), "parse");
+    const parse = vi.spyOn(importers(), "run");
     const tick = async (offsetMs: number) => {
       parse.mockClear();
       const result = await runSource(feed, {
@@ -1255,7 +1248,11 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
       return result;
     };
     const parsedClosures = () =>
-      parse.mock.calls.at(-1)![1]["closures"]!.map((b) => b.toString("utf8"));
+      parse.mock.calls
+        .at(-1)![1]
+        .invoke.inputs.flatMap(({ role }, i) =>
+          role === "closures" ? [String(parse.mock.calls.at(-1)![1].bodies[i])] : [],
+        );
 
     try {
       // First poll: every data endpoint is due.

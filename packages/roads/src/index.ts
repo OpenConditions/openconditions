@@ -7,14 +7,16 @@ export * from "./cifs.js";
 export * from "./datex.js";
 export * from "./datex-restrictions.js";
 export * from "./dedupe.js";
+export * from "./descriptor.js";
 export * from "./digitraffic.js";
 export { isDirectionalDigitrafficSpeed } from "./digitraffic-location.js";
 export * from "./digitraffic-restrictions.js";
 export * from "./digitraffic-token.js";
-export * from "./domain.js";
+export * from "./enrich-readings.js";
 export * from "./feed-schema.js";
 export * from "./feeds.js";
 export * from "./fintraffic-constants.js";
+export * from "./fintraffic-url.js";
 export * from "./flatjson.js";
 export type {
   FlowBaseline,
@@ -47,7 +49,6 @@ export {
 } from "./model.js";
 export * from "./open511.js";
 export * from "./overpass.js";
-export * from "./parse.js";
 export * from "./pbf-geojson.js";
 export * from "./predefined-locations.js";
 export * from "./routing.js";

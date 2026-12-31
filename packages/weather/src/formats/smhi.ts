@@ -8,73 +8,12 @@ import {
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import { isRecord, jsonOf, lonLat, utcInstant } from "../records.js";
 import { reading, stationDraft } from "../station.js";
+import { SMHI_PARAMETERS } from "./smhi-parameters.js";
 
-export const SMHI_PARAMETERS = [
-  {
-    key: "1",
-    property: "weather.air_temperature",
-    wireUnit: "celsius",
-    unit: "Cel",
-    aggregation: "instantaneous",
-  },
-  {
-    key: "39",
-    property: "weather.dew_point",
-    wireUnit: "celsius",
-    unit: "Cel",
-    aggregation: "instantaneous",
-  },
-  {
-    key: "6",
-    property: "weather.humidity",
-    wireUnit: "procent",
-    unit: "%",
-    aggregation: "instantaneous",
-  },
-  {
-    key: "12",
-    property: "weather.visibility",
-    wireUnit: "meter",
-    unit: "m",
-    aggregation: "instantaneous",
-  },
-  {
-    key: "3",
-    property: "weather.wind_direction",
-    wireUnit: "grader",
-    unit: "deg",
-    aggregation: "mean",
-    windowSec: 600,
-  },
-  {
-    key: "4",
-    property: "weather.wind_speed",
-    wireUnit: "meter per sekund",
-    unit: "m/s",
-    aggregation: "mean",
-    windowSec: 600,
-  },
-  {
-    key: "21",
-    property: "weather.wind_gust",
-    wireUnit: "meter per sekund",
-    unit: "m/s",
-    aggregation: "max",
-    windowSec: 3600,
-  },
-  {
-    key: "7",
-    property: "weather.precipitation_amount",
-    wireUnit: "millimeter",
-    unit: "mm",
-    aggregation: "sum",
-    windowSec: 3600,
-  },
-] as const;
 type Obj = Record<string, unknown>;
 interface Subject extends StatusSubject {
   point: readonly [number, number];
@@ -131,7 +70,7 @@ function stations(doc: Obj): Map<string, Obj> {
   return result;
 }
 function readings(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   docs: Map<string, Obj>,
   ctx: ParseContext,
   index: StatusIndex,
@@ -212,7 +151,7 @@ function readings(
   return { observations, rejected };
 }
 export function parseSmhi(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -274,7 +213,7 @@ export function parseSmhi(
   return out;
 }
 export function parseSmhiStatus(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

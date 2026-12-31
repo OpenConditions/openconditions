@@ -10,7 +10,6 @@ import {
 import type { MultiPolygon, Polygon, Position } from "geojson";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CapAlert } from "../cap/types.js";
-import { hazardsDomain } from "../domain.js";
 import { HR_NUTS3, type HrCountySnapshot } from "../formats/hr-counties.js";
 import { readMeteoAlarm } from "../formats/meteoalarm.js";
 import {
@@ -22,11 +21,12 @@ import hrCountySnapshot from "../formats/snapshots/hr-counties.json" with { type
 import aliasSnapshot from "../formats/snapshots/meteoalarm-aliases.json" with { type: "json" };
 import { pointInRing } from "../geometry.js";
 import { catalogFeed, fixture, meteoalarmFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
-const meteoalarm = hazardsDomain.formats["meteoalarm"]!;
+const meteoalarm = hazardsReaders["meteoalarm"]!;
 const feed = meteoalarmFeed();
 const parse = (payloads: FeedPayloads, at: string): ParseOutput =>
   meteoalarm.parse(feed, payloads, parseContext(at, 120));

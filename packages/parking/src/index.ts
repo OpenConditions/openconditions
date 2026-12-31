@@ -1,4 +1,4 @@
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./feed-schema.js";
 export * from "./formats/datex2.js";
 export * from "./formats/datex2-light.js";
@@ -14,4 +14,5 @@ export * from "./formats/taipei.js";
 export * from "./formats/tfnsw.js";
 export * from "./formats/utmc.js";
 export * from "./formats/vegvesen-parkreg.js";
+export * from "./parkreg-acquisition.js";
 export * from "./site.js";

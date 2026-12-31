@@ -3,7 +3,7 @@ import path from "node:path";
 import { type ChildFeed, materializeCatalogChildren } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
 import { roadFeed } from "../../__tests__/helpers/road-feed.js";
-import { roadsDomain } from "../../domain.js";
+import { roadsDomain } from "../../descriptor.js";
 import { wzdxRegistryResolver } from "../wzdx.js";
 import { jsonResponder } from "./json-responder.js";
 
@@ -115,7 +115,10 @@ describe("wzdxRegistryResolver", () => {
       terms: { note: "WZDx feed registry" },
       catalog: { resolver: "wzdx-registry", approvedChildren: ["us-wzdx-fe9b3423ea03546f-events"] },
     });
-    const { scheduled } = materializeCatalogChildren([parent], [roadsDomain]);
+    const { scheduled } = materializeCatalogChildren(
+      [parent],
+      [{ ...roadsDomain, resolvers: [wzdxRegistryResolver] }],
+    );
     expect(scheduled.map((f) => f.id)).toEqual(["us-wzdx-fe9b3423ea03546f-events"]);
     expect(scheduled[0]!.rights).toMatchObject({
       display: true,

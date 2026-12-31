@@ -2,8 +2,8 @@ import { assertCovered, pinnedJson, pinnedOrUnavailable } from "@openconditions/
 import { DIGITRAFFIC_ROAD } from "@openconditions/conformance/standards/digitraffic-road";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeAll, describe, expect, test } from "vitest";
-import { vehiclesDomain } from "../domain.js";
 import { UNREAD_TASKS } from "../formats/digitraffic.js";
+import { vehiclesReaders } from "./helpers/readers.js";
 import { catalogFeed, parseContext } from "./helpers/vehicles-feed.js";
 
 /**
@@ -14,7 +14,7 @@ import { catalogFeed, parseContext } from "./helpers/vehicles-feed.js";
  */
 
 const FETCHED = "2026-10-14T23:24:56Z";
-const format = vehiclesDomain.formats["digitraffic"]!;
+const format = vehiclesReaders["digitraffic"]!;
 const feed = catalogFeed("fi-digitraffic-maintenance");
 
 interface Schemas {

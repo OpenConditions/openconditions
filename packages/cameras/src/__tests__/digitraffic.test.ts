@@ -6,8 +6,8 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 /** A poll a minute after the data document was published. */
@@ -15,7 +15,7 @@ const FETCHED = "2026-10-08T07:16:00Z";
 
 const digitrafficFeed = () => catalogFeed("fi-digitraffic-cameras");
 
-const format = camerasDomain.formats["digitraffic"]!;
+const format = camerasReaders["digitraffic"]!;
 
 const payloads = (): FeedPayloads => ({
   sites: [fixture("fi-digitraffic-stations.json")],

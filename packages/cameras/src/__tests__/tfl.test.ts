@@ -6,8 +6,8 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -15,7 +15,7 @@ const FETCHED = "2026-10-08T07:00:00Z";
 const tflFeed = () => catalogFeed("gb-eng-tfl-cameras");
 
 const parse = (payloads: FeedPayloads): ParseOutput =>
-  camerasDomain.formats["tfl"]!.parse(tflFeed(), payloads, parseContext(FETCHED, 3600));
+  camerasReaders["tfl"]!.parse(tflFeed(), payloads, parseContext(FETCHED, 3600));
 
 const list = () => JSON.parse(fixture("gb-eng-tfl-jamcams.json").toString("utf8"));
 const body = (doc: unknown): Buffer => Buffer.from(JSON.stringify(doc));

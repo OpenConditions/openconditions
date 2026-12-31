@@ -5,7 +5,8 @@ import {
   guardedFetch,
   PUN_BUDGET,
 } from "@openconditions/ingest-framework";
-import { formatOf, loadIngestCatalog } from "../services/ingest/src/domains.js";
+import { loadIngestCatalog } from "../services/ingest/src/domains.js";
+import { parseMainPayloads } from "../services/ingest/src/pipeline/parse.js";
 
 /** Full frozen mirror generation only; no publication, cache acceptance or catalogue activation. */
 export async function qualifyPun(argv: readonly string[]): Promise<void> {
@@ -22,11 +23,7 @@ export async function qualifyPun(argv: readonly string[]): Promise<void> {
     env: {},
   });
   if (result.status !== "fetched") throw Error("PUN full generation was not acquired");
-  const output = formatOf(feed).parse(
-    feed,
-    { main: result.buffers },
-    { fetchedAt: new Date().toISOString(), cadenceSec: feed.cadenceSec, reference: {} },
-  );
+  const { output } = await parseMainPayloads(feed, result.buffers, new Date().toISOString());
   if (output.features.length === 0) throw Error("PUN empty qualification output");
   console.log(
     JSON.stringify({

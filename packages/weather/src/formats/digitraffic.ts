@@ -9,10 +9,10 @@ import {
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { LIFECYCLES, LocalizedText } from "@openconditions/model";
 import { WEATHER_PROPERTIES } from "@openconditions/model-weather";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import {
   instantOf,
   isRecord,
@@ -147,7 +147,7 @@ interface Sample {
  * One that is not an object or has no id is skipped as malformed, one without
  * a position as unplaced, and one whose position is off the globe as malformed.
  */
-function stationsOf(feed: WeatherCatalogFeed, body: Buffer, listed: Set<string>): Station[] {
+function stationsOf(feed: WeatherReaderFeed, body: Buffer, listed: Set<string>): Station[] {
   const doc = jsonOf(body, "the weather station list");
   if (!isRecord(doc) || !Array.isArray(doc["features"])) {
     throw new Error("the weather station list carries no features");
@@ -236,7 +236,7 @@ const REGIONS: Readonly<Record<string, string | null>> = {
 };
 
 /** A province's ISO 3166-2 code; another name is counted as a value not read. */
-function subdivisionOf(feed: WeatherCatalogFeed, province: string | undefined): string | undefined {
+function subdivisionOf(feed: WeatherReaderFeed, province: string | undefined): string | undefined {
   if (province === undefined) return undefined;
   if (!Object.hasOwn(REGIONS, province)) {
     recordSkipped(feed.id, "unknown_value");
@@ -251,7 +251,7 @@ function subdivisionOf(feed: WeatherCatalogFeed, province: string | undefined): 
  * are fetched one by one, and one bad answer must not cost the others.
  */
 function detailsOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
 ): Map<string, StationDetails> {
   const details = new Map<string, StationDetails>();
@@ -304,7 +304,7 @@ function detailsOf(
  * the stations are read without values.
  */
 function samplesOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   bodies: readonly Buffer[],
   tolerant = false,
 ): Map<string, Sample[]> {
@@ -459,7 +459,7 @@ function resultOf(sensor: DigitrafficSensor, value: number): Record<string, unkn
  * on purpose (`DIGITRAFFIC_UNREAD_SENSORS`).
  */
 function readingOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   fetchedAt: string,
   subject: StationSubject,
   sample: Sample,
@@ -514,7 +514,7 @@ function readingOf(
  * hold, for the caller to account for.
  */
 function readingsOf(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   fetchedAt: string,
   index: StatusIndex,
   samples: ReadonlyMap<string, readonly Sample[]>,
@@ -573,7 +573,7 @@ function sensorsOf(
  * list.
  */
 export function parseDigitrafficWeather(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -675,7 +675,7 @@ export function parseDigitrafficWeather(
 
 /** The status-only reading of the `status` data document, placed through the last full parse's index. */
 export function parseDigitrafficWeatherStatus(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

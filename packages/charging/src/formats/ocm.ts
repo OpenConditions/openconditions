@@ -1,14 +1,14 @@
+import { coreLog } from "@openconditions/core";
 import {
   type Cell,
-  coreLog,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES } from "@openconditions/model";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import {
   type ConnectorInput,
@@ -273,9 +273,8 @@ const inside = (cell: Cell, [lon, lat]: [number, number]) =>
   lon >= cell.west && lon < cell.east && lat >= cell.south && lat < cell.north;
 
 /** The `maxresults` the main endpoint asks for: an answer that long may be cut short. */
-function maxResultsOf(feed: ChargingCatalogFeed): number | undefined {
-  const url = feed.endpoints["main"]?.url;
-  const value = url?.match(/[?&]maxresults=(\d+)/i)?.[1];
+function maxResultsOf(ctx: ParseContext): number | undefined {
+  const value = ctx.endpointUrls?.["main"]?.match(/[?&]maxresults=(\d+)/i)?.[1];
   return value === undefined ? undefined : Number(value);
 }
 
@@ -294,7 +293,7 @@ function maxResultsOf(feed: ChargingCatalogFeed): number | undefined {
  * that places nothing, is counted as such.
  */
 export function parseOcm(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -303,7 +302,7 @@ export function parseOcm(
   for (const body of payloads["main"] ?? []) {
     const doc = JSON.parse(body.toString("utf8")) as unknown;
     const pois: unknown[] = Array.isArray(doc) ? doc : [];
-    const cap = maxResultsOf(feed);
+    const cap = maxResultsOf(ctx);
     if (cap !== undefined && pois.length >= cap) {
       out.truncated = true;
       coreLog.warn(

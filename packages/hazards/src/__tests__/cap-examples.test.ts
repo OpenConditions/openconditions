@@ -18,9 +18,9 @@ import {
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { readCapXml } from "../cap/xml.js";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import { hazardFeed, meteoalarmFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -84,7 +84,7 @@ const xml = (n: number) => readCapXml(example(n));
 
 function parseCap(bodies: readonly Buffer[]): { out: ParseOutput; skipped: object } {
   const feed = usCapFeed();
-  const out = hazardsDomain.formats["cap"]!.parse(feed, { alerts: [...bodies] }, parseContext(AT));
+  const out = hazardsReaders["cap"]!.parse(feed, { alerts: [...bodies] }, parseContext(AT));
   return { out, skipped: drainSkipped(feed.id) };
 }
 
@@ -93,7 +93,7 @@ function parseMeteoAlarm(bodies: readonly Buffer[]): { out: ParseOutput; skipped
   const envelope = {
     warnings: bodies.map((b, i) => ({ alert: readCapXml(b), uuid: `example-${i}` })),
   };
-  const out = hazardsDomain.formats["meteoalarm"]!.parse(
+  const out = hazardsReaders["meteoalarm"]!.parse(
     feed,
     { alerts: [Buffer.from(JSON.stringify(envelope))] },
     parseContext(AT),

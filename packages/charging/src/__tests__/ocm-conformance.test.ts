@@ -7,8 +7,8 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, parseContext } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -45,7 +45,7 @@ const poi = (over: Json = {}, connection: Json = {}, address: Json = {}): Json =
 });
 
 function parse(pois: Json[]): ParseOutput {
-  const out = chargingDomain.formats["ocm"]!.parse(
+  const out = chargingReaders["ocm"]!.parse(
     catalogFeed(FEED_ID),
     { main: [Buffer.from(JSON.stringify(pois))] },
     parseContext(FETCHED, 86400),

@@ -8,9 +8,10 @@
 #
 #   docker build -t openconditions-ingest -f services/ingest/Dockerfile .
 #
-# Runtime is a single esbuild bundle: tsup inlines @openconditions/* + drizzle-orm
-# (see services/ingest/tsup.config.ts) and copies the migrations to dist/drizzle,
-# so only fastify, postgres, croner and impit (a native binary, loaded on first
+# Runtime is one esbuild bundle and its importers: tsup inlines @openconditions/*
+# + drizzle-orm (see services/ingest/tsup.config.ts), copies the migrations to
+# dist/drizzle and builds the feed readers into dist/importers, each a file the
+# service runs in a child process, so only fastify, postgres, croner and impit (a native binary, loaded on first
 # use) remain as external runtime dependencies.
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
@@ -30,6 +31,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/core/package.json packages/core/
 COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
+COPY packages/importer-contract/package.json packages/importer-contract/
 COPY packages/ingest-framework/package.json packages/ingest-framework/
 COPY packages/roads/package.json packages/roads/
 COPY packages/fuel/package.json packages/fuel/
@@ -72,6 +74,7 @@ COPY tsconfig.base.json turbo.json ./
 COPY packages/core/ packages/core/
 COPY packages/datex2/ packages/datex2/
 COPY packages/ocpi/ packages/ocpi/
+COPY packages/importer-contract/ packages/importer-contract/
 COPY packages/ingest-framework/ packages/ingest-framework/
 COPY packages/roads/ packages/roads/
 COPY packages/fuel/ packages/fuel/
@@ -146,14 +149,15 @@ RUN osmium --version
 ENV NODE_ENV=production
 ENV PORT=4100
 ENV HOST=0.0.0.0
-# Bounds the V8 old space at 55% of the container's memory limit (Node reads the
-# cgroup limit), so it follows the container's limit: 4505 MB under the 8g in
-# service.json. The parse child takes up to 30% beside it, and the rest is the
-# off-heap headroom (fetch buffers, gunzip, zstd, the young generation): the
-# two heaps full at once still fit the limit. The national charging registers
-# (IRVE, BNetzA, NDW, OCPDB) each need several hundred MB of heap from parse to
-# write. Operators can override via env.
-ENV NODE_OPTIONS="--max-old-space-size-percentage=55 --heapsnapshot-signal=SIGUSR2"
+# Bounds the V8 old space at 50% of the container's memory limit (Node reads the
+# cgroup limit), so it follows the container's limit: 4096 MB under the 8g in
+# service.json. The importers' heaps take up to 35% beside it, all of them
+# together, and the rest is the off-heap headroom (fetch buffers, gunzip, zstd,
+# the young generations): every heap full at once still fits the limit. The
+# records of a national charging register (IRVE, BNetzA, NDW, OCPDB) take
+# several hundred MB of the service's heap from their decode to their write.
+# Operators can override via env.
+ENV NODE_OPTIONS="--max-old-space-size-percentage=50 --heapsnapshot-signal=SIGUSR2"
 
 # Runtime externals (fastify, postgres, croner, impit) resolved from the workspace
 # node_modules; everything else is inlined in dist.

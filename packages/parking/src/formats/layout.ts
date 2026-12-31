@@ -14,10 +14,10 @@ import {
   recordSkipped,
   scalarText,
   fieldText as text,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import type { ParkingStatus } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed, ParkingMapping } from "../feed-schema.js";
+import type { ParkingLayoutFormat, ParkingMapping, ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   instantIn,
@@ -31,11 +31,6 @@ import {
   trendDraft,
   utcInstant,
 } from "../site.js";
-
-/** The generic layouts a parking feed may be written in. */
-export const PARKING_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
-
-export type ParkingLayoutFormat = (typeof PARKING_LAYOUT_FORMATS)[number];
 
 /** A number from a number or numeric text; a decimal comma is read as a point. */
 function numberOf(value: unknown): number | undefined {
@@ -207,7 +202,7 @@ function statusOf(
  * counts as unknown.
  */
 export function parseLayout(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -216,7 +211,7 @@ export function parseLayout(
   if (bodies.length === 0) return out;
   const mapping = feed.parking;
   if (mapping === undefined) throw new Error(`feed ${feed.id} has no parking mapping`);
-  const kind = feed.format as (typeof PARKING_LAYOUT_FORMATS)[number];
+  const kind = feed.format as ParkingLayoutFormat;
   const skip = (reason: RecordSkipReason) => recordSkipped(feed.id, reason);
   const unknown = () => recordSkipped(feed.id, "unknown_value");
   for (const body of bodies) {

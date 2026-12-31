@@ -1,19 +1,20 @@
 import { expect, it } from "vitest";
-import { borderDomain } from "../domain.js";
+import { borderDomain } from "../descriptor.js";
 import { granicaInstant } from "../formats/granica.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/border-feed.js";
+import { borderReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const html = () => fixture("granica-2026-11-08.html.txt").toString("utf8");
 const read = (body = html(), fetchedAt = "2026-11-08T07:22:57Z") =>
-  borderDomain.formats["granica-html"]!.parse(
+  borderReaders["granica-html"]!.parse(
     catalogFeed("pl-granica-waits"),
     { main: [Buffer.from(body)] },
     parseContext(fetchedAt),
   );
 
 it("publishes six source-dated waits with DMC eligibility, source credit and CC0 geometry provenance", () => {
-  expect(borderDomain.formats["granica-html"]).toBeDefined();
+  expect(borderDomain.slots["granica-html"]).toBeDefined();
   const out = read();
   expect(out.features).toHaveLength(3);
   expect(out.observations).toHaveLength(6);

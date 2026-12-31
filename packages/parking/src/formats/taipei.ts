@@ -10,8 +10,8 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import { type AreaInput, availableDraft, siteDraft } from "../site.js";
 import { text } from "./values.js";
 
@@ -149,7 +149,7 @@ const categories: readonly {
 ];
 /** Pure XML join. Reserved categories overlap vehicle totals; heavy motorcycles remain raw only. */
 export function parseTaipei(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

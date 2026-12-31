@@ -13,8 +13,9 @@ import {
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { roadsDomain } from "../domain.js";
+import { roadsDomain } from "../descriptor.js";
 import type { GeoJsonMapping } from "../model.js";
+import { autobahnIndexResolver, wzdxRegistryResolver } from "../resolvers.js";
 
 const repoFeedsDir = path.resolve(import.meta.dirname, "../../../../feeds");
 
@@ -84,9 +85,9 @@ describe("the roads catalogue", () => {
     // catalogue; read alone, the roads files leave the other domains' groups unused.
     const roadsFiles = new Set(files.map((f) => f.path));
     expect(
-      lintCatalog(files, credentials, [roadsDomain]).filter(
-        (i) => i.level === "error" && roadsFiles.has(i.file),
-      ),
+      lintCatalog(files, credentials, [
+        { ...roadsDomain, resolvers: [autobahnIndexResolver, wzdxRegistryResolver] },
+      ]).filter((i) => i.level === "error" && roadsFiles.has(i.file)),
     ).toEqual([]);
   });
 

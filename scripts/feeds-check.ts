@@ -4,11 +4,12 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseXmlDocument } from "@openconditions/datex2";
+import type { Facts } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   cellsCovering,
   createFetchState,
-  drainSkipped,
+  type DecodedRecords,
   type Env,
   type FeedPayloads,
   type FetchFn,
@@ -20,17 +21,19 @@ import {
   loadCatalog,
   makeAuthorizedFetch,
   missingCredentials,
-  type ParseOutput,
   redactSecrets,
   redactUrl,
   type SkipCounts,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import { domainOf, formatOf, INGEST_DOMAINS } from "../services/ingest/src/domains.js";
+import { domainOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
+import { type Compiled, decode } from "../services/ingest/src/importers/decode.js";
+import { importers } from "../services/ingest/src/importers/installed.js";
 import {
   type BodyStreamFactory,
   bodyStreamFrom,
 } from "../services/ingest/src/pipeline/body-stream.js";
+import { endpointUrls, plainPayloads } from "../services/ingest/src/pipeline/facts.js";
 import { acquireGeonet } from "../services/ingest/src/pipeline/geonet.js";
 import { fetchStreamedBody, streamFeed } from "../services/ingest/src/pipeline/measured-data.js";
 import { loadReference } from "../services/ingest/src/pipeline/reference.js";
@@ -92,7 +95,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function recordCount(output: ParseOutput): number {
+function recordCount(output: DecodedRecords): number {
   return (
     output.situations.length +
     output.features.length +
@@ -186,10 +189,10 @@ async function checkFeed(
     };
   }
 
-  let format: ReturnType<typeof formatOf>;
+  let slot: ReturnType<typeof slotOf>;
   try {
-    format = formatOf(feed);
-    if (format.acquisitionBlocked) throw new Error(format.acquisitionBlocked);
+    slot = slotOf(feed);
+    if (slot.acquisitionBlocked) throw new Error(slot.acquisitionBlocked);
   } catch (err) {
     return result("error", errorText(err));
   }
@@ -221,29 +224,25 @@ async function checkFeed(
     }
   }
 
-  const reference: Record<string, unknown> = {};
+  const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
     if (endpoint.decoder === undefined) continue;
     const data = await loadReference(feed, role, fetchFn, Date.now, digestOnlyTee, env);
-    if (data !== undefined) reference[role] = data;
-    else if (format.endpoints[role]?.required) {
+    if (data !== undefined) reference[role] = { decoder: endpoint.decoder, table: data };
+    else if (slot.roles[role]?.required) {
       return result("warning", `${role} (${endpoint.decoder}) could not be loaded`);
     } else warnings.push(`${role} (${endpoint.decoder}) could not be loaded`);
   }
-  const ctx = {
+  const facts: Facts = {
     fetchedAt: new Date().toISOString(),
     cadenceSec: feed.cadenceSec,
-    reference,
-    payloadEvidence: {} as Record<
-      string,
-      readonly import("@openconditions/ingest-framework").PayloadDigest[]
-    >,
+    endpointUrls: endpointUrls(feed, env),
   };
 
   // A format too large to buffer is read as the service reads it, streamed.
   // A failure before the body opens is the network's; one while reading it,
   // the payload's.
-  if (format.stream) {
+  if (slot.modes.includes("stream")) {
     const open = bodyStreamFrom(fetchFn, redact);
     let opened = false;
     const tracked: BodyStreamFactory = async (url, init) => {
@@ -254,8 +253,8 @@ async function checkFeed(
     };
     try {
       const body = await fetchStreamedBody(feed, tracked, undefined, env);
-      const { output } = await streamFeed(feed, format.stream, body, ctx);
-      const records = recordCount(output);
+      const { decoded } = await streamFeed(importers(), feed, body, { facts, reference });
+      const records = recordCount(decoded.output);
       if (records === 0) warnings.push("parsed 0 records");
       return warnings.length > 0
         ? result("warning", warnings.join("; "), records)
@@ -298,7 +297,7 @@ async function checkFeed(
       }
       payloads[role] = fetched.buffers;
       payloadUrls[role] = fetched.urls;
-      if (feed.format === "geofa") ctx.payloadEvidence[role] = fetched.payloads;
+      facts.payloadEvidence = { ...facts.payloadEvidence, [role]: fetched.payloads };
     } catch (err) {
       return result("warning", redact(errorText(err)));
     }
@@ -308,12 +307,15 @@ async function checkFeed(
   let stats: ParseStats;
   try {
     // A cell's answer is read for that cell, as the service reads it.
-    const read = cell ? { ...ctx, cell } : ctx;
     const started = performance.now();
-    drainSkipped(feed.id);
-    const output = format.parse(feed, payloads as FeedPayloads, read);
+    const { output, skipped } = await decode(importers(), {
+      feed,
+      mode: cell ? "cell" : "full",
+      facts: cell ? { ...facts, cell } : facts,
+      payloads: plainPayloads(payloads as FeedPayloads),
+      reference,
+    });
     const parseMs = Math.round(performance.now() - started);
-    const skipped = drainSkipped(feed.id);
     records = recordCount(output);
     const bytes = Object.values(payloads)
       .flat()

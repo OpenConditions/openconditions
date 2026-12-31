@@ -23,7 +23,6 @@ import {
 } from "@openconditions/ingest-framework";
 import { CAP_1_2 } from "@openconditions/model-hazards";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import {
   type CapSchema,
@@ -40,6 +39,7 @@ import {
   nwsFeed,
   parseContext,
 } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 
 /**
  * The CAP parsers held to OASIS CAP 1.2 itself: the captured messages
@@ -183,7 +183,7 @@ describe("NWS alerts against the weather.gov OpenAPI document", () => {
     expect(alert(p)).toEqual([]);
     const feed = nwsFeed();
     drainSkipped(feed.id);
-    const out = hazardsDomain.formats["nws"]!.parse(
+    const out = hazardsReaders["nws"]!.parse(
       feed,
       { alerts: [json({ type: "FeatureCollection", features: [{ ...f, properties: p }] })] },
       parseContext(FETCHED, 120),
@@ -408,7 +408,7 @@ function run(
 ): { out: ParseOutput; skips: SkipCounts } {
   const feed = format.feed();
   drainSkipped(feed.id);
-  const out = hazardsDomain.formats[format.name]!.parse(
+  const out = hazardsReaders[format.name]!.parse(
     feed,
     format.payloads(messages),
     parseContext(FETCHED, 120),
@@ -818,7 +818,7 @@ describe("every element CAP 1.2 declares", () => {
         if (unavailable) skip(unavailable);
         const feed = format.feed();
         drainSkipped(feed.id);
-        const out = hazardsDomain.formats[format.name]!.parse(
+        const out = hazardsReaders[format.name]!.parse(
           feed,
           PAYLOADS[format.name]!(),
           parseContext(FETCHED, 120),
@@ -862,7 +862,7 @@ describe("the CAP gdacs areas follow CAP's status, scope and message type", () =
   };
   const cyclone = (areas: Buffer) => {
     const feed = gdacsFeed();
-    const out = hazardsDomain.formats["gdacs"]!.parse(
+    const out = hazardsReaders["gdacs"]!.parse(
       feed,
       { events: [fixture("gdacs-rss.xml")], areas: [areas] },
       parseContext("2026-10-09T01:15:00Z", 600),

@@ -6,8 +6,8 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointLocation, provenance, utcInstant, withObservationId } from "../records.js";
 import {
   dayNight,
@@ -109,7 +109,7 @@ function qualityOf(instrument: Instrument, raw: string): Record<string, unknown>
 function readRow(
   cells: readonly string[],
   header: Header,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft | RecordSkipReason {
   const cell = (name: string): string => cells[header.index.get(name) ?? -1]?.trim() ?? "";
@@ -176,7 +176,7 @@ function readRow(
  * active-fire file (an error page) fails the parse.
  */
 export function parseFirms(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

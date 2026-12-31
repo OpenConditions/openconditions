@@ -5,9 +5,9 @@ import { roadsModule } from "@openconditions/model-roads";
 import { describe, expect, it } from "vitest";
 import { travelDirectionOf } from "../bind/direction.js";
 import { parseCifs, parseCifsSnapshot } from "../cifs.js";
-import { parseEvents } from "../parse.js";
 import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const registry = buildRegistry([kernelModule, roadsModule]);

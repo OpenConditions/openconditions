@@ -1,4 +1,4 @@
-import { reprojectorFor } from "@openconditions/ingest-framework";
+import { reprojectorFor } from "@openconditions/ingest-framework/importer";
 import type { FlowSite, FlowSites } from "./flow-output.js";
 
 /**

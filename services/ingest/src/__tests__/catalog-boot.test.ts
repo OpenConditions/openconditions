@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { fetchEndpoint, resolveEndpointUrls } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
-import { formatOf, INGEST_DOMAINS, loadIngestCatalog } from "../domains.js";
+import { INGEST_DOMAINS, loadIngestCatalog, slotOf } from "../domains.js";
 import { testFeed } from "./helpers/catalog.js";
 
 const DISABLED_MOUNT = fileURLToPath(new URL("./fixtures/catalog-disabled", import.meta.url));
@@ -105,7 +105,7 @@ describe("loadIngestCatalog", () => {
   });
 });
 
-describe("formatOf", () => {
+describe("slotOf", () => {
   it("finds a feed's format in its domain", () => {
     expect(INGEST_DOMAINS.map((d) => d.id)).toEqual([
       "roads",
@@ -118,37 +118,36 @@ describe("formatOf", () => {
       "vehicles",
       "border",
     ]);
-    expect(formatOf(testFeed({ format: "datex2-measured", product: "flow" })).kind).toBe(
+    expect(slotOf(testFeed({ format: "datex2-measured", product: "flow" })).kind).toBe(
       "measurements",
     );
-    expect(formatOf(testFeed()).kind).toBe("situations");
-    expect(formatOf(testFeed({ domain: "fuel", format: "minetur", product: "fuel" })).kind).toBe(
+    expect(slotOf(testFeed()).kind).toBe("situations");
+    expect(slotOf(testFeed({ domain: "fuel", format: "minetur", product: "fuel" })).kind).toBe(
       "features",
     );
     expect(
-      formatOf(testFeed({ domain: "parking", format: "geojson", product: "parking" })).kind,
+      slotOf(testFeed({ domain: "parking", format: "geojson", product: "parking" })).kind,
     ).toBe("features");
     expect(
-      formatOf(testFeed({ domain: "cameras", format: "overpass", product: "cameras" })).kind,
+      slotOf(testFeed({ domain: "cameras", format: "overpass", product: "cameras" })).kind,
     ).toBe("features");
-    expect(formatOf(testFeed({ domain: "hazards", format: "cap", product: "alerts" })).kind).toBe(
+    expect(slotOf(testFeed({ domain: "hazards", format: "cap", product: "alerts" })).kind).toBe(
       "situations",
     );
     expect(
-      formatOf(testFeed({ domain: "weather", format: "digitraffic-weather", product: "weather" }))
+      slotOf(testFeed({ domain: "weather", format: "digitraffic-weather", product: "weather" }))
         .kind,
     ).toBe("features");
     expect(
-      formatOf(testFeed({ domain: "vehicles", format: "digitraffic", product: "maintenance" }))
-        .kind,
+      slotOf(testFeed({ domain: "vehicles", format: "digitraffic", product: "maintenance" })).kind,
     ).toBe("measurements");
-    expect(formatOf(testFeed({ domain: "border", format: "cbp-bwt", product: "waits" })).kind).toBe(
+    expect(slotOf(testFeed({ domain: "border", format: "cbp-bwt", product: "waits" })).kind).toBe(
       "features",
     );
   });
 
   it("throws for an unknown domain or format", () => {
-    expect(() => formatOf(testFeed({ format: "no-such-format" }))).toThrow(/no-such-format/);
-    expect(() => formatOf(testFeed({ domain: "transit" }))).toThrow(/transit/);
+    expect(() => slotOf(testFeed({ format: "no-such-format" }))).toThrow(/no-such-format/);
+    expect(() => slotOf(testFeed({ domain: "transit" }))).toThrow(/transit/);
   });
 });

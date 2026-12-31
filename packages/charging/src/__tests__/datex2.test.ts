@@ -1,17 +1,17 @@
 import type { FeedPayloads, ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, datexFixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
 import { lithuanianTable } from "./helpers/lithuanian-table.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
 
 function parse(feed: ChargingCatalogFeed, payloads: FeedPayloads): ParseOutput {
-  const out = chargingDomain.formats["datex2"]!.parse(feed, payloads, parseContext(FETCHED));
+  const out = chargingReaders["datex2"]!.parse(feed, payloads, parseContext(FETCHED));
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;
 }
@@ -306,7 +306,7 @@ describe("datex2", () => {
     });
 
     // The same statuses alone, through the full parse's index.
-    const only = chargingDomain.formats["datex2"]!.parseStatus!(
+    const only = chargingReaders["datex2"]!.parseStatus!(
       catalogFeed("es-dgt-charging"),
       { status: [datexFixture("lt-energy-status.xml"), Buffer.from(planned)] },
       parseContext(FETCHED),

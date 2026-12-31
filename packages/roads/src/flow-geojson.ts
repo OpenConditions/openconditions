@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import {
   type FlowGeometry,

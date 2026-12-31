@@ -1,4 +1,4 @@
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./feed-schema.js";
 export * from "./formats/afdc.js";
 export * from "./formats/bnetza.js";

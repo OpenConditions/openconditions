@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
-import { defineIngestDomain } from "../catalog/domain.js";
 import { credentialsFileJsonSchema, regionFileJsonSchema } from "../catalog/json-schema.js";
 import { LICENSES } from "../catalog/licenses.js";
 import { credentialsFileSchema, feedBaseShape } from "../catalog/schema.js";
@@ -53,10 +52,10 @@ describe("catalogue JSON Schemas", () => {
   });
 
   test("a domain check with no JSON Schema of its own fails the generation", () => {
-    const opaque = defineIngestDomain({
+    const opaque = {
       ...testDomain,
       feedShape: { ...feedBaseShape, odd: z.custom<string>(() => true).optional() },
-    });
+    };
     expect(() => regionFileJsonSchema(opaque)).toThrow(/cannot be represented/i);
   });
 

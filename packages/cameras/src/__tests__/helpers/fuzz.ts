@@ -17,8 +17,8 @@ import {
 } from "@openconditions/ingest-framework";
 import * as fc from "fast-check";
 import { expect } from "vitest";
-import { camerasDomain } from "../../domain.js";
 import { catalogFeed, parseContext } from "./cameras-feed.js";
+import { camerasReaders } from "./readers.js";
 import { sealFailures } from "./seal.js";
 
 const FETCHED = "2026-10-08T07:16:00Z";
@@ -52,7 +52,7 @@ function parsed(feedId: string, payloads: FeedPayloads, applied: readonly string
   const feed = catalogFeed(feedId);
   let out: ParseOutput;
   try {
-    out = camerasDomain.formats[feed.format]!.parse(feed, payloads, parseContext(FETCHED));
+    out = camerasReaders[feed.format]!.parse(feed, payloads, parseContext(FETCHED));
   } catch (error) {
     throw new Error(`threw after ${JSON.stringify(applied)}: ${(error as Error).stack}`);
   }

@@ -3,16 +3,9 @@ import {
   clean,
   feedProvenance,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
-import type { ImageRedistribution } from "./camera.js";
-
-/**
- * An encoded dot, slash or backslash, which an upstream may decode into a
- * segment climbing out of an image host's path prefix: refused in a feed's
- * `imageHosts` entry and in a still's path below one.
- */
-export const ENCODED_SEPARATOR = /%(?:2e|2f|5c)/i;
+import type { ImageRedistribution } from "./vocabulary.js";
 
 /**
  * What a camera record takes from its feed: its identity, its terms, the
@@ -26,7 +19,7 @@ export type CamerasFeed = Pick<
   cameras?: { imageHosts?: readonly string[]; imageRedistribution?: ImageRedistribution };
 };
 
-export { instantOf, pointLocation, utcInstant } from "@openconditions/ingest-framework";
+export { instantOf, pointLocation, utcInstant } from "@openconditions/ingest-framework/importer";
 
 /**
  * A publisher's camera id as a feature id takes it: every character outside
@@ -129,4 +122,4 @@ export function urlOf(
 const STREAM_PROTOCOLS = ["http:", "https:", "rtsp:", "rtsps:"];
 export const streamUrlOf = (value: string | undefined) => urlOf(value, STREAM_PROTOCOLS);
 
-export { clean, entryOf, freshness, jsonOf } from "@openconditions/ingest-framework";
+export { clean, entryOf, freshness, jsonOf } from "@openconditions/ingest-framework/importer";

@@ -1,7 +1,7 @@
 import type { FeedPayloads, ParseOutput } from "@openconditions/ingest-framework";
 import { expect } from "vitest";
-import { chargingDomain } from "../../domain.js";
 import { catalogFeed, parseContext } from "./charging-feed.js";
+import { chargingReaders } from "./readers.js";
 import { sealFailures } from "./seal.js";
 
 export function chargingParser(
@@ -11,7 +11,7 @@ export function chargingParser(
   cadenceSec = 300,
 ) {
   return (payloads: FeedPayloads, at = fetchedAt): ParseOutput => {
-    const out = chargingDomain.formats[format]!.parse(
+    const out = chargingReaders[format]!.parse(
       catalogFeed(feedId),
       payloads,
       parseContext(at, cadenceSec),

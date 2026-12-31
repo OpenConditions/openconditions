@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { unzipEntries } from "@openconditions/ingest-framework";
 import { buildZip } from "@openconditions/ingest-framework/test/zip";
 import { expect, test } from "vitest";
-import { DWD_ROLES, dwdSites, dwdTime, parseDwd } from "../formats/dwd.js";
+import { dwdSites, dwdTime, parseDwd } from "../formats/dwd.js";
+import { DWD_ROLES } from "../formats/dwd-products.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, parseContext } from "./helpers/weather-feed.js";
 

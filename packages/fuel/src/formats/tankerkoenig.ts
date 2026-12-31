@@ -4,7 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { FuelGrade } from "../grades.js";
 import {
   availabilityDraft,

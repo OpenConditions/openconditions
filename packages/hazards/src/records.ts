@@ -1,4 +1,4 @@
-import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
+import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework/importer";
 import { observationId, sourceRecordId } from "@openconditions/model";
 
 /** What a hazard record takes from its feed: its identity, its format and its terms. */

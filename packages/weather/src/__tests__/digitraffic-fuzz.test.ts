@@ -20,7 +20,7 @@ import {
 } from "@openconditions/ingest-framework";
 import * as fc from "fast-check";
 import { beforeAll, describe, expect, test } from "vitest";
-import { weatherDomain } from "../domain.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -73,11 +73,7 @@ function stationsOf(list: unknown): number {
 function check(input: FeedPayloads, applied: readonly string[], stations: number) {
   __resetSkips();
   const feed = catalogFeed(FEED);
-  const out = weatherDomain.formats["digitraffic-weather"]!.parse(
-    feed,
-    input,
-    parseContext(FETCHED),
-  );
+  const out = weatherReaders["digitraffic-weather"]!.parse(feed, input, parseContext(FETCHED));
   const what = JSON.stringify(applied);
   const drafts = [...out.features, ...out.observations, ...out.offers];
   expect(sealFailures(drafts), what).toEqual([]);

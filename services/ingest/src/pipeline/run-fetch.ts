@@ -1,9 +1,8 @@
 import { coreLog } from "@openconditions/core/server";
+import type { Facts, SlotDescriptor } from "@openconditions/importer-contract";
 import type {
   CatalogFeed,
   Env,
-  FeedFormat,
-  ParseContext,
   PayloadDigest,
   ReceivedResponse,
 } from "@openconditions/ingest-framework";
@@ -37,15 +36,15 @@ const CHANGES_OVERLAP_MS = 60_000;
 
 export interface FetchRolesInput {
   src: CatalogFeed;
-  format: FeedFormat;
+  slot: SlotDescriptor;
   deps: RunDeps;
   env: Env;
   due: readonly string[];
   attemptAt: string;
   start: number;
   httpDeadline: number;
-  ctx: ParseContext;
-  payloadEvidence: Record<string, readonly PayloadDigest[]>;
+  /** What the decode is told of the fetch: completed here. */
+  facts: Facts;
   feedCapture?: RawCaptureTarget;
   statusState: AttemptStatusState;
   recordStatus: (update: SourceStatusUpdate) => Promise<void>;
@@ -67,6 +66,9 @@ interface FetchedRoles {
   smnRetrieval?: Parameters<typeof smnMessages>[5];
 }
 
+const evidenceOf = (payloads: readonly PayloadDigest[]) =>
+  payloads.map((payload) => ({ ...payload }));
+
 export type FetchRolesOutcome = { status: "done"; result: RunResult } | FetchedRoles;
 
 /**
@@ -77,15 +79,14 @@ export type FetchRolesOutcome = { status: "done"; result: RunResult } | FetchedR
 export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRolesOutcome> {
   const {
     src,
-    format,
+    slot,
     deps,
     env,
     due,
     attemptAt,
     start,
     httpDeadline,
-    ctx,
-    payloadEvidence,
+    facts,
     feedCapture,
     statusState,
     recordStatus,
@@ -101,7 +102,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const keptRoles =
     deps.roles !== undefined &&
     src.rawRetention !== "none" &&
-    (dataRoles(src).length > 1 || format.reparseUnchanged === true)
+    (dataRoles(src).length > 1 || slot.reparseUnchanged === true)
       ? deps.roles
       : undefined;
   const acquiredRoles = new Set<string>();
@@ -120,7 +121,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
    */
   const changesSince = (role: string): number | undefined => {
     if (src.endpoints[role]?.changesSince === undefined) return undefined;
-    const snapshot = format.endpoints[role]?.accumulatesSince;
+    const snapshot = slot.roles[role]?.accumulatesSince;
     const covered = [
       deps.roles?.lastFetchedAt[role],
       snapshot === undefined ? undefined : deps.roles?.lastFetchedAt[snapshot],
@@ -301,7 +302,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         }
         // An optional role that never answered: the poll goes on without it,
         // and the role stays due.
-        const spec = format.endpoints[role];
+        const spec = slot.roles[role];
         if (spec?.required !== false) throw err;
         // A missing price file has no bearing on availability. Some roles supply both.
         if (!spec.offers || spec.status) statesComplete = false;
@@ -417,20 +418,22 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       }
       if (result.status === "fetched") {
         if (result.publicationExpiresAt !== undefined)
-          ctx.publicationExpiresAt = result.publicationExpiresAt;
+          facts.publicationExpiresAt = result.publicationExpiresAt;
         accepts.push(result.accept);
         if (result.bodyFreshness === "acquired") acquiredRoles.add(role);
       }
       if (result.status === "fetched" || result.status === "partial") {
         fresh[role] = result.buffers;
         freshUrls[role] = result.urls;
-        if (src.format === "geofa") payloadEvidence[role] = result.payloads;
+        if (slot.facts?.payloadEvidence) {
+          facts.payloadEvidence = { ...facts.payloadEvidence, [role]: evidenceOf(result.payloads) };
+        }
       }
       renewed.add(role);
     }
 
     for (const role of failed) {
-      const spec = format.endpoints[role];
+      const spec = slot.roles[role];
       const since = spec?.accumulatesSince;
       if (since === undefined || renewed.has(since)) continue;
       // A role that asks for the changes since its last answer misses none
@@ -462,7 +465,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     // so long keeps no offer past that either.
     const offersLeftOut = dataRoles(src).some(
       (role) =>
-        format.endpoints[role]?.offers === true &&
+        slot.roles[role]?.offers === true &&
         fresh[role] === undefined &&
         keptRoles?.payloads[role] === undefined &&
         src.endpoints[role]?.maxPayloadAgeSec === undefined,
@@ -477,7 +480,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           : await holdAll(buffers);
       }
       deps.signal?.throwIfAborted();
-      for (const [role, spec] of Object.entries(format.endpoints)) {
+      for (const [role, spec] of Object.entries(slot.roles)) {
         // A snapshot answered anew (or confirmed unchanged) starts its roles
         // of changes over, failed ones included.
         const since = spec.accumulatesSince;
@@ -488,7 +491,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       }
       for (const [role, kept] of Object.entries(prepared)) {
         // A role of changes keeps every answer since its snapshot was fetched.
-        const since = format.endpoints[role]?.accumulatesSince;
+        const since = slot.roles[role]?.accumulatesSince;
         if (since !== undefined && renewed.has(since)) continue;
         const held = keptRoles.payloads[role] ?? [];
         const urls = freshUrls[role] ?? [];
@@ -533,7 +536,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
 
     statusState.sourceClockNetworkValidated = renewed.size > 0 && warnings.length === 0;
-    if (fetched.length === 0 && !format.sourceClock && !format.reparseUnchanged) {
+    if (fetched.length === 0 && !slot.sourceClock && !slot.reparseUnchanged) {
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "validated_unchanged",

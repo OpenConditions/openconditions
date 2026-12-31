@@ -1,5 +1,5 @@
 import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   CARS_SITUATIONS,
   carsClassification,

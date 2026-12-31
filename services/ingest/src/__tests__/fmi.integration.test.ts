@@ -11,7 +11,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { repoFeed } from "./helpers/catalog.js";
 
@@ -55,9 +55,8 @@ const get = async (path: string) => {
 };
 beforeAll(async () => {
   expect(feed.disabled).toBeUndefined();
-  const format = formatOf(feed);
+  const format = slotOf(feed);
   expect(format.acquisitionBlocked).toBeUndefined();
-  expect(format.acquisitionBlockedReason).toBeUndefined();
   db = await createTestDatabase();
   await ensureObservationPartitions(db.sql, {
     classes: retentionClasses(registry),
@@ -176,14 +175,14 @@ test.each(["identity", "namespace", "epoch", "axes", "rights", "storage"])(
       roles.failing.sites = true;
       const accepted = JSON.stringify(roles);
       const acceptedIndex = roles.statusIndex;
-      const acceptedIndexValues = JSON.stringify([...roles.statusIndex!]);
+      const acceptedIndexValues = roles.statusIndex!.digest;
       etag = "rejected-v2";
       const before = (await get("/observations/latest?source=fi-fmi-weather")).records;
       const features = (await get("/features?source=fi-fmi-weather")).records;
       async function expectAccepted() {
         expect(JSON.stringify(roles)).toBe(accepted);
         expect(roles.statusIndex).toBe(acceptedIndex);
-        expect(JSON.stringify([...roles.statusIndex!])).toBe(acceptedIndexValues);
+        expect(roles.statusIndex!.digest).toBe(acceptedIndexValues);
         expect((await get("/observations/latest?source=fi-fmi-weather")).records).toEqual(before);
         expect((await get("/features?source=fi-fmi-weather")).records).toEqual(features);
       }

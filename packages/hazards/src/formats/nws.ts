@@ -1,9 +1,13 @@
-import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
+import type {
+  FeedPayloads,
+  ParseContext,
+  ParseOutput,
+} from "@openconditions/ingest-framework/importer";
 import type { Geometry, MultiPolygon, Polygon } from "geojson";
 import { capOutput } from "../cap/accounting.js";
 import { type DerivedShape, vtecEnds, vtecEvents } from "../cap/situations.js";
 import type { CapAlert, CapArea, CapInfo, CapPair } from "../cap/types.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { DERIVED_SHAPE_TOLERANCE_DEG, derivedShape, unionPolygons } from "../geometry.js";
 import { isRecord } from "../records.js";
 
@@ -214,7 +218,7 @@ function zoneShapes(bodies: readonly Buffer[]): Map<string, Polygon | MultiPolyg
  * document, which carries no alert collection, fails the parse.
  */
 export function parseNws(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

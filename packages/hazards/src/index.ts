@@ -5,7 +5,7 @@ export * from "./cap/messages.js";
 export * from "./cap/situations.js";
 export * from "./cap/types.js";
 export * from "./cap/xml.js";
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./feed-schema.js";
 export * from "./formats/cap.js";
 export * from "./formats/effis.js";

@@ -5,24 +5,29 @@ import {
   regionFileSchema,
 } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { HAZARDS_PRODUCTS, hazardsDomain } from "../domain.js";
+import { HAZARDS_PRODUCTS, hazardsDomain } from "../descriptor.js";
 import { hazardsFeedShape } from "../feed-schema.js";
 import { dwdFeed, ecccFeed, hazardsCatalogue } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 
 test("hazardsDomain registers the cap format over its alerts, index and areas roles", () => {
   expect(hazardsDomain.id).toBe("hazards");
   expect(hazardsDomain.products).toEqual(["alerts", "fires", "smoke", "quakes", "events"]);
   expect(HAZARDS_PRODUCTS).toEqual(hazardsDomain.products);
   expect(hazardsDomain.feedShape).toBe(hazardsFeedShape);
-  expect(hazardsDomain.resolvers).toEqual([]);
-  const cap = hazardsDomain.formats["cap"]!;
+  const cap = hazardsDomain.slots["cap"]!;
   expect(cap).toMatchObject({ id: "cap", kind: "situations", products: ["alerts"] });
-  expect(cap.endpoints).toEqual({
+  expect(cap.roles).toEqual({
     alerts: { required: true },
     index: { required: false },
     areas: { required: false },
   });
-  for (const [code, format] of Object.entries(hazardsDomain.formats)) expect(format.id).toBe(code);
+  for (const [code, format] of Object.entries(hazardsDomain.slots)) expect(format.id).toBe(code);
+});
+
+test("JMA's reports have no decode of their own, only the worker's", () => {
+  expect(hazardsDomain.slots["jma-xml"]!.modes).toEqual([]);
+  expect(hazardsReaders["jma-xml"]).toBeUndefined();
 });
 
 test("the feed shape adds the explicit RFS snapshot qualification control", () => {
@@ -66,16 +71,12 @@ test("the domain renders its catalogue JSON Schema", () => {
 
 test("a format without a payload parses to nothing, and a situations format says so in its accounting", () => {
   const ctx = { fetchedAt: "2026-10-08T22:00:00Z", cadenceSec: 300, reference: {} };
-  for (const format of Object.values(hazardsDomain.formats)) {
-    if (format.id === "jma-xml") {
-      expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow("durable worker reconciliation");
-      continue;
-    }
-    if (format.id === "geonet") {
+  for (const [id, format] of Object.entries(hazardsReaders)) {
+    if (id === "geonet") {
       expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow("reconciled acquisition");
       continue;
     }
-    if (format.id === "nsw-rfs") {
+    if (id === "nsw-rfs") {
       expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow(/distribution/);
 
       continue;
@@ -85,8 +86,8 @@ test("a format without a payload parses to nothing, and a situations format says
     expect(out.features).toEqual([]);
     expect(out.observations).toEqual([]);
     expect(out.offers).toEqual([]);
-    if (format.kind === "situations") {
-      expect(out.records, format.id).toMatchObject({ inputCount: 0, accepted: 0, terminal: 0 });
+    if (hazardsDomain.slots[id]?.kind === "situations") {
+      expect(out.records, id).toMatchObject({ inputCount: 0, accepted: 0, terminal: 0 });
     }
   }
 });

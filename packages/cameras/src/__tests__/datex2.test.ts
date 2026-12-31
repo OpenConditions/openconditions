@@ -1,6 +1,5 @@
 import type { ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import {
   catalogFeed,
   dgtCapture,
@@ -8,6 +7,7 @@ import {
   value,
   viewDetails,
 } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -15,11 +15,7 @@ const FETCHED = "2026-10-08T07:00:00Z";
 const dgtFeed = () => catalogFeed("es-dgt-cameras");
 
 const parse = (): ParseOutput =>
-  camerasDomain.formats["datex2"]!.parse(
-    dgtFeed(),
-    { main: [dgtCapture()] },
-    parseContext(FETCHED, 3600),
-  );
+  camerasReaders["datex2"]!.parse(dgtFeed(), { main: [dgtCapture()] }, parseContext(FETCHED, 3600));
 
 const camera = (out: ParseOutput, id: string) =>
   out.features.find((f) => f["id"] === `oc:feature:es-dgt-cameras:${id}`);

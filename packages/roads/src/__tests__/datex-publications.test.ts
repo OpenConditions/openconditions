@@ -2,12 +2,12 @@ import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
-import { parseEvents } from "../parse.js";
 import {
   datexDocument,
   parseMeasured,
   DATEX_TEST_SOURCE as source,
 } from "./helpers/datex-records.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const feed = roadFeed({ id: source.id, snapshot: { completeness: "complete" } });

@@ -1,0 +1,457 @@
+import { type ChildProcessByStdio, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { realpath } from "node:fs/promises";
+import type { Readable, Writable } from "node:stream";
+import {
+  CHUNK_FRAME,
+  CONTROL_FRAME,
+  childMessage,
+  type Done,
+  decodeJson,
+  Exchange,
+  encodeJson,
+  type FailureStage,
+  FrameDecoder,
+  type FrameKind,
+  frameHeader,
+  type Invoke,
+  MAX_CHUNK_BYTES,
+  MAX_CONTROL_BYTES,
+  type OpaqueArtifact,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  type Ready,
+  type RecordClass,
+  type ServedSlot,
+  WINDOW_BYTES,
+} from "@openconditions/importer-contract";
+import { scrubFeedMessage } from "../feed-error.js";
+import type { InstalledArtifact } from "./artifacts.js";
+
+/** How long a child may take from its start to the handshake. */
+const START_MS = 30_000;
+/** What one invocation may write to standard error before the rest is dropped. */
+const DIAGNOSTIC_BYTES = 64 * 1024;
+
+/**
+ * A decode that failed. `stage` says whether its bodies could not be read,
+ * which the poll treats as a failed fetch, or no records could be made of
+ * them; the loss of the child counts as the latter.
+ */
+export class ImporterError extends Error {
+  constructor(
+    readonly stage: FailureStage,
+    message: string,
+    /** Reference roles whose table lacks something the refused payload names. */
+    readonly referenceOutdated: readonly string[] = [],
+  ) {
+    super(message);
+    this.name = "ImporterError";
+  }
+}
+
+/** The bytes of one input: held whole, or arriving while they are read. */
+export type InputBody = Buffer | AsyncIterable<Buffer>;
+
+export interface ChildRequest {
+  invoke: Invoke;
+  /** One body per input of `invoke`, in its order. */
+  bodies: readonly InputBody[];
+  classes: ReadonlySet<RecordClass>;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export interface ChildAnswer {
+  done: Done;
+  records: Record<RecordClass, Record<string, unknown>[]>;
+  artifacts: ReadonlyMap<string, OpaqueArtifact>;
+}
+
+type Process = ChildProcessByStdio<Writable, Readable, Readable>;
+
+/**
+ * Starts an artifact's process. It may read its own file and nothing else: no
+ * network, no other file, no process, worker or addon. Its environment holds
+ * the time zone alone, so a reader dates nothing by where the host stands.
+ */
+function start(artifact: InstalledArtifact, path: string, heapMb: number): Process {
+  switch (artifact.target) {
+    case "node":
+      return spawn(
+        process.execPath,
+        ["--permission", `--allow-fs-read=${path}`, `--max-old-space-size=${heapMb}`, path],
+        { env: { TZ: "UTC" }, cwd: "/", stdio: ["pipe", "pipe", "pipe"] },
+      );
+    case "native":
+      throw new Error(`${artifact.family}: this host cannot contain a native reader`);
+  }
+}
+
+/** One running artifact: it serves one invocation at a time and dies on the first it breaks. */
+export class ImporterChild {
+  readonly artifact: InstalledArtifact;
+  /** What the child says it decodes. */
+  served: readonly ServedSlot[] = [];
+  readonly #process: Process;
+  readonly #decoder = new FrameDecoder();
+  readonly #log: (line: string) => void;
+  readonly #closed: Promise<unknown>;
+  /** Takes each frame the child sends; between invocations there is none to take. */
+  #onFrame: ((kind: FrameKind, payload: Buffer) => void) | undefined;
+  /** Told once when the child is lost, with what is known of it. */
+  #onLost: ((reason: Error) => void) | undefined;
+  #lost: Error | undefined;
+  /** V8 said so before it gave up. */
+  #outOfMemory = false;
+  #diagnosticBytes = 0;
+
+  private constructor(
+    artifact: InstalledArtifact,
+    path: string,
+    heapMb: number,
+    log: (line: string) => void,
+  ) {
+    this.artifact = artifact;
+    this.#log = log;
+    this.#process = start(artifact, path, heapMb);
+    this.#closed = once(this.#process, "close").catch(() => undefined);
+    this.#process.on("error", (err) => this.#lose(new Error(`could not run: ${err.message}`)));
+    this.#process.on("close", (code, signal) => {
+      const heap = this.#outOfMemory ? " (heap out of memory)" : "";
+      this.#lose(
+        new Error(
+          signal === null ? `exited with code ${code}${heap}` : `was killed by ${signal}${heap}`,
+        ),
+      );
+    });
+    // A child that dies while it is written to is reported by its exit.
+    this.#process.stdin.on("error", () => {});
+    this.#process.stdout.on("data", (chunk: Buffer) => this.#receive(chunk));
+    this.#process.stderr.setEncoding("utf8");
+    this.#process.stderr.on("data", (text: string) => this.#diagnose(text));
+  }
+
+  /** Starts the artifact and shakes hands; throws, leaving no process, when it is not the one named. */
+  static async start(
+    artifact: InstalledArtifact,
+    opts: { heapMb: number; log: (line: string) => void },
+  ): Promise<ImporterChild> {
+    // The permission names the file itself: a path through a link is refused.
+    const path = await realpath(artifact.path);
+    const child = new ImporterChild(artifact, path, opts.heapMb, opts.log);
+    try {
+      const ready = await child.#handshake();
+      if (ready.artifact !== artifact.digest) {
+        throw new Error("runs other bytes than the ones verified");
+      }
+      child.served = ready.slots;
+    } catch (err) {
+      await child.kill();
+      throw child.#named(err);
+    }
+    return child;
+  }
+
+  /** Whether the child can take another invocation. */
+  get alive(): boolean {
+    return this.#lost === undefined;
+  }
+
+  get pid(): number | undefined {
+    return this.#process.pid;
+  }
+
+  /** An idle child does not keep the service running. */
+  hold(active: boolean): void {
+    const { stdin, stdout, stderr } = this.#process;
+    for (const part of [this.#process, stdin, stdout, stderr] as unknown as {
+      ref(): void;
+      unref(): void;
+    }[]) {
+      if (active) part.ref();
+      else part.unref();
+    }
+  }
+
+  /** Ends the process and waits until it is gone. */
+  async kill(reason = new Error("was stopped")): Promise<void> {
+    this.#lose(reason);
+    this.hold(true);
+    this.#process.kill("SIGKILL");
+    await this.#closed;
+  }
+
+  /**
+   * Runs one invocation. Any breach of the protocol, a timeout or an abort
+   * ends the child and rejects the whole answer; a decode the reader itself
+   * refused leaves it running.
+   */
+  async run(request: ChildRequest): Promise<ChildAnswer> {
+    const { invoke, bodies } = request;
+    request.signal?.throwIfAborted();
+    const held = new Map<string, number>();
+    for (const [index, input] of invoke.inputs.entries()) {
+      if (input.delivery === "held" && !held.has(input.digest)) held.set(input.digest, index);
+    }
+    const exchange = new Exchange({
+      invocation: invoke.invocation,
+      held: new Set(held.keys()),
+      classes: request.classes,
+      limits: invoke.limits,
+      windowBytes: WINDOW_BYTES,
+    });
+    const records: ChildAnswer["records"] = {
+      situations: [],
+      features: [],
+      observations: [],
+      offers: [],
+      revisions: [],
+    };
+    const credit = new Credit(WINDOW_BYTES);
+    /** Result bytes taken in and not yet given back as credit. */
+    let taken = 0;
+    this.#diagnosticBytes = 0;
+
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      const done = await new Promise<Done>((resolve, reject) => {
+        this.#onLost = (reason) => reject(new ImporterError("decode", this.#named(reason).message));
+        timer = setTimeout(
+          () => reject(new ImporterError("decode", this.#named(new Error("timed out")).message)),
+          request.timeoutMs,
+        );
+        onAbort = () => reject(request.signal?.reason);
+        request.signal?.addEventListener("abort", onAbort, { once: true });
+
+        const giveBack = (bytes: number) => {
+          taken += bytes;
+          if (taken < WINDOW_BYTES / 2 || exchange.finished) return;
+          exchange.grant(taken);
+          void this.#message({ type: "credit", invocation: invoke.invocation, bytes: taken });
+          taken = 0;
+        };
+        this.#onFrame = (kind, payload) => {
+          try {
+            if (kind === CHUNK_FRAME) {
+              exchange.chunk(payload);
+              giveBack(payload.length);
+              return;
+            }
+            const event = exchange.accept(childMessage(decodeJson(payload)), payload.length);
+            switch (event.type) {
+              case "need":
+                void this.#sendBodies(invoke, bodies, held, event.digests, credit).catch(reject);
+                return;
+              case "credit":
+                credit.add(event.bytes);
+                return;
+              case "records": {
+                const list = records[event.class];
+                for (const record of event.records) list.push(record);
+                giveBack(payload.length);
+                return;
+              }
+              case "failed":
+                reject(
+                  new ReaderRefusal(
+                    event.failed.stage,
+                    scrubFeedMessage(event.failed.message),
+                    event.failed.referenceOutdated,
+                  ),
+                );
+                return;
+              case "done":
+                // After what came with it: anything that follows a result voids it.
+                queueMicrotask(() => resolve(event.done));
+            }
+          } catch (err) {
+            const broken = this.#named(err);
+            reject(new ImporterError("decode", broken.message));
+            if (exchange.finished) void this.kill(broken);
+          }
+        };
+        if (this.#lost !== undefined) this.#onLost(this.#lost);
+        this.#message(invoke).catch(reject);
+      });
+      return { done, records, artifacts: exchange.artifacts };
+    } catch (err) {
+      // The reader's own refusal is an answer; anything else leaves the child in no known state.
+      if (!(err instanceof ReaderRefusal)) await this.kill();
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) request.signal?.removeEventListener("abort", onAbort);
+      this.#onFrame = undefined;
+      this.#onLost = undefined;
+      credit.close();
+    }
+  }
+
+  /** Sends the bodies asked for in the order asked, then every stream. */
+  async #sendBodies(
+    invoke: Invoke,
+    bodies: readonly InputBody[],
+    held: ReadonlyMap<string, number>,
+    digests: readonly string[],
+    credit: Credit,
+  ): Promise<void> {
+    const wanted = digests.map((digest) => held.get(digest) as number);
+    const streams = [...invoke.inputs.entries()]
+      .filter(([, input]) => input.delivery === "stream")
+      .map(([index]) => index);
+    for (const index of [...wanted, ...streams]) {
+      const body = bodies[index];
+      const hash = createHash("sha256");
+      let bytes = 0;
+      for await (const chunk of Buffer.isBuffer(body) ? [body] : (body as AsyncIterable<Buffer>)) {
+        hash.update(chunk);
+        bytes += chunk.length;
+        if (bytes > invoke.limits.inputBytes) {
+          throw new ImporterError("input", `the input exceeds ${invoke.limits.inputBytes} bytes`);
+        }
+        for (let at = 0; at < chunk.length; at += MAX_CHUNK_BYTES) {
+          const part = chunk.subarray(at, at + MAX_CHUNK_BYTES);
+          if (!(await credit.spend(part.length))) return;
+          await this.#write(CHUNK_FRAME, part);
+        }
+      }
+      await this.#message({
+        type: "end",
+        invocation: invoke.invocation,
+        input: index,
+        digest: hash.digest("hex"),
+        bytes,
+      });
+    }
+  }
+
+  #handshake(): Promise<Ready> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("did not answer the handshake")), START_MS);
+      const settle = () => {
+        clearTimeout(timer);
+        this.#onFrame = undefined;
+        this.#onLost = undefined;
+      };
+      this.#onLost = (reason) => {
+        settle();
+        reject(reason);
+      };
+      this.#onFrame = (kind, payload) => {
+        settle();
+        try {
+          const message = kind === CONTROL_FRAME ? childMessage(decodeJson(payload)) : undefined;
+          if (message?.type !== "ready")
+            throw new ProtocolError("unexpected_message", "no handshake");
+          resolve(message);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      if (this.#lost !== undefined) this.#onLost(this.#lost);
+      void this.#message({
+        type: "hello",
+        protocol: PROTOCOL_VERSION,
+        artifact: this.artifact.digest,
+        limits: {
+          controlBytes: MAX_CONTROL_BYTES,
+          chunkBytes: MAX_CHUNK_BYTES,
+          windowBytes: WINDOW_BYTES,
+        },
+      });
+    });
+  }
+
+  #receive(chunk: Buffer): void {
+    if (this.#lost !== undefined) return;
+    try {
+      for (const { kind, payload } of this.#decoder.push(chunk)) {
+        if (this.#onFrame === undefined) {
+          throw new ProtocolError("after_terminal", "sent something no invocation asked for");
+        }
+        this.#onFrame(kind, payload);
+      }
+    } catch (err) {
+      void this.kill(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  /** Passes standard error on line by line, scrubbed, up to the invocation's allowance. */
+  #diagnose(text: string): void {
+    this.#outOfMemory ||= text.includes("heap out of memory");
+    // What V8 prints on its way out is a page of its own frames; the exit names the cause.
+    if (this.#outOfMemory || this.#diagnosticBytes > DIAGNOSTIC_BYTES) return;
+    this.#diagnosticBytes += text.length;
+    for (const line of text.slice(0, DIAGNOSTIC_BYTES).split("\n")) {
+      if (line.trim() !== "") this.#log(scrubFeedMessage(line));
+    }
+    if (this.#diagnosticBytes > DIAGNOSTIC_BYTES) this.#log("further output dropped");
+  }
+
+  #lose(reason: Error): void {
+    if (this.#lost !== undefined) return;
+    this.#lost = reason;
+    this.#onLost?.(reason);
+  }
+
+  #named(err: unknown): Error {
+    const message = err instanceof Error ? err.message : String(err);
+    return new Error(`the importer ${this.artifact.family} ${message}`);
+  }
+
+  #message(value: unknown): Promise<void> {
+    return this.#write(CONTROL_FRAME, encodeJson(value));
+  }
+
+  /** Resolves once the bytes are handed over, also to a child that is gone. */
+  async #write(kind: FrameKind, payload: Buffer): Promise<void> {
+    const header = frameHeader(kind, payload.length);
+    const { stdin } = this.#process;
+    await new Promise<void>((resolve) => {
+      stdin.cork();
+      stdin.write(header);
+      stdin.write(payload, () => resolve());
+      stdin.uncork();
+    });
+  }
+}
+
+/** The reader answered that it cannot decode this: the child is fine. */
+class ReaderRefusal extends ImporterError {}
+
+/** What the host may still send, spent by frames and refilled as the child takes them in. */
+class Credit {
+  #balance: number;
+  #closed = false;
+  #wake: (() => void) | undefined;
+
+  constructor(balance: number) {
+    this.#balance = balance;
+  }
+
+  add(bytes: number): void {
+    this.#balance += bytes;
+    this.#wake?.();
+  }
+
+  /** The invocation ended: whoever still waits to send is told not to. */
+  close(): void {
+    this.#closed = true;
+    this.#wake?.();
+  }
+
+  /** Waits for a positive balance and spends `bytes` of it; false once the invocation ended. */
+  async spend(bytes: number): Promise<boolean> {
+    while (this.#balance <= 0 && !this.#closed) {
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
+      this.#wake = undefined;
+    }
+    this.#balance -= bytes;
+    return !this.#closed;
+  }
+}

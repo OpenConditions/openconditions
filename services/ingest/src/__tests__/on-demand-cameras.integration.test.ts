@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
+import type { CamerasCatalogFeed } from "@openconditions/cameras";
+import { camerasReaders } from "@openconditions/cameras/test/readers";
 import { productionRegistry } from "@openconditions/model-registry";
 import { writeSnapshot } from "@openconditions/storage";
 import { describe, expect, test } from "vitest";
@@ -163,7 +164,7 @@ describe("on-demand cameras", () => {
     expect((await read(osmPath, true)).records).toHaveLength(3);
     expect((await read(windyPath, true)).records).toHaveLength(2);
     const parse = (feed: typeof georgia, name: string, cadenceSec: number) =>
-      camerasDomain.formats[feed.format]!.parse(
+      camerasReaders[feed.format]!.parse(
         feed as CamerasCatalogFeed,
         { main: [fixture(name)] },
         cameraContext(NOW, cadenceSec),

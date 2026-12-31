@@ -10,9 +10,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import {
   booleanValues,
   csvRecords,
@@ -30,11 +30,7 @@ const RECENT = "2026-10-06T01:00:00Z";
 type Row = Record<string, string>;
 
 function parse(payloads: FeedPayloads): ParseOutput {
-  return chargingDomain.formats["irve"]!.parse(
-    catalogFeed(FEED_ID),
-    payloads,
-    parseContext(FETCHED),
-  );
+  return chargingReaders["irve"]!.parse(catalogFeed(FEED_ID), payloads, parseContext(FETCHED));
 }
 
 const quote = (cell: string) => (/[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell);

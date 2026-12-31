@@ -14,10 +14,9 @@ import {
   situationsToTraff,
 } from "@openconditions/publishers";
 import { z } from "zod";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
-import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
 
 type Rec = Record<string, unknown>;
 export const MAX_INSPECT_BYTES = 32 * 1024 * 1024;
@@ -25,9 +24,8 @@ const MAX_RECORDS = 100;
 const registry = productionRegistry();
 
 /** Shared main-role parse, with the same completeness and input checks in both modes. */
-function parseSample(feed: CatalogFeed, buffers: readonly Buffer[], at: string) {
-  if (formatOf(feed).kind !== "situations")
-    throw new Error("inspection covers situation feeds only");
+async function parseSample(feed: CatalogFeed, buffers: readonly Buffer[], at: string) {
+  if (slotOf(feed).kind !== "situations") throw new Error("inspection covers situation feeds only");
   if (!z.iso.datetime({ offset: true }).safeParse(at).success) {
     throw new Error("--at must be an ISO timestamp with an explicit UTC offset");
   }
@@ -36,14 +34,14 @@ function parseSample(feed: CatalogFeed, buffers: readonly Buffer[], at: string) 
     throw new Error("captured payloads exceed the 32 MiB inspection limit");
   }
   const timestamp = new Date(at).toISOString();
-  const snapshot = inspectSnapshotCompleteness(feed, buffers);
-  const parsed = parseMainPayloads(feed, buffers, timestamp);
+  const { output: parsed, inspection } = await parseMainPayloads(feed, buffers, timestamp);
+  const snapshot = inspection ?? { complete: false, completeEmpty: false };
   return { parsed, snapshot, timestamp };
 }
 
 /** Discover parser IDs without sealing drafts or projecting exports. */
-export function indexFeed(feed: CatalogFeed, buffers: readonly Buffer[], at: string) {
-  const { parsed, snapshot, timestamp } = parseSample(feed, buffers, at);
+export async function indexFeed(feed: CatalogFeed, buffers: readonly Buffer[], at: string) {
+  const { parsed, snapshot, timestamp } = await parseSample(feed, buffers, at);
   if (parsed.situations.length > 20_000)
     throw new Error("inspection index exceeds 20,000 situations; use a smaller permitted sample");
   return {
@@ -80,13 +78,13 @@ function inputInfo(buffers: readonly Buffer[]) {
  * Never fetches, resolves, binds or writes. The canonical preview uses exactly
  * the writer's attribution and validation seams, with explicit synthetic stamps.
  */
-export function inspectFeed(
+export async function inspectFeed(
   feed: CatalogFeed,
   buffers: readonly Buffer[],
   at: string,
   opts: { id?: string } = {},
 ) {
-  const { parsed, snapshot, timestamp } = parseSample(feed, buffers, at);
+  const { parsed, snapshot, timestamp } = await parseSample(feed, buffers, at);
   const instant = new Date(timestamp);
   const selected =
     opts.id === undefined

@@ -1,0 +1,170 @@
+import { z } from "zod";
+import { instantSchema } from "./facts.js";
+
+const count = z.int().nonnegative();
+
+/**
+ * Why a source record produced nothing.
+ *
+ * - `no_geometry`: no usable coordinates (an Alert-C/TMC-only location, a null geometry).
+ * - `unknown_type`: a record type, event type or class the format does not map.
+ * - `malformed`: the record breaks the format's own rules (a missing required
+ *   field, an unparseable value in a field the record cannot do without).
+ * - `unsupported_version`: a document or record in a version of the format the
+ *   parser does not read.
+ */
+export const RECORD_SKIP_REASONS = [
+  "no_geometry",
+  "unknown_type",
+  "malformed",
+  "unsupported_version",
+] as const;
+
+/**
+ * Why a value of a record that was kept went unread: `unknown_value` is an
+ * enumerated value the format does not map, which the record is published
+ * without.
+ */
+export const VALUE_SKIP_REASONS = ["unknown_value"] as const;
+
+export type RecordSkipReason = (typeof RECORD_SKIP_REASONS)[number];
+export type SkipReason = RecordSkipReason | (typeof VALUE_SKIP_REASONS)[number];
+
+/** One invocation's skips by reason; a reason with nothing skipped is absent. */
+export const skipCountsSchema = z.partialRecord(
+  z.enum([...RECORD_SKIP_REASONS, ...VALUE_SKIP_REASONS]),
+  z.int().positive(),
+);
+
+export type SkipCounts = z.infer<typeof skipCountsSchema>;
+
+/**
+ * How a complete-snapshot source accounted for every input record of one poll.
+ * Counts are of source records; a record served by two partitions counts once.
+ */
+export const snapshotAccountingSchema = z.strictObject({
+  inputCount: count,
+  uniqueCount: count,
+  duplicates: count,
+  accepted: count,
+  terminal: count,
+  /** Records still published whose place could not be read this poll. */
+  unlocatable: count,
+  /** The situations those records belong to: a poll that cannot place them must not end them. */
+  unlocatableSituations: z.array(z.string()),
+  /** The source's local ids of those records, which their effects' ids begin with. */
+  unlocatableRecords: z.array(z.string()),
+  /** Per drafted situation id, how many accepted records it folds. */
+  situationRecords: z.record(z.string(), count),
+});
+
+export type SnapshotAccounting = z.infer<typeof snapshotAccountingSchema>;
+
+/**
+ * What a complete-snapshot feed's payload says about itself: whether the feed
+ * declares a snapshot contract, how many records it holds, and whether it is a
+ * complete snapshot of none.
+ */
+export const snapshotInspectionSchema = z.strictObject({
+  complete: z.boolean(),
+  inputRecords: count.optional(),
+  completeEmpty: z.boolean(),
+});
+
+export type SnapshotInspection = z.infer<typeof snapshotInspectionSchema>;
+
+/**
+ * What a decode states besides its records. Each fact is evidence the host
+ * weighs under its own policy: none withdraws or publishes anything by itself,
+ * and one left out grants nothing.
+ */
+export const outputFactsSchema = z.strictObject({
+  /** False when the provider's current-snapshot contract is not qualified: the last good publication stays. */
+  snapshotQualified: z.boolean().optional(),
+  /** The native clocks of an NSW RFS answer. */
+  nswRfsOrdering: z
+    .strictObject({
+      published: z.string(),
+      incidents: z.array(
+        z.strictObject({
+          id: z.string(),
+          sent: z.string(),
+          content: z.string(),
+          expiry: z.string(),
+        }),
+      ),
+    })
+    .optional(),
+  /** Explicit publication authority; omitted fields leave the format's established one. */
+  publication: z
+    .strictObject({
+      featuresComplete: z.boolean(),
+      offersComplete: z.boolean(),
+      statesComplete: z.boolean(),
+      sourcePublishedAt: instantSchema.optional(),
+      /**
+       * For a source with several publishers, a missing site outside these
+       * prefixes or listed in `unread` expires `graceSec` after the first poll
+       * that lacked it. Its offers share that deadline. A site the poll does
+       * report still determines which offers belong to it, even if another
+       * row made its publisher's list incomplete. Omit for a complete source.
+       */
+      stated: z
+        .strictObject({
+          idPrefixes: z.array(z.string()),
+          unread: z.array(z.string()),
+          graceSec: z.number().nonnegative(),
+        })
+        .optional(),
+    })
+    .optional(),
+  /** Explicit false preserves absent features and display series until provider qualification. */
+  featuresComplete: z.boolean().optional(),
+  /** Generation of a dated situation snapshot. Older answers may not reverse a withdrawal. */
+  situationsPublishedAt: instantSchema.optional(),
+  /** False withholds absence-based withdrawal; omitted, the format's established complete publication. */
+  situationsComplete: z.boolean().optional(),
+  /**
+   * The offers' role had no payload, and the components' `tariffRefs` are all
+   * the offers the source names for them, held here or not: none on a
+   * component means it names none. The publication keeps the references to
+   * stored offers that still stand and drops the others. Unset, a component
+   * without references says nothing of its offers.
+   */
+  offersNamedOnly: z.literal(true).optional(),
+  /** A complete-snapshot source's record accounting. */
+  records: snapshotAccountingSchema.optional(),
+  /** Source records the decode could not use (a station with no usable position). */
+  rejected: count.optional(),
+  /** Of `rejected`, the status records the index does not place, where the format tells them apart. */
+  unplaced: count.optional(),
+  /** The publisher cut its answer at a result cap: records past it are missing. */
+  truncated: z.boolean().optional(),
+  /** A rolling SMN bulletin: explicit decisions, never absence authority. */
+  smn: z
+    .strictObject({
+      partial: z.literal(true),
+      accepted: count,
+      terminal: count,
+      retained: count,
+      expired: count,
+      withheld: count,
+      diagnostics: z.array(
+        z.strictObject({
+          variant: z.string(),
+          reason: z.string(),
+          references: z.array(z.unknown()),
+        }),
+      ),
+      suppress: z.array(z.string()),
+    })
+    .optional(),
+  /** Exact reviewed feature publication verified by its parser. Shrink guards still apply. */
+  qualifiedFeatureSnapshot: z.boolean().optional(),
+  /** The format independently qualified the entire feature snapshot, including an empty one. */
+  featureSnapshotComplete: z.literal(true).optional(),
+  /** Reference roles whose table lacks something the payload names, such as a newer site revision. */
+  referenceOutdated: z.array(z.string()).optional(),
+});
+
+export type OutputFacts = z.infer<typeof outputFactsSchema>;

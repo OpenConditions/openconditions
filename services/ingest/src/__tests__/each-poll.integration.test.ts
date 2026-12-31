@@ -1,9 +1,7 @@
 import {
   type CatalogFeed,
-  defineIngestDomain,
   emptyParseOutput,
   type FeedDefinition,
-  type IngestDomain,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
@@ -14,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRoleState } from "../pipeline/run.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import { itemStation, lastAttempt, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
+import { defineStubDomain } from "./helpers/stub-importers.js";
 
 const FORMAT = "station-details";
 
@@ -26,16 +25,14 @@ function parseDetails(feed: CatalogFeed, payloads: Readonly<Record<string, reado
   return out;
 }
 
-const testDomain: IngestDomain = defineIngestDomain({
+const testDomain = defineStubDomain({
   id: "fuel",
   products: ["fuel"],
-  feedShape: {},
   formats: {
     [FORMAT]: {
-      id: FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: {
+      roles: {
         sites: { required: false },
         detail: { required: true },
         status: { required: false },
@@ -43,12 +40,16 @@ const testDomain: IngestDomain = defineIngestDomain({
       parse: parseDetails,
     },
   },
-  resolvers: [],
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
   const { withFuelDomain } = await import("./helpers/fuel-domain.js");
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
+});
+
+vi.mock("../importers/installed.js", async () => {
+  const { stubImporters } = await import("./helpers/stub-importers.js");
+  return { importers: () => stubImporters(testDomain) };
 });
 
 const registry: Registry = buildRegistry(productionModules);

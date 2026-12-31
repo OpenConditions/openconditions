@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import type { ChargingCatalogFeed } from "@openconditions/charging";
+import { chargingReaders } from "@openconditions/charging/test/readers";
 import type { ImpersonationClient } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { writeSnapshot } from "@openconditions/storage";
@@ -108,7 +109,7 @@ describe("on-demand charging", () => {
   });
 
   test("an OCPDB site and the OSM station 30 m away are one canonical site; two NDW locations 25 m apart are not", async () => {
-    const parsed = chargingDomain.formats["ocpi"]!.parse(
+    const parsed = chargingReaders["ocpi"]!.parse(
       ocpdb as ChargingCatalogFeed,
       { main: [ocpiFixture("ocpdb-locations.json")] },
       ctx,
@@ -137,7 +138,7 @@ describe("on-demand charging", () => {
         },
       ],
     };
-    const osm = chargingDomain.formats["overpass"]!.parse(
+    const osm = chargingReaders["overpass"]!.parse(
       osmCharging as ChargingCatalogFeed,
       { main: [Buffer.from(JSON.stringify(element))] },
       ctx,
@@ -168,7 +169,7 @@ describe("on-demand charging", () => {
         longitude: coordinates.longitude,
       },
     };
-    const ndwParsed = chargingDomain.formats["ocpi"]!.parse(
+    const ndwParsed = chargingReaders["ocpi"]!.parse(
       ndw as ChargingCatalogFeed,
       { main: [Buffer.from(JSON.stringify([qwc, neighbour]))] },
       ctx,

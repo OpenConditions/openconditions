@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
-import { parseEvents } from "../parse.js";
 import { durationBetween } from "../schedule.js";
 import { localAccessExceptionOf } from "../situation/local-access.js";
 import { resolveAlertC, tmcTables } from "../tmc/index.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 describe("German closure windows", () => {

@@ -4,10 +4,10 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
 import { freshness, isRecord, pointLocation, provenance, situationId } from "../records.js";
 
@@ -449,7 +449,7 @@ export function geonetAddSolution(
 }
 
 export function geonetDraft(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   feature: Rec,
   solution: GeonetSolution | undefined,
   fetchedAt: string,
@@ -537,7 +537,7 @@ export function geonetDraft(
 
 /** Pure parser for acquired detail/history/QuakeML. The capped discovery list alone is never a snapshot. */
 export function parseGeonet(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -10,7 +10,7 @@ import { testDirectory } from "./test-directory.js";
 
 const roads = INGEST_DOMAINS.find((d) => d.id === "roads") as IngestDomain;
 const repo = readCatalogDir(FEEDS_DIR, INGEST_DOMAINS);
-const vendored = new Map(roads.resolvers.map((r) => [r.id, r.snapshot]));
+const vendored = new Map((roads.resolvers ?? []).map((r) => [r.id, r.snapshot]));
 
 const ids = (feeds: readonly { id: string }[]) => feeds.map((f) => f.id).sort();
 

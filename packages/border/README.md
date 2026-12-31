@@ -1,6 +1,6 @@
 # @openconditions/border
 
-The [border domain](src/domain.ts) maps each agency's queues to `lane_group` components of a `border_crossing` feature. Read `border.wait` for each queue and `facility.open_status` where CBP supplies it. A missing queue cannot establish a zero wait.
+The [border domain](src/descriptor.ts) maps each agency's queues to `lane_group` components of a `border_crossing` feature. Read `border.wait` for each queue and `facility.open_status` where CBP supplies it. A missing queue cannot establish a zero wait.
 
 - `cbp-bwt` reads US-bound queues at Canadian and Mexican land borders. It distinguishes commercial, passenger and pedestrian lanes and the programs each serves. An N/A queue has no lane group. Wait times lack a date and some zone labels are unreliable. The adapter uses the crossing's time zone and checks the port clock against the simultaneous page times.
 - `cbsa-bwt` reads the Canada-bound commercial and traveller waits in the English CSV. The office name identifies the crossing.

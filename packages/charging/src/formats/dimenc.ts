@@ -4,9 +4,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { lookup } from "../records.js";
 import { type ConnectorInput, type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { isRecord, placeFromText, positiveInteger, type Raw, text, unplacedReason } from "./raw.js";
@@ -129,7 +129,7 @@ function openingOf(points: readonly Raw[]) {
  * the free or paid box, which some of those prices contradict.
  */
 export function parseDimenc(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

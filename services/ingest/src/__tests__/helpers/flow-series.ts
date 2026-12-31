@@ -84,7 +84,7 @@ export function draft(source: string, r: SiteReading, property: string, result: 
     provenance: {
       origin: "feed",
       sourceId: source,
-      sourceFormat: "datex2",
+      sourceFormat: "datex2-measured",
       accessMode: "bulk",
       recordId: r.site,
       attribution: r.attribution ?? { provider: "Test", license: "CC0-1.0" },
@@ -206,7 +206,7 @@ export async function writeSiteFeature(
     provenance: {
       origin: "feed",
       sourceId: source,
-      sourceFormat: "datex2",
+      sourceFormat: "datex2-measured",
       accessMode: "bulk",
       recordId: site,
       attribution: { provider: "Test", license: "CC0-1.0" },

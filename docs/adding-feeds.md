@@ -22,7 +22,7 @@ For example, [Tankerkönig](https://github.com/OpenConditions/openconditions/blo
 
 ## Region files
 
-Choose a format from the domain's `src/domain.ts`. Look for an existing feed with the same product, payload structure and update rules. If the format already fits, edit the [catalogue](https://github.com/OpenConditions/openconditions/tree/main/feeds) without changing the parser.
+Choose a format from the domain's `src/descriptor.ts`. Look for an existing feed with the same product, payload structure and update rules. If the format already fits, edit the [catalogue](https://github.com/OpenConditions/openconditions/tree/main/feeds) without changing the parser.
 
 Use `feeds/<domain>/<region>.jsonc` with a lower-case ISO 3166-1 alpha-2 country code, `eu` or `global`. Keep `$schema` relative to the region file. The optional `maintainers` list belongs to the region file. Each entry needs `name` and `github`. Comments and trailing commas are allowed. The following example shows how [Luxembourg's CITA feed](https://github.com/OpenConditions/openconditions/blob/main/feeds/roads/lu.jsonc) connects a DATEX II publication to its parser. When adding another feed to a file, append just its object to `feeds`.
 
@@ -120,7 +120,11 @@ A disabled feed still needs a supported format and must pass validation. For a p
 
 ## When a parser is missing
 
-Start from the [registered domains](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/domains.ts) and the [feed format interface](https://github.com/OpenConditions/openconditions/blob/main/packages/ingest-framework/src/catalog/domain.ts). Implement the parser in the owning package and register its products, format and required roles in the ingest domain. A new format that uses existing kinds, properties and effects changes no published schema. Keep network requests in the acquisition layer. Return record drafts, preserve source identities and distinguish an unreadable response from an empty publication.
+A format has two parts in its domain package. An entry in `src/descriptor.ts` says what the format is. It names the endpoint roles, the record classes a parser may return, the facts it needs besides the payload and its family. The parser itself is bound to that entry in `src/importers/<family>.ts`. Compare the [charging descriptors](https://github.com/OpenConditions/openconditions/blob/main/packages/charging/src/descriptor.ts) with their [OCPI importer](https://github.com/OpenConditions/openconditions/blob/main/packages/charging/src/importers/ocpi.ts).
+
+A family is built into one file, its importer, which ingest runs in a child process without network, environment or access to other files. Put a format in the family whose code it shares. Give it a new one if it changes on its own. Import `@openconditions/ingest-framework/importer` in parser code. It holds no code that makes requests. Return record drafts, preserve source identities and distinguish an unreadable response from an empty publication. A new format that uses existing kinds, properties and effects changes no published schema.
+
+A source checkout builds an importer the first time a poll or test needs it. The importer build stops if a file loads something an importer may not contain, or serves other formats than its descriptors declare. Run `pnpm check-import-boundaries` after adding imports.
 
 Add small fixtures you have permission to keep. Record provenance, licence and any reductions alongside them. Exercise malformed and repeated input, time zones, stale data and withdrawals. Where the source can change published records, test the worker and API against disposable PostGIS as well as the parser.
 

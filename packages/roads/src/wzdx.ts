@@ -1,6 +1,6 @@
 import type { Confidence, GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity } from "@openconditions/core";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
+import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   toRestrictionInstant,
   WZDX,

@@ -7,7 +7,7 @@ import {
   regionFileSchema,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import { chargingDomain } from "../../domain.js";
+import { chargingDomain } from "../../descriptor.js";
 import { type ChargingCatalogFeed, chargingFeedShape } from "../../feed-schema.js";
 
 const FEEDS_DIR = join(import.meta.dirname, "..", "..", "..", "..", "..", "feeds");

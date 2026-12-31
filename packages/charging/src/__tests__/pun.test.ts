@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { isPublicRecord } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const capture = JSON.parse(fixture("pun-uta.json").toString());
@@ -26,7 +26,7 @@ function bundle(shards = [capture]) {
   return [manifest, ...bodies, manifest];
 }
 const parse = (shards = [capture]) =>
-  chargingDomain.formats["pun"]!.parse(
+  chargingReaders["pun"]!.parse(
     catalogFeed("it-agid-pun-charging"),
     { main: bundle(shards) },
     parseContext("2026-11-07T12:00:00Z"),

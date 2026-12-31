@@ -5,9 +5,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import type { CamerasBlock } from "../feed-schema.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -15,7 +15,7 @@ const FETCHED = "2026-10-08T07:00:00Z";
 const npsFeed = (cameras?: CamerasBlock) => catalogFeed("us-nps-cameras", cameras);
 
 const parse = (payloads: FeedPayloads, cameras?: CamerasBlock): ParseOutput =>
-  camerasDomain.formats["nps"]!.parse(npsFeed(cameras), payloads, parseContext(FETCHED, 86400));
+  camerasReaders["nps"]!.parse(npsFeed(cameras), payloads, parseContext(FETCHED, 86400));
 
 const doc = () => JSON.parse(fixture("us-nps-webcams.json").toString("utf8"));
 const body = (d: unknown): Buffer => Buffer.from(JSON.stringify(d));

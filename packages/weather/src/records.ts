@@ -2,7 +2,7 @@ import {
   type CatalogFeed,
   feedProvenance,
   pointLocation as point,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 
 /** What a weather record takes from its feed: its identity and its terms. */
@@ -11,7 +11,7 @@ export type WeatherFeed = Pick<
   "id" | "format" | "attribution" | "license" | "licenseUrl" | "accessMode"
 >;
 
-export { instantOf, utcInstant } from "@openconditions/ingest-framework";
+export { instantOf, utcInstant } from "@openconditions/ingest-framework/importer";
 
 /**
  * A publisher's station id as a feature id takes it: every character outside
@@ -61,4 +61,4 @@ export function lonLat(lon: unknown, lat: unknown): [number, number] | undefined
   return [x, y];
 }
 
-export { jsonOf } from "@openconditions/ingest-framework";
+export { jsonOf } from "@openconditions/ingest-framework/importer";

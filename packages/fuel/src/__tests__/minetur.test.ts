@@ -2,8 +2,8 @@ import { spawnSync } from "node:child_process";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { observationId } from "@openconditions/model";
 import { beforeEach, describe, expect, test } from "vitest";
-import { fuelDomain } from "../domain.js";
 import { fixture, mineturFeed, parseContext } from "./helpers/fuel-feed.js";
+import { fuelReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -18,7 +18,7 @@ const PUBLISHED = "2026-10-03T21:54:02Z";
 type Draft = Record<string, unknown>;
 
 const parse = (payload: Buffer = fixture("minetur-stations.json")) =>
-  fuelDomain.formats["minetur"]!.parse(mineturFeed(), { main: [payload] }, parseContext(FETCHED));
+  fuelReaders["minetur"]!.parse(mineturFeed(), { main: [payload] }, parseContext(FETCHED));
 
 const FEED = "es-minetur-fuel";
 

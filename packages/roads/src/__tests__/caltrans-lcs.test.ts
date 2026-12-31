@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { effectStateOnlyAt, situationEffects, type Validity } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { roadsDomain } from "../domain.js";
+import { roadsReaders } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const feed = roadFeed({
@@ -15,7 +15,7 @@ const row = () =>
   JSON.parse(readFileSync(new URL("./fixtures/caltrans-lcs/d04.json", import.meta.url), "utf8"))
     .data[0].lcs;
 function parse(rows: unknown[], fetchedAt = at) {
-  return roadsDomain.formats["caltrans-lcs"]!.parse(
+  return roadsReaders["caltrans-lcs"]!.parse(
     feed,
     { main: [Buffer.from(JSON.stringify({ data: rows.map((lcs) => ({ lcs })) }))] },
     { fetchedAt, cadenceSec: 300, reference: {} },

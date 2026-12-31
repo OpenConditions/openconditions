@@ -8,15 +8,15 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { readNwsAlerts } from "../formats/nws.js";
 import { fixture, nwsFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
 const FETCHED = "2026-10-08T21:10:00Z";
-const nws = hazardsDomain.formats["nws"]!;
+const nws = hazardsReaders["nws"]!;
 const feed = nwsFeed();
 const parse = (payloads: FeedPayloads, at = FETCHED): ParseOutput =>
   nws.parse(feed, payloads, parseContext(at, 120));

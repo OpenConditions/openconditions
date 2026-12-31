@@ -1,16 +1,20 @@
-import { describe, expect, expectTypeOf, test } from "vitest";
-import { defineIngestDomain, type FeedFormat, type IngestDomain } from "../catalog/domain.js";
+import type { SlotDescriptor } from "@openconditions/importer-contract";
+import { describe, expect, test } from "vitest";
+import { defineDomain, slotRegistry, withResolvers } from "../catalog/domain.js";
 import type { CatalogResolver } from "../catalog/resolvers.js";
-import type { CatalogFeed } from "../catalog/types.js";
-import { emptyParseOutput } from "../parse-output.js";
 
-const format = (id: string, products: string[]): FeedFormat => ({
+const slot = (id: string, over: Partial<SlotDescriptor> = {}): SlotDescriptor => ({
   id,
+  family: "f",
   kind: "situations",
-  products,
-  endpoints: { main: { required: true } },
-  parse: () => emptyParseOutput(),
+  products: ["events"],
+  modes: ["full"],
+  roles: { main: { required: true } },
+  ...over,
 });
+
+const domain = (id: string, ...slots: SlotDescriptor[]) =>
+  defineDomain({ id, products: ["events"], feedShape: {}, slots });
 
 const resolver = (id: string): CatalogResolver => ({
   id,
@@ -19,71 +23,69 @@ const resolver = (id: string): CatalogResolver => ({
   resolve: async () => [],
 });
 
-describe("defineIngestDomain", () => {
-  test("returns a valid domain unchanged", () => {
-    const domain = {
-      id: "roads",
-      products: ["events", "flow"],
-      feedShape: {},
-      formats: { f: format("f", ["events"]) },
-      resolvers: [resolver("r")],
-    };
-    expect(defineIngestDomain(domain)).toBe(domain);
+describe("defineDomain", () => {
+  test("keys the slots by their format", () => {
+    const { slots } = domain("x", slot("a"), slot("b"));
+    expect(Object.keys(slots)).toEqual(["a", "b"]);
+  });
+
+  test("refuses a format declared twice, before one could hide the other", () => {
+    expect(() => domain("x", slot("a"), slot("a", { family: "g" }))).toThrow(
+      "format a is declared twice",
+    );
   });
 
   test("a format may not serve a product its domain lacks", () => {
-    expect(() =>
-      defineIngestDomain({
-        id: "x",
-        products: ["events"],
-        feedShape: {},
-        resolvers: [],
-        formats: { f: format("f", ["flow"]) },
-      }),
-    ).toThrow(/product flow/);
+    expect(() => domain("x", slot("a", { products: ["flow"] }))).toThrow(/product flow/);
   });
 
   test("a domain names at least one product", () => {
-    expect(() =>
-      defineIngestDomain({ id: "x", products: [], feedShape: {}, formats: {}, resolvers: [] }),
-    ).toThrow(/product/);
+    expect(() => defineDomain({ id: "x", products: [], feedShape: {}, slots: [] })).toThrow(
+      /product/,
+    );
   });
 
-  test("resolver ids are unique within a domain", () => {
-    expect(() =>
-      defineIngestDomain({
-        id: "x",
-        products: ["events"],
-        feedShape: {},
-        formats: {},
-        resolvers: [resolver("dup"), resolver("dup")],
-      }),
-    ).toThrow(/dup/);
-  });
-
-  test("a domain over a narrower feed type is still an IngestDomain", () => {
-    type NarrowFeed = CatalogFeed & { laneNumbering?: "standard" | "left_first" };
-    const narrow = defineIngestDomain<NarrowFeed>({
-      id: "n",
-      products: ["flow"],
-      feedShape: {},
-      resolvers: [],
-      formats: {
-        m: {
-          id: "m",
-          kind: "measurements",
-          products: ["flow"],
-          endpoints: { main: { required: true }, sites: { required: false, decoders: ["d"] } },
-          parse: (feed) => (feed.laneNumbering ? emptyParseOutput() : emptyParseOutput()),
-          stream: {
-            read: async (feed) => ({
-              output: emptyParseOutput(),
-              payload: { url: feed.id, sha256: "", bytes: 0 },
-            }),
-          },
-        },
+  test.each<[string, Partial<SlotDescriptor>, RegExp]>([
+    ["a status role no mode reads", { roles: { s: { required: true, status: true } } }, /status/],
+    ["a status mode without a role", { modes: ["full", "status"] }, /status/],
+    ["a stream outside its lane", { modes: ["stream"] }, /stream lane/],
+    [
+      "a stream of several roles",
+      {
+        modes: ["stream"],
+        lane: "stream",
+        roles: { main: { required: true }, b: { required: true } },
       },
-    });
-    expectTypeOf(narrow).toExtend<IngestDomain>();
+      /main role alone/,
+    ],
+    [
+      "changes since a role it lacks",
+      { roles: { main: { required: true, accumulatesSince: "status" } } },
+      /accumulates since status/,
+    ],
+    [
+      "a state version it cannot read back",
+      { state: { version: 2, reads: [1], maxBytes: 1 } },
+      /state/,
+    ],
+  ])("refuses %s", (_what, over, message) => {
+    expect(() => domain("x", slot("a", over))).toThrow(message);
+  });
+});
+
+test("resolver ids are unique within a domain", () => {
+  expect(() => withResolvers(domain("x"), [resolver("dup"), resolver("dup")])).toThrow(/dup/);
+});
+
+describe("slotRegistry", () => {
+  test("keeps one format of two domains apart", () => {
+    const slots = slotRegistry([domain("x", slot("json")), domain("y", slot("json"))]);
+    expect([...slots.keys()]).toEqual(["x/json", "y/json"]);
+  });
+
+  test("refuses a key two descriptors claim", () => {
+    expect(() => slotRegistry([domain("x", slot("a")), domain("x", slot("a"))])).toThrow(
+      "slot x/a is declared twice",
+    );
   });
 });

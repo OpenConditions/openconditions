@@ -16,8 +16,12 @@ import type { Registry } from "@openconditions/model";
 import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
 import { assertPermitted } from "../acquisition/permit.js";
-import { domainOf, formatOf } from "../domains.js";
+import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
+import { decode } from "../importers/decode.js";
+import { importers as sharedImporters } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { endpointUrls, plainPayloads } from "../pipeline/facts.js";
 import { logRejections, stampAttribution } from "../pipeline/publish.js";
 import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
 import { openPollAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
@@ -39,6 +43,8 @@ export interface FetchCellDeps {
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
   impersonation?: ImpersonationOptions;
+  /** What decodes the answers; defaults to the process's own runner. */
+  importers?: ImporterRunner;
 }
 
 /**
@@ -253,11 +259,17 @@ async function fetchAndWrite(
       payloads[role] = result.buffers;
       payloadHashes.push(...result.payloads.map((p) => p.sha256));
     }
-    const parse = formatOf(feed).parse(feed, payloads, {
-      fetchedAt: at,
-      cadenceSec: feed.cadenceSec,
-      reference: {},
-      cell,
+    const { output: parse } = await decode(deps.importers ?? sharedImporters(), {
+      feed,
+      mode: "cell",
+      facts: {
+        fetchedAt: at,
+        cadenceSec: feed.cadenceSec,
+        endpointUrls: endpointUrls(feed, env),
+        cell,
+      },
+      payloads: plainPayloads(payloads),
+      interactive: true,
     });
     const expiresAt = new Date(now.getTime() + ttlSec * 1000);
     const stamp = (drafts: readonly RecordDraft[]) =>

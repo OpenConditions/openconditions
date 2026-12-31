@@ -1,4 +1,4 @@
-import type { RecordDraft } from "@openconditions/ingest-framework";
+import type { RecordDraft } from "@openconditions/ingest-framework/importer";
 import { sha256Hex } from "@openconditions/model";
 import {
   freshness,

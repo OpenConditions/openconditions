@@ -4,11 +4,22 @@ import {
   fieldRef,
   layoutBlockSchema,
   mapped,
-} from "@openconditions/ingest-framework";
+  type ReaderFeed,
+} from "@openconditions/ingest-framework/importer";
 import { COMPASS_POINTS } from "@openconditions/model";
 import { z } from "zod";
-import { CAMERA_TYPES, type CameraStatus, IMAGE_REDISTRIBUTIONS, STREAM_TYPES } from "./camera.js";
-import { ENCODED_SEPARATOR } from "./records.js";
+import {
+  CAMERA_TYPES,
+  type CameraStatus,
+  ENCODED_SEPARATOR,
+  IMAGE_REDISTRIBUTIONS,
+  STREAM_TYPES,
+} from "./vocabulary.js";
+
+/** The generic layouts a camera feed may be written in. */
+export const CAMERAS_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
+
+export type CamerasLayoutFormat = (typeof CAMERAS_LAYOUT_FORMATS)[number];
 
 const cameraType = z.enum(CAMERA_TYPES);
 
@@ -264,3 +275,6 @@ export const camerasFeedShape = { ...feedBaseShape, ...camerasFeedExtension } as
 
 /** A loaded camera feed: the catalogue feed plus the camera fields. */
 export type CamerasCatalogFeed = CatalogFeed & CamerasFeedExtension;
+
+/** The same feed as its reader sees it. */
+export type CamerasReaderFeed = ReaderFeed & CamerasFeedExtension;

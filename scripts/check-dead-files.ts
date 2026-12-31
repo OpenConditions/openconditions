@@ -34,6 +34,11 @@ const SKIP_DIRS = new Set([
 
 const FALLBACK_ENTRIES = ["src/index.ts", "src/index.tsx", "src/main.ts", "src/main.tsx"] as const;
 const SERVICE_CONTRACT_ENTRIES = ["src/openapi.ts"] as const;
+/** What `services/ingest/tools/build-importers.ts` bundles by path: a family's module and the child runtime. */
+const IMPORTER_ENTRIES: Partial<Record<WorkspaceGroup, RegExp>> = {
+  packages: /^src\/importers\/[^/]+\.ts$/,
+  services: /^src\/importers\/child\/(?:seal|serve)\.ts$/,
+};
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx"] as const;
 const SCRIPT_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"] as const;
@@ -564,6 +569,10 @@ function collectWorkspaceDeclaredRoots(
       const absEntry = resolve(ws.dir, relEntry);
       if (ws.sourceFiles.has(absEntry)) roots.add(absEntry);
     }
+  }
+
+  for (const file of ws.sourceFiles) {
+    if (IMPORTER_ENTRIES[ws.group]?.test(toPosix(relative(ws.dir, file)))) roots.add(file);
   }
 
   // Fallback only for workspaces that declare no explicit entrypoints at all.

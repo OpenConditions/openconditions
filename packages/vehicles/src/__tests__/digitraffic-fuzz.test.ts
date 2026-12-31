@@ -19,8 +19,8 @@ import {
 } from "@openconditions/ingest-framework";
 import * as fc from "fast-check";
 import { beforeAll, describe, expect, test } from "vitest";
-import { vehiclesDomain } from "../domain.js";
 import { MAX_POSITION_AGE_SEC } from "../formats/digitraffic.js";
+import { vehiclesReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/vehicles-feed.js";
 
@@ -51,7 +51,7 @@ function check(
 ) {
   __resetSkips();
   const feed = catalogFeed(FEED);
-  const out = vehiclesDomain.formats["digitraffic"]!.parse(feed, input, parseContext(fetchedAt));
+  const out = vehiclesReaders["digitraffic"]!.parse(feed, input, parseContext(fetchedAt));
   const what = JSON.stringify(applied);
   const drafts = [...out.features, ...out.observations, ...out.offers];
   expect(sealFailures(drafts), what).toEqual([]);

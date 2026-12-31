@@ -6,10 +6,10 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry, polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 import { ACRE_HA, finite, round2, text } from "./values.js";
@@ -150,7 +150,7 @@ function toDraft(
   type: string,
   dated: Dated[],
   geometry: Geometry,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft {
   const first = dated.reduce((a, b) => (b.at < a.at ? b : a));
@@ -239,7 +239,7 @@ function toDraft(
  * after 14). A body without an event list fails the parse.
  */
 export function parseEonet(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

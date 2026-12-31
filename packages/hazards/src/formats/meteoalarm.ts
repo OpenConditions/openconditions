@@ -1,10 +1,14 @@
-import type { FeedPayloads, ParseContext, ParseOutput } from "@openconditions/ingest-framework";
+import type {
+  FeedPayloads,
+  ParseContext,
+  ParseOutput,
+} from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
 import { areaShapes } from "../cap/area-shapes.js";
 import type { DerivedShape, ShapeTable } from "../cap/situations.js";
 import type { CapAlert, CapArea } from "../cap/types.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { DERIVED_SHAPE_TOLERANCE_DEG, derivedShape, unionPolygons } from "../geometry.js";
 import { isRecord, utcInstant } from "../records.js";
 import type { HrCountySnapshot } from "./hr-counties.js";
@@ -170,7 +174,7 @@ function croatianCounty(name: string, value: string): Geometry | null {
  * payload is an envelope.
  */
 export function parseMeteoAlarm(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

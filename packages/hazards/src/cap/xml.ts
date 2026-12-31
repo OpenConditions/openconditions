@@ -1,4 +1,4 @@
-import type { RecordSkipReason } from "@openconditions/ingest-framework";
+import type { RecordSkipReason } from "@openconditions/ingest-framework/importer";
 import { XMLParser } from "fast-xml-parser";
 import { isRecord } from "../records.js";
 import { isRepeatableCap } from "./repeatable.js";

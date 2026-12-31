@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { type Schedule, zonedWallClockToInstant } from "@openconditions/model";
 import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";

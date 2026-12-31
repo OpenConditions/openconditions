@@ -3,9 +3,9 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogResolver, ChildFeed } from "../catalog/resolvers.js";
 import type { CatalogFeed, FeedEndpoint } from "../catalog/types.js";
+import { digestPayload } from "../digest.js";
 import { createFetchState, type FetchOptions, fetchEndpoint } from "../fetch.js";
 import { heldBuffer, holdPayload } from "../held.js";
-import { digestPayload } from "../payload.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 /** A feed `id` whose `main` endpoint is `endpoint` (cadence 300 s unless given). */

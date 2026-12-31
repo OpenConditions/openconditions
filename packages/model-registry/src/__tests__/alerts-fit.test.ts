@@ -4,10 +4,10 @@ import {
   type CapInfo,
   capOutput,
   type HazardsCatalogFeed,
-  hazardsDomain,
   readCapXml,
   readMeteoAlarm,
 } from "@openconditions/hazards";
+import { hazardsReaders } from "@openconditions/hazards/test/readers";
 import { describe, expect, it } from "vitest";
 import { productionRegistry } from "../index.js";
 import { type Draft, sealAllAt } from "./fit-records.js";
@@ -94,8 +94,8 @@ const METEOALARM_AT = "2026-09-25T22:00:00Z";
 const sealAll = sealAllAt(registry, NWS_AT);
 const ctx = (fetchedAt: string) => ({ fetchedAt, cadenceSec: 120, reference: {} });
 
-const cap = hazardsDomain.formats["cap"]!;
-const meteoalarm = hazardsDomain.formats["meteoalarm"]!;
+const cap = hazardsReaders["cap"]!;
+const meteoalarm = hazardsReaders["meteoalarm"]!;
 
 /** The CAP files of one poll, read by the `cap` format. */
 const capPoll = (feed: HazardsCatalogFeed, files: readonly string[], at: string): Draft[] =>

@@ -1,4 +1,4 @@
-import type { RecordDraft } from "@openconditions/ingest-framework";
+import type { RecordDraft } from "@openconditions/ingest-framework/importer";
 import {
   type LIFECYCLES,
   type LINEAR_SYSTEMS,

@@ -7,22 +7,18 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { expectBoundedParse } from "./helpers/bounded-dist.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
 
 function parse(feed: ChargingCatalogFeed, payloads: FeedPayloads, cadenceSec = 300): ParseOutput {
-  const out = chargingDomain.formats["ocpi"]!.parse(
-    feed,
-    payloads,
-    parseContext(FETCHED, cadenceSec),
-  );
+  const out = chargingReaders["ocpi"]!.parse(feed, payloads, parseContext(FETCHED, cadenceSec));
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;
 }
@@ -145,7 +141,7 @@ describe("ocpi", () => {
       const feed = catalogFeed("de-bw-mobidata-charging");
       const full = parse(feed, payloads);
       const feature = byId(full.features, "oc:feature:de-bw-mobidata-charging:308744")!;
-      const statuses = chargingDomain.formats["ocpi"]!.parseStatus!(
+      const statuses = chargingReaders["ocpi"]!.parseStatus!(
         feed,
         {
           status: [
@@ -468,7 +464,7 @@ describe("ocpi", () => {
     expectBoundedParse(
       `
         import assert from "node:assert/strict";
-        const { chargingDomain } = await import(process.argv[1]);
+        const { chargingReaders } = await import(process.argv[1]);
         const { base, qwc } = JSON.parse(process.argv[2]);
         const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
         const name = "n".repeat(20_000);
@@ -480,7 +476,7 @@ describe("ocpi", () => {
         const sites = (count, tariffs) => {
           const main = list(count, (i) => ({ ...qwc, id: "l-" + i, publish: i === 0, name }));
           const priced = list(tariffs, (i) => ({ ...base, party_id: "QWC", id: "t-" + i, name }));
-          const out = chargingDomain.formats.ocpi.parse(
+          const out = chargingReaders.ocpi.parse(
             feed, { main: [main], tariffs: [priced] }, { fetchedAt: "2026-10-06T03:00:00Z" },
           );
           assert.equal(out.features.length, 1);
@@ -493,6 +489,7 @@ describe("ocpi", () => {
       `,
       JSON.stringify({ base, qwc }),
       15_000,
+      "readers",
     );
   }, 20_000);
 
@@ -503,7 +500,7 @@ describe("ocpi", () => {
     expectBoundedParse(
       `
         import assert from "node:assert/strict";
-        const { chargingDomain } = await import(process.argv[1]);
+        const { chargingReaders } = await import(process.argv[1]);
         const { base, qwc } = JSON.parse(process.argv[2]);
         const feed = { id: "nl-ndw-charging", format: "ocpi", region: "nl", attribution: "NDW", license: "CC0-1.0" };
         const text = "t".repeat(64_000);
@@ -513,7 +510,7 @@ describe("ocpi", () => {
           const main = Array.from({ length: count }, (_, i) => ({
             ...qwc, id: "l-" + i, coordinates: { latitude: 51 + i / 1000, longitude: 5 },
           }));
-          const out = chargingDomain.formats.ocpi.parse(
+          const out = chargingReaders.ocpi.parse(
             feed, { main: [Buffer.from(JSON.stringify(main))], tariffs }, { fetchedAt: "2026-10-06T03:00:00Z" },
           );
           assert.equal(out.features.length, count);
@@ -527,6 +524,7 @@ describe("ocpi", () => {
       `,
       JSON.stringify({ base, qwc }),
       15_000,
+      "readers",
     );
   }, 20_000);
 

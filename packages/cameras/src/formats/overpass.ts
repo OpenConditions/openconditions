@@ -7,19 +7,18 @@ import {
   type RecordSkipReason,
   recordSkipped,
   osmTag as tag,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { COMPASS_POINTS, type LocalizedText } from "@openconditions/model";
 import {
-  type CameraType,
   cameraDraft,
   type DraftContext,
   imageReading,
   imageRedistributionOf,
-  type Mounting,
   type ViewInput,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { entryOf, urlOf } from "../records.js";
+import type { CameraType, Mounting } from "../vocabulary.js";
 
 /** OSM text is in whatever language the mapper wrote it. */
 const UNDETERMINED = "und";
@@ -138,7 +137,7 @@ function viewOf(tags: Record<string, string>, unknown: () => void): ViewInput {
  * `camera:type` value not read here counts as unknown.
  */
 export function parseOverpassCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

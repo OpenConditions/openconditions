@@ -33,6 +33,8 @@
       "!services/federation/service.json",
       "!docs/release-notes/*.json",
       "!feeds/schema",
+      "!packages/importer-contract/schema",
+      "!packages/importer-contract/vectors",
       "!atlas",
       "!packages/roads/src/tmc/snapshots",
       "!packages/hazards/src/formats/snapshots",

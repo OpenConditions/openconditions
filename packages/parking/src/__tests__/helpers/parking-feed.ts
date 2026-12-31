@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ParseContext, readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
-import { parkingDomain } from "../../domain.js";
+import { parkingDomain } from "../../descriptor.js";
 import type { ParkingCatalogFeed } from "../../feed-schema.js";
 
 const FEEDS_DIR = join(import.meta.dirname, "..", "..", "..", "..", "..", "feeds");

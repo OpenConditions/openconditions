@@ -1,7 +1,7 @@
 import { createFetchState, heldBuffers, heldBytes } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
 import { repoFeed } from "../../__tests__/helpers/catalog.js";
-import { formatOf } from "../../domains.js";
+import { slotOf } from "../../domains.js";
 import { fetchDataRoles } from "../run-fetch.js";
 import { createRoleState } from "../run-types.js";
 
@@ -20,7 +20,7 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
   const poll = (fetch: typeof globalThis.fetch, signal?: AbortSignal) =>
     fetchDataRoles({
       src,
-      format: formatOf(src),
+      slot: slotOf(src),
       deps: {
         sql: {} as never,
         fetch,
@@ -35,8 +35,7 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
       attemptAt,
       start: Date.now(),
       httpDeadline: Date.now() + 120_000,
-      ctx: { fetchedAt: attemptAt, cadenceSec: 300, reference: {} },
-      payloadEvidence: {},
+      facts: { fetchedAt: attemptAt, cadenceSec: 300 },
       statusState: { sourceClockNetworkValidated: false },
       recordStatus: async () => {},
       failFetch: async (error) => {

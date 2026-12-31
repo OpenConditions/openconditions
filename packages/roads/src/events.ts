@@ -1,0 +1,97 @@
+import {
+  emptyParseOutput,
+  type ParseOutput,
+  type SlotReader,
+} from "@openconditions/ingest-framework/importer";
+import type { RoadReaderFeed } from "./feed-schema.js";
+import { feedToSourceDescriptor } from "./feeds.js";
+import { situationDrafts } from "./situation/assemble.js";
+import { type RoadSnapshotReport, reconcileRoadSnapshots, type SnapshotEvent } from "./snapshot.js";
+import { roadSnapshotAccounting } from "./snapshot-accounting.js";
+import type { SourceDescriptor } from "./types.js";
+
+/** How one situation format reads a payload. */
+export interface EventFormat {
+  /** The records of one payload, each a road event. */
+  parse(input: Buffer, source: SourceDescriptor): SnapshotEvent[];
+  /**
+   * The same records with a disposition for every input record. A source that
+   * declares a complete snapshot is read through it, which reconciles
+   * partitions by source identity and refuses a candidate it cannot fully
+   * account for.
+   */
+  report?(
+    input: Buffer,
+    source: SourceDescriptor,
+    opts: { fetchedAt?: string },
+  ): RoadSnapshotReport;
+  /**
+   * Set for a source whose answer never proves on its own that an absent
+   * record has ended: it is always accounted for, says so until its feed
+   * declares a complete snapshot, and its records expire with the feed's
+   * freshness window, `always` or only while it is `partial`.
+   */
+  expires?: "always" | "partial";
+}
+
+/**
+ * One poll of a roads event feed as situation drafts. Every payload of the
+ * poll is one snapshot: the assembler folds records across all of them. A
+ * complete-snapshot source also accounts for every input record; a record it
+ * could not place names the situations it belongs to, which the poll must not
+ * end. Throws when a complete snapshot cannot be accounted for. `fetchedAt`
+ * is the instant the poll fetched the payloads, which drafts are dated by.
+ */
+function readEvents(
+  format: EventFormat,
+  feed: RoadReaderFeed,
+  buffers: readonly Buffer[],
+  fetchedAt: string,
+): ParseOutput {
+  const source = feedToSourceDescriptor(feed, new Date(fetchedAt));
+  const complete = feed.snapshot?.completeness === "complete";
+  const { expires } = format;
+  const report = complete || expires !== undefined ? format.report : undefined;
+  const out = emptyParseOutput();
+  if (expires !== undefined) out.situationsComplete = complete;
+  if (report === undefined) {
+    const events = buffers.flatMap((b) => format.parse(b, source));
+    out.situations = situationDrafts(events, { source, fetchedAt });
+    return out;
+  }
+  const reports = buffers.map((b) => report(b, source, { fetchedAt }));
+  const reconciled = reconcileRoadSnapshots(reports);
+  // Reconciliation orders by id; the assembler reads document order (a
+  // group's first record leads it), so the selected events go back to it.
+  const position = new Map<string, number>();
+  for (const r of reports.flatMap(({ records }) => records)) {
+    if (!position.has(r.id)) position.set(r.id, position.size);
+  }
+  const events = [...reconciled.observations].sort(
+    (a, b) => (position.get(a.id) ?? Infinity) - (position.get(b.id) ?? Infinity),
+  );
+  const members = new Map<string, string[]>();
+  out.situations = situationDrafts(events, {
+    source,
+    records: reconciled.records,
+    members,
+    fetchedAt,
+  });
+  if (expires === "always" || (expires === "partial" && !complete)) {
+    // Partial-source retention must not keep a vanished incident public forever.
+    // This is an operator retrieval TTL, not an inferred publisher timestamp.
+    for (const draft of out.situations) {
+      const freshness = draft["freshness"] as { fetchedAt: string; expiresAt?: string };
+      freshness.expiresAt = new Date(
+        Date.parse(freshness.fetchedAt) + (feed.freshnessWindowSec ?? 900) * 1000,
+      ).toISOString();
+    }
+  }
+  out.records = roadSnapshotAccounting(reconciled, source.id, members);
+  return out;
+}
+
+/** The full decode of a situation format. */
+export const events = (format: EventFormat): NonNullable<SlotReader<RoadReaderFeed>["full"]> => {
+  return (feed, payloads, ctx) => readEvents(format, feed, payloads["main"] ?? [], ctx.fetchedAt);
+};

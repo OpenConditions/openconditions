@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { type OcpiLocation, type RawRecord, text } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import {
   liveStatesOf,
   locationsOf,
@@ -94,7 +94,7 @@ const withoutListedStates = (index: StatusIndex): StatusIndex =>
  * tell an EVSE without a status from one that did not change, leaves it out.
  */
 export function parseIchTankeStrom(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -123,7 +123,7 @@ export function parseIchTankeStrom(
 
 /** The status-only reading of the `status` and `changes` roles: with the whole list, the full parse's. */
 export function parseIchTankeStromStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

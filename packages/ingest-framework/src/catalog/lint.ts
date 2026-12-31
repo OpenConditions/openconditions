@@ -101,20 +101,18 @@ function formatIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
     );
   }
   // Own keys only: a name like `toString` must not find an Object member.
-  const format = Object.hasOwn(domain.formats, feed.format)
-    ? domain.formats[feed.format]
-    : undefined;
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   if (!format) return [...out, `format ${feed.format} is unknown to domain ${domain.id}`];
   if (!format.products.includes(feed.product)) {
     out.push(`format ${feed.format} does not serve product ${feed.product}`);
   }
-  for (const [role, spec] of Object.entries(format.endpoints)) {
+  for (const [role, spec] of Object.entries(format.roles)) {
     if (spec.required && !feed.endpoints[role]) {
       out.push(`required endpoint ${role} is missing (format ${feed.format})`);
     }
   }
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
-    const spec = Object.hasOwn(format.endpoints, role) ? format.endpoints[role] : undefined;
+    const spec = Object.hasOwn(format.roles, role) ? format.roles[role] : undefined;
     if (!spec) {
       out.push(`format ${feed.format} has no endpoint role ${role}`);
     } else if (spec.decoders === undefined) {
@@ -160,14 +158,12 @@ function catalogEndpointIssues(feed: FeedDefinition): string[] {
  * never yields a URL.
  */
 function ignoredOptionIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
-  const format = Object.hasOwn(domain.formats, feed.format)
-    ? domain.formats[feed.format]
-    : undefined;
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   return Object.entries(feed.endpoints).flatMap(([role, endpoint]) => {
     const plain =
       endpoint.decoder !== undefined || endpoint.reference !== undefined
         ? "is reference data"
-        : format?.stream !== undefined && role === "main"
+        : format?.modes.includes("stream") && role === "main"
           ? "is streamed"
           : undefined;
     const ignored =
@@ -240,11 +236,11 @@ function onDemandIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
   }
   const bbox = feed.coverage?.bbox;
   if (!bbox) out.push("on_demand feed needs coverage.bbox");
-  const format = Object.hasOwn(domain.formats, feed.format)
-    ? domain.formats[feed.format]
-    : undefined;
+  const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   if (format && (format.kind !== "features" || !format.produces)) {
     out.push(`format ${feed.format} must be a features format that declares produces`);
+  } else if (format && !format.modes.includes("cell")) {
+    out.push(`format ${feed.format} does not read the answer of one cell`);
   }
   const dataEndpoints = Object.values(feed.endpoints).filter((e) => e.decoder === undefined);
   if (!dataEndpoints.some(usesCell)) {
@@ -496,7 +492,7 @@ export function lintCatalog(
           shared: credentials.groups,
         });
         if (resolved.catalog) {
-          const resolver = catalogResolverFor(resolved, domain.resolvers);
+          const resolver = catalogResolverFor(resolved, domain.resolvers ?? []);
           // The snapshot, approved children and atlas entry are the resolver's:
           // a second parent would be handed the first one's registry.
           const parent = resolverParents.get(resolver);

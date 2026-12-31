@@ -396,7 +396,7 @@ describe("service manifests on OpenMapX's config model", () => {
   );
 
   test("ingest: the container gets a literal 8g", () => {
-    // The service's heap (55%) and the parse child's (30%) both fit; a segment
+    // The service's heap (50%) and the importers' (35%) both fit; a segment
     // region's weekly rebuild needs about 1.7 GB of the service's heap.
     expect(manifest("ingest").container.memory).toBe("8g");
   });

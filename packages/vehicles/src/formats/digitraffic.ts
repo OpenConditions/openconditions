@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { VEHICLE_ACTIVITIES } from "@openconditions/model-vehicles";
-import type { VehiclesCatalogFeed } from "../feed-schema.js";
+import type { VehiclesReaderFeed } from "../feed-schema.js";
 import {
   epochOf,
   isRecord,
@@ -217,7 +217,7 @@ const idOf = (value: unknown): string | undefined =>
  * and the positions stand without trails. A tracking without an id or an end
  * time is skipped as malformed, one without a usable position as unplaced.
  */
-function routesOf(feed: VehiclesCatalogFeed, bodies: readonly Buffer[]) {
+function routesOf(feed: VehiclesReaderFeed, bodies: readonly Buffer[]) {
   const routes = new Map<string, Route>();
   for (const body of bodies) {
     let doc: unknown;
@@ -290,7 +290,7 @@ function trailOf(
 
 /** One latest tracking point as an anonymous `vehicle.position` reading at its place. */
 function positionReading(
-  feed: VehiclesCatalogFeed,
+  feed: VehiclesReaderFeed,
   ctx: ParseContext,
   input: {
     trackingId: string;
@@ -357,7 +357,7 @@ function positionReading(
  * just been, as `trailOf` joins it.
  */
 export function parseDigitrafficMaintenance(
-  feed: VehiclesCatalogFeed,
+  feed: VehiclesReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

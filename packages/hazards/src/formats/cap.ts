@@ -3,7 +3,7 @@ import type {
   ParseContext,
   ParseOutput,
   RecordSkipReason,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { capReferences } from "@openconditions/model-hazards";
 import { XMLValidator } from "fast-xml-parser";
 import { capOutput } from "../cap/accounting.js";
@@ -12,7 +12,7 @@ import { capDrafts, type DerivedShape } from "../cap/situations.js";
 import { smnOutput } from "../cap/smn.js";
 import type { CapAlert, CapArea } from "../cap/types.js";
 import { CapReadError, readCapXml } from "../cap/xml.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { unionPolygons } from "../geometry.js";
 import { isRecord } from "../records.js";
 
@@ -96,7 +96,7 @@ function warnCellGeometry(
  * last good publication stands.
  */
 export function parseCap(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

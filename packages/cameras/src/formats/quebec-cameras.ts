@@ -3,9 +3,9 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { cameraDraft } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -15,7 +15,7 @@ function object(value: unknown): Record<string, unknown> {
 
 /** The WFS inventory licenses metadata and link values, not linked player content. */
 export function parseQuebecCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -5,10 +5,10 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { Quantity } from "@openconditions/model";
 import type { ParkingLayout } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
@@ -227,7 +227,7 @@ function siteInput(f: BahnparkFacility, stationId: string, point: [number, numbe
  * value.
  */
 function rateOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   f: BahnparkFacility,
   stationId: string,
   point: [number, number],
@@ -258,7 +258,7 @@ function rateOf(
  * id or a point gives no site and is counted as skipped.
  */
 export function parseDbBahnpark(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

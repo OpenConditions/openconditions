@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingVehicleType } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
@@ -192,7 +192,7 @@ interface Availability {
  * number is counted as skipped.
  */
 function availabilityOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   bodies: readonly Buffer[],
 ): Map<string, Availability> {
   const out = new Map<string, Availability>();
@@ -345,7 +345,7 @@ function siteInput(
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   reading: ReadingInput,
   live: Availability,
   ctx: ParseContext,
@@ -384,7 +384,7 @@ function readingsOf(
  * without it.
  */
 export function parseHdb(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

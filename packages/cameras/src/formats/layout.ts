@@ -11,23 +11,22 @@ import {
   type RecordSkipReason,
   recordSkipped,
   fieldText as text,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
-  type CameraStatus,
-  type CameraType,
   cameraDraft,
   type DraftContext,
   imageReading,
   type ViewInput,
   viewKey,
 } from "../camera.js";
-import { type CamerasCatalogFeed, type CamerasMapping, readMapping } from "../feed-schema.js";
+import {
+  type CamerasLayoutFormat,
+  type CamerasMapping,
+  type CamerasReaderFeed,
+  readMapping,
+} from "../feed-schema.js";
 import { instantOf } from "../records.js";
-
-/** The generic layouts a camera feed may be written in. */
-export const CAMERAS_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
-
-export type CamerasLayoutFormat = (typeof CAMERAS_LAYOUT_FORMATS)[number];
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** A finite number a field holds, as a number or as plain numeric text. */
 function numberOf(fields: Record<string, unknown>, ref: FieldRef | undefined): number | undefined {
@@ -188,7 +187,7 @@ const byKey = (a: string, b: string) => numericOrder(a, b) || (a < b ? -1 : a > 
  * list.
  */
 export function parseLayout(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

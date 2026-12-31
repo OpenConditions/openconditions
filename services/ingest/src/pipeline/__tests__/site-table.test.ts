@@ -3,6 +3,9 @@ import { gzipSync } from "node:zlib";
 import type { FlowSites, TravelTimeRoutes } from "@openconditions/roads";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testFeed } from "../../__tests__/helpers/catalog.js";
+import { readCompiled } from "../../__tests__/helpers/importers.js";
+import { importers } from "../../importers/installed.js";
+import type { ImporterRunner } from "../../importers/runner.js";
 import { clearReferenceCaches, loadReference, referenceOutdated } from "../reference.js";
 
 const SITES = readFileSync(
@@ -40,7 +43,8 @@ describe("loadReference — DATEX site tables", () => {
     );
     const feed = flowFeed({ url: "https://example.test/sites-v3.xml.gz", gzip: true });
     const fetchFn = async () => new Response(new Uint8Array(gzipSync(xml)));
-    const sites = (await loadReference(feed, "sites", fetchFn as never, Date.now)) as FlowSites;
+    const table = await loadReference(feed, "sites", fetchFn as never, Date.now);
+    const sites = readCompiled<FlowSites>(table!);
     expect(sites.size).toBe(2);
     expect(sites.get("RWS01_MONIBAS_0010vwa0108ra")).toMatchObject({
       version: "1742",
@@ -54,7 +58,7 @@ describe("loadReference — DATEX site tables", () => {
     const t0 = Date.parse("2026-10-03T00:00:00Z");
 
     const first = await loadReference(feed, "sites", fetchFn as never, () => t0);
-    expect((first as Map<string, unknown>).size).toBeGreaterThan(0);
+    expect(readCompiled<FlowSites>(first!).size).toBeGreaterThan(0);
     expect(fetchFn).toHaveBeenCalledTimes(1);
 
     await loadReference(feed, "sites", fetchFn as never, () => t0 + 30_000);
@@ -104,20 +108,96 @@ describe("loadReference — DATEX site tables", () => {
         import.meta.url,
       ),
     );
-    const feed = flowFeed({
-      url: "https://example.test/routes.xml.gz",
-      decoder: "datex2-travel-time-routes",
-      gzip: true,
-    });
+    const feed = {
+      ...flowFeed({
+        url: "https://example.test/routes.xml.gz",
+        decoder: "datex2-travel-time-routes",
+        gzip: true,
+      }),
+      format: "datex2-travel-times",
+    };
     let body = gzipSync(xml);
     const fetchFn = async () => new Response(new Uint8Array(body));
     const t0 = Date.parse("2026-12-29T19:00:00Z");
     const load = (ms: number) => loadReference(feed, "sites", fetchFn as never, () => t0 + ms);
-    const routes = (await load(0)) as TravelTimeRoutes;
-    expect(routes.routes.size).toBe(5);
+    const routes = await load(0);
+    expect(readCompiled<TravelTimeRoutes>(routes!).routes.size).toBe(5);
     // Whole for gzip, half for XML.
     body = gzipSync(xml.subarray(0, xml.length / 2));
     expect(await load(61_000)).toBe(routes);
+  });
+
+  it("keeps apart what one URL answers under other headers", async () => {
+    const v3 = new URL(
+      "../../../../../packages/roads/src/__tests__/fixtures/ndw-flow-v3/sites.xml",
+      import.meta.url,
+    );
+    const answers = { v2: SITES, v3: readFileSync(v3) };
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      const version = new Headers(init?.headers).get("Accept-Version") as keyof typeof answers;
+      return new Response(new Uint8Array(answers[version]));
+    });
+    const load = (version: string) =>
+      loadReference(
+        flowFeed({
+          url: "https://example.test/sites.xml",
+          headers: { "Accept-Version": version },
+        }),
+        "sites",
+        fetchFn as never,
+        () => 0,
+      );
+    const [first, second] = [await load("v2"), await load("v3")];
+    expect(second?.digest).not.toBe(first?.digest);
+    expect((await load("v2"))?.digest).toBe(first?.digest);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads the table again for a replaced reader, whose own bytes it must be", async () => {
+    const feed = flowFeed({ url: "https://example.test/sites.xml" });
+    const fetchFn = countingFetch();
+    const runner = importers();
+    const load = (over: Partial<ImporterRunner> = {}) =>
+      loadReference(
+        feed,
+        "sites",
+        fetchFn as never,
+        () => 0,
+        undefined,
+        {},
+        { ...runner, ...over },
+      );
+    await load();
+    await load();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const artifact = async (family: string) => ({
+      ...(await runner.artifact(family)),
+      digest: "0".repeat(64),
+    });
+    // The host asks which reader is installed before it trusts what it holds.
+    await load({
+      artifact,
+      run: (_replaced, request) =>
+        runner.artifact("roads/datex2-flow").then((a) => runner.run(a, request)),
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("downloads again when the connection drops on the way", async () => {
+    const drop = () =>
+      new Response(
+        new ReadableStream({
+          start: (controller) => controller.enqueue(new Uint8Array(SITES.subarray(0, 2000))),
+          pull: (controller) => controller.error(new Error("other side closed")),
+        }),
+      );
+    const fetchFn = vi
+      .fn(async () => new Response(new Uint8Array(SITES)))
+      .mockImplementationOnce(async () => drop());
+    const feed = flowFeed({ url: "https://example.test/sites.xml" });
+    const table = await loadReference(feed, "sites", fetchFn as never, () => 0);
+    expect(readCompiled<FlowSites>(table!).size).toBeGreaterThan(0);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
   it("returns undefined (dormant) when the URL names an unset credential", async () => {

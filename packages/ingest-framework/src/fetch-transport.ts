@@ -3,11 +3,11 @@ import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import { feedEndpoint, referencesCredential, resolveFeedTemplate } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import { digestPayload, type PayloadDigest } from "./digest.js";
 import { boundedGunzip, maxFeedBytes } from "./egress.js";
 import type { FetchState, ItemsFetch, Pacer } from "./fetch-types.js";
 import { decodedFromGzip, heldBuffer, holdPayload } from "./held.js";
 import { utcInstant } from "./instants.js";
-import { digestPayload, type PayloadDigest } from "./payload.js";
 import { redactUrl } from "./redact.js";
 
 const GZIP_MAGIC_0 = 0x1f;

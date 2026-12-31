@@ -3,19 +3,19 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
-} from "@openconditions/ingest-framework";
-import type { RoadFeed } from "./feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
 import type { RoadEvent } from "./model.js";
-import { roadSnapshotAccounting } from "./parse.js";
 import { parseSevasSnapshot } from "./sevas.js";
 import { sevasEffects } from "./sevas-effects.js";
 import { situationDrafts } from "./situation/assemble.js";
 import { reconcileRoadSnapshots } from "./snapshot.js";
+import { roadSnapshotAccounting } from "./snapshot-accounting.js";
 
 /** A counted source snapshot assembled normally, with SEVAS-specific canonical predicates. */
 export function parseSevasFeed(
-  feed: RoadFeed,
+  feed: RoadReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

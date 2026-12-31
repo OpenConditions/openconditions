@@ -6,10 +6,10 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { type AUDIENCES, haversineMetres, type PAYMENT_METHODS } from "@openconditions/model";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
 import { compareIds, own, reserveKey, type Upstream } from "../records.js";
 import {
@@ -672,7 +672,7 @@ function placesOf(points: PointRow[]): Place[] {
  * no such point has no geometry.
  */
 export function parseIrve(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -827,7 +827,7 @@ const CLOCK_SKEW_MS = 5 * 60_000;
  * index does not hold is rejected.
  */
 export function parseIrveStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

@@ -8,12 +8,12 @@ import {
 } from "@openconditions/ingest-framework";
 import { sealRecord } from "@openconditions/model";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { weatherDomain } from "../domain.js";
 import {
   DIGITRAFFIC_SENSOR_BY_ID,
   DIGITRAFFIC_SENSORS,
   DIGITRAFFIC_UNREAD_SENSORS,
 } from "../formats/digitraffic-sensors.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { sealFailures, weatherRegistry } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -21,7 +21,7 @@ import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 const FETCHED = "2026-10-14T23:25:19Z";
 
 const feed = () => catalogFeed("fi-digitraffic-weather");
-const format = weatherDomain.formats["digitraffic-weather"]!;
+const format = weatherReaders["digitraffic-weather"]!;
 
 /** The capture: 8003's details answer stands for one that failed, and the list leaves out 1002. */
 const payloads = (): FeedPayloads => ({

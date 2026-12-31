@@ -1,9 +1,9 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { observationId } from "@openconditions/model";
 import { beforeEach, describe, expect, test } from "vitest";
-import { fuelDomain } from "../domain.js";
 import { readingsFor } from "./helpers/component-readings.js";
 import { fixture, parseContext, prixCarburantsFeed } from "./helpers/fuel-feed.js";
+import { fuelReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -20,7 +20,7 @@ const FETCHED = "2026-10-17T12:25:00Z";
 type Draft = Record<string, unknown>;
 
 const parse = (payload: Buffer = fixture("prix-carburants.json")) =>
-  fuelDomain.formats["prix-carburants"]!.parse(
+  fuelReaders["prix-carburants"]!.parse(
     prixCarburantsFeed(),
     { main: [payload] },
     parseContext(FETCHED),
@@ -309,7 +309,7 @@ describe("prix-carburants", () => {
     // Update times station 2430001 carried in the export fetched 2026-10-31 14:08:30Z,
     // around the change to winter time on 2026-10-25. Read as UTC, the diesel
     // price would postdate the fetch.
-    const { observations } = fuelDomain.formats["prix-carburants"]!.parse(
+    const { observations } = fuelReaders["prix-carburants"]!.parse(
       prixCarburantsFeed(),
       {
         main: [

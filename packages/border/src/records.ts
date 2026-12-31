@@ -3,7 +3,7 @@ import {
   feedProvenance,
   pointLocation,
   type RecordDraft,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   type COMPARISON_OPERATORS,
   observationId,

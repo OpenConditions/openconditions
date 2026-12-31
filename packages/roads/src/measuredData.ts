@@ -31,7 +31,7 @@
  * version the parser was not written for has every site skipped.
  */
 import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
+import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
 import type { TimePosition } from "./feed-schema.js";

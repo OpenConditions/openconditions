@@ -18,7 +18,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { MappingTarget } from "@openconditions/model";
 import {
   DATEX2_PARKING_ACCESS,
@@ -37,7 +37,7 @@ import {
   type ParkingVehicleType,
   parkingCrosswalk,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   areaKey,
@@ -514,7 +514,7 @@ function siteInput(
  * currency that is no ISO 4217 code gives no rate, counted as unknown.
  */
 function rateOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: TableSite,
   lang: string | undefined,
   fetchedAt: string,
@@ -582,7 +582,7 @@ function groupSpaces(record: DatexParkingRecord): number | undefined {
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: TableSite,
   status: DatexParkingStatus,
   target: Target,
@@ -661,7 +661,7 @@ function readingsOf(
  * `no_geometry`; a code DATEX does not define as `unknown_value`.
  */
 export function parseDatex2(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

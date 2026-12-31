@@ -5,9 +5,10 @@ import {
   regionFileSchema,
 } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { WEATHER_PRODUCTS, weatherDomain } from "../domain.js";
+import { WEATHER_PRODUCTS, weatherDomain } from "../descriptor.js";
 import { weatherFeedShape } from "../feed-schema.js";
 import { type ReadingInput, reading } from "../station.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { weatherRegistry } from "./helpers/seal.js";
 import { catalogFeed, parseContext, weatherCatalogue } from "./helpers/weather-feed.js";
 
@@ -16,26 +17,26 @@ test("weatherDomain registers the digitraffic-weather format over its sites, det
   expect(weatherDomain.products).toEqual(["weather"]);
   expect(WEATHER_PRODUCTS).toEqual(weatherDomain.products);
   expect(weatherDomain.feedShape).toBe(weatherFeedShape);
-  expect(weatherDomain.resolvers).toEqual([]);
-  const format = weatherDomain.formats["digitraffic-weather"]!;
+  const format = weatherDomain.slots["digitraffic-weather"]!;
   expect(format).toMatchObject({
     id: "digitraffic-weather",
     kind: "features",
     products: ["weather"],
   });
-  expect(format.endpoints).toEqual({
+  expect(format.roles).toEqual({
     sites: { required: true },
     details: { required: false },
     status: { required: false, status: true },
   });
   // The latest values poll on their own between the daily station lists.
-  expect(format.parseStatus).toBeTypeOf("function");
-  for (const [code, f] of Object.entries(weatherDomain.formats)) expect(f.id).toBe(code);
+  expect(format.modes).toEqual(["full", "status"]);
+  expect(weatherReaders["digitraffic-weather"]!.parseStatus).toBeTypeOf("function");
+  for (const [code, f] of Object.entries(weatherDomain.slots)) expect(f.id).toBe(code);
 });
 
 test("every format produces the model's kinds and properties", () => {
   const registry = weatherRegistry();
-  for (const [id, format] of Object.entries(weatherDomain.formats)) {
+  for (const [id, format] of Object.entries(weatherDomain.slots)) {
     expect(format.produces?.kinds).toEqual(
       id === "eccc-swob" ? ["weather_station"] : ["weather_station", "sensor_channel"],
     );
@@ -108,20 +109,20 @@ test("the domain renders its catalogue JSON Schema", () => {
 
 test("a format without a payload parses to nothing", () => {
   const ctx = parseContext("2026-10-14T23:25:19Z");
-  for (const format of Object.values(weatherDomain.formats)) {
-    if (format.id === "eccc-swob") {
+  for (const [id, format] of Object.entries(weatherReaders)) {
+    if (id === "eccc-swob") {
       expect(() => format.parse(catalogFeed("ca-eccc-weather"), {}, ctx)).toThrow(
         /bounded response/,
       );
       continue;
     }
-    if (format.id === "dwd-cdc-10min") {
+    if (id === "dwd-cdc-10min") {
       expect(() => format.parse(catalogFeed("de-dwd-cdc-weather"), {}, ctx)).toThrow(
         /missing required/,
       );
       continue;
     }
-    if (format.id === "smhi-metobs") {
+    if (id === "smhi-metobs") {
       expect(() => format.parse(catalogFeed("se-smhi-weather"), {}, ctx)).toThrow(/eight/);
       continue;
     }

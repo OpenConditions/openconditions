@@ -5,7 +5,6 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import {
   dwdFeed,
@@ -15,6 +14,7 @@ import {
   nwsFeed,
   parseContext,
 } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -32,7 +32,7 @@ function parse(
   at: string,
   cadenceSec = 120,
 ): ParseOutput {
-  return hazardsDomain.formats[format]!.parse(feed, payloads, parseContext(at, cadenceSec));
+  return hazardsReaders[format]!.parse(feed, payloads, parseContext(at, cadenceSec));
 }
 
 describe("the cap format", () => {

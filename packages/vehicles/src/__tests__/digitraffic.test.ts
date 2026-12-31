@@ -6,14 +6,14 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test, vi } from "vitest";
-import { vehiclesDomain } from "../domain.js";
+import { vehiclesReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/vehicles-feed.js";
 
 /** The fetch the live fixture was captured by. */
 const FETCHED = "2026-10-14T23:24:56Z";
 
-const format = vehiclesDomain.formats["digitraffic"]!;
+const format = vehiclesReaders["digitraffic"]!;
 const feed = catalogFeed("fi-digitraffic-maintenance");
 
 const parse = (bodies: (Buffer | string)[], fetchedAt = FETCHED): ParseOutput =>

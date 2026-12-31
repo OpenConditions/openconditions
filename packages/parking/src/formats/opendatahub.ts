@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingUserGroup } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   instantIn,
@@ -123,7 +123,7 @@ const count = (v: unknown): number | undefined =>
   finite(v) && Number.isInteger(v) && v > 0 ? v : undefined;
 
 function siteInput(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   station: OdhStation,
   stationId: string,
   point: [number, number],
@@ -220,7 +220,7 @@ const MEASUREMENT = /^(free|occupied)(_short_stay|_short_term|_subscribers)?$/;
  * or a number is counted as skipped.
  */
 function countsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   bodies: readonly Buffer[],
   fetchedAt: string,
 ): Map<string, Counts> {
@@ -266,7 +266,7 @@ function countsOf(
  * by the group's own capacity; a group without an area has none.
  */
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   stationId: string,
   point: [number, number],
   input: SiteInput,
@@ -328,7 +328,7 @@ function pointOf(station: OdhStation): [number, number] | "no_geometry" | "malfo
  * have no site to place them.
  */
 export function parseOpendatahub(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

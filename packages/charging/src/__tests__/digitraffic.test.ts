@@ -1,8 +1,8 @@
 import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
@@ -15,7 +15,7 @@ const digitrafficPayloads = () => ({
 });
 
 function parse(): ParseOutput {
-  const out = chargingDomain.formats["digitraffic"]!.parse(
+  const out = chargingReaders["digitraffic"]!.parse(
     catalogFeed("fi-digitraffic-charging"),
     digitrafficPayloads(),
     parseContext(FETCHED),
@@ -123,7 +123,7 @@ describe("digitraffic", () => {
       type: "png",
     };
     evse["parking"] = [{ parkingId: "P1", evsePosition: "LEFT" }];
-    const out = chargingDomain.formats["digitraffic"]!.parse(
+    const out = chargingReaders["digitraffic"]!.parse(
       catalogFeed("fi-digitraffic-charging"),
       {
         main: [Buffer.from(JSON.stringify(doc))],
@@ -160,7 +160,7 @@ describe("digitraffic", () => {
     };
     page.tariffs[0]!["currency"] = null;
     __resetSkips();
-    const out = chargingDomain.formats["digitraffic"]!.parse(
+    const out = chargingReaders["digitraffic"]!.parse(
       catalogFeed("fi-digitraffic-charging"),
       {
         main: [ocpiFixture("digitraffic-locations.json")],

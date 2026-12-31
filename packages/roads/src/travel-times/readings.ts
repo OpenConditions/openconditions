@@ -5,7 +5,7 @@
  * the parser cannot vouch for is refused whole, and changes nothing.
  */
 import { flattenString } from "@openconditions/datex2";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework";
+import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { PERIOD_SEC, type TravelTimeRoute, type TravelTimeRoutes } from "./routes.js";
 import {
   createXmlReader,

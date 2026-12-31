@@ -5,7 +5,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
 import {
   cameraDraft,
@@ -15,7 +15,7 @@ import {
   matchesImageHost,
   type ViewInput,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { clean, lonLat, numberOf, positionSkip, streamUrlOf, urlOf } from "../records.js";
 
 const LANG = "en";
@@ -62,7 +62,7 @@ const LINK_DIRECTION_NAMES = [
  * "not directional", and for a value the schema does not define, which is
  * counted as unknown.
  */
-function directionOf(feed: CamerasCatalogFeed, value: string): DirectionRef | undefined {
+function directionOf(feed: CamerasReaderFeed, value: string): DirectionRef | undefined {
   const code = /^\d+$/.test(value) ? Number(value) : undefined;
   const name = code === undefined ? value.toLowerCase() : LINK_DIRECTION_NAMES[code];
   if (name === undefined || !(LINK_DIRECTION_NAMES as readonly string[]).includes(name)) {
@@ -84,7 +84,7 @@ function directionOf(feed: CamerasCatalogFeed, value: string): DirectionRef | un
  * Every `<inventory-item>` of the inventory, with the organisation whose
  * inventory lists it; an item without a device id is skipped as malformed.
  */
-function devicesOf(feed: CamerasCatalogFeed, body: Buffer): Device[] {
+function devicesOf(feed: CamerasReaderFeed, body: Buffer): Device[] {
   // The root is namespace-qualified (`cctv:cctvInventories`), its children not.
   const doc = parseXmlDocument(body, { removeNSPrefix: true });
   const root = doc["cctvInventories"];
@@ -156,7 +156,7 @@ const degrees = (micro: string | undefined): number | undefined => {
  * agreement: they are only linked, unless the feed says otherwise.
  */
 export function parseCarsCctv(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

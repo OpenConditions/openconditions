@@ -1,4 +1,4 @@
-import type { ParseOutput } from "@openconditions/ingest-framework";
+import type { ParseOutput } from "@openconditions/ingest-framework/importer";
 
 /** What a situations format counted while it read its source records. */
 export interface ReadCounts {

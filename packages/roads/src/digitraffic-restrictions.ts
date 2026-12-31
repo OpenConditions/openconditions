@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Schedule } from "@openconditions/model";
 import {
   boundRestrictionIssue,

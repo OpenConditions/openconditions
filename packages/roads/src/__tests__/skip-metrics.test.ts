@@ -12,11 +12,11 @@ import { parseIbi511, parseIbi511Conditions } from "../ibi511.js";
 import { parseLtaIncidents } from "../lta.js";
 import { parseOhgoEvents } from "../ohgo-events.js";
 import { parseOpen511 } from "../open511.js";
-import { parseEvents } from "../parse.js";
 import { parseTrafikverket } from "../trafikverket.js";
 import type { SourceDescriptor } from "../types.js";
 import { parseVicDisruptions } from "../vic-disruptions.js";
 import { parseWzdx } from "../wzdx.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");

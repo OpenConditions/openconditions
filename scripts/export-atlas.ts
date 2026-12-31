@@ -70,7 +70,7 @@ export function buildAtlas(
   root: string,
 ): Atlas {
   const files = catalog.files.filter((file) => file.domain === domain.id);
-  const resolvers: CatalogResolver[] = domain.resolvers.map((resolver) => ({
+  const resolvers: CatalogResolver[] = (domain.resolvers ?? []).map((resolver) => ({
     ...resolver,
     snapshot: children.get(resolver.id) ?? resolver.snapshot,
   }));
@@ -167,7 +167,7 @@ async function main(): Promise<void> {
   const outputs: { file: string; content: unknown; label: string }[] = [];
   for (const domain of INGEST_DOMAINS) {
     const children = new Map<string, readonly ChildFeed[]>();
-    for (const resolver of domain.resolvers) {
+    for (const resolver of domain.resolvers ?? []) {
       // A resolver no feed names has no registry to read; its snapshot stands.
       const parent = resolverParent(catalog.files, resolver.id);
       const live = offline || !parent ? undefined : await resolveLive(resolver, parent, fetchFn);

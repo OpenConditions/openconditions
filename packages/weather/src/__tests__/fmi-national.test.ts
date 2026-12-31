@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { weatherDomain } from "../domain.js";
+import { weatherDomain } from "../descriptor.js";
+import { weatherReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 
@@ -10,8 +11,8 @@ const oracle = JSON.parse(
 test("qualified FMI cohort is enabled and independently reconciles every national captured reading", () => {
   const feed = catalogFeed("fi-fmi-weather");
   expect(feed.disabled).toBeUndefined();
-  const format = weatherDomain.formats["fmi-weather"]!;
-  expect(format.acquisitionBlocked).toBeUndefined();
+  const format = weatherReaders["fmi-weather"]!;
+  expect(weatherDomain.slots["fmi-weather"]!.acquisitionBlocked).toBeUndefined();
   const out = format.parse(
     feed,
     {

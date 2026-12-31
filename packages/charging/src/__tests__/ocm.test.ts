@@ -6,10 +6,10 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { chargingDomain } from "../domain.js";
 import type { ChargingCatalogFeed } from "../feed-schema.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { type Component, components, siteFor } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
@@ -19,10 +19,14 @@ function parse(
   feed: ChargingCatalogFeed = catalogFeed("ocm-charging"),
   body: Buffer = fixture("ocm.json"),
 ): ParseOutput {
-  const out = chargingDomain.formats["ocm"]!.parse(
+  const out = chargingReaders["ocm"]!.parse(
     feed,
     { main: [body] },
-    { ...parseContext(FETCHED, 86400), ...(cell === undefined ? {} : { cell }) },
+    {
+      ...parseContext(FETCHED, 86400),
+      endpointUrls: { main: feed.endpoints["main"]!.url! },
+      ...(cell === undefined ? {} : { cell }),
+    },
   );
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;

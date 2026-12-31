@@ -7,7 +7,7 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   isRecord,
   normaliseEmi3,
@@ -22,7 +22,7 @@ import {
   type RawRecord,
   text,
 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { instantIn, statusIsLive } from "../site.js";
 import { type EvseState, heldTariff, locationUid, mapOcpi, ocpiStatusReadings } from "./ocpi.js";
 
@@ -249,7 +249,7 @@ function withoutLeftBehind(
  * not say so.
  */
 export function parseMyfah(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -277,7 +277,7 @@ export function parseMyfah(
 
 /** The status-only reading of the `status` role; its prices are the full parse's. */
 export function parseMyfahStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

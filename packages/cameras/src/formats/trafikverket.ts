@@ -4,17 +4,11 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import {
-  type CameraStatus,
-  type CameraType,
-  cameraDraft,
-  type DraftContext,
-  imageReading,
-  imageRedistributionOf,
-} from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { entryOf, isRecord, jsonOf, lonLat, numberOf, positionSkip, textOf } from "../records.js";
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** Trafikverket names and describes its cameras in Swedish. */
 const LANG = "sv";
@@ -78,7 +72,7 @@ const COUNTIES: Readonly<Record<number, string>> = {
  * county where it names one, else none. A number that is no county is an
  * unknown value.
  */
-function countyOf(feed: CamerasCatalogFeed, value: unknown): string | undefined {
+function countyOf(feed: CamerasReaderFeed, value: unknown): string | undefined {
   const numbers = (Array.isArray(value) ? value : [value]).flatMap((n) => {
     const number = numberOf(n);
     return number === undefined ? [] : [number];
@@ -124,7 +118,7 @@ function camerasOf(body: Buffer): unknown[] {
  * position as having no geometry.
  */
 export function parseTrafikverketCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

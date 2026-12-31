@@ -1,6 +1,6 @@
 # @openconditions/vehicles
 
-The [vehicles domain](src/domain.ts) reads maintenance fleets. Both formats supply `vehicle.position` readings that expire ten minutes after the source report. Check which identity and update rules apply before joining observations.
+The [vehicles domain](src/descriptor.ts) reads maintenance fleets. Both formats supply `vehicle.position` readings that expire ten minutes after the source report. Check which identity and update rules apply before joining observations.
 
 ## Finland
 

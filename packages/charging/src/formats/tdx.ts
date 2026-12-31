@@ -6,10 +6,10 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import type { OcpiTariff, OcpiTariffElement } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
 import { own } from "../records.js";
 import {
@@ -333,7 +333,7 @@ function groupEvses(feedId: string, station: Raw, groups: Raw[]): EvseInput[] {
  * with one that places nothing, is counted as such.
  */
 export function parseTdx(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -567,7 +567,7 @@ const connectorRef = (
  * does not list is no reading and counted.
  */
 function tdxStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   rows: readonly Raw[],
   index: StatusIndex,
   ctx: ParseContext,
@@ -599,7 +599,7 @@ function tdxStatusReadings(
 
 /** The status-only reading of the `ConnectorLiveStatus` rows. */
 export function parseTdxStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

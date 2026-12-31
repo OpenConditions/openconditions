@@ -6,7 +6,7 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
 import {
   isRecord,
@@ -16,7 +16,7 @@ import {
   type OcpiLocation,
   text,
 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { siteId } from "../records.js";
 import {
   type EvseState,
@@ -132,7 +132,7 @@ interface Listed {
  * the operator. One that is missing, or whose list is missing, empty or
  * unreadable to its last record, is an operator the answer may have lost.
  */
-function locationsOf(feed: ChargingCatalogFeed, payloads: FeedPayloads): Listed {
+function locationsOf(feed: ChargingReaderFeed, payloads: FeedPayloads): Listed {
   const locations: OcpiLocation[] = [];
   const parties = new Set<string>();
   const doubtful = new Set<string>();
@@ -190,7 +190,7 @@ function unreadStationId(raw: unknown): string | undefined {
  * for the operators and locations it can read.
  */
 export function parseTiiDxp(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -222,7 +222,7 @@ export function parseTiiDxp(
 
 /** The status-only reading of the DXP's `status` role. */
 export function parseTiiDxpStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

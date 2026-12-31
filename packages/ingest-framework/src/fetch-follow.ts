@@ -1,9 +1,9 @@
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import type { PayloadDigest } from "./digest.js";
 import { fetchOne, followedInit, requestInit } from "./fetch-transport.js";
 import type { FetchResult } from "./fetch-types.js";
-import type { PayloadDigest } from "./payload.js";
 import { assertProviderMethod, listingInit } from "./provider-policy.js";
 
 /** The string at a dotted JSON path (numeric segments index arrays), or undefined. */

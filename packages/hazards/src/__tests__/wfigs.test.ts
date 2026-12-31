@@ -6,13 +6,13 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { buffer, collection } from "./helpers/geojson.js";
 import { fixture, parseContext, wfigsFeed } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T21:10:00Z";
-const wfigs = hazardsDomain.formats["wfigs"]!;
+const wfigs = hazardsReaders["wfigs"]!;
 const feed = wfigsFeed();
 const parse = (payloads: FeedPayloads): ParseOutput =>
   wfigs.parse(feed, payloads, parseContext(FETCHED, 300));

@@ -1,36 +1,28 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { borderDomain } from "@openconditions/border";
-import { camerasDomain } from "@openconditions/cameras";
-import { chargingDomain } from "@openconditions/charging";
 import { coreLog } from "@openconditions/core/server";
-import { fuelDomain } from "@openconditions/fuel";
-import { hazardsDomain } from "@openconditions/hazards";
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import {
   type Catalog,
   type CatalogFeed,
-  type FeedFormat,
+  type CatalogResolver,
   type IngestDomain,
   loadCatalog,
+  withResolvers,
 } from "@openconditions/ingest-framework";
-import { parkingDomain } from "@openconditions/parking";
-import { roadsDomain } from "@openconditions/roads";
-import { vehiclesDomain } from "@openconditions/vehicles";
-import { weatherDomain } from "@openconditions/weather";
+import { autobahnIndexResolver, wzdxRegistryResolver } from "@openconditions/roads/resolvers";
+import { DOMAINS } from "./importers/registry.js";
 
-/** The domains this service ingests. */
-export const INGEST_DOMAINS: readonly IngestDomain<CatalogFeed>[] = [
-  roadsDomain,
-  fuelDomain,
-  parkingDomain,
-  chargingDomain,
-  camerasDomain,
-  hazardsDomain,
-  weatherDomain,
-  vehiclesDomain,
-  borderDomain,
-];
+/** The registry catalogues each domain's feeds may be found in. */
+const RESOLVERS: Readonly<Record<string, readonly CatalogResolver[]>> = {
+  roads: [autobahnIndexResolver, wzdxRegistryResolver],
+};
+
+/** The domains this service ingests, with their catalogue resolvers. */
+export const INGEST_DOMAINS: readonly IngestDomain[] = DOMAINS.map((domain) =>
+  withResolvers(domain, RESOLVERS[domain.id] ?? []),
+);
 
 /**
  * The baked-in catalogue, in both layouts the code runs in: the shipped
@@ -88,10 +80,10 @@ export function domainOf(feed: Pick<CatalogFeed, "id" | "domain">): IngestDomain
   return domain;
 }
 
-/** How a feed's payloads are read; throws for an unknown domain or format. */
-export function formatOf(feed: Pick<CatalogFeed, "id" | "domain" | "format">): FeedFormat {
-  const { formats } = domainOf(feed);
-  const format = Object.hasOwn(formats, feed.format) ? formats[feed.format] : undefined;
-  if (!format) throw new Error(`feed ${feed.id}: unknown ${feed.domain} format ${feed.format}`);
-  return format;
+/** What the slot of a feed's format declares; throws for an unknown domain or format. */
+export function slotOf(feed: Pick<CatalogFeed, "id" | "domain" | "format">): SlotDescriptor {
+  const { slots } = domainOf(feed);
+  const slot = Object.hasOwn(slots, feed.format) ? slots[feed.format] : undefined;
+  if (!slot) throw new Error(`feed ${feed.id}: unknown ${feed.domain} format ${feed.format}`);
+  return slot;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { enrichReadings } from "../enrich-readings.js";
 import type { FlowBaseline, FlowOutput } from "../flow-output.js";
-import { enrichReadings } from "../parse.js";
 import { fixture, flowFeed, flows, readings, value } from "./flow-fixtures.js";
 
 /**

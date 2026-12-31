@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { productionRegistry } from "@openconditions/model-registry";
-import { type ParkingCatalogFeed, parkingDomain } from "@openconditions/parking";
+import type { ParkingCatalogFeed } from "@openconditions/parking";
+import { parkingReaders } from "@openconditions/parking/test/readers";
 import { writeSnapshot } from "@openconditions/storage";
 import { describe, expect, test } from "vitest";
 import { canonicalOf } from "./helpers/canonical.js";
@@ -94,7 +95,7 @@ describe("on-demand parking", () => {
       complete: true,
     };
     // OpenStreetMap's Karstadt car park, as an on-demand read of its cell writes it.
-    const osm = parkingDomain.formats["overpass"]!.parse(
+    const osm = parkingReaders["overpass"]!.parse(
       osmParking as ParkingCatalogFeed,
       { main: [fixture("overpass-parking.json")] },
       { fetchedAt: NOW.toISOString(), cadenceSec: 3600, reference: {} },
@@ -110,7 +111,7 @@ describe("on-demand parking", () => {
     expect(osmWritten.rejected).toEqual([]);
 
     const ctx = { fetchedAt: "2026-10-05T03:45:00Z", cadenceSec: 300, reference: {} };
-    const parkapi = parkingDomain.formats["parkapi-v3"]!.parse(
+    const parkapi = parkingReaders["parkapi-v3"]!.parse(
       mobidata as ParkingCatalogFeed,
       { main: [fixture("parkapi-v3-sites.json")], sources: [fixture("parkapi-v3-sources.json")] },
       ctx,
@@ -164,7 +165,7 @@ describe("on-demand parking", () => {
       complete: true,
     };
     const ctx = { fetchedAt: NOW.toISOString(), cadenceSec: 300, reference: {} };
-    const parsed = parkingDomain.formats["hdb"]!.parse(
+    const parsed = parkingReaders["hdb"]!.parse(
       hdb as ParkingCatalogFeed,
       { sites: [fixture("singapore-static.json")], status: [fixture("singapore-live.json")] },
       ctx,
@@ -180,7 +181,7 @@ describe("on-demand parking", () => {
         { type: "node", id: 99, lat: lat + 10 / 111_320, lon, tags: { amenity: "parking" } },
       ],
     };
-    const osm = parkingDomain.formats["overpass"]!.parse(
+    const osm = parkingReaders["overpass"]!.parse(
       osmParking as ParkingCatalogFeed,
       { main: [Buffer.from(JSON.stringify(element))] },
       ctx,

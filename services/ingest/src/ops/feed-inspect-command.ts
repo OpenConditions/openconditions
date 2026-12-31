@@ -85,8 +85,13 @@ export async function runFeedInspectCommand(
     if (!feed) throw new Error(`no local catalogue feed ${positionals[0]}`);
     const payloads = await readPayloads(values.payload);
     const report = values.list
-      ? indexFeed(feed, payloads, values.at)
-      : inspectFeed(feed, payloads, values.at, values.id === undefined ? {} : { id: values.id });
+      ? await indexFeed(feed, payloads, values.at)
+      : await inspectFeed(
+          feed,
+          payloads,
+          values.at,
+          values.id === undefined ? {} : { id: values.id },
+        );
     out(`${JSON.stringify(report, null, 2)}\n`);
     return 0;
   } catch (cause) {
@@ -96,8 +101,7 @@ export async function runFeedInspectCommand(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  // This executable owns its process. Legacy parsers use console.debug/log;
-  // keep all diagnostics off the machine-readable JSON stream. Library callers
+  // This executable owns its process. Keep all diagnostics off the machine-readable JSON stream. Library callers
   // retain their own console; importing this module never changes global state.
   globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
   process.exitCode = await runFeedInspectCommand(

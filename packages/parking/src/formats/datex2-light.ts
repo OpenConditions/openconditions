@@ -5,7 +5,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   DATEX2_V2_PARKING,
   type ParkingSiteType,
@@ -13,7 +13,7 @@ import {
   type ParkingUserGroup,
   type ParkingVehicleType,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   entryOf,
@@ -294,7 +294,7 @@ export function upstreamPrefix(id: string): string {
 }
 
 function siteInput(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: LightSite,
   stationId: string,
   point: [number, number],
@@ -387,7 +387,7 @@ function unreadValues(site: LightSite): number {
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: LightSite,
   reading: ReadingInput,
   ctx: ParseContext,
@@ -436,7 +436,7 @@ function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
  * unknown value.
  */
 export function parseDatex2Light(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

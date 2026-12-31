@@ -7,9 +7,9 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const dir = new URL("../../../../packages/hazards/src/__tests__/fixtures/smn/", import.meta.url);
 const cap = readFileSync(new URL("cap-1.xml", dir), "utf8");
@@ -20,7 +20,7 @@ const feed = repoFeed("ar-smn-alerts");
 const registry = buildRegistry(productionModules);
 let clock = "2026-11-07T15:48:00Z";
 let app: ReturnType<typeof Fastify>;
-const parser = createParseProcess({ minBytes: 1 });
+const parser = testImporters();
 let db: TestDatabase;
 beforeAll(async () => {
   db = await createTestDatabase();
@@ -44,7 +44,7 @@ function pollSmn(source: typeof feed, fetch: typeof globalThis.fetch, now: () =>
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     model: { registry, instanceId: "test.local" },
     roles: createRoleState(),
-    parseProcess: parser,
+    importers: parser,
   });
 }
 
@@ -64,7 +64,7 @@ it("retains rolling messages across restart, applies cancel without info and ref
   const live = () =>
     db.sql`SELECT id, ST_IsValid(geom) AS valid FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL`;
   expect((await tick()).error).toBeUndefined();
-  expect(parser.running).toBe(true);
+  expect(parser.children().small).toHaveLength(1);
   expect(await live()).toHaveLength(1);
   expect((await live())[0]!.valid).toBe(true);
   const response = await app.inject({
@@ -180,7 +180,7 @@ it("retains both hazards, exact durable bytes and validators after a malformed s
   const durable = () =>
     db.sql`SELECT identifier, body FROM conditions.smn_cap_message WHERE source_id=${source.id} ORDER BY identifier, variant`;
   expect((await tick()).error).toBeUndefined();
-  expect(parser.running).toBe(true);
+  expect(parser.children().small).toHaveLength(1);
   const before = await live();
   expect(before).toHaveLength(2);
   const originals = await durable();

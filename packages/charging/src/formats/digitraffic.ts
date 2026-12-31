@@ -6,7 +6,7 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   digitrafficLocation,
   digitrafficStatuses,
@@ -16,7 +16,7 @@ import {
   type OcpiLocation,
   text,
 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { type EvseState, heldTariff, mapOcpi, ocpiStatusReadings, tariffsLeftOut } from "./ocpi.js";
 
 /** The features of a `locations/all` feature collection. */
@@ -52,7 +52,7 @@ function refusedReason(feature: unknown): "no_geometry" | "malformed" {
  * the decoder refuses is counted by why.
  */
 export function parseDigitraffic(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -99,7 +99,7 @@ function statusesOf(feedId: string, bodies: readonly Buffer[]): Map<string, Evse
 
 /** The status-only reading of Fintraffic's `status` role. */
 export function parseDigitrafficStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

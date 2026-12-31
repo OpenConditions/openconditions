@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { featuresToRoadEvents } from "./geojson.js";
 import type { RoadEvent } from "./model.js";
 import { jsonValue } from "./reader-fields.js";

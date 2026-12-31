@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { roadsDomain } from "../domain.js";
 import { flowFeed, flows, NOW, value } from "./flow-fixtures.js";
+import { roadsReaders } from "./helpers/readers.js";
 
 describe("flow publication boundaries", () => {
   it.each([
@@ -28,7 +28,7 @@ describe("flow publication boundaries", () => {
   it("refuses the whole poll when either NYC DOT partition breaks", () => {
     const feed = flowFeed("test-flow", "nyc-dot");
     const poll = (...main: Buffer[]) =>
-      roadsDomain.formats["nyc-dot"]!.parse(
+      roadsReaders["nyc-dot"]!.parse(
         feed,
         { main },
         { fetchedAt: NOW, cadenceSec: 60, reference: {} },

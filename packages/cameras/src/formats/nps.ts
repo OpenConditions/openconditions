@@ -4,9 +4,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { isRecord, jsonOf, lonLat, positionSkip, textOf } from "../records.js";
 
 /** The page the air quality cameras share; their descriptions speak of air quality and weather. */
@@ -48,7 +48,7 @@ function stateOf(parks: unknown): string | undefined {
  * id is skipped as malformed, one without coordinates as having no geometry.
  */
 export function parseNps(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

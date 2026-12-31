@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { importBoundaryViolations } from "../check-import-boundaries.ts";
+import { hostEntryViolations, importBoundaryViolations } from "../check-import-boundaries.ts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -192,6 +192,83 @@ describe("AST architecture boundaries", () => {
         "services/contributions-api/src/__tests__/example.test.ts",
       ),
     ).toBe(0);
+  });
+});
+
+describe("the importers' boundaries", () => {
+  const roads = 'import { parseDatex2 } from "@openconditions/roads";';
+
+  it.each([
+    "services/ingest/src/pipeline/run-parse.ts",
+    "services/ingest/src/importers/registry.ts",
+    "services/federation/src/index.ts",
+    "packages/storage/src/index.ts",
+    "scripts/export-atlas.ts",
+  ])("keep readers out of what runs beside them: %s", async (path) => {
+    expect(await violations(roads, path)).toBe(1);
+    expect(await violations('import "@openconditions/datex2";', path)).toBe(1);
+    expect(await violations('import "@openconditions/roads/test/readers";', path)).toBe(1);
+    expect(
+      await violations('import { roads } from "@openconditions/roads/descriptor";', path),
+    ).toBe(0);
+  });
+
+  it("let tests and an importer's own child run a reader", async () => {
+    expect(await violations(roads, "services/ingest/src/__tests__/run.test.ts")).toBe(0);
+    expect(await violations(roads, "services/ingest/src/importers/child/serve.ts")).toBe(0);
+    expect(await violations(roads, "packages/roads/src/importers/datex2.ts")).toBe(0);
+  });
+
+  it("keep the framework's host side out of readers", async () => {
+    const root = 'import { politeFetch } from "@openconditions/ingest-framework";';
+    const importer = 'import { defineImporter } from "@openconditions/ingest-framework/importer";';
+    for (const path of ["packages/fuel/src/formats/minetur.ts", "packages/datex2/src/xml.ts"]) {
+      expect(await violations(root, path)).toBe(1);
+      expect(await violations(importer, path)).toBe(0);
+    }
+    expect(await violations(root, "packages/roads/src/catalog/wzdx.ts")).toBe(0);
+  });
+
+  it("keep the child runtime out of its host", async () => {
+    for (const source of [
+      'import { serve } from "./child/serve.js";',
+      'await import("../importers/child/serve.js");',
+    ]) {
+      expect(await violations(source, "services/ingest/src/importers/runner.ts")).toBe(1);
+    }
+    expect(
+      await violations(
+        'import { ImporterChild } from "./child-process.js";',
+        "services/ingest/src/importers/runner.ts",
+      ),
+    ).toBe(0);
+  });
+
+  it("follow a descriptor through barrels to a reader or a parser library", () => {
+    const base = "packages/fuel/src";
+    const files: Record<string, string> = {
+      [`${base}/descriptor.ts`]:
+        'import { defineDomain } from "@openconditions/ingest-framework/importer";\nimport { NAMES } from "./names/index.js";\nimport type { Row } from "./formats/minetur.js";',
+      [`${base}/names/index.ts`]: 'export * from "./list.js";',
+      [`${base}/names/list.ts`]: "export const NAMES = [];",
+      [`${base}/importers/registers.ts`]: 'import { minetur } from "../formats/minetur.js";',
+      [`${base}/formats/minetur.ts`]: 'import { XMLParser } from "fast-xml-parser";',
+    };
+    const found = (over: Record<string, string> = {}) =>
+      hostEntryViolations("fuel", [`${base}/importers/registers.ts`], (path) => {
+        return { ...files, ...over }[path];
+      }).map(({ file, line, specifier }) => [file, line, specifier]);
+    expect(found()).toEqual([]);
+    const list = `${base}/names/list.ts`;
+    expect(found({ [list]: '\nexport { minetur } from "../formats/minetur.js";' })).toEqual([
+      [list, 2, "../formats/minetur.js"],
+    ]);
+    expect(found({ [list]: 'import { XMLParser } from "fast-xml-parser";' })).toEqual([
+      [list, 1, "fast-xml-parser"],
+    ]);
+    expect(found({ [list]: 'export * from "../importers/registers.js";' })).toEqual([
+      [list, 1, "../importers/registers.js"],
+    ]);
   });
 });
 

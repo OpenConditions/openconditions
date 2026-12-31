@@ -6,12 +6,12 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { fixture, parseContext, usgsFeed } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-09T01:15:00Z";
-const usgs = hazardsDomain.formats["usgs"]!;
+const usgs = hazardsReaders["usgs"]!;
 const feed = usgsFeed();
 const parse = (payloads: FeedPayloads): ParseOutput =>
   usgs.parse(feed, payloads, parseContext(FETCHED, 120));

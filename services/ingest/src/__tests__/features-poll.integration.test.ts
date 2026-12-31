@@ -1,16 +1,14 @@
-import {
-  type CatalogFeed,
-  defineIngestDomain,
-  type FeedDefinition,
-  type FeedEndpoint,
-  type HeldPayload,
-  type IngestDomain,
-  type LookupFn,
-  type ParseContext,
-  type ParseOutput,
-  type StatusIndex,
-  type StatusOutput,
-  type StatusSubject,
+import type {
+  CatalogFeed,
+  FeedDefinition,
+  FeedEndpoint,
+  HeldPayload,
+  LookupFn,
+  ParseContext,
+  ParseOutput,
+  StatusIndex,
+  StatusOutput,
+  StatusSubject,
 } from "@openconditions/ingest-framework";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
@@ -27,7 +25,9 @@ import { ORPHAN_MAX_AGE_SEC, orphanMaxAges } from "../record-jobs.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import { lastAttempt, tickFor } from "./helpers/fuel-poll.js";
 import { fuelStations } from "./helpers/fuel-stations.js";
+import { readCompiled } from "./helpers/importers.js";
 import { clearPriceReceipts } from "./helpers/price-receipts.js";
+import { defineStubDomain } from "./helpers/stub-importers.js";
 
 type Rec = Record<string, unknown>;
 
@@ -132,55 +132,48 @@ const parseLiveStatus = vi.fn(
   },
 );
 
-const testDomain: IngestDomain = defineIngestDomain({
+const testDomain = defineStubDomain({
   id: "fuel",
   products: ["fuel"],
-  feedShape: {},
   formats: {
     [FORMAT]: {
-      id: FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: { main: { required: true } },
+      roles: { main: { required: true } },
       parse: parseStations,
     },
     [TWO_ROLE_FORMAT]: {
-      id: TWO_ROLE_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: { sites: { required: true }, status: { required: true } },
+      roles: { sites: { required: true }, status: { required: true } },
       parse: parseSitesAndStatus,
     },
     [OPTIONAL_STATUS_FORMAT]: {
-      id: OPTIONAL_STATUS_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: { sites: { required: true }, status: { required: false } },
+      roles: { sites: { required: true }, status: { required: false } },
       parse: parseSitesAndStatus,
     },
     [CHANGES_FORMAT]: {
-      id: CHANGES_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: {
+      roles: {
         sites: { required: true },
         status: { required: false, accumulatesSince: "sites", changesWindowSec: 600 },
       },
       parse: parseSitesAndStatus,
     },
     [LIVE_FORMAT]: {
-      id: LIVE_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: { sites: { required: true }, status: { required: false, status: true } },
+      roles: { sites: { required: true }, status: { required: false, status: true } },
       parse: parseLive,
       parseStatus: parseLiveStatus,
     },
     [LIVE_LIST_FORMAT]: {
-      id: LIVE_LIST_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: {
+      roles: {
         sites: { required: true },
         status: { required: false, status: true, statesComplete: true },
       },
@@ -188,10 +181,9 @@ const testDomain: IngestDomain = defineIngestDomain({
       parseStatus: parseLiveStatus,
     },
     [LIVE_LIST_CHANGES_FORMAT]: {
-      id: LIVE_LIST_CHANGES_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: {
+      roles: {
         sites: { required: true },
         status: { required: false, status: true, statesComplete: true },
         changes: { required: false, status: true, accumulatesSince: "status" },
@@ -200,10 +192,9 @@ const testDomain: IngestDomain = defineIngestDomain({
       parseStatus: parseLiveStatus,
     },
     [LIVE_CHANGES_FORMAT]: {
-      id: LIVE_CHANGES_FORMAT,
       kind: "features",
       products: ["fuel"],
-      endpoints: {
+      roles: {
         sites: { required: true },
         status: {
           required: false,
@@ -216,12 +207,16 @@ const testDomain: IngestDomain = defineIngestDomain({
       parseStatus: parseLiveStatus,
     },
   },
-  resolvers: [],
 });
 
 vi.mock("../domains.js", async (importOriginal) => {
   const { withFuelDomain } = await import("./helpers/fuel-domain.js");
   return withFuelDomain(await importOriginal<typeof import("../domains.js")>(), () => testDomain);
+});
+
+vi.mock("../importers/installed.js", async () => {
+  const { stubImporters } = await import("./helpers/stub-importers.js");
+  return { importers: () => stubImporters(testDomain) };
 });
 
 const registry: Registry = buildRegistry(productionModules);
@@ -1112,7 +1107,7 @@ describe("status-only polls", () => {
     h.answer.statusFails = false;
     await h.tick(600_000);
     expect(parseLive).toHaveBeenCalledTimes(3);
-    expect(h.roles().statusIndex).toBeInstanceOf(Map);
+    expect(readCompiled<StatusIndex>(h.roles().statusIndex!).size).toBe(2);
     expect(await validity(h.feed.id)).toEqual({ a: null, b: null });
   }, 60_000);
 
@@ -1195,7 +1190,7 @@ describe("status-only polls", () => {
     expect(parseLive).toHaveBeenCalledTimes(3);
     expect(parseLiveStatus).not.toHaveBeenCalled();
     expect(await h.priceOf()).toEqual({ a: "1.850", b: "1.860" });
-    expect(h.roles().statusIndex).toBeInstanceOf(Map);
+    expect(readCompiled<StatusIndex>(h.roles().statusIndex!).size).toBe(2);
   }, 60_000);
 
   it("a role of changes hands every answer since its snapshot to the status-only parse", async () => {
@@ -1243,8 +1238,9 @@ describe("status-only polls", () => {
     for (const payload of Object.values(held).flat()) {
       expect(Object.keys(payload).sort()).toEqual(["bytes", "data", "gzipped"]);
     }
-    expect(roles.statusIndex).toBeInstanceOf(Map);
-    expect([...roles.statusIndex!.values()].flat()).toEqual([
+    // The host holds the index as the reader compiled it, and nothing decoded.
+    expect(Object.keys(roles.statusIndex!).sort()).toEqual(["data", "digest", "importer"]);
+    expect([...readCompiled<StatusIndex>(roles.statusIndex!).values()].flat()).toEqual([
       { stationId: "a" },
       { stationId: "b" },
     ]);

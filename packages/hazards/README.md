@@ -1,6 +1,6 @@
 # @openconditions/hazards
 
-The [hazards domain](src/domain.ts) builds alert and natural hazard situations and `fire.frp` readings. Check the [provider limits](../../docs/provider-coverage.md) before treating an area without records as clear. Keep [licence and source evidence](../../docs/adding-feeds.md#licences-and-terms) for the observation and any geometry added separately.
+The [hazards domain](src/descriptor.ts) builds alert and natural hazard situations and `fire.frp` readings. Check the [provider limits](../../docs/provider-coverage.md) before treating an area without records as clear. Keep [licence and source evidence](../../docs/adding-feeds.md#licences-and-terms) for the observation and any geometry added separately.
 
 ## Alerts
 

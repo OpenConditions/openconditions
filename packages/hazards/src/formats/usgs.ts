@@ -6,10 +6,10 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
 import {
   freshness,
@@ -103,7 +103,7 @@ const REVIEW_STATUS: Readonly<Record<string, boolean>> = { reviewed: true, autom
 function toDraft(
   quake: Quake,
   ids: readonly string[],
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft {
   const p = quake.properties;
@@ -195,7 +195,7 @@ function toDraft(
  * fails the parse.
  */
 export function parseUsgs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

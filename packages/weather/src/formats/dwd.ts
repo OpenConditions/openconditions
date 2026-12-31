@@ -5,29 +5,12 @@ import {
   type ParseOutput,
   recordSkipped,
   unzipEntries,
-} from "@openconditions/ingest-framework";
-import type { WeatherCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { WeatherReaderFeed } from "../feed-schema.js";
 import { utcInstant } from "../records.js";
 import { reading, stationDraft } from "../station.js";
+import { DWD_PRODUCTS, DWD_ROLES } from "./dwd-products.js";
 
-export const DWD_PRODUCTS = {
-  tu: {
-    fields: {
-      TT_10: ["air_temperature", "Cel", "mean"],
-      TD_10: ["dew_point", "Cel", "mean"],
-      RF_10: ["humidity", "%", "mean"],
-    },
-  },
-  ff: {
-    fields: { FF_10: ["wind_speed", "m/s", "mean"], DD_10: ["wind_direction", "deg", "mean"] },
-  },
-  fx: { fields: { FX_10: ["wind_gust", "m/s", "max"] } },
-  rr: { fields: { RWS_10: ["precipitation_amount", "mm", "sum"] } },
-} as const;
-export const DWD_ROLES = Object.keys(DWD_PRODUCTS) as (keyof typeof DWD_PRODUCTS)[];
-export const DWD_PROPERTIES = Object.values(DWD_PRODUCTS).flatMap((p) =>
-  Object.values(p.fields).map((f) => `weather.${f[0]}`),
-);
 const identity = (s: string): string => {
   if (!/^\d{1,5}$/.test(s)) throw new Error(`DWD invalid station identity: ${s}`);
   return s.padStart(5, "0");
@@ -115,7 +98,7 @@ interface Sample {
   qn: string;
 }
 export function parseDwd(
-  feed: WeatherCatalogFeed,
+  feed: WeatherReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

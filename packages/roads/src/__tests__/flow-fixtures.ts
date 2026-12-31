@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RoadFeed } from "../feed-schema.js";
 import type { FlowContext, FlowOutput, FlowSites } from "../flow-output.js";
-import { parseFlows } from "../parse.js";
+import { parseFlows } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 import { hasTestFeed, testFeed } from "./helpers/test-feeds.js";
 

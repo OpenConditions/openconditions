@@ -1,0 +1,182 @@
+import {
+  type DomainDescriptor,
+  defineDomain,
+  type FeedDefinition,
+  type SlotDescriptor,
+} from "@openconditions/ingest-framework/importer";
+import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
+import { FINTRAFFIC_SENSOR_CONSTANTS_URL } from "./fintraffic-url.js";
+
+/**
+ * What a roads feed publishes: situations, conditions, measured traffic flow,
+ * journey times along defined routes, or the message signs along the roads and
+ * what they show. Journey times are a product of their own because sensor
+ * matching and segment speeds read every `flow` feed.
+ */
+export const ROAD_PRODUCTS = ["events", "conditions", "flow", "traveltimes", "signs"] as const;
+
+/** A situation format, read from one `main` payload. */
+function situations(
+  id: string,
+  family: string,
+  over: Partial<SlotDescriptor> = {},
+): SlotDescriptor {
+  return {
+    id,
+    family,
+    kind: "situations",
+    products: ["events", "conditions"],
+    modes: ["full"],
+    roles: { main: { required: true } },
+    ...over,
+  };
+}
+
+/**
+ * A measurement format. `sites` names the decoders of its site table or
+ * station registry, and is required when the parser cannot place a reading
+ * without it (the payload names sites by id only); a format whose payload
+ * carries its own geometry reads no reference data.
+ */
+function measurements(
+  id: string,
+  family: string,
+  sites?: { required: boolean; decoders: readonly string[] },
+  over: Partial<SlotDescriptor> = {},
+): SlotDescriptor {
+  return {
+    id,
+    family,
+    kind: "measurements",
+    products: ["flow"],
+    modes: ["full"],
+    roles: { main: { required: true }, ...(sites ? { sites } : {}) },
+    // A reading without a time of its own is dated to its poll.
+    facts: { cadenceSec: "required" },
+    ...over,
+  };
+}
+
+/** A format of message signs and what they show. */
+function signs(id: string, family: string, over: Partial<SlotDescriptor> = {}): SlotDescriptor {
+  return {
+    id,
+    family,
+    kind: "features",
+    products: ["signs"],
+    produces: { kinds: ["vms", "sign_face"], properties: ["vms.display"] },
+    modes: ["full"],
+    roles: { main: { required: true } },
+    ...over,
+  };
+}
+
+const SLOTS: SlotDescriptor[] = [
+  situations("sevas", "sevas", {
+    reparseUnchanged: true,
+    transactionalRoles: true,
+    atomicCandidate: true,
+    mayBeEmpty: true,
+  }),
+  // The response's own age bounds how long its signs may be shown.
+  signs("caltrans-cms", "agencies", { facts: { publicationExpiresAt: "optional" } }),
+  situations("caltrans-lcs", "caltrans-lcs", {
+    reparseUnchanged: true,
+    transactionalRoles: true,
+    atomicCandidate: true,
+  }),
+  situations("datex2", "datex2"),
+  situations("open511", "us-511"),
+  situations("wzdx", "work-zones"),
+  situations("geojson", "layouts"),
+  situations("cars", "us-511"),
+  situations("ibi511", "us-511"),
+  // The same 511 platform's road conditions, whose records name its format.
+  situations("ibi511-conditions", "us-511", { sourceFormats: ["ibi511"] }),
+  situations("lta", "agencies"),
+  situations("gddkia", "agencies"),
+  situations("flatjson", "layouts"),
+  situations("trafikverket", "agencies"),
+  situations("autobahn", "agencies"),
+  situations("digitraffic", "agencies"),
+  situations("ohgo-events", "agencies"),
+  situations("vic-disruptions", "agencies"),
+  situations("wa-webeoc", "agencies"),
+  // Partial-snapshot CIFS drafts carry a retrieval TTL (freshness.expiresAt);
+  // HTTP 304 must replay the last accepted payload so revalidated records renew
+  // expiry, and transactionalRoles prevents a rejected poll from poisoning it.
+  situations("cifs", "work-zones", { reparseUnchanged: true, transactionalRoles: true }),
+  measurements(
+    "datex2-measured",
+    "datex2-flow",
+    { required: false, decoders: ["datex2-sites", "france-comptage-csv"] },
+    { modes: ["full", "stream"], lane: "stream" },
+  ),
+  measurements("datex2-elaborated", "datex2", { required: false, decoders: ["datex2-locations"] }),
+  measurements(
+    "fintraffic-tms",
+    "sensors",
+    { required: true, decoders: ["fintraffic-stations"] },
+    { alsoRequests: [FINTRAFFIC_SENSOR_CONSTANTS_URL] },
+  ),
+  measurements("webtris", "sensors", { required: true, decoders: ["webtris-sites"] }),
+  measurements("nyc-dot", "agencies"),
+  measurements("ohgo", "agencies"),
+  measurements("trafikverket-flow", "agencies"),
+  measurements("bonn", "sensors"),
+  measurements("informo", "sensors"),
+  measurements("lta-speedbands", "agencies"),
+  measurements("miv", "sensors", { required: true, decoders: ["miv-config"] }),
+  measurements("fdt", "sensors"),
+  measurements("hk-td", "sensors", { required: true, decoders: ["hk-detector-csv"] }),
+  measurements("geojson-flow", "layouts"),
+  measurements("bcn-trams", "sensors", { required: true, decoders: ["bcn-trams-csv"] }),
+  measurements("digitraffic-traffic-measurement", "sensors"),
+  measurements(
+    "datex2-travel-times",
+    "datex2-flow",
+    { required: true, decoders: ["datex2-travel-time-routes"] },
+    {
+      products: ["traveltimes"],
+      produces: { kinds: ["travel_time_route"], properties: ["traffic.travel_time"] },
+      modes: ["full", "stream"],
+      lane: "stream",
+      // Its readings carry their own minute.
+      facts: {},
+    },
+  ),
+  signs("cars-signs", "us-511"),
+];
+
+/** The formats that read every source time through `sourceTimestamp`/`validityBound`. */
+const READ_LOCAL_TIMES_MARKED_UTC = new Set(["geojson", "flatjson", "bonn"]);
+
+/**
+ * A road feed's own checks: local times marked UTC are local in its
+ * `timezone` (without one they would be read as UTC again, as written), and
+ * only a format reading all its times so honours them.
+ */
+function lintFeed(feed: FeedDefinition): string[] {
+  const own = feed as FeedDefinition & Pick<RoadFeed, "timezone" | "localTimesMarkedUtc">;
+  if (!own.localTimesMarkedUtc) return [];
+  return [
+    ...(own.timezone === undefined
+      ? ["localTimesMarkedUtc needs the timezone the local times are in"]
+      : []),
+    ...(READ_LOCAL_TIMES_MARKED_UTC.has(feed.format)
+      ? []
+      : [`format ${feed.format} does not read localTimesMarkedUtc`]),
+  ];
+}
+
+/**
+ * The roads domain: road situations and conditions (DATEX II, WZDx, Open511
+ * and the national formats), measured traffic flow, journey times and signs.
+ */
+export const roadsDomain: DomainDescriptor = defineDomain({
+  id: "roads",
+  products: ROAD_PRODUCTS,
+  feedShape: roadsFeedShape,
+  slots: SLOTS,
+  lintFeed,
+});

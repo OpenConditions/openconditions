@@ -10,10 +10,11 @@ import { buildRegistry, kernelModule } from "@openconditions/model";
 import { chargingModule } from "@openconditions/model-charging";
 import { roadsModule } from "@openconditions/model-roads";
 import { expect, test } from "vitest";
-import { CAMERA_TYPES } from "../camera.js";
-import { CAMERAS_PRODUCTS, camerasDomain } from "../domain.js";
+import { CAMERAS_PRODUCTS, camerasDomain } from "../descriptor.js";
 import { camerasFeedShape } from "../feed-schema.js";
+import { CAMERA_TYPES } from "../vocabulary.js";
 import { camerasCatalogue } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 
 const NOW = new Date("2026-10-08T12:00:00Z");
 
@@ -58,10 +59,9 @@ test("camerasDomain registers its formats, each producing cameras, views and ima
   expect(camerasDomain.products).toEqual(["cameras"]);
   expect(CAMERAS_PRODUCTS).toEqual(["cameras"]);
   expect(camerasDomain.feedShape).toBe(camerasFeedShape);
-  expect(camerasDomain.resolvers).toEqual([]);
   const main = { main: { required: true } };
   expect(
-    Object.fromEntries(Object.entries(camerasDomain.formats).map(([id, f]) => [id, f.endpoints])),
+    Object.fromEntries(Object.entries(camerasDomain.slots).map(([id, f]) => [id, f.roles])),
   ).toEqual({
     geojson: main,
     json: main,
@@ -86,11 +86,11 @@ test("camerasDomain registers its formats, each producing cameras, views and ima
   });
   // Only Digitraffic reads its live image times alone.
   expect(
-    Object.entries(camerasDomain.formats).flatMap(([id, f]) =>
-      f.parseStatus === undefined ? [] : [id],
+    Object.entries(camerasDomain.slots).flatMap(([id, f]) =>
+      f.modes.includes("status") ? [id] : [],
     ),
   ).toEqual(["digitraffic"]);
-  for (const [code, format] of Object.entries(camerasDomain.formats)) {
+  for (const [code, format] of Object.entries(camerasDomain.slots)) {
     expect(format.id).toBe(code);
     expect(format.kind).toBe("features");
     expect(format.products).toEqual(["cameras"]);
@@ -285,8 +285,8 @@ test("the domain renders its catalogue JSON Schema", () => {
 
 test("a format without a payload parses to nothing", () => {
   const ctx = { fetchedAt: "2026-10-08T06:00:00Z", cadenceSec: 600, reference: {} };
-  for (const format of Object.values(camerasDomain.formats)) {
-    if (format.id === "quebec-cameras") {
+  for (const [id, format] of Object.entries(camerasReaders)) {
+    if (id === "quebec-cameras") {
       expect(() => format.parse({} as never, {}, ctx)).toThrow(/complete EPSG:4326/);
       continue;
     }

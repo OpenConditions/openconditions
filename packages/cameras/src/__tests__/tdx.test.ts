@@ -1,7 +1,7 @@
 import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value, viewDetails } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -9,7 +9,7 @@ const FETCHED = "2026-10-08T07:00:00Z";
 const tdxFeed = () => catalogFeed("tw-tdx-cameras");
 
 function parse(): ParseOutput {
-  return camerasDomain.formats["tdx"]!.parse(
+  return camerasReaders["tdx"]!.parse(
     tdxFeed(),
     { main: [fixture("tw-tdx-cctv-freeway.json"), fixture("tw-tdx-cctv-highway.json")] },
     parseContext(FETCHED, 86400),
@@ -100,7 +100,7 @@ describe("tdx", () => {
   test("a road direction other than a compass point or A is an unknown value", () => {
     const doc = JSON.parse(fixture("tw-tdx-cctv-freeway.json").toString("utf8"));
     doc.CCTVs[0].RoadDirection = "X";
-    const out = camerasDomain.formats["tdx"]!.parse(
+    const out = camerasReaders["tdx"]!.parse(
       tdxFeed(),
       { main: [Buffer.from(JSON.stringify(doc))] },
       parseContext(FETCHED, 86400),
@@ -121,7 +121,7 @@ describe("tdx", () => {
       LayoutMapURL: "https://cctvn.freeway.gov.tw/layout/10000.png",
     });
     Object.assign(doc.CCTVs[1], { LocationType: 9, RoadClass: 8 });
-    const out = camerasDomain.formats["tdx"]!.parse(
+    const out = camerasReaders["tdx"]!.parse(
       tdxFeed(),
       { main: [Buffer.from(JSON.stringify(doc))] },
       parseContext(FETCHED, 86400),

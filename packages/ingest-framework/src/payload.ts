@@ -5,22 +5,7 @@ import { join } from "node:path";
 import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createZstdCompress, constants as zlib, zstdDecompressSync } from "node:zlib";
-
-/**
- * Identity of one fetched payload: sha256 of the decoded body (after gunzip),
- * so transport compression never changes it. One per HTTP response — multi-URL,
- * fan-out and paginated feeds produce one digest per response.
- */
-export interface PayloadDigest {
-  /** The response URL with credentials redacted. */
-  url: string;
-  sha256: string;
-  bytes: number;
-}
-
-export function digestPayload(url: string, body: Buffer): PayloadDigest {
-  return { url, sha256: createHash("sha256").update(body).digest("hex"), bytes: body.length };
-}
+import type { PayloadDigest } from "./digest.js";
 
 /**
  * Pass-through stream that hashes every decoded byte on its way to a streaming

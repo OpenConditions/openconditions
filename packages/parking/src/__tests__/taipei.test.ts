@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parkingDomain } from "../domain.js";
+import { parkingDomain } from "../descriptor.js";
 import { parseTaipei, taipeiTime, twd97ToWgs84 } from "../formats/taipei.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/parking-feed.js";
 import { sealFailures } from "./helpers/seal.js";

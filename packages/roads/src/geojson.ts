@@ -9,7 +9,7 @@ import {
   readFeatureCollection,
   recordSkipped,
   reprojectGeometry,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { jcs, sha256Hex } from "@openconditions/model";
 import { type RoadClassification, registeredClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";

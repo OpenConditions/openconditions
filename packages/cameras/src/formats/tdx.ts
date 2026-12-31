@@ -4,7 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { COMPASS_POINTS, type DirectionRef, type RoadRef } from "@openconditions/model";
 import {
   cameraDraft,
@@ -13,7 +13,7 @@ import {
   imageRedistributionOf,
   type SiteImageInput,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { entryOf, isRecord, jsonOf, placedCamera, textOf } from "../records.js";
 
 /** TDX's road names and descriptions are in Traditional Chinese. */
@@ -25,10 +25,7 @@ const COMPASS = new Set<string>(COMPASS_POINTS);
  * `RoadDirection` is the road's compass direction at the camera; `A` (all)
  * gives none, and any other value is skipped as an unknown one.
  */
-function directionOf(
-  feed: CamerasCatalogFeed,
-  value: string | undefined,
-): DirectionRef | undefined {
+function directionOf(feed: CamerasReaderFeed, value: string | undefined): DirectionRef | undefined {
   if (value === undefined || value === "A") return undefined;
   if (!COMPASS.has(value)) {
     recordSkipped(feed.id, "unknown_value");
@@ -70,7 +67,7 @@ function kilometresOf(mark: string | undefined): number | undefined {
 }
 
 /** The road a camera stands on: its name and class, section ends and kilometre mark. */
-function roadOf(feed: CamerasCatalogFeed, cctv: Record<string, unknown>): RoadRef | undefined {
+function roadOf(feed: CamerasReaderFeed, cctv: Record<string, unknown>): RoadRef | undefined {
   const name = textOf(cctv["RoadName"]);
   const roadClass = textOf(cctv["RoadClass"]);
   const section = isRecord(cctv["RoadSection"]) ? cctv["RoadSection"] : {};
@@ -120,7 +117,7 @@ function imagesOf(cctv: Record<string, unknown>): SiteImageInput[] {
  * images. The images sit on the agencies' hosts under no stated licence.
  */
 export function parseTdxCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

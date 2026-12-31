@@ -4,9 +4,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingSiteType } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import { type AreaInput, entryOf, lonLat, type SiteInput, siteDraft } from "../site.js";
 import { bareArray, text } from "./values.js";
 
@@ -139,7 +139,7 @@ function siteInput(
  * as a plain off-street one.
  */
 export function parseRdw(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -14,8 +14,8 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, ocpiFixture, parseContext } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 type Json = Record<string, unknown>;
@@ -23,7 +23,7 @@ type Version = "2.2.1" | "2.3.0";
 
 const FEED_ID = "nl-ndw-charging";
 const FETCHED = "2026-10-17T08:00:00Z";
-const format = chargingDomain.formats["ocpi"]!;
+const format = chargingReaders["ocpi"]!;
 
 const connector = (over: Json = {}): Json => ({
   id: "1",

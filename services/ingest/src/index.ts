@@ -39,6 +39,7 @@ import {
   rollingSession,
   verifyRollingSession,
 } from "./handover.js";
+import { closeImporters } from "./importers/installed.js";
 import { ingestRoleFromEnv } from "./ingest-role.js";
 import { startMemTelemetry } from "./mem.js";
 import {
@@ -262,6 +263,8 @@ async function boot() {
   // drain budget must not resume after the replacement starts polling.
   const stopProcess = async () => {
     await close();
+    // A reader still at work when the budget ended is stopped with the service.
+    await closeImporters();
     process.exit(0);
   };
   process.on("SIGTERM", stopProcess);

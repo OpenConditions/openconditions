@@ -1,4 +1,4 @@
-import { entryOf } from "@openconditions/ingest-framework";
+import { entryOf } from "@openconditions/ingest-framework/importer";
 import { type DirectionRef, Geometry, type Text } from "@openconditions/model";
 import type { RoadEvent, RoadRef } from "../model.js";
 import type { SnapshotEvent } from "../snapshot.js";
@@ -234,4 +234,4 @@ export function locationOf(
   };
 }
 
-export { entryOf } from "@openconditions/ingest-framework";
+export { entryOf } from "@openconditions/ingest-framework/importer";

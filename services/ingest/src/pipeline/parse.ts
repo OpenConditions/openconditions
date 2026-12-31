@@ -1,20 +1,25 @@
-import type { CatalogFeed, ParseOutput } from "@openconditions/ingest-framework";
-import { formatOf } from "../domains.js";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { type DecodeResult, decode } from "../importers/decode.js";
+import { importers } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { endpointUrls, plainPayloads } from "./facts.js";
 
 /**
  * One archived or freshly fetched snapshot of a feed's main endpoint as
- * record drafts, through the feed's format, with no reference data. Every
- * payload is one snapshot. Throws when a payload cannot be read; drafts are
- * dated by `fetchedAt`, the instant the payloads were fetched.
+ * record drafts, decoded with the installed reader, with no reference data.
+ * Every payload is one snapshot. Rejects when a payload cannot be read; drafts
+ * are dated by `fetchedAt`, the instant the payloads were fetched.
  */
 export function parseMainPayloads(
   feed: CatalogFeed,
   buffers: readonly Buffer[],
   fetchedAt: string,
-): ParseOutput {
-  return formatOf(feed).parse(
+  runner: ImporterRunner = importers(),
+): Promise<DecodeResult> {
+  return decode(runner, {
     feed,
-    { main: buffers },
-    { fetchedAt, cadenceSec: feed.cadenceSec, reference: {} },
-  );
+    mode: "full",
+    facts: { fetchedAt, cadenceSec: feed.cadenceSec, endpointUrls: endpointUrls(feed) },
+    payloads: plainPayloads({ main: buffers }),
+  });
 }

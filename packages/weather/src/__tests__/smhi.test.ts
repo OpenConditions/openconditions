@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { parseSmhi, parseSmhiStatus, SMHI_PARAMETERS } from "../formats/smhi.js";
+import { parseSmhi, parseSmhiStatus } from "../formats/smhi.js";
+import { SMHI_PARAMETERS } from "../formats/smhi-parameters.js";
 import { sealFailures } from "./helpers/seal.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/weather-feed.js";
 

@@ -10,8 +10,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { loadIngestCatalog } from "../domains.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { runSource } from "../pipeline/run.js";
+import { testImporters } from "./helpers/importers.js";
 
 const directory = process.env["PUN_CAPTURE_DIR"];
 let sealed: FetchResult;
@@ -31,7 +31,7 @@ afterAll(async () => {
   await db?.close();
 });
 it.skipIf(!directory)(
-  "qualifies a sealed full capture through actual parse worker, PostGIS and public API without provider calls",
+  "qualifies a sealed full capture through its installed reader, PostGIS and public API without provider calls",
   async () => {
     const root = directory!;
     expect(JSON.parse(readFileSync(join(root, "capture-result.json"), "utf8")).status).toBe(
@@ -64,10 +64,7 @@ it.skipIf(!directory)(
       payloads: [],
       accept: () => {},
     };
-    const worker = createParseProcess({
-      minBytes: 0,
-      entry: new URL("./pun-capture-worker.ts", import.meta.url),
-    });
+    const worker = testImporters();
     const started = Date.now();
     const registry = productionRegistry();
     const now = new Date().toISOString();
@@ -79,7 +76,7 @@ it.skipIf(!directory)(
           throw Error("network forbidden in replay");
         },
         now: () => now,
-        parseProcess: worker,
+        importers: worker,
         model: { registry, instanceId: "pun-qualification.local" },
       });
       expect(providerCalls).toBe(0);

@@ -7,18 +7,18 @@ import {
   feedEndpoint,
   feedSecretValues,
   maxFeedBytes,
-  type ParseContext,
-  type ParseOutput,
   type PayloadDigest,
   redactSecrets,
   redactUrl,
   resolveEndpointUrls,
   resolveFeedTemplate,
-  type StreamingParse,
 } from "@openconditions/ingest-framework";
+import { type DecodeRequest, type DecodeResult, decode } from "../importers/decode.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import type { BodyStreamFactory } from "./body-stream.js";
 import { withStreamRetry } from "./stream-retry.js";
+import { throughTee } from "./teed-body.js";
 
 /** The single URL a streamed feed reads: its main endpoint, resolved. */
 function streamUrl(feed: CatalogFeed, env: Env): string {
@@ -129,20 +129,29 @@ export async function fetchStreamedBody(
 }
 
 /**
- * Reads a downloaded document through the format's streaming reader, so it is
- * never held decoded as a whole. Anything it cannot read throws, so the last
- * good publication stands.
+ * Decodes a downloaded document with its slot's stream reader, so it is never
+ * held decoded as a whole. Anything it cannot read throws, so the last good
+ * publication stands.
  */
 export async function streamFeed(
+  runner: ImporterRunner,
   feed: CatalogFeed,
-  stream: StreamingParse,
   body: StreamedBody,
-  ctx: ParseContext,
+  request: Pick<DecodeRequest, "facts" | "reference" | "signal">,
   teeFor: StreamTeeFactory = digestOnlyTee,
-): Promise<{ output: ParseOutput; payload: PayloadDigest }> {
-  return stream.read(
-    feed,
-    { url: body.url, open: async () => body.open(), tee: () => teeFor(body.url) },
-    { ...ctx, fetchedAt: body.fetchedAt },
+): Promise<{ decoded: DecodeResult; payload: PayloadDigest }> {
+  const { result, payload } = await throughTee(
+    await teeFor(body.url),
+    async () => body.open(),
+    false,
+    (chunks) =>
+      decode(runner, {
+        ...request,
+        feed,
+        mode: "stream",
+        facts: { ...request.facts, fetchedAt: body.fetchedAt },
+        document: { body: chunks, gzip: false, url: body.url },
+      }),
   );
+  return { decoded: result, payload };
 }

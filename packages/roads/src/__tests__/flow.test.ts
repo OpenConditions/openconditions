@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { FlowSites } from "../flow-output.js";
-import { measuredDataReader } from "../parse.js";
 import { parseDatexSiteTable } from "../siteTable.js";
 import {
   CTX,
@@ -13,6 +12,7 @@ import {
   text,
   value,
 } from "./flow-fixtures.js";
+import { measuredDataReader } from "./helpers/readers.js";
 
 const DT = "fi-digitraffic-flow";
 const dtFeed = flowFeed(DT, "digitraffic-traffic-measurement");
@@ -287,18 +287,15 @@ describe("DATEX measured data", () => {
       const whole = flows(dirFeed, doc);
       const split: string[] = [];
       for (let i = 0; i < doc.length; i += 13) split.push(doc.slice(i, i + 13));
-      const { failed, ...streamed } = stream(split);
-      expect(failed).toBe(false);
-      expect(streamed).toEqual(whole);
+      expect(stream(split)).toEqual(whole);
     });
 
-    it("reports a truncated document as failed, keeping what resolved before the break", () => {
-      const out = stream([doc.slice(0, Math.floor(doc.length * 0.6))]);
-      expect(out.failed).toBe(true);
+    it("refuses a truncated document, whatever resolved before the break", () => {
+      expect(() => stream([doc.slice(0, Math.floor(doc.length * 0.6))])).toThrow(/truncated/);
     });
 
-    it("reports a document without the publication as failed", () => {
-      expect(stream(["<D2LogicalModel/>"]).failed).toBe(true);
+    it("refuses a document without the publication", () => {
+      expect(() => stream(["<D2LogicalModel/>"])).toThrow(/truncated/);
     });
   });
 

@@ -7,9 +7,9 @@ import {
   type RecordSkipReason,
   recordSkipped,
   osmTag as tag,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import {
   type ConnectorInput,
@@ -299,7 +299,7 @@ function bicyclesOnly(tags: Record<string, string>): boolean {
  * An `access` value or a socket type not read here counts as unknown.
  */
 export function parseOverpassCharging(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

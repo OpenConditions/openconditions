@@ -1,7 +1,7 @@
 import { __resetSkips, drainSkipped, type ParseOutput } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value, viewDetails } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed, sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-08-29T15:30:00Z";
@@ -9,7 +9,7 @@ const FETCHED = "2026-08-29T15:30:00Z";
 const trafikverketFeed = () => catalogFeed("se-trafikverket-cameras");
 
 const parse = (body = fixture("se-trafikverket-cameras.json")): ParseOutput =>
-  camerasDomain.formats["trafikverket"]!.parse(
+  camerasReaders["trafikverket"]!.parse(
     trafikverketFeed(),
     { main: [body] },
     parseContext(FETCHED),

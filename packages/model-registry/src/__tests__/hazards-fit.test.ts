@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { type HazardsCatalogFeed, hazardsDomain } from "@openconditions/hazards";
+import type { HazardsCatalogFeed } from "@openconditions/hazards";
+import { hazardsReaders } from "@openconditions/hazards/test/readers";
 import { buildRegistry } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
@@ -42,7 +43,7 @@ const feedOf = (id: string, format: string, license: string, attribution: string
 
 /** One poll of `feed` over the given payloads by role, read by its format's parser. */
 function parse(feed: HazardsCatalogFeed, payloads: Record<string, string[]>) {
-  return hazardsDomain.formats[feed.format]!.parse(
+  return hazardsReaders[feed.format]!.parse(
     feed,
     Object.fromEntries(Object.entries(payloads).map(([role, files]) => [role, files.map(bytes)])),
     { fetchedAt: FETCHED, cadenceSec: 600, reference: {} },

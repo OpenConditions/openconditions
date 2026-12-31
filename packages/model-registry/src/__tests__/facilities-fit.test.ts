@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chargingDomain } from "@openconditions/charging";
-import { type FuelFeed, fuelDomain } from "@openconditions/fuel";
+import { chargingReaders } from "@openconditions/charging/test/readers";
+import type { FuelFeed } from "@openconditions/fuel";
+import { fuelReaders } from "@openconditions/fuel/test/readers";
 import { buildRegistry, sealRecord } from "@openconditions/model";
-import { type ParkingFeed, parkingDomain } from "@openconditions/parking";
+import type { ParkingFeed } from "@openconditions/parking";
+import { parkingReaders } from "@openconditions/parking/test/readers";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
 import {
@@ -56,7 +58,7 @@ const money = (amount: string, currency: string, per?: string) => ({
   ...(per === undefined ? {} : { per }),
 });
 
-const ocpi = chargingDomain.formats["ocpi"]!;
+const ocpi = chargingReaders["ocpi"]!;
 
 /**
  * Which tariff applies to which charge point is the database's tariff
@@ -94,7 +96,7 @@ function ocpiChargingSites() {
   );
 }
 
-const parkapi = parkingDomain.formats["parkapi-v3"]!;
+const parkapi = parkingReaders["parkapi-v3"]!;
 
 /**
  * `de-bw-mobidata-parking` as `feeds/parking/de.jsonc` writes it: the fields
@@ -126,7 +128,7 @@ function parkapiSites() {
   return { features, observations };
 }
 
-const datex2 = parkingDomain.formats["datex2"]!;
+const datex2 = parkingReaders["datex2"]!;
 
 /** `nl-ndw-truck-parking` as `feeds/parking/nl.jsonc` writes it. */
 const ndwFeed = {
@@ -219,7 +221,7 @@ function autobahnLorryParking() {
   });
 }
 
-const minetur = fuelDomain.formats["minetur"]!;
+const minetur = fuelReaders["minetur"]!;
 
 /**
  * `es-minetur-fuel` as `feeds/fuel/es.jsonc` writes it: the fields its records
@@ -336,7 +338,7 @@ function mimitStations() {
   return { features, observations };
 }
 
-const econtrol = fuelDomain.formats["econtrol"]!;
+const econtrol = fuelReaders["econtrol"]!;
 
 /**
  * `at-econtrol-fuel` as `feeds/fuel/at.jsonc` writes it: the fields its
