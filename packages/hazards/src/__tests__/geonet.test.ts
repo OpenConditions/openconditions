@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { AnsweredRequest } from "@openconditions/ingest-framework/importer";
 import { describe, expect, it } from "vitest";
 import {
   GEONET_ID,
@@ -219,7 +220,12 @@ describe("GeoNet exact authority and preferred solutions", () => {
 
 describe("GeoNet's plan", () => {
   const ctx = { fetchedAt: AT, reference: {}, retained: [] };
-  const answer = (operation: string, status: number, body?: string, item?: string) => ({
+  const answer = (
+    operation: string,
+    status: number,
+    body?: string,
+    item?: string,
+  ): AnsweredRequest => ({
     operation,
     arguments: item === undefined ? {} : { item },
     status,
