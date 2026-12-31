@@ -291,7 +291,7 @@ describe("latestOfFeatures", () => {
     }
   });
 
-  test("returns each feature's latest readings, component keys included, in one query", async () => {
+  test("returns each feature's latest readings, component keys included, in two queries", async () => {
     calls = 0;
     const latest = await latestOfFeatures(runner, {
       registry,
@@ -300,7 +300,8 @@ describe("latestOfFeatures", () => {
       scope: "operator",
       at: AT,
     });
-    expect(calls).toBe(1);
+    // This instance's readings, then those received from peers.
+    expect(calls).toBe(2);
     const station = byKey(latest.get(STATION));
     expect(Object.keys(station).sort()).toEqual(["diesel", "e5"]);
     expect(station["diesel"]).toEqual({
@@ -327,8 +328,8 @@ describe("latestOfFeatures", () => {
       scope: "operator",
       at: AT,
     });
-    // The canonical components, then the readings.
-    expect(calls).toBe(2);
+    // The canonical components, then the readings, its own and those received.
+    expect(calls).toBe(3);
     const readings = latest.get(CANONICAL)!;
     expect(readings).toHaveLength(2);
     expect(byKey(readings)["e5"]).toMatchObject({
@@ -358,7 +359,8 @@ describe("latestOfFeatures", () => {
       scope: "operator",
       at: AT,
     });
-    expect(calls).toBe(1);
+    // This instance's readings, then those received from peers.
+    expect(calls).toBe(2);
     expect(byKey(latest.get(CANONICAL))["gasoil"]).toMatchObject({ source: PUBLIC });
   });
 
@@ -371,7 +373,7 @@ describe("latestOfFeatures", () => {
       scope: "public",
       at: AT,
     });
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     const e5 = (latest.get(CANONICAL) ?? []).filter((r) => r.componentKey === "e5");
     expect(e5).toEqual([
       {
@@ -570,65 +572,6 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
       await sql`DELETE FROM conditions.source_poll_attempt WHERE source = ${POLLED}`;
       await sql`UPDATE conditions.source_status SET last_success_at = ${ago(120)}
         WHERE source = ${POLLED}`;
-    }
-  });
-
-  test("a peer's reading holds from when this instance last received its source from that peer", async () => {
-    const PEER_SITE = `oc:feature:${POLLED}:peer`;
-    const STALE_PEER_SITE = `oc:feature:${STOPPED}:peer`;
-    const peerReading = async (source: string, featureId: string) => {
-      const template = {
-        class: "observation",
-        kind: "observation",
-        property: "fuel.price",
-        subject: { kind: "feature", featureId, componentKey: "e5" },
-        provenance: {
-          origin: "feed",
-          sourceId: source,
-          accessMode: "bulk",
-          instanceId: "peer.example",
-          originChain: [{ instanceId: "peer.example", receivedAt: ago(60) }],
-          attribution: { provider: source, license: "CC-BY-4.0" },
-        },
-      };
-      const reading = {
-        id: `oc:observation:${source}:peer-e5`,
-        result: price("1.710"),
-        phenomenonTime: { instant: ago(THREE_DAYS) },
-      };
-      await sql`
-        INSERT INTO conditions.observation_latest
-          (publication_version, selection_version, deadline_version,
-        subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
-           template, template_hash, access_mode, result_type, effective_from, since_at)
-        VALUES (1, 1, 1, ${`feature:${featureId}#e5`}, 'fuel.price', ${source}, 'feature', ${featureId}, 'e5',
-                ${sql.json(reading)}, ${sql.json(template)}, ${`peer-${source}`}, 'bulk', 'money',
-                ${ago(THREE_DAYS)}, ${ago(THREE_DAYS)})`;
-    };
-    await peerReading(POLLED, PEER_SITE);
-    await peerReading(STOPPED, STALE_PEER_SITE);
-    // POLLED is also polled here, two minutes ago: that is not the peer's polling.
-    await sql`
-      INSERT INTO conditions.federation_source_receipt (peer_instance_id, source_id, last_received_at)
-      VALUES ('peer.example', ${POLLED}, ${ago(600)}), ('peer.example', ${STOPPED}, ${ago(7200)})`;
-    try {
-      const latest = await latestOfFeatures(runner, {
-        registry,
-        features: [{ id: PEER_SITE }, { id: STALE_PEER_SITE }],
-        canonical: false,
-        scope: "operator",
-        at: AT,
-      });
-      expect(byKey(latest.get(PEER_SITE))["e5"]?.validUntil).toBe(
-        new Date(AT.getTime() - 600_000 + 1800_000).toISOString(),
-      );
-      expect(byKey(latest.get(STALE_PEER_SITE))["e5"]?.validUntil).toBe(
-        new Date(AT.getTime() - 7200_000 + 1800_000).toISOString(),
-      );
-    } finally {
-      await sql`DELETE FROM conditions.federation_source_receipt`;
-      await sql`DELETE FROM conditions.observation_latest
-        WHERE feature_id IN (${PEER_SITE}, ${STALE_PEER_SITE})`;
     }
   });
 

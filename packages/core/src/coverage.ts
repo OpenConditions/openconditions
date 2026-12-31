@@ -1,5 +1,6 @@
 import { FUSED_SOURCE_IDS } from "@openconditions/model";
 import type { QueryRunner } from "./query-runner.js";
+import { ownOriginClause, receivedRelation } from "./received.js";
 import { type Scope, scopeClauses } from "./record-filters.js";
 
 /** What one country, subdivision, class, kind (or property) and access mode holds now. */
@@ -31,8 +32,10 @@ const iso = (v: unknown) =>
  * them: the public scope counts no record of a restricted source and names
  * none. A record counts while it is not tombstoned and not past its expiry,
  * as a reading does. A reading has no country of its own: it counts
- * under its source's catalogue country (none for crowd readings). Fused rows,
- * `@fused` and `@fused-public`, restate other rows and are not counted.
+ * under its source's catalogue country (none for crowd readings, nor for one
+ * a peer sent). What peers sent counts beside this instance's own and says
+ * nothing of when its source was polled. Fused rows, `@fused` and
+ * `@fused-public`, restate other rows and are not counted.
  */
 export async function readCoverage(
   db: QueryRunner,
@@ -42,12 +45,15 @@ export async function readCoverage(
     [
       `${t}.tombstoned_at IS NULL`,
       `(${t}.expires_at IS NULL OR ${t}.expires_at > $1::timestamptz)`,
+      ownOriginClause(t),
       ...scopeClauses(t, opts.scope),
     ].join(" AND ");
+  const received = (t: string) => ["true", ...scopeClauses(t, opts.scope)].join(" AND ");
   const currentReadings = [
     "l.source_id <> ALL($2::text[])",
     "(l.expires_at IS NULL OR l.expires_at > $1::timestamptz)",
     "(l.evidence_state IS NULL OR l.evidence_state NOT IN ('expired', 'negated'))",
+    ownOriginClause("l"),
     ...scopeClauses("l", opts.scope),
   ].join(" AND ");
   const rows = await db.execute<Record<string, unknown>[]>(
@@ -57,21 +63,30 @@ export async function readCoverage(
             max(ss.last_success_at) AS last_success_at,
             min(ss.freshness_deadline) AS fresh_until
        FROM (SELECT r.country, r.subdivision, 'situation' AS class, r.kind,
-                    NULL::text AS property, r.access_mode, r.source_id
+                    NULL::text AS property, r.access_mode, r.source_id,
+                    r.source_id AS polled
                FROM conditions.situation r WHERE ${live("r")}
              UNION ALL
-             SELECT r.country, r.subdivision, 'feature', r.kind, NULL, r.access_mode, r.source_id
+             SELECT r.country, r.subdivision, 'feature', r.kind, NULL, r.access_mode, r.source_id, r.source_id
                FROM conditions.feature r WHERE ${live("r")}
              UNION ALL
-             SELECT r.country, r.subdivision, 'offer', r.kind, NULL, r.access_mode, r.source_id
+             SELECT r.country, r.subdivision, 'offer', r.kind, NULL, r.access_mode, r.source_id, r.source_id
                FROM conditions.offer r WHERE ${live("r")}
              UNION ALL
              SELECT s.country, s.subdivision, 'observation', 'observation', l.property,
-                    l.access_mode, l.source_id
+                    l.access_mode, l.source_id, l.source_id
                FROM conditions.observation_latest l
                LEFT JOIN conditions.source s ON s.id = l.source_id
-              WHERE ${currentReadings}) c
-       LEFT JOIN conditions.source_status ss ON ss.source = c.source_id
+              WHERE ${currentReadings}
+             UNION ALL
+             SELECT r.record #>> '{location,admin,country}',
+                    r.record #>> '{location,admin,subdivision}', r.class, r.kind, NULL, 'bulk',
+                    r.source_id, NULL
+               FROM conditions.peer_records($1::timestamptz) r WHERE ${received("r")}
+             UNION ALL
+             SELECT NULL, NULL, 'observation', 'observation', l.property, 'bulk', l.source_id, NULL
+               FROM ${receivedRelation.observation("$1")} l WHERE ${received("l")}) c
+       LEFT JOIN conditions.source_status ss ON ss.source = c.polled
       GROUP BY c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode
       ORDER BY c.country NULLS LAST, c.subdivision NULLS FIRST, c.class, c.kind,
                c.property NULLS FIRST, c.access_mode`,

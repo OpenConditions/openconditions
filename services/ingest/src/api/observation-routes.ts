@@ -52,7 +52,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       ...(q.origin ? { origins: q.origin } : {}),
       ...(q.since ? { since: new Date(q.since) } : {}),
       ...(q.minConfidence ? { minConfidence: q.minConfidence } : {}),
-      ...(q.cursor ? { cursor: Number(q.cursor) } : {}),
+      ...(q.cursor ? { cursor: q.cursor } : {}),
     });
     const records = egress(read.records, scope);
     reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);

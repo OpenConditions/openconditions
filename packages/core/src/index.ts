@@ -9,6 +9,7 @@ export * from "./observation-codec.js";
 export * from "./observations.js";
 export * from "./offers.js";
 export * from "./query-runner.js";
+export { readReceivedRecord } from "./received.js";
 export type { RecordFilters, Scope } from "./record-filters.js";
 export * from "./routing-evidence.js";
 export * from "./segment-conditions.js";

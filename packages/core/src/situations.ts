@@ -1,6 +1,7 @@
 import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
 import type { QueryRunner } from "./query-runner.js";
+import { ownOriginClause, pageOverBoth, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -59,7 +60,10 @@ const BOX_HIT_LIMIT = 128;
 // in id order, so leave those queries alone even if some regions are sparse.
 const MAX_PROBE_SPAN_DEG = 0.5;
 
-/** A situation belongs in the box if its own place or any effect's place intersects it. */
+/**
+ * A situation belongs in the box if its own place or any effect's place
+ * intersects it. A received one keeps both in one geometry (`reach`).
+ */
 function situationPageSql(
   bbox: SituationQuery["bbox"],
   p: (value: unknown) => string,
@@ -96,7 +100,8 @@ function situationPageSql(
 }
 
 /**
- * The live situations matching `q`, one keyset page ordered by id. A
+ * The live situations matching `q`, one keyset page: this instance's own
+ * ordered by id, then those received from peers, ordered by id. A
  * situation is current at `at` when it is not tombstoned, its own expiry has
  * not passed, its declared validity has not ended and it is neither ended nor
  * cancelled. With a window (`from`, `to`), a situation is listed when its
@@ -107,14 +112,37 @@ function situationPageSql(
  * changed mid-walk may appear in either state.
  */
 export async function listSituations(db: QueryRunner, q: SituationQuery): Promise<SituationPage> {
+  const page = await pageOverBoth(
+    q.cursor,
+    q.limit,
+    (cursor, limit) => situationPage(db, { ...q, cursor, limit }, false),
+    (cursor, limit) => situationPage(db, { ...q, cursor, limit }, true),
+  );
+  return { records: page.rows, next: page.next };
+}
+
+type PagedQuery = Omit<SituationQuery, "cursor"> & { cursor: string | undefined };
+
+/** One page of this instance's situations, or of the received ones: the same filters over either. */
+async function situationPage(
+  db: QueryRunner,
+  q: PagedQuery,
+  received: boolean,
+): Promise<{ rows: Rec[]; next: string | null }> {
   const at = (q.at ?? new Date()).toISOString();
   const params: unknown[] = [at];
   const p = binder(params);
   // The spatial predicate also admits effects outside the root geometry.
   const { bbox, ...filters } = q;
   const clauses = [
-    "s.tombstoned_at IS NULL",
-    "(s.expires_at IS NULL OR s.expires_at > $1::timestamptz)",
+    // A received relation holds only what holds at the instant already.
+    ...(received
+      ? []
+      : [
+          "s.tombstoned_at IS NULL",
+          "(s.expires_at IS NULL OR s.expires_at > $1::timestamptz)",
+          ownOriginClause("s"),
+        ]),
     ...recordFilterClauses("s", filters, p),
   ];
   if (q.spatialCandidates) {
@@ -126,7 +154,10 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
       ([w, s, e, n]) => `ST_MakeEnvelope(${p(w)},${p(s)},${p(e)},${p(n)},4326)`,
     );
     const areas = `ARRAY[${envelopes.join(",")}]::geometry[]`;
-    clauses.push(`s.id IN (
+    if (received) {
+      clauses.push(`(s.reach && ANY(${areas}) OR s.id = ANY(${p([...previousIds])}::text[]))`);
+    } else
+      clauses.push(`s.id IN (
       SELECT r.id FROM conditions.situation r WHERE r.geom && ANY(${areas})
       UNION ALL
       SELECT e.situation_id FROM conditions.situation_effect e WHERE e.geom && ANY(${areas})
@@ -167,6 +198,7 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
            ST_AsGeoJSON(ST_SimplifyPreserveTopology(s.geom, ${p(q.simplify)}::float8), 6)::jsonb)
          END AS record`;
   const order =
+    !received &&
     hasOnlySourceFilter(q) &&
     !q.excludeKinds?.length &&
     !q.subtypes?.length &&
@@ -177,24 +209,28 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
     q.simplify === undefined
       ? "s.source_id, s.id"
       : "s.id";
-  const rows = await db.execute<Rec[]>(
-    situationPageSql(
-      bbox,
-      p,
-      clauses,
-      (clauses) =>
-        `SELECT s.id, ${record}${EVIDENCE.situation}
-       FROM conditions.situation s
-      WHERE ${clauses.join(" AND ")}
+  const limit = p(q.limit + 1);
+  const pageOf = (from: string, columns: string, where: readonly string[]) =>
+    `SELECT s.id, ${record}${columns}
+       FROM ${from} s
+      WHERE ${where.join(" AND ")}
       ORDER BY ${order}
-      LIMIT ${p(q.limit + 1)}`,
-    ),
+      LIMIT ${limit}`;
+  const rows = await db.execute<Rec[]>(
+    received
+      ? pageOf(receivedRelation.situation("$1"), "", [
+          ...clauses,
+          ...(bbox ? [inBox("s.reach", bbox, p)] : []),
+        ])
+      : situationPageSql(bbox, p, clauses, (where) =>
+          pageOf("conditions.situation", EVIDENCE.situation, where),
+        ),
     params,
   );
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
   return {
-    records: page.map(withEvidence),
+    rows: page.map(withEvidence),
     next: rows.length > q.limit && last !== undefined ? String(last["id"]) : null,
   };
 }

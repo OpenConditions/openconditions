@@ -76,7 +76,7 @@ const SERVED_TRAVEL_TIMES = `
     JOIN conditions.travel_time_binding b ON b.feature_id=f.id
       AND b.definition_hash=tt.definition_hash AND b.graph_generation=g.generation
       AND b.rules_version=${TRAVEL_TIME_RULES_VERSION} AND b.reason IS NULL
-    WHERE tt.expires_at > now()
+    WHERE tt.expires_at > now() AND NOT conditions.source_is_received(l.source_id)
       AND ${readingRejection("now()")} IS NULL`;
 
 function travelTimeLos(speed: string, freeFlow: string): string {

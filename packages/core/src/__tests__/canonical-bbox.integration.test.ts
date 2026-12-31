@@ -80,8 +80,9 @@ function nodesOf(plan: Record<string, unknown>): Record<string, unknown>[] {
   return [plan, ...children.flatMap(nodesOf)];
 }
 
+/** The plan of the last read of this instance's own view; the peers' features are asked for apart. */
 async function lastPlan() {
-  const lastStatement = statements.at(-1);
+  const lastStatement = statements.filter((s) => !s.query.includes("peer_features")).at(-1);
   if (!lastStatement) throw new Error("expected a recorded SQL statement");
   const { query, params } = lastStatement;
   const rows = (await sql.unsafe(`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`, params as never)) as {

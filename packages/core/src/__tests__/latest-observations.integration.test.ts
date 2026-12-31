@@ -29,10 +29,10 @@ afterAll(async () => {
 });
 
 async function page(sql: postgres.ISql, options: Partial<LatestObservationQuery>) {
-  let statement = "";
+  const statements: string[] = [];
   const runner: QueryRunner = {
     execute: async <T>(query: string, params?: unknown[]) => {
-      statement = query;
+      statements.push(query);
       return (await sql.unsafe(query, params as never)) as T;
     },
   };
@@ -41,7 +41,7 @@ async function page(sql: postgres.ISql, options: Partial<LatestObservationQuery>
     limit: 2,
     ...options,
   });
-  return { ids: result.records.map((r) => r["id"]), next: result.next, statement };
+  return { ids: result.records.map((r) => r["id"]), next: result.next, statements };
 }
 
 it("reads a page from one late feed without scanning the preceding feeds", async () => {
@@ -49,7 +49,7 @@ it("reads a page from one late feed without scanning the preceding feeds", async
     const sources = ["z"];
     const first = await page(tx, { sources });
     expect(first).toMatchObject({ ids: ["r9998", "r10000"], next: "10000" });
-    expect(await page(tx, { sources, cursor: Number(first.next) })).toMatchObject({
+    expect(await page(tx, { sources, cursor: first.next! })).toMatchObject({
       ids: ["r10002", "r10004"],
       next: "10004",
     });
@@ -67,7 +67,7 @@ it("keeps global series order across feeds and resumes at the last returned seri
   const sources = ["a", "z"];
   const first = await page(db.sql, { sources });
   expect(first).toMatchObject({ ids: ["r9998", "r9999"], next: "9999" });
-  expect(await page(db.sql, { sources, cursor: Number(first.next) })).toMatchObject({
+  expect(await page(db.sql, { sources, cursor: first.next! })).toMatchObject({
     ids: ["r10000", "r10001"],
     next: "10001",
   });
@@ -81,7 +81,8 @@ it("keeps the series-only order when another index can narrow the source", async
     { since: new Date(0) },
   ];
   for (const filter of filters) {
-    const { statement } = await page(db.sql, { sources: ["z"], ...filter });
-    expect(statement).toMatch(/ORDER BY l\.series_id\s+LIMIT/);
+    const { statements } = await page(db.sql, { sources: ["z"], ...filter });
+    // This instance's own readings; the peers' are asked for apart.
+    expect(statements[0]).toMatch(/ORDER BY l\.series_id\s+LIMIT/);
   }
 });

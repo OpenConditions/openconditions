@@ -71,7 +71,8 @@ async function page(source: string, options: Partial<FeatureQuery> = {}) {
       limit: 2,
       ...options,
     });
-    expect(calls).toBe(1);
+    // Received features follow this instance's own, so only its last page asks for them.
+    expect(calls).toBe(result.next === null ? 2 : 1);
     const after = await visits();
     return {
       ...result,

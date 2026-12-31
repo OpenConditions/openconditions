@@ -1,6 +1,7 @@
 import type { Attribution, Effect, RoutingRights, Validity } from "@openconditions/model";
 import type { LineString } from "geojson";
 import type { QueryRunner } from "./query-runner.js";
+import { ownOriginClause } from "./received.js";
 
 /** Effect kinds that constrain where or how a vehicle may drive. */
 export const ROUTING_EFFECT_KINDS = [
@@ -100,6 +101,8 @@ export interface SegmentConditionQuery {
  * situation's runs on into the carriageway the ramp joins, which stays open.
  * An effect whose own location has no geometry (only a description) applies somewhere
  * the situation's binding does not establish, so it is not read at all.
+ * What peers sent is bound to no graph here and never routed on, nor are this
+ * instance's own situations of a source it reads from a peer.
  * Ordered by situation, then effect.
  */
 export async function readSegmentConditionRows(
@@ -174,6 +177,7 @@ export async function readSegmentConditionRows(
                      s.record #>> '{location,fuzziness}', 'exact') = 'exact'
         AND (e.valid_to IS NULL OR e.valid_to > $1::timestamptz)
         AND (s.expires_at IS NULL OR s.expires_at > now())
+        AND ${ownOriginClause("s")}
         ${q.bbox ? "AND ST_Intersects(e.geom, ST_MakeEnvelope($4, $5, $6, $7, 4326))" : ""}
       ORDER BY e.situation_id, e.effect_id`,
     params,

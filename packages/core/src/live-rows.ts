@@ -3,9 +3,10 @@
 // and `latestOfFeatures`, and the live-offer clauses of `listOffers` and
 // `offersOfFeatures`.
 import { FUSED_PUBLIC_SOURCE_ID, FUSED_SOURCE_ID } from "@openconditions/model";
+import { ownOriginClause } from "./received.js";
 import { type Scope, scopeClauses } from "./record-filters.js";
 
-/** The source id of every crowd row, local or a peer's. */
+/** The source id of every crowd row. */
 export const CROWD_SOURCE_ID = "crowd";
 
 /**
@@ -38,11 +39,16 @@ function latestScopeClauses(t: string, scope: Scope): string[] {
  * `t` that are current at `at` (a placeholder of a timestamptz) and that
  * `scope` may see: not past their expiry, a crowd reading's evidence neither
  * expired nor negated, and of the fused rows only the one the scope reads.
+ * This instance's own readings of a source it reads from a peer are not
+ * current, nor is a fusion they went into.
  */
 export function currentReadingClauses(t: string, at: string, scope: Scope): string[] {
   return [
     `(${t}.expires_at IS NULL OR ${t}.expires_at > ${at}::timestamptz)`,
     `(${t}.evidence_state IS NULL OR ${t}.evidence_state NOT IN ('expired', 'negated'))`,
+    ownOriginClause(t),
+    `NOT EXISTS (SELECT 1 FROM unnest(${t}.fused_sources) contributor(id)
+      WHERE conditions.source_is_received(contributor.id))`,
     ...latestScopeClauses(t, scope),
   ];
 }
@@ -67,5 +73,6 @@ export function liveOfferClauses(t: string, at: string): string[] {
     `${t}.tombstoned_at IS NULL`,
     `(${t}.expires_at IS NULL OR ${t}.expires_at > ${at}::timestamptz)`,
     `(${t}.valid_to IS NULL OR ${t}.valid_to > ${at}::timestamptz)`,
+    ownOriginClause(t),
   ];
 }

@@ -33,7 +33,10 @@ async function expand(
   rows: ReturnType<typeof row>[],
   egress?: LatestOfFeaturesQuery["egress"],
 ) {
-  const db: QueryRunner = { execute: async <T>() => rows as T };
+  // No peer's readings: those are asked for apart.
+  const db: QueryRunner = {
+    execute: async <T>(query: string) => (query.includes("peer_readings") ? [] : rows) as T,
+  };
   const result = await latestOfFeatures(db, {
     registry: { property: () => undefined },
     features: [{ id: canonical, memberIds: [station, twin], components }],
