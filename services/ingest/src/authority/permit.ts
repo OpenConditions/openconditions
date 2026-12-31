@@ -4,6 +4,9 @@ import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import type { RoleOwner, WorkAuthority } from "./lease.js";
+import { WorkSuperseded } from "./superseded.js";
+
+export { WorkSuperseded };
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -34,13 +37,6 @@ export interface WorkPermit {
   /** Null for auxiliary work and an operator's command, which no review covers. */
   approvalEpoch: number | null;
   generation: number;
-}
-
-/** Work whose authority ended: it was refused and changed nothing. */
-export class WorkSuperseded extends Error {
-  constructor(permit: Pick<WorkPermit, "sourceId" | "attemptId">, what: string) {
-    super(`${permit.sourceId}: attempt ${permit.attemptId} was superseded; ${what}`);
-  }
 }
 
 /** Why work was not admitted. */

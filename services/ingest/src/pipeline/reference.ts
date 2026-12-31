@@ -11,7 +11,7 @@ import {
   resolveEndpointUrls,
   resolveFeedTemplate,
 } from "@openconditions/ingest-framework";
-import { WorkSuperseded } from "../authority/permit.js";
+import { WorkSuperseded } from "../authority/superseded.js";
 import { type Compiled, decode, importerOf } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";

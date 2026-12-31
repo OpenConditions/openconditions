@@ -1,5 +1,5 @@
 import { memoryAccounts, type ProviderAccount } from "@openconditions/ingest-framework";
-import { WorkSuperseded } from "../authority/permit.js";
+import { WorkSuperseded } from "../authority/superseded.js";
 
 /**
  * Asks a publisher no sooner than its cache headers allow and one request at a
