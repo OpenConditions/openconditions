@@ -132,7 +132,7 @@ describe("evictRawPayloads", () => {
     }
 
     it("evicts a moved feed's earlier payloads from the old process's directory on the normal schedule", async () => {
-      // Polled by the primary until ten hours ago, by the feeds process since.
+      // Polled by the primary until ten hours ago, by the heavy process since.
       await archive("nl-ndw-flow", "hot", 60, 10);
       await archive("nl-ndw-flow", "hot", 10, 0, "/feed", heavyDir);
 
@@ -151,7 +151,7 @@ describe("evictRawPayloads", () => {
         "held:heavy": 10,
       });
 
-      // Once past the window, every one goes: the source's newest are the feeds process's.
+      // Once past the window, every one goes: the source's newest are the heavy process's.
       const later = { ...policy(), now: NOW + 60 * HOUR };
       await evictRawPayloads(sql, { dir, policy: later, historyDays: 90 });
       expect(await flowBlobs()).toEqual({ "evicted:gone": 60, "held:heavy": 10 });

@@ -1,4 +1,4 @@
-import type { Catalog } from "@openconditions/ingest-framework";
+import { type Catalog, effectiveRights } from "@openconditions/ingest-framework";
 import { RESOLVER_VERSION } from "@openconditions/roads";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -109,6 +109,8 @@ const source = (id: string, restricted: boolean) => ({
   operator: id,
   license: "CC0-1.0",
   attribution: id,
+  // Withheld for its share-alike terms, which leave the operator's own use alone.
+  rights: { ...effectiveRights("CC0-1.0"), shareAlike: restricted },
   restricted,
   cadenceSec: 60,
   freshnessWindowSec: 3600,

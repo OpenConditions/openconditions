@@ -1,0 +1,95 @@
+import type { StandingPolicy } from "@openconditions/ingest-framework";
+import {
+  readSourceStandings,
+  type SourceStanding,
+  sourcesWithMaterial,
+} from "@openconditions/storage";
+import type postgres from "postgres";
+import type { ReviewDescription } from "./review.js";
+
+/**
+ * What the database holds of the instance's decisions about its sources. Apart
+ * from the plan that combines it with the catalogue, so that a denial depends
+ * on no feed definition, reader or release that may be broken.
+ */
+
+type Sql = postgres.Sql | postgres.TransactionSql;
+
+/** What the database holds of one source's approval; see the `source_approval` table. */
+export interface Approval {
+  epoch: number;
+  /** The accepted fingerprint; null once the approval ended. */
+  review: string | null;
+  /** The description last accepted, as shown; empty for a source never approved. */
+  reviewed: ReviewDescription;
+  delegated: boolean;
+}
+
+/** What the database holds of the sources: what was approved, what is allowed, what is kept. */
+export interface StoredState {
+  approvals: ReadonlyMap<string, Approval>;
+  policies: ReadonlyMap<string, SourceStanding>;
+  /** Sources never approved here of which records, readings or raw files are kept. */
+  material: ReadonlySet<string>;
+}
+
+/** The state of an instance that never started. */
+export const NO_STATE: StoredState = {
+  approvals: new Map(),
+  policies: new Map(),
+  material: new Set(),
+};
+
+/** Every stored approval by source; none before the table exists. */
+export async function readApprovals(sql: Sql): Promise<Map<string, Approval>> {
+  const [table] = await sql<{ found: boolean }[]>`
+    SELECT to_regclass('conditions.source_approval') IS NOT NULL AS found`;
+  if (!table?.found) return new Map();
+  const rows = await sql<
+    {
+      source_id: string;
+      epoch: number;
+      review: string | null;
+      reviewed: ReviewDescription;
+      delegated: boolean;
+    }[]
+  >`SELECT source_id, epoch, review, reviewed, delegated FROM conditions.source_approval`;
+  return new Map(
+    rows.map(({ source_id, epoch, review, reviewed, delegated }) => [
+      source_id,
+      { epoch, review, reviewed, delegated },
+    ]),
+  );
+}
+
+/** Everything a decision about the instance's sources rests on. */
+export async function readState(sql: Sql): Promise<StoredState> {
+  const approvals = await readApprovals(sql);
+  const [table] = await sql<{ found: boolean }[]>`
+    SELECT to_regclass('conditions.source') IS NOT NULL AS found`;
+  if (!table?.found) return { ...NO_STATE, approvals };
+  const policies = await readSourceStandings(sql);
+  const material = await sourcesWithMaterial(
+    sql,
+    [...policies.keys()].filter((id) => !approvals.has(id)),
+  );
+  return { approvals, policies, material };
+}
+
+/** The policy in force of each source, without when it changed. */
+export const policiesOf = (stored: StoredState): Map<string, StandingPolicy> =>
+  new Map([...stored.policies].map(([id, { policy }]) => [id, policy]));
+
+export async function writeApprovals(
+  tx: postgres.TransactionSql,
+  changed: readonly (readonly [string, Approval])[],
+): Promise<void> {
+  for (const [id, { epoch, review, reviewed, delegated }] of changed) {
+    await tx`
+      INSERT INTO conditions.source_approval (source_id, epoch, review, reviewed, delegated)
+      VALUES (${id}, ${epoch}, ${review}, ${tx.json(reviewed as never)}, ${delegated})
+      ON CONFLICT (source_id) DO UPDATE SET
+        epoch = excluded.epoch, review = excluded.review, reviewed = excluded.reviewed,
+        delegated = excluded.delegated, updated_at = now()`;
+  }
+}

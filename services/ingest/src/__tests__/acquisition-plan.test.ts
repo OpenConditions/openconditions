@@ -1,13 +1,21 @@
-import { type Catalog, resolveEndpointUrls } from "@openconditions/ingest-framework";
+import {
+  type Catalog,
+  effectiveRights,
+  permissionsOf,
+  resolveEndpointUrls,
+  withholdsFromPublic,
+} from "@openconditions/ingest-framework";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { logAcquisition } from "../acquisition/log.js";
 import { isPermitted } from "../acquisition/permit.js";
 import {
-  type Approval,
+  demandOf,
   nextApproval,
-  nextApprovals,
+  nextState,
   planAcquisition,
+  policySteps,
   requiredReview,
+  standingPolicies,
 } from "../acquisition/plan.js";
 import {
   claimableFeeds,
@@ -17,6 +25,7 @@ import {
   reviewableFeeds,
   workerFeedsFromEnv,
 } from "../acquisition/selection.js";
+import { type Approval, NO_STATE, type StoredState } from "../acquisition/stored.js";
 import { loadIngestCatalog } from "../domains.js";
 
 const INSTANCE = "plan.example.org";
@@ -43,8 +52,10 @@ const reviewed = (ids: string[], approvals: Approvals = NONE, from = catalog) =>
 /** One start of the primary: its plan and the approvals it leaves behind. */
 function start(env: NodeJS.ProcessEnv, stored: Approvals = NONE, from = catalog) {
   const selection = readSelection(from, INSTANCE, env);
-  const approvals = nextApprovals(selection, stored);
-  return { plan: planAcquisition(selection, approvals), approvals, selection };
+  const before = { ...NO_STATE, approvals: stored };
+  const next = nextState(selection, before);
+  const plan = planAcquisition(selection, next.approvals, standingPolicies(before, next));
+  return { plan, approvals: next.approvals, selection };
 }
 
 const ids = (feeds: readonly { id: string }[]) => feeds.map((f) => f.id);
@@ -84,6 +95,9 @@ describe("the configured selection", () => {
     expect(
       requestedFeedsFromEnv({ [FEEDS]: " fr-irve-charging@r1.0.ab12 , nl-ndw-flow " }),
     ).toEqual([{ id: "fr-irve-charging", review: "r1.0.ab12" }, { id: "nl-ndw-flow" }]);
+    expect(requestedFeedsFromEnv({ [FEEDS]: "nl-ndw-flow@r1.3.ab12+retained" })).toEqual([
+      { id: "nl-ndw-flow", review: "r1.3.ab12", retained: true },
+    ]);
     expect(workerFeedsFromEnv({ [WORKER]: "nl-ndw-flow, nl-ndw-charging" })).toEqual([
       "nl-ndw-flow",
       "nl-ndw-charging",
@@ -96,6 +110,8 @@ describe("the configured selection", () => {
     ["fr-irve-charging@*", /not a review/],
     ["fr-irve-charging@yes", /not a review/],
     ["fr-irve-charging@", /not a review/],
+    ["fr-irve-charging@+retained", /not a review/],
+    ["fr-irve-charging@r1.0.ab+kept", /not a review/],
     ["FR-IRVE", /not a feed id/],
     ["roads/nl-ndw-flow", /not a feed id/],
     ["nl-ndw-flow,nl-ndw-flow@r1.0.ab", /twice/],
@@ -207,7 +223,7 @@ describe("the assignment to a worker", () => {
     expect(ids(primary.plan.bulk)).toEqual(["fr-irve-charging"]);
     expect(ids(primary.plan.delegated)).toEqual(["nl-ndw-flow"]);
     expect(ids(claimableFeeds(primary.selection))).toEqual(["fr-irve-charging"]);
-    const worker = start({ ...env(), [ROLE]: "feeds" });
+    const worker = start({ ...env(), [ROLE]: "heavy" });
     expect(ids(worker.plan.bulk)).toEqual(["nl-ndw-flow"]);
     expect(ids(claimableFeeds(worker.selection))).toEqual(["nl-ndw-flow"]);
     expect([worker.plan.onDemand, worker.plan.baseline]).toEqual([[], []]);
@@ -215,7 +231,7 @@ describe("the assignment to a worker", () => {
 
   it("leaves the primary to settle everything but what the worker polls", () => {
     expect(start(env()).plan.scope).toEqual({ except: ["nl-ndw-flow"] });
-    expect(start({ ...env(), [ROLE]: "feeds" }).plan.scope).toEqual({ only: ["nl-ndw-flow"] });
+    expect(start({ ...env(), [ROLE]: "heavy" }).plan.scope).toEqual({ only: ["nl-ndw-flow"] });
     // Nobody polls a delegated feed that awaits its review.
     expect(start({ [FEEDS]: "nl-ndw-flow", [WORKER]: "nl-ndw-flow" }).plan.scope).toEqual({
       except: [],
@@ -224,7 +240,7 @@ describe("the assignment to a worker", () => {
   });
 
   it("refuses a worker without a list, and lists that contradict each other", () => {
-    expect(() => start({ [ROLE]: "feeds", [FEEDS]: reviewed(list) })).toThrow(WORKER);
+    expect(() => start({ [ROLE]: "heavy", [FEEDS]: reviewed(list) })).toThrow(WORKER);
     expect(() => start({ [FEEDS]: "", [WORKER]: "nl-ndw-flow" })).toThrow(/does not select/);
     expect(() => start({ [FEEDS]: "osm-charging", [WORKER]: "osm-charging" })).toThrow(/on-demand/);
   });
@@ -343,6 +359,177 @@ describe("a catalogue change", () => {
     expect(start(env, disabled.approvals).plan.bulk).toEqual([]);
     const dropped = start({}, first.approvals);
     expect(start(env, dropped.approvals).plan.bulk).toEqual([]);
+  });
+});
+
+describe("a use withdrawn from a feed with material", () => {
+  const ID = "fr-irve-charging";
+  const OTHER = "fi-digitraffic-events";
+  /** The catalogue whose IRVE terms are `terms` over the ones it has. */
+  const stating = (terms: object): Catalog => ({
+    ...catalog,
+    feeds: catalog.feeds.map((f) =>
+      f.id === ID
+        ? {
+            ...f,
+            terms: { ...f.terms, ...terms },
+            rights: effectiveRights(f.license, { ...f.terms, ...terms }),
+            permissions: permissionsOf(
+              effectiveRights(f.license, { ...f.terms, ...terms }),
+              f.evidence,
+            ),
+          }
+        : f,
+    ),
+  });
+  const narrow = () => stating({ redistribution: false });
+
+  /** One start over the whole stored state, policies included, and what it leaves. */
+  function boot(env: NodeJS.ProcessEnv, stored: StoredState, from = catalog) {
+    const selection = readSelection(from, INSTANCE, env);
+    const next = nextState(selection, stored);
+    const policies = standingPolicies(stored, next);
+    return {
+      plan: planAcquisition(selection, next.approvals, policies),
+      state: {
+        ...stored,
+        approvals: next.approvals,
+        policies: new Map(
+          [...policies].map(([id, policy]) => [
+            id,
+            { policy, restricted: withholdsFromPublic(policy), since: new Date() },
+          ]),
+        ),
+      },
+    };
+  }
+  /** The entry `feed-review --retained` gives for the feed. */
+  const repair = (stored: StoredState, from = catalog) => {
+    const step = policySteps(from, stored).get(ID)!;
+    const { fingerprint } = reviewableFeeds(from, INSTANCE).get(ID)!;
+    return `${ID}@${requiredReview(stored.approvals.get(ID), fingerprint, demandOf(step))}`;
+  };
+  const epochOf = ({ state }: { state: StoredState }) => state.approvals.get(ID)?.epoch;
+  const held = () => {
+    const first = boot({ [FEEDS]: reviewed([ID, OTHER]) }, NO_STATE);
+    const tightened = boot({ [FEEDS]: reviewed([ID, OTHER]) }, first.state, narrow());
+    return boot({ [FEEDS]: reviewed([ID, OTHER]) }, tightened.state);
+  };
+
+  it("counts the tightening once and lets the feed go on under its narrower terms", () => {
+    const env = { [FEEDS]: reviewed([ID]) };
+    const first = boot(env, NO_STATE);
+    const tightened = boot(env, first.state, narrow());
+    expect(tightened.plan.bulk).toEqual([]);
+    expect(epochOf(tightened)).toBe(1);
+    expect(epochOf(boot(env, tightened.state, narrow()))).toBe(1);
+    // Nothing is held: the definition asks for no more than the policy allows.
+    const { required, held } = tightened.plan.decisions.get(ID)!;
+    expect(held).toBeUndefined();
+    const again = boot({ [FEEDS]: required! }, tightened.state, narrow());
+    expect(ids(again.plan.bulk)).toEqual([ID]);
+    expect(again.plan.bulk[0]).toMatchObject({
+      restricted: true,
+      rights: { redistribution: false },
+      permissions: { redistribute: "no" },
+    });
+  });
+
+  it("holds the use through a rollback, and offers no value that approves the feed", () => {
+    const back = held();
+    expect(epochOf(back)).toBe(2);
+    expect(ids(back.plan.bulk)).toEqual([OTHER]);
+    const decision = back.plan.decisions.get(ID)!;
+    expect(decision).toMatchObject({
+      state: "review_required",
+      held: { uses: ["redistribute"], shareAlike: false, reason: "terms" },
+    });
+    expect(decision.required).toBeUndefined();
+    expect(JSON.stringify([...back.plan.decisions.values()])).not.toContain("+retained");
+    // An ordinary review of the right content and epoch does not lift it, nor does time.
+    const { fingerprint } = reviewableFeeds(catalog, INSTANCE).get(ID)!;
+    const ordinary = `${ID}@${requiredReview({ epoch: 2, review: null }, fingerprint)}`;
+    const refused = boot({ [FEEDS]: ordinary }, back.state);
+    expect(refused.plan.bulk).toEqual([]);
+    expect(epochOf(refused)).toBe(2);
+    expect(refused.state.policies.get(ID)?.policy.permissions.redistribute).toBe("no");
+  });
+
+  it("restores it with the marked entry of that epoch alone, for good", () => {
+    const back = held();
+    const entry = repair(back.state);
+    expect(entry).toMatch(/^fr-irve-charging@r1\.2\.[0-9a-f]{20}\+retained$/);
+    const env = { [FEEDS]: entry };
+    const restored = boot(env, back.state);
+    expect(ids(restored.plan.bulk)).toEqual([ID]);
+    expect(restored.state.policies.get(ID)?.policy).toMatchObject({
+      reason: "restored",
+      hold: null,
+      permissions: { redistribute: "yes" },
+    });
+    // The marker stays configured and means nothing more: restarts change nothing.
+    const restarted = boot(env, restored.state);
+    expect(ids(restarted.plan.bulk)).toEqual([ID]);
+    expect(epochOf(restarted)).toBe(2);
+    // The same words do not lift the next hold.
+    const tightened = boot(env, restarted.state, narrow());
+    const heldAgain = boot(env, tightened.state);
+    expect(heldAgain.plan.bulk).toEqual([]);
+    expect(epochOf(heldAgain)).toBe(4);
+  });
+
+  it("does not mistake the marker of another epoch or definition for the one asked for", () => {
+    const back = held();
+    const entry = repair(back.state);
+    for (const wrong of [
+      entry.replace("@r1.2.", "@r1.1."),
+      entry.replace(/[0-9a-f]\+retained$/, (m) => `${m[0] === "0" ? "1" : "0"}+retained`),
+    ]) {
+      const state = boot({ [FEEDS]: wrong }, back.state).state;
+      expect(state.policies.get(ID)?.policy.permissions.redistribute).toBe("no");
+    }
+  });
+
+  it("foretells the entry before the start that begins the hold", () => {
+    const first = boot({ [FEEDS]: reviewed([ID]) }, NO_STATE);
+    const tightened = boot({ [FEEDS]: reviewed([ID]) }, first.state, narrow());
+    const restored = boot({ [FEEDS]: repair(tightened.state) }, tightened.state);
+    expect(ids(restored.plan.bulk)).toEqual([ID]);
+    expect(epochOf(restored)).toBe(2);
+  });
+
+  it("keeps the restriction of a feed that is dropped, disabled or no longer defined", () => {
+    const env = { [FEEDS]: reviewed([ID]) };
+    const tightened = boot(env, boot(env, NO_STATE).state, narrow());
+    const irve = catalog.feeds.find((f) => f.id === ID)!;
+    const rest = catalog.feeds.filter((f) => f !== irve);
+    const sources = catalog.sources.filter((f) => f.id !== ID);
+    const gone: Catalog = { ...catalog, feeds: rest, sources };
+    const disabled: Catalog = {
+      ...gone,
+      disabled: [...catalog.disabled, { ...irve, disabled: { reason: "x", since: "2026-12-30" } }],
+    };
+    for (const [selection, from] of [
+      [{}, catalog],
+      [env, gone],
+      [env, disabled],
+    ] as const) {
+      const next = boot(selection, tightened.state, from);
+      expect(next.state.policies.get(ID)?.policy.permissions.redistribute).toBe("no");
+      expect(next.plan.bulk).toEqual([]);
+      expect(boot(env, next.state).plan.decisions.get(ID)?.held?.uses).toEqual(["redistribute"]);
+    }
+  });
+
+  it("invents no past for a feed never approved", () => {
+    const seen = boot({}, NO_STATE, narrow());
+    expect(seen.state.policies.get(ID)?.policy.permissions.redistribute).toBe("no");
+    const wider = boot({ [FEEDS]: reviewed([ID]) }, seen.state);
+    expect(ids(wider.plan.bulk)).toEqual([ID]);
+    // Unless something of it is kept all the same.
+    const kept = boot({ [FEEDS]: reviewed([ID]) }, { ...seen.state, material: new Set([ID]) });
+    expect(kept.plan.bulk).toEqual([]);
+    expect(kept.plan.decisions.get(ID)?.held?.uses).toEqual(["redistribute"]);
   });
 });
 

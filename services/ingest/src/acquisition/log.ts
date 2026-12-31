@@ -13,7 +13,7 @@ export function logAcquisition(
   };
   say("polling", ids(plan.bulk));
   say("reading on demand from", ids(plan.onDemand));
-  if (plan.role === "primary") say("leaving to the feeds process", ids(plan.delegated));
+  if (plan.role === "primary") say("leaving to the heavy process", ids(plan.delegated));
   const selected = (state: FeedState) =>
     [...plan.decisions.values()]
       .filter((d) => d.state === state && d.requested && (plan.role === "primary" || d.delegated))
@@ -21,7 +21,13 @@ export function logAcquisition(
   if (plan.bulk.length === 0 && plan.onDemand.length === 0) {
     log.warn("[ingest] no feed is approved for this process: it asks no publisher for data");
   }
-  const pending = selected("review_required");
+  const held = selected("review_required").filter((id) => plan.decisions.get(id)?.held);
+  if (held.length > 0) {
+    log.warn(
+      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with feed-review --retained <feed id>`,
+    );
+  }
+  const pending = selected("review_required").filter((id) => !held.includes(id));
   if (pending.length > 0) {
     log.warn(
       `[ingest] ${names(pending)}: selected but not approved. Run feed-review for the current terms and the value to configure`,

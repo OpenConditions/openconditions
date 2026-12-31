@@ -31,18 +31,45 @@ export const source = conditionsSchema.table(
     creditName: text("credit_name"),
     creditUrl: text("credit_url"),
     creditNotice: text("credit_notice"),
+    /** What the source's current definition declares; never the authority for a use. */
     rights: jsonb("rights"),
     /**
-     * Withheld from the public scope: share-alike, or redistribution not
-     * affirmatively granted by the source's effective rights. Its records
+     * What the source's data may be used for now: the permission of each use,
+     * the duties that go with it, the uses the operator denied and what the
+     * definition would allow again but may not (`StandingPolicy`). It outlives
+     * the definition: one that disappears, is disabled or rolled back leaves it
+     * alone, and only a review that covers the retained material widens it. A
+     * row written without one has nothing established.
+     */
+    effectivePolicy: jsonb("effective_policy")
+      .notNull()
+      .default({
+        permissions: {
+          display: "unknown",
+          redistribute: "unknown",
+          derive: "unknown",
+          retain: "unknown",
+          commercial: "unknown",
+        },
+        duties: { attributionRequired: null, changeNotice: null, shareAlike: false, notices: [] },
+        denied: [],
+        hold: null,
+      }),
+    /** Why the policy is what it is: `declared`, `terms`, `evidence`, `operator` or `restored`. */
+    effectiveReason: text("effective_reason").notNull().default("declared"),
+    /** When what the policy allows last changed. */
+    effectiveSince: tstz("effective_since").notNull().defaultNow(),
+    /**
+     * Withheld from the public scope under the effective policy: share-alike,
+     * or redistribution not affirmatively granted. Its records
      * are stored and fused like any other, but only operator reads see them,
      * and they never reach federation or the archive.
      */
     restricted: boolean("restricted").notNull().default(false),
     /**
-     * When `restricted` last turned true: the catalogue sync sets it on the
-     * flip, or at the source's creation when it is added restricted, and
-     * clears it when the source turns public. A record stored before it may
+     * When `restricted` last turned true: the policy change that withholds the
+     * source sets it, as does the source's creation when it is added restricted,
+     * and the source turning public clears it. A record stored before it may
      * have reached a federation peer while the source was public; one stored
      * since never did (`federation_was_shared`). Null while public.
      */

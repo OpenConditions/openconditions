@@ -1,10 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { appliedSchemaVersion, expectedSchemaVersion } from "@openconditions/core/server";
+import {
+  appliedSchemaVersion,
+  expectedSchemaVersion,
+  type IngestRole,
+} from "@openconditions/core/server";
 import type postgres from "postgres";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { claimIngestWork, IngestClaimConflict } from "./claims.js";
-import type { IngestRole } from "./ingest-role.js";
 
 const HANDOVER = "OPENCONDITIONS_INGEST_HANDOVER_MS";
 

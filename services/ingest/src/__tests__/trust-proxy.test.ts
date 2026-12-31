@@ -109,7 +109,7 @@ describe("createTrustProxy with a proxy chain", () => {
     },
   );
 
-  it.each(["primary", "feeds"])(
+  it.each(["primary", "heavy"])(
     "refuses a universal chain before %s takes database locks",
     (role) => {
       const result = spawnSync(

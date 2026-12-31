@@ -1,3 +1,37 @@
+CREATE TABLE "conditions"."ingest_role_lease" (
+	"role" text PRIMARY KEY NOT NULL,
+	"incarnation" bigint NOT NULL,
+	"holder" text NOT NULL,
+	"compatibility" text NOT NULL,
+	"adopted_revision" bigint DEFAULT 0 NOT NULL,
+	"acquired_at" timestamp with time zone NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"released_at" timestamp with time zone,
+	"candidate" text,
+	"candidate_expires_at" timestamp with time zone,
+	CONSTRAINT "ingest_role_lease_role_check" CHECK ("role" IN ('primary', 'heavy')),
+	CONSTRAINT "ingest_role_lease_incarnation_check" CHECK (incarnation > 0),
+	CONSTRAINT "ingest_role_lease_candidate_check" CHECK ((candidate IS NULL) = (candidate_expires_at IS NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."instance_state" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"revision" bigint NOT NULL,
+	"restricted_revision" bigint DEFAULT 0 NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "instance_state_id_check" CHECK ("conditions"."instance_state"."id" = 1),
+	CONSTRAINT "instance_state_restricted_check" CHECK ("conditions"."instance_state"."restricted_revision" <= "conditions"."instance_state"."revision")
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."raw_purge" (
+	"source_id" text NOT NULL,
+	"role" text NOT NULL,
+	"requested_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"completed_at" timestamp with time zone,
+	CONSTRAINT "raw_purge_pkey" PRIMARY KEY("source_id","role"),
+	CONSTRAINT "raw_purge_role_check" CHECK ("role" IN ('primary', 'heavy'))
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."binding_queue" (
 	"record_class" text NOT NULL,
 	"record_id" text NOT NULL,
@@ -1006,6 +1040,9 @@ CREATE TABLE "conditions"."source" (
 	"credit_url" text,
 	"credit_notice" text,
 	"rights" jsonb,
+	"effective_policy" jsonb DEFAULT '{"permissions":{"display":"unknown","redistribute":"unknown","derive":"unknown","retain":"unknown","commercial":"unknown"},"duties":{"attributionRequired":null,"changeNotice":null,"shareAlike":false,"notices":[]},"denied":[],"hold":null}'::jsonb NOT NULL,
+	"effective_reason" text DEFAULT 'declared' NOT NULL,
+	"effective_since" timestamp with time zone DEFAULT now() NOT NULL,
 	"restricted" boolean DEFAULT false NOT NULL,
 	"restricted_since" timestamp with time zone,
 	"fusion_restricted" boolean,

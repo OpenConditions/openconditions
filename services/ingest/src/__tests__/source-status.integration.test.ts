@@ -249,7 +249,7 @@ describe("durable source operational status", () => {
     expect(await closeAbandonedPollAttempts(sql, { except: ["nl-ndw-flow"] })).toBe(1);
     expect(await running()).toEqual([flow]);
     const again = await openPollAttempt(sql, "nl-ndw-events", at);
-    // The feeds process, booting while the primary polls nl-ndw-events.
+    // The heavy process, booting while the primary polls nl-ndw-events.
     expect(await closeAbandonedPollAttempts(sql, { only: ["nl-ndw-flow"] })).toBe(1);
     expect(await running()).toEqual([again]);
     expect(events).not.toBe(again);

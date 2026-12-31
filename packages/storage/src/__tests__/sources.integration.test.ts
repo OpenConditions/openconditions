@@ -128,6 +128,34 @@ describe("syncSources", () => {
     expect(row).toEqual({ restricted: false });
   });
 
+  it("keeps a source with material as restricted as it was, until it is restored", async () => {
+    await syncSources(sql, [ndw, longdo]);
+    await syncSources(sql, [{ ...ndw, restricted: true }, longdo]);
+    await sql`INSERT INTO conditions.raw_payload (source_id, hash, url_key, bytes_raw, bytes_stored,
+      first_fetched_at, last_seen_at, tier, storage_key)
+      VALUES (${ndw.id}, 'h', 'u', 1, 1, now(), now(), 'hot', 'k')`;
+    const standing = async () => {
+      const [row] = await sql`
+        SELECT restricted, restricted_since IS NOT NULL AS dated, effective_reason AS reason,
+               effective_policy->'hold'->'uses' AS held
+          FROM conditions.source WHERE id = ${ndw.id}`;
+      return row;
+    };
+    await syncSources(sql, [ndw, longdo]);
+    expect(await standing()).toMatchObject({
+      restricted: true,
+      dated: true,
+      held: ["redistribute"],
+    });
+    // Gone and back again, it is where it was.
+    await syncSources(sql, [longdo]);
+    await syncSources(sql, [ndw, longdo]);
+    expect(await standing()).toMatchObject({ restricted: true, held: ["redistribute"] });
+    await syncSources(sql, [ndw, longdo], { restore: true });
+    expect(await standing()).toMatchObject({ restricted: false, dated: false, reason: "restored" });
+    await sql`DELETE FROM conditions.raw_payload`;
+  });
+
   it("leaves the basis a source's fusions were refreshed under alone", async () => {
     await syncSources(sql, [ndw, longdo]);
     await sql`

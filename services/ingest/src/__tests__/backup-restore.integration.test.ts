@@ -21,7 +21,7 @@ import {
 import postgres from "postgres";
 import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { buildDailyArchive, pruneErasedArchives } from "../pipeline/archive-build.js";
+import { buildDailyArchive, pruneWithdrawnArchives } from "../pipeline/archive-build.js";
 import { createRawArchive } from "../raw/archive.js";
 import { checkIngestSecrets } from "../secrets-boot.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
@@ -202,7 +202,7 @@ it("restores a populated instance with the guide's commands", async () => {
   const dated = archive!.situation.path;
   const olderFile = await readFile(dated);
   await erase("source", `oc:situation:${SOURCE}:earlier`);
-  expect(await pruneErasedArchives(source, dir, new Date().toISOString())).toBe(1);
+  expect(await pruneWithdrawnArchives(source, dir, new Date().toISOString())).toBe(1);
   const later = `oc:situation:${SOURCE}:later`;
   const checkVolumes = await captureVolumes(source);
   const site = { type: "Point" as const, coordinates: [6.8, 51.2] as [number, number] };
@@ -297,7 +297,7 @@ it("restores a populated instance with the guide's commands", async () => {
   expect(await restored`SELECT key FROM conditions.archive_erasure`).toHaveLength(1);
   await writeFile(dated, olderFile);
   await restored.unsafe(block("sql", "DELETE FROM conditions.archive_erasure"));
-  expect(await pruneErasedArchives(restored, dir, new Date().toISOString())).toBe(2);
+  expect(await pruneWithdrawnArchives(restored, dir, new Date().toISOString())).toBe(2);
   await checkVolumes(restored);
 
   // The ingest service's start: another id or key is refused, the original ones open everything.

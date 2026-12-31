@@ -1,9 +1,196 @@
 {
-  "id": "9b282bb0-50ae-404d-a2a1-0de510c9d83a",
+  "id": "46a341be-8e6d-4494-b43e-0a8cf4e6abf6",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "conditions.ingest_role_lease": {
+      "name": "ingest_role_lease",
+      "schema": "conditions",
+      "columns": {
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "incarnation": {
+          "name": "incarnation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "holder": {
+          "name": "holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "compatibility": {
+          "name": "compatibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "adopted_revision": {
+          "name": "adopted_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "acquired_at": {
+          "name": "acquired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "candidate": {
+          "name": "candidate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "candidate_expires_at": {
+          "name": "candidate_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ingest_role_lease_role_check": {
+          "name": "ingest_role_lease_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        },
+        "ingest_role_lease_incarnation_check": {
+          "name": "ingest_role_lease_incarnation_check",
+          "value": "incarnation > 0"
+        },
+        "ingest_role_lease_candidate_check": {
+          "name": "ingest_role_lease_candidate_check",
+          "value": "(candidate IS NULL) = (candidate_expires_at IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.instance_state": {
+      "name": "instance_state",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "restricted_revision": {
+          "name": "restricted_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "instance_state_id_check": {
+          "name": "instance_state_id_check",
+          "value": "\"conditions\".\"instance_state\".\"id\" = 1"
+        },
+        "instance_state_restricted_check": {
+          "name": "instance_state_restricted_check",
+          "value": "\"conditions\".\"instance_state\".\"restricted_revision\" <= \"conditions\".\"instance_state\".\"revision\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.raw_purge": {
+      "name": "raw_purge",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "raw_purge_pkey": {
+          "name": "raw_purge_pkey",
+          "columns": [
+            "source_id",
+            "role"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "raw_purge_role_check": {
+          "name": "raw_purge_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "conditions.binding_queue": {
       "name": "binding_queue",
       "schema": "conditions",
@@ -7416,6 +7603,27 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "effective_policy": {
+          "name": "effective_policy",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"permissions\":{\"display\":\"unknown\",\"redistribute\":\"unknown\",\"derive\":\"unknown\",\"retain\":\"unknown\",\"commercial\":\"unknown\"},\"duties\":{\"attributionRequired\":null,\"changeNotice\":null,\"shareAlike\":false,\"notices\":[]},\"denied\":[],\"hold\":null}'::jsonb"
+        },
+        "effective_reason": {
+          "name": "effective_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'declared'"
+        },
+        "effective_since": {
+          "name": "effective_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "restricted": {
           "name": "restricted",

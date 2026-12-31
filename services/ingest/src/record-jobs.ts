@@ -16,6 +16,7 @@ import { Cron } from "croner";
 import type postgres from "postgres";
 import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads } from "./raw/evict.js";
+import { purgeForbiddenRaw } from "./raw/purge.js";
 import { singleFlight } from "./single-flight.js";
 
 /** How often expired and orphaned records are tombstoned, old tombstones purged and old revisions pruned. */
@@ -171,6 +172,20 @@ export function startRecordJobs(
   const jobs: Cron[] = [];
 
   const { dir } = rawArchiveOptionsFromEnv(env);
+  const role = opts.primary === false ? "heavy" : "primary";
+  const purge = singleFlight("[records] raw purge", async () => {
+    const { removed, pending } = await purgeForbiddenRaw(maintenanceSql, { dir, role, now: now() });
+    for (const [source, n] of removed) {
+      coreLog.info(`[records] deleted ${n} raw payload(s) of ${source}, which may keep none`);
+    }
+    const elsewhere = pending.filter((p) => p.role !== role);
+    if (role === "primary" && elsewhere.length > 0) {
+      const volumes = elsewhere.map((p) => `${p.sourceId} (${p.role})`).join(", ");
+      coreLog.warn(`[records] raw files still to be deleted on another volume: ${volumes}`);
+    }
+  });
+  jobs.push(new Cron(RAW_EVICTION_CRON, { catch: true }, purge));
+  void purge();
   const evict = singleFlight("[records] raw eviction", async () => {
     const result = await evictRawPayloads(maintenanceSql, {
       dir,

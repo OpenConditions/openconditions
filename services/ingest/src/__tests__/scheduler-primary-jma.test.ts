@@ -65,7 +65,7 @@ test("scheduled JMA polls run without a raw archive, while ordinary polls keep t
     sql,
     new FeedStatusStore(),
     testPlan(["jp-jma-quakes", "jp-jma-alerts", "pl-granica-waits"].map(repoFeed), {
-      role: "feeds",
+      role: "heavy",
     }),
     {
       secretsKey,

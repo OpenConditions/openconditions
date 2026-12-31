@@ -3,23 +3,25 @@ import { parseArgs } from "node:util";
 import { resolveInstanceId, strictCredential, verifyInstanceId } from "@openconditions/core/server";
 import { type Catalog, type Env, missingCredentials } from "@openconditions/ingest-framework";
 import postgres from "postgres";
-import { readApprovals } from "../acquisition/approvals.js";
-import { type Approval, requiredReview } from "../acquisition/plan.js";
+import { FEEDS } from "../acquisition/names.js";
 import {
-  type ReviewChange,
-  type ReviewDescription,
-  reviewChanges,
-  shownDescription,
-} from "../acquisition/review.js";
+  demandOf,
+  type HeldUse,
+  policySteps,
+  requiredReview,
+  reviewStanding,
+} from "../acquisition/plan.js";
+import type { ReviewChange, ReviewDescription } from "../acquisition/review.js";
 import {
-  FEEDS,
   type ReviewableFeed,
   requestedFeedsFromEnv,
   reviewableFeeds,
 } from "../acquisition/selection.js";
+import { NO_STATE, readState, type StoredState } from "../acquisition/stored.js";
 import { loadIngestCatalog } from "../domains.js";
 
 const USAGE = `usage: feed-review [--json] [--first-install] [<feed id or pattern>...]
+       feed-review [--json] --retained <feed id>
 
 Shows what each feed asks of its publisher and under which terms, and prints
 the ${FEEDS} value that approves the feeds shown.
@@ -27,6 +29,11 @@ Without a feed it reviews the ones configured now. A pattern such as 'fi-*'
 stands for the feeds it matches today; the value names each one.
 It contacts no publisher and changes nothing.
 
+A feed whose definition grants again what was withdrawn here is held: no value
+is printed while one is among the feeds shown, since leaving it out would drop it.
+
+  --retained       show what one held feed keeps back, and the entry that restores
+                   it once you have checked that its evidence covers that material
   --first-install  do not read earlier approvals from a database
   --json           print the review as JSON`;
 
@@ -41,8 +48,10 @@ export interface FeedReview {
   termsReadAt?: string;
   /** Whether the current approval still covers it. */
   approved: boolean;
-  /** The entry that approves it. */
-  entry: string;
+  /** The entry that approves it; absent while a use is held. */
+  entry?: string;
+  /** What is withheld from the material kept, although the definition grants it again. */
+  held?: HeldUse & { since?: string };
   /** Credential variables this environment does not set. */
   missingEnv: string[];
   description: ReviewDescription;
@@ -77,7 +86,7 @@ export function reviewFeeds(
   names: readonly string[],
   catalog: Catalog,
   reviewable: ReadonlyMap<string, ReviewableFeed>,
-  approvals: ReadonlyMap<string, Approval>,
+  stored: StoredState,
   env: Env = process.env,
 ): ReviewResult {
   const refused: ReviewResult["refused"] = [];
@@ -97,11 +106,21 @@ export function reviewFeeds(
     if (matches.length === 0) refused.push({ id: name, reason: refusal(name, catalog) });
     for (const id of matches) chosen.add(id);
   }
+  const steps = policySteps(catalog, stored);
   const feeds = [...chosen].map((id): FeedReview => {
-    const { feed, description, fingerprint } = reviewable.get(id) as ReviewableFeed;
-    const approval = approvals.get(id);
-    const shown = shownDescription(description);
-    const approved = approval?.review === fingerprint;
+    const candidate = reviewable.get(id) as ReviewableFeed;
+    const { feed, fingerprint } = candidate;
+    const approval = stored.approvals.get(id);
+    const step = steps.get(id);
+    const demand = step && demandOf(step);
+    const { required, held, description, changes } = reviewStanding(
+      id,
+      candidate,
+      approval,
+      step?.policy,
+      demand,
+    );
+    const since = stored.policies.get(id)?.since;
     return {
       id,
       name: feed.name,
@@ -109,19 +128,94 @@ export function reviewFeeds(
       homepage: feed.homepage,
       ...(feed.terms?.note ? { note: feed.terms.note } : {}),
       ...(feed.terms?.reviewedAt ? { termsReadAt: feed.terms.reviewedAt } : {}),
-      approved,
-      entry: `${id}@${requiredReview(approval, fingerprint)}`,
+      approved: approval?.review === fingerprint && !demand?.advances && !held,
+      ...(required === undefined ? {} : { entry: required }),
+      ...(held
+        ? {
+            held: {
+              ...held,
+              ...(since ? { since: since.toISOString() } : {}),
+            },
+          }
+        : {}),
       missingEnv: missingCredentials(feed, env),
-      description: shown,
-      ...(approval && !approved ? { changes: reviewChanges(approval.reviewed, shown) } : {}),
+      description,
+      ...(changes ? { changes } : {}),
     };
   });
   return { feeds, refused };
 }
 
-/** The setting that approves the reviewed feeds. */
-export const reviewedValue = (feeds: readonly FeedReview[]) =>
-  feeds.map((feed) => feed.entry).join(",");
+/**
+ * The setting that approves the reviewed feeds; none while one of them is held,
+ * which the value could only leave out.
+ */
+export const reviewedValue = (feeds: readonly FeedReview[]): string | undefined =>
+  feeds.some((feed) => feed.held) ? undefined : feeds.flatMap((feed) => feed.entry ?? []).join(",");
+
+/** What this instance keeps of a held feed, and what would show it again. */
+export interface RetainedMaterial {
+  features: number;
+  situations: number;
+  offers: number;
+  readings: number;
+  rawFiles: number;
+  /** Fused readings the source contributes to. */
+  fused: number;
+  /** Peers subscribed to records of this instance. */
+  subscriptions: number;
+}
+
+async function retainedMaterial(sql: postgres.Sql, id: string): Promise<RetainedMaterial> {
+  const [row] = await sql<RetainedMaterial[]>`
+    SELECT
+      (SELECT count(*)::int FROM conditions.feature WHERE source_id = ${id}) AS features,
+      (SELECT count(*)::int FROM conditions.situation WHERE source_id = ${id}) AS situations,
+      (SELECT count(*)::int FROM conditions.offer WHERE source_id = ${id}) AS offers,
+      (SELECT count(*)::int FROM conditions.observation_latest WHERE source_id = ${id}) AS readings,
+      (SELECT count(*)::int FROM conditions.raw_payload
+        WHERE source_id = ${id} AND evicted_at IS NULL) AS "rawFiles",
+      (SELECT count(*)::int FROM conditions.observation_latest
+        WHERE fused_sources @> ARRAY[${id}]::text[]) AS fused,
+      (SELECT count(*)::int FROM conditions.federation_subscription
+        WHERE expires_at > now()) AS subscriptions`;
+  if (row === undefined) throw new Error(`no counts for ${id}`);
+  return row;
+}
+
+/** What the operator decides on before a held use is restored, as lines for a terminal. */
+export function retainedLines(
+  review: FeedReview,
+  material: RetainedMaterial,
+  repair: string,
+): string[] {
+  const held = review.held;
+  if (!held) return [];
+  const uses = [...held.uses, ...(held.shareAlike ? ["use without share-alike"] : [])].join(", ");
+  const { features, situations, offers, readings, rawFiles, fused, subscriptions } = material;
+  return [
+    ...reviewLines(review),
+    "",
+    `Held back: ${uses}`,
+    `Because:   ${HOLD_REASONS[held.reason]}${held.since ? `, since ${held.since}` : ""}`,
+    `Kept here: ${features} features, ${situations} situations, ${offers} offers, ` +
+      `${readings} readings, ${rawFiles} raw files`,
+    `Would show again: those records in the public API and exports, ${fused} fused readings` +
+      (subscriptions > 0 ? `, and a copy at each of ${subscriptions} subscribed peers` : ""),
+    "",
+    "Only if the evidence above covers this material as well as new data, replace the",
+    `entry of ${review.id} in ${FEEDS} with this one and restart ingest:`,
+    repair,
+  ];
+}
+
+const HOLD_REASONS: Record<HeldUse["reason"], string> = {
+  declared: "the definition grants more than was established",
+  terms: "a definition withdrew it",
+  evidence: "its evidence was missing",
+  operator: "an operator denied it",
+  restored: "a later change withdrew part of what was restored",
+};
 
 const text = (value: unknown): string =>
   typeof value === "string" ? value : value === undefined ? "nothing" : JSON.stringify(value);
@@ -146,6 +240,10 @@ export function reviewLines(review: FeedReview): string[] {
   return [
     `${review.id}: ${review.name}`,
     ...line("status", review.approved ? "approved" : "not approved"),
+    ...line(
+      "held",
+      review.held && `run feed-review --retained ${review.id}; an ordinary review does not lift it`,
+    ),
     ...(review.changes ?? []).flatMap(({ field, was, now }) =>
       line("changed", `${field}: ${text(was)} -> ${text(now)}`),
     ),
@@ -205,13 +303,13 @@ const readOnly = (url: string) =>
     connection: { default_transaction_read_only: true },
   });
 
-/** The approvals of the instance the database belongs to; none before its first start. */
-async function storedApprovals(sql: postgres.Sql, instanceId: string) {
+/** What the instance the database belongs to decided so far; nothing before its first start. */
+async function storedState(sql: postgres.Sql, instanceId: string) {
   const [table] = await sql<{ found: boolean }[]>`
     SELECT to_regclass('conditions.instance_identity') IS NOT NULL AS found`;
   // Another instance's database would give reviews this one never accepts.
   if (table?.found) await verifyInstanceId(sql, instanceId);
-  return readApprovals(sql);
+  return readState(sql);
 }
 
 export async function runFeedReviewCommand(
@@ -232,6 +330,10 @@ export async function runFeedReviewCommand(
     return 0;
   }
   const instanceId = resolveInstanceId(env);
+  if (values.retained && (positionals.length !== 1 || values["first-install"])) {
+    deps.err(`--retained reviews exactly one feed, against the ingest database\n${USAGE}`);
+    return 2;
+  }
   const configured = requestedFeedsFromEnv(env).map((r) => r.id);
   const names = positionals.length > 0 ? positionals : configured;
   if (names.length === 0) {
@@ -246,48 +348,75 @@ export async function runFeedReviewCommand(
 
   const catalog = await loadIngestCatalog(env, { snapshotOnly: true });
   const url = values["first-install"] ? undefined : strictCredential(env, "DATABASE_URL");
-  let approvals: ReadonlyMap<string, Approval> = new Map();
+  const reviewable = reviewableFeeds(catalog, instanceId, env);
+  let stored = NO_STATE;
+  let material: RetainedMaterial | undefined;
   if (url === undefined) {
+    if (values.retained) {
+      deps.err("--retained needs the ingest database connection");
+      return 2;
+    }
     deps.err(
       "Earlier approvals were not read. The value works for feeds this instance never approved; for any other, run this with the ingest database connection.",
     );
   } else {
     const sql = (deps.connect ?? readOnly)(url);
     try {
-      approvals = await storedApprovals(sql, instanceId);
+      stored = await storedState(sql, instanceId);
+      if (values.retained) material = await retainedMaterial(sql, names[0] as string);
     } finally {
       await sql.end();
     }
   }
 
-  const { feeds, refused } = reviewFeeds(
-    names,
-    catalog,
-    reviewableFeeds(catalog, instanceId, env),
-    approvals,
-    env,
-  );
+  const { feeds, refused } = reviewFeeds(names, catalog, reviewable, stored, env);
+  if (values.retained && material) {
+    const [review] = feeds;
+    if (!review?.held) {
+      deps.err(
+        review
+          ? `${review.id}: nothing is held back; review it without --retained`
+          : `${names[0]}: ${refused[0]?.reason}`,
+      );
+      return 1;
+    }
+    const step = policySteps(catalog, stored).get(review.id);
+    const { fingerprint } = reviewable.get(review.id) as ReviewableFeed;
+    const repair = `${review.id}@${requiredReview(
+      stored.approvals.get(review.id),
+      fingerprint,
+      step && demandOf(step),
+    )}`;
+    if (values.json) {
+      deps.out(
+        JSON.stringify({ instanceId, setting: FEEDS, feed: review, material, repair }, null, 2),
+      );
+    } else deps.out(retainedLines(review, material, repair).join("\n"));
+    return 0;
+  }
   const left = configured.filter((id) => !feeds.some((feed) => feed.id === id));
   if (positionals.length > 0 && left.length > 0) {
     deps.err(`Configured now and not part of this value: ${left.join(", ")}`);
   }
   for (const { id, reason } of refused) deps.err(`${id}: ${reason}`);
+  const held = feeds.filter((feed) => feed.held).map((feed) => feed.id);
+  const value = reviewedValue(feeds);
   if (values.json) {
-    deps.out(
-      JSON.stringify(
-        { instanceId, setting: FEEDS, value: reviewedValue(feeds), feeds, refused },
-        null,
-        2,
-      ),
-    );
+    deps.out(JSON.stringify({ instanceId, setting: FEEDS, value, feeds, refused, held }, null, 2));
   } else {
     for (const review of feeds) deps.out(`${reviewLines(review).join("\n")}\n`);
-    if (feeds.length > 0) {
+    if (feeds.length > 0 && value !== undefined) {
       deps.out("If you accept these terms and requests, configure this value and restart ingest:");
-      deps.out(`${FEEDS}=${reviewedValue(feeds)}`);
+      deps.out(`${FEEDS}=${value}`);
     }
   }
-  return refused.length > 0 ? 1 : 0;
+  if (held.length > 0) {
+    deps.err(
+      `No value: it would drop ${held.join(", ")}, of which a use is held back. ` +
+        "Settle each one first with feed-review --retained <feed id>.",
+    );
+  }
+  return refused.length + held.length > 0 ? 1 : 0;
 }
 
 function parse(args: readonly string[]) {
@@ -298,6 +427,7 @@ function parse(args: readonly string[]) {
     options: {
       json: { type: "boolean" },
       "first-install": { type: "boolean" },
+      retained: { type: "boolean" },
       help: { type: "boolean" },
     },
   });

@@ -1,3 +1,4 @@
+import type { IngestRole } from "@openconditions/core/server";
 import type { Catalog } from "@openconditions/ingest-framework";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
@@ -6,10 +7,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   commitAcquisition,
   previewAcquisition,
-  readApprovals,
   verifyDelegation,
 } from "../acquisition/approvals.js";
 import { claimableFeeds, readSelection } from "../acquisition/selection.js";
+import { readApprovals } from "../acquisition/stored.js";
 import { registerScope } from "../api/scope.js";
 import { claimIngestWork, IngestClaimConflict } from "../claims.js";
 import { loadIngestCatalog } from "../domains.js";
@@ -73,7 +74,7 @@ const primary = (env: NodeJS.ProcessEnv, from = catalog, expected?: string) =>
 const ids = (feeds: readonly { id: string }[]) => feeds.map((f) => f.id);
 
 /** The claims of a running process of `role`, held until the test ends. */
-async function running(env: NodeJS.ProcessEnv, role: "primary" | "feeds") {
+async function running(env: NodeJS.ProcessEnv, role: IngestRole) {
   const claims = postgres(db.url, { max: 1, idle_timeout: 0, max_lifetime: null });
   open.push(claims);
   const feeds = claimableFeeds(select({ ...env, [ROLE]: role }));
@@ -137,7 +138,7 @@ describe("the primary's start", () => {
   it("leaves the catalogue and the approvals alone when it fails", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
     await primary(env);
-    await running(env, "feeds");
+    await running(env, "heavy");
     const before = await readApprovals(sql);
     const disabled: Catalog = {
       ...catalog,
@@ -153,7 +154,7 @@ describe("the primary's start", () => {
   it("goes on alone with feeds the worker does not hold", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
     await primary(env);
-    await running(env, "feeds");
+    await running(env, "heavy");
     const plan = await primary({ ...env, [FEEDS]: (await review([FLOW])).value });
     expect(plan.bulk).toEqual([]);
     expect(ids(plan.delegated)).toEqual([FLOW]);
@@ -162,7 +163,7 @@ describe("the primary's start", () => {
   it("refuses to reassign or drop a feed a worker still polls", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
     await primary(env);
-    const worker = await running(env, "feeds");
+    const worker = await running(env, "heavy");
     await expect(primary({ ...env, [WORKER]: "" })).rejects.toThrow(/nl-ndw-flow/);
     await expect(primary({})).rejects.toThrow(/nl-ndw-flow/);
     await worker.end();
@@ -181,7 +182,7 @@ describe("the primary's start", () => {
 
 describe("the worker's start", () => {
   const worker = (env: NodeJS.ProcessEnv, from = catalog) =>
-    verifyDelegation(sql, select({ ...env, [ROLE]: "feeds" }, from));
+    verifyDelegation(sql, select({ ...env, [ROLE]: "heavy" }, from));
 
   it("polls what the primary committed under the same configuration", async () => {
     const env = { [FEEDS]: (await review([IRVE, FLOW])).value, [WORKER]: FLOW };
@@ -229,7 +230,7 @@ describe("work left behind", () => {
     expect(await left()).toEqual([FLOW]);
     const worker = await verifyDelegation(
       sql,
-      select({ [FEEDS]: (await review([FLOW])).value, [WORKER]: FLOW, [ROLE]: "feeds" }),
+      select({ [FEEDS]: (await review([FLOW])).value, [WORKER]: FLOW, [ROLE]: "heavy" }),
     );
     await closeAbandonedPollAttempts(sql, worker.scope);
     expect(await left()).toEqual([]);
@@ -259,7 +260,7 @@ describe("the operator's view", () => {
       freshnessWindowSec: 60,
       outcome: "missing_configuration",
     });
-    await running(env, "feeds");
+    await running(env, "heavy");
     const [open, operator] = await status(
       { ...env, [FEEDS]: `${env[FEEDS]},ca-eccc-alerts,nope-events` },
       moved(IRVE),

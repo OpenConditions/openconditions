@@ -29,7 +29,7 @@ describe("claimIngestWork", () => {
     const primary = ingestProcess();
     const heavy = ingestProcess();
     await claimIngestWork(primary, { role: "primary", feeds: feeds("a-events", "b-events") });
-    await claimIngestWork(heavy, { role: "feeds", feeds: feeds("nl-ndw-flow") });
+    await claimIngestWork(heavy, { role: "heavy", feeds: feeds("nl-ndw-flow") });
     await primary.end();
     await heavy.end();
   });
@@ -39,7 +39,7 @@ describe("claimIngestWork", () => {
     await claimIngestWork(primary, { role: "primary", feeds: feeds("a-events", "nl-ndw-flow") });
     await expect(
       claimIngestWork(ingestProcess(), {
-        role: "feeds",
+        role: "heavy",
         feeds: feeds("nl-ndw-charging", "nl-ndw-flow"),
       }),
     ).rejects.toThrow(/another ingest process polls nl-ndw-flow:/);

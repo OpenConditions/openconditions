@@ -18,7 +18,7 @@ const mismatch = (configured: string, sealed: string) =>
  * {@link InstanceIdMismatchError} when they differ.
  */
 export async function verifyInstanceId(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   instanceId: string,
 ): Promise<"match" | "absent"> {
   const [row] = await sql<{ instance_id: string }[]>`

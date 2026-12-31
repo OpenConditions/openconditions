@@ -1,6 +1,6 @@
-import { parsePoolMax } from "@openconditions/core/server";
+import { type IngestRole, parsePoolMax } from "@openconditions/core/server";
 import type postgres from "postgres";
-import { type IngestRole, ingestRoleFromEnv } from "./ingest-role.js";
+import { ingestRoleFromEnv } from "./ingest-role.js";
 
 /**
  * Default PostgreSQL pool maxima per ingest process role. Under OpenMapX,
@@ -12,7 +12,7 @@ import { type IngestRole, ingestRoleFromEnv } from "./ingest-role.js";
  */
 export const INGEST_POOL_DEFAULTS = {
   primary: { writer: 4, api: 3, maintenance: 2, claims: 1 },
-  feeds: { writer: 3, api: 0, maintenance: 1, claims: 1 },
+  heavy: { writer: 3, api: 0, maintenance: 1, claims: 1 },
 } as const;
 
 export interface IngestPoolLimits {
@@ -25,7 +25,7 @@ export interface IngestPoolLimits {
 
 export interface IngestPoolOptions {
   writer: postgres.Options<Record<string, postgres.PostgresType>>;
-  /** Absent in the `feeds` role, which serves `/status` only and never runs API queries. */
+  /** Absent in the `heavy` role, which serves `/status` only and never runs API queries. */
   api: postgres.Options<Record<string, postgres.PostgresType>> | undefined;
   maintenance: postgres.Options<Record<string, postgres.PostgresType>>;
   claims: postgres.Options<Record<string, postgres.PostgresType>>;

@@ -1,10 +1,12 @@
+import type { IngestRole } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
   type Env,
   resolveSettingValue,
 } from "@openconditions/ingest-framework";
-import { type IngestRole, ingestRoleFromEnv } from "../ingest-role.js";
+import { ingestRoleFromEnv } from "../ingest-role.js";
+import { FEEDS, WORKER_FEEDS } from "./names.js";
 import {
   descriptionDigest,
   fingerprintOf,
@@ -13,17 +15,22 @@ import {
   reviewedFingerprint,
 } from "./review.js";
 
-export const FEEDS = "OPENCONDITIONS_INGEST_FEEDS";
-export const WORKER_FEEDS = "OPENCONDITIONS_INGEST_WORKER_FEEDS";
-
 const FEED_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const REVIEW = /^r\d+\.\d+\.[0-9a-f]+$/;
+/** Ends the review of a held feed: its evidence covers the material already retained. */
+export const RETAINED = "+retained";
 
 /** One entry of the instance's selection: a feed, and the review the operator accepted for it. */
 export interface RequestedFeed {
   id: string;
   /** Absent for a bare id, which only asks for a review. */
   review?: string;
+  /**
+   * The operator attests that the reviewed evidence covers retained material
+   * ({@link RETAINED}). It only counts while a use of the feed is held, and
+   * then only with the review the hold asks for.
+   */
+  retained?: true;
 }
 
 function entriesOf(env: NodeJS.ProcessEnv, key: string): string[] {
@@ -48,7 +55,8 @@ function checkUnique(key: string, ids: readonly string[]): void {
 
 /**
  * The instance's selection from `OPENCONDITIONS_INGEST_FEEDS`: comma-separated
- * `feed-id@review` entries. Unset, empty or blank selects nothing. Throws on
+ * `feed-id@review` entries, a review ending in `+retained` where it restores a
+ * held use. Unset, empty or blank selects nothing. Throws on
  * what cannot be an entry, a pattern included.
  */
 export function requestedFeedsFromEnv(env: NodeJS.ProcessEnv = process.env): RequestedFeed[] {
@@ -56,11 +64,13 @@ export function requestedFeedsFromEnv(env: NodeJS.ProcessEnv = process.env): Req
     const at = entry.indexOf("@");
     const id = checkId(FEEDS, at < 0 ? entry : entry.slice(0, at));
     if (at < 0) return { id };
-    const review = entry.slice(at + 1);
+    const written = entry.slice(at + 1);
+    const retained = written.endsWith(RETAINED);
+    const review = retained ? written.slice(0, -RETAINED.length) : written;
     if (!REVIEW.test(review)) {
-      throw new Error(`${FEEDS}: "${review}" is not a review of ${id}; copy it from feed-review`);
+      throw new Error(`${FEEDS}: "${written}" is not a review of ${id}; copy it from feed-review`);
     }
-    return { id, review };
+    return { id, review, ...(retained ? { retained } : {}) };
   });
   checkUnique(
     FEEDS,
@@ -143,9 +153,9 @@ export function readSelection(
   const role = ingestRoleFromEnv(env);
   const requested = new Map(requestedFeedsFromEnv(env).map((r) => [r.id, r]));
   const workerFeeds = new Set(workerFeedsFromEnv(env));
-  if (role === "feeds" && workerFeeds.size === 0) {
+  if (role === "heavy" && workerFeeds.size === 0) {
     throw new Error(
-      `OPENCONDITIONS_INGEST_ROLE=feeds polls the feeds ${WORKER_FEEDS} names; set it`,
+      `OPENCONDITIONS_INGEST_ROLE=heavy polls the feeds ${WORKER_FEEDS} names; set it`,
     );
   }
   const reviewable = reviewableFeeds(catalog, instanceId, env);
@@ -185,7 +195,7 @@ export function claimableFeeds(selection: Selection): CatalogFeed[] {
   return [...selection.requested.values()].flatMap(({ id, review }) => {
     const candidate = selection.reviewable.get(id);
     if (!candidate || candidate.feed.accessMode === "on_demand" || review === undefined) return [];
-    if (selection.workerFeeds.has(id) !== (selection.role === "feeds")) return [];
+    if (selection.workerFeeds.has(id) !== (selection.role === "heavy")) return [];
     return reviewedFingerprint(review) === candidate.fingerprint ? [candidate.feed] : [];
   });
 }

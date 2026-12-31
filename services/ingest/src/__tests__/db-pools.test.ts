@@ -21,9 +21,9 @@ describe("ingest database pool budget", () => {
   });
 
   it("sizes feeds-role pools to 5 connections and omits the API pool", () => {
-    const limits = resolveIngestPoolLimits({ OPENCONDITIONS_INGEST_ROLE: "feeds" });
+    const limits = resolveIngestPoolLimits({ OPENCONDITIONS_INGEST_ROLE: "heavy" });
     expect(limits).toEqual({
-      role: "feeds",
+      role: "heavy",
       writer: 3,
       api: 0,
       maintenance: 1,
@@ -31,11 +31,11 @@ describe("ingest database pool budget", () => {
     });
     expect(limits.writer + limits.api + limits.maintenance + limits.claims).toBe(5);
 
-    const options = ingestPoolOptions({ OPENCONDITIONS_INGEST_ROLE: "feeds" });
-    expect(options.writer.max).toBe(INGEST_POOL_DEFAULTS.feeds.writer);
+    const options = ingestPoolOptions({ OPENCONDITIONS_INGEST_ROLE: "heavy" });
+    expect(options.writer.max).toBe(INGEST_POOL_DEFAULTS.heavy.writer);
     expect(options.api).toBeUndefined();
-    expect(options.maintenance.max).toBe(INGEST_POOL_DEFAULTS.feeds.maintenance);
-    expect(options.claims.max).toBe(INGEST_POOL_DEFAULTS.feeds.claims);
+    expect(options.maintenance.max).toBe(INGEST_POOL_DEFAULTS.heavy.maintenance);
+    expect(options.claims.max).toBe(INGEST_POOL_DEFAULTS.heavy.claims);
   });
 
   it("lets standalone deployments override writer, API and maintenance pool maxima", () => {
@@ -53,13 +53,13 @@ describe("ingest database pool budget", () => {
     });
 
     const feeds = resolveIngestPoolLimits({
-      OPENCONDITIONS_INGEST_ROLE: "feeds",
+      OPENCONDITIONS_INGEST_ROLE: "heavy",
       OPENCONDITIONS_DB_WRITER_MAX: "6",
       OPENCONDITIONS_DB_API_MAX: "9",
       OPENCONDITIONS_DB_MAINTENANCE_MAX: "2",
     });
     expect(feeds).toEqual({
-      role: "feeds",
+      role: "heavy",
       writer: 6,
       api: 0,
       maintenance: 2,

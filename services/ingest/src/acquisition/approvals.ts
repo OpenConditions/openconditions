@@ -1,42 +1,37 @@
-import { syncSourcesIn } from "@openconditions/storage";
+import { sameHold } from "@openconditions/ingest-framework";
+import {
+  advanceInstanceRevision,
+  applySourcePolicies,
+  lockInstanceRevision,
+  syncSourcesIn,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { claimFeedsFor, IngestClaimConflict } from "../claims.js";
 import { catalogueSources } from "../sources.js";
-import { type AcquisitionPlan, type Approval, nextApprovals, planAcquisition } from "./plan.js";
-import { type ReviewDescription, reviewOf } from "./review.js";
-import { FEEDS, type Selection, WORKER_FEEDS } from "./selection.js";
+import { FEEDS, WORKER_FEEDS } from "./names.js";
+import {
+  type AcquisitionPlan,
+  type NextState,
+  nextState,
+  planAcquisition,
+  standingPolicies,
+} from "./plan.js";
+import { reviewOf } from "./review.js";
+import type { Selection } from "./selection.js";
+import {
+  type Approval,
+  policiesOf,
+  readState,
+  type StoredState,
+  writeApprovals,
+} from "./stored.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
-/** Every stored approval by source; none before the table exists. */
-export async function readApprovals(sql: Sql): Promise<Map<string, Approval>> {
-  const [table] = await sql<{ found: boolean }[]>`
-    SELECT to_regclass('conditions.source_approval') IS NOT NULL AS found`;
-  if (!table?.found) return new Map();
-  const rows = await sql<
-    {
-      source_id: string;
-      epoch: number;
-      review: string | null;
-      reviewed: ReviewDescription;
-      delegated: boolean;
-    }[]
-  >`SELECT source_id, epoch, review, reviewed, delegated FROM conditions.source_approval`;
-  return new Map(
-    rows.map(({ source_id, epoch, review, reviewed, delegated }) => [
-      source_id,
-      { epoch, review, reviewed, delegated },
-    ]),
-  );
-}
-
 /** The approvals of `next` that `stored` does not hold as they are. */
-function changedApprovals(
-  stored: ReadonlyMap<string, Approval>,
-  next: ReadonlyMap<string, Approval>,
-): [string, Approval][] {
-  return [...next].filter(([id, approval]) => {
-    const prior = stored.get(id);
+function changedApprovals(stored: StoredState, next: NextState): [string, Approval][] {
+  return [...next.approvals].filter(([id, approval]) => {
+    const prior = stored.approvals.get(id);
     return (
       prior?.epoch !== approval.epoch ||
       prior.review !== approval.review ||
@@ -45,24 +40,66 @@ function changedApprovals(
   });
 }
 
-/** The plan `selection` comes to over the stored approvals, and whether committing it changes any. */
+/** The sources whose policy or hold `next` moves, new ones left out. */
+const changedPolicies = (stored: StoredState, next: NextState) =>
+  [...next.policies].filter(
+    ([id, { changed, policy }]) =>
+      stored.policies.has(id) &&
+      (changed || !sameHold(policy.hold, stored.policies.get(id)?.policy.hold)),
+  );
+
+const planOf = (selection: Selection, stored: StoredState, next: NextState) =>
+  planAcquisition(selection, next.approvals, standingPolicies(stored, next));
+
+/** The plan `selection` comes to over the stored state, and how many decisions committing it changes. */
 export async function previewAcquisition(
   sql: Sql,
   selection: Selection,
 ): Promise<{ plan: AcquisitionPlan; changes: number }> {
-  const stored = await readApprovals(sql);
-  const next = nextApprovals(selection, stored);
+  const stored = await readState(sql);
+  const next = nextState(selection, stored);
   return {
-    plan: planAcquisition(selection, next),
-    changes: changedApprovals(stored, next).length,
+    plan: planOf(selection, stored, next),
+    changes: changedApprovals(stored, next).length + changedPolicies(stored, next).length,
   };
 }
 
 /**
- * The primary's start: syncs the catalogue's sources and commits what is
+ * The part of a start that only takes away: the policies the catalogue
+ * tightened, each with the end of its source's approval. It commits on its
+ * own, before anything that can fail or be refused, so a restriction holds
+ * whatever becomes of the rest, and it waits for no other process.
+ */
+export async function commitRestrictions(
+  sql: postgres.Sql,
+  selection: Selection,
+): Promise<string[]> {
+  return sql.begin(async (tx) => {
+    await lockInstanceRevision(tx);
+    const stored = await readState(tx);
+    const next = nextState(selection, stored);
+    const tightened = new Map(
+      changedPolicies(stored, next).filter(([, { tightened }]) => tightened),
+    );
+    if (tightened.size === 0) return [];
+    await advanceInstanceRevision(tx, { restricts: true });
+    await applySourcePolicies(tx, tightened);
+    await writeApprovals(
+      tx,
+      changedApprovals(stored, next)
+        .filter(([id]) => tightened.has(id))
+        .map(([id, approval]) => [id, { ...approval, review: null, delegated: false }]),
+    );
+    return [...tightened.keys()].sort();
+  }) as Promise<string[]>;
+}
+
+/**
+ * The primary's start: puts what the catalogue tightened in force
+ * ({@link commitRestrictions}), then syncs its sources and commits what is
  * approved under it in one transaction, and returns the plan that follows.
  * Run again under the same configuration it changes nothing. Throws, leaving
- * the catalogue and the approvals as they were, when an approval another
+ * all but the restrictions as it was, when an approval another
  * running process polls under would change, or when `expected`, the authority
  * a rolling replacement was admitted with, no longer is what this comes to.
  */
@@ -71,11 +108,12 @@ export async function commitAcquisition(
   selection: Selection,
   expected?: string,
 ): Promise<AcquisitionPlan> {
+  await commitRestrictions(sql, selection);
   return sql.begin(async (tx) => {
-    await syncSourcesIn(tx, catalogueSources(selection.catalog));
-    const stored = await readApprovals(tx);
-    const next = nextApprovals(selection, stored);
-    const plan = planAcquisition(selection, next);
+    await lockInstanceRevision(tx);
+    const stored = await readState(tx);
+    const next = nextState(selection, stored);
+    const plan = planOf(selection, stored, next);
     if (expected !== undefined && plan.authority !== expected) {
       throw new Error("the feed approvals changed during ingest handover; use a stop-first start");
     }
@@ -83,20 +121,20 @@ export async function commitAcquisition(
     // Taken until the commit, so no worker starts on an approval as it ends.
     const held = await claimFeedsFor(
       tx,
-      changed.filter(([id]) => stored.get(id)?.review != null).map(([id]) => id),
+      changed.filter(([id]) => stored.approvals.get(id)?.review != null).map(([id]) => id),
     );
     if (held.other.length > 0) {
       throw new IngestClaimConflict(
         `another ingest process still polls ${held.other.join(", ")}, whose approval or assignment changes; stop it first`,
       );
     }
-    for (const [id, { epoch, review, reviewed, delegated }] of changed) {
-      await tx`
-        INSERT INTO conditions.source_approval (source_id, epoch, review, reviewed, delegated)
-        VALUES (${id}, ${epoch}, ${review}, ${tx.json(reviewed as never)}, ${delegated})
-        ON CONFLICT (source_id) DO UPDATE SET
-          epoch = excluded.epoch, review = excluded.review, reviewed = excluded.reviewed,
-          delegated = excluded.delegated, updated_at = now()`;
+    await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);
+    await writeApprovals(tx, changed);
+    const policies = changedPolicies(stored, next);
+    if (changed.length + policies.length > 0) {
+      await advanceInstanceRevision(tx, {
+        restricts: policies.some(([, { tightened }]) => tightened),
+      });
     }
     return plan;
   }) as Promise<AcquisitionPlan>;
@@ -114,7 +152,8 @@ export async function verifyDelegation(
   selection: Selection,
   expected?: string,
 ): Promise<AcquisitionPlan> {
-  const stored = await readApprovals(sql);
+  const state = await readState(sql);
+  const stored = state.approvals;
   const stale = [...stored]
     .filter(([id, { review, epoch, delegated }]) => {
       if (review === null || !delegated) return false;
@@ -132,6 +171,8 @@ export async function verifyDelegation(
     const approval = stored.get(id);
     if (!candidate || review === undefined) return false;
     if (approval?.review != null) return !approval.delegated;
+    // The primary leaves a held feed out as well, until its entry covers what is retained.
+    if (state.policies.get(id)?.policy.hold && !selection.requested.get(id)?.retained) return false;
     return review === reviewOf(approval?.epoch ?? 0, candidate.fingerprint);
   });
   if (stale.length > 0 || uncommitted.length > 0) {
@@ -144,6 +185,7 @@ export async function verifyDelegation(
     selection,
     // As the primary committed them: this process decides nothing.
     new Map([...stored].map(([id, a]) => [id, a.delegated ? a : { ...a, review: null }])),
+    policiesOf(state),
   );
   if (expected !== undefined && plan.authority !== expected) {
     throw new Error("the feed approvals changed during ingest handover; use a stop-first start");

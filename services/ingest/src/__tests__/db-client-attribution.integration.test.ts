@@ -123,8 +123,8 @@ describe("database client attribution", () => {
     ]);
   });
 
-  it("omits the API pool and tightens writer/maintenance caps in the feeds role", async () => {
-    vi.stubEnv("OPENCONDITIONS_INGEST_ROLE", "feeds");
+  it("omits the API pool and tightens writer/maintenance caps in the heavy role", async () => {
+    vi.stubEnv("OPENCONDITIONS_INGEST_ROLE", "heavy");
     const { sql, apiSql, maintenanceSql, claimsSql } = (
       await import("../db.js")
     ).openIngestDatabase();

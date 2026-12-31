@@ -327,7 +327,7 @@ function startFeedScheduler({
     sql,
     maintenanceSql,
     new FeedStatusStore(),
-    testPlan(feeds, { role: "feeds" }),
+    testPlan(feeds, { role: "heavy" }),
     {
       ...options,
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),

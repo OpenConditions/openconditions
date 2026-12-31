@@ -4,8 +4,9 @@ import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcquisitionRefused, permitAcquisition } from "../acquisition/permit.js";
-import { nextApprovals, planAcquisition, requiredReview } from "../acquisition/plan.js";
+import { nextState, planAcquisition, requiredReview } from "../acquisition/plan.js";
 import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
+import { NO_STATE } from "../acquisition/stored.js";
 import { loadIngestCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { fetchCell } from "../on-demand/fetch-cell.js";
@@ -58,7 +59,7 @@ function planOf(ids: string[], env: NodeJS.ProcessEnv = {}) {
     OPENCONDITIONS_INGEST_FEEDS: entries.join(","),
     ...env,
   });
-  return planAcquisition(selection, nextApprovals(selection, new Map()));
+  return planAcquisition(selection, nextState(selection, NO_STATE).approvals, new Map());
 }
 
 /** Every way out of the process, each recorded: statements, requests and lookups. */

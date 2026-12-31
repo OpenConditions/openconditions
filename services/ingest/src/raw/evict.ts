@@ -366,10 +366,10 @@ export interface ForgetResult {
 /**
  * Marks evicted the held payloads whose blob is not in `dir`, of `sources`
  * (all with none): the hand-over of an archive no process holds any more,
- * a retired feeds process's removed volume. Run in the primary, with its own
+ * a retired heavy process's removed volume. Run in the primary, with its own
  * directory. A source another live process polls is left, as its blobs lie
  * in that process's archive; each other source's claim is taken for the
- * transaction, so no feeds process starts polling it meanwhile. Each row is
+ * transaction, so no heavy process starts polling it meanwhile. Each row is
  * locked and its blob looked for once more before it is marked, so one a
  * poll archived here since the listing stays. `apply` false only counts.
  */

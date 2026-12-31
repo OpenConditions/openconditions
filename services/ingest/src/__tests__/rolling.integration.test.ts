@@ -124,7 +124,7 @@ function launch(role: string, env: NodeJS.ProcessEnv = {}) {
         OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
         OPENCONDITIONS_INGEST_ROLE: role,
         OPENCONDITIONS_INGEST_FEEDS: entry,
-        ...(role === "feeds" ? { OPENCONDITIONS_INGEST_WORKER_FEEDS: feed } : {}),
+        ...(role === "heavy" ? { OPENCONDITIONS_INGEST_WORKER_FEEDS: feed } : {}),
         OPENCONDITIONS_INGEST_HANDOVER_MS: "60000",
         ...env,
       },
@@ -177,10 +177,10 @@ async function metricsPort() {
   return String(port);
 }
 
-it.each(["primary", "feeds"])(
+it.each(["primary", "heavy"])(
   "serves the replacement %s before handing off its work",
   async (role) => {
-    if (role === "feeds") await delegate();
+    if (role === "heavy") await delegate();
     const first = launch(role);
     expect(await first.ready()).toMatchObject({ status: "ok" });
     await expect
@@ -330,10 +330,10 @@ it("preserves default health and refuses overlap until both processes opt in", a
 
 it("ends a poll that outlives the shutdown budget before yielding its claims", async () => {
   await delegate();
-  const first = launch("feeds", { STALL_POLL: "1" });
+  const first = launch("heavy", { STALL_POLL: "1" });
   await first.ready();
   await expect.poll(first.log, { timeout: 5000 }).toContain("fixture poll started");
-  const next = launch("feeds");
+  const next = launch("heavy");
   expect(await next.ready()).toMatchObject({ work: "standby" });
   first.child.kill("SIGTERM");
   await expect.poll(async () => (await next.ready()).work, { timeout: 15000 }).toBe("active");
@@ -382,7 +382,7 @@ it("waits for a killed owner's database statement before starting its jobs", asy
       BEGIN PERFORM pg_advisory_xact_lock(753159); RETURN NEW; END $$`;
     await db.sql`CREATE TRIGGER stall BEFORE INSERT ON conditions.source_poll_attempt
       FOR EACH ROW EXECUTE FUNCTION conditions.stall_poll()`;
-    const first = launch("feeds");
+    const first = launch("heavy");
     await first.ready();
     const waiting = async () =>
       (
@@ -390,7 +390,7 @@ it("waits for a killed owner's database statement before starting its jobs", asy
       AND database = (SELECT oid FROM pg_database WHERE datname=current_database())`
       ).length;
     await expect.poll(waiting, { timeout: 5000 }).toBe(1);
-    const next = launch("feeds");
+    const next = launch("heavy");
     expect(await next.ready()).toMatchObject({ work: "standby" });
     const [old] = await claims();
     first.child.kill("SIGKILL");
@@ -498,11 +498,11 @@ it("starts without a feed, answers and asks no publisher for anything", async ()
 }, 45_000);
 
 it("starts a worker only on what the primary approved for it", async () => {
-  const early = launch("feeds", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
+  const early = launch("heavy", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
   expect(await early.exited).toBe(1);
   expect(early.log()).toContain("start the primary first");
   await delegate();
-  const worker = launch("feeds", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
+  const worker = launch("heavy", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
   expect(await worker.ready()).toMatchObject({ status: "ok" });
   await expect.poll(async () => (await pollWriters()).length, { timeout: 5000 }).toBeGreaterThan(0);
   // The primary cannot take the feed back, or end its approval, under it.

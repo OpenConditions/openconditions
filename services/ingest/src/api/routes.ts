@@ -1,5 +1,6 @@
 import { readCoverage } from "@openconditions/core";
 import { createJsonSchemaResolver, RECORD_ID_MAX_BYTES } from "@openconditions/model";
+import { readSourceStandings } from "@openconditions/storage";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
 import { registerFeatureRoutes } from "./feature-routes.js";
@@ -77,12 +78,14 @@ export function registerApiRoutes(
   // The list is the same in every scope; `scope` tells a consumer whether
   // the restricted sources it names are served to it.
   app.get("/sources", async (req, reply) => {
-    reply.header("Cache-Control", "public, max-age=300");
+    // It states what a consumer may do now: a cached copy could outlive a withdrawal.
+    reply.header("Cache-Control", "no-cache");
     const at = now();
+    const standings = await readSourceStandings(sql);
     return reply.send({
       generatedAt: at.toISOString(),
       scope: scopeOf(req),
-      sources: deps.catalog ? sourcesOf(deps.catalog, at) : [],
+      sources: deps.catalog ? sourcesOf(deps.catalog, at, standings) : [],
       ...(deps.crowd ? { crowd: crowdSourceOf(deps.crowd) } : {}),
     });
   });

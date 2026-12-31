@@ -500,7 +500,7 @@ export interface SchedulerOptions {
  * Starts one job per feed `plan` has this process poll and, on the primary,
  * the work one process of a deployment runs: the binding queue's drain, the
  * segment-speed refresh, poll-history pruning, the nightly and weekly jobs and
- * the boot rebind. A feeds process's polls leave their binding work queued for
+ * the boot rebind. A heavy process's polls leave their binding work queued for
  * the primary's next drain. The jobs contact no publisher the plan does not
  * name; the catalogue in it is only read for shared settings. Any scheduled feed whose last
  * durable network success and last recorded attempt are absent or at least one

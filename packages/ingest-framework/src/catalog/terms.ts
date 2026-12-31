@@ -425,8 +425,13 @@ const reduced = (before: SourcePolicy, after: SourcePolicy): (DataUse | "shareAl
   ...(after.duties.shareAlike && !before.duties.shareAlike ? (["shareAlike"] as const) : []),
 ];
 
-const sameHold = (a: PolicyHold, b: PolicyHold | null | undefined): boolean =>
-  b != null &&
-  a.shareAlike === b.shareAlike &&
-  a.uses.length === b.uses.length &&
-  a.uses.every((use) => b.uses.includes(use));
+/** Whether two states hold back the same, nothing included. */
+export const sameHold = (
+  a: PolicyHold | null | undefined,
+  b: PolicyHold | null | undefined,
+): boolean =>
+  a == null || b == null
+    ? a == null && b == null
+    : a.shareAlike === b.shareAlike &&
+      a.uses.length === b.uses.length &&
+      a.uses.every((use) => b.uses.includes(use));

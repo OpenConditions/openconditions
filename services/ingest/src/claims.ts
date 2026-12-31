@@ -1,5 +1,5 @@
+import type { IngestRole } from "@openconditions/core/server";
 import type postgres from "postgres";
-import type { IngestRole } from "./ingest-role.js";
 
 export class IngestClaimConflict extends Error {}
 
@@ -21,7 +21,7 @@ export async function claimIngestWork(
       SELECT pg_try_advisory_lock(hashtext('openconditions'), hashtext('ingest-primary')) AS claimed`;
     if (!row?.claimed) {
       throw new IngestClaimConflict(
-        "another primary ingest process runs against this database; a second one needs OPENCONDITIONS_INGEST_ROLE=feeds",
+        "another primary ingest process runs against this database; a second one needs OPENCONDITIONS_INGEST_ROLE=heavy",
       );
     }
   }

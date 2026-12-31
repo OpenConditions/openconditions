@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { coreLog, type RawTier } from "@openconditions/core/server";
 import {
   fsRawPayloadSink,
@@ -5,6 +7,7 @@ import {
   type RawPayloadSink,
   type RawPayloadWriter,
 } from "@openconditions/ingest-framework";
+import { RAW_FORBIDDEN } from "@openconditions/storage";
 import type postgres from "postgres";
 
 /** Where one raw payload came from and how long it may be kept. */
@@ -62,21 +65,25 @@ export function createRawArchive(
     return rows.length > 0;
   }
 
+  /** Indexes a stored payload, unless its source's raw files may be kept no longer: its file goes. */
   async function index(
     meta: CaptureMeta,
     digest: PayloadDigest,
     stored: { storageKey: string; bytesStored: number },
   ) {
-    await sql`
+    const kept = await sql`
       INSERT INTO conditions.raw_payload (source_id, hash, url_key, fetch_id, bytes_raw,
         bytes_stored, first_fetched_at, last_seen_at, seen_count, tier, storage_key)
-      VALUES (${meta.sourceId}, ${digest.sha256}, ${digest.url}, ${meta.fetchId}, ${digest.bytes},
-        ${stored.bytesStored}, ${meta.fetchedAt}, ${meta.fetchedAt}, 1, ${meta.tier},
-        ${stored.storageKey})
+      SELECT ${meta.sourceId}, ${digest.sha256}, ${digest.url}, ${meta.fetchId}::bigint,
+        ${digest.bytes}::bigint, ${stored.bytesStored}::bigint, ${meta.fetchedAt}::timestamptz,
+        ${meta.fetchedAt}::timestamptz, 1, ${meta.tier}, ${stored.storageKey}
+       WHERE NOT EXISTS (SELECT 1 FROM conditions.source s
+                          WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_FORBIDDEN)})
       ON CONFLICT (source_id, hash) DO UPDATE SET
         storage_key = excluded.storage_key, bytes_stored = excluded.bytes_stored,
         last_seen_at = excluded.last_seen_at, seen_count = raw_payload.seen_count + 1,
         tier = excluded.tier, evicted_at = NULL`;
+    if (kept.count === 0) await rm(join(opts.dir, stored.storageKey), { force: true });
   }
 
   const logFailure = (meta: CaptureMeta, err: unknown) =>

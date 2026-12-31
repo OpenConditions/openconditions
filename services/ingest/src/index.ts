@@ -145,7 +145,7 @@ async function boot() {
   await assertStoredCodesRegistered(sql, model);
   logAcquisition(plan, coreLog);
 
-  // A feeds process serves its health only: the primary serves the API.
+  // A heavy process serves its health only: the primary serves the API.
   const app = Fastify(
     primary
       ? {
