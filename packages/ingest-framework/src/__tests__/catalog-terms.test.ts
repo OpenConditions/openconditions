@@ -212,6 +212,15 @@ describe("charging licences", () => {
     expect(r.attributionRequired).toBe(true);
   });
 
+  it("Thailand's DGA licence allows redistribution and says nothing of commercial use", () => {
+    const r = effectiveRights("LicenseRef-DGA-OGL-Thailand");
+    expect(isRestricted(r, CHECKED)).toBe(false);
+    expect(r.redistribution).toBe(true);
+    expect(r.derivedRedistribution).toBe(true);
+    expect(r.commercialUse).toBeNull();
+    expect(r.attributionRequired).toBe(true);
+  });
+
   it.each([
     "LicenseRef-NLR-Developer-Network-Terms",
     "OGDL-Taiwan-1.0",

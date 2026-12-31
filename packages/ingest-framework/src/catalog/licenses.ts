@@ -247,6 +247,22 @@ export const LICENSES: readonly LicenseInfo[] = [
     url: "https://data.gov.tw/license",
     changeNotice: false,
   }),
+  // The licence of data.go.th, granted by the agency that publishes a dataset
+  // there. It lets anyone copy, publish, distribute and process the data for a
+  // lawful purpose, free of charge, and does not mention commercial use.
+  {
+    id: "LicenseRef-DGA-OGL-Thailand",
+    name: "DGA Open Government License (Thailand), version 1.0",
+    url: "https://data.go.th/pages/dga-open-government-license",
+    changeNotice: false,
+    display: true,
+    redistribution: true,
+    derivedRedistribution: true,
+    commercialUse: null,
+    attributionRequired: true,
+    retention: true,
+    shareAlike: false,
+  },
   open({
     id: "LicenseRef-KOGL-Type-1",
     name: "Korea Open Government License Type 1 (공공누리 제1유형: 출처표시)",
