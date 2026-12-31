@@ -36,7 +36,6 @@ import { crossValidateObservation } from "../evidence/crossValidateObservation.j
 import {
   sweepCrossValidate,
   sweepCrossValidateObservations,
-  sweepFederatedCrossValidate,
 } from "../evidence/crossValidateSweep.js";
 import { type PublicContext, redemptionContext, reportEpoch } from "../issuer/context.js";
 import { DEFAULT_ISSUER_NAME } from "../issuer/keys.js";
@@ -47,7 +46,6 @@ import {
   registry,
   reportAs,
   seedFeedSituation,
-  seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
 import {
@@ -141,7 +139,6 @@ beforeAll(async () => {
     })),
   );
   await seedFeedSituation(owner, "feed-1");
-  await seedPeerCrowdReport(owner, "peer-1", [8.7, 49.2]);
   await ensureObservationPartitions(owner, {
     classes: retentionClasses(registry),
     now: new Date("2026-09-22T00:00:00.000Z"),
@@ -502,12 +499,6 @@ describe("the contributions service as its own role", () => {
   it("runs the cross-validation sweeps", async () => {
     clock.now = "2026-07-12T08:05:00.000Z";
     const local = await sweepCrossValidate(contributions, registry, clock.now, sweepLog);
-    const federated = await sweepFederatedCrossValidate(
-      contributions,
-      registry,
-      clock.now,
-      sweepLog,
-    );
     clock.now = "2026-10-01T07:05:00.000Z";
     const readings = await sweepCrossValidateObservations(
       contributions,
@@ -515,7 +506,7 @@ describe("the contributions service as its own role", () => {
       clock.now,
       sweepLog,
     );
-    expect([local.scanned, federated.scanned, readings.scanned]).not.toContain(0);
+    expect([local.scanned, readings.scanned]).not.toContain(0);
     expect(sweepFailures).toEqual([]);
   }, 60_000);
 });

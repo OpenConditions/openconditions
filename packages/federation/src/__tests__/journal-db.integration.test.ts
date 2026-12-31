@@ -131,9 +131,10 @@ describe("ensureJournalEpoch", () => {
     await journalSomething("entry-ahead");
     await sql`
       INSERT INTO conditions.federation_outbox
-        (source_id, operation, record_id, kind, domain, snapshot, txid)
-      VALUES ('some-source', 'liveness', 'some-source', 'liveness', 'roads',
-              ${sql.json({ sourceId: "some-source", polledAt: NOW })}, '900000000000'::xid8)`;
+        (source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+         revision, before, after, snapshot, txid)
+      VALUES ('some-source', 1, 1, 'update', 'situation', ${situationId("ahead")}, 'incident',
+              'roads', 1, '{}', '{}', ${sql.json({ id: situationId("ahead") })}, '900000000000'::xid8)`;
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
     expect(await journalSize(sql)).toBe(0);

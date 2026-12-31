@@ -1,16 +1,11 @@
 /**
- * The subscribing side of peering: keeping this instance subscribed to a
- * pinned peer whose peers record asks to receive it.
- *
- * - `subscribe`: the peer pushes its outbox to this instance's inbox
- *   (`/peer/inbox`) by webhook, advancing its cursor only over pages this
- *   inbox accepted, so the push is gap-free while the subscription stays
- *   active. A subscription the peer turned `push_disabled` after failed
- *   deliveries, or one whose filter differs from the configured one, is
- *   patched back, which resumes the push where it stalled.
- * - `pull`: a `pull` subscription with the pull's filter, so the peer
- *   journals what this instance reads of its outbox (a peer journals only
- *   what some subscription wants).
+ * The subscribing side of the push: keeping this instance subscribed to a
+ * pinned peer whose peers record asks for it (`subscribe`). The peer pushes
+ * its outbox to this instance's inbox (`/peer/inbox`) by webhook. A push only
+ * brings what this instance reads of the peer anyway sooner: it lands under
+ * the grants held, and what no grant covers is dropped. A subscription the
+ * peer turned `push_disabled` after failed deliveries, or one whose filter
+ * differs from the configured one, is patched back.
  *
  * A subscription at a peer is a lease the peer ends unless it is renewed;
  * the upkeep renews a matching one well before it runs out, and creates one
@@ -34,7 +29,7 @@ import { rawEd25519FromMultibase } from "./multibase.js";
 import type { PeerRecord } from "./peers.js";
 import type { RecordFilter } from "./record-filter.js";
 import { sortedKeys } from "./sorted-keys.js";
-import type { DeliveryMode, FederationSubscription } from "./subscriptions.js";
+import type { FederationSubscription } from "./subscriptions.js";
 
 /** What a peers record asks the peer to push. */
 export interface PeerSubscribe {
@@ -44,12 +39,6 @@ export interface PeerSubscribe {
   priorityOnly?: boolean;
 }
 
-/** What a peers record asks to read of the peer's outbox by pull. */
-export interface PeerPull {
-  /** The filter of the pull and of the subscription that has the peer journal it. */
-  filter: RecordFilter;
-}
-
 /**
  * How long before its stated lease runs out a matching subscription at a peer
  * is renewed, in seconds: 15 days, half the lease, so an hourly upkeep that
@@ -57,13 +46,12 @@ export interface PeerPull {
  */
 export const SUBSCRIPTION_RENEW_BEFORE_SEC = 15 * 86_400;
 
-/** The subscription this instance wants at a peer. */
+/** The webhook subscription this instance wants at a peer. */
 export interface WantedSubscription {
-  deliveryMode: Exclude<DeliveryMode, "sse">;
   filter: RecordFilter;
   priorityOnly: boolean;
-  /** The webhook's target; null for a pull subscription. */
-  inboxUrl: string | null;
+  /** The webhook's target. */
+  inboxUrl: string;
 }
 
 export type EnsureSubscriptionOutcome =
@@ -166,8 +154,7 @@ async function failure(res: Response, what: string): Promise<{ ok: false; reason
 
 /** Whether a peer's subscription is the one wanted, as far as it is this instance's to say. */
 const sameTarget = (held: FederationSubscription, want: WantedSubscription) =>
-  held.deliveryMode === want.deliveryMode &&
-  (want.deliveryMode === "pull" || held.inboxUrl === want.inboxUrl);
+  held.deliveryMode === "webhook" && held.inboxUrl === want.inboxUrl;
 
 /** Whether a held subscription's lease, as the peer states it, still has long to run at `now`. */
 function leaseLasts(held: FederationSubscription, now: string): boolean {
@@ -177,7 +164,7 @@ function leaseLasts(held: FederationSubscription, now: string): boolean {
 
 /**
  * Makes sure `peer` holds the subscription this instance wants: creates it
- * when the peer holds none of its mode (and, for a webhook, to this inbox),
+ * when the peer holds none to this inbox,
  * patches one whose filter or priority differs or whose push the peer
  * disabled, renews a matching one whose lease has
  * {@link SUBSCRIPTION_RENEW_BEFORE_SEC} or less to run (or states none), and
@@ -192,8 +179,8 @@ export async function ensurePeerSubscription(
   const url = peerRouteUrl(peer, "/peer/subscriptions");
   const desired = {
     filter: want.filter,
-    deliveryMode: want.deliveryMode,
-    ...(want.inboxUrl === null ? {} : { inboxUrl: want.inboxUrl }),
+    deliveryMode: "webhook",
+    inboxUrl: want.inboxUrl,
     priorityOnly: want.priorityOnly,
   };
   try {

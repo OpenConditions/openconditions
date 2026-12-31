@@ -1459,9 +1459,6 @@ importers:
       '@openconditions/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@openconditions/federation':
-        specifier: workspace:*
-        version: link:../../packages/federation
       '@openconditions/ingest-framework':
         specifier: workspace:*
         version: link:../../packages/ingest-framework
@@ -1508,6 +1505,9 @@ importers:
 
   services/federation:
     dependencies:
+      '@openconditions/contrib-core':
+        specifier: workspace:*
+        version: link:../../packages/contrib-core
       '@openconditions/contributions-api':
         specifier: workspace:*
         version: link:../contributions-api
@@ -1526,9 +1526,6 @@ importers:
       '@openconditions/model-registry':
         specifier: workspace:*
         version: link:../../packages/model-registry
-      '@openconditions/publishers':
-        specifier: workspace:*
-        version: link:../../packages/publishers
       '@openconditions/storage':
         specifier: workspace:*
         version: link:../../packages/storage

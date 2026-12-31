@@ -201,7 +201,7 @@ export async function poll(
   });
 }
 
-export const place = (lon: number, lat: number) => ({
+const place = (lon: number, lat: number) => ({
   geometry: { type: "Point", coordinates: [lon, lat] },
   extent: "point",
   geometryOrigin: "source",

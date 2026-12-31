@@ -43,7 +43,15 @@ export interface TakenItem {
   series?: Rec;
 }
 
-export type Admitted = { ok: true; item: TakenItem } | { ok: false; id: string; reason: string };
+export type Admitted =
+  | { ok: true; item: TakenItem }
+  | {
+      ok: false;
+      id: string;
+      reason: string;
+      /** Nothing is wrong with the record: the grant does not cover it. */
+      uncovered?: true;
+    };
 
 export interface ItemSource {
   origin: string;
@@ -98,7 +106,9 @@ export function admitItem(
   const shown = projectRecord(record as unknown as PublishedRecord, from.selection, {
     federateExtras: true,
   });
-  if (shown === undefined) return refuse("the grant does not cover the record");
+  if (shown === undefined) {
+    return { ok: false, id, reason: "the grant does not cover the record", uncovered: true };
+  }
   const geometry = orNull(get(record, "location", "geometry"));
   const implausible = geometry === null ? [] : (ctx.implausible?.(geometry) ?? []);
   if (implausible.length > 0) return refuse(`implausible geometry: ${implausible.join(", ")}`);

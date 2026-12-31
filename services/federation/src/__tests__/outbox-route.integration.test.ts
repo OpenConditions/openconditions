@@ -1,7 +1,7 @@
 import { SecretsKey } from "@openconditions/core/server";
 import type {
   InstanceKey,
-  RecordOutboxEntry,
+  OutboxEntry,
   OutboxPage as WireOutboxPage,
 } from "@openconditions/federation";
 import {
@@ -37,11 +37,11 @@ const resources = suiteResources();
 const NOW = "2026-07-13T12:00:00.000Z";
 const OUTBOX_URL = "https://conditions.example.org/peer/outbox";
 
-/** A served page of records: these tests ask for no source's liveness. */
-type OutboxPage = Omit<WireOutboxPage, "orderedItems"> & { orderedItems: RecordOutboxEntry[] };
+/** A served page of records. */
+type OutboxPage = Omit<WireOutboxPage, "orderedItems"> & { orderedItems: OutboxEntry[] };
 
 /** The wire-encoded composite cursor of a served entry. */
-function cursorOf(entry: RecordOutboxEntry): string {
+function cursorOf(entry: OutboxEntry): string {
   return encodeOutboxCursor({ txid: entry.txid, seq: entry.seq });
 }
 
@@ -117,11 +117,11 @@ describe("GET /peer/outbox", () => {
       expect(ids(firstPage)).toEqual([situationId("route-a")]);
       expect(firstPage.next).toContain(`after=${firstPage.highWaterMark}`);
       expect(firstPage.next).toContain("limit=1");
-      const live = await app.inject({
+      const filtered = await app.inject({
         method: "GET",
-        url: "/peer/outbox?limit=1&sourceLiveness=true",
+        url: "/peer/outbox?limit=1&kinds=incident",
       });
-      expect((live.json() as OutboxPage).next).toContain("sourceLiveness=true");
+      expect((filtered.json() as OutboxPage).next).toContain("kinds=incident");
 
       const second = await app.inject({
         method: "GET",
@@ -174,12 +174,11 @@ describe("GET /peer/outbox", () => {
       });
       expect(ids(otherDomain.json() as OutboxPage)).toEqual([]);
 
-      // Naming properties narrows to the observations named: no situation passes.
-      const properties = await app.inject({
-        method: "GET",
-        url: "/peer/outbox?properties=traffic.speed",
-      });
-      expect(ids(properties.json() as OutboxPage)).toEqual([]);
+      // A reading has no entry, so asking for them is refused rather than answered with nothing.
+      for (const query of ["properties=traffic.speed", "classes=observation"]) {
+        const readings = await app.inject({ method: "GET", url: `/peer/outbox?${query}` });
+        expect(readings.statusCode, query).toBe(400);
+      }
     } finally {
       await app.close();
     }
@@ -259,7 +258,7 @@ describe("GET /peer/outbox", () => {
   it("changes the signed page and ETag when maxAgeSec expires a record at the same cursor", async () => {
     let now = NOW;
     const fetchedAt = new Date(Date.parse(NOW) - 59_000).toISOString();
-    await seed("route-age", { fetchedAt, recordedAt: fetchedAt });
+    await seed("route-age", { fetchedAt });
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => now });
     try {
       const path = "/peer/outbox?maxAgeSec=60";
@@ -564,7 +563,12 @@ describe("GET /peer/outbox — rate limits", () => {
   /** Two journal reads a minute at tier 0, three above it. */
   const tight = () =>
     createInMemoryRateLimiter({
-      policyForTier: (tier) => ({ inboxPerMin: 1000, backfillPerMin: tier === 0 ? 2 : 3 }),
+      policyForTier: (tier) => ({
+        inbox: 1000,
+        read: tier === 0 ? 2 : 3,
+        walk: 1,
+        control: 1,
+      }),
     });
 
   const anonymous = (
@@ -602,7 +606,7 @@ describe("GET /peer/outbox — rate limits", () => {
     }
   }, 30_000);
 
-  it("draws a signed peer's outbox and backfill reads from one budget, at its pinned tier", async () => {
+  it("draws a signed peer's reads from a budget of its own, at its pinned tier", async () => {
     const peer = await generateInstanceKey(new Date().toISOString());
     const app = await build({
       sql,
@@ -615,14 +619,14 @@ describe("GET /peer/outbox — rate limits", () => {
       const read = async (path: string) =>
         app.inject({ method: "GET", url: path, headers: await signedGet(peer, path) });
       expect((await read("/peer/outbox")).statusCode).toBe(200);
-      expect((await read("/peer/backfill")).statusCode).toBe(200);
+      expect((await read("/peer/outbox?limit=4")).statusCode).toBe(200);
       expect((await read("/peer/outbox?limit=5")).statusCode).toBe(200);
       const before = (await getPeerHealth(sql, "peer-snap"))?.rateViolations ?? 0;
       const over = await read("/peer/outbox?limit=6");
       expect(over.statusCode).toBe(429);
       expect(over.headers["federation-reason"]).toBe("rate-limited");
       expect((await getPeerHealth(sql, "peer-snap"))?.rateViolations).toBe(before + 1);
-      expect((await read("/peer/backfill?limit=6")).statusCode).toBe(429);
+      expect((await read("/peer/outbox")).statusCode).toBe(429);
       // Anonymous readers from the same address keep their own budget.
       expect((await app.inject({ method: "GET", url: "/peer/outbox" })).statusCode).toBe(200);
     } finally {

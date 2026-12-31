@@ -7,7 +7,6 @@ import { type EvidencePolicyResult, evaluateEvidence } from "@openconditions/cor
 import { crowdRulesFor, type Registry } from "@openconditions/model";
 import {
   CROWD_SOURCE_ID,
-  isPeerCopy,
   loadRecords,
   refreshFused,
   type SourcePublication,
@@ -35,8 +34,7 @@ export type EvidenceResult = EvidencePolicyResult & { corroborations: number };
  * replayable ledger, builds the policy from the kind's crowd rules, runs the
  * pure `evaluateEvidence`, and writes back `evidence_state`,
  * `routing_eligible`, `confidence_score`, `corroborations` and the expiry, in
- * `expires_at` and the record's `freshness.expiresAt` alike — a peer's report
- * keeps its stated expiry and lives at least that long here. The expiry is
+ * `expires_at` and the record's `freshness.expiresAt` alike. The expiry is
  * derived, not content: it writes no revision. Evidence that comes out as it
  * was changes nothing; evidence that moved is an event of its own at the
  * revision the report stands at.
@@ -70,14 +68,7 @@ export async function recomputeEvidence(
   const evaluated = await evaluate(tx, "situation", situationId, rules, now);
   if (evaluated === null) return null;
   const { result, corroborations } = evaluated;
-  // A peer's report lives as long as its own instance says (its evidence
-  // there may extend it), longer when the evidence here does, and ends
-  // when the evidence here negates it. Its stated expiry stays the peer's.
-  const stated = isPeerCopy(before);
-  const expiresAt =
-    stated && result.state !== "negated"
-      ? later(result.expiresAt, (before["freshness"] as { expiresAt?: string }).expiresAt)
-      : result.expiresAt;
+  const { expiresAt } = result;
   const evidence = {
     state: result.state,
     confidenceScore: result.confidenceScore,
@@ -87,23 +78,20 @@ export async function recomputeEvidence(
   const changed = await storeEvidence(
     publication,
     CROWD_SOURCE_ID,
-    { situation: situationId, routingEligible: result.routingEligible, stated },
+    { situation: situationId, routingEligible: result.routingEligible },
     { ...evidence, expiresAt },
   );
   if (changed) {
-    const freshness = { ...(before["freshness"] as object), ...(stated ? {} : { expiresAt }) };
+    const freshness = { ...(before["freshness"] as object), expiresAt };
     await publication.journal(CROWD_SOURCE_ID, "situation", [
       { before, after: { ...before, freshness, evidence } },
     ]);
   }
-  return { ...result, expiresAt, corroborations };
+  return { ...result, corroborations };
 }
 
 const originOf = (record: Record<string, unknown>) =>
   (record["provenance"] as { origin?: string } | undefined)?.origin;
-
-const later = (a: string, b: string | undefined) =>
-  b !== undefined && Date.parse(b) > Date.parse(a) ? new Date(b).toISOString() : a;
 
 /**
  * Evaluates one crowd record's ledger under its crowd rules: the evidence

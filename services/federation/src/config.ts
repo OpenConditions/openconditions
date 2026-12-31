@@ -45,7 +45,7 @@ interface EnabledFederationSettings {
   secretsKey: SecretsKey;
   /** This instance's declared peers (public metadata; empty by default). */
   peers: PeerRecord[];
-  /** The static GeoParquet archive URL peers fetch for beyond-window backfill;
+  /** The static GeoParquet archive URL named to readers of what the live window no longer holds;
    *  defaults to `${baseUrl}/archive`. */
   archiveUrl: string;
   /** The registry peers are discovered in, when one is configured. */

@@ -40,23 +40,23 @@ describe("buildActorDocument", () => {
     expect(doc.outbox).toBe("https://conditions.example.org/peer/outbox");
     expect(doc.inbox).toBe("https://conditions.example.org/peer/inbox");
     expect(doc.subscriptions).toBe("https://conditions.example.org/peer/subscriptions");
-    expect(doc.backfill).toBe("https://conditions.example.org/peer/backfill");
+    expect(doc.pull).toBe("https://conditions.example.org/peer");
     expect(doc.stream).toBe("https://conditions.example.org/peer/stream");
     expect(doc.coverage).toEqual({ iso3166: ["NL"], bbox: [3.3, 50.7, 7.2, 53.6] });
-    expect(doc.capabilities.protocolVersion).toBe("0.3");
+    expect(doc.capabilities.protocolVersion).toBe("0.4");
     expect(doc.license).toBe("ODbL-1.0");
     expect(doc.trustTier).toBe(1);
     expect(doc.trustAnchor).toEqual([]);
   });
 
-  it("advertises exactly the outbox, inbox, subscriptions, backfill and stream endpoints", async () => {
+  it("advertises exactly the outbox, inbox, subscriptions, pull and stream endpoints", async () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     const endpoints = Object.entries(doc)
-      .filter(([, value]) => typeof value === "string" && value.includes("/peer/"))
+      .filter(([, value]) => typeof value === "string" && /\/peer(?:\/|$)/.test(value))
       .map(([field]) => field)
       .sort();
-    expect(endpoints).toEqual(["backfill", "inbox", "outbox", "stream", "subscriptions"]);
+    expect(endpoints).toEqual(["inbox", "outbox", "pull", "stream", "subscriptions"]);
     expect("supportedTypes" in doc).toBe(false);
   });
 
@@ -64,7 +64,7 @@ describe("buildActorDocument", () => {
     const key = await generateInstanceKey(NOW);
     const doc = buildActorDocument(config(), [key], VERSIONS);
     expect(doc.capabilities).toEqual({
-      protocolVersion: "0.3",
+      protocolVersion: "0.4",
       convergenceBound: 300,
       schemaVersions: VERSIONS,
       wireFormats: [FEDERATION_JSON],
@@ -74,11 +74,9 @@ describe("buildActorDocument", () => {
         "classes",
         "kinds",
         "domains",
-        "properties",
         "privacyClasses",
         "minEvidenceTier",
         "maxAgeSec",
-        "sourceLiveness",
       ],
     });
     expect(doc.capabilities.deliveryModes).toEqual([...DELIVERY_MODES]);
@@ -166,12 +164,12 @@ describe("parseActorConfig", () => {
     expect(parseActorConfig(cfg)).toEqual(cfg);
   });
 
-  it("accepts only matching legacy versions and advertises the build", () => {
+  it("accepts a stated version only when it is the build's", () => {
     const parse = (extra: object) =>
       parseActorConfig({ ...config(), capabilities: { convergenceBound: 300, ...extra } });
-    expect(parse({ protocolVersion: "0.3", protocolVersions: ["0.3"] })).toEqual(config());
+    expect(parse({ protocolVersion: "0.4", protocolVersions: ["0.4"] })).toEqual(config());
     expect(() => parse({ protocolVersion: "1.0" })).toThrow(/protocolVersion/);
-    expect(() => parse({ protocolVersion: "0.3", protocolVersions: ["0.3", "0.4"] })).toThrow(
+    expect(() => parse({ protocolVersion: "0.4", protocolVersions: ["0.4", "0.5"] })).toThrow(
       /protocolVersions/,
     );
   });
@@ -192,7 +190,7 @@ describe("parseActorConfig", () => {
     expect(() => parseActorConfig({ ...config(), baseUrl: "ftp://nope" })).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), trustTier: 3 })).toThrow(TypeError);
     expect(() =>
-      parseActorConfig({ ...config(), capabilities: { protocolVersion: "0.3" } }),
+      parseActorConfig({ ...config(), capabilities: { protocolVersion: "0.4" } }),
     ).toThrow(TypeError);
   });
 

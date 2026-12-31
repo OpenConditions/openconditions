@@ -156,6 +156,7 @@ describe("bilateral-pin bootstrap without the registry", () => {
     );
     const actor = {
       id: "https://nl.example.org/.well-known/openconditions/actor.json",
+      instanceId: "openmapx-nl",
       publicKey: [
         {
           id: pinned,
@@ -184,6 +185,7 @@ describe("bilateral-pin bootstrap without the registry", () => {
     const substituted = randomMultibase();
     const actor = {
       id: "https://nl.example.org/.well-known/openconditions/actor.json",
+      instanceId: "openmapx-nl",
       publicKey: [
         {
           id: substituted,

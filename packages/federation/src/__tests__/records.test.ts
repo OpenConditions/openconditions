@@ -17,8 +17,8 @@ import {
   applyRecordFilter,
   type FederatedRecord,
   OUTBOX_CURSOR_START,
+  type OutboxEntry,
   outboxEtag,
-  type RecordOutboxEntry,
   readInboundEntry,
 } from "../index.js";
 
@@ -26,6 +26,7 @@ const registry = buildRegistry(productionModules);
 const PEER = "peer.example.net";
 const NOW = "2026-10-01T12:00:00Z";
 const KEY = "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY";
+const EPOCH = "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514";
 
 function sealed(draft: Record<string, unknown>, instanceId = PEER): FederatedRecord {
   const result = sealRecord(registry, draft, { instanceId, revision: 1, recordedAt: NOW });
@@ -123,16 +124,19 @@ function evseReading(instant: string) {
   return sealed({ id: observationId("de-bw-ocpdb", draft as never), ...draft });
 }
 
-const entry = (record: FederatedRecord, seq: number): RecordOutboxEntry => ({
+const entry = (record: FederatedRecord, seq: number): OutboxEntry => ({
   seq,
   txid: "1000",
+  sourceId: record.provenance.sourceId,
+  sourceEpoch: EPOCH,
+  version: seq,
+  ordinal: 0,
   operation: "create",
   recordClass: record.class,
   recordId: record.id,
   canonicalId: null,
   kind: record.kind,
   domain: record.domain,
-  ...(record.property === undefined ? {} : { property: record.property }),
   createdAt: NOW,
   record,
 });
@@ -218,10 +222,9 @@ describe("the subscriber filter on records", () => {
     expect(out.every((e) => e.tombstone === true)).toBe(true);
   });
 
-  it("filters by class, kind, domain and property, from the journal's columns", () => {
+  it("filters by class, kind and domain, from the journal's columns", () => {
     expect(ids({ kinds: ["closure"] })).toEqual([1]);
     expect(ids({ classes: ["observation"] })).toEqual([]);
-    expect(ids({ properties: ["charging.evse_status"] })).toEqual([]);
     expect(ids({ domains: ["roads"] })).toEqual([1, 3]);
     expect(ids({ domains: ["hazards"] })).toEqual([]);
   });
@@ -233,15 +236,6 @@ describe("the subscriber filter on records", () => {
     const withReporter = entry(crowdAccident("corroborated"), 5);
     const [out] = applyRecordFilter([withReporter], undefined, NOW);
     expect(out!.record!.provenance.reporter).toBeUndefined();
-  });
-
-  it("ages a reading by when it was journalled: a state stated days ago, changed now, passes", () => {
-    // Unchanged for two days, first written now.
-    const status = evseReading("2026-09-29T12:00:00Z");
-    const journalled = entry(status, 20);
-    expect(applyRecordFilter([journalled], { maxAgeSec: 3600 }, NOW)).toHaveLength(1);
-    const old = { ...journalled, createdAt: "2026-09-29T12:00:00Z" };
-    expect(applyRecordFilter([old], { maxAgeSec: 3600 }, NOW)).toEqual([]);
   });
 
   it("keeps ETag filter keys canonical while preserving the order of array values", () => {
@@ -268,7 +262,7 @@ describe("the subscriber filter on records", () => {
   it("filters by age and box, and always passes a retraction", () => {
     expect(ids({ maxAgeSec: 1800 })).toEqual([3]);
     expect(ids({ bbox: [5, 52, 6, 53] })).toEqual([]);
-    const retraction: RecordOutboxEntry = {
+    const retraction: OutboxEntry = {
       ...entries[0]!,
       seq: 9,
       operation: "delete",
@@ -371,52 +365,62 @@ describe("receiving a peer's record", () => {
 
 describe("reading a peer's outbox entry", () => {
   const head = {
-    seq: 7,
-    txid: "812",
+    sourceId: "nl-ndw-events",
+    sourceEpoch: EPOCH,
+    version: 7,
     recordClass: "situation",
     recordId: "oc:situation:nl-ndw-events:SIT-1",
-    canonicalId: "c".repeat(64),
   };
 
-  it("reads a change with its record and a retraction with its reason and revision", () => {
+  it("reads a change with its record and a retraction with its reason", () => {
     const record = feedClosure();
-    expect(readInboundEntry({ ...head, operation: "update", record })).toEqual({
-      ok: true,
-      entry: { ...head, operation: "update", record },
-    });
+    expect(readInboundEntry({ ...head, seq: 7, txid: "812", operation: "update", record })).toEqual(
+      {
+        ok: true,
+        entry: { ...head, operation: "update", record },
+      },
+    );
     expect(
       readInboundEntry({
         ...head,
         operation: "delete",
         tombstone: true,
-        reason: "withdrawn",
-        revision: 4,
+        reason: "expired",
       }),
-    ).toEqual({
+    ).toEqual({ ok: true, entry: { ...head, operation: "delete", reason: "expired" } });
+    expect(readInboundEntry({ ...head, operation: "delete", reason: "erased" })).toEqual({
       ok: true,
-      entry: { ...head, operation: "delete", reason: "withdrawn", revision: 4 },
-    });
-    expect(
-      readInboundEntry({ ...head, operation: "delete", reason: "erased", revision: 1 }),
-    ).toEqual({
-      ok: true,
-      entry: { ...head, operation: "delete", reason: "withdrawn", revision: 1 },
+      entry: { ...head, operation: "delete", reason: "withdrawn" },
     });
   });
 
-  it("refuses a retraction without the revision it ended at, but never an erasure", () => {
-    for (const revision of [undefined, 0, 1.5, "2"]) {
+  it("refuses an entry that does not say its place among the changes of its source", () => {
+    for (const broken of [
+      { sourceId: "" },
+      { sourceEpoch: undefined },
+      { version: 0 },
+      { version: 1.5 },
+      { version: "7" },
+    ]) {
       expect(
-        readInboundEntry({ ...head, operation: "delete", reason: "withdrawn", revision }),
-      ).toEqual({
-        ok: false,
-        recordId: head.recordId,
-        reason: "a delete carries the revision the record ended at",
-      });
-      expect(
-        readInboundEntry({ ...head, operation: "delete", reason: "rights_revoked", revision }),
-      ).toEqual({ ok: true, entry: { ...head, operation: "delete", reason: "rights_revoked" } });
+        readInboundEntry({ ...head, ...broken, operation: "delete", reason: "withdrawn" }),
+      ).toEqual({ ok: false, recordId: head.recordId, reason: "malformed entry" });
     }
+  });
+
+  it("refuses a change that carries another record than it names", () => {
+    expect(
+      readInboundEntry({
+        ...head,
+        recordId: "oc:situation:nl-ndw-events:SIT-2",
+        operation: "update",
+        record: feedClosure(),
+      }),
+    ).toEqual({
+      ok: false,
+      recordId: "oc:situation:nl-ndw-events:SIT-2",
+      reason: "the entry carries another record than it names",
+    });
   });
 
   it("refuses a retraction that carries a record, a change without one, and a malformed entry", () => {
@@ -442,54 +446,6 @@ describe("reading a peer's outbox entry", () => {
       reason: "malformed entry",
     });
     expect(readInboundEntry("x")).toEqual({ ok: false, reason: "malformed entry" });
-  });
-
-  it("reads a source's liveness, and refuses one without a source or a time", () => {
-    const liveness = {
-      seq: 8,
-      txid: "813",
-      operation: "liveness",
-      sourceId: "nl-ndw-flow",
-      domain: "roads",
-      polledAt: "2026-10-01T10:00:00+02:00",
-      createdAt: "2026-10-01T08:00:01.000Z",
-    };
-    expect(readInboundEntry(liveness)).toEqual({
-      ok: true,
-      entry: {
-        seq: 8,
-        txid: "813",
-        operation: "liveness",
-        sourceId: "nl-ndw-flow",
-        polledAt: "2026-10-01T08:00:00.000Z",
-      },
-    });
-    for (const broken of [
-      { ...liveness, sourceId: "" },
-      { ...liveness, polledAt: "yesterday" },
-      { ...liveness, seq: "8" },
-    ]) {
-      expect(readInboundEntry(broken)).toEqual({ ok: false, reason: "malformed liveness entry" });
-    }
-  });
-
-  it("reads the cadence a liveness states, and ignores one it cannot hold", () => {
-    const liveness = {
-      seq: 8,
-      txid: "813",
-      operation: "liveness",
-      sourceId: "nl-ndw-flow",
-      polledAt: "2026-10-01T08:00:00.000Z",
-    };
-    expect(readInboundEntry({ ...liveness, cadenceSec: 3600 })).toMatchObject({
-      ok: true,
-      entry: { cadenceSec: 3600 },
-    });
-    for (const cadenceSec of [0, -60, 1.5, "60", 8 * 86_400, 2 ** 40]) {
-      const read = readInboundEntry({ ...liveness, cadenceSec });
-      expect(read.ok).toBe(true);
-      expect((read as { entry: object }).entry).not.toHaveProperty("cadenceSec");
-    }
   });
 });
 

@@ -4,7 +4,6 @@ import { contentHash, observationId, sealRecord } from "@openconditions/model";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { openSourcePublication } from "../publication.js";
-import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, firePixel, observationDraft } from "./drafts.js";
 import { historyRegistry } from "./history-registry.js";
@@ -796,28 +795,6 @@ describe("observation writes", () => {
         { observations: [at("s1", "queuing", "2026-10-01T09:00:00Z"), onDemand] },
         complete,
       );
-      // A peer's copy of the same source id, as the federation inbox writes it.
-      const sealed = sealRecord(registry, at("s3", "free_flow", "2026-10-01T09:00:00Z"), {
-        instanceId: "peer.example",
-        revision: 1,
-        recordedAt: FETCHED_AT,
-      });
-      if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-      const peer = {
-        ...sealed.value,
-        provenance: {
-          ...(sealed.value["provenance"] as object),
-          originChain: [
-            { instanceId: "peer.example", viaPeer: "peer.example", receivedAt: FETCHED_AT },
-          ],
-        },
-      };
-      const landed = await writeRecord(
-        sql,
-        { stored: peer },
-        { registry, instanceId: "test.local", now: NOW },
-      );
-      expect(landed.status).not.toBe("rejected");
       const summary = await writeSnapshot(
         sql,
         "nl-ndw-flow",
@@ -833,7 +810,6 @@ describe("observation writes", () => {
       expect(await validity()).toEqual({
         s1: null,
         s2: "2026-10-01T12:00:00.000Z",
-        s3: null,
       });
     });
   });

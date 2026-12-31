@@ -132,9 +132,9 @@ const allowed = [
   // Partitioned observations and their indexes
   /^CREATE TABLE "conditions"\."observation" \([^;]*\) PARTITION BY LIST \("retention_days"\);?$/,
   /^CREATE INDEX "\w+" ON "conditions"\."observation" USING \w+ \("\w+"\);?$/,
-  // Latest observation storage
-  /^ALTER TABLE "conditions"\."observation_latest" SET \([a-z_]+ = [0-9.]+(, [a-z_]+ = [0-9.]+)*\);?$/,
-  /^ALTER TABLE "conditions"\."observation_latest" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
+  // Storage of the readings that change most, this instance's and its peers'
+  /^ALTER TABLE "conditions"\."(?:observation_latest|peer_reading)" SET \([a-z_]+ = [0-9.]+(, [a-z_]+ = [0-9.]+)*\);?$/,
+  /^ALTER TABLE "conditions"\."(?:observation_latest|peer_reading|peer_series)" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
 ];
 
 // The federation journal's first epoch, and the class that has events by default.

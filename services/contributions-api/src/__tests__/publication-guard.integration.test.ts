@@ -1,5 +1,4 @@
 import { type SubClaimType, signReport, signSubClaim } from "@openconditions/contrib-core";
-import { schemaVersions } from "@openconditions/model";
 import {
   ensureObservationPartitions,
   retentionClasses,
@@ -17,12 +16,6 @@ import {
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { applyCorroboration } from "../evidence/corroborate.js";
-import {
-  type InboxContext,
-  ingestFederatedPage,
-  landStatedEntries,
-  retireRecords,
-} from "../federation/inbox.js";
 import { eraseRecord } from "../federation/tombstone.js";
 import { landReport } from "../landing/land.js";
 import { landObservationReport } from "../landing/observation.js";
@@ -32,11 +25,7 @@ import { castObservationVote } from "../subclaim/observationVote.js";
 import { castSubClaimVote } from "../subclaim/vote.js";
 import {
   enrolledKey,
-  feedSituationDraft,
   INSTANCE,
-  PEER,
-  peerCrowdReport,
-  peerRecord,
   recompute,
   registry,
   seedFeedSituation,
@@ -44,10 +33,8 @@ import {
 } from "./crowd-fixtures.integration.js";
 import { chargingPair } from "./facility-fixtures.integration.js";
 
-type Rec = Record<string, unknown>;
-
 /**
- * Every crowd and peer path that changes what a reader sees, run as the
+ * Every crowd path that changes what a reader sees, run as the
  * service runs it, under the guard and again with its stamps kept back.
  */
 const NOW = "2026-10-01T07:00:00.000Z";
@@ -108,47 +95,6 @@ async function vote(cls: "situation" | "observation", claimType: SubClaimType) {
   const cast = cls === "situation" ? castSubClaimVote : castObservationVote;
   expect((await cast(sql, registry, id, claim, LATER)).code).toBe(200);
 }
-
-const inbox = (now = NOW): InboxContext => ({
-  registry,
-  localInstanceId: INSTANCE,
-  peerInstanceId: PEER,
-  peerVersions: schemaVersions(registry),
-  now,
-});
-
-/** An entry of a peer's own record, as its outbox serves it. */
-function entry(record: Rec, end?: { reason: string }): Rec {
-  const { originChain: _chain, ...provenance } = record["provenance"] as Rec;
-  const common = {
-    seq: ++n,
-    txid: "10",
-    recordClass: record["class"],
-    recordId: record["id"],
-    canonicalId: record["canonicalId"],
-    kind: record["kind"],
-    domain: record["domain"],
-    createdAt: NOW,
-  };
-  return end === undefined
-    ? { ...common, operation: "update", record: { ...record, provenance } }
-    : {
-        ...common,
-        operation: "delete",
-        tombstone: true,
-        reason: end.reason,
-        revision: (record["revision"] as number) + 1,
-      };
-}
-const receive = (...orderedItems: Rec[]) =>
-  ingestFederatedPage(sql, { type: "OrderedCollectionPage", orderedItems }, inbox());
-const peers = (local: string, revision = 1) => peerRecord(feedSituationDraft(local), revision);
-const heldAt = async (recordId: string) => {
-  const [row] = await sql<{ revision: number; recorded_at: Date; ended: boolean }[]>`
-    SELECT revision, recorded_at, tombstoned_at IS NOT NULL AS ended
-      FROM conditions.situation WHERE id = ${recordId}`;
-  return { revision: row!.revision, recordedAt: row!.recorded_at.toISOString(), ended: row!.ended };
-};
 
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 4 } });
@@ -266,49 +212,11 @@ const PATHS: Path[] = [
     before: async () => (id = await seedFeedSituation(sql, `erased-${++n}`)),
     act: () => eraseRecord(sql, registry, { class: "situation", id }, LATER, INSTANCE),
   },
-  {
-    name: "a peer's records landing, and one it retracts",
-    changes: ["situation"],
-    act: async () => {
-      const record = peers(`peer-${++n}`);
-      await receive(entry(record));
-      const result = await receive(
-        entry(record, { reason: "cancelled" }),
-        entry(peerCrowdReport(`crowd-${++n}`)),
-      );
-      expect(result).toMatchObject({ accepted: 1, tombstoned: 1, skipped: [] });
-    },
-  },
-  {
-    name: "a peer's stated record, and one it no longer knows",
-    changes: ["situation"],
-    before: async () => {
-      const stated = peers(`stated-${++n}`);
-      id = stated["id"] as string;
-      const unknown = peers(`unknown-${n}`);
-      other = unknown["id"] as string;
-      await receive(entry(stated), entry(unknown));
-    },
-    act: async () => {
-      const stated = entry(peers(id.split(":").at(-1)!, 3));
-      const landed = await landStatedEntries(
-        sql,
-        [stated],
-        new Map([[id, await heldAt(id)]]),
-        inbox(LATER),
-      );
-      expect(landed.updated).toBe(1);
-      const held = new Map([[other, await heldAt(other)]]);
-      expect(await retireRecords(sql, "situation", held, inbox(LATER))).toMatchObject({
-        retired: 1,
-      });
-    },
-  },
 ];
 
 const visible = (changes: readonly GuardedChange[]) => changes.filter((c) => c.shows !== "nothing");
 
-describe("every crowd and peer write a reader can see is published", () => {
+describe("every crowd write a reader can see is published", () => {
   beforeEach(async () => {
     await sql`DELETE FROM conditions.observation_latest WHERE source_id = 'crowd'`;
   });

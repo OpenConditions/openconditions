@@ -14,7 +14,7 @@ import { CROWD_SOURCE_ID } from "./grants.js";
 type Tx = postgres.TransactionSql;
 
 /** How far past the publisher's clock an observation may begin and still be one. */
-export const FUTURE_SKEW_SEC = 60;
+const FUTURE_SKEW_SEC = 60;
 
 /** Rows of an area read before it is given up on proving that none is the source's. */
 const PROBE_ROWS = 2048;
@@ -59,7 +59,7 @@ const ROWS: Record<RecordClass, ClassRows> = {
 };
 
 /** Binds values as they are named, for a statement assembled from parts. */
-export function parameters() {
+function parameters() {
   const values: unknown[] = [];
   return {
     values: values as never[],
@@ -140,7 +140,7 @@ export async function provenApart(
 }
 
 /** What the subscriber last covered, and when. */
-export interface ScanBase {
+interface ScanBase {
   version: number;
   /** Rows after it came later: the subscriber never had them. */
   fence: number;

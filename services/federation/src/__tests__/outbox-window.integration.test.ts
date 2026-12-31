@@ -9,11 +9,11 @@ import type postgres from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ArchiveManifest } from "../archive.js";
 import {
-  BACKFILL_WINDOW_TIER_0_SEC,
-  BACKFILL_WINDOW_TIER_1_SEC,
-  backfillWindowForTier,
-  readBackfill,
-} from "../backfill.js";
+  OUTBOX_WINDOW_TIER_0_SEC,
+  OUTBOX_WINDOW_TIER_1_SEC,
+  outboxWindowForTier,
+  readOutboxWindow,
+} from "../outbox-window.js";
 import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
 import { ownSituation, setOutboxAge, situationId, storeSituation } from "./record-fixtures.js";
 
@@ -59,42 +59,41 @@ async function seed(local: string, msAgo?: number): Promise<void> {
   if (msAgo !== undefined) await setOutboxAge(sql, situationId(local), msAgo, NOW);
 }
 
-const ids = (page: OutboxPage) =>
-  page.orderedItems.map((e) => (e.operation === "liveness" ? e.sourceId : e.recordId));
+const ids = (page: OutboxPage) => page.orderedItems.map((e) => e.recordId);
 
 beforeAll(async () => {
   // Keep reads and the flush of their per-backend statistics on one connection.
-  sql = await dedicatedDatabase(resources, "backfill.integration.test", { max: 1 });
+  sql = await dedicatedDatabase(resources, "outbox-window.integration.test", { max: 1 });
   // Reserve sequence numbers 9 and 10 for the digit-boundary case regardless of test order.
   await sql`ALTER TABLE conditions.federation_outbox ALTER COLUMN seq RESTART WITH 11`;
 }, 120_000);
 
-describe("backfillWindowForTier", () => {
+describe("outboxWindowForTier", () => {
   it("floors Tier 0 at 24 hours", () => {
-    expect(backfillWindowForTier(0)).toEqual({ maxAgeSec: BACKFILL_WINDOW_TIER_0_SEC });
-    expect(BACKFILL_WINDOW_TIER_0_SEC).toBe(86_400);
+    expect(outboxWindowForTier(0)).toEqual({ maxAgeSec: OUTBOX_WINDOW_TIER_0_SEC });
+    expect(OUTBOX_WINDOW_TIER_0_SEC).toBe(86_400);
   });
 
   it("floors Tier 1 at 30 days", () => {
-    expect(backfillWindowForTier(1)).toEqual({ maxAgeSec: BACKFILL_WINDOW_TIER_1_SEC });
-    expect(BACKFILL_WINDOW_TIER_1_SEC).toBe(2_592_000);
+    expect(outboxWindowForTier(1)).toEqual({ maxAgeSec: OUTBOX_WINDOW_TIER_1_SEC });
+    expect(OUTBOX_WINDOW_TIER_1_SEC).toBe(2_592_000);
   });
 
   it("floors Tier 2 at >= 30 days (default equals Tier 1; a longer window widens it)", () => {
-    expect(backfillWindowForTier(2).maxAgeSec).toBeGreaterThanOrEqual(BACKFILL_WINDOW_TIER_1_SEC);
-    expect(backfillWindowForTier(2, 7_776_000).maxAgeSec).toBe(7_776_000);
+    expect(outboxWindowForTier(2).maxAgeSec).toBeGreaterThanOrEqual(OUTBOX_WINDOW_TIER_1_SEC);
+    expect(outboxWindowForTier(2, 7_776_000).maxAgeSec).toBe(7_776_000);
     // A configured window shorter than Tier 1 can never shrink a governance anchor.
-    expect(backfillWindowForTier(2, 3_600).maxAgeSec).toBe(BACKFILL_WINDOW_TIER_1_SEC);
+    expect(outboxWindowForTier(2, 3_600).maxAgeSec).toBe(OUTBOX_WINDOW_TIER_1_SEC);
   });
 });
 
-describe("readBackfill — the tier-bounded time floor", () => {
+describe("readOutboxWindow — the tier-bounded time floor", () => {
   it("serves a Tier-1 peer entries within 30 days and omits older ones", async () => {
     const base = await frontier();
     await seed("bf-t1-recent", 20 * DAY);
     await seed("bf-t1-old", 40 * DAY);
 
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,
@@ -114,7 +113,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await seed("bf-t0-fresh", 2 * HOUR);
     await seed("bf-t0-stale", 2 * DAY);
 
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: base,
       tier: 0,
       now: NOW,
@@ -133,7 +132,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await seed("bf-par-b", 2 * HOUR);
     await seed("bf-par-c", 3 * HOUR);
 
-    const backfill = await readBackfill(sql, {
+    const windowed = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,
@@ -142,20 +141,20 @@ describe("readBackfill — the tier-bounded time floor", () => {
     });
     const outbox = await readOutbox(sql, { after: base, limit: 500 });
 
-    expect(ids(backfill)).toEqual(ids(outbox));
-    expect(ids(backfill)).toEqual(["bf-par-a", "bf-par-b", "bf-par-c"].map(situationId));
-    expect(backfill.highWaterMark).toBe(outbox.highWaterMark);
+    expect(ids(windowed)).toEqual(ids(outbox));
+    expect(ids(windowed)).toEqual(["bf-par-a", "bf-par-b", "bf-par-c"].map(situationId));
+    expect(windowed.highWaterMark).toBe(outbox.highWaterMark);
     // Nothing before the floor after this cursor ⇒ no archive redirect.
-    expect(backfill.beyondWindow).toBeUndefined();
-    expect(backfill.archive).toBeUndefined();
+    expect(windowed.beyondWindow).toBeUndefined();
+    expect(windowed.archive).toBeUndefined();
   }, 30_000);
 
-  it("narrows a backfill page with the subscriber's record filter", async () => {
+  it("narrows a page with the subscriber's record filter", async () => {
     const base = await frontier();
     await storeSituation(sql, ownSituation("bf-filter-works", { kind: "roadworks" }));
     await seed("bf-filter-incident");
 
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,
@@ -170,7 +169,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await seed("bf-before-floor", 45 * DAY);
 
     // The range reaches the archive even if the subscriber excludes situations.
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,
@@ -183,7 +182,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     expect(page.archive).toEqual(ARCHIVE);
 
     // A cursor exactly at the pre-floor entry drops the redirect.
-    const advanced = await readBackfill(sql, {
+    const advanced = await readOutboxWindow(sql, {
       after: encodeOutboxCursor(await frontier()),
       tier: 1,
       now: NOW,
@@ -204,12 +203,12 @@ describe("readBackfill — the tier-bounded time floor", () => {
         FROM generate_series(9, 10) AS n
       RETURNING txid::text`;
     const expected = `${row!.txid}.10`;
-    const page = await readBackfill(sql, { after, tier: 1, now: NOW, archive: ARCHIVE });
+    const page = await readOutboxWindow(sql, { after, tier: 1, now: NOW, archive: ARCHIVE });
     expect(page.beyondWindow).toBe(true);
     expect(page.orderedItems).toEqual([]);
     expect(page.highWaterMark).toBe(expected);
     expect(await frontier()).toEqual({ txid: row!.txid, seq: 10 });
-    const next = await readBackfill(sql, {
+    const next = await readOutboxWindow(sql, {
       after: page.highWaterMark,
       tier: 1,
       now: NOW,
@@ -230,7 +229,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
         FROM generate_series(1, 5000) AS n`;
     await sql`ANALYZE conditions.federation_outbox`;
     const { txid } = await frontier();
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: `${txid}.${Number.MAX_SAFE_INTEGER - 1}`,
       tier: 0,
       now: NOW,
@@ -253,7 +252,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await sql`SET plan_cache_mode = force_generic_plan`;
     try {
       const before = await visits();
-      const next = await readBackfill(sql, { after: page.highWaterMark, tier: 0, now: NOW });
+      const next = await readOutboxWindow(sql, { after: page.highWaterMark, tier: 0, now: NOW });
       expect(next.beyondWindow).toBeUndefined();
       expect(next.highWaterMark).toBe(page.highWaterMark);
       expect((await visits()) - before).toBeLessThan(50);
@@ -268,13 +267,13 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await seed("bf-hidden-2", 41 * DAY);
     const hidden = await frontier();
 
-    const page = await readBackfill(sql, { after: base, tier: 1, now: NOW, archive: ARCHIVE });
+    const page = await readOutboxWindow(sql, { after: base, tier: 1, now: NOW, archive: ARCHIVE });
     expect(page.orderedItems).toEqual([]);
     expect(page.beyondWindow).toBe(true);
     expect(page.next).toBeUndefined();
     expect(page.highWaterMark).toBe(encodeOutboxCursor(hidden));
 
-    const next = await readBackfill(sql, {
+    const next = await readOutboxWindow(sql, {
       after: page.highWaterMark,
       tier: 1,
       now: NOW,
@@ -297,14 +296,14 @@ describe("readBackfill — the tier-bounded time floor", () => {
     const served: string[] = [];
     let cursor = encodeOutboxCursor(base);
     for (let i = 0; i < 10; i++) {
-      const page = await readBackfill(sql, { after: cursor, tier: 1, now: NOW, limit: 1 });
+      const page = await readOutboxWindow(sql, { after: cursor, tier: 1, now: NOW, limit: 1 });
       served.push(...ids(page));
       cursor = page.highWaterMark;
       if (page.next === undefined) break;
     }
     expect(served).toEqual([situationId("bf-mixed-new-1"), situationId("bf-mixed-new-2")]);
     expect(cursor).toBe(encodeOutboxCursor(last));
-    const after = await readBackfill(sql, { after: cursor, tier: 1, now: NOW });
+    const after = await readOutboxWindow(sql, { after: cursor, tier: 1, now: NOW });
     expect(after.beyondWindow).toBeUndefined();
   }, 30_000);
 
@@ -316,7 +315,13 @@ describe("readBackfill — the tier-bounded time floor", () => {
 
     // A Tier-0 floor is 24 hours back; the archive was built 30 hours back,
     // so what changed since lands live and nothing falls between the two.
-    const page = await readBackfill(sql, { after: base, tier: 0, now: NOW, archive, limit: 500 });
+    const page = await readOutboxWindow(sql, {
+      after: base,
+      tier: 0,
+      now: NOW,
+      archive,
+      limit: 500,
+    });
     expect(ids(page)).toContain(situationId("bf-since-archive"));
     expect(ids(page)).not.toContain(situationId("bf-before-archive"));
     expect(page.archive).toEqual(archive);
@@ -328,7 +333,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await seed("bf-out-of-reach", 61 * HOUR);
     // An archive that stopped being built a week ago opens the journal no further.
     const stale = archiveBuiltAt(new Date(Date.parse(NOW) - 7 * DAY).toISOString());
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: base,
       tier: 0,
       now: NOW,
@@ -342,9 +347,9 @@ describe("readBackfill — the tier-bounded time floor", () => {
   it("includes an entry exactly ON the floor (created_at == now - window, consistent with the >= scan)", async () => {
     const base = await frontier();
     // Exactly at the Tier-1 floor: now - 30 days.
-    await seed("bf-on-floor", BACKFILL_WINDOW_TIER_1_SEC * 1000);
+    await seed("bf-on-floor", OUTBOX_WINDOW_TIER_1_SEC * 1000);
 
-    const page = await readBackfill(sql, {
+    const page = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,
@@ -361,9 +366,9 @@ describe("readBackfill — the tier-bounded time floor", () => {
     await seed("bf-gap-1", 1 * HOUR);
     await seed("bf-gap-2", 2 * HOUR);
 
-    const first = await readBackfill(sql, { after: base, tier: 1, now: NOW, limit: 1 });
+    const first = await readOutboxWindow(sql, { after: base, tier: 1, now: NOW, limit: 1 });
     expect(ids(first)).toEqual([situationId("bf-gap-1")]);
-    const second = await readBackfill(sql, {
+    const second = await readOutboxWindow(sql, {
       after: first.highWaterMark,
       tier: 1,
       now: NOW,
@@ -373,7 +378,7 @@ describe("readBackfill — the tier-bounded time floor", () => {
   }, 30_000);
 });
 
-describe("readBackfill — the archive redirect survives the retention prune", () => {
+describe("readOutboxWindow — the archive redirect survives the retention prune", () => {
   it("still flags beyondWindow/archiveUrl for a stale-cursor Tier-1 peer after pruning", async () => {
     const base = await frontier();
     // A row in the SAFETY-MARGIN band: beyond the Tier-1 serve window (30d) so it
@@ -384,7 +389,7 @@ describe("readBackfill — the archive redirect survives the retention prune", (
     await seed("bf-margin-band", 33 * DAY);
     await seed("bf-deep-past", 50 * DAY);
 
-    const before = await readBackfill(sql, {
+    const before = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,
@@ -403,7 +408,7 @@ describe("readBackfill — the archive redirect survives the retention prune", (
     expect(kept).toContain(situationId("bf-margin-band"));
     expect(kept).not.toContain(situationId("bf-deep-past"));
 
-    const after = await readBackfill(sql, {
+    const after = await readOutboxWindow(sql, {
       after: base,
       tier: 1,
       now: NOW,

@@ -118,6 +118,8 @@ export const peerGrant = conditionsSchema.table(
     baseVersion: bigint("base_version", { mode: "number" }),
     baseAt: tstz("base_at"),
     boundaryAt: tstz("boundary_at"),
+    /** The earliest deadline the last walk stated: what the source's next poll has to renew in time. */
+    deadlineAt: tstz("deadline_at"),
     walk: jsonb("walk"),
     /** Something was received at a version past the base's: a push, or a page read after the walk began. */
     ahead: boolean("ahead").notNull().default(false),

@@ -13,9 +13,7 @@ import type { WriteContext } from "./write-records.js";
  * away, a site withdrawn, a point whose state is no longer published. Their
  * reading in effect takes `validUntil` = now, so the read stops extending it
  * by the source's polling, and fusion leaves it out. A later poll that states
- * the series again writes its reading anew. Only this instance's own series
- * end (a peer's copy of the source ends when the peer's ended reading
- * arrives). None does when the poll states fewer than half of the series in
+ * the series again writes its reading anew. None does when the poll states fewer than half of the series in
  * effect, until consecutive complete polls have kept stating that shrink
  * for long enough ({@link noteShrink}): those it withholds are counted.
  */
@@ -32,13 +30,11 @@ export async function endUnstatedSeries(
     .filter((p) => p.retention?.changeOnly)
     .map((p) => p.code);
   type Key = { series_id: string } & Record<"subject_key" | "property" | "qualifier_key", string>;
-  // This instance's own polled series: a peer's copy of the source ends with the peer.
   const held = await tx.unsafe<Key[]>(
     `SELECT l.series_id::text AS series_id, l.subject_key, l.property, l.qualifier_key
        FROM conditions.observation_latest l
       WHERE l.source_id = $1 AND l.access_mode = 'bulk' AND l.property = ANY($2::text[])
-        AND l.template #>> '{provenance,origin}' = 'feed' AND NOT (l.reading ? 'validUntil')
-        AND jsonb_array_length(COALESCE(l.template #> '{provenance,originChain}', '[]'::jsonb)) = 0`,
+        AND l.template #>> '{provenance,origin}' = 'feed' AND NOT (l.reading ? 'validUntil')`,
     [sourceId, changeOnly],
   );
   const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId))).map((r) => r.series_id);
@@ -138,8 +134,7 @@ export async function endUnrestatedTransient(
        FROM conditions.observation_latest l
       WHERE l.source_id = $1 AND l.access_mode = 'bulk' AND l.property = ANY($2::text[])
         AND (l.expires_at IS NULL OR l.expires_at > $3::timestamptz)
-        AND l.template #>> '{provenance,origin}' = 'feed'
-        AND jsonb_array_length(COALESCE(l.template #> '{provenance,originChain}', '[]'::jsonb)) = 0`,
+        AND l.template #>> '{provenance,origin}' = 'feed'`,
     [sourceId, transient, ctx.now],
   );
   const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId)));

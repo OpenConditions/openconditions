@@ -61,7 +61,6 @@ export async function writeObservationsIn(
   drafts: readonly Rec[],
   ctx: ObservationWriteContext,
   rejected: Rejection[],
-  stage: "draft" | "stored" = "draft",
 ): Promise<ObservationCounts> {
   const { tx } = publication;
   const counts: ObservationCounts = {
@@ -88,9 +87,7 @@ export async function writeObservationsIn(
       }
       // Its source's polling, read with it, is how long such a reading holds.
       const draft =
-        stage === "draft" &&
-        input["validUntil"] !== undefined &&
-        validWhilePolled(ctx.registry, input)
+        input["validUntil"] !== undefined && validWhilePolled(ctx.registry, input)
           ? withoutValidity(input)
           : input;
       const key = seriesKeyOf(draft);
@@ -121,18 +118,13 @@ export async function writeObservationsIn(
   const frontiers = await rollupFrontiers(tx);
   lap("readings/group");
   const receipts = receiptCache();
-  // A stored observation (a peer's) was sealed by its own instance and is kept as it is.
-  const seal: Seal =
-    stage === "stored"
-      ? (draft) => ctx.registry.validate(draft)
-      : observationSealer(ctx.registry, {
-          instanceId: ctx.instanceId,
-          revision: 1,
-          recordedAt: ctx.now,
-        });
+  const seal: Seal = observationSealer(ctx.registry, {
+    instanceId: ctx.instanceId,
+    revision: 1,
+    recordedAt: ctx.now,
+  });
   const hash = contentHasher();
-  // A peer's records are compared with their rows as they come.
-  const cache = stage === "draft" ? ctx.latestCache : undefined;
+  const cache = ctx.latestCache;
   const restates = restatesDigest();
   const write = {
     publication,

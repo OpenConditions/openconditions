@@ -19,11 +19,10 @@
  *
  * The filter is a {@link RecordFilter}. Validation is fail-closed: a key the
  * filter does not have is refused, not ignored; a push mode
- * (webhook/sse) demands a NARROW filter (a bbox, a kind, domain, property or
+ * (webhook/sse) demands a NARROW filter (a bbox, a kind, domain or
  * privacy-class allow-list, or a maxAge bound) so a subscriber cannot ask the
- * publisher to firehose its whole journal over a push channel; a subscription
- * that wants observations must name their properties, since flow series change
- * by the tens of thousands every minute; and a webhook demands a public https
+ * publisher to firehose its whole journal over a push channel; readings are
+ * refused, since they have no events; and a webhook demands a public https
  * `inboxUrl` (an SSRF-guarded target — the same egress guard the POST later
  * dials through).
  *
@@ -198,24 +197,20 @@ function validateFilterValues(filter: RecordFilter): void {
     }
   }
 
-  for (const field of ["kinds", "domains", "properties", "privacyClasses"] as const) {
+  for (const field of ["kinds", "domains", "privacyClasses"] as const) {
     if (filter[field] !== undefined) assertStringAllowList(filter[field], `filter.${field}`);
   }
   if (filter.classes !== undefined) {
     assertStringAllowList(filter.classes, "filter.classes");
     const unknown = filter.classes.filter(
-      (c) => !(RECORD_CLASSES as readonly string[]).includes(c),
+      (c) => c === "observation" || !(RECORD_CLASSES as readonly string[]).includes(c),
     );
     if (unknown.length > 0) {
       throw new SubscriptionValidationError(
         "invalid-filter",
-        `filter.classes must name record classes (${RECORD_CLASSES.join(", ")}), not ${unknown.join(", ")}`,
-      );
-    }
-    if (filter.classes.includes("observation") && filter.properties === undefined) {
-      throw new SubscriptionValidationError(
-        "invalid-filter",
-        "a subscription that wants observations must name their properties (filter.properties)",
+        `filter.classes must name classes that have events (${RECORD_CLASSES.filter(
+          (c) => c !== "observation",
+        ).join(", ")}), not ${unknown.join(", ")}`,
       );
     }
   }
@@ -240,14 +235,6 @@ function validateFilterValues(filter: RecordFilter): void {
       );
     }
   }
-
-  const sourceLiveness: unknown = filter.sourceLiveness;
-  if (sourceLiveness !== undefined && typeof sourceLiveness !== "boolean") {
-    throw new SubscriptionValidationError(
-      "invalid-filter",
-      "filter.sourceLiveness must be true or false",
-    );
-  }
 }
 
 /**
@@ -260,7 +247,6 @@ export function filterIsBounded(filter: RecordFilter): boolean {
     filter.bbox !== undefined ||
     filter.kinds !== undefined ||
     filter.domains !== undefined ||
-    filter.properties !== undefined ||
     filter.privacyClasses !== undefined ||
     filter.maxAgeSec !== undefined
   );
@@ -299,7 +285,7 @@ export function validateSubscriptionShape(
     throw new SubscriptionValidationError(
       "over-broad-filter",
       "a webhook/sse subscription needs a bounded filter (a bbox, a kinds, " +
-        "domains, properties or privacyClasses allow-list, or a maxAgeSec " +
+        "domains or privacyClasses allow-list, or a maxAgeSec " +
         "bound) — an unbounded push would firehose the whole journal",
       { ...input.filter, kinds: RECOMMENDED_NARROW_KINDS },
     );

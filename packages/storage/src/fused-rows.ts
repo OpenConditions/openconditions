@@ -186,7 +186,7 @@ const comparable = (record: Rec) => {
  * components) and each fusable property, the per-source rows of every member,
  * mapped through the stored canonical components, and the crowd rows on the
  * canonical subject compete in `fuse`. A feed row's tier is its source's
- * (`conditions.source.tier`; a source the catalogue does not hold, a peer's,
+ * (`conditions.source.tier`; a source the catalogue does not hold,
  * does not fuse here), a crowd row's its evidence; a source is stale when its
  * last successful poll finished at least one freshness window ago (`lastSuccessEnd`; a source with no
  * status row yet has never failed one, and counts as fresh). The winner is

@@ -155,7 +155,7 @@ RETURNS jsonb AS $$
       'corroborations', s.corroborations)) END
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
--- Whether a peer may hold this instance's record `rec_id`, whose source may
+-- Whether the journal may have told of this instance's record `rec_id`, whose source may
 -- be restricted now: it has events, or its class is published and it was
 -- stored by the time its source last turned restricted (events a peer read
 -- while the source was public may since have been pruned). A record stored
@@ -605,15 +605,25 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal,
       conditions.federation_subscription, conditions.federation_blocklist TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
-      conditions.federation_peer_capabilities, conditions.federation_peer_cursor,
-      conditions.federation_peer_health, conditions.federation_source_receipt,
-      conditions.federation_tombstone TO openconditions_federation;
+      conditions.federation_peer_capabilities, conditions.federation_peer_health,
+      conditions.federation_tombstone, conditions.source_authority TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key TO openconditions_federation;
-    GRANT SELECT, DELETE ON conditions.federation_lapsed_copy TO openconditions_federation;
-    -- Admission and reconciliation write peer records, repair revision history
-    -- and refresh the canonical view, including re-keying crowd observations.
-    GRANT SELECT, INSERT, UPDATE ON conditions.situation, conditions.feature, conditions.offer,
-      conditions.source_publication, conditions.binding_queue TO openconditions_federation;
+    -- What it grants peers, and all it receives of them. A walk ends at the last
+    -- position given out in each class, which only the sequence knows.
+    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_grant, conditions.peer_grant,
+      conditions.peer_confirmation, conditions.peer_member, conditions.peer_record,
+      conditions.peer_series, conditions.peer_reading, conditions.peer_event,
+      conditions.peer_event_gap TO openconditions_federation;
+    GRANT SELECT ON conditions.source_confirmation, conditions.situation_position_seq,
+      conditions.feature_position_seq, conditions.offer_position_seq,
+      conditions.observation_latest_series_id_seq TO openconditions_federation;
+    -- What this instance publishes it only reads. The operator's erasure of a
+    -- record of its own is what it writes: the record's end, and the canonical
+    -- view and fused rows without it, crowd readings re-keyed with them.
+    GRANT SELECT, UPDATE ON conditions.situation, conditions.feature, conditions.offer
+      TO openconditions_federation;
+    GRANT SELECT, INSERT, UPDATE ON conditions.source_publication, conditions.binding_queue
+      TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.situation_revision, conditions.feature_revision,
       conditions.offer_revision, conditions.record_relation, conditions.situation_effect,
       conditions.feature_canonical TO openconditions_federation;

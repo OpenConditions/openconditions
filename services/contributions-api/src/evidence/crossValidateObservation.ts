@@ -102,8 +102,7 @@ export async function crossValidateObservation(
 /**
  * The feed series of the subjects a crowd reading's canonical subject stands
  * for: of a feature, every member's (and the member component its canonical
- * component stands for); of a place, the series of that place. Only this
- * instance's own feeds count: a peer's copy is not ours to vouch for. A
+ * component stands for); of a place, the series of that place. A
  * restricted source's series never does: the public evidence state and the
  * reporter's trust a match earns would publish what it holds.
  */
@@ -111,7 +110,6 @@ async function feedSeries(sql: Sql, crowd: CrowdRow): Promise<FeedSeries[]> {
   const own = sql`
     l.source_id NOT IN ('crowd', '@fused', '@fused-public')
     AND l.template #>> '{provenance,origin}' = 'feed'
-    AND jsonb_array_length(COALESCE(l.template #> '{provenance,originChain}', '[]'::jsonb)) = 0
     AND NOT EXISTS (SELECT 1 FROM conditions.source s WHERE s.id = l.source_id AND s.restricted)
     AND l.property = ${crowd.property} AND l.qualifier_key = ${crowd.qualifier_key}`;
   if (crowd.feature_id === null) {

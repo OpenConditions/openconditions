@@ -1,12 +1,11 @@
 /**
  * Fastify app for the federation service — the HTTP face of the instance's
  * federated identity: the discovery surface (Actor document + declared peers
- * under /.well-known/openconditions/), the pull side of the peer exchange
+ * under /.well-known/openconditions/), the public events
  * (GET /peer/outbox — the RFC-9421-signed, monotonic-cursor read over the
- * append-only federation outbox journal), the subscription surface, the
- * INBOX (POST /peer/inbox — the signed webhook target where verified peer
- * events cross the federation trust boundary), and the record state a
- * subscriber compares its copies with (GET /peer/state, POST /peer/records).
+ * append-only federation outbox journal), what peers pull under their grants
+ * (pull-routes.ts), and the push that is kept beside it: the subscription
+ * surface and the INBOX (POST /peer/inbox — the signed webhook target).
  * Exported as build() so tests can fastify.inject; only main.ts listens.
  */
 
@@ -50,14 +49,14 @@ import Fastify, {
 } from "fastify";
 import type postgres from "postgres";
 import { loadArchive } from "./archive.js";
-import { readBackfill } from "./backfill.js";
-import { registerBackfillRoutes } from "./backfill-routes.js";
 import { type FederationSettings, resolveFederationSettings } from "./config.js";
+import { implausibleGeometry } from "./geometry.js";
 import { registerInboxRoutes } from "./inbox-routes.js";
 import { OutboxQueryError, parseOutboxQuery } from "./outbox-query.js";
+import { readOutboxWindow } from "./outbox-window.js";
 import { PeerBook } from "./peer-book.js";
 import { headerStrings, optionalPeer, proxyMtlsContext, respondIfBlocked } from "./peer-request.js";
-import { RECORDS_PATH, registerStateRoutes, STATE_PATH } from "./state-routes.js";
+import { offerOf, PageLane, PULL_ROUTES, registerPullRoutes } from "./pull-routes.js";
 import { registerSubscriptionRoutes } from "./subscription-routes.js";
 import { warnWithheld } from "./withheld.js";
 
@@ -72,9 +71,6 @@ const STREAM_PATH = "/peer/stream";
 
 /** The signed webhook delivery target (the federation trust boundary). */
 const INBOX_PATH = "/peer/inbox";
-
-/** The authenticated, tier-bounded history read (pull outbox with a time floor). */
-const BACKFILL_PATH = "/peer/backfill";
 
 /** The journal's epoch and fence lag. */
 const JOURNAL_STATUS_PATH = "/status/journal";
@@ -97,8 +93,8 @@ export interface BuildOptions {
    * fronting TLS at a proxy inject one that reads the proxy's cert headers.
    */
   mtlsContextFor?: (req: FastifyRequest) => MtlsContext | undefined;
-  /** Called once a peer created or changed a subscription (main seeds the journal). */
-  onSubscribed?: () => void;
+  /** How many pages peers may have made at once; more wait. Default 1. */
+  pagesAtOnce?: number;
   /** The peers as main's upkeep keeps them; defaults to the configured ones and their learned keys. */
   peers?: PeerBook;
 }
@@ -144,16 +140,14 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       ACTOR_WELL_KNOWN_PATH,
       PEERS_WELL_KNOWN_PATH,
       OUTBOX_PATH,
-      BACKFILL_PATH,
       SUBSCRIPTIONS_PATH,
       STREAM_PATH,
-      STATE_PATH,
     ]) {
       app.get(path, async (_req, reply) => {
         return reply.status(404).send({ error: "federation is disabled on this instance" });
       });
     }
-    for (const path of [INBOX_PATH, RECORDS_PATH]) {
+    for (const path of [INBOX_PATH, ...Object.values(PULL_ROUTES)]) {
       app.post(path, async (_req, reply) => {
         return reply.status(404).send({ error: "federation is disabled on this instance" });
       });
@@ -220,14 +214,16 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     return reply.type(FEDERATION_JSON).send(JSON.stringify(doc));
   });
 
-  // What this instance subscribes to or pulls at a peer is its own business.
+  // What this instance reads of a peer, and lets it have, is their business.
   app.get(PEERS_WELL_KNOWN_PATH, async (_req, reply) => {
-    const listed = peers.all().map(({ subscribe: _subscribe, pull: _pull, ...peer }) => peer);
+    const listed = peers
+      .all()
+      .map(({ subscribe: _subscribe, receive: _receive, offer: _offer, ...peer }) => peer);
     return reply.send({ peers: listed });
   });
 
   // One NonceStore guards replay across every signed peer request (the
-  // optionally-authenticated outbox, subscriptions, SSE stream, inbox, backfill).
+  // optionally-authenticated outbox, the pull, subscriptions, SSE stream, inbox).
   const peerAuth = {
     peers,
     baseUrl: actorConfig.baseUrl,
@@ -235,7 +231,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
   };
 
-  // One rate limiter shared by inbox, backfill and outbox so a peer's
+  // One rate limiter shared by the inbox, the pull and the outbox so a peer's
   // sustained-overrun tier downgrade is consistent across the transport
   // surfaces. In-memory = single-instance; a multi-replica deployment would
   // back it with Redis.
@@ -247,7 +243,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // public Tier-0 snapshot (last 24h); a signed pinned peer gets its own tier's
     // window. The tier is the PINNED record's, never a client field — an unsigned
     // caller cannot widen its window, so paging the outbox from 0.0 cannot
-    // exfiltrate history past the floor (that is /peer/backfill + the archive).
+    // exfiltrate history past the floor.
     const auth = await optionalPeer(peerAuth, req, reply);
     if (auth.rejected) return reply;
     // A blocked authenticated peer is refused the outbox too (transport control).
@@ -273,12 +269,11 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       );
     }
 
-    // Metered before any journal read, the 304 included. A peer's outbox and
-    // backfill reads are the two halves of one journal read and draw on one
-    // budget; an anonymous reader gets the tier-0 budget per client address.
+    // Metered before any journal read, the 304 included, with the pages a peer
+    // pulls; an anonymous reader gets the tier-0 budget per client address.
     const rate = rateLimiter.check(
       auth.peerId ?? anonymousRateKey(req.ip),
-      "backfill",
+      "read",
       tier,
       1,
       Date.parse(now()),
@@ -319,11 +314,10 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // age filters can change the page without moving its frontier.
     // `limit` and the requester's tier are folded
     // into the ETag: a different page size or window is a different
-    // representation, not a false 304. The page is the tier-bounded live tail —
-    // the SAME composite-cursor primitive as /peer/backfill (shared tier floor);
-    // an after-cursor before the floor redirects to the static archive.
+    // representation, not a false 304. The page is the tier-bounded live tail;
+    // an after-cursor before the floor is pointed to the static archive.
     const archive = await loadArchive(sql, archiveUrl);
-    const read = await readBackfill(sql, {
+    const read = await readOutboxWindow(sql, {
       ...parsed,
       tier,
       limit,
@@ -387,16 +381,28 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const route = { ...peerAuth, sql, now };
   registerSubscriptionRoutes(app, {
     ...route,
-    ...(options.onSubscribed !== undefined ? { onSubscribed: options.onSubscribed } : {}),
     ...(allowedHosts !== undefined ? { allowedHosts } : {}),
   });
 
   const metered = { ...route, rateLimiter };
-  registerInboxRoutes(app, { ...metered, registry, localInstanceId: actorConfig.instanceId });
-
-  const signedRead = { ...metered, signingKey };
-  registerBackfillRoutes(app, { ...signedRead, archiveUrl });
-  registerStateRoutes(app, signedRead);
+  registerInboxRoutes(app, {
+    ...metered,
+    registry,
+    localInstanceId: actorConfig.instanceId,
+    implausible: implausibleGeometry,
+  });
+  registerPullRoutes(app, {
+    ...metered,
+    signingKey,
+    lane: new PageLane(options.pagesAtOnce ?? 1),
+    publisher: {
+      sql,
+      key: secretsKey,
+      origin: actorConfig.instanceId,
+      now,
+      offerTo: (audience) => offerOf(peers.find(audience)),
+    },
+  });
 
   return app;
 }

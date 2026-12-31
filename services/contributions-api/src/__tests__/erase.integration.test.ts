@@ -7,7 +7,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import { ERASURE_REASON, eraseRecord, isErased } from "../federation/tombstone.js";
+import { eraseRecord } from "../federation/tombstone.js";
 import { INSTANCE, registry, seedFeedSituation } from "./crowd-fixtures.integration.js";
 import { draftOf, fuelRecords, fuelStation } from "./facility-fixtures.integration.js";
 
@@ -96,7 +96,7 @@ describe("eraseRecord", () => {
     // No revision of the record keeps its content; another record's history stays.
     expect(await history(id)).toEqual([]);
     expect(await history(bystander)).toEqual([1]);
-    expect(row.tombstone_reason).toBe(ERASURE_REASON);
+    expect(row.tombstone_reason).toBe("rights_revoked");
     expect(row.tombstoned_at?.toISOString()).toBe(ERASED_AT);
     expect(row.record["tombstone"]).toEqual({ reason: "rights_revoked", at: ERASED_AT });
     // The row keeps who and what it was, nothing of what it said or where.
@@ -130,9 +130,7 @@ describe("eraseRecord", () => {
     expect(facts).toHaveLength(1);
     expect(facts[0]!.reason).toBe("rights_revoked");
     expect(facts[0]!.tombstoned_at.toISOString()).toBe(ERASED_AT);
-    expect(facts[0]!.expires_at.toISOString()).toBe("2026-08-11T08:00:00.000Z");
-    expect(await isErased(sql, id, LATER)).toBe(true);
-    expect(await isErased(sql, id.replace(":situation:", ":feature:"), LATER)).toBe(false);
+    expect(facts[0]!.expires_at.toISOString()).toBe("2027-08-16T08:00:00.000Z");
 
     // A repeat erasure leaves the original revision, date and journal intact.
     expect(await eraseRecord(sql, registry, { class: "situation", id }, LATER, INSTANCE)).toBe(
@@ -159,7 +157,7 @@ describe("eraseRecord", () => {
     expect(await eraseRecord(sql, registry, { class: "situation", id }, ERASED_AT, INSTANCE)).toBe(
       "erased",
     );
-    expect((await stored(id)).tombstone_reason).toBe(ERASURE_REASON);
+    expect((await stored(id)).tombstone_reason).toBe("rights_revoked");
     // The withdrawn delete stays (it carries no content); the erasure adds its own.
     expect(await journal(id)).toEqual([
       { operation: "delete", revision: 2, tombstone_reason: "withdrawn" },
@@ -193,8 +191,8 @@ describe("eraseRecord", () => {
       "erased",
     );
 
-    // The outbox and backfill serve without a subscription, so the snapshot
-    // must go and the retraction must reach peers that pulled it.
+    // Peers were given it while it was journalled: the snapshot must go and
+    // the retraction must reach them.
     expect(await journal(id)).toEqual([
       { operation: "delete", revision: 2, tombstone_reason: "rights_revoked" },
     ]);

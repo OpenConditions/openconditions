@@ -2,7 +2,7 @@ import {
   expireSubscriptions,
   generateInstanceKey,
   type InstanceKey,
-  type RecordOutboxEntry,
+  type OutboxEntry,
   SUBSCRIPTION_LEASE_SEC,
 } from "@openconditions/federation";
 import type postgres from "postgres";
@@ -112,13 +112,12 @@ describe("subscription CRUD and ownership", () => {
     }
   }, 30_000);
 
-  it("stores a record filter naming classes, kinds and observation properties", async () => {
+  it("stores a record filter naming classes, kinds and domains", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
       const filter = {
-        classes: ["situation", "observation"],
+        classes: ["situation", "feature"],
         kinds: ["closure", "incident"],
-        properties: ["traffic.speed"],
         domains: ["roads"],
         minEvidenceTier: "self_reported",
       };
@@ -208,7 +207,7 @@ describe("subscription validation (422)", () => {
     }
   }, 30_000);
 
-  it("rejects a subscription wanting observations without naming their properties", async () => {
+  it("rejects a subscription wanting readings, which have no events", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
       const res = await post(app, peerA, {
@@ -217,7 +216,7 @@ describe("subscription validation (422)", () => {
       });
       expect(res.statusCode).toBe(422);
       expect(res.json().code).toBe("invalid-filter");
-      expect(res.json().error).toMatch(/properties/);
+      expect(res.json().error).toMatch(/classes that have events.*not observation/);
     } finally {
       await app.close();
     }
@@ -357,7 +356,7 @@ describe("GET /peer/stream — authenticated SSE THROUGH the subscription model"
       expect(snap.event).toBe("record");
       const { cursor, entry } = JSON.parse(snap.data) as {
         cursor: string;
-        entry: RecordOutboxEntry;
+        entry: OutboxEntry;
       };
       expect(cursor).toMatch(/^\d+\.\d+$/);
       expect(snap.id).toBe(cursor);
@@ -825,7 +824,7 @@ interface SseEvent {
 const records = (events: SseEvent[]) =>
   events
     .filter((e) => e.event === "record")
-    .map((e) => (JSON.parse(e.data) as { entry: RecordOutboxEntry }).entry.recordId);
+    .map((e) => (JSON.parse(e.data) as { entry: OutboxEntry }).entry.recordId);
 
 /** Reads SSE frames until `count` events match `predicate` (or a byte timeout). */
 async function readEvents(

@@ -6,12 +6,12 @@
  * the WHOLE page. Individual events inside an authenticated page are
  * skip-and-report: one malformed or unauthorized event (e.g. a third
  * instance's instanceId) is skipped with a named reason and never blocks the
- * rest — the peer advances its push-ack on the returned `maxCursor`.
+ * rest.
  *
- * The body is an OrderedCollectionPage of outbox entries (the exact shape the
- * webhook push and the pull outbox serve); each record lands through the ONE
- * federation inbox (`@openconditions/contributions-api/federation/inbox`), so
- * webhook push and consumer pull share the same trust boundary. Admission
+ * The body is an OrderedCollectionPage of outbox entries, the shape the
+ * webhook push sends. Each entry lands under the grants this instance holds of
+ * the peer (`landPushedPage`), sooner than the pull would have brought it and
+ * with no more say: what no grant covers is dropped. Admission
  * reads the schema versions the peer advertised when its actor document was
  * last verified; until it has been, the page is answered 503 so the peer
  * retries once the instance knows what it runs.
@@ -24,14 +24,12 @@
  */
 
 import {
-  FederatedPageError,
-  ingestFederatedPage,
-} from "@openconditions/contributions-api/federation/inbox";
-import {
   FEDERATION_REASON_HEADER,
   type FederationFailureReason,
+  landPushedPage,
   loadPeerVersions,
   type PeerHealthFailure,
+  PushedPageError,
   recordPeerFailure,
 } from "@openconditions/federation";
 import type { Registry } from "@openconditions/model";
@@ -46,8 +44,10 @@ const CAPABILITIES_RETRY_SEC = 60;
 export interface InboxRouteContext extends MeteredPeerRouteContext {
   /** The running registry peer records are admitted against. */
   registry: Registry;
-  /** This instance's own id (threaded into the ingest's local-row ownership rules). */
+  /** This instance's own id. */
   localInstanceId: string;
+  /** Why a geometry cannot be right; none when it can. */
+  implausible?: (geometry: unknown) => string[];
 }
 
 /**
@@ -133,13 +133,18 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: InboxRouteContext
     }
 
     try {
-      const result = await ingestFederatedPage(ctx.sql, page, {
-        registry: ctx.registry,
-        localInstanceId: ctx.localInstanceId,
-        peerInstanceId: peerId,
-        peerVersions,
-        now: ctx.now(),
-      });
+      const result = await landPushedPage(
+        {
+          sql: ctx.sql,
+          registry: ctx.registry,
+          localInstanceId: ctx.localInstanceId,
+          now: ctx.now,
+          peerVersions,
+          ...(ctx.implausible === undefined ? {} : { implausible: ctx.implausible }),
+        },
+        peerId,
+        page,
+      );
       // A skipped entry is a malformed/unauthorized item inside an authenticated
       // page — a SCHEMA-class health signal, never a truth judgement about the
       // records that DID land.
@@ -148,7 +153,7 @@ export function registerInboxRoutes(app: FastifyInstance, ctx: InboxRouteContext
       }
       return reply.status(200).send(result);
     } catch (err) {
-      if (err instanceof FederatedPageError) {
+      if (err instanceof PushedPageError) {
         return reply.status(400).send({ error: err.message });
       }
       throw err;

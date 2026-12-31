@@ -97,6 +97,10 @@ async function stream(change: Change, resume: "poll" | "drain" = "poll") {
         {
           txid: "10",
           seq,
+          sourceId: "nl-ndw-events",
+          sourceEpoch: "00000000-0000-4000-8000-000000000000",
+          version: seq,
+          ordinal: 1,
           operation: "delete",
           recordClass: "situation",
           recordId: `oc:situation:feed:${seq}`,

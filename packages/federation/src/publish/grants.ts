@@ -30,17 +30,22 @@ export const CROWD_SOURCE_ID = "crowd";
 export const GRANT_TTL_SEC = 7 * 86_400;
 
 /** How long a closed grant is still told of erasures: past the longest event window, so past what its holder keeps. */
-export const CLOSED_GRANT_KEPT_SEC = 60 * 86_400;
+const CLOSED_GRANT_KEPT_SEC = 60 * 86_400;
 
 /** Grants one instance may hold at once. */
-export const MAX_GRANTS_PER_AUDIENCE = 500;
+const MAX_GRANTS_PER_AUDIENCE = 500;
 
-/** How far back a trusted peer reads events. */
+/** How far back a peer reads events unless its trust tier says less. */
 export const EVENT_WINDOW_SEC = 30 * 86_400;
 
 /** What the operator lets one peer have: every public source, or those named. */
 export interface PeerOffer {
   sources?: readonly string[];
+}
+
+/** What a peer is offered, with how far back its trust tier lets it read events. */
+export interface OfferTerms extends PeerOffer {
+  eventWindowSec?: number;
 }
 
 export interface PublisherContext {
@@ -51,8 +56,12 @@ export interface PublisherContext {
   origin: string;
   now: () => string;
   /** What the operator lets a peer have; undefined for one that is no peer. */
-  offerTo: (audience: string) => PeerOffer | undefined;
+  offerTo: (audience: string) => OfferTerms | undefined;
 }
+
+/** How far back `audience` reads events here. */
+export const eventWindowOf = (ctx: PublisherContext, audience: string): number =>
+  ctx.offerTo(audience)?.eventWindowSec ?? EVENT_WINDOW_SEC;
 
 /** What a source is published as, read in one statement with where its publication stands. */
 export interface PublishedSource {
@@ -113,7 +122,7 @@ interface SourceRow {
  * The sources of `ids` as they are published now. A poll is dated by when its
  * attempt finished, as this instance's own readers date it.
  */
-export async function loadPublishedSources(
+async function loadPublishedSources(
   sql: Sql,
   ids: readonly string[],
 ): Promise<Map<string, PublishedSource>> {
@@ -195,7 +204,7 @@ async function journalledClasses(sql: Sql): Promise<Set<RecordClass>> {
 }
 
 /** How long a polled state and a record without a deadline stand after the poll that speaks for them. */
-export function holdsOf(source: Pick<PublishedSource, "cadenceSec" | "freshnessSec">) {
+function holdsOf(source: Pick<PublishedSource, "cadenceSec" | "freshnessSec">) {
   return {
     stateSec: Math.max(MIN_POLLED_VALIDITY_SEC, 2 * source.cadenceSec),
     recordSec: Math.max(7200, 4 * source.cadenceSec, source.freshnessSec),
@@ -242,7 +251,7 @@ function termsOf(ctx: PublisherContext, row: GrantRow, source: PublishedSource):
     projection: "public",
     cadenceSec: source.cadenceSec,
     holds: holdsOf(source),
-    eventWindowSec: EVENT_WINDOW_SEC,
+    eventWindowSec: eventWindowOf(ctx, row.audience),
     rights: {
       digest: source.rightsDigest,
       license: source.license,

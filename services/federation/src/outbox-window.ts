@@ -1,27 +1,23 @@
 /**
- * Tier-bounded backfill — the SAME composite `(txid, seq)` cursor primitive as
- * the live pull (readOutbox), with a LOWER TIME FLOOR on how far back an
- * instance serves history to a peer. The floor is a function of the peer's
- * TRUST TIER (authoritative from the bilateral pin, never a client field):
+ * How far back the outbox is served live: the same composite `(txid, seq)`
+ * cursor as {@link readOutbox}, with a LOWER TIME FLOOR by who reads it.
+ * The floor is a function of the reader's TRUST TIER (authoritative from the
+ * bilateral pin, never a client field):
  *  - Tier 0 (public): the last 24 hours.
  *  - Tier 1 (peered): the last 30 days.
  *  - Tier 2 (governance): >= Tier 1 (30 days, or a configured longer window).
  *
- * WITHIN the window backfill is identical to the outbox pull: same cursor, same
- * gap-freeness, same signed page. BEYOND the window there is no protocol — a
- * request whose range reaches before the floor gets `beyondWindow: true` and
- * the `archive`: the static GeoParquet archive's latest file of each record
- * class (docs/archive.md) with its SHA-256 and size, which the peer fetches
- * and checks against the signed page before it lands the page. So the live
- * exchange stays bounded and the deep past is served by four mirrorable
- * files. The archive holds what was current when its night's build began,
- * so the window reaches back to then, by {@link ARCHIVE_MAX_REACH_MS} at
- * most: what changed between the build and the tier's floor is served live,
- * and nothing falls between.
+ * A request whose range reaches before the floor gets `beyondWindow: true`
+ * and the `archive`: the static GeoParquet archive's latest file of each
+ * record class (docs/archive.md) with its SHA-256 and size. The archive holds
+ * what was current when its night's build began, so the window reaches back to
+ * then, by {@link ARCHIVE_MAX_REACH_MS} at most: what changed between the
+ * build and the tier's floor is served live, and nothing falls between. What
+ * a reader does with the archive is its own business; no instance lands one.
  *
  * The floor is applied as an ADDITIONAL `WHERE created_at >= now - windowSec` on
  * the readOutbox query (via its `minCreatedAt`), composed with the composite
- * cursor and the xmin fence — pre-floor entries are never scanned, so they never
+ * cursor and the xmin fence: pre-floor entries are never scanned, so they never
  * count against the page limit and never break gap-freeness within the window.
  */
 
@@ -39,13 +35,13 @@ import type postgres from "postgres";
 import type { ArchiveManifest } from "./archive.js";
 
 /** Tier 0 (public) serves the last 24 hours. */
-export const BACKFILL_WINDOW_TIER_0_SEC = 86_400;
+export const OUTBOX_WINDOW_TIER_0_SEC = 86_400;
 /** Tier 1 (peered) serves the last 30 days. */
-export const BACKFILL_WINDOW_TIER_1_SEC = 2_592_000;
+export const OUTBOX_WINDOW_TIER_1_SEC = 2_592_000;
 /** Tier 2 (governance) serves at least Tier 1's window (configurable longer). */
-const BACKFILL_WINDOW_TIER_2_SEC = 2_592_000;
+const OUTBOX_WINDOW_TIER_2_SEC = 2_592_000;
 
-export interface BackfillWindow {
+export interface OutboxWindow {
   /** How far back (seconds before `now`) this tier serves live. */
   maxAgeSec: number;
 }
@@ -55,22 +51,22 @@ export interface BackfillWindow {
  * a configured `governanceWindowSec` widens it but can never shrink it below
  * Tier 1 (a governance anchor never sees less history than a plain peer).
  */
-export function backfillWindowForTier(
+export function outboxWindowForTier(
   tier: 0 | 1 | 2,
-  governanceWindowSec: number = BACKFILL_WINDOW_TIER_2_SEC,
-): BackfillWindow {
+  governanceWindowSec: number = OUTBOX_WINDOW_TIER_2_SEC,
+): OutboxWindow {
   switch (tier) {
     case 0:
-      return { maxAgeSec: BACKFILL_WINDOW_TIER_0_SEC };
+      return { maxAgeSec: OUTBOX_WINDOW_TIER_0_SEC };
     case 1:
-      return { maxAgeSec: BACKFILL_WINDOW_TIER_1_SEC };
+      return { maxAgeSec: OUTBOX_WINDOW_TIER_1_SEC };
     case 2: {
       // A non-finite override (NaN/±Infinity) must never reach `new Date`;
       // fall back to the Tier-1 floor, which a governance anchor never dips below.
       const configured = Number.isFinite(governanceWindowSec)
         ? governanceWindowSec
-        : BACKFILL_WINDOW_TIER_2_SEC;
-      return { maxAgeSec: Math.max(configured, BACKFILL_WINDOW_TIER_1_SEC) };
+        : OUTBOX_WINDOW_TIER_2_SEC;
+      return { maxAgeSec: Math.max(configured, OUTBOX_WINDOW_TIER_1_SEC) };
     }
   }
 }
@@ -78,20 +74,16 @@ export function backfillWindowForTier(
 /**
  * The `minCreatedAt` ISO instant for a tier's window: `now - windowSec`. The one
  * place the tier floor is turned into a scan bound, shared by every journal
- * channel (backfill, the public outbox, and the SSE stream) so the tier CEILING
+ * channel (the outbox and the SSE stream) so the tier CEILING
  * is uniform — an entry older than this is unreachable live and lives only in the
  * static archive.
  */
-export function backfillFloorIso(
-  tier: 0 | 1 | 2,
-  now: string,
-  governanceWindowSec?: number,
-): string {
-  const window = backfillWindowForTier(tier, governanceWindowSec);
+export function outboxFloorIso(tier: 0 | 1 | 2, now: string, governanceWindowSec?: number): string {
+  const window = outboxWindowForTier(tier, governanceWindowSec);
   return new Date(Date.parse(now) - window.maxAgeSec * 1000).toISOString();
 }
 
-export interface BackfillQuery {
+export interface OutboxWindowQuery {
   /** Serve entries strictly after this composite cursor; default the start. */
   after?: OutboxCursor | string;
   filter?: RecordFilter;
@@ -102,11 +94,11 @@ export interface BackfillQuery {
   limit?: number;
   /** The latest static archive, which a page names when the request reaches before the window. */
   archive?: ArchiveManifest;
-  /** The collection URL this page is part of; default "/peer/backfill". */
+  /** The collection URL this page is part of; default "/peer/outbox". */
   partOf?: string;
   /** Extra (already-encoded) query-string appended to the `next` link. */
   nextParams?: string;
-  /** Tier-2 window override in seconds; see {@link backfillWindowForTier}. */
+  /** Tier-2 window override in seconds; see {@link outboxWindowForTier}. */
   governanceWindowSec?: number;
 }
 
@@ -128,13 +120,13 @@ function servedFloorIso(tierFloor: string, archive: ArchiveManifest | undefined)
 /** An outbox page plus the beyond-window redirect: when the request's range
  *  reaches before the floor, `beyondWindow` is set and `archive` names the
  *  static archive's file of each class, which covers the pre-floor history. */
-interface BackfillPage extends OutboxPage {
+interface OutboxWindowPage extends OutboxPage {
   beyondWindow?: boolean;
   archive?: ArchiveManifest;
 }
 
-/** A backfill page as read, with the entries withheld from it for their size (never sent). */
-export interface BackfillRead extends BackfillPage {
+/** A page as read, with the entries withheld from it for their size (never sent). */
+export interface OutboxWindowRead extends OutboxWindowPage {
   withheld: WithheldEntry[];
 }
 
@@ -142,7 +134,7 @@ function normalizeCursor(after: OutboxCursor | string | undefined): OutboxCursor
   if (after === undefined) return OUTBOX_CURSOR_START;
   if (typeof after !== "string") return after;
   const cursor = decodeOutboxCursor(after);
-  if (cursor === null) throw new TypeError(`readBackfill: malformed cursor "${after}"`);
+  if (cursor === null) throw new TypeError(`readOutboxWindow: malformed cursor "${after}"`);
   return cursor;
 }
 
@@ -175,7 +167,7 @@ function isPast(a: OutboxCursor, b: OutboxCursor): boolean {
 }
 
 /**
- * Reads one backfill page: the same composite-cursor outbox page, floored to the
+ * Reads one outbox page, floored to the
  * peer's tier window, or to when the archive was built where that is earlier.
  * When the request's range reaches before the floor, the page carries
  * `beyondWindow: true` + the `archive` (the peer fetches the static archive
@@ -192,12 +184,12 @@ function isPast(a: OutboxCursor, b: OutboxCursor): boolean {
  * it is beyond the window again. The page and that entry are read in one
  * snapshot, so they agree on what is settled.
  */
-export async function readBackfill(sql: postgres.Sql, q: BackfillQuery): Promise<BackfillRead> {
+export async function readOutboxWindow(
+  sql: postgres.Sql,
+  q: OutboxWindowQuery,
+): Promise<OutboxWindowRead> {
   const nowIso = q.now ?? new Date().toISOString();
-  const floorIso = servedFloorIso(
-    backfillFloorIso(q.tier, nowIso, q.governanceWindowSec),
-    q.archive,
-  );
+  const floorIso = servedFloorIso(outboxFloorIso(q.tier, nowIso, q.governanceWindowSec), q.archive);
   const after = normalizeCursor(q.after);
 
   return (await sql.begin("isolation level repeatable read", async (tx) => {
@@ -207,12 +199,12 @@ export async function readBackfill(sql: postgres.Sql, q: BackfillQuery): Promise
       ...(q.filter !== undefined ? { filter: q.filter } : {}),
       ...(q.limit !== undefined ? { limit: q.limit } : {}),
       ...(q.nextParams !== undefined ? { nextParams: q.nextParams } : {}),
-      partOf: q.partOf ?? "/peer/backfill",
+      partOf: q.partOf ?? "/peer/outbox",
       minCreatedAt: floorIso,
       now: nowIso,
     });
 
-    const result: BackfillRead = { ...page };
+    const result: OutboxWindowRead = { ...page };
     const preFloor = await lastPreFloorEntry(db, after, floorIso);
     if (preFloor !== null) {
       result.beyondWindow = true;
@@ -228,5 +220,5 @@ export async function readBackfill(sql: postgres.Sql, q: BackfillQuery): Promise
       }
     }
     return result;
-  })) as BackfillRead;
+  })) as OutboxWindowRead;
 }

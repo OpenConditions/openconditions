@@ -8,7 +8,6 @@ import {
 import type postgres from "postgres";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
-import { recordLapsedCopies, restoreLapsedCopies } from "../federation-lapse.js";
 import { publishSources, syncEventPublication } from "../publication.js";
 import { syncSources } from "../sources.js";
 import { sweepRecords } from "../sweep.js";
@@ -288,28 +287,6 @@ const FAMILIES: Family[] = [
       await snapshot(FIRES, { observations: [firePixel(20, 40, T1)] }, ctx(T1));
     },
     act: () => sweep(LATER, 1),
-  },
-  {
-    name: "a peer's copy landed, ended for its silence and brought back",
-    changes: ["situation"],
-    act: async () => {
-      const peer = { ...ctx(T1), instanceId: "peer.example" };
-      const written = await writeRecord(sql, { draft: situationDraft("p") }, peer);
-      expect(written.status).toBe("created");
-      const id = `oc:situation:${EVENTS}:p`;
-      await publishSources(sql, [EVENTS], async (publication) => {
-        await tombstoneRecords(publication, EVENTS, "situation", [id], "expired", {
-          ...ctx(T2),
-          byOwner: true,
-          ownerRevision: 1,
-        });
-        await recordLapsedCopies(publication.tx, "situation", [id], T2);
-      });
-      const restored = await publishSources(sql, [EVENTS], (publication) =>
-        restoreLapsedCopies(publication, registry, "peer.example", EVENTS, ctx(T2)),
-      );
-      expect(restored).toBe(1);
-    },
   },
 ];
 

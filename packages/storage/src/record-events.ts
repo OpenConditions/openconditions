@@ -72,12 +72,6 @@ interface SourceRights {
   federateExtras: boolean;
 }
 
-/** Whether a stored record is a peer's copy: it carries the origin chain of its receipt. */
-export function isPeerCopy(record: Rec): boolean {
-  const chain = (record["provenance"] as Rec | undefined)?.["originChain"];
-  return Array.isArray(chain) && chain.length > 0;
-}
-
 /** Who a source's record may be shown to, null when to nobody: it ended, or may not leave here. */
 function selectionOf(
   cls: RevisionedClass,
@@ -86,7 +80,7 @@ function selectionOf(
 ): SelectionFacts | null {
   if (record === undefined || record["tombstone"] !== undefined || rights.restricted) return null;
   const stated = record as unknown as FederableRecord;
-  if (isPeerCopy(record) || !federationEligible(stated) || !isPublicRecord(stated)) return null;
+  if (!federationEligible(stated) || !isPublicRecord(stated)) return null;
   const evidence = (record["evidence"] as { state?: string } | undefined)?.state;
   // A crowd report claims nothing until its evidence is weighed.
   if ((record["provenance"] as Rec)["origin"] === "crowd" && evidence === undefined) return null;

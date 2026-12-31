@@ -13,6 +13,7 @@ export {
   closeLapsedGrants,
   EVENT_WINDOW_SEC,
   GRANT_TTL_SEC,
+  type OfferTerms,
   type PeerOffer,
   type PublisherContext,
   readProducts,

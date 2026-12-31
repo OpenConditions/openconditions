@@ -1,3 +1,4 @@
+import { erasureKeptUntil } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
 import { sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
@@ -119,6 +120,14 @@ export async function erasedAmong(
     SELECT record_id_hash FROM conditions.federation_tombstone
      WHERE record_id_hash = ANY(${[...byHash.keys()]}::text[])
        AND peer_instance_id IN ('', ${origin}) AND expires_at > ${now}`;
+  if (rows.length > 0) {
+    // Still sent, so still to be kept out: written again only once half its time is over.
+    await tx`
+      UPDATE conditions.federation_tombstone SET expires_at = ${erasureKeptUntil(now)}
+       WHERE record_id_hash = ANY(${rows.map((row) => row.record_id_hash)}::text[])
+         AND peer_instance_id IN ('', ${origin})
+         AND expires_at < ${now}::timestamptz + (${erasureKeptUntil(now)}::timestamptz - ${now}::timestamptz) / 2`;
+  }
   return new Set(rows.flatMap((row) => byHash.get(row.record_id_hash) ?? []));
 }
 
@@ -133,7 +142,10 @@ export const lockReceived = (tx: Tx, origin: string, sourceId: string) =>
 const MAX_DROPPED = 5000;
 
 /** Deletes the records among `items` no grant holds any more. */
-async function dropOrphans(tx: Tx, ended: ReadonlyMap<RecordClass, number[]>): Promise<void> {
+export async function dropOrphans(
+  tx: Tx,
+  ended: ReadonlyMap<RecordClass, number[]>,
+): Promise<void> {
   for (const [cls, items] of ended) {
     const [table, ref] = cls === "observation" ? ["peer_series", "ref"] : ["peer_record", "ref"];
     await tx.unsafe(
@@ -145,7 +157,7 @@ async function dropOrphans(tx: Tx, ended: ReadonlyMap<RecordClass, number[]>): P
   }
 }
 
-const itemSource = (grant: HeldGrant, ctx: PageContext, receivedAt: string): ItemSource => ({
+export const itemSource = (grant: HeldGrant, ctx: PageContext, receivedAt: string): ItemSource => ({
   origin: grant.origin,
   sourceId: grant.source_id,
   selection: grant.selection,
@@ -282,6 +294,20 @@ export async function landCurrentPage(
       }
     }
     await dropOrphans(tx, ended);
+    const deadline = [
+      held.walk.deadline,
+      ...page.intervals.flatMap((i) => (i.renewals ?? []).map((group) => group.expiresAt)),
+      ...intervals.flatMap(({ items }) =>
+        items.map((item) => item.row["expires_at"] as string | null),
+      ),
+    ]
+      .filter(
+        (at): at is string => typeof at === "string" && Date.parse(at) > Date.parse(receivedAt),
+      )
+      .reduce<string | null>(
+        (first, at) => (first === null || Date.parse(at) < Date.parse(first) ? at : first),
+        null,
+      );
     const last = page.intervals.at(-1);
     const refusals = held.walk.refused + refused.length;
     if (page.done === undefined) {
@@ -294,6 +320,7 @@ export async function landCurrentPage(
         through: last?.through ?? held.walk.through,
         refused: refusals,
         ahead,
+        deadline,
       };
       await tx`
         UPDATE conditions.peer_grant
@@ -305,6 +332,7 @@ export async function landCurrentPage(
         ahead,
         refused: refusals,
         receivedAt,
+        deadline,
       });
     }
     return {
@@ -332,6 +360,7 @@ async function finishWalk(
     ahead: boolean;
     refused: number;
     receivedAt: string;
+    deadline: string | null;
   },
 ): Promise<void> {
   if (held.ahead) {
@@ -346,6 +375,7 @@ async function finishWalk(
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
+           deadline_at = COALESCE(${state.deadline}::timestamptz, deadline_at),
            ahead = ${state.ahead}
              OR EXISTS (SELECT 1 FROM conditions.peer_member m
                          WHERE m.grant_ref = ${held.ref} AND m.position IS NULL
@@ -358,7 +388,7 @@ async function finishWalk(
 }
 
 /** Has the grant hold the items, writing no row that says so already. */
-async function joinMembers(
+export async function joinMembers(
   tx: Tx,
   held: HeldGrant,
   cls: RecordClass,

@@ -43,7 +43,7 @@ const lockChoices = (tx: Tx) =>
   tx`SELECT pg_advisory_xact_lock(hashtextextended('conditions.source_authority', 0))`;
 
 /** The ids among `ids` this instance collects itself: a feed it runs, or records of its own it still shows. */
-export async function collectedHere(tx: Tx, ids: readonly string[]): Promise<string[]> {
+async function collectedHere(tx: Tx, ids: readonly string[]): Promise<string[]> {
   const rows = await tx<{ id: string }[]>`
     SELECT q.id FROM unnest(${ids as string[]}::text[]) AS q(id)
      WHERE EXISTS (SELECT 1 FROM conditions.source s JOIN conditions.source_status ss ON ss.source = s.id

@@ -1,4 +1,5 @@
 import {
+  FEDERATION_PROTOCOL_VERSION,
   generateInstanceKey,
   type InstanceKey,
   type MtlsContext,
@@ -15,7 +16,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "../server.js";
 import { routeActor } from "./actor-fixtures.js";
-import { pageOf, peerSituation, registry, situationId } from "./record-fixtures.js";
+import { holdGrant, pageOf, peerSituation, registry, shownSituations } from "./record-fixtures.js";
 import { signed } from "./signed-requests.js";
 
 let db: TestDatabase;
@@ -24,9 +25,19 @@ let mtlsPeer: InstanceKey;
 let plainPeer: InstanceKey;
 
 const ARCHIVE_URL = "https://conditions.example.org/archive";
+/** What the peer without mutual TLS is the origin of. */
+const PLAIN_SOURCE = "nl-rws";
 const PINNED_FINGERPRINT = "AA:BB:CC:DD";
 
 const ACTOR_CONFIG = routeActor();
+
+/** The request for what a peer could be granted, as `audience` asks it. */
+const productsRequest = (audience: string) => ({
+  type: "ProductsRequest",
+  protocol: FEDERATION_PROTOCOL_VERSION,
+  origin: ACTOR_CONFIG.instanceId,
+  audience,
+});
 
 let enabledEnv: Record<string, string>;
 
@@ -51,6 +62,8 @@ beforeAll(async () => {
   const now = new Date().toISOString();
   mtlsPeer = await generateInstanceKey(now);
   plainPeer = await generateInstanceKey(now);
+  await holdGrant(sql, "peer-mtls", "nl-ndw-events");
+  await holdGrant(sql, "peer-plain", PLAIN_SOURCE);
   await storePeerVersions(sql, "peer-mtls", schemaVersions(registry), now);
   await storePeerVersions(sql, "peer-plain", schemaVersions(registry), now);
 
@@ -131,7 +144,7 @@ describe("POST /peer/inbox — the optional mTLS gate under RFC 9421 signing", (
         payload: req.payload,
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json().accepted).toBe(1);
+      expect(res.json().landed).toBe(1);
       expect(await countRows("m4")).toBe(1);
     } finally {
       await app.close();
@@ -171,7 +184,7 @@ describe("POST /peer/inbox — the optional mTLS gate under RFC 9421 signing", (
         {
           seq: 1,
           txid: "150",
-          record: peerSituation("peer-plain", "p1"),
+          record: peerSituation("peer-plain", "p1", 1, PLAIN_SOURCE),
         },
       ]);
       const req = await signed(plainPeer, "POST", "/peer/inbox", page);
@@ -182,22 +195,30 @@ describe("POST /peer/inbox — the optional mTLS gate under RFC 9421 signing", (
         payload: req.payload,
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json().accepted).toBe(1);
-      expect(await countRows("p1")).toBe(1);
+      expect(res.json().landed).toBe(1);
+      expect(await countRows("p1", PLAIN_SOURCE)).toBe(1);
     } finally {
       await app.close();
     }
   }, 30_000);
 });
 
-describe.each(["/peer/backfill", "/peer/outbox"])("GET %s — proxy-aware mTLS", (path) => {
+describe.each([
+  ["GET", "/peer/outbox"],
+  ["POST", "/peer/products"],
+] as const)("%s %s — proxy-aware mTLS", (method, path) => {
+  /** The route's request as `peer` signs it. */
+  const ask = (peer: InstanceKey, subscriber: string) =>
+    signed(peer, method, path, method === "POST" ? productsRequest(subscriber) : undefined);
+
   it("accepts a validly-signed mtlsRequired peer presenting an authorized, pinned cert", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
     try {
-      const req = await signed(mtlsPeer, "GET", path);
+      const req = await ask(mtlsPeer, "peer-mtls");
       const res = await app.inject({
-        method: "GET",
+        method,
         url: path,
+        ...req,
         headers: { ...req.headers, "x-test-cert": "authorized" },
       });
       expect(res.statusCode).toBe(200);
@@ -211,9 +232,9 @@ describe.each(["/peer/backfill", "/peer/outbox"])("GET %s — proxy-aware mTLS",
     async ({ cert, reason }) => {
       const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
       try {
-        const req = await signed(mtlsPeer, "GET", path);
+        const req = await ask(mtlsPeer, "peer-mtls");
         const res = await app.inject({
-          method: "GET",
+          method,
           url: path,
           ...req,
           headers: cert === undefined ? req.headers : { ...req.headers, "x-test-cert": cert },
@@ -230,8 +251,8 @@ describe.each(["/peer/backfill", "/peer/outbox"])("GET %s — proxy-aware mTLS",
   it("leaves a non-mTLS peer unaffected: a valid signature alone passes", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
     try {
-      const req = await signed(plainPeer, "GET", path);
-      const res = await app.inject({ method: "GET", url: path, headers: req.headers });
+      const req = await ask(plainPeer, "peer-plain");
+      const res = await app.inject({ method, url: path, ...req });
       expect(res.statusCode).toBe(200);
     } finally {
       await app.close();
@@ -242,10 +263,11 @@ describe.each(["/peer/backfill", "/peer/outbox"])("GET %s — proxy-aware mTLS",
     const app = await build({ sql, env: enabledEnv, logger: false, mtlsContextFor });
     try {
       // Sign for the bare path but request a different query → signature mismatch.
-      const req = await signed(mtlsPeer, "GET", path);
+      const req = await ask(mtlsPeer, "peer-mtls");
       const res = await app.inject({
-        method: "GET",
+        method,
         url: `${path}?limit=5`,
+        ...req,
         headers: { ...req.headers, "x-test-cert": "authorized" },
       });
       expect(res.statusCode).toBe(401);
@@ -357,11 +379,8 @@ describe("POST /peer/inbox — mTLS a TLS-terminating proxy verified", () => {
   it("accepts the pinned certificate the proxy names, however it writes it", async () => {
     const res = await post("proxy-pinned", { "x-client-cert-sha256": "aabbccdd" });
     expect(res.statusCode).toBe(200);
-    expect(res.json().accepted).toBe(1);
-    expect(
-      await sql`
-        SELECT instance_id FROM conditions.situation WHERE id = ${situationId("proxy-pinned")}`,
-    ).toEqual([{ instance_id: "peer-mtls" }]);
+    expect(res.json().landed).toBe(1);
+    expect(await countRows("proxy-pinned")).toBe(1);
   }, 30_000);
 
   it("refuses a request the proxy names no certificate for, or another one", async () => {
@@ -430,9 +449,7 @@ describe("POST /peer/inbox — mTLS a TLS-terminating proxy verified", () => {
   }, 30_000);
 });
 
-async function countRows(local: string): Promise<number> {
-  const rows = await sql<{ n: string }[]>`
-    SELECT count(*)::text AS n FROM conditions.situation
-    WHERE id = ${situationId(local)}`;
-  return Number(rows[0]!.n);
+/** How many peer situations are shown under an id. */
+async function countRows(local: string, source = "nl-ndw-events"): Promise<number> {
+  return (await shownSituations(sql)).has(`oc:situation:${source}:${local}`) ? 1 : 0;
 }

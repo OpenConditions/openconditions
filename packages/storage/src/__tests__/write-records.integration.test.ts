@@ -600,30 +600,22 @@ describe("writeSnapshot", () => {
     ]);
   });
 
-  it("restores tombstones, takes over peer copies and refreshes unchanged expiry in a partial poll", async () => {
+  it("restores tombstones and refreshes unchanged expiry in a partial poll", async () => {
     const source = "nl-ndw-events";
     const a = situationDraft("a");
     const b = situationDraft("b");
-    const c = situationDraft("c");
     await writeSnapshot(sql, source, { situations: [a, b] }, ctx(T1));
     await writeSnapshot(sql, source, { situations: [b] }, ctx(T2));
-    await writeSnapshot(
-      sql,
-      source,
-      { situations: [c] },
-      { ...ctx(T2, false), instanceId: "peer.example" },
-    );
     const result = await writeSnapshot(
       sql,
       source,
-      { situations: [a, { ...b, freshness: { fetchedAt: T3, expiresAt: T4 } }, c] },
+      { situations: [a, { ...b, freshness: { fetchedAt: T3, expiresAt: T4 } }] },
       ctx(T3, false),
     );
     expect(result.counts.situation).toEqual({
       ...zeroCounts,
       restored: 1,
       unchanged: 1,
-      updated: 1,
     });
     expect(
       await sql`SELECT source_record_id, revision, expires_at FROM conditions.situation
@@ -631,7 +623,6 @@ describe("writeSnapshot", () => {
     ).toEqual([
       { source_record_id: "a", revision: 3, expires_at: null },
       { source_record_id: "b", revision: 1, expires_at: new Date(T4) },
-      { source_record_id: "c", revision: 2, expires_at: null },
     ]);
   });
 
@@ -969,25 +960,6 @@ describe("writeSnapshot", () => {
     const [restored] = await sql`SELECT tombstone_reason, record ? 'tombstone' AS has_tombstone
       FROM conditions.situation WHERE id = 'oc:situation:nl-ndw-events:b'`;
     expect(restored).toEqual({ tombstone_reason: null, has_tombstone: false });
-  });
-
-  it("leaves a peer's copy for the peer to withdraw", async () => {
-    await writeSnapshot(
-      sql,
-      "nl-ndw-events",
-      { situations: [situationDraft("a"), situationDraft("b")] },
-      { ...ctx(T1), instanceId: "peer.example" },
-    );
-    const own = await writeSnapshot(
-      sql,
-      "nl-ndw-events",
-      { situations: [situationDraft("a")] },
-      ctx(T2),
-    );
-    expect(own.counts.situation.withdrawn).toBe(0);
-    const [b] = await sql`SELECT tombstoned_at, instance_id FROM conditions.situation
-      WHERE id = 'oc:situation:nl-ndw-events:b'`;
-    expect(b).toEqual({ tombstoned_at: null, instance_id: "peer.example" });
   });
 
   it("withdraws nothing from a partial snapshot", async () => {

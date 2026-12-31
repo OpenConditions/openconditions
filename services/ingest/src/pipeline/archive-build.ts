@@ -159,7 +159,7 @@ export async function pruneErasedArchives(sql: Sql, dir: string, now: string): P
   return removed;
 }
 
-/** Dated archive files kept by default: as far back as a Tier 1 peer's backfill window. */
+/** Dated archive files kept by default: as far back as a Tier 1 peer reads the outbox. */
 const DEFAULT_KEEP_NIGHTS = 30;
 
 /** How many nights of dated files to keep (`OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS`; 0 keeps all). */

@@ -133,13 +133,13 @@ describe("federation enabled", () => {
         outbox: doc.outbox,
         inbox: doc.inbox,
         subscriptions: doc.subscriptions,
-        backfill: doc.backfill,
+        pull: doc.pull,
         stream: doc.stream,
       }).toEqual({
         outbox: "https://conditions.example.org/peer/outbox",
         inbox: "https://conditions.example.org/peer/inbox",
         subscriptions: "https://conditions.example.org/peer/subscriptions",
-        backfill: "https://conditions.example.org/peer/backfill",
+        pull: "https://conditions.example.org/peer",
         stream: "https://conditions.example.org/peer/stream",
       });
       expect(doc).not.toHaveProperty("supportedTypes");

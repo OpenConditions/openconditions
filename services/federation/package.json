@@ -14,13 +14,13 @@
     "federation-admin": "tsx src/ops/admin.ts"
   },
   "dependencies": {
+    "@openconditions/contrib-core": "workspace:*",
     "@openconditions/contributions-api": "workspace:*",
     "@openconditions/core": "workspace:*",
     "@openconditions/federation": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",
     "@openconditions/model-registry": "workspace:*",
-    "@openconditions/publishers": "workspace:*",
     "@openconditions/storage": "workspace:*",
     "fastify": "^5.12.10",
     "postgres": "^4.3.0"

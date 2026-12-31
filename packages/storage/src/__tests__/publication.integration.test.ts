@@ -489,14 +489,14 @@ describe("events", () => {
     expect((await publicationOf(FLOW))!.events_since).toEqual({ situation: 1, feature: 5 });
   });
 
-  it("are never made of a reading, however broad a live subscription is", async () => {
+  it("are never made of a reading, however much of it is granted to a peer", async () => {
     await syncEventPublication(sql, ["situation", "feature", "offer"]);
     await syncSources(sql, [source(FLOW, { product: "flow" }), source(FIRES)]);
     await sql`
-      INSERT INTO conditions.federation_subscription
-        (id, peer_id, filter, delivery_mode, created_at, updated_at, expires_at)
-      VALUES ('broad', 'peer', ${sql.json({ classes: ["observation"], properties: ["traffic.speed", "fire.frp"] })},
-              'pull', now(), now(), now() + interval '30 days')`;
+      INSERT INTO conditions.federation_grant
+        (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
+      SELECT 'peer', id, '{}', id, '', gen_random_uuid(), now(), now() + interval '30 days'
+        FROM conditions.source`;
     for (let i = 0; i < 3; i++) {
       const instant = `2026-10-01T10:0${i}:00.000Z`;
       const readings = Array.from({ length: 50 }, (_, n) => speed(60 + i, instant, `s${n}`));
@@ -513,8 +513,7 @@ describe("events", () => {
   });
 
   it.each([
-    ["federation_outbox_event_check", { version: null }],
-    ["federation_outbox_event_check", { operation: "liveness" }],
+    ["federation_outbox_operation_check", { operation: "liveness" }],
     ["federation_outbox_selection_check", { after: null }],
     ["federation_outbox_selection_check", { operation: "update" }],
     ["federation_outbox_delete_shape_check", { snapshot: null }],

@@ -25,7 +25,6 @@ import {
   singleFlight,
   sweepCrossValidate,
   sweepCrossValidateObservations,
-  sweepFederatedCrossValidate,
 } from "./evidence/crossValidateSweep.js";
 import { resolveRelayTrust } from "./relay.js";
 import { build } from "./server.js";
@@ -120,7 +119,6 @@ async function boot() {
     };
     const runSweep = singleFlight(async () => {
       await run(sweepCrossValidate, "cross-validate sweep");
-      await run(sweepFederatedCrossValidate, "federated cross-validate sweep");
       await run(sweepCrossValidateObservations, "observation cross-validate sweep", "resolved");
     });
     scheduler.every("cross-validate-sweep", CROSS_VALIDATE_SWEEP_MS, runSweep);

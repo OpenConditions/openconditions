@@ -29,7 +29,7 @@ const isCrowd = ({ provenance }: PublishedRecord) =>
   provenance.origin === "crowd" || provenance.privacy.class === "crowd_pseudonym";
 
 /** Whether a record is of the kind (a reading: the property) and class a selection covers. */
-export function selectsKind(
+function selectsKind(
   selection: Selection,
   record: { class: RecordClass; kind: string; property?: string },
 ): boolean {

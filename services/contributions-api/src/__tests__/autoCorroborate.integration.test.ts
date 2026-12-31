@@ -11,6 +11,7 @@ import {
   readPosterior,
   registry,
   seedFeedSituation,
+  seedKeylessReport,
   seedPeerCrowdReport,
   situationClaim,
 } from "./crowd-fixtures.integration.js";
@@ -154,22 +155,6 @@ describe("autoCorroborateOnLanding — direct matches", () => {
       await autoCorroborateOnLanding(sql, registry, lander.id, "2026-07-12T08:01:30.000Z"),
     ).toEqual([]);
     expect(await evidenceOf(sql, lander.id)).toMatchObject({ tombstone_reason: null });
-  }, 60_000);
-
-  it("never merges a peer's keyless crowd report that lands after a local one", async () => {
-    const local = await witness({ at: "2026-07-12T08:00:00.000Z" });
-    const peerId = await seedPeerCrowdReport(
-      sql,
-      "peer-late",
-      [LON, LAT],
-      "2026-07-12T07:59:00.000Z",
-    );
-
-    expect(
-      await autoCorroborateOnLanding(sql, registry, peerId, "2026-07-12T08:01:30.000Z"),
-    ).toEqual([]);
-    expect(await evidenceOf(sql, local.id)).toMatchObject({ tombstone_reason: null });
-    expect(await evidenceOf(sql, peerId)).toMatchObject({ tombstone_reason: null });
   }, 60_000);
 
   it("keeps a FLAGGED landing a distinct report for review", async () => {
@@ -344,9 +329,9 @@ describe("batched neighbourhood reads", () => {
   ] as const)(
     "bounds reads for %i neighbours (superseded=%s)",
     async (size, superseded) => {
-      const head = await seedPeerCrowdReport(sql, "batch-head");
+      const head = await seedKeylessReport(sql, "batch-head");
       for (let i = 0; i < size; i++) {
-        const id = await seedPeerCrowdReport(sql, `batch-${i}`);
+        const id = await seedKeylessReport(sql, `batch-${i}`);
         if (superseded) {
           await sql`
           UPDATE conditions.situation

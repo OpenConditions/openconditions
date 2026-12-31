@@ -1,4 +1,3 @@
-import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -100,48 +99,7 @@ describe("sweepRecords", () => {
     expect(revision).toEqual({ change_kinds: ["tombstoned"] });
   });
 
-  it("expires local and peer records together, advancing only the local revision", async () => {
-    const draft = situationDraft("peer-exp", {
-      freshness: { fetchedAt: FETCHED_AT, expiresAt: "2026-10-01T11:00:00Z" },
-    });
-    const sealed = sealRecord(registry, draft, {
-      instanceId: "peer.example",
-      revision: 4,
-      recordedAt: FETCHED_AT,
-    });
-    if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-    const copy = {
-      ...sealed.value,
-      provenance: {
-        ...(sealed.value["provenance"] as object),
-        originChain: [
-          { instanceId: "peer.example", viaPeer: "peer.example", receivedAt: FETCHED_AT },
-        ],
-      },
-    };
-    expect((await writeRecord(sql, { stored: copy }, write)).status).toBe("created");
-    const local = situationDraft("local-exp", { freshness: draft["freshness"] });
-    expect((await writeRecord(sql, { draft: local }, write)).status).toBe("created");
-    expect(await sweep(LATER)).toMatchObject({ expired: 2 });
-    expect(await state(local["id"] as string)).toEqual({
-      tombstone_reason: "expired",
-      revision: 2,
-    });
-    const [row] = await sql`
-      SELECT tombstone_reason, revision, recorded_at, record ->> 'revision' AS stated
-        FROM conditions.situation WHERE id = ${draft["id"] as string}`;
-    expect(row).toEqual({
-      tombstone_reason: "expired",
-      revision: 4,
-      recorded_at: new Date(FETCHED_AT),
-      stated: "4",
-    });
-    const history = await sql`SELECT revision FROM conditions.situation_revision
-      WHERE situation_id = ${draft["id"] as string}`;
-    expect(history).toEqual([{ revision: 4 }]);
-  });
-
-  it("tombstones the feed records of a source that stopped polling, not crowd or peer records", async () => {
+  it("tombstones the feed records of a source that stopped polling, not crowd records", async () => {
     await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
     await writeSnapshot(
       sql,
@@ -180,7 +138,6 @@ describe("sweepRecords", () => {
     expect(await sweep(LATER)).toEqual({
       expired: 0,
       orphaned: 0,
-      lapsed: 0,
       purged: 0,
       dropped: 0,
       crowdExpired: 0,

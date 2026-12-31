@@ -17,7 +17,7 @@ export function suiteResources() {
 }
 
 /** Each suite needs its own server because the journal fence reads the server-wide xmin. */
-export async function dedicatedServer(resources: AsyncDisposableStack, database: string) {
+async function dedicatedServer(resources: AsyncDisposableStack, database: string) {
   const profile = postgisProfile();
   const container = await new GenericContainer(POSTGIS_IMAGES[profile])
     .withEnvironment({ POSTGRES_DB: database, POSTGRES_USER: "oc", POSTGRES_PASSWORD: "oc" })

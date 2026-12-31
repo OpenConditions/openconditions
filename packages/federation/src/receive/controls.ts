@@ -1,4 +1,5 @@
-import { type RecordClass, sha256Hex } from "@openconditions/model";
+import { recordErasure } from "@openconditions/core/server";
+import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
@@ -12,12 +13,6 @@ import { lockReceived } from "./landing.js";
  */
 
 type Tx = postgres.TransactionSql;
-
-/**
- * How long an erasure keeps an erased record out: longer than any backup a
- * publisher is expected to come back from, which would publish it again.
- */
-const ERASURE_KEPT_DAYS = 400;
 
 export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): ControlsRequest {
   return {
@@ -33,7 +28,7 @@ export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): Control
   };
 }
 
-/** Deletes a peer's record wherever it was received, and keeps it out from now on. */
+/** Deletes a peer's record wherever it was received, and keeps the peer's out from now on. */
 export async function eraseReceived(
   tx: Tx,
   origin: string,
@@ -41,13 +36,44 @@ export async function eraseReceived(
   id: string,
   now: string,
 ): Promise<number> {
-  const until = new Date(Date.parse(now) + ERASURE_KEPT_DAYS * 86_400_000).toISOString();
-  await tx`
-    INSERT INTO conditions.federation_tombstone
-      (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
-    VALUES (${sha256Hex(id)}, ${origin}, 'rights_revoked', ${now}, ${until})
-    ON CONFLICT (record_id_hash, peer_instance_id) DO UPDATE
-      SET expires_at = GREATEST(federation_tombstone.expires_at, excluded.expires_at)`;
+  await recordErasure(tx, id, now, origin);
+  return deleteReceived(tx, origin, cls, id);
+}
+
+/**
+ * The operator's erasure of a record received from peers: deleted whoever
+ * sent it, and kept out whoever sends it. Returns the peers it was from.
+ */
+export async function eraseReceivedHere(
+  sql: postgres.Sql,
+  cls: RecordClass,
+  id: string,
+  now: string,
+): Promise<string[]> {
+  return sql.begin(async (tx) => {
+    const held = await tx<{ origin: string; source_id: string }[]>`
+      SELECT origin, source_id FROM conditions.peer_record WHERE class = ${cls} AND record_id = ${id}
+      UNION
+      SELECT g.origin, g.source_id FROM conditions.peer_event e
+        JOIN conditions.peer_grant g ON g.ref = e.grant_ref
+       WHERE e.class = ${cls} AND e.record_id = ${id}
+      ORDER BY 1, 2`;
+    for (const { origin, source_id: sourceId } of held) {
+      await lockReceived(tx, origin, sourceId);
+      await deleteReceived(tx, origin, cls, id);
+    }
+    if (held.length > 0) await recordErasure(tx, id, now);
+    return [...new Set(held.map((row) => row.origin))];
+  }) as Promise<string[]>;
+}
+
+/** Deletes a peer's record and every event of it. Returns how many rows went. */
+async function deleteReceived(
+  tx: Tx,
+  origin: string,
+  cls: RecordClass,
+  id: string,
+): Promise<number> {
   const gone = await tx<{ ref: string }[]>`
     DELETE FROM conditions.peer_record
      WHERE origin = ${origin} AND class = ${cls} AND record_id = ${id}

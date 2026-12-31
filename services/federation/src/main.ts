@@ -18,6 +18,7 @@ import {
 import {
   advanceJournalSeenXid,
   assertInstanceKeysOpen,
+  closeLapsedGrants,
   createInMemoryRateLimiter,
   ensureJournalEpoch,
   expireSubscriptions,
@@ -27,36 +28,28 @@ import {
   KEY_PUBLICATION_LEAD_DAYS,
   loadSigningKey,
   maintainInstanceKey,
-  type PeerRecord,
-  RECORD_STATE_PROTOCOL_VERSION,
   REGISTRY_SYNC_INTERVAL_HOURS,
   readFenceHolder,
   readJournalLag,
+  reclaimReceived,
+  releaseUnwanted,
   runWebhookDeliveryCycle,
+  suspectedOverlaps,
 } from "@openconditions/federation";
-import {
-  guardedFetch,
-  guardOptionsFromEnv,
-  requireCredential,
-} from "@openconditions/ingest-framework";
+import { guardedFetch, requireCredential } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import {
-  maintainObservationPartitions,
-  seedFederation,
-  writeBatchSizeFromEnv,
-} from "@openconditions/storage";
+import { writeBatchSizeFromEnv } from "@openconditions/storage";
 import postgres from "postgres";
-import { ARCHIVE_FILE_MAX_BYTES, ARCHIVE_FILE_TIMEOUT_MS } from "./archive-import.js";
-import { backfillFloorIso } from "./backfill.js";
 import { resolveFederationSettings } from "./config.js";
-import { federationPoolOptions, ownsObservationPartitions } from "./db.js";
+import { federationPoolOptions } from "./db.js";
+import { implausibleGeometry } from "./geometry.js";
+import { outboxFloorIso } from "./outbox-window.js";
 import { PeerBook } from "./peer-book.js";
 import { peerFetch } from "./peer-egress.js";
+import { PeerPull } from "./peer-pull.js";
 import { refreshPeers } from "./peering.js";
 import { holdProcessLock } from "./process-lock.js";
-import { startPullLoop } from "./pull-loop.js";
-import { pullPeer } from "./puller.js";
-import { type ReconcileCounts, reconcileAfter, reconcilePeer } from "./reconcile.js";
+import { offerOf } from "./pull-routes.js";
 import { REGISTRY_RETRY_MS, RegistryDiscovery } from "./registry.js";
 import { build } from "./server.js";
 import { warnWithheld } from "./withheld.js";
@@ -73,9 +66,6 @@ const WEBHOOK_CYCLE_MS = 5_000;
 /** How often the transaction id the database has reached is noted. */
 const SEEN_XID_CYCLE_MS = 24 * 60 * 60 * 1000;
 
-/** How long a journal seed waits before it retries the sources that were busy polling. */
-const SEED_RETRY_MS = 5 * 60 * 1000;
-
 /** How often each pinned peer's capabilities are re-verified and its subscriptions mended. */
 const CAPABILITIES_CYCLE_MS = 60 * 60 * 1000;
 /** The first wait before peer upkeep that left a peer unverified is tried again. */
@@ -84,30 +74,23 @@ const UPKEEP_RETRY_MS = 60 * 1000;
 /** How often the instance key is checked for rotation. */
 const KEY_CYCLE_MS = 6 * 60 * 60 * 1000;
 
-/** How often the peers this instance pulls are read. */
-const PULL_CYCLE_MS = 30_000;
+/** How often grants that lapsed are closed, and how often what nobody is shown any more is deleted. */
+const GRANTS_CYCLE_MS = 60_000;
+const RECLAIM_CYCLE_MS = 5 * 60 * 1000;
 
 /** How often the journal's fence lag is checked against the convergence bound. */
 const LAG_CYCLE_MS = 60_000;
 
-/** How often the observation partitions are kept, as the ingest service keeps them. */
-const PARTITION_CYCLE_MS = 60 * 60 * 1000;
-
 /** How often subscriptions whose lease ran out are deleted. */
 const EXPIRY_CYCLE_MS = 60 * 60 * 1000;
-
-// Narrow in place. Copying the peer would snapshot its signing keys before the pull.
-function hasPull(peer: PeerRecord): peer is PeerRecord & { pull: NonNullable<PeerRecord["pull"]> } {
-  return peer.pull !== undefined;
-}
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
   // A malformed timeout or write batch size, and with federation enabled a missing or malformed
   // secrets key or actor, fails boot before the database is read.
   const schemaWaitMs = schemaWaitTimeoutMs(process.env, "OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS");
-  // The inbox and the pulls store records in batches: read here, or a malformed
-  // size would first fail on a peer's record.
+  // Only an operator's erasure writes in batches: read here, or a malformed
+  // size would first fail on one.
   writeBatchSizeFromEnv(process.env);
   // Required whether or not federation is enabled: the journal and the
   // archives it keeps hold this instance's record ids.
@@ -147,50 +130,16 @@ async function boot() {
   await assertStoredCodesRegistered(sql, productionRegistry());
 
   // The journal must belong to the database's current history before anything
-  // reads or seeds it: after a restore, a timeline change or the operator's
-  // request a new epoch starts, emptying the journal for the seed below to
-  // fill again. Whether or not federation is enabled, as the capture writes
-  // the journal regardless.
+  // reads it: after a restore, a timeline change or the operator's request a
+  // new epoch starts, which voids every peer's place in it. Whether or not
+  // federation is enabled, as the capture writes the journal regardless.
   await ensureJournalEpoch(sql, {
     now: new Date().toISOString(),
     log: (line) => coreLog.warn(`[federation-api] ${line}`),
   });
 
-  // Journal seed: the records of a published class that have no event to tell of
-  // them, stored before the class was published or their events pruned, at boot
-  // and whenever a peer subscribes or changes its filter. Single-flight; a request during a
-  // run, or a source busy polling, has it run again.
   // All periodic and retry timers are owned by one scheduler closed in `close()`.
   const scheduler = createManagedScheduler();
-  let seedRunning = false;
-  let seedAgain = false;
-  const seed = async (): Promise<void> => {
-    if (scheduler.isClosed) return;
-    if (seedRunning) {
-      seedAgain = true;
-      return;
-    }
-    seedRunning = true;
-    try {
-      do {
-        if (scheduler.isClosed) break;
-        seedAgain = false;
-        const { journalled, busy } = await seedFederation(sql);
-        if (journalled > 0) coreLog.info(`[federation-api] journal seed: ${journalled} entries`);
-        if (busy.length > 0 && !scheduler.isClosed) {
-          coreLog.info(`[federation-api] journal seed: ${busy.join(", ")} busy, retried later`);
-          scheduler.after("seed", SEED_RETRY_MS, seed, {
-            unref: true,
-            onError: (err) => coreLog.error("[federation-api] journal seed failed:", err),
-          });
-        }
-      } while (seedAgain && !scheduler.isClosed);
-    } catch (err) {
-      coreLog.error("[federation-api] journal seed failed:", err);
-    } finally {
-      seedRunning = false;
-    }
-  };
 
   // Key upkeep: the instance key is rotated well before it expires, the new
   // one endorsed by the old so peers follow it. Once at boot, before the app
@@ -239,12 +188,19 @@ async function boot() {
   // the inbox and their journal reads. This instance's own pull is not metered.
   const rateLimiter = createInMemoryRateLimiter();
   const peers = await PeerBook.load(sql, settings.peers);
-  const app = await build({ sql, settings, rateLimiter, peers, onSubscribed: () => void seed() });
-  if (settings.enabled) void seed();
+  // Pages never take the last two connections: a check, an erasure and a
+  // landing each still get theirs.
+  const app = await build({
+    sql,
+    settings,
+    rateLimiter,
+    peers,
+    pagesAtOnce: Math.max(1, sql.options.max - 2),
+  });
 
-  // Webhook push cron: a latency optimization over pull. Egress is SSRF-guarded
-  // (peerFetch), and a run only advances a subscription's cursor on a 2xx —
-  // so a dropped push leaves the peer's pull catch-up gap-free.
+  // Webhook push cron: brings a change sooner than the pull. Egress is SSRF-guarded
+  // (peerFetch), and a run only advances a subscription's cursor on a 2xx. What
+  // a dropped push carried, the pull brings.
   if (settings.enabled) {
     const partOf = `${settings.actor.baseUrl}/peer/outbox`;
     const egress = peerFetch(settings);
@@ -252,7 +208,7 @@ async function boot() {
     // everywhere else, and nothing once it is no longer pinned.
     const floorFor = (peerId: string) => {
       const tier = peers.find(peerId)?.trustTier;
-      return tier === undefined ? null : backfillFloorIso(tier, new Date().toISOString());
+      return tier === undefined ? null : outboxFloorIso(tier, new Date().toISOString());
     };
     // An inbox that asked to retry later is left alone that long.
     const backoff = new Map<string, number>();
@@ -275,7 +231,7 @@ async function boot() {
           coreLog.warn(
             `[federation-api] push to ${peerId} disabled after repeated failures ` +
               `(subscription ${subscriptionId}, last answer ${httpStatus ?? "none"}): ` +
-              "it stays off until the peer mends its subscription; its pull still gets everything",
+              "it stays off until the peer mends its subscription; what it pulls is unaffected",
           );
         }
       } catch (err) {
@@ -377,25 +333,19 @@ async function boot() {
           fetchImpl: egress,
           now: new Date().toISOString(),
         });
-        complete = results.every(
-          (r) =>
-            r.capabilities.ok && r.subscription?.ok !== false && r.pullSubscription?.ok !== false,
-        );
-        for (const { peer, capabilities, subscription, pullSubscription } of results) {
+        complete = results.every((r) => r.capabilities.ok && r.subscription?.ok !== false);
+        for (const { peer, capabilities, subscription } of results) {
           if (!capabilities.ok) {
             coreLog.warn(
               `[federation-api] capabilities of ${peer} not refreshed: ${capabilities.reason}`,
             );
           }
-          for (const [what, outcome] of [
-            ["subscription", subscription],
-            ["pull subscription", pullSubscription],
-          ] as const) {
-            if (outcome !== undefined && !outcome.ok) {
-              coreLog.warn(`[federation-api] ${what} at ${peer} not kept: ${outcome.reason}`);
-            } else if (outcome?.ok && outcome.status !== "unchanged") {
-              coreLog.info(`[federation-api] ${what} at ${peer} ${outcome.status}`);
-            }
+          if (subscription !== undefined && !subscription.ok) {
+            coreLog.warn(
+              `[federation-api] subscription at ${peer} not kept: ${subscription.reason}`,
+            );
+          } else if (subscription?.ok && subscription.status !== "unchanged") {
+            coreLog.info(`[federation-api] subscription at ${peer} ${subscription.status}`);
           }
         }
       } catch (err) {
@@ -534,167 +484,109 @@ async function boot() {
     }
   }
 
-  // A standalone mirror can maintain its own partitions. Under OpenMapX
-  // the ingest service owns the table and handles partition upkeep.
-  if (
-    settings.enabled &&
-    settings.peers.some((peer) => peer.pull !== undefined || peer.subscribe !== undefined) &&
-    (await ownsObservationPartitions(sql))
-  ) {
-    const registry = productionRegistry();
-    const keepPartitions = async () => {
-      try {
-        const { created, dropped } = await maintainObservationPartitions(sql, registry, new Date());
-        if (created.length + dropped.length > 0) {
-          coreLog.info(
-            `[federation-api] observation partitions: ${created.length} created, ` +
-              `${dropped.length} dropped`,
-          );
-        }
-      } catch (err) {
-        coreLog.error("[federation-api] observation partition upkeep failed:", err);
-      }
+  // What peers were granted here: a grant the operator no longer offers, or
+  // whose source's rights are gone, is refused at once wherever it is used, and
+  // closed here so it is on record as ended.
+  if (settings.enabled) {
+    const { secretsKey, actor } = settings;
+    const closeGrants = async () => {
+      const closed = await closeLapsedGrants({
+        sql,
+        key: secretsKey,
+        origin: actor.instanceId,
+        now: () => new Date().toISOString(),
+        offerTo: (audience) => offerOf(peers.find(audience)),
+      });
+      if (closed > 0) coreLog.info(`[federation-api] ${closed} grants of peers ended`);
     };
-    await keepPartitions();
-    scheduler.every("partition", PARTITION_CYCLE_MS, keepPartitions);
+    scheduler.every("grants", GRANTS_CYCLE_MS, closeGrants, {
+      onError: (err) => coreLog.error("[federation-api] closing grants failed:", err),
+    });
   }
 
-  // Pull: each peer this instance pulls is read from its own cursor, so what
-  // arrives is complete whatever the push carries. Single-flight. Each peer
-  // gets a time slice per cycle; while one has more to read and its cursor
-  // moved in this cycle, the next cycle runs at once instead of on the timer,
-  // so a backlog drains with every peer taking its turn, and a cycle that got
-  // nowhere waits for the timer. A peer that asked to retry later is left alone that long.
-  // Once a peer's pull reached its live tail, a comparison of the copies held
-  // here with the peer's state runs while one is due (after the peer's journal
-  // started over, or a page said the cursor was beyond its window), in slices
-  // as well, resuming where it stopped.
-  if (settings.enabled && settings.peers.some((peer) => peer.pull !== undefined)) {
+  // Pull: one loop per peer this instance receives from, each with its own
+  // pace, so a peer that is slow, failing or far behind delays no other. What a
+  // configuration no longer asks for is closed first, which hides it.
+  if (settings.enabled) {
     const egress = peerFetch(settings);
-    // A peer's archive files are far larger and slower than its pages.
-    const archiveEgress = peerFetch(settings, {
-      ...guardOptionsFromEnv(),
-      maxBytes: ARCHIVE_FILE_MAX_BYTES,
-      timeoutMs: ARCHIVE_FILE_TIMEOUT_MS,
-    });
+    const now = () => new Date().toISOString();
+    const log = {
+      info: (line: string) => coreLog.info(`[federation-api] ${line}`),
+      warn: (line: string) => coreLog.warn(`[federation-api] ${line}`),
+    };
+    const receiving = settings.peers.filter((peer) => (peer.receive ?? []).length > 0);
+    const released = await releaseUnwanted(
+      sql,
+      receiving.map((peer) => peer.instanceId),
+      now(),
+    );
+    if (released > 0) log.info(`${released} grants no longer configured were released`);
     const nonceStore = new InMemoryNonceStore();
-    const registry = productionRegistry();
-    const retryAt = new Map<string, number>();
-    /** When each peer that cannot be compared with was last said to be so. */
-    const unsupportedSaidAt = new Map<string, number>();
-    /** What each peer's running comparison did in the rounds so far. */
-    const reconciled = new Map<string, ReconcileCounts>();
-    const localInstanceId = settings.actor.instanceId;
-    const pullAll = async (): Promise<boolean> => {
-      if (scheduler.isClosed) return false;
-      let again = false;
-      const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
-      if (!signingKey) return false;
-      for (const peer of peers.forExchange("all")) {
-        if (scheduler.isClosed) return false;
-        if (!hasPull(peer)) continue;
-        if ((retryAt.get(peer.instanceId) ?? 0) > Date.now()) continue;
-        const exchange = {
-          registry,
-          localInstanceId,
-          signingKey,
+    for (const { instanceId, receive = [] } of receiving) {
+      const pull = new PeerPull(
+        {
+          sql,
+          registry: productionRegistry(),
+          localInstanceId: settings.actor.instanceId,
+          signingKey: () => loadSigningKey(sql, settings.secretsKey, now()),
           fetchImpl: egress,
           nonceStore,
-          now: () => new Date().toISOString(),
-        };
-        const result = await pullPeer(sql, peer, {
-          ...exchange,
-          archiveFetch: archiveEgress,
-        }).catch((err: unknown) => ({ error: String(err) }) as const);
-        if ("retryAfterSec" in result && result.retryAfterSec !== undefined) {
-          retryAt.set(peer.instanceId, Date.now() + result.retryAfterSec * 1000);
-        } else {
-          retryAt.delete(peer.instanceId);
-        }
-        if ("more" in result && result.more && result.error === undefined && result.advanced) {
-          again = true;
-        }
-        if ("reset" in result && result.reset !== undefined) {
-          coreLog.warn(
-            `[federation-api] pull of ${peer.instanceId}: the peer's journal started over ` +
-              `(${result.reset === "epoch" ? "a new epoch" : "the cursor is ahead of it"}); ` +
-              "reading it again from the start",
-          );
-        }
-        if (result.error !== undefined) {
-          coreLog.warn(`[federation-api] pull of ${peer.instanceId}: ${result.error}`);
-        }
-        if ("longAbsence" in result && result.longAbsence === true) {
-          coreLog.info(
-            `[federation-api] pull of ${peer.instanceId}: its first answer in over 30 days; ` +
-              "this instance's copies of its records are compared with its present state",
-          );
-        }
-        if ("archive" in result && result.archive !== undefined) {
-          const { accepted, stale, skipped } = result.archive;
-          coreLog.info(
-            `[federation-api] archive of ${peer.instanceId}: ${accepted} landed, ` +
-              `${stale} stale, ${skipped} skipped`,
-          );
-        }
-        if (scheduler.isClosed) return false;
-        if (!reconcileAfter(result)) continue;
-        const compared = await reconcilePeer(sql, peer, exchange).catch(
-          (err: unknown) => ({ status: "failed", error: String(err) }) as const,
-        );
-        if (compared.status === "unsupported") {
-          if ((unsupportedSaidAt.get(peer.instanceId) ?? 0) <= Date.now() - 86_400_000) {
-            unsupportedSaidAt.set(peer.instanceId, Date.now());
-            coreLog.warn(
-              `[federation-api] reconcile of ${peer.instanceId} is due, but the peer speaks ` +
-                `protocol ${compared.protocolVersion ?? "unknown"}, before ` +
-                `${RECORD_STATE_PROTOCOL_VERSION}: its copies here stay as they are`,
-            );
-          }
-          continue;
-        }
-        if ("counts" in compared) {
-          const sum = reconciled.get(peer.instanceId);
-          if (sum !== undefined) {
-            for (const key of Object.keys(sum) as (keyof ReconcileCounts)[]) {
-              sum[key] += compared.counts[key];
-            }
-          } else {
-            reconciled.set(peer.instanceId, { ...compared.counts });
+          now,
+          implausible: implausibleGeometry,
+          log,
+        },
+        receive,
+      );
+      const name = `pull:${instanceId}`;
+      const round = async () => {
+        if (scheduler.isClosed) return;
+        let wait = 60_000;
+        try {
+          const peer = [...peers.forExchange("all")].find((p) => p.instanceId === instanceId);
+          if (peer !== undefined) wait = await pull.round(peer);
+        } finally {
+          if (!scheduler.isClosed) {
+            scheduler.after(name, wait, round, {
+              unref: true,
+              onError: (err) =>
+                coreLog.error(`[federation-api] pull of ${instanceId} failed:`, err),
+            });
           }
         }
-        if (compared.status === "more" && compared.progressed) again = true;
-        if (compared.status === "stopped" || compared.status === "failed") {
-          coreLog.warn(`[federation-api] reconcile of ${peer.instanceId}: ${compared.error}`);
+      };
+      scheduler.after(name, Math.random() * 2000, round, {
+        unref: true,
+        onError: (err) => coreLog.error(`[federation-api] pull of ${instanceId} failed:`, err),
+      });
+    }
+
+    // What is hidden for good is deleted a batch at a time, apart from what is landing.
+    let overlapsSaid = "";
+    scheduler.every(
+      "reclaim",
+      RECLAIM_CYCLE_MS,
+      async () => {
+        const gone = await reclaimReceived(sql, { now: now() });
+        const total = gone.members + gone.records + gone.events + gone.grants;
+        if (total > 0) {
+          log.info(`reclaimed ${gone.records} received records and ${gone.events} events`);
         }
-        if (compared.status === "stopped" && compared.retryAfterSec !== undefined) {
-          retryAt.set(peer.instanceId, Date.now() + compared.retryAfterSec * 1000);
+        const overlaps = (await suspectedOverlaps(sql))
+          .map(
+            (o) =>
+              `${o.sourceId} of ${o.origin} and ${o.otherId}${o.otherOrigin === null ? "" : ` of ${o.otherOrigin}`}`,
+          )
+          .join("; ");
+        if (overlaps !== "" && overlaps !== overlapsSaid) {
+          log.warn(`may be one source shown twice, choose one origin for both: ${overlaps}`);
         }
-        if (compared.status === "finished") {
-          const {
-            compared: n,
-            updated,
-            restored,
-            ended,
-            retired,
-            refused,
-          } = reconciled.get(peer.instanceId) ?? compared.counts;
-          reconciled.delete(peer.instanceId);
-          coreLog.info(
-            `[federation-api] reconcile of ${peer.instanceId}: ${n} compared, ` +
-              `${updated} updated, ${restored} restored, ${ended} ended, ${retired} retired, ` +
-              `${refused} refused`,
-          );
-        }
-      }
-      return again;
-    };
-    startPullLoop({
-      scheduler,
-      intervalMs: PULL_CYCLE_MS,
-      runCycle: pullAll,
-      onError: (err) => coreLog.error("[federation-api] pull loop failed:", err),
-    });
+        overlapsSaid = overlaps;
+      },
+      {
+        onError: (err) =>
+          coreLog.error("[federation-api] reclaiming received records failed:", err),
+      },
+    );
   }
 
   const close = async () => {

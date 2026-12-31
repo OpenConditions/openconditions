@@ -35,25 +35,25 @@ function burstOverCap(
 
 describe("ratePolicyForTier", () => {
   it("gives Tier-1 the 1000/min inbox default", () => {
-    expect(ratePolicyForTier(1).inboxPerMin).toBe(1000);
+    expect(ratePolicyForTier(1).inbox).toBe(1000);
   });
 
-  it("gives Tier-0 a 100/min backfill budget", () => {
-    expect(ratePolicyForTier(0).backfillPerMin).toBe(100);
+  it("gives Tier-0 a 100/min read budget", () => {
+    expect(ratePolicyForTier(0).read).toBe(100);
   });
 
   it("never gives Tier-2 a tighter budget than Tier-1", () => {
     const t1 = ratePolicyForTier(1);
     const t2 = ratePolicyForTier(2);
-    expect(t2.inboxPerMin).toBeGreaterThanOrEqual(t1.inboxPerMin);
-    expect(t2.backfillPerMin).toBeGreaterThanOrEqual(t1.backfillPerMin);
+    expect(t2.inbox).toBeGreaterThanOrEqual(t1.inbox);
+    expect(t2.read).toBeGreaterThanOrEqual(t1.read);
   });
 });
 
 describe("createInMemoryRateLimiter", () => {
   it("admits up to the tier cap and refuses the overflow with a Retry-After", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     let now = 0;
     for (let i = 0; i < cap; i++) {
       expect(limiter.check("peer-a", "inbox", 1, 1, now).ok).toBe(true);
@@ -70,19 +70,19 @@ describe("createInMemoryRateLimiter", () => {
 
   it("meters each peer and each kind independently", () => {
     const limiter = createInMemoryRateLimiter();
-    const backfillCap = ratePolicyForTier(0).backfillPerMin;
-    for (let i = 0; i < backfillCap; i++) {
-      expect(limiter.check("peer-a", "backfill", 0, 1, 0).ok).toBe(true);
+    const readCap = ratePolicyForTier(0).read;
+    for (let i = 0; i < readCap; i++) {
+      expect(limiter.check("peer-a", "read", 0, 1, 0).ok).toBe(true);
     }
-    // Peer-a's backfill is spent but its inbox and peer-b are untouched.
-    expect(limiter.check("peer-a", "backfill", 0, 1, 0).ok).toBe(false);
+    // Peer-a's read is spent but its inbox and peer-b are untouched.
+    expect(limiter.check("peer-a", "read", 0, 1, 0).ok).toBe(false);
     expect(limiter.check("peer-a", "inbox", 0, 1, 0).ok).toBe(true);
-    expect(limiter.check("peer-b", "backfill", 0, 1, 0).ok).toBe(true);
+    expect(limiter.check("peer-b", "read", 0, 1, 0).ok).toBe(true);
   });
 
   it("temporarily downgrades the effective tier after sustained overrun, then restores", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     let now = 0;
 
     // A GENUINE sustained-rate overrun in each of RATE_DOWNGRADE_WINDOWS
@@ -93,20 +93,20 @@ describe("createInMemoryRateLimiter", () => {
     }
 
     // The peer is now downgraded: its effective tier drops below its registered tier.
-    const during = limiter.check("noisy", "backfill", 1, 1, now);
+    const during = limiter.check("noisy", "read", 1, 1, now);
     expect(during.effectiveTier).toBe(0);
     expect(during.downgraded).toBe(true);
 
     // The downgrade is transport-only and lifts after the cooldown.
     now += RATE_DOWNGRADE_COOLDOWN_SEC * 1000 + MIN;
-    const after = limiter.check("noisy", "backfill", 1, 1, now);
+    const after = limiter.check("noisy", "read", 1, 1, now);
     expect(after.effectiveTier).toBe(1);
     expect(after.downgraded).toBe(false);
   });
 
   it("never downgrades a peer refused once a window that waits as it is told", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     let now = 0;
     for (let w = 0; w < 20; w++) {
       burstOverCap(limiter, "patient", 1, cap, now, 1);
@@ -118,7 +118,7 @@ describe("createInMemoryRateLimiter", () => {
 
   it("never downgrades a peer that waits the Retry-After it is given, whenever it is refused", () => {
     const limiter = createInMemoryRateLimiter({
-      policyForTier: () => ({ inboxPerMin: 10, backfillPerMin: 10 }),
+      policyForTier: () => ({ inbox: 10, read: 10, walk: 10, control: 10 }),
     });
     // Admitted at the start of each window, refused late in it and early in
     // the next, each time waiting exactly as long as it was told.
@@ -135,57 +135,57 @@ describe("createInMemoryRateLimiter", () => {
 
   it("downgrades after windows that each saw a repeated refusal, three in a row", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     let now = 0;
     for (let w = 0; w < RATE_DOWNGRADE_WINDOWS - 1; w++) {
       burstOverCap(limiter, "pushy", 1, cap, now, 3);
       now += MIN;
     }
-    expect(limiter.check("pushy", "backfill", 1, 1, now).downgraded).toBe(false);
+    expect(limiter.check("pushy", "read", 1, 1, now).downgraded).toBe(false);
     burstOverCap(limiter, "pushy", 1, cap, now, 2);
-    expect(limiter.check("pushy", "backfill", 1, 1, now + 10).downgraded).toBe(true);
+    expect(limiter.check("pushy", "read", 1, 1, now + 10).downgraded).toBe(true);
   });
 
   it("counts overlapping inbox and read windows only once toward a shared downgrade", () => {
     const limiter = createInMemoryRateLimiter({
-      policyForTier: () => ({ inboxPerMin: 1, backfillPerMin: 1 }),
+      policyForTier: () => ({ inbox: 1, read: 1, walk: 1, control: 1 }),
     });
-    function overrun(kind: "inbox" | "backfill", start: number) {
+    function overrun(kind: "inbox" | "read", start: number) {
       expect(limiter.check("peer", kind, 1, 1, start).ok).toBe(true);
       expect(limiter.check("peer", kind, 1, 1, start + 1).ok).toBe(false);
       return limiter.check("peer", kind, 1, 1, start + 2);
     }
     expect(overrun("inbox", 0)).toMatchObject({ ok: false, downgraded: false });
-    expect(overrun("backfill", 1000)).toMatchObject({ ok: false, downgraded: false });
+    expect(overrun("read", 1000)).toMatchObject({ ok: false, downgraded: false });
     expect(overrun("inbox", MIN)).toMatchObject({ ok: false, downgraded: false });
-    expect(overrun("backfill", 2 * MIN)).toMatchObject({ ok: false, downgraded: true });
+    expect(overrun("read", 2 * MIN)).toMatchObject({ ok: false, downgraded: true });
   });
 
   it("renews a downgrade only on another qualifying window", () => {
     const limiter = createInMemoryRateLimiter({ downgradeWindows: 1 });
-    burstOverCap(limiter, "peer", 1, ratePolicyForTier(1).inboxPerMin, 0);
+    burstOverCap(limiter, "peer", 1, ratePolicyForTier(1).inbox, 0);
     const until = 1 + RATE_DOWNGRADE_COOLDOWN_SEC * 1000;
     expect(limiter.check("peer", "inbox", 1, 1, 50_000)).toMatchObject({
       ok: false,
       downgraded: true,
     });
-    expect(limiter.check("peer", "backfill", 1, 1, until - 1).downgraded).toBe(true);
-    expect(limiter.check("peer", "backfill", 1, 1, until).downgraded).toBe(false);
+    expect(limiter.check("peer", "read", 1, 1, until - 1).downgraded).toBe(true);
+    expect(limiter.check("peer", "read", 1, 1, until).downgraded).toBe(false);
   });
 
   it("extends the cooldown when a further window qualifies", () => {
     const limiter = createInMemoryRateLimiter({ downgradeWindows: 1 });
-    burstOverCap(limiter, "peer", 1, ratePolicyForTier(1).inboxPerMin, 0);
-    burstOverCap(limiter, "peer", 1, ratePolicyForTier(0).inboxPerMin, MIN);
+    burstOverCap(limiter, "peer", 1, ratePolicyForTier(1).inbox, 0);
+    burstOverCap(limiter, "peer", 1, ratePolicyForTier(0).inbox, MIN);
     const originalExpiry = 1 + RATE_DOWNGRADE_COOLDOWN_SEC * 1000;
-    expect(limiter.check("peer", "backfill", 1, 1, originalExpiry).downgraded).toBe(true);
-    expect(limiter.check("peer", "backfill", 1, 1, originalExpiry + MIN).downgraded).toBe(false);
+    expect(limiter.check("peer", "read", 1, 1, originalExpiry).downgraded).toBe(true);
+    expect(limiter.check("peer", "read", 1, 1, originalExpiry + MIN).downgraded).toBe(false);
   });
 
   it("restarts the streak after a clean window or a window with a single refusal", () => {
     for (const between of ["clean", "single"] as const) {
       const limiter = createInMemoryRateLimiter();
-      const cap = ratePolicyForTier(1).inboxPerMin;
+      const cap = ratePolicyForTier(1).inbox;
       let now = 0;
       for (let w = 0; w < RATE_DOWNGRADE_WINDOWS - 1; w++) {
         burstOverCap(limiter, "uneven", 1, cap, now);
@@ -198,22 +198,22 @@ describe("createInMemoryRateLimiter", () => {
         burstOverCap(limiter, "uneven", 1, cap, now);
         now += MIN;
       }
-      expect(limiter.check("uneven", "backfill", 1, 1, now).downgraded).toBe(false);
+      expect(limiter.check("uneven", "read", 1, 1, now).downgraded).toBe(false);
       burstOverCap(limiter, "uneven", 1, cap, now);
-      expect(limiter.check("uneven", "backfill", 1, 1, now + 10).downgraded).toBe(true);
+      expect(limiter.check("uneven", "read", 1, 1, now + 10).downgraded).toBe(true);
     }
   });
 
   it("lets a downgrade lapse after the cooldown while the peer waits as it is told", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
-    const downgradedCap = ratePolicyForTier(0).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
+    const downgradedCap = ratePolicyForTier(0).inbox;
     let now = 0;
     for (let w = 0; w < RATE_DOWNGRADE_WINDOWS; w++) {
       burstOverCap(limiter, "reformed", 1, cap, now);
       now += MIN;
     }
-    expect(limiter.check("reformed", "backfill", 1, 1, now).downgraded).toBe(true);
+    expect(limiter.check("reformed", "read", 1, 1, now).downgraded).toBe(true);
     // Still over the lower budget every window, but asking once and then waiting.
     const until = (RATE_DOWNGRADE_WINDOWS - 1) * MIN + RATE_DOWNGRADE_COOLDOWN_SEC * 1000;
     while (now <= until) {
@@ -241,7 +241,7 @@ describe("createInMemoryRateLimiter", () => {
     // A Tier-0 peer (inbox cap 100) sends a single 400-item page in a fresh
     // window: it exceeds the per-minute cap but is under the page-size ceiling,
     // so the limiter admits it — the cap governs sustained RATE, not page size.
-    const big = ratePolicyForTier(0).inboxPerMin + 300;
+    const big = ratePolicyForTier(0).inbox + 300;
     expect(big).toBeLessThanOrEqual(RATE_MAX_PAGE_SIZE);
     const res = limiter.check("bulk", "inbox", 0, big, 0);
     expect(res.ok).toBe(true);
@@ -249,7 +249,7 @@ describe("createInMemoryRateLimiter", () => {
 
   it("does not lock out or keep re-arming a DOWNGRADED honest peer sending one large page per window", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     let now = 0;
 
     // Drive the peer into a downgrade via a genuine sustained burst.
@@ -257,7 +257,7 @@ describe("createInMemoryRateLimiter", () => {
       burstOverCap(limiter, "honest", 1, cap, now);
       now += MIN;
     }
-    expect(limiter.check("honest", "backfill", 1, 1, now).downgraded).toBe(true);
+    expect(limiter.check("honest", "read", 1, 1, now).downgraded).toBe(true);
 
     // Now it behaves: ONE large page (over the downgraded eff cap of 100, but
     // under the page ceiling) per fresh window. Each is admitted, and because no
@@ -272,20 +272,20 @@ describe("createInMemoryRateLimiter", () => {
 
     // Cooldown elapsed with no re-arming → the tier restored.
     now += RATE_DOWNGRADE_COOLDOWN_SEC * 1000;
-    const restored = limiter.check("honest", "backfill", 1, 1, now);
+    const restored = limiter.check("honest", "read", 1, 1, now);
     expect(restored.downgraded).toBe(false);
     expect(restored.effectiveTier).toBe(1);
   });
 
   it("still 429s a genuine sustained burst within a single window", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(0).backfillPerMin;
+    const cap = ratePolicyForTier(0).read;
     // Fill a fresh window to its cap, then a further page in the SAME window is
     // a genuine rate overrun → refused with a Retry-After.
     for (let i = 0; i < cap; i++) {
-      expect(limiter.check("greedy", "backfill", 0, 1, 0).ok).toBe(true);
+      expect(limiter.check("greedy", "read", 0, 1, 0).ok).toBe(true);
     }
-    const over = limiter.check("greedy", "backfill", 0, 1, 0);
+    const over = limiter.check("greedy", "read", 0, 1, 0);
     expect(over.ok).toBe(false);
     expect(over.retryAfterSec).toBeGreaterThan(0);
   });
@@ -294,22 +294,22 @@ describe("createInMemoryRateLimiter", () => {
 describe("forgetting quiet keys", () => {
   it("forgets a key whose window ended, once per window", () => {
     const limiter = createInMemoryRateLimiter();
-    limiter.check("anonymous:192.0.2.1", "backfill", 0, 1, 0);
-    limiter.check("anonymous:192.0.2.2", "backfill", 0, 1, 10_000);
+    limiter.check("anonymous:192.0.2.1", "read", 0, 1, 0);
+    limiter.check("anonymous:192.0.2.2", "read", 0, 1, 10_000);
     expect(limiter.trackedEntries()).toBe(2);
     // The sweep of this window already ran at 0: nothing is forgotten yet.
-    limiter.check("anonymous:192.0.2.3", "backfill", 0, 1, MIN - 1);
+    limiter.check("anonymous:192.0.2.3", "read", 0, 1, MIN - 1);
     expect(limiter.trackedEntries()).toBe(3);
     // The next sweep forgets the window that ended; the others still run.
-    limiter.check("anonymous:192.0.2.3", "backfill", 0, 1, MIN);
+    limiter.check("anonymous:192.0.2.3", "read", 0, 1, MIN);
     expect(limiter.trackedEntries()).toBe(2);
-    limiter.check("anonymous:192.0.2.4", "backfill", 0, 1, 3 * MIN);
+    limiter.check("anonymous:192.0.2.4", "read", 0, 1, 3 * MIN);
     expect(limiter.trackedEntries()).toBe(1);
   });
 
   it("keeps a downgrade while it holds, and forgets it once it lapsed", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     let now = 0;
     for (let w = 0; w < RATE_DOWNGRADE_WINDOWS; w++) {
       burstOverCap(limiter, "noisy", 1, cap, now);
@@ -318,7 +318,7 @@ describe("forgetting quiet keys", () => {
     // Another key's traffic sweeps after the noisy peer's windows ended.
     now += 2 * MIN;
     limiter.check("quiet", "inbox", 1, 1, now);
-    expect(limiter.check("noisy", "backfill", 1, 1, now).downgraded).toBe(true);
+    expect(limiter.check("noisy", "read", 1, 1, now).downgraded).toBe(true);
 
     now = (RATE_DOWNGRADE_WINDOWS - 1) * MIN + RATE_DOWNGRADE_COOLDOWN_SEC * 1000 + 2 * MIN;
     limiter.check("quiet", "inbox", 1, 1, now);
@@ -327,17 +327,17 @@ describe("forgetting quiet keys", () => {
 
   it("keeps a streak that can still go on", () => {
     const limiter = createInMemoryRateLimiter({ downgradeWindows: 2 });
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     burstOverCap(limiter, "noisy", 1, cap, 0);
     // A sweep in the next window keeps the streak, so a second overrun downgrades.
     limiter.check("quiet", "inbox", 1, 1, MIN);
     burstOverCap(limiter, "noisy", 1, cap, MIN + 1);
-    expect(limiter.check("noisy", "backfill", 1, 1, MIN + 10).downgraded).toBe(true);
+    expect(limiter.check("noisy", "read", 1, 1, MIN + 10).downgraded).toBe(true);
   });
 
   it("keeps counting the refusals of a window across a sweep in it", () => {
     const limiter = createInMemoryRateLimiter({ downgradeWindows: 1 });
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     limiter.check("old", "inbox", 1, 1, 0);
     limiter.check("quiet", "inbox", 1, 1, MIN - 1);
     burstOverCap(limiter, "noisy", 1, cap, MIN - 1, 1);
@@ -352,7 +352,7 @@ describe("forgetting quiet keys", () => {
 
   it("forgets a first refusal once its window ended, keeping no streak alive", () => {
     const limiter = createInMemoryRateLimiter();
-    const cap = ratePolicyForTier(1).inboxPerMin;
+    const cap = ratePolicyForTier(1).inbox;
     burstOverCap(limiter, "once", 1, cap, 0, 1);
     limiter.check("quiet", "inbox", 1, 1, 2 * MIN);
     expect(limiter.trackedEntries()).toBe(1);

@@ -4,7 +4,6 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
-import { seedFederation } from "../federation-reconcile.js";
 import {
   type CanonicalRow,
   LOCK_SPACES,
@@ -14,7 +13,7 @@ import {
   refreshOutdatedFusions,
 } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
-import { publishSources, syncEventPublication } from "../publication.js";
+import { publishSources } from "../publication.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
 import { goldenFacilities, polled, registry, seedSources } from "./facility-fixtures.js";
@@ -267,25 +266,4 @@ it("rechecks membership after waiting for a relink, and refreshes the new cluste
     await sql`SELECT DISTINCT feature_id FROM conditions.observation_latest WHERE source_id=${FUSED_SOURCE_ID}
     AND feature_id IN (${canonical},${replacement})`;
   expect(ids).toEqual([{ feature_id: replacement }]);
-});
-
-it("counts a committed seed page if the next transaction times out", async () => {
-  await syncEventPublication(sql, ["feature"]);
-  let started = 0;
-  const interrupted = new Proxy(sql, {
-    get(target, key, receiver) {
-      if (key !== "begin") return Reflect.get(target, key, receiver);
-      return (fn: (tx: postgres.TransactionSql) => Promise<unknown>) =>
-        target.begin(async (tx) => {
-          if (++started === 2) await tx`DO $$ BEGIN RAISE lock_not_available; END $$`;
-          return fn(tx);
-        });
-    },
-  });
-  expect(await seedFederation(interrupted, { batchSize: 1 })).toEqual({
-    journalled: 1,
-    busy: [source],
-  });
-  expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toHaveLength(1);
-  expect(await seedFederation(sql, { batchSize: 1 })).toEqual({ journalled: 1, busy: [] });
 });

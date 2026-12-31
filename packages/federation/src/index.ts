@@ -30,7 +30,6 @@ export {
   compareVersions,
   FEDERATION_PROTOCOL_VERSION,
   negotiateCapabilities,
-  RECORD_STATE_PROTOCOL_VERSION,
 } from "./capabilities.js";
 export * from "./contract/index.js";
 export type {
@@ -162,7 +161,6 @@ export {
 export type {
   EnsureSubscriptionOutcome,
   PeerExchange,
-  PeerPull,
   PeerSubscribe,
   WantedSubscription,
 } from "./peer-subscribe.js";
@@ -188,6 +186,7 @@ export type {
   InMemoryRateLimiter,
   PeerRatePolicy,
   RateCheckResult,
+  RateKind,
   RateLimiter,
   RateLimiterOptions,
 } from "./rate.js";
@@ -205,36 +204,11 @@ export type {
   FederatedRecord,
   OutboxEntry,
   RecordFilter,
-  RecordOutboxEntry,
-  SourceLivenessEntry,
 } from "./record-filter.js";
 export {
   applyRecordFilter,
   RECORD_FILTER_KEYS,
 } from "./record-filter.js";
-export type {
-  Parsed,
-  RecordStateClass,
-  RecordStateItem,
-  RecordStatePage,
-  RecordStateQuery,
-  RecordsPage,
-  RecordsQuery,
-} from "./record-state.js";
-export {
-  compareRecordIds,
-  isRecordStateClass,
-  RECORD_ID_MAX_BYTES,
-  RECORD_STATE_CLASSES,
-  RECORD_STATE_PAGE_LIMIT,
-  RECORDS_MAX_IDS,
-  readRecordState,
-  readRecordStatePage,
-  readRecords,
-  readRecordsPage,
-  readRecordsRequest,
-  recordStateStatement,
-} from "./record-state.js";
 export type { RegistryEntry, RegistryOperator } from "./registry.js";
 export { parseRegistryEntry, registryEntryFileName, registryToPeerRecords } from "./registry.js";
 export type { RegistrySyncOptions, RegistrySyncResult } from "./registry-sync.js";

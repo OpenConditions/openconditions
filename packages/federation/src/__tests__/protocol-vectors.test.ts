@@ -27,12 +27,6 @@ import {
 import { multibaseFromRawEd25519, rawEd25519FromMultibase } from "../multibase.js";
 import { decodeOutboxCursor, encodeOutboxCursor } from "../outbox.js";
 import { type PeerRecord, verifyActorAgainstPin } from "../peers.js";
-import {
-  type RecordStateClass,
-  readRecordStatePage,
-  readRecordsPage,
-  readRecordsRequest,
-} from "../record-state.js";
 
 async function vector<T>(name: string): Promise<T> {
   return JSON.parse(await readFile(new URL(`./vectors/${name}`, import.meta.url), "utf8")) as T;
@@ -73,14 +67,8 @@ function independentSignature(key: SigningVector["key"], base: string): string {
 
 describe("the protocol version", () => {
   it("is the one the vectors and the specification describe", async () => {
-    expect(FEDERATION_PROTOCOL_VERSION).toBe("0.3");
-    for (const name of [
-      "negotiation.json",
-      "signing.json",
-      "page.json",
-      "state.json",
-      "records.json",
-    ]) {
+    expect(FEDERATION_PROTOCOL_VERSION).toBe("0.4");
+    for (const name of ["negotiation.json", "signing.json", "page.json", "pull.json"]) {
       expect((await vector<{ protocolVersion: string }>(name)).protocolVersion, name).toBe(
         FEDERATION_PROTOCOL_VERSION,
       );
@@ -110,8 +98,6 @@ describe("actor.json", () => {
     expect(verifyActorAgainstPin(actor, { ...pin, instanceId: "publisher.example" }).ok).toBe(
       false,
     );
-    const { instanceId: _instance, ...legacy } = actor;
-    expect(verifyActorAgainstPin(legacy, pin).ok).toBe(true);
   });
 });
 
@@ -361,71 +347,6 @@ describe("entries.json", () => {
     }
     for (const { wire, result } of v.refused) {
       expect(readInboundEntry(wire)).toEqual(result);
-    }
-  });
-});
-
-describe("state.json", () => {
-  it("is a listing a subscriber accepts as the answer to its request", async () => {
-    type Request = { class: RecordStateClass; limit: number; after?: string };
-    const v = await vector<{
-      request: Request;
-      refused: { name: string; request: Request }[];
-      page: Record<string, unknown>;
-    }>("state.json");
-    const read = ({ class: cls, after, limit }: Request) =>
-      readRecordStatePage(v.page, { cls, after, limit });
-    expect(read(v.request)).toEqual({ ok: true, value: v.page });
-    expect(v.refused.length).toBeGreaterThanOrEqual(2);
-    for (const { name, request } of v.refused) {
-      expect(read(request).ok, name).toBe(false);
-    }
-  });
-});
-
-describe("records.json", () => {
-  it("answers a request the publisher accepts, with entries a subscriber reads and admits", async () => {
-    type Request = { class: RecordStateClass; ids: string[] };
-    const v = await vector<{
-      publisherInstanceId: string;
-      request: Request;
-      refused: { name: string; request: Request }[];
-      page: { orderedItems: unknown[] } & Record<string, unknown>;
-    }>("records.json");
-    expect(readRecordsRequest(v.request)).toEqual({
-      ok: true,
-      value: { cls: v.request.class, ids: v.request.ids },
-    });
-    expect(readRecordsPage(v.page, { cls: v.request.class, ids: v.request.ids })).toEqual({
-      ok: true,
-      value: v.page,
-    });
-    const registry = productionRegistry();
-    const operations: string[] = [];
-    for (const item of v.page.orderedItems) {
-      const read = readInboundEntry(item);
-      expect(read.ok).toBe(true);
-      if (!read.ok || read.entry.operation === "liveness") continue;
-      operations.push(read.entry.operation);
-      if (read.entry.operation === "create") {
-        const admitted = admitFederatedRecord(
-          registry,
-          {
-            peerInstanceId: v.publisherInstanceId,
-            peerVersions: schemaVersions(registry),
-            receivedAt: "2026-01-02T00:30:00.000Z",
-          },
-          read.entry.record,
-        );
-        expect(admitted.admitted).toBe(true);
-      }
-    }
-    expect(operations).toEqual(["create", "delete"]);
-    expect(v.refused.length).toBeGreaterThanOrEqual(2);
-    for (const { name, request } of v.refused) {
-      const query = { cls: request.class, ids: request.ids };
-      expect(readRecordsRequest(request), name).toEqual({ ok: true, value: query });
-      expect(readRecordsPage(v.page, query).ok, name).toBe(false);
     }
   });
 });

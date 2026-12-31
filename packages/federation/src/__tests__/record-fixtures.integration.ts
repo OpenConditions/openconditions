@@ -1,17 +1,11 @@
 /**
  * Records and a database for the outbox suites: minimal valid drafts of each
  * class (what a parser hands the write seam), a crowd report as landing a
- * claim drafts it, a peer's record as the inbox admits it, and a disposable
- * PostGIS database with every migration applied. Test-only.
+ * claim drafts it, and a disposable PostGIS database with every migration
+ * applied. Test-only.
  */
 import { REVISIONED_CLASSES, runMigrations } from "@openconditions/core/server";
-import {
-  landClaim,
-  observationId,
-  type Registry,
-  schemaVersions,
-  sealRecord,
-} from "@openconditions/model";
+import { landClaim, type Registry } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   CROWD_SOURCE_ID,
@@ -31,15 +25,12 @@ import {
 } from "@openconditions/test-database/profile";
 import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
-import { admitFederatedRecord } from "../admit.js";
 import type { OutboxCursor } from "../outbox.js";
-import type { RecordFilter } from "../record-filter.js";
 
 type Rec = Record<string, unknown>;
 
 const registry: Registry = productionRegistry();
 const INSTANCE = "test.local";
-const PEER = "peer.example.net";
 const FETCHED_AT = "2026-10-01T10:00:00.000Z";
 export const WRITTEN_AT = "2026-10-01T10:00:05.000Z";
 
@@ -113,12 +104,12 @@ export async function journalFrontier(sql: postgres.Sql): Promise<OutboxCursor> 
   return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
-/** Adds a subscription with the given filter. */
-export async function subscribe(sql: postgres.Sql, id: string, filter: RecordFilter = {}) {
+/** Adds a subscription to everything. */
+export async function subscribe(sql: postgres.Sql, id: string) {
   await sql`
     INSERT INTO conditions.federation_subscription
       (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES (${id}, ${`peer-${id}`}, ${sql.json(filter as never)}, 'pull', now(), now())`;
+    VALUES (${id}, ${`peer-${id}`}, '{}', 'pull', now(), now())`;
 }
 
 const provenance = (sourceId: string, recordId: string) => ({
@@ -264,25 +255,6 @@ export function offerDraft(local: string, maxPrice = "20.00"): Rec {
   };
 }
 
-/** A speed reading of an NDW site, with its derived id. */
-export function speedReading(value: number, at: string, property = "traffic.speed"): Rec {
-  const draft: Rec = {
-    class: "observation",
-    kind: "observation",
-    property,
-    subject: { kind: "feature", featureId: featureId("s1") },
-    result: { type: "quantity", value, unit: "km/h" },
-    phenomenonTime: { instant: at },
-    aggregation: "instantaneous",
-    temporality: "live",
-    location: { ...pointAt(4.536069, 52.0235558), geometryOrigin: "site_table" },
-    provenance: provenance("nl-ndw-flow", "s1"),
-    freshness: { fetchedAt: FETCHED_AT },
-  };
-  draft["id"] = observationId("nl-ndw-flow", draft as Parameters<typeof observationId>[1]);
-  return draft;
-}
-
 /** A reporter's key: the landed draft carries it, the outbox must never. */
 export const REPORTER_KEY = "GlQczzclqGJy6D0X9dNq8pSYKRfkCqszpEp5g3ZGlwY";
 
@@ -309,23 +281,6 @@ export function crowdReportDraft(nonce: string, now = WRITTEN_AT): Rec {
   return landed.draft as Rec;
 }
 
-/** A peer's situation, sealed by the peer and admitted as the inbox admits it. */
-export function peerSituation(local: string, revision = 1): Rec {
-  const sealed = sealRecord(registry, incidentDraft(local, { sourceId: "be-flanders-events" }), {
-    instanceId: PEER,
-    revision,
-    recordedAt: WRITTEN_AT,
-  });
-  if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
-  const admitted = admitFederatedRecord(
-    registry,
-    { peerInstanceId: PEER, peerVersions: schemaVersions(registry), receivedAt: WRITTEN_AT },
-    sealed.value,
-  );
-  if (!admitted.admitted) throw new Error(JSON.stringify(admitted));
-  return admitted.record as Rec;
-}
-
 /** Weighs a crowd report's evidence as it was found, as the evidence recompute does. */
 export async function setEvidence(
   sql: postgres.Sql,
@@ -346,7 +301,7 @@ export async function setEvidence(
     await storeEvidence(
       publication,
       CROWD_SOURCE_ID,
-      { situation: id, routingEligible: evidence.routingEligible, stated: false },
+      { situation: id, routingEligible: evidence.routingEligible },
       { ...evidence, expiresAt },
     );
     const after = await load();

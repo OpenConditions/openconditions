@@ -68,7 +68,7 @@ describe("a peer's capabilities", () => {
     expect(await peerVersionsFromActor(actor, peer(), local)).toEqual({
       ok: true,
       schemaVersions: versions,
-      protocolVersion: "0.3",
+      protocolVersion: "0.4",
       deliveryModes: ["pull", "webhook", "sse"],
       keys: new Map([[key.keyId, key.keyId]]),
     });
@@ -91,13 +91,13 @@ describe("a peer's capabilities", () => {
       ...actor,
       capabilities: {
         ...actor.capabilities,
-        protocolVersion: "0.4",
-        protocolVersions: ["0.3", "0.4"],
+        protocolVersion: "0.5",
+        protocolVersions: ["0.4", "0.5"],
       },
     };
     expect(await peerVersionsFromActor(newer, peer(), local)).toMatchObject({
       ok: true,
-      protocolVersion: "0.3",
+      protocolVersion: "0.4",
     });
   });
 
@@ -135,7 +135,7 @@ describe("a peer's capabilities", () => {
     await refreshPeerCapabilities(sql, peer(), { local, fetchImpl: serving(actor), now: NOW });
     expect(await loadPeerVersions(sql, "peer.example.net")).toEqual(versions);
     // With the protocol version the two negotiated, which says what routes the peer serves.
-    expect(await loadPeerProtocolVersion(sql, "peer.example.net")).toBe("0.3");
+    expect(await loadPeerProtocolVersion(sql, "peer.example.net")).toBe("0.4");
 
     const down = (async () => new Response("", { status: 503 })) as typeof fetch;
     expect(

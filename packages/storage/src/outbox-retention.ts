@@ -1,7 +1,7 @@
 /**
  * The events are written whichever services run, so the ingest service prunes them. Pull subscribers keep their cursors locally and the publisher tracks only push cursors, so it prunes the journal by age. Tier 0 can read 24 hours, Tier 1 can read 30 days and Tier 2 can have a longer governance window. The static GeoParquet archive serves older history.
  *
- * Keep at least 37 days, even if the caller requests less. The extra seven days protect peers mid-backfill and keep the rows that `lastPreFloorEntry` in `services/federation/src/backfill.ts` needs to detect a stale cursor. Pruning at the 30-day boundary would hide that gap from a Tier 1 peer and suppress the `beyondWindow` archive redirect.
+ * Keep at least 37 days, even if the caller requests less. The extra seven days protect readers mid-page and keep the rows that `lastPreFloorEntry` in `services/federation/src/outbox-window.ts` needs to detect a stale cursor. Pruning at the 30-day boundary would hide that gap from a Tier 1 peer and suppress the `beyondWindow` archive redirect.
  *
  * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor.
  */
@@ -11,14 +11,14 @@ import type postgres from "postgres";
  * The Tier-1 (peered) live-serve window in seconds — 30 days. The retention
  * floor can never dip below this: an entry a Tier-1/2 peer could still pull live
  * must never be pruned. Mirrors the federation service's
- * `BACKFILL_WINDOW_TIER_1_SEC`, the widest non-governance serve window; kept
+ * `OUTBOX_WINDOW_TIER_1_SEC`, the widest non-governance serve window; kept
  * here because this package is the lower layer and cannot depend on the service.
  */
 export const OUTBOX_RETENTION_TIER1_FLOOR_SEC = 2_592_000;
 
 /**
  * Safety margin added on top of the widest serve window for the DEFAULT
- * retention (7 days), so a peer mid-backfill at the very edge of the window is
+ * retention (7 days), so a reader at the very edge of the window is
  * never cut off between the serve boundary and the prune cutoff.
  */
 export const OUTBOX_RETENTION_SAFETY_MARGIN_SEC = 604_800;

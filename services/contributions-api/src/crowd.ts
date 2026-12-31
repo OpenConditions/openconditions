@@ -20,10 +20,8 @@ export function publishCrowd(tx: postgres.TransactionSql): Promise<SourcePublica
 export interface Actor {
   origin: string;
   sourceId: string;
-  /** The reporter's key: on a local crowd report only (peers strip it). */
+  /** The reporter's key, on a crowd report until its reporter is deleted. */
   keyId?: string;
-  /** Hops the record took to get here; empty for this instance's own records. */
-  originChain: readonly unknown[];
 }
 
 /** A stored situation as the crowd paths read it. */
@@ -125,13 +123,11 @@ export function actorOf(record: Record<string, unknown>): Actor {
     origin?: string;
     sourceId?: string;
     reporter?: { keyId?: string };
-    originChain?: unknown[];
   };
   return {
     origin: provenance.origin ?? "feed",
     sourceId: provenance.sourceId ?? "",
     ...(provenance.reporter?.keyId === undefined ? {} : { keyId: provenance.reporter.keyId }),
-    originChain: provenance.originChain ?? [],
   };
 }
 

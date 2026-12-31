@@ -1,16 +1,16 @@
-import {
-  encodeOutboxCursor,
-  type OutboxPage,
-  type RecordOutboxEntry,
-} from "@openconditions/federation";
+import { encodeOutboxCursor, type OutboxEntry, type OutboxPage } from "@openconditions/federation";
 import { describe, expect, it } from "vitest";
 import { SseStreamPump } from "../stream-pump.js";
 
 /** A delete entry: the pump never reads the record, only the cursor fields. */
-function entry(seq: number, txid = "10"): RecordOutboxEntry {
+function entry(seq: number, txid = "10"): OutboxEntry {
   return {
     seq,
     txid,
+    sourceId: "nl-ndw-events",
+    sourceEpoch: "00000000-0000-4000-8000-000000000000",
+    version: seq,
+    ordinal: 1,
     operation: "delete",
     recordClass: "situation",
     recordId: `oc:situation:nl-ndw-events:s${seq}`,
@@ -23,7 +23,7 @@ function entry(seq: number, txid = "10"): RecordOutboxEntry {
   };
 }
 
-function page(entries: RecordOutboxEntry[], highWaterMark: string): OutboxPage {
+function page(entries: OutboxEntry[], highWaterMark: string): OutboxPage {
   return {
     type: "OrderedCollectionPage",
     partOf: "/peer/stream",

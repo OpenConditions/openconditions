@@ -18,7 +18,7 @@ import {
 
 type Tx = postgres.TransactionSql;
 
-/** The source of every crowd record, this instance's or a peer's. */
+/** The source of this instance's crowd records. */
 export const CROWD_SOURCE_ID = "crowd";
 
 /** What a transaction read of a source under its lock, before it first changed it. */

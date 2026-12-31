@@ -15,7 +15,7 @@ import { coversKind, factsStanding, type RecordFacts } from "./controls.js";
 import {
   type Answered,
   answerUnder,
-  EVENT_WINDOW_SEC,
+  eventWindowOf,
   type GrantRow,
   type PublishedSource,
   type PublisherContext,
@@ -139,7 +139,9 @@ export async function readEvents(
 ): Promise<Answered<EventsPage>> {
   return answerUnder(ctx, audience, request, async (tx, { grant, source }) => {
     const deadline = performance.now() + budget.ms;
-    const floor = new Date(Date.parse(ctx.now()) - EVENT_WINDOW_SEC * 1000).toISOString();
+    const floor = new Date(
+      Date.parse(ctx.now()) - eventWindowOf(ctx, audience) * 1000,
+    ).toISOString();
     const after = request.after ?? START;
     const classes = eventClassesOf(grant.selection);
     const gaps = classes.length === 0 ? [] : await knownGaps(tx, source, classes, after, floor);

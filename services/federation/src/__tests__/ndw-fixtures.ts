@@ -2,7 +2,7 @@ import { syncSources } from "@openconditions/storage";
 import type postgres from "postgres";
 import { situationId } from "./record-fixtures.js";
 
-export const SOURCE = "nl-ndw-events";
+const SOURCE = "nl-ndw-events";
 
 export async function syncNdwSource(sql: postgres.Sql) {
   await syncSources(sql, [

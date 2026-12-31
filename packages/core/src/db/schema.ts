@@ -616,10 +616,11 @@ export const blockList = conditionsSchema.table("block_list", {
  *
  * An event is placed by its source, the source's version its transaction took
  * (`source_publication`) and its ordinal in that transaction. That is the
- * order the changes of a source were committed in; events of two sources have
- * no order. `(txid, seq)`, the position the service's pages continue from,
- * says when an entry is settled, never which of a source's events came first:
- * a transaction id may be taken long before the source's lock.
+ * order the changes of a source were committed in, and the one a peer reads
+ * them in; events of two sources have no order. `(txid, seq)` is the position
+ * the public outbox and the push, which go over every source at once, continue
+ * from. It says when an entry is settled, never which of a source's events
+ * came first: a transaction id may be taken long before the source's lock.
  *
  * `snapshot` is the record as the public could see it at that change, never
  * rewritten: no reporter, no merged source whose terms are not public, extras
@@ -627,11 +628,8 @@ export const blockList = conditionsSchema.table("block_list", {
  * see the record around the change (`{ bbox, priority, evidence? }`, null when
  * nobody could), so a reader whose area it left can be told so without what
  * it became. A delete carries its reason and no record. An erasure removes the
- * record's earlier events.
- *
- * A `liveness` entry says a public source was polled, at most every ten
- * minutes and only while a subscription asks for it. It changes no record and
- * has no place in the source's order.
+ * record's earlier events and keeps the places they told of (`before.past`),
+ * by which it is told to those who were given the record and to nobody else.
  */
 export const federationOutbox = conditionsSchema.table(
   "federation_outbox",
@@ -640,15 +638,15 @@ export const federationOutbox = conditionsSchema.table(
     // back with the seq they had.
     seq: bigint("seq", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
     sourceId: text("source_id").notNull(),
-    version: bigint("version", { mode: "number" }),
-    ordinal: integer("ordinal"),
+    version: bigint("version", { mode: "number" }).notNull(),
+    ordinal: integer("ordinal").notNull(),
     operation: text("operation").notNull(),
-    recordClass: text("record_class"),
+    recordClass: text("record_class").notNull(),
     recordId: text("record_id").notNull(),
     canonicalId: text("canonical_id"),
     kind: text("kind").notNull(),
     domain: text("domain").notNull(),
-    revision: integer("revision"),
+    revision: integer("revision").notNull(),
     snapshot: jsonb("snapshot"),
     tombstoneReason: text("tombstone_reason"),
     before: jsonb("before"),
@@ -662,20 +660,14 @@ export const federationOutbox = conditionsSchema.table(
     index("federation_outbox_txid_seq_idx").on(t.txid, t.seq),
     // The daily retention prune deletes the oldest entries first.
     index("federation_outbox_created_at_idx").on(t.createdAt),
-    check(
-      "federation_outbox_operation_check",
-      sql`${t.operation} IN ('create','update','delete','liveness')`,
-    ),
+    // Erasures are read apart from the events they stand among.
+    index("federation_outbox_erasure_idx")
+      .on(t.sourceId, t.version, t.ordinal)
+      .where(sql`${t.tombstoneReason} = 'rights_revoked'`),
+    check("federation_outbox_operation_check", sql`${t.operation} IN ('create','update','delete')`),
     check(
       "federation_outbox_record_class_check",
-      sql.raw(`record_class IS NULL OR ${enumCheckSql("record_class", REVISIONED_CLASSES)}`),
-    ),
-    // An event has its class, its record's revision and its place; a liveness entry none of them.
-    check(
-      "federation_outbox_event_check",
-      sql.raw(
-        "num_nulls(record_class, revision, version, ordinal) = CASE operation WHEN 'liveness' THEN 4 ELSE 0 END",
-      ),
+      sql.raw(enumCheckSql("record_class", REVISIONED_CLASSES)),
     ),
     // A change carries its record, a delete its reason and nothing else.
     check(
@@ -691,8 +683,7 @@ export const federationOutbox = conditionsSchema.table(
         `CASE operation
           WHEN 'create' THEN before IS NULL AND after IS NOT NULL
           WHEN 'update' THEN before IS NOT NULL AND after IS NOT NULL
-          WHEN 'delete' THEN after IS NULL
-          ELSE before IS NULL AND after IS NULL END`,
+          ELSE after IS NULL END`,
       ),
     ),
   ],
@@ -729,16 +720,15 @@ export const federationJournal = conditionsSchema.table(
 
 /**
  * The erasure fact, keyed by `record_id_hash` and the instance that erased it.
- * When a record is erased (tombstoned `rights_revoked`, here or by the peer
- * that owns it) its record id digest is recorded so no later delivery of the same
- * record is admitted while the fact is live. This also closes the
- * erasure-before-delivery race: an erasure that arrives before the record
- * still records the fact. A peer's erasure (`peer_instance_id` that peer)
- * refuses only that peer's deliveries, so no peer can block another's
- * records; this instance's own (`peer_instance_id` empty) refuses every
- * peer's. `expires_at` is the 30-day retention of the deletion fact, and the
- * records sweep deletes the row once it passes. The ROW is the deletion fact —
- * never the erased content.
+ * When a record is erased (here or by the peer that owns it) the digest of its
+ * id is recorded, and no delivery of the record is taken while the fact is
+ * live, whatever copy of its history the sender came back from. An erasure
+ * that arrives before the record records the fact all the same. A peer's
+ * erasure (`peer_instance_id` that peer) refuses only that peer's deliveries,
+ * so no peer can block another's records; this instance's own
+ * (`peer_instance_id` empty) refuses every peer's. `expires_at` moves on while
+ * the fact still keeps something out, and the records sweep deletes the row
+ * once it passes. The ROW is the deletion fact, never the erased content.
  */
 export const federationTombstone = conditionsSchema.table(
   "federation_tombstone",
@@ -753,65 +743,6 @@ export const federationTombstone = conditionsSchema.table(
     primaryKey({ name: "federation_tombstone_pkey", columns: [t.recordIdHash, t.peerInstanceId] }),
     index("federation_tombstone_expires_at_idx").on(t.expiresAt),
     check("federation_tombstone_reason_check", sql.raw(enumCheckSql("reason", TOMBSTONE_REASONS))),
-  ],
-);
-
-/**
- * When this instance last received each source from each peer: any record
- * of the source a delivery from that peer carried, landed or no newer than
- * the stored copy, or the peer's liveness entry of the source (when the peer
- * polled it, never later than its delivery). A peer sends a polled
- * change-only reading only when it changes, and states no `validUntil` for
- * it; the reading holds while its source keeps arriving from that peer
- * (`withPolledValidity`). Kept apart
- * from `source_status`, which is this instance's own polling.
- */
-export const federationSourceReceipt = conditionsSchema.table(
-  "federation_source_receipt",
-  {
-    peerInstanceId: text("peer_instance_id").notNull(),
-    sourceId: text("source_id").notNull(),
-    lastReceivedAt: timestamp("last_received_at", { withTimezone: true }).notNull(),
-    /**
-     * When the peer last said it polled the source (a liveness entry); null
-     * for a peer that never did. Only such a peer's copies of the source end
-     * once it falls silent (`federation_lapsed_copy`).
-     */
-    livenessAt: timestamp("liveness_at", { withTimezone: true }),
-    /**
-     * How often the peer said it polls the source, in seconds; null until it
-     * said. A reading of the source holds, and a copy stays, as long as the
-     * peer's polling keeps them current, not this instance's own of the
-     * source, which it may poll less often or not at all.
-     */
-    cadenceSec: integer("cadence_sec"),
-  },
-  (t) => [
-    primaryKey({ name: "federation_source_receipt_pkey", columns: [t.peerInstanceId, t.sourceId] }),
-  ],
-);
-
-/**
- * A peer's copy the sweep ended because the peer fell silent about its
- * source: the peer sends liveness, yet nothing of the source arrived from it
- * for the lapse window. The copy kept the peer's revision; when the peer's
- * liveness of the source arrives again, a copy still at that revision and
- * ended so is live again (a quiet record is never re-sent). A copy the peer
- * changed or retracted since is no longer this row's to restore.
- */
-export const federationLapsedCopy = conditionsSchema.table(
-  "federation_lapsed_copy",
-  {
-    recordClass: text("record_class").notNull(),
-    recordId: text("record_id").notNull(),
-    peerInstanceId: text("peer_instance_id").notNull(),
-    sourceId: text("source_id").notNull(),
-    revision: integer("revision").notNull(),
-    lapsedAt: timestamp("lapsed_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [
-    primaryKey({ name: "federation_lapsed_copy_pkey", columns: [t.recordClass, t.recordId] }),
-    index("federation_lapsed_copy_peer_instance_id_source_id_idx").on(t.peerInstanceId, t.sourceId),
   ],
 );
 
@@ -1041,49 +972,8 @@ export const federationPeerCapabilities = conditionsSchema.table("federation_pee
 });
 
 /**
- * How far this instance has read each peer's journal by pull: the composite
- * `(txid, seq)` cursor (wire form) of the last page it landed, advanced only
- * once that page's entries were landed, so a failed page is read again. Only
- * a peer whose record asks for pulling has a row.
- */
-export const federationPeerCursor = conditionsSchema.table("federation_peer_cursor", {
-  peerInstanceId: text("peer_instance_id").primaryKey(),
-  cursor: text("cursor").notNull().default("0.0"),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-  /**
-   * The night of the peer's archive last landed whole, and when: an archive
-   * no newer is not landed again, nor any within a day of the last, however
-   * often the peer's pages name one.
-   */
-  archiveBuiltAt: timestamp("archive_built_at", { withTimezone: true }),
-  archiveLandedAt: timestamp("archive_landed_at", { withTimezone: true }),
-  /**
-   * The epoch of the peer's journal the cursor belongs to (opaque: whatever
-   * string the peer's pages name), and when the cursor was last reset because
-   * the peer's journal started over (a new epoch, or a cursor ahead of it). A
-   * second reset within the hour is refused rather than followed.
-   */
-  journalEpoch: text("journal_epoch"),
-  cursorResetAt: timestamp("cursor_reset_at", { withTimezone: true }),
-  /**
-   * Since when this instance's copies of the peer's records are to be
-   * compared with the peer's present state (null: no comparison is due): set
-   * when the peer's journal started over and when a page said the cursor was
-   * beyond the peer's window, as neither the journal nor the archive then says
-   * what the peer ended meanwhile. How far the running comparison got (the
-   * class and the last record id compared; null: not begun), and when the
-   * last one finished.
-   */
-  reconcileDueSince: timestamp("reconcile_due_since", { withTimezone: true }),
-  reconcileClass: text("reconcile_class"),
-  reconcileAfter: text("reconcile_after"),
-  reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
-});
-
-/**
  * Operator-controlled federation block list: one row per peer this operator has
- * blocked. A blocked peer's inbox/backfill/outbox/subscribe requests are
- * refused with 403. Blocking is a PER-OPERATOR transport decision — it is NEVER
+ * blocked. Every request of a blocked peer is refused with 403. Blocking is a PER-OPERATOR transport decision — it is NEVER
  * auto-synced or propagated across the federation (a Tier-2 RECOMMENDED list an
  * operator may voluntarily adopt is a separate opt-in, not enforced here). Like
  * the reporter block list, blocking a peer is a transport control, never a

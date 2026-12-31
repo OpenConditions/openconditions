@@ -106,7 +106,7 @@ describe("loadPeers", () => {
   it("parses what this instance subscribes to, refusing what a peer would not push", async () => {
     const key = await generateInstanceKey(NOW);
     const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
-    const subscribe = { filter: { kinds: ["closure"], sourceLiveness: true }, priorityOnly: true };
+    const subscribe = { filter: { kinds: ["closure"] }, priorityOnly: true };
     expect(loadPeers([{ ...valid, subscribe }])[0]!.subscribe).toEqual(subscribe);
     expect(loadPeers([valid])[0]!.subscribe).toBeUndefined();
     for (const bad of [
@@ -119,25 +119,66 @@ describe("loadPeers", () => {
     }
   });
 
-  it("requires safe integer ages for pull queries while subscriptions allow fractions", async () => {
-    const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
-    const subscribe = { filter: { kinds: ["closure"], maxAgeSec: 0.5 } };
-    expect(loadPeers([{ ...valid, subscribe }])[0]!.subscribe).toEqual(subscribe);
-    const pull = (maxAgeSec: number) => loadPeers([{ ...valid, pull: { filter: { maxAgeSec } } }]);
-    expect(pull(60)[0]!.pull).toEqual({ filter: { maxAgeSec: 60 } });
-    for (const age of [0.5, Number.MAX_SAFE_INTEGER + 1]) {
-      expect(() => pull(age)).toThrow(/pull\.filter.*maxAgeSec/);
+  it("parses what this instance reads from a peer, one selection a source", async () => {
+    const key = await generateInstanceKey(NOW);
+    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
+    const flow = {
+      source: "nl-ndw-flow",
+      coverage: { observation: "current" },
+      properties: ["traffic.speed"],
+      area: [4, 52, 5, 53],
+    };
+    const [loaded] = loadPeers([{ ...valid, receive: [{ ...flow, aliases: ["ndw-flow"] }] }]);
+    expect(loaded!.receive).toMatchObject([
+      { selection: { source: "nl-ndw-flow", area: [4, 52, 5, 53] }, aliases: ["ndw-flow"] },
+    ]);
+    expect(loadPeers([valid])[0]!.receive).toBeUndefined();
+    for (const bad of [
+      flow,
+      ["nl-ndw-flow"],
+      [{ ...flow, coverage: { observation: "always" } }],
+      [{ ...flow, area: [4, 53, 5, 52] }],
+      [{ ...flow, polygon: [] }],
+      [{ ...flow, aliases: "ndw-flow" }],
+    ]) {
+      expect(() => loadPeers([{ ...valid, receive: bad }]), JSON.stringify(bad)).toThrow(TypeError);
     }
   });
 
-  it("parses what this instance pulls, any filter a pull accepts", async () => {
-    const key = await generateInstanceKey(NOW);
-    const valid = peer([key.publicKeyMultibase], { instanceId: "a" });
-    expect(loadPeers([{ ...valid, pull: {} }])[0]!.pull).toEqual({ filter: {} });
-    const pull = { filter: { classes: ["situation"], sourceLiveness: true } };
-    expect(loadPeers([{ ...valid, pull }])[0]!.pull).toEqual(pull);
-    for (const bad of ["all", { filter: { classes: ["observation"] } }]) {
-      expect(() => loadPeers([{ ...valid, pull: bad }])).toThrow(TypeError);
+  it("refuses a source read from two peers, under any of its names", async () => {
+    const [a, b] = await Promise.all([generateInstanceKey(NOW), generateInstanceKey(NOW)]);
+    const events = (source: string, aliases?: string[]) => ({
+      source,
+      coverage: { situation: "events" },
+      ...(aliases === undefined ? {} : { aliases }),
+    });
+    const both = (first: object, second: object) =>
+      loadPeers([
+        { ...peer([a.publicKeyMultibase], { instanceId: "a.example" }), receive: [first] },
+        { ...peer([b.publicKeyMultibase], { instanceId: "b.example" }), receive: [second] },
+      ]);
+    expect(() => both(events("nl-ndw-events"), events("nl-ndw-events"))).toThrow(
+      /nl-ndw-events is read from "a\.example" too; a source has one origin/,
+    );
+    expect(() => both(events("nl-ndw-events", ["ndw"]), events("ndw"))).toThrow(/one origin/);
+    // Each instance has its own reports, so several peers may send theirs.
+    expect(both(events("crowd"), events("crowd"))).toHaveLength(2);
+  });
+
+  it("parses what a peer may be granted, refusing anything but source ids", async () => {
+    const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
+    expect(loadPeers([{ ...valid, offer: { sources: ["nl-ndw-flow"] } }])[0]!.offer).toEqual({
+      sources: ["nl-ndw-flow"],
+    });
+    expect(loadPeers([valid])[0]!.offer).toBeUndefined();
+    for (const offer of [
+      null,
+      {},
+      { sources: "all" },
+      { sources: [""] },
+      { sources: [], all: true },
+    ]) {
+      expect(() => loadPeers([{ ...valid, offer }]), JSON.stringify(offer)).toThrow(TypeError);
     }
   });
 });

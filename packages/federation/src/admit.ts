@@ -17,46 +17,29 @@ import {
   TOMBSTONE_REASONS,
 } from "@openconditions/model";
 
-/** What one entry of a peer's outbox page says, once its shape is checked. */
-export type InboundEntry =
-  | ({
-      seq: number;
-      txid: string;
-      recordClass: RecordClass;
-      recordId: string;
-      canonicalId: string | null;
-    } & (
-      | { operation: "create" | "update"; record: unknown }
-      | {
-          operation: "delete";
-          reason: (typeof TOMBSTONE_REASONS)[number];
-          /** The revision the record ended at; an erasure may lack it. */
-          revision?: number;
-        }
-    ))
-  | {
-      seq: number;
-      txid: string;
-      operation: "liveness";
-      sourceId: string;
-      polledAt: string;
-      /** How often the peer polls the source, in seconds, when it says. */
-      cadenceSec?: number;
-    };
+/** What one entry of a pushed page says, once its shape is checked. */
+export type InboundEntry = {
+  sourceId: string;
+  /** The history of the source its version belongs to. */
+  sourceEpoch: string;
+  version: number;
+  recordClass: Exclude<RecordClass, "observation">;
+  recordId: string;
+} & (
+  | { operation: "create" | "update"; record: Record<string, unknown> }
+  | { operation: "delete"; reason: (typeof TOMBSTONE_REASONS)[number] }
+);
 
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
-/** The longest polling cadence a peer's liveness entry is taken at; a longer one is ignored. */
-export const MAX_STATED_CADENCE_SEC = 7 * 86_400;
+/** The record classes that have entries. */
+const ENTRY_CLASSES = RECORD_CLASSES.filter((cls) => cls !== "observation");
 
 /**
- * Reads one entry of a peer's outbox page: a change carries the record, a
- * retraction carries a reason and the revision the record ended at (an
- * erasure is read without one too), and never a record — a delete that also
- * carries one says two things at once and is refused. A retraction's reason
- * outside the model's vocabulary reads as `withdrawn`. The record itself is
- * checked on admission ({@link admitFederatedRecord}). A liveness entry
- * names a source, when the peer polled it and, when it says, how often.
+ * Reads one entry of a pushed page: a change carries its record, a delete a
+ * reason and never a record. A reason outside the model's vocabulary reads as
+ * `withdrawn`. The record itself is checked on admission
+ * ({@link admitFederatedRecord}).
  */
 export function readInboundEntry(
   wire: unknown,
@@ -65,87 +48,52 @@ export function readInboundEntry(
     return { ok: false, reason: "malformed entry" };
   }
   const e = wire as Record<string, unknown>;
-  if (e["operation"] === "liveness") {
-    const polledAt = isString(e["polledAt"]) ? Date.parse(e["polledAt"]) : Number.NaN;
-    if (
-      !isString(e["sourceId"]) ||
-      !Number.isFinite(polledAt) ||
-      !isString(e["txid"]) ||
-      typeof e["seq"] !== "number"
-    ) {
-      return { ok: false, reason: "malformed liveness entry" };
-    }
-    const cadenceSec = e["cadenceSec"];
-    return {
-      ok: true,
-      entry: {
-        seq: e["seq"],
-        txid: e["txid"],
-        operation: "liveness",
-        sourceId: e["sourceId"],
-        polledAt: new Date(polledAt).toISOString(),
-        ...(typeof cadenceSec === "number" &&
-        Number.isSafeInteger(cadenceSec) &&
-        cadenceSec > 0 &&
-        cadenceSec <= MAX_STATED_CADENCE_SEC
-          ? { cadenceSec }
-          : {}),
-      },
-    };
-  }
   const recordId = isString(e["recordId"]) ? e["recordId"] : undefined;
+  const refuse = (reason: string) => ({
+    ok: false as const,
+    reason,
+    ...(recordId === undefined ? {} : { recordId }),
+  });
+  const version = e["version"];
   if (
     recordId === undefined ||
-    (e["recordClass"] !== "observation" && Buffer.byteLength(recordId) > RECORD_ID_MAX_BYTES) ||
+    Buffer.byteLength(recordId) > RECORD_ID_MAX_BYTES ||
     parseRecordId(recordId)?.class !== e["recordClass"] ||
-    !(RECORD_CLASSES as readonly unknown[]).includes(e["recordClass"]) ||
-    !isString(e["txid"]) ||
-    typeof e["seq"] !== "number"
+    !(ENTRY_CLASSES as readonly unknown[]).includes(e["recordClass"]) ||
+    !isString(e["sourceId"]) ||
+    !isString(e["sourceEpoch"]) ||
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 1
   ) {
-    return {
-      ok: false,
-      reason: "malformed entry",
-      ...(recordId === undefined ? {} : { recordId }),
-    };
+    return refuse("malformed entry");
   }
   const head = {
-    seq: e["seq"],
-    txid: e["txid"],
-    recordClass: e["recordClass"] as RecordClass,
+    sourceId: e["sourceId"],
+    sourceEpoch: e["sourceEpoch"],
+    version,
+    recordClass: e["recordClass"] as InboundEntry["recordClass"],
     recordId,
-    canonicalId: isString(e["canonicalId"]) ? e["canonicalId"] : null,
   };
   const operation = e["operation"];
   if (operation === "delete") {
-    if (e["record"] !== undefined) {
-      return { ok: false, recordId, reason: "a delete carries no record" };
-    }
+    if (e["record"] !== undefined) return refuse("a delete carries no record");
     const reason = (TOMBSTONE_REASONS as readonly unknown[]).includes(e["reason"])
       ? (e["reason"] as (typeof TOMBSTONE_REASONS)[number])
       : "withdrawn";
-    const revision = e["revision"];
-    const ordered = typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 1;
-    // An erasure is applied whatever it says of its revision; any other
-    // retraction is ordered by it.
-    if (!ordered && reason !== "rights_revoked") {
-      return { ok: false, recordId, reason: "a delete carries the revision the record ended at" };
-    }
-    return {
-      ok: true,
-      entry: { ...head, operation, reason, ...(ordered ? { revision: revision as number } : {}) },
-    };
+    return { ok: true, entry: { ...head, operation, reason } };
   }
   if (operation === "create" || operation === "update") {
-    if (e["record"] === undefined) {
-      return { ok: false, recordId, reason: `a ${operation} carries its record` };
+    const record = e["record"] as Record<string, unknown> | null | undefined;
+    if (record == null || typeof record !== "object") {
+      return refuse(`a ${operation} carries its record`);
     }
-    const record = e["record"] as { id?: unknown; class?: unknown } | null;
-    if (record?.id !== recordId || record.class !== head.recordClass) {
-      return { ok: false, recordId, reason: "the entry carries another record than it names" };
+    if (record["id"] !== recordId || record["class"] !== head.recordClass) {
+      return refuse("the entry carries another record than it names");
     }
     return { ok: true, entry: { ...head, operation, record } };
   }
-  return { ok: false, recordId, reason: "malformed entry" };
+  return refuse("malformed entry");
 }
 
 export interface PeerReceipt {

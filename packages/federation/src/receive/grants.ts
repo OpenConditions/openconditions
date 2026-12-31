@@ -56,6 +56,8 @@ export interface WalkState {
   through: number;
   refused: number;
   ahead: boolean;
+  /** The earliest deadline stated so far, still to come. */
+  deadline: string | null;
 }
 
 export interface HeldGrant {
@@ -75,6 +77,7 @@ export interface HeldGrant {
   base: string | null;
   base_version: number | null;
   boundary_at: Date | null;
+  deadline_at: Date | null;
   walk: WalkState | null;
   ahead: boolean;
   missing: Record<string, number[]>;
@@ -97,7 +100,7 @@ const COLUMNS = [
   "ref::float8 AS ref",
   "origin, source_id, selection, selection_hash, grant_id::text AS grant_id, generation",
   "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
-  "baseline, base, base_version::float8 AS base_version, boundary_at, walk, ahead, missing, refused",
+  "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk, ahead, missing, refused",
   "polled_at, cadence_sec, state_hold_sec, record_hold_sec, expires_at",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
@@ -163,7 +166,8 @@ export async function voidBaseline(tx: Tx, ref: number, reason: string): Promise
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'pending', reason = ${reason}, baseline = baseline + 1, base = NULL,
-           base_version = NULL, base_at = NULL, boundary_at = NULL, walk = NULL, polled_at = NULL,
+           base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
+           polled_at = NULL,
            ahead = false, missing = '{}'::jsonb
      WHERE ref = ${ref} AND state <> 'closed'`;
   await tx`DELETE FROM conditions.peer_confirmation WHERE grant_ref = ${ref}`;
@@ -182,6 +186,26 @@ export type GrantOutcome = { source: string; selectionHash: string } & (
   | { status: "conflict"; reason: "collected_here" | "other_origin"; by: string }
   | { status: "malformed"; detail: string }
 );
+
+/** Closes the grants held of any peer but those named: their configuration asks for nothing any more. */
+export async function releaseUnwanted(
+  sql: postgres.Sql,
+  origins: readonly string[],
+  now: string,
+): Promise<number> {
+  return sql.begin(async (tx) => {
+    const rows = await tx<{ ref: string }[]>`
+      SELECT ref::text AS ref FROM conditions.peer_grant
+       WHERE state <> 'closed' AND origin <> ALL(${origins as string[]}::text[]) FOR UPDATE`;
+    await closeGrants(
+      tx,
+      rows.map((row) => Number(row.ref)),
+      "released",
+      now,
+    );
+    return rows.length;
+  }) as Promise<number>;
+}
 
 /** What is wrong with a grant as the answer to what was asked; undefined when nothing is. */
 function mismatchOf(
@@ -351,6 +375,7 @@ const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkSta
   through: 0,
   refused: 0,
   ahead: false,
+  deadline: null,
 });
 
 /** Has a grant read whole again, what it holds shown meanwhile: every stretch of it is compared as it comes. */
