@@ -1,5 +1,13 @@
 import { type DomainDescriptor, defineDomain } from "@openconditions/ingest-framework/importer";
+import { SMN_ACQUISITION, SMN_MESSAGES, SMN_OPERATIONS } from "./cap/smn-operations.js";
 import { hazardsFeedShape } from "./feed-schema.js";
+import { GEONET_ACQUISITION, GEONET_OPERATIONS } from "./geonet/operations.js";
+import { JMA_ACQUISITION, JMA_OPERATIONS, JMA_STATE_BYTES } from "./jma/operations.js";
+
+// What the service holds a decode's state and coverage against.
+export { GEONET_COVERAGE_MS, GEONET_EVENT } from "./geonet/operations.js";
+export { JMA_CHANNELS, JMA_GAP_MS, JMA_QUAKE_HORIZON_MS } from "./jma/operations.js";
+export { situationId } from "./records.js";
 
 /**
  * What a hazards feed publishes: authorities' warnings, wildfires, smoke,
@@ -22,10 +30,21 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       family: "jma",
       kind: "situations",
       products: ["quakes", "alerts"],
-      // Its reports only mean something against the state of the ones before
-      // them, which the worker holds: no single answer can be decoded.
-      modes: [],
+      modes: ["full"],
       roles: { index: { required: true } },
+      operations: JMA_OPERATIONS,
+      acquisition: JMA_ACQUISITION,
+      // Each report only means something against the ones before it.
+      state: { version: 1, reads: [1], maxBytes: JMA_STATE_BYTES },
+      limits: {
+        inputBytes: 48_000_000,
+        decodedBytes: 48_000_000,
+        outputBytes: 48_000_000,
+        artifactBytes: 48_000_000,
+      },
+      // Everything still in force is restated from the state, never from an index.
+      rolling: true,
+      neverArchived: true,
     },
     {
       id: "geonet",
@@ -39,6 +58,11 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
         history: { required: true },
         solutions: { required: true },
       },
+      facts: { retained: "required" },
+      operations: GEONET_OPERATIONS,
+      acquisition: GEONET_ACQUISITION,
+      state: { version: 1, reads: [1], maxBytes: 16_000_000 },
+      rolling: true,
     },
     {
       id: "nsw-rfs",
@@ -48,6 +72,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       modes: ["full"],
       roles: { alerts: { required: true } },
       reparseUnchanged: true,
+      rolling: true,
+      ordersReports: true,
     },
     {
       id: "cap",
@@ -62,6 +88,10 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
         index: { required: false },
         areas: { required: false },
       },
+      // Only of Argentina's rolling RSS indexes, whose messages outlive their listing.
+      operations: SMN_OPERATIONS,
+      acquisition: SMN_ACQUISITION,
+      messageWindow: SMN_MESSAGES,
     },
     {
       id: "nws",

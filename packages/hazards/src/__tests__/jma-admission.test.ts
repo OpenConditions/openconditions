@@ -1,13 +1,10 @@
 import { readFileSync } from "node:fs";
-import { jmaSituations, jmaUnit, readJmaReport } from "@openconditions/hazards";
 import { expect, test } from "vitest";
-import { admitJmaWarnings } from "../jma-admission.js";
+import { jmaSituations, jmaUnit, readJmaReport } from "../index.js";
+import { admitJmaWarnings } from "../jma/admission.js";
 
 const xml = readFileSync(
-  new URL(
-    "../../../../../packages/hazards/src/__tests__/fixtures/jma/synthetic-jma-only-VPWW56.xml",
-    import.meta.url,
-  ),
+  new URL("./fixtures/jma/synthetic-jma-only-VPWW56.xml", import.meta.url),
   "utf8",
 );
 function report(at: string, restricted = false, cancelled = false) {
