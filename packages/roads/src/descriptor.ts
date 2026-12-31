@@ -4,8 +4,10 @@ import {
   type FeedDefinition,
   type SlotDescriptor,
 } from "@openconditions/ingest-framework/importer";
+import { FINTRAFFIC_SENSOR_CONSTANTS_URL, ROADS_AUXILIARY } from "./auxiliary.js";
 import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
-import { FINTRAFFIC_SENSOR_CONSTANTS_URL } from "./fintraffic-url.js";
+
+export * from "./auxiliary.js";
 
 /**
  * What a roads feed publishes: situations, conditions, measured traffic flow,
@@ -178,5 +180,6 @@ export const roadsDomain: DomainDescriptor = defineDomain({
   products: ROAD_PRODUCTS,
   feedShape: roadsFeedShape,
   slots: SLOTS,
+  auxiliary: ROADS_AUXILIARY,
   lintFeed,
 });

@@ -1,9 +1,10 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework/importer";
+import type { Los } from "@openconditions/road-network";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import { readFlowXml } from "./flow-xml.js";
 import type { SourceDescriptor } from "./types.js";
 

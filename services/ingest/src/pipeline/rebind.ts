@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core/server";
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import type postgres from "postgres";
 import { bindOptionsFromEnv, bindRecords } from "./bind-records.js";
 import { loadOsmRegions } from "./osm-import.js";

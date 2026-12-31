@@ -1,7 +1,11 @@
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import { join } from "node:path";
-import { type OsmWay, parseOsmiumGeojsonSeq } from "@openconditions/roads";
+import type { OsmWay } from "@openconditions/road-network";
+import { OSM_EXTRACT_WAYS } from "@openconditions/roads/descriptor";
+import { runAuxiliary } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { loadHighwayClasses, osmiumHighwayFilter } from "./highway-classes.js";
 
 const DEFAULT_OSMIUM_TIMEOUT_MS = 20 * 60_000; // 20 min per invocation
@@ -13,8 +17,8 @@ export interface OsmiumDeps {
   timeoutMs?: number;
   /** Test seam: run one osmium invocation. Production shells out. */
   runOsmium?: (args: string[]) => Promise<void>;
-  /** Test seam: read the exported geojsonseq file. */
-  readGeojson?: (path: string) => Promise<string>;
+  /** Reads the exported geojsonseq file; the service's own by default. */
+  importers?: ImporterRunner;
   /** Override global highway classes for an explicit region preset. */
   highwayClasses?: string[];
 }
@@ -54,11 +58,16 @@ function defaultRunOsmium(bin: string, args: string[], timeoutMs: number): Promi
   });
 }
 
+/** A file read as its reader takes it, opened with the first read. */
+async function* contents(path: string): AsyncGenerator<Buffer> {
+  yield* createReadStream(path, { highWaterMark: 1024 * 1024 });
+}
+
 /**
  * Extracts major-road ways from one downloaded `.osm.pbf`, clipped to `bbox`,
  * as resolved {@link OsmWay} records. Intermediates are written into `workDir`
  * (the caller owns its cleanup): filter major roads (keeping referenced nodes)
- * → clip to bbox with complete ways → geojsonseq export → parse.
+ * → clip to bbox with complete ways → geojsonseq export, which an importer reads.
  */
 export async function pbfToWays(
   pbfPath: string,
@@ -69,7 +78,6 @@ export async function pbfToWays(
   const bin = deps.osmiumBin ?? "osmium";
   const timeoutMs = deps.timeoutMs ?? DEFAULT_OSMIUM_TIMEOUT_MS;
   const run = deps.runOsmium ?? ((args: string[]) => defaultRunOsmium(bin, args, timeoutMs));
-  const readGeojson = deps.readGeojson ?? ((p: string) => readFile(p, "utf8"));
 
   const filtered = join(workDir, "filtered.osm.pbf");
   const clipped = join(workDir, "clipped.osm.pbf");
@@ -110,5 +118,7 @@ export async function pbfToWays(
     geojson,
   ]);
 
-  return parseOsmiumGeojsonSeq(await readGeojson(geojson));
+  return runAuxiliary(deps.importers ?? importers(), OSM_EXTRACT_WAYS, {
+    body: contents(geojson),
+  });
 }

@@ -1,4 +1,4 @@
-import type { OsmWay } from "@openconditions/roads";
+import type { OsmWay } from "@openconditions/road-network";
 import { expect, test } from "vitest";
 import { importOsmRoads } from "../pipeline/osm-import.js";
 

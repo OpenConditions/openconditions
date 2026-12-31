@@ -11,8 +11,9 @@ import {
   DATEX2_V3,
   DATEX2_V3_INFRASTRUCTURE,
 } from "@openconditions/model-roads";
+import { travelDirectionOf } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import { travelDirectionOf } from "../bind/direction.js";
+
 import type { RoadEvent } from "../model.js";
 import { applicabilityOf, effectsOf } from "../situation/effects.js";
 import { entryOf } from "../situation/location.js";

@@ -1,23 +1,20 @@
-import { type DirectionRef, observationId, sourceRecordId } from "@openconditions/model";
-import type { LineString, MultiLineString, Point } from "geojson";
-import { feedOrigin } from "../feed-origin.js";
-import type { TimePosition } from "../feed-schema.js";
-import type { FlowContext, FlowOutput } from "../flow-output.js";
+import { observationId, sourceRecordId } from "@openconditions/model";
 import {
-  type ChannelSpec,
   CLASS_SPEED,
+  type CongestionBasis,
+  congestionDrafts,
   type FlowGeometry,
-  type FlowReading,
+  type FlowOutput,
   LOS,
-  type Los,
   OCCUPANCY,
   QUEUING_LOS,
   SPEED,
-  saysSomething,
   VOLUME,
-} from "../flow-reading.js";
-import type { BaselineMethod, RoadEvent } from "../model.js";
-import { situationDrafts } from "../situation/assemble.js";
+} from "@openconditions/road-network";
+import type { LineString, MultiLineString, Point } from "geojson";
+import type { TimePosition } from "../feed-schema.js";
+import type { FlowContext } from "../flow-output.js";
+import { type ChannelSpec, type FlowReading, saysSomething } from "../flow-reading.js";
 import { directionFromText } from "../situation/location.js";
 import type { SourceDescriptor } from "../types.js";
 
@@ -146,94 +143,6 @@ function componentOf(spec: ChannelSpec): Draft {
     },
   };
 }
-
-/** What a derived congestion situation is drafted from. */
-export interface CongestionBasis {
-  site: string;
-  line?: string;
-  geometry: FlowGeometry;
-  at: string;
-  los: Los;
-  /** When the poll fetched the reading. */
-  fetchedAt: string;
-  freeFlowSource?: BaselineMethod;
-  direction?: string;
-  directionRef?: DirectionRef;
-}
-
-/**
- * Congestion situations derived from sites whose level of service reached
- * queuing or worse: one per site line, located where the site is and naming
- * the site it was derived from.
- */
-export function congestionDrafts(
-  bases: readonly CongestionBasis[],
-  opts: { source: SourceDescriptor; format: string },
-): Draft[] {
-  const { source, format } = opts;
-  const directions = new Map<string, DirectionRef>();
-  const events: RoadEvent[] = bases.map((b) => {
-    const local = b.line ?? b.site;
-    if (b.directionRef !== undefined)
-      directions.set(sourceRecordId("situation", source.id, `${local}:congestion`), b.directionRef);
-    return {
-      id: `${source.id}:${local}:congestion`,
-      source: source.id,
-      sourceFormat: format,
-      domain: "roads",
-      kind: "event",
-      type: "congestion",
-      category: "conditions",
-      isPlanned: false,
-      severity:
-        b.los === "blocked" || b.los === "stationary"
-          ? "critical"
-          : b.los === "queuing"
-            ? "high"
-            : "medium",
-      severitySource: "derived",
-      headline: `Traffic congestion (${local})`,
-      situation: {
-        headlineFromSource: false,
-        derivedFromSite: b.site,
-        ...(b.los === "stationary" || b.los === "queuing"
-          ? { classification: { kind: "congestion", type: "congestion", subtype: b.los } }
-          : {}),
-      },
-      status: "active",
-      geometry: b.geometry,
-      roads: [],
-      origin: feedOrigin(source),
-      dataUpdatedAt: b.at,
-      fetchedAt: b.fetchedAt,
-      isStale: false,
-      validFrom: b.at,
-      ...(b.direction ? { direction: b.direction } : {}),
-      ...(b.freeFlowSource ? { freeFlowSource: b.freeFlowSource } : {}),
-    } as RoadEvent;
-  });
-  const drafts = situationDrafts(events, { source }) as Draft[];
-  for (const draft of drafts) {
-    // The situation assembler reads a direction from text only; a site whose
-    // direction the parser knows as a reference passes it on unchanged.
-    const direction = directions.get(String(draft["id"]));
-    if (direction !== undefined) {
-      draft["location"] = { ...(draft["location"] as Draft), direction };
-    }
-    // Congestion holds only while polls keep deriving it: a poll that cannot
-    // (its baselines failed to load) leaves it in place, and its expiry ends
-    // it after the readings' freshness window rather than never.
-    const freshness = draft["freshness"] as { fetchedAt: string };
-    draft["freshness"] = {
-      ...freshness,
-      expiresAt: new Date(Date.parse(freshness.fetchedAt) + CONGESTION_LIFETIME_MS).toISOString(),
-    };
-  }
-  return drafts;
-}
-
-/** How long derived congestion holds without a poll deriving it again: a flow reading's freshness window. */
-const CONGESTION_LIFETIME_MS = 15 * 60 * 1000;
 
 /**
  * Turns one poll's flow readings into `measurement_site` features, their
@@ -416,6 +325,7 @@ export function flowOutput(
     }
     if (QUEUING_LOS.has(r.los)) {
       const time = phenomenonTime(at, r.periodSec, timePosition);
+      const direction = r.directionRef ?? directionFromText(r.direction, false);
       congestion.push({
         site: r.site,
         ...(r.line !== undefined ? { line: r.line } : {}),
@@ -424,8 +334,7 @@ export function flowOutput(
         los: r.los,
         fetchedAt,
         ...(r.freeFlowSource !== undefined ? { freeFlowSource: r.freeFlowSource } : {}),
-        ...(r.direction !== undefined ? { direction: r.direction } : {}),
-        ...(r.directionRef !== undefined ? { directionRef: r.directionRef } : {}),
+        ...(direction !== undefined ? { direction } : {}),
       });
     }
   }

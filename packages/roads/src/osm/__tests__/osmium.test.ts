@@ -1,5 +1,9 @@
+import type { OsmWay } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import { parseOsmiumGeojsonSeq } from "../pbf-geojson.js";
+import { readItems } from "../../__tests__/helpers/auxiliary.js";
+import { osmiumWays } from "../osmium.js";
+
+const parseOsmiumGeojsonSeq = (body: string) => readItems<OsmWay>(osmiumWays, body);
 
 const RS = "\x1e";
 const LINE = {
@@ -11,7 +15,7 @@ const LINE = {
 };
 const feat = (obj: unknown) => RS + JSON.stringify(obj);
 
-describe("parseOsmiumGeojsonSeq", () => {
+describe("osmiumWays", () => {
   it("parses a way LineString (RS-prefixed) with tags, coords in [lon,lat]", () => {
     const body = feat({
       type: "Feature",
@@ -134,5 +138,17 @@ describe("parseOsmiumGeojsonSeq", () => {
         oneway: false,
       },
     ]);
+  });
+
+  it("reads a last line with or without its end, and text of several bytes a character", () => {
+    const line = feat({
+      type: "Feature",
+      id: "w3",
+      geometry: LINE,
+      properties: { highway: "primary", name: "Zürich 充電" },
+    });
+    for (const body of [line, `${line}\n`, `${line}\r\n`]) {
+      expect(parseOsmiumGeojsonSeq(body)).toMatchObject([{ wayId: 3, name: "Zürich 充電" }]);
+    }
   });
 });

@@ -15,6 +15,8 @@ import {
 } from "@openconditions/ingest-framework";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
+import { interpretWith } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
 import {
   type AttemptStatusState,
   dataRoles,
@@ -265,6 +267,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           {
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
+            interpret: interpretWith(deps.importers ?? importers()),
             ...(deps.signal ? { signal: deps.signal } : {}),
             onHeldOver: recordHeldOver,
             env,

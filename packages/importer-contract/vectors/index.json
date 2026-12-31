@@ -92,6 +92,27 @@
       "file": "host-plan.bin"
     },
     {
+      "name": "host-auxiliary",
+      "layer": "host",
+      "about": "an auxiliary operation with its argument and its one body",
+      "error": null,
+      "file": "host-auxiliary.bin"
+    },
+    {
+      "name": "host-auxiliary-without-body",
+      "layer": "host",
+      "about": "an auxiliary operation over no body",
+      "error": "invalid_message",
+      "file": "host-auxiliary-without-body.bin"
+    },
+    {
+      "name": "host-auxiliary-with-feed",
+      "layer": "host",
+      "about": "an auxiliary operation, which is told of no feed, naming one",
+      "error": "invalid_message",
+      "file": "host-auxiliary-with-feed.bin"
+    },
+    {
       "name": "host-unknown-version",
       "layer": "host",
       "about": "a protocol version neither side has agreed on",
@@ -176,6 +197,18 @@
       "file": "child-full.bin"
     },
     {
+      "name": "child-items",
+      "layer": "child",
+      "about": "items of an auxiliary operation, sent before all of its body was taken in",
+      "exchange": {
+        "classes": [
+          "items"
+        ]
+      },
+      "error": null,
+      "file": "child-items.bin"
+    },
+    {
       "name": "child-warm",
       "layer": "child",
       "about": "a child that holds every input asks for none",
@@ -251,6 +284,13 @@
       "about": "records of a class the slot does not return",
       "error": "invalid_message",
       "file": "child-undeclared-class.bin"
+    },
+    {
+      "name": "child-items-of-a-slot",
+      "layer": "child",
+      "about": "items, which only an auxiliary operation answers with, in a decode",
+      "error": "invalid_message",
+      "file": "child-items-of-a-slot.bin"
     },
     {
       "name": "child-shared-member-repeated",

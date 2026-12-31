@@ -1,4 +1,4 @@
-import type { SpineSegment } from "@openconditions/roads";
+import type { SpineSegment } from "@openconditions/road-network";
 import type postgres from "postgres";
 import {
   MAX_CANDIDATES,

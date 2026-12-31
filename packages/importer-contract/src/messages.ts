@@ -2,7 +2,7 @@ import { z } from "zod";
 import { factsSchema, instantSchema, roleSchema, sha256Schema, slotKeySchema } from "./facts.js";
 import { outputFactsSchema, skipCountsSchema, snapshotInspectionSchema } from "./output.js";
 import { PROTOCOL_VERSION, ProtocolError } from "./protocol.js";
-import { DECODE_MODES, RECORD_CLASSES } from "./slots.js";
+import { DECODE_MODES, RESULT_CLASSES } from "./slots.js";
 
 const count = z.int().nonnegative();
 const invocation = z.string().min(1).max(64);
@@ -15,7 +15,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const looseObject = z.custom<Record<string, unknown>>(isRecord, "an object is expected");
 
 /** What a child can do beyond decoding held payloads; a host refuses one it does not support. */
-export const CAPABILITIES = ["status", "stream", "reference", "plan", "state"] as const;
+export const CAPABILITIES = [
+  "status",
+  "stream",
+  "reference",
+  "plan",
+  "state",
+  "auxiliary",
+] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -29,16 +36,26 @@ export const servedSlotSchema = z.strictObject({
 
 export type ServedSlot = z.infer<typeof servedSlotSchema>;
 
-/** What the served slots require of a host. */
-export function capabilitiesOf(slots: readonly ServedSlot[], state = false): Capability[] {
+/** The auxiliary operations a child serves, by key. Absent when there are none. */
+export const servedAuxiliarySchema = z.array(slotKeySchema).min(1).optional();
+
+/** What a child's slots and auxiliary operations require of a host. */
+export function capabilitiesOf(
+  slots: readonly ServedSlot[],
+  has: { state?: boolean; auxiliary?: boolean } = {},
+): Capability[] {
   const modes = new Set<string>(slots.flatMap((slot) => slot.modes));
-  return CAPABILITIES.filter((capability) =>
-    capability === "plan"
-      ? slots.some((slot) => slot.plan)
-      : capability === "state"
-        ? state
-        : modes.has(capability),
-  );
+  return CAPABILITIES.filter((capability) => {
+    switch (capability) {
+      case "plan":
+        return slots.some((slot) => slot.plan);
+      case "state":
+      case "auxiliary":
+        return has[capability] === true;
+      default:
+        return modes.has(capability);
+    }
+  });
 }
 
 /** The ceilings of one invocation, in bytes unless said otherwise. */
@@ -167,6 +184,18 @@ const invokeSchema = z.discriminatedUnion("operation", [
     operation: z.literal("plan"),
     receipts: z.array(receiptSchema).max(65_536),
   }),
+  z.strictObject({
+    type: z.literal("invoke"),
+    invocation,
+    operation: z.literal("auxiliary"),
+    /** The operation, by its key: `roads/osm-extract-ways`. */
+    auxiliary: slotKeySchema,
+    arguments: argumentsSchema,
+    /** The one body it reads. */
+    inputs: z.array(inputSchema).length(1),
+    limits: invocationLimitsSchema,
+    deadline: instantSchema,
+  }),
 ]);
 
 export type Invoke = z.infer<typeof invokeSchema>;
@@ -204,6 +233,7 @@ const readySchema = z.strictObject({
   artifact: sha256Schema,
   capabilities: z.array(z.enum(CAPABILITIES)),
   slots: z.array(servedSlotSchema),
+  auxiliary: servedAuxiliarySchema,
 });
 
 export type Ready = z.infer<typeof readySchema>;
@@ -219,14 +249,15 @@ const needSchema = z.strictObject({
 const seq = count;
 
 /**
- * Records of one class. A record of a group has the group's `shared` members
- * and its own; it names none of the shared ones again.
+ * Records of one class, or the items of an auxiliary operation. A record of a
+ * group has the group's `shared` members and its own; it names none of the
+ * shared ones again.
  */
 const recordsSchema = z.strictObject({
   type: z.literal("records"),
   invocation,
   seq,
-  class: z.enum(RECORD_CLASSES),
+  class: z.enum(RESULT_CLASSES),
   groups: z.array(
     z.strictObject({ shared: looseObject.optional(), items: z.array(looseObject).min(1) }),
   ),
@@ -254,7 +285,7 @@ const doneSchema = z.strictObject({
   seq,
   facts: outputFactsSchema,
   /** The records sent, by class; a class with none is absent. */
-  counts: z.partialRecord(z.enum(RECORD_CLASSES), z.int().positive()),
+  counts: z.partialRecord(z.enum(RESULT_CLASSES), z.int().positive()),
   skips: skipCountsSchema,
   inspection: snapshotInspectionSchema.optional(),
   /** The version of the proposed state, sent as the `state` artifact, and the revision it replaces. */

@@ -29,8 +29,6 @@ import {
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
 
-export { fmtHhMm, scheduleWindowCrossesDst } from "./cifs-schedule.js";
-
 /**
  * Parser for Waze / Google CIFS (Closure and Incident Feed Specification v2)
  * feeds in both XML (`<incidents>`) and JSON (`{ "incidents": [...] }`) wire

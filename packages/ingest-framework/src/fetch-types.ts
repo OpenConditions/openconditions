@@ -1,6 +1,6 @@
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
-import type { CatalogResolver } from "./catalog/resolvers.js";
+import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
 import type { PayloadDigest } from "./digest.js";
 import type { DispatchGate } from "./egress.js";
 import type { HeldPayload } from "./held.js";
@@ -156,6 +156,8 @@ export interface FetchOptions {
   onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
   /** The resolvers a catalogue parent may name: its domain's. */
   resolvers?: readonly CatalogResolver[];
+  /** Has the installed importer read the registry of a catalogue parent. */
+  interpret?: InterpretRegistry;
   /** Where credentials are read; defaults to `process.env`. */
   env?: Env;
   /** Where a feed reading an OAuth2 grant takes its access token. */

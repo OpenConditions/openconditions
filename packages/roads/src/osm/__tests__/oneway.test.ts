@@ -1,7 +1,11 @@
+import { type OsmWay, segmentsForWay } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import { parseOverpassWays } from "../overpass.js";
-import { parseOsmiumGeojsonSeq } from "../pbf-geojson.js";
-import { segmentsForWay } from "../segment.js";
+import { readItems } from "../../__tests__/helpers/auxiliary.js";
+import { osmiumWays } from "../osmium.js";
+import { overpassWays } from "../overpass.js";
+
+const parseOverpassWays = (body: string) => readItems<OsmWay>(overpassWays, body);
+const parseOsmiumGeojsonSeq = (body: string) => readItems<OsmWay>(osmiumWays, body);
 
 const coords = [
   [5, 52],

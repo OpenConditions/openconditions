@@ -1,3 +1,6 @@
+import type { OperationArguments } from "@openconditions/ingest-framework/importer";
+import { parseFintrafficStations } from "./stations-fintraffic.js";
+
 const VVAPAAS: Record<string, "1" | "2"> = { VVAPAAS1: "1", VVAPAAS2: "2" };
 
 interface Constant {
@@ -19,29 +22,20 @@ function inSeason(mmdd: string, from: string, to: string): boolean {
  * seasonal MM-DD window contains `on`. The composite percent-of-free-flow
  * sensors (e.g. `OHITUKSET_VVAPAAS1`) live on the sensorValues endpoint, not
  * here, and are excluded by requiring an exact VVAPAAS1/VVAPAAS2 name match.
- * Returns station-relative sensor keys (`${stationId}-${dir}`); the caller
- * prefixes the feed id to form the full sensor_baseline key.
  */
-export function parseFintrafficSensorConstants(
-  input: string | Buffer,
-  opts: { stationId: string; on: Date },
-): { sensorKey: string; freeFlowKph: number }[] {
-  let payload: { sensorConstantValues?: unknown };
-  try {
-    payload = JSON.parse(Buffer.isBuffer(input) ? input.toString("utf8") : input);
-  } catch {
-    return [];
-  }
-  const values = payload.sensorConstantValues;
+export function readFintrafficFreeFlow(
+  body: Buffer,
+  args: OperationArguments,
+): { direction: "1" | "2"; freeFlowKph: number }[] {
+  const payload = JSON.parse(body.toString("utf8")) as { sensorConstantValues?: unknown } | null;
+  const values = payload?.sensorConstantValues;
   if (!Array.isArray(values)) return [];
-  const mmdd = `${String(opts.on.getUTCMonth() + 1).padStart(2, "0")}-${String(
-    opts.on.getUTCDate(),
-  ).padStart(2, "0")}`;
+  const mmdd = new Date(String(args["on"])).toISOString().slice(5, 10);
 
-  const chosen = new Map<string, number>();
-  for (const c of values as Constant[]) {
-    const dir = typeof c.name === "string" ? VVAPAAS[c.name] : undefined;
-    if (!dir) continue;
+  const chosen = new Map<"1" | "2", number>();
+  for (const c of values as (Constant | null)[]) {
+    const dir = typeof c?.name === "string" ? VVAPAAS[c.name] : undefined;
+    if (!c || !dir) continue;
     const value = typeof c.value === "number" ? c.value : NaN;
     if (!Number.isFinite(value) || value <= 0) continue;
     const from = typeof c.validFrom === "string" ? c.validFrom : "01-01";
@@ -49,8 +43,11 @@ export function parseFintrafficSensorConstants(
     if (!inSeason(mmdd, from, to)) continue;
     chosen.set(dir, value);
   }
-  return [...chosen].map(([dir, freeFlowKph]) => ({
-    sensorKey: `${opts.stationId}-${dir}`,
-    freeFlowKph,
-  }));
+  return [...chosen].map(([direction, freeFlowKph]) => ({ direction, freeFlowKph }));
+}
+
+/** The numbers of the registry's placed stations, in its order. */
+export function readFintrafficStations(body: Buffer): { station: string }[] {
+  const stations = [...parseFintrafficStations(body).keys()];
+  return stations.flatMap((station) => (/^\d{1,12}$/.test(station) ? [{ station }] : []));
 }

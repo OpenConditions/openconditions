@@ -106,6 +106,8 @@ For parking, charging or cameras in CSV, JSON or GeoJSON, define a [layout and m
 
 A `catalog` parent points `endpoints.main.url` at a registry. Each resolver belongs to one parent. Without `approvedChildren` the parent handles its own requests at poll time, as with `autobahn-index`. With that list, the scheduler uses the named children from the resolver snapshot, as with `wzdx-registry`. An empty list selects none. Other children appear as discovered.
 
+A resolver has two sides. The importer reads the registry and returns the entries it lists. The resolver's `children` function turns them into feeds. It alone decides which URLs may be requested, under which licence, and whether a child is approved. A registry that names a new feed therefore never activates it. If the registry or its importer fails, the snapshot stands.
+
 A child inherits omitted fields, except that a child specifying its own licence must supply its own terms. Approval requires the child's full ID in the list, approved status in the snapshot, a review date and grants for redistribution, derived redistribution, commercial use and retention. A missing or ineligible approved child prevents startup.
 
 ## Disabled feeds
@@ -123,6 +125,8 @@ A disabled feed still needs a supported format and must pass validation. For a p
 A format has two parts in its domain package. An entry in `src/descriptor.ts` says what the format is. It names the endpoint roles, the record classes a parser may return, the facts it needs besides the payload and its family. The parser itself is bound to that entry in `src/importers/<family>.ts`. Compare the [charging descriptors](https://github.com/OpenConditions/openconditions/blob/main/packages/charging/src/descriptor.ts) with their [OCPI importer](https://github.com/OpenConditions/openconditions/blob/main/packages/charging/src/importers/ocpi.ts).
 
 A family is built into one file, its importer, which ingest runs in a child process without network, environment or access to other files. Put a format in the family whose code it shares. Give it a new one if it changes on its own. Import `@openconditions/ingest-framework/importer` in parser code. It holds no code that makes requests. Return record drafts, preserve source identities and distinguish an unreadable response from an empty publication. A new format that uses existing kinds, properties and effects changes no published schema.
+
+Some answers are no feed's payload, such as an OpenStreetMap extract, a station's constants or a registry of feeds. Declare an auxiliary operation for one in the domain's `src/auxiliary.ts` and bind it under `auxiliary` in an importer. It reads one body and returns items, each checked against the schema in its declaration. Ingest makes the request and stores the result. See the [roads operations](https://github.com/OpenConditions/openconditions/blob/main/packages/roads/src/auxiliary.ts).
 
 A source checkout builds an importer the first time a poll or test needs it. The importer build stops if a file loads something an importer may not contain, or serves other formats than its descriptors declare. Run `pnpm check-import-boundaries` after adding imports.
 

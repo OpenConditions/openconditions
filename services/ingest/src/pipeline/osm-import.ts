@@ -8,15 +8,17 @@ import {
   settingUrl,
   sharedCredentialValue,
 } from "@openconditions/ingest-framework";
-import { type OsmWay, parseOverpassWays } from "@openconditions/roads";
+import { OSM_WAY_VERSION, type OsmWay } from "@openconditions/road-network";
+import { OSM_OVERPASS_WAYS } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
+import { runAuxiliary } from "../importers/auxiliary.js";
+import { importers as sharedImporters } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { chunk } from "./chunk.js";
 import { loadHighwayClasses, overpassHighwayRegex } from "./highway-classes.js";
 import { pbfToWays } from "./osmium.js";
 
 type Sql = postgres.Sql;
-
-export const OSM_WAY_DIRECTION_VERSION = 1;
 
 /**
  * One configured region of the OSM highway import: a bounding box and the
@@ -45,8 +47,7 @@ export function osmRegionImportProvenance(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, unknown> {
   return {
-    // Legacy imports lost reverse direction; graph readiness requires reacquisition.
-    way_direction_version: OSM_WAY_DIRECTION_VERSION,
+    way_version: OSM_WAY_VERSION,
     region_id: region.id,
     bbox: region.bbox,
     timezone: region.tz,
@@ -173,7 +174,7 @@ function overpassQuery(region: OsmRegion): string {
 
 /**
  * v1 {@link OsmWaySource}: POSTs the bulk `out geom` Overpass query for a
- * region's bbox and parses the response with `parseOverpassWays`. `fetchFn`
+ * region's bbox and has the OpenStreetMap importer read the response. `fetchFn`
  * is the caller's egress-guarded fetch (the scheduler's undici dispatcher
  * wrapped in `guardedFetch`) — this module never opens a bare socket.
  * `Accept-Encoding: gzip` and a distinct User-Agent are required by Overpass
@@ -182,6 +183,7 @@ function overpassQuery(region: OsmRegion): string {
 export function overpassSource(
   fetchFn: typeof fetch,
   interpreterUrls: readonly string[] | string,
+  importers?: ImporterRunner,
 ): OsmWaySource {
   return {
     async fetchRegion(region: OsmRegion): Promise<OsmWay[]> {
@@ -194,7 +196,7 @@ export function overpassSource(
         },
         body: overpassQuery(region),
       });
-      return parseOverpassWays(buffer.toString("utf8"));
+      return runAuxiliary(importers ?? sharedImporters(), OSM_OVERPASS_WAYS, { body: buffer });
     },
   };
 }

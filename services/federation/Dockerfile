@@ -34,6 +34,7 @@ COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
 COPY packages/importer-contract/package.json packages/importer-contract/
 COPY packages/ingest-framework/package.json packages/ingest-framework/
+COPY packages/road-network/package.json packages/road-network/
 COPY packages/roads/package.json packages/roads/
 COPY packages/publishers/package.json packages/publishers/
 COPY packages/openlr/package.json packages/openlr/
@@ -81,6 +82,7 @@ COPY packages/datex2/ packages/datex2/
 COPY packages/ocpi/ packages/ocpi/
 COPY packages/importer-contract/ packages/importer-contract/
 COPY packages/ingest-framework/ packages/ingest-framework/
+COPY packages/road-network/ packages/road-network/
 COPY packages/roads/ packages/roads/
 COPY packages/publishers/ packages/publishers/
 COPY packages/openlr/ packages/openlr/

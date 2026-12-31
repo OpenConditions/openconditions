@@ -1,5 +1,5 @@
 import { haversineMeters } from "@openconditions/core";
-import { type LngLat, polylineLengthM } from "@openconditions/roads";
+import { type LngLat, polylineLengthM } from "@openconditions/road-network";
 
 /** Compare the two walks at every vertex, in order. Interpolating by distance
  * keeps this linear in the number of vertices even on long motorway works. */

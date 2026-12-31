@@ -9,6 +9,7 @@ import {
   MAX_CONTROL_BYTES,
   PROTOCOL_VERSION,
   type ProtocolErrorCode,
+  type ResultClass,
   WINDOW_BYTES,
 } from "@openconditions/importer-contract";
 
@@ -30,6 +31,7 @@ export interface VectorCase {
   error: ProtocolErrorCode | null;
   /** The credit and ceilings of the exchange, where they are not the default ones. */
   exchange?: Partial<{
+    classes: readonly ResultClass[];
     windowBytes: number;
     records: number;
     outputBytes: number;
@@ -143,6 +145,16 @@ const plan = {
     },
   ],
   inputs: [],
+};
+const auxiliary = {
+  type: "invoke",
+  invocation: INVOCATION,
+  operation: "auxiliary",
+  auxiliary: "roads/fintraffic-free-flow",
+  arguments: { on: "2026-12-31T08:30:00+02:00" },
+  inputs: invoke.inputs,
+  limits: EXCHANGE.limits,
+  deadline: invoke.deadline,
 };
 const hostCredit = { type: "credit", invocation: INVOCATION, bytes: 4096 };
 
@@ -264,6 +276,27 @@ export const VECTORS: readonly VectorCase[] = [
     error: null,
   },
   {
+    name: "host-auxiliary",
+    layer: "host",
+    about: "an auxiliary operation with its argument and its one body",
+    bytes: bytes(control(hello), control(auxiliary), chunk(PAYLOAD), control(end)),
+    error: null,
+  },
+  {
+    name: "host-auxiliary-without-body",
+    layer: "host",
+    about: "an auxiliary operation over no body",
+    bytes: control({ ...auxiliary, inputs: [] }),
+    error: "invalid_message",
+  },
+  {
+    name: "host-auxiliary-with-feed",
+    layer: "host",
+    about: "an auxiliary operation, which is told of no feed, naming one",
+    bytes: control({ ...auxiliary, feed: invoke.feed }),
+    error: "invalid_message",
+  },
+  {
     name: "host-unknown-version",
     layer: "host",
     about: "a protocol version neither side has agreed on",
@@ -360,6 +393,19 @@ export const VECTORS: readonly VectorCase[] = [
     error: null,
   },
   {
+    name: "child-items",
+    layer: "child",
+    about: "items of an auxiliary operation, sent before all of its body was taken in",
+    bytes: bytes(
+      control(need),
+      control({ ...records(0, "items"), groups: [{ items: [{ direction: "1", kph: 82 }] }] }),
+      control({ type: "credit", invocation: INVOCATION, bytes: PAYLOAD.length }),
+      control({ ...done(1, 0), facts: {}, skips: {}, counts: { items: 1 } }),
+    ),
+    exchange: { classes: ["items"] },
+    error: null,
+  },
+  {
     name: "child-warm",
     layer: "child",
     about: "a child that holds every input asks for none",
@@ -440,6 +486,13 @@ export const VECTORS: readonly VectorCase[] = [
     layer: "child",
     about: "records of a class the slot does not return",
     bytes: bytes(control(need), control(records(0, "situations"))),
+    error: "invalid_message",
+  },
+  {
+    name: "child-items-of-a-slot",
+    layer: "child",
+    about: "items, which only an auxiliary operation answers with, in a decode",
+    bytes: bytes(control(need), control(records(0, "items"))),
     error: "invalid_message",
   },
   {

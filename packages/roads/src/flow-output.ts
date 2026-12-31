@@ -47,23 +47,3 @@ export interface FlowContext {
   /** The feed's polling cadence; readings without a source time are dated by the poll, floored to it. */
   cadenceSec: number;
 }
-
-/** What one flow poll yields. */
-export interface FlowOutput {
-  /** `measurement_site` drafts, with `sensor_channel` components where lanes or classes exist. */
-  features: Record<string, unknown>[];
-  /** `traffic.*` observation drafts. */
-  observations: Record<string, unknown>[];
-  /** Congestion situation drafts derived from the readings' levels of service. */
-  situations: Record<string, unknown>[];
-  /** The features are all the source has: a stored one that is not among them has been withdrawn. */
-  featuresComplete?: boolean;
-}
-
-/** A stored free-flow speed of a site, and how it was obtained. */
-export interface FlowBaseline {
-  freeFlowKph: number;
-  method: "native" | "derived" | "osm_maxspeed";
-  /** Exact captured suppliers of an admitted historical-derived denominator. */
-  upstream?: import("@openconditions/model").MergedSource["upstream"];
-}

@@ -19,6 +19,8 @@ import {
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
 import { INGEST_DOMAINS } from "../services/ingest/src/domains.js";
+import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
+import { importers } from "../services/ingest/src/importers/installed.js";
 import { FEEDS_DIR, REPO_ROOT } from "./lib/catalog-paths.js";
 
 /**
@@ -137,14 +139,14 @@ export function resolverParent(
   return files.flatMap((file) => file.feeds).find((feed) => feed.catalog?.resolver === resolverId);
 }
 
-/** A resolver's children, live; undefined (with a warning) when the registry cannot be read. */
+/** A resolver's children, live and read by its importer; undefined (with a warning) when the registry cannot be read. */
 async function resolveLive(
   resolver: CatalogResolver,
   parent: FeedDefinition,
   fetchFn: FetchFn,
 ): Promise<ChildFeed[] | undefined> {
   try {
-    return await resolver.resolve(parent, fetchFn);
+    return await resolver.resolve(parent, fetchFn, interpretWith(importers()));
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
     console.warn(`[atlas] ${resolver.id}: live resolve failed (${why}); using vendored snapshot`);

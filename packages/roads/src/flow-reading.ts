@@ -5,22 +5,18 @@
  * congestion situations. Nothing outside this package sees it.
  */
 import { type DirectionRef, datexLaneToIndex } from "@openconditions/model";
-import type { LineString, MultiLineString, Point } from "geojson";
+import {
+  type BaselineMethod,
+  type FlowGeometry,
+  type Los,
+  losFromSpeedRatio,
+  OCCUPANCY,
+  SPEED,
+  VOLUME,
+} from "@openconditions/road-network";
 import type { TimePosition } from "./feed-schema.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
-import type { BaselineMethod } from "./model.js";
 import type { SourceDescriptor } from "./types.js";
-
-export type Los = "free_flow" | "heavy" | "queuing" | "stationary" | "blocked" | "unknown";
-
-/** Geometry shapes a measurement site can carry. */
-export type FlowGeometry = Point | LineString | MultiLineString;
-
-export const SPEED = "traffic.speed";
-export const VOLUME = "traffic.volume";
-export const OCCUPANCY = "traffic.occupancy";
-export const LOS = "traffic.los";
-export const CLASS_SPEED = "traffic.vehicle_class_speed";
 
 /** A stream within a site, as the site's `sensor_channel` component describes it. */
 export interface ChannelSpec {
@@ -116,17 +112,6 @@ export const ABSURD_SPEED_KPH = 250;
 export function plausibleSpeed(v: number | undefined): v is number {
   return v !== undefined && Number.isFinite(v) && v >= 0 && v < ABSURD_SPEED_KPH;
 }
-
-/** The single free-flow ratio to level-of-service ladder. */
-export function losFromSpeedRatio(ratio: number): Los {
-  if (ratio >= 0.85) return "free_flow";
-  if (ratio >= 0.5) return "heavy";
-  if (ratio >= 0.15) return "queuing";
-  return "stationary";
-}
-
-/** Levels of service a derived congestion situation is drafted for. */
-export const QUEUING_LOS: ReadonlySet<Los> = new Set(["queuing", "stationary", "blocked"]);
 
 /**
  * A DATEX traffic status token (or a feed's mapping onto one) as a level of

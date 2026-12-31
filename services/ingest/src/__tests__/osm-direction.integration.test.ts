@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { decodeOpenLrBinary } from "@openconditions/openlr";
-import { parseOsmiumGeojsonSeq, parseOverpassWays } from "@openconditions/roads";
+import { OSM_EXTRACT_WAYS, OSM_OVERPASS_WAYS } from "@openconditions/roads/descriptor";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runAuxiliary } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
 import { activateRoadGraph, beginRoadGraphRebuild } from "../pipeline/graph-state.js";
 import {
   importOsmRoads,
@@ -39,19 +41,25 @@ function overpassBody(tags: Tag[]): string {
   });
 }
 function waysFrom(representation: Representation, tags: Tag[]) {
-  if (representation === "overpass") return parseOverpassWays(overpassBody(tags));
-  return parseOsmiumGeojsonSeq(
-    tags
-      .map((oneway, i) =>
-        JSON.stringify({
-          type: "Feature",
-          id: `w${100 + i}`,
-          properties: { highway: "primary", ref: "N44", oneway },
-          geometry: { type: "LineString", coordinates: COORDS },
-        }),
-      )
-      .join("\n"),
-  );
+  if (representation === "overpass") {
+    return runAuxiliary(importers(), OSM_OVERPASS_WAYS, {
+      body: Buffer.from(overpassBody(tags)),
+    });
+  }
+  return runAuxiliary(importers(), OSM_EXTRACT_WAYS, {
+    body: Buffer.from(
+      tags
+        .map((oneway, i) =>
+          JSON.stringify({
+            type: "Feature",
+            id: `w${100 + i}`,
+            properties: { highway: "primary", ref: "N44", oneway },
+            geometry: { type: "LineString", coordinates: COORDS },
+          }),
+        )
+        .join("\n"),
+    ),
+  });
 }
 function importTags(tags: Tag[], representation: Representation = "overpass", region = REGION) {
   return importOsmRoads(sql, {
@@ -177,7 +185,7 @@ describe("OSM one-way direction through the stored spine", () => {
   it("requires a fresh import when a legacy graph is rebuilt under unchanged region configuration", async () => {
     await importTags(["-1"]);
     const legacy = { ...osmRegionImportProvenance(REGION) };
-    delete legacy["way_direction_version"];
+    delete legacy["way_version"];
     const oldHash = createHash("sha256").update(JSON.stringify(legacy)).digest("hex");
     await sql`UPDATE conditions.osm_road SET import_config_hash=${oldHash}, import_provenance=${sql.json(legacy as postgres.JSONValue)}`;
     await beginRoadGraphRebuild(sql);
@@ -202,7 +210,7 @@ describe("OSM one-way direction through the stored spine", () => {
     await beginRoadGraphRebuild(sql);
     await buildSegments(sql, () => NOW);
     await expect(activateRoadGraph(sql, { now: () => NOW, env })).rejects.toThrow(
-      /legacy direction imports: retired/,
+      /imports of another way version: retired/,
     );
     expect(await sql`SELECT status FROM conditions.road_graph_state`).toEqual([
       { status: "rebuilding" },

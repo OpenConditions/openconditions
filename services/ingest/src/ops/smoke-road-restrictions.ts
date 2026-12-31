@@ -18,6 +18,8 @@ import { isVehicleSpecific, situationEffects } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { fetch as undiciFetch } from "undici";
 import { domainOf, loadIngestCatalog } from "../domains.js";
+import { interpretWith } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
@@ -199,6 +201,7 @@ export async function runRestrictionSmoke(
   const acquired = await fetchEndpoint(feed, "main", guarded, {
     state: createFetchState(),
     resolvers: domainOf(feed).resolvers,
+    interpret: interpretWith(importers()),
   }).catch((error: unknown) => {
     let message = "smoke acquisition failed";
     try {

@@ -1,6 +1,7 @@
 import {
   type DecodeMode,
   familyKeySchema,
+  type OperationArguments,
   type PlanStep,
   type Receipt,
   type ServedSlot,
@@ -64,11 +65,27 @@ export interface SlotReader<F extends ReaderFeed = ReaderFeed> {
   plan?(feed: F, answers: readonly AnsweredRequest[], ctx: ParseContext): PlanStep;
 }
 
+/**
+ * Reads the body of an auxiliary operation as it arrives. The items either
+ * function returns go to the host at once, so neither the body nor the items
+ * need ever be held whole. `close` throws when the body cannot be read whole,
+ * which voids every item before it.
+ */
+export interface AuxiliaryReader {
+  write(chunk: Buffer): readonly object[];
+  close(): readonly object[];
+}
+
+/** Starts reading one body with the arguments the operation's descriptor declares. */
+export type OpenAuxiliary = (args: OperationArguments) => AuxiliaryReader;
+
 /** A reader package: the slots it decodes, and what its decodes left unread. */
 export interface Importer {
   /** The domain and the package: `charging/irve`. */
   family: string;
   slots: Readonly<Record<string, SlotReader>>;
+  /** Its auxiliary operations, by key: `roads/osm-extract-ways`. */
+  auxiliary: Readonly<Record<string, OpenAuxiliary>>;
   /**
    * Reads and clears the skips of a feed. They are counted in the module the
    * readers were built with, which no other copy of it can see.
@@ -77,21 +94,24 @@ export interface Importer {
 }
 
 /**
- * Binds decode functions to slot keys. Transport-free: the package reads
- * nothing but what it is handed and reaches nothing.
+ * Binds decode functions to slot keys, and readers to the keys of auxiliary
+ * operations. Transport-free: the package reads nothing but what it is handed
+ * and reaches nothing.
  */
 export function defineImporter<F extends ReaderFeed>(definition: {
   family: string;
-  slots: Readonly<Record<string, SlotReader<F>>>;
+  slots?: Readonly<Record<string, SlotReader<F>>>;
+  auxiliary?: Readonly<Record<string, OpenAuxiliary>>;
 }): Importer {
-  const { family, slots } = definition;
+  const { family, slots = {}, auxiliary = {} } = definition;
   familyKeySchema.parse(family);
   for (const [slot, reader] of Object.entries(slots)) {
     slotKeySchema.parse(slot);
     if (Object.keys(reader).length === 0) throw new Error(`${family}: ${slot} binds no decoder`);
   }
+  for (const key of Object.keys(auxiliary)) slotKeySchema.parse(key);
   // A domain's readers take its own feed type, whose extra fields its feed shape checked.
-  return { family, slots: slots as Importer["slots"], drainSkips: drainSkipped };
+  return { family, slots: slots as Importer["slots"], auxiliary, drainSkips: drainSkipped };
 }
 
 const READER_MODES = ["full", "status", "cell", "stream"] as const satisfies readonly DecodeMode[];
@@ -112,6 +132,22 @@ export function servedSlots(importer: Importer): ServedSlot[] {
       };
     })
     .sort((a, b) => a.slot.localeCompare(b.slot));
+}
+
+/** An auxiliary operation that needs its body whole. */
+export function wholeBody(
+  read: (body: Buffer, args: OperationArguments) => readonly object[],
+): OpenAuxiliary {
+  return (args) => {
+    const parts: Buffer[] = [];
+    return {
+      write: (chunk) => {
+        parts.push(chunk);
+        return [];
+      },
+      close: () => read(Buffer.concat(parts), args),
+    };
+  };
 }
 
 /** A reference decoder that needs its document whole. */

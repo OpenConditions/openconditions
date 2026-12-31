@@ -1,8 +1,14 @@
-import { type DirectionRef, sourceRecordId, subjectKey } from "@openconditions/model";
-import type { FlowBaseline, FlowOutput } from "../flow-output.js";
-import { type FlowGeometry, LOS, losFromSpeedRatio, QUEUING_LOS, SPEED } from "../flow-reading.js";
-import type { SourceDescriptor } from "../types.js";
-import { congestionDrafts } from "./assemble.js";
+import { type DirectionRef, subjectKey } from "@openconditions/model";
+import { congestionDrafts, congestionIdOf, type ReadingSource } from "./congestion.js";
+import {
+  type FlowBaseline,
+  type FlowGeometry,
+  type FlowOutput,
+  LOS,
+  losFromSpeedRatio,
+  QUEUING_LOS,
+  SPEED,
+} from "./measurements.js";
 
 type Draft = Record<string, unknown>;
 
@@ -13,17 +19,18 @@ interface Subject {
 }
 
 /**
- * Applies stored free-flow baselines, keyed by subject key, to the site
- * speeds a feed left unclassified: a site-level `traffic.speed` with no
- * baseline of its own and no level of service the source states. The
- * reading's baseline gains the free-flow speed, its method, the ratio and the
- * level the ratio gives; a level of queuing or worse drafts a derived
- * congestion situation, which replaces one of the same id.
+ * Applies stored free-flow baselines, keyed by subject key
+ * (`feature:<featureId>`), to the site speeds a poll left unclassified: a
+ * site-level `traffic.speed` with no baseline of its own and no level of
+ * service the source states. The reading's baseline gains the free-flow speed,
+ * its method, the ratio and the level the ratio gives; a level of queuing or
+ * worse drafts a derived congestion situation, which replaces one of the same
+ * id. Returns the enriched output; the input is not changed.
  */
-export function enrichDrafts(
+export function enrichReadings(
   output: FlowOutput,
   baselines: ReadonlyMap<string, FlowBaseline>,
-  opts: { source: SourceDescriptor; format: string },
+  opts: { source: ReadingSource; format: string },
 ): FlowOutput {
   const { source } = opts;
   const stated = new Set(
@@ -64,7 +71,7 @@ export function enrichDrafts(
       if (at !== undefined) {
         const location = o["location"] as { geometry: FlowGeometry; direction?: DirectionRef };
         const site = provenance["recordId"] as string;
-        derivedUpstream.set(sourceRecordId("situation", source.id, `${site}:congestion`), upstream);
+        derivedUpstream.set(congestionIdOf(source.id, site), upstream);
         congestion.push({
           site,
           geometry: location.geometry,
@@ -72,7 +79,7 @@ export function enrichDrafts(
           los,
           fetchedAt: (o["freshness"] as { fetchedAt: string }).fetchedAt,
           freeFlowSource: baseline.method,
-          ...(location.direction !== undefined ? { directionRef: location.direction } : {}),
+          ...(location.direction !== undefined ? { direction: location.direction } : {}),
         });
       }
     }

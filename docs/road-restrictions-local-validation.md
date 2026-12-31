@@ -14,7 +14,7 @@ pnpm exec vitest run --project unit \
   packages/roads/src/__tests__/datex-restrictions.test.ts \
   packages/roads/src/__tests__/datex-restriction-time.test.ts \
   packages/roads/src/__tests__/restriction-effects.test.ts \
-  packages/roads/src/bind/__tests__/restriction-binding.test.ts \
+  packages/roads/src/__tests__/restriction-binding.test.ts \
   packages/publishers/src/__tests__/road-conditions-contract.test.ts \
   packages/publishers/src/__tests__/segment-conditions.test.ts \
   packages/publishers/src/__tests__/situation-datex.test.ts \
@@ -62,7 +62,7 @@ Read `report.json` for HTTP responses, input accounting, attribution, freshness 
 To inspect stored rows and [graph binding](graph-binding.md), use a small reviewed road extract and Docker. Each invocation starts a disposable PostGIS container, runs one live poll, writes `database-report.json` and tears down the container. It ignores `DATABASE_URL`.
 
 ```sh
-graphs=packages/roads/src/bind/__tests__/fixtures
+graphs=packages/roads/src/__tests__/fixtures/binding
 pnpm exec tsx scripts/smoke-road-restrictions.ts \
   --source fi-digitraffic-events --output "$out/fi-db" \
   --database disposable --spine "$graphs/finland-road40/spine.json"
@@ -86,7 +86,7 @@ The Finnish weight and exempted-transport collections were empty during those ch
 
 - [Five roadworks records](../packages/roads/src/__tests__/fixtures/digitraffic/v2-restrictions.manifest.json) from Fintraffic / Digitraffic, CC BY 4.0.
 - [Six DATEX records](../packages/roads/src/__tests__/fixtures/ndw/restrictions-v3.manifest.json) from NDW / Rijkswaterstaat, CC0 1.0. Distinct records with the same geometry must remain distinct.
-- [Road 40](../packages/roads/src/bind/__tests__/fixtures/finland-road40/manifest.json) and [A76](../packages/roads/src/bind/__tests__/fixtures/ndw-a76/manifest.json) graphs © OpenStreetMap contributors, ODbL 1.0. Their rights are independent of the event feeds.
+- [Road 40](../packages/roads/src/__tests__/fixtures/binding/finland-road40/manifest.json) and [A76](../packages/roads/src/__tests__/fixtures/binding/ndw-a76/manifest.json) graphs © OpenStreetMap contributors, ODbL 1.0. Their rights are independent of the event feeds.
 
 For an intentional wire change, follow the [fixture update instructions](../packages/publishers/src/__tests__/fixtures/contracts/README.md). Run the producer contract test with `UPDATE_CONTRACTS=1` only outside CI. Review the formatted diff and run both repositories' contract suites. With a sibling OpenMapX checkout, compare the three copies.
 

@@ -307,11 +307,6 @@ export interface SituationHints {
   sourceUpdatedAt?: string;
   /** False when the parser synthesised `headline` because the source has none. */
   headlineFromSource?: false;
-  /**
-   * Set on a situation OpenConditions derived from a measurement rather than
-   * read from the source: the local id of the measurement site it came from.
-   */
-  derivedFromSite?: string;
   /** The headline in every language the source wrote it in, its primary first. */
   headline?: Text;
   /** The description in every language the source wrote it in. */
@@ -498,18 +493,6 @@ export interface RoadEvent {
     | "unknown";
   /** WZDx: whether the first and last positions of the geometry were measured by GPS. */
   positionVerified?: { start?: boolean; end?: boolean };
-  /**
-   * Provenance of the freeFlowKph baseline behind a derived congestion event
-   * (copied from the flow by derivedCongestionEvent): "native" for a feed-carried
-   * free-flow reference, "derived" for a history-derived DB baseline, or
-   * "osm_maxspeed" for the coarse speed-limit proxy. Records where the baseline
-   * came from, independent of how the flow's los was resolved (a los read from a
-   * trafficStatus can still rest on a native feed baseline). Unset only when no
-   * baseline (inline or DB-resolved) was applied at all — that absence is
-   * meaningful: "no free-flow reference behind this event", distinct from
-   * severitySource:"derived".
-   */
-  freeFlowSource?: BaselineMethod;
   /** WZDx work-zone kind. */
   workZoneType?: "static" | "moving" | "area";
   /**
@@ -578,9 +561,6 @@ export interface RoadEvent {
     viaRoadMatch?: boolean;
   };
 }
-
-/** Provenance of a free-flow baseline behind a derived congestion situation. */
-export type BaselineMethod = "native" | "derived" | "osm_maxspeed";
 
 /**
  * A RoadEvent that carries an OpenLR reference but whose geometry has not yet

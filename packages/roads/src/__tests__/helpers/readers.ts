@@ -1,7 +1,8 @@
 import type { DocumentReader, ParseOutput } from "@openconditions/ingest-framework/importer";
 import { readersOf } from "@openconditions/ingest-framework/test/readers";
+import type { FlowOutput } from "@openconditions/road-network";
 import type { RoadReaderFeed } from "../../feed-schema.js";
-import type { FlowContext, FlowOutput, FlowSites } from "../../flow-output.js";
+import type { FlowContext, FlowSites } from "../../flow-output.js";
 import agencies from "../../importers/agencies.js";
 import caltransLcs from "../../importers/caltrans-lcs.js";
 import datex2 from "../../importers/datex2.js";

@@ -4,11 +4,13 @@
  * {@link FlowReading}s the site assembler drafts features, readings and
  * derived congestion situations from.
  */
+
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
+import type { Los } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import type { FlowContext } from "./flow-output.js";
-import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 

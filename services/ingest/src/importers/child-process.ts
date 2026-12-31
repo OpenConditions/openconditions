@@ -22,7 +22,7 @@ import {
   PROTOCOL_VERSION,
   ProtocolError,
   type Ready,
-  type RecordClass,
+  type ResultClass,
   type ServedSlot,
   WINDOW_BYTES,
 } from "@openconditions/importer-contract";
@@ -58,14 +58,14 @@ export interface ChildRequest {
   invoke: Invoke;
   /** One body per input of `invoke`, in its order. */
   bodies: readonly InputBody[];
-  classes: ReadonlySet<RecordClass>;
+  classes: ReadonlySet<ResultClass>;
   timeoutMs: number;
   signal?: AbortSignal;
 }
 
 export interface ChildAnswer {
   done: Done;
-  records: Record<RecordClass, Record<string, unknown>[]>;
+  records: Record<ResultClass, Record<string, unknown>[]>;
   artifacts: ReadonlyMap<string, OpaqueArtifact>;
 }
 
@@ -94,6 +94,8 @@ export class ImporterChild {
   readonly artifact: InstalledArtifact;
   /** What the child says it decodes. */
   served: readonly ServedSlot[] = [];
+  /** The auxiliary operations it says it has, by key. */
+  auxiliary: readonly string[] = [];
   readonly #process: Process;
   readonly #decoder = new FrameDecoder();
   readonly #log: (line: string) => void;
@@ -147,6 +149,7 @@ export class ImporterChild {
         throw new Error("runs other bytes than the ones verified");
       }
       child.served = ready.slots;
+      child.auxiliary = ready.auxiliary ?? [];
     } catch (err) {
       await child.kill();
       throw child.#named(err);
@@ -208,6 +211,7 @@ export class ImporterChild {
       observations: [],
       offers: [],
       revisions: [],
+      items: [],
     };
     const credit = new Credit(WINDOW_BYTES);
     /** Result bytes taken in and not yet given back as credit. */

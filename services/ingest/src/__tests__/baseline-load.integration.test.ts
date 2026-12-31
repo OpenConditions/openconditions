@@ -1,5 +1,6 @@
 import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
-import { enrichReadings, type FlowOutput, type RoadFeed } from "@openconditions/roads";
+import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
+import type { RoadFeed } from "@openconditions/roads";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
@@ -137,7 +138,7 @@ describe("loadBaselineMap", () => {
     const baseline = map.get(key("d"));
     expect(baseline).toEqual({ freeFlowKph: 100, method: "native" });
 
-    const enriched = enrichReadings(feed, speedOf("d", 40), map);
+    const enriched = enrichReadings(speedOf("d", 40), map, { source: feed, format: feed.format });
     expect(enriched.observations[0]!["baseline"]).toMatchObject({
       freeFlow: { value: 100, unit: "km/h" },
       source: "native",

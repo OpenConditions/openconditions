@@ -80,7 +80,6 @@ const LOS: Record<string, string> = {
 
 const EXTERNAL_ID_SCHEME: Record<string, string> = {
   datex2: "datex:record",
-  "datex2-measured": "datex:record",
   wzdx: "wzdx:road_event",
   open511: "open511",
   cifs: "cifs:incident",
@@ -202,14 +201,6 @@ function validityOf(event: SnapshotEvent, timeZone: string | undefined): Validit
   };
 }
 
-/** The measurement site a derived situation was computed from, as a record ref. */
-function derivedFromSiteOf(event: RoadEvent) {
-  const site = event.situation?.derivedFromSite;
-  return site === undefined
-    ? undefined
-    : { class: "feature" as const, id: sourceRecordId("feature", event.source, site) };
-}
-
 function detailsOf(c: RoadClassification, event: RoadEvent): Record<string, unknown> {
   const base = { kind: c.kind, v: 1 };
   switch (c.kind) {
@@ -244,15 +235,8 @@ function detailsOf(c: RoadClassification, event: RoadEvent): Record<string, unkn
       return { ...base, basis: "temporary" };
     case "road_condition":
       return { ...base, surface: [entryOf(SURFACE, c.subtype) ?? "unknown"] };
-    case "congestion": {
-      const site = derivedFromSiteOf(event);
-      return {
-        ...base,
-        los: entryOf(LOS, c.subtype) ?? "unknown",
-        ...(site !== undefined ? { derivedFrom: site } : {}),
-        ...(event.freeFlowSource !== undefined ? { freeFlowSource: event.freeFlowSource } : {}),
-      };
-    }
+    case "congestion":
+      return { ...base, los: entryOf(LOS, c.subtype) ?? "unknown" };
     default:
       return base;
   }
@@ -585,7 +569,6 @@ export function situationDrafts(
             ? [{ scheme, id: localIdOf(primary) }]
             : [];
       const version = versions.get(primary.id)?.version;
-      const derivedFrom = derivedFromSiteOf(primary as RoadEvent);
       const sourceUpdatedAt = instant(primary.situation?.sourceUpdatedAt, source.timeZone);
       const fetchedAt = opts.fetchedAt ?? primary.fetchedAt;
       const expiresAt = instant(primary.expiresAt, source.timeZone);
@@ -624,14 +607,11 @@ export function situationDrafts(
         location,
         ...(relations.length > 0 ? { relations } : {}),
         provenance: {
-          origin: detourOnly || derivedFrom !== undefined ? "derived" : "feed",
+          origin: detourOnly ? "derived" : "feed",
           sourceId: source.id,
           sourceFormat: primary.sourceFormat,
           accessMode: source.accessMode ?? "bulk",
           recordId: localId,
-          ...(derivedFrom !== undefined
-            ? { derivedFrom: { records: [derivedFrom], method: "los_threshold", version: "1" } }
-            : {}),
           ...(version !== null && version !== undefined ? { recordVersion: String(version) } : {}),
           ...(sourceUpdatedAt !== undefined ? { sourceUpdatedAt } : {}),
           ...(hints?.informationSource !== undefined

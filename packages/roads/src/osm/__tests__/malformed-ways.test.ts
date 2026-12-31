@@ -1,6 +1,11 @@
+import type { OsmWay } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import { parseOverpassWays } from "../overpass.js";
-import { parseOsmiumGeojsonSeq } from "../pbf-geojson.js";
+import { readItems } from "../../__tests__/helpers/auxiliary.js";
+import { osmiumWays } from "../osmium.js";
+import { overpassWays } from "../overpass.js";
+
+const parseOverpassWays = (body: string) => readItems<OsmWay>(overpassWays, body);
+const parseOsmiumGeojsonSeq = (body: string) => readItems<OsmWay>(osmiumWays, body);
 
 describe("OSM reader recovery", () => {
   const way = {
@@ -13,8 +18,8 @@ describe("OSM reader recovery", () => {
   };
   const overpass = (...elements: unknown[]) => parseOverpassWays(JSON.stringify({ elements }));
 
-  it("tolerates a null Overpass document", () => {
-    expect(parseOverpassWays("null")).toEqual([]);
+  it("refuses a null Overpass document", () => {
+    expect(() => parseOverpassWays("null")).toThrow(/no elements array/);
   });
 
   it("keeps a valid Overpass way after a null element", () => {

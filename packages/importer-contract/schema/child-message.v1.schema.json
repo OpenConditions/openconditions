@@ -25,7 +25,8 @@
               "stream",
               "reference",
               "plan",
-              "state"
+              "state",
+              "auxiliary"
             ]
           }
         },
@@ -70,6 +71,14 @@
               "plan"
             ],
             "additionalProperties": false
+          }
+        },
+        "auxiliary": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
           }
         }
       },
@@ -158,7 +167,8 @@
             "features",
             "observations",
             "offers",
-            "revisions"
+            "revisions",
+            "items"
           ]
         },
         "groups": {
@@ -551,7 +561,8 @@
               "features",
               "observations",
               "offers",
-              "revisions"
+              "revisions",
+              "items"
             ]
           },
           "additionalProperties": {

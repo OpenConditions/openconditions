@@ -261,8 +261,14 @@ async function fetchRole(
 
   if (feed.catalog) {
     const resolver = catalogResolverFor(feed, opts.resolvers ?? []);
-    const children = (await resolveWithSnapshot(resolver, feed, providerFetch)).filter((child) =>
-      matchesFilter(child, feed.catalog?.filter),
+    if (opts.interpret === undefined) {
+      throw new Error(`feed ${feed.id}: no importer to read the registry of ${resolver.id}`);
+    }
+    // A registry can list a feed; only its resolver's review approves one.
+    const children = (
+      await resolveWithSnapshot(resolver, feed, opts.interpret, providerFetch)
+    ).filter(
+      (child) => child.selectionState === "approved" && matchesFilter(child, feed.catalog?.filter),
     );
     const urls = children.flatMap((child) => childUrls(child, role));
     const fanout = await fetchFanout(urls, fetchFn, redact, buildInit());

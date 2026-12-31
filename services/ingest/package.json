@@ -34,6 +34,7 @@
     "@openconditions/openlr": "workspace:*",
     "@openconditions/parking": "workspace:*",
     "@openconditions/publishers": "workspace:*",
+    "@openconditions/road-network": "workspace:*",
     "@openconditions/roads": "workspace:*",
     "@openconditions/storage": "workspace:*",
     "@openconditions/vehicles": "workspace:*",

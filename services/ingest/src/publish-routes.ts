@@ -25,7 +25,7 @@ import {
   segmentConditionsToJson,
   segmentsToGeoJSON,
 } from "@openconditions/publishers";
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import {
   readInstanceRevision,
   readSourceStandings,

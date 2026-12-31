@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildRegistry, type Effect, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
+import { travelDirectionOf } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import { travelDirectionOf } from "../bind/direction.js";
+
 import { parseCifs, parseCifsSnapshot } from "../cifs.js";
 import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";

@@ -39,8 +39,8 @@
       "!packages/roads/src/tmc/snapshots",
       "!packages/hazards/src/formats/snapshots",
       "!packages/border/src/snapshots",
-      "!packages/roads/src/bind/__tests__/corpus/*/spine.json",
-      "!packages/roads/src/bind/__tests__/fixtures/*/spine.json",
+      "!packages/road-network/src/bind/__tests__/corpus/*/spine.json",
+      "!packages/roads/src/__tests__/fixtures/binding/*/spine.json",
       "!packages/ingest-framework/src/__tests__/fixtures/catalog"
     ]
   },

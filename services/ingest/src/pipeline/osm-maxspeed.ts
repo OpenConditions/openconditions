@@ -1,9 +1,12 @@
 import { coreLog } from "@openconditions/core/server";
 import { fetchOverpass } from "@openconditions/ingest-framework";
-import { parseMaxspeedKph } from "@openconditions/roads";
+import { OSM_OVERPASS_MAXSPEED } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
 import type { JobWork } from "../authority/auxiliary.js";
 import { WorkSuperseded } from "../authority/permit.js";
+import { runAuxiliary } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
 
 type Sql = postgres.Sql;
 
@@ -13,10 +16,8 @@ export interface OsmMaxspeedDeps extends Pick<JobWork, "fetch" | "commit"> {
   batchCap: number;
   /** Overpass interpreters in fallback order. */
   overpassUrl: readonly string[] | string;
-}
-
-interface OverpassElement {
-  tags?: { maxspeed?: unknown };
+  /** Read the answers; the service's own by default. */
+  importers?: ImporterRunner;
 }
 
 /**
@@ -66,15 +67,15 @@ export async function resolveOsmMaxspeed(
         headers: { "Content-Type": "text/plain" },
         body: query,
       });
-      const body = JSON.parse(buffer.toString("utf8")) as { elements?: OverpassElement[] };
-      const raw = body.elements?.[0]?.tags?.maxspeed;
-      const kph = typeof raw === "string" ? parseMaxspeedKph(raw) : null;
-      if (kph == null) continue;
+      const [limit] = await runAuxiliary(deps.importers ?? importers(), OSM_OVERPASS_MAXSPEED, {
+        body: buffer,
+      });
+      if (limit === undefined) continue;
       await deps.commit(
         (tx) => tx`
         INSERT INTO conditions.sensor_baseline
           (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
-        VALUES (${t.subject_key}, ${t.source}, -1, -1, ${kph}, 'osm_maxspeed', 0, ${deps.now()})
+        VALUES (${t.subject_key}, ${t.source}, -1, -1, ${limit.kph}, 'osm_maxspeed', 0, ${deps.now()})
         ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
         DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`,
       );

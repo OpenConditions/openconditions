@@ -86,6 +86,13 @@ const DOMAIN_MODEL: Boundary = {
   message: "A domain model package holds pure definitions: it imports only @openconditions/model.",
 };
 
+const ROAD_NETWORK: Boundary = {
+  id: "road-network",
+  pattern: /^@openconditions\/(?!(?:core|model|model-roads)(?:\/|$))/,
+  message:
+    "The road network is known without reading a feed: it imports only core, model and model-roads.",
+};
+
 const MODEL_REGISTRY: Boundary = {
   id: "model-registry",
   pattern: /^@openconditions\/(?!model(?:-[a-z0-9-]+)?(?:\/|$))/,
@@ -130,6 +137,7 @@ const BELOW_ASSEMBLY = [
   "packages/ingest-framework/",
   "packages/datex2/",
   "packages/ocpi/",
+  "packages/road-network/",
   ...DOMAIN_PARSERS.map((name) => `packages/${name}/`),
 ];
 
@@ -175,7 +183,6 @@ const HOST_CODE_IN_DOMAINS = ["packages/roads/src/catalog/", "packages/roads/src
 export const HOSTS_WITH_READERS: ReadonlySet<string> = new Set([
   // Sources that fetch, order or keep state in ways of their own.
   "services/ingest/src/pipeline/dwd-retained.ts",
-  "services/ingest/src/pipeline/fintraffic-native.ts",
   "services/ingest/src/pipeline/geofa-ownership.ts",
   "services/ingest/src/pipeline/geonet.ts",
   "services/ingest/src/pipeline/jma-acquisition.ts",
@@ -185,27 +192,8 @@ export const HOSTS_WITH_READERS: ReadonlySet<string> = new Set([
   "services/ingest/src/pipeline/jma-run.ts",
   "services/ingest/src/pipeline/jma-state-store.ts",
   "services/ingest/src/pipeline/smn-messages.ts",
-  // OpenStreetMap extracts, which no feed names.
-  "services/ingest/src/pipeline/osm-import.ts",
-  "services/ingest/src/pipeline/osm-maxspeed.ts",
-  "services/ingest/src/pipeline/osmium.ts",
-  // Road network code that lives in the roads package and reads no payload.
-  "packages/publishers/src/situation-cifs-schedule.ts",
-  "packages/publishers/src/valhalla.ts",
-  "services/ingest/src/api/traff-directions.ts",
-  "services/ingest/src/path-offset.ts",
-  "services/ingest/src/pipeline/baseline-store.ts",
-  "services/ingest/src/pipeline/bind-records.ts",
-  "services/ingest/src/pipeline/publish.ts",
-  "services/ingest/src/pipeline/rebind.ts",
-  "services/ingest/src/pipeline/run-finish.ts",
-  "services/ingest/src/pipeline/sensor-candidates.ts",
-  "services/ingest/src/pipeline/sensor-match.ts",
-  "services/ingest/src/pipeline/travel-time-match.ts",
-  "services/ingest/src/publish-routes.ts",
-  // Checks and fixtures over captured payloads.
+  // Checks over captured payloads.
   "scripts/feeds-check.ts",
-  "scripts/traff-interop/fixtures.ts",
 ]);
 
 /** Files whose conclusions must not depend on federation transport health. */
@@ -249,6 +237,7 @@ export function boundariesFor(path: string): Boundary[] {
   } else if (path.startsWith("packages/model-")) boundaries.push(DOMAIN_MODEL);
   if (BELOW_ASSEMBLY.some((root) => path.startsWith(root))) boundaries.push(ASSEMBLY);
   if (path.startsWith("packages/importer-contract/")) boundaries.push(CONTRACT);
+  if (path.startsWith("packages/road-network/")) boundaries.push(ROAD_NETWORK);
   if (!isTestFile(path)) {
     if (READER_PACKAGES.some((name) => path.startsWith(`packages/${name}/src/`))) {
       if (!HOST_CODE_IN_DOMAINS.some((root) => path.startsWith(root))) boundaries.push(READER_CODE);
@@ -364,9 +353,9 @@ function loadedModules(source: string, path: string): string[] {
 
 /** What a module a host loads for its data may import besides its own package's files. */
 const DESCRIPTOR_IMPORTS =
-  /^(?:@openconditions\/(?:ingest-framework\/importer|model(?:-[a-z0-9-]+)?)|zod|node:crypto)$/;
+  /^(?:@openconditions\/(?:ingest-framework\/importer|road-network|model(?:-[a-z0-9-]+)?)|zod|node:crypto)$/;
 const RESOLVER_IMPORTS =
-  /^(?:@openconditions\/(?:ingest-framework(?:\/importer)?|core|model(?:-[a-z0-9-]+)?)|zod|node:(?:crypto|path))$/;
+  /^(?:@openconditions\/(?:ingest-framework(?:\/importer)?|core|road-network|model(?:-[a-z0-9-]+)?)|zod|node:(?:crypto|path))$/;
 
 /**
  * Follows a domain's host entries through every file they load, barrels

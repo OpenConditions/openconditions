@@ -2,12 +2,16 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { AuxiliaryDescriptor } from "@openconditions/importer-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { defineDomain, type IngestDomain, withResolvers } from "../catalog/domain.js";
 import {
   type CatalogResolver,
   type ChildFeed,
+  type InterpretRegistry,
   materializeCatalogChildren,
+  registryResolver,
   resolveWithSnapshot,
 } from "../catalog/resolvers.js";
 import type { CatalogFeed } from "../catalog/types.js";
@@ -231,6 +235,7 @@ describe("materializeCatalogChildren", () => {
   });
 });
 
+const interpret: InterpretRegistry = async () => [];
 const fakeFetch = (() => new Response("")) as unknown as typeof fetch;
 let dirs: string[] = [];
 afterEach(async () => {
@@ -251,8 +256,8 @@ describe("resolveWithSnapshot", () => {
     await writeFile(snap, "[]\n");
     const resolve = vi.fn(async () => [child("live", true)]);
     const resolver: CatalogResolver = { id: "r", snapshotPath: snap, snapshot: [], resolve };
-    const out = await resolveWithSnapshot(resolver, parent, fakeFetch);
-    expect(resolve).toHaveBeenCalledWith(parent, fakeFetch);
+    const out = await resolveWithSnapshot(resolver, parent, interpret, fakeFetch);
+    expect(resolve).toHaveBeenCalledWith(parent, fakeFetch, interpret);
     expect(out.map((f) => f.qualifier)).toEqual(["live"]);
     const written = JSON.parse(await readFile(snap, "utf8")) as ChildFeed[];
     expect(written[0]?.qualifier).toBe("live");
@@ -267,7 +272,7 @@ describe("resolveWithSnapshot", () => {
       resolve: async () => [child("live", true)],
     };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const out = await resolveWithSnapshot(resolver, parent, fakeFetch);
+    const out = await resolveWithSnapshot(resolver, parent, interpret, fakeFetch);
     expect(out.map((f) => f.qualifier)).toEqual(["live"]);
     expect(existsSync(snap)).toBe(false);
     expect(warn).not.toHaveBeenCalled();
@@ -283,7 +288,7 @@ describe("resolveWithSnapshot", () => {
       },
     };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const out = await resolveWithSnapshot(resolver, parent, fakeFetch);
+    const out = await resolveWithSnapshot(resolver, parent, interpret, fakeFetch);
     expect(out.map((f) => f.qualifier)).toEqual(["snap"]);
     expect(warn).toHaveBeenCalled();
   });
@@ -298,8 +303,56 @@ describe("resolveWithSnapshot", () => {
       },
     };
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    const out = await resolveWithSnapshot(resolver, parent, fakeFetch);
+    const out = await resolveWithSnapshot(resolver, parent, interpret, fakeFetch);
     expect(out).toEqual([]);
     expect(err).toHaveBeenCalled();
+  });
+});
+
+describe("registryResolver", () => {
+  const operation: AuxiliaryDescriptor<{ name: string }> = {
+    id: "listing",
+    family: "registries",
+    item: z.strictObject({ name: z.string() }),
+  };
+  const resolver = registryResolver({
+    id: "r",
+    snapshotPath: "/unused",
+    snapshot: [],
+    operation,
+    children: (registry, entries) =>
+      entries.map(({ name }) => child(name, false, { attribution: registry })),
+  });
+
+  it("reads the parent's registry and makes the children of what is listed there", async () => {
+    const read = vi.fn(async () => [{ name: "a" }]) as unknown as InterpretRegistry;
+    const fetchFn = vi.fn(async () => new Response("listing")) as unknown as typeof fetch;
+    const found = await resolver.resolve(parent, fetchFn, read);
+    expect(fetchFn).toHaveBeenCalledWith("https://registry.test/feeds");
+    expect(read).toHaveBeenCalledWith(operation, Buffer.from("listing"));
+    expect(found).toEqual([child("a", false, { attribution: "https://registry.test/feeds" })]);
+  });
+
+  it("refuses a parent that names no registry before anything is asked", async () => {
+    const fetchFn = vi.fn() as unknown as typeof fetch;
+    const bare = {
+      endpoints: { main: { urls: ["https://registry.test/feeds"], cadenceSec: 300 } },
+    };
+    await expect(resolver.resolve(bare, fetchFn, interpret)).rejects.toThrow(
+      /r:.*endpoints\.main\.url/,
+    );
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["never settles", () => new Promise<void>(() => {})],
+    ["fails", () => Promise.reject(new Error("connection dropped"))],
+  ])("reports a registry's status though cancelling its body %s", async (_what, cancelled) => {
+    const cancel = vi.fn(cancelled);
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    await expect(resolver.resolve(parent, async () => response, interpret)).rejects.toThrow(
+      new Error("HTTP 503 fetching the registry of r"),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
   });
 });

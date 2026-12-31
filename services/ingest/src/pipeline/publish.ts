@@ -20,7 +20,7 @@ import {
   type RoutingRights,
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import type { FlowOutput } from "@openconditions/roads";
+import type { FlowOutput } from "@openconditions/road-network";
 import {
   LatestCache,
   type LatestCacheWrite,

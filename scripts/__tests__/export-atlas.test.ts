@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type IngestDomain, loadCatalog, readCatalogDir } from "@openconditions/ingest-framework";
-import { autobahnIndexResolver } from "@openconditions/roads";
+import { autobahnIndexResolver } from "@openconditions/roads/resolvers";
 import { describe, expect, it } from "vitest";
 import { INGEST_DOMAINS, loadIngestCatalog } from "../../services/ingest/src/domains.js";
+import { interpretWith } from "../../services/ingest/src/importers/auxiliary.js";
+import { importers } from "../../services/ingest/src/importers/installed.js";
 import { buildAtlas, resolverParent } from "../export-atlas.js";
 import { FEEDS_DIR, REPO_ROOT } from "../lib/catalog-paths.js";
 import { testDirectory } from "./test-directory.js";
@@ -76,10 +78,14 @@ describe("buildAtlas", () => {
     );
     const parent = resolverParent(repo.files, autobahnIndexResolver.id);
     const requested: string[] = [];
-    const live = await autobahnIndexResolver.resolve(parent!, (async (url: string) => {
-      requested.push(url);
-      return new Response(JSON.stringify(index));
-    }) as typeof fetch);
+    const live = await autobahnIndexResolver.resolve(
+      parent!,
+      (async (url: string) => {
+        requested.push(url);
+        return new Response(JSON.stringify(index));
+      }) as typeof fetch,
+      interpretWith(importers()),
+    );
     // The registry is the one the catalogue's parent names.
     expect(requested).toEqual(["https://verkehr.autobahn.de/o/autobahn/"]);
     const { feeds } = buildAtlas(

@@ -141,9 +141,10 @@ export async function writeArtifact(opts: {
   /** The file's name, once its digest is known. */
   name: (digest: string) => string;
   slots: ServedSlot[];
+  auxiliary?: readonly string[];
   stateful?: boolean;
 }): Promise<InstalledArtifact> {
-  const { family, directory, slots, stateful = false } = opts;
+  const { family, directory, slots, auxiliary = [], stateful = false } = opts;
   const { code, data } = await bundle(family, opts.entry);
   const digest = sha256(code);
   const file = opts.name(digest);
@@ -159,8 +160,9 @@ export async function writeArtifact(opts: {
     file,
     digest,
     bytes: code.length,
-    capabilities: capabilitiesOf(slots, stateful),
+    capabilities: capabilitiesOf(slots, { state: stateful, auxiliary: auxiliary.length > 0 }),
     slots,
+    ...(auxiliary.length > 0 ? { auxiliary: [...auxiliary] } : {}),
     data,
     path,
   };
@@ -171,7 +173,7 @@ export async function writeArtifact(opts: {
  * must run by itself and serve exactly what its descriptors declare.
  */
 async function buildFamily(
-  { family, domain, slots }: FamilyDescriptor,
+  { family, domain, slots, auxiliary: operations }: FamilyDescriptor,
   directory: string,
   name: (digest: string) => string,
 ): Promise<InstalledArtifact> {
@@ -186,12 +188,14 @@ async function buildFamily(
     throw new Error(`${family}: the ${domain} domain has no ${relative(ROOT, importer)}`);
   }
   const served = declared(slots);
+  const auxiliary = [...operations.keys()].sort();
   const artifact = await writeArtifact({
     family,
     entry: entryOf(importer),
     directory,
     name,
     slots: served,
+    auxiliary,
     stateful: [...slots.values()].some(({ state }) => state !== undefined),
   });
   const child = await ImporterChild.start(artifact, {
@@ -199,10 +203,10 @@ async function buildFamily(
     log: (line) => process.stderr.write(`${family}: ${line}\n`),
   });
   await child.kill();
-  if (JSON.stringify(child.served) !== JSON.stringify(served)) {
-    throw new Error(
-      `${family}: serves ${JSON.stringify(child.served)}, its descriptors declare ${JSON.stringify(served)}`,
-    );
+  const serves = JSON.stringify([child.served, child.auxiliary]);
+  const declares = JSON.stringify([served, auxiliary]);
+  if (serves !== declares) {
+    throw new Error(`${family}: serves ${serves}, its descriptors declare ${declares}`);
   }
   return artifact;
 }

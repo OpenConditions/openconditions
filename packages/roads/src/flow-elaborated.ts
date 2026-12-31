@@ -14,6 +14,7 @@
  * skipped as malformed. A site with no value this interval says nothing and
  * is left out.
  */
+
 import { coreLog } from "@openconditions/core";
 import {
   getXmlChild,
@@ -26,6 +27,7 @@ import {
   xmlText,
 } from "@openconditions/datex2";
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { SPEED, VOLUME } from "@openconditions/road-network";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import {
@@ -37,11 +39,9 @@ import {
   laneIndex,
   measuredReading,
   plausibleSpeed,
-  SPEED,
   siteSpeed,
   siteVolume,
   unreadStatus,
-  VOLUME,
 } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
 

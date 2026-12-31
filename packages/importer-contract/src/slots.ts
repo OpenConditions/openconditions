@@ -1,3 +1,4 @@
+import type { ZodType } from "zod";
 import type { FactName } from "./facts.js";
 import type { InvocationLimits } from "./messages.js";
 
@@ -24,6 +25,11 @@ export const RECORD_CLASSES = [
 ] as const;
 
 export type RecordClass = (typeof RECORD_CLASSES)[number];
+
+/** What a batch of an answer may hold: the records of a decode, or the `items` of an auxiliary operation. */
+export const RESULT_CLASSES = [...RECORD_CLASSES, "items"] as const;
+
+export type ResultClass = (typeof RESULT_CLASSES)[number];
 
 /**
  * One endpoint role a format reads. A role with `decoders` holds reference data
@@ -90,6 +96,27 @@ export interface ArgumentDescriptor {
  */
 export interface OperationDescriptor {
   arguments: Readonly<Record<string, ArgumentDescriptor>>;
+}
+
+/** The arguments of an operation, by name. */
+export type OperationArguments = Readonly<Record<string, string | number>>;
+
+/**
+ * Reading a provider's answer that is no payload of a feed: a map extract, a
+ * registry of feeds, the constants of a station. One body goes in and items
+ * come out. The host makes the request and decides what the items are good
+ * for: an item is data, never a permission. A slot reads what a feed
+ * publishes; this is for the rest.
+ */
+export interface AuxiliaryDescriptor<T = unknown> {
+  /** Unique within its domain. */
+  id: string;
+  /** The reader package that has it: the module under the domain's `importers/`. */
+  family: string;
+  arguments?: Readonly<Record<string, ArgumentDescriptor>>;
+  /** What each item must be; the host refuses the whole answer over one that is not. */
+  item: ZodType<T>;
+  limits?: Partial<InvocationLimits>;
 }
 
 /** State a reader proposes and the host keeps between polls. */
@@ -162,7 +189,7 @@ export interface SlotDescriptor {
   alsoRequests?: readonly string[];
 }
 
-/** The key of a slot in every registry, index and message. */
+/** The key of a slot, or of an auxiliary operation, in every registry, index and message. */
 export const slotKey = (domain: string, format: string): string => `${domain}/${format}`;
 
 /** The decoders of a slot's reference roles. */

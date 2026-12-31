@@ -1,8 +1,12 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { previewAcquisition } from "../acquisition/approvals.js";
+import { requiredReview } from "../acquisition/plan.js";
+import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
+import { createImporterRunner } from "../importers/runner.js";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
-import { testFeed } from "./helpers/catalog.js";
+import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -360,5 +364,62 @@ describe("updateFintrafficNativeBaselines", () => {
 
       expect(seen).toEqual(["50003", "50002", "50001"]);
     }, 30_000);
+  });
+
+  it("refreshes a feed a worker polls as one the primary polls itself", async () => {
+    const reviewed = reviewableFeeds(REPO_CATALOG, "test.example.org").get("fi-fintraffic-flow")!;
+    const entry = `fi-fintraffic-flow@${requiredReview(undefined, reviewed.fingerprint)}`;
+    const selection = readSelection(REPO_CATALOG, "test.example.org", {
+      OPENCONDITIONS_INGEST_FEEDS: entry,
+      OPENCONDITIONS_INGEST_WORKER_FEEDS: "fi-fintraffic-flow",
+    });
+    const { plan } = await previewAcquisition(sql, selection);
+    expect(plan.bulk).toEqual([]);
+    const [delegated] = plan.baseline;
+    await sql`DELETE FROM conditions.sensor_baseline`;
+    const { updated } = await updateFintrafficNativeBaselines(sql, delegated!, {
+      commit,
+      fetch: fetchFn,
+      now: () => new Date("2026-07-15T00:00:00Z"),
+      batchCap: 50,
+    });
+    expect(updated).toBe(1);
+    expect(await sql`SELECT source, free_flow_kph FROM conditions.sensor_baseline`).toEqual([
+      { source: "fi-fintraffic-flow", free_flow_kph: 118 },
+    ]);
+  }, 60_000);
+
+  it("asks no station and keeps its baselines when its importer is missing", async () => {
+    const stored = () => sql`SELECT * FROM conditions.sensor_baseline ORDER BY subject_key`;
+    const before = await stored();
+    expect(before).not.toEqual([]);
+    const importers = createImporterRunner({
+      artifacts: {
+        current: async (family) => {
+          throw new Error(`no importer is installed for ${family}`);
+        },
+      },
+    });
+    const transport = vi.fn(fetchFn);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { updated } = await updateFintrafficNativeBaselines(sql, feed, {
+        commit,
+        fetch: transport,
+        now: () => new Date("2026-07-15T00:00:00Z"),
+        batchCap: 50,
+        importers,
+      });
+      expect(updated).toBe(0);
+      expect(transport).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("station list"),
+        new Error("no importer is installed for roads/sensors"),
+      );
+    } finally {
+      warn.mockRestore();
+      await importers.close();
+    }
+    expect(await stored()).toEqual(before);
   });
 });

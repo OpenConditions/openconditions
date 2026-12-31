@@ -1,5 +1,6 @@
-import { defineImporter, wholeText } from "@openconditions/ingest-framework/importer";
+import { defineImporter, wholeBody, wholeText } from "@openconditions/ingest-framework/importer";
 import type { RoadReaderFeed } from "../feed-schema.js";
+import { readFintrafficFreeFlow, readFintrafficStations } from "../fintraffic-free-flow.js";
 import { parseDigitrafficFlow } from "../flow.js";
 import { parseBcnTramsFlow } from "../flow-bcn.js";
 import { parseBonnFlow } from "../flow-bonn.js";
@@ -17,6 +18,10 @@ import { parseWebtrisSites } from "../stations-webtris.js";
 /** The road sensor networks, with the station registries that place them. */
 export default defineImporter<RoadReaderFeed>({
   family: "roads/sensors",
+  auxiliary: {
+    "roads/fintraffic-free-flow": wholeBody(readFintrafficFreeFlow),
+    "roads/fintraffic-stations": wholeBody(readFintrafficStations),
+  },
   slots: {
     "roads/bcn-trams": {
       full: flows(parseBcnTramsFlow),

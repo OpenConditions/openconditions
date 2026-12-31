@@ -5,6 +5,8 @@
  */
 export type {
   ArgumentDescriptor,
+  AuxiliaryDescriptor,
+  OperationArguments,
   OperationDescriptor,
   PlannedOperation,
   PlanStep,

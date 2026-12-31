@@ -7,7 +7,7 @@ import { type ArtifactIndex, artifactIndexSchema } from "@openconditions/importe
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildImporters, entryOf, writeArtifact } from "../../tools/build-importers.js";
 import { ARTIFACT_INDEX } from "../importers/artifacts.js";
-import { SLOTS } from "../importers/registry.js";
+import { AUXILIARY, SLOTS } from "../importers/registry.js";
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -33,10 +33,12 @@ describe("the importer build", { timeout: 60_000 }, () => {
     }
   });
 
-  it("puts every slot that decodes anything in exactly one of them", () => {
+  it("puts every slot that decodes anything, and every auxiliary operation, in exactly one of them", () => {
     const served = index.artifacts.flatMap(({ slots }) => slots.map(({ slot }) => slot));
     const declared = [...SLOTS].filter(([, { modes }]) => modes.length > 0).map(([key]) => key);
     expect(served.sort()).toEqual(declared.sort());
+    const auxiliary = index.artifacts.flatMap((artifact) => artifact.auxiliary ?? []);
+    expect(auxiliary.sort()).toEqual([...AUXILIARY.values()].sort());
   });
 
   it("names the vendored data inside each file by its own digest", () => {

@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import { runMigrations } from "@openconditions/core/server";
-import type { OsmWay, SpineSegment } from "@openconditions/roads";
+import type { OsmWay, SpineSegment } from "@openconditions/road-network";
 import { ensurePostgis } from "@openconditions/test-database";
 import {
   assertPostgisProfile,

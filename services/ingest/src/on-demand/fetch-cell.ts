@@ -26,6 +26,7 @@ import {
 } from "../authority/permit.js";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
+import { interpretWith } from "../importers/auxiliary.js";
 import { decode } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -330,6 +331,7 @@ async function fetchAndWrite(
         guardedFeedFetch({ ...deps, egress }, endpoint?.timeoutSec),
         {
           resolvers: domainOf(feed).resolvers,
+          interpret: interpretWith(deps.importers ?? sharedImporters()),
           env,
           cell,
           dispatch: gate,

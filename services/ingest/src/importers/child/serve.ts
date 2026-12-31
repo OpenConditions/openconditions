@@ -26,6 +26,7 @@ import {
   type OutputFacts,
   PROTOCOL_VERSION,
   type RecordClass,
+  type ResultClass,
   type SnapshotInspection,
 } from "@openconditions/importer-contract";
 import {
@@ -46,6 +47,9 @@ import { inspectSnapshotCompleteness } from "./snapshot-inspection.js";
 
 const gunzipAsync = promisify(gunzip);
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+type AuxiliaryInvoke = Extract<Invoke, { operation: "auxiliary" }>;
+type SlotInvoke = Exclude<Invoke, AuxiliaryInvoke>;
 
 /** A body the reader was sent could not be read, as opposed to made records of. */
 class InputError extends Error {}
@@ -102,6 +106,8 @@ class Channel {
   readonly #output: Writable;
   readonly #decoder = new FrameDecoder();
   #frames: Frame[] = [];
+  /** What arrived while a result waited for credit, bounded by the window the host sends in. */
+  #held: (HostMessage | Buffer)[] = [];
   /** What this side may still send. */
   #credit = 0;
   /** Input bytes taken in and not yet given back as credit. */
@@ -117,6 +123,10 @@ class Channel {
 
   /** The next frame as a message or a chunk; undefined once the host has gone. */
   async next(): Promise<HostMessage | Buffer | undefined> {
+    return this.#held.shift() ?? this.#read();
+  }
+
+  async #read(): Promise<HostMessage | Buffer | undefined> {
     while (this.#frames.length === 0) {
       const { done, value } = await this.#input.next();
       if (done) {
@@ -177,12 +187,16 @@ class Channel {
     return this.#write(CONTROL_FRAME, encodeJson(value));
   }
 
-  /** A frame that counts against the credit: waits until the host has granted some. */
+  /**
+   * A frame that counts against the credit: waits until the host has granted
+   * some. A body may still be arriving, so what else comes is kept for it.
+   */
   async credited(kind: FrameKind, payload: Buffer): Promise<void> {
     while (this.#credit <= 0) {
-      const frame = await this.next();
+      const frame = await this.#read();
       if (frame === undefined) throw new Error("the host went away during a result");
       if (!Buffer.isBuffer(frame) && frame.type === "credit") this.#credit += frame.bytes;
+      else this.#held.push(frame);
     }
     this.#credit -= payload.length;
     await this.#write(kind, payload);
@@ -311,6 +325,9 @@ class Inputs {
   }
 }
 
+/** How many items an auxiliary operation gathers before they are sent on. */
+const ITEMS_PER_SEND = 1000;
+
 /** What a decode gives back besides its records. */
 interface Result {
   records: Partial<Record<RecordClass, Record<string, unknown>[]>>;
@@ -354,12 +371,14 @@ class Service {
     if (Buffer.isBuffer(hello) || hello.type !== "hello") throw new Error("a handshake was due");
     if (hello.artifact !== artifact) throw new Error("the host expects another artifact");
     const slots = servedSlots(this.#importer);
+    const auxiliary = Object.keys(this.#importer.auxiliary).sort();
     await this.#channel.message({
       type: "ready",
       protocol: PROTOCOL_VERSION,
       artifact,
-      capabilities: capabilitiesOf(slots),
+      capabilities: capabilitiesOf(slots, { auxiliary: auxiliary.length > 0 }),
       slots,
+      ...(auxiliary.length > 0 ? { auxiliary } : {}),
     });
     for (;;) {
       const frame = await this.#channel.next();
@@ -368,14 +387,62 @@ class Service {
       if (Buffer.isBuffer(frame) || frame.type === "end" || frame.type === "credit") continue;
       if (frame.type !== "invoke") throw new Error(`a ${frame.type} where an invocation was due`);
       this.#channel.open(frame.invocation, hello.limits.windowBytes);
-      await this.#invoke(frame);
+      this.#outdated = new Set();
+      if (frame.operation === "auxiliary") await this.#auxiliary(frame);
+      else await this.#invoke(frame);
     }
   }
 
-  async #invoke(invoke: Invoke): Promise<void> {
+  /** Sends the items of a body on as they are read, while the rest of it arrives. */
+  async #auxiliary(invoke: AuxiliaryInvoke): Promise<void> {
+    const channel = this.#channel;
+    const counts: Partial<Record<ResultClass, number>> = {};
+    try {
+      const open = Object.hasOwn(this.#importer.auxiliary, invoke.auxiliary)
+        ? this.#importer.auxiliary[invoke.auxiliary]
+        : undefined;
+      if (open === undefined)
+        throw new Error(`${this.#importer.family} has no ${invoke.auxiliary}`);
+      const reader = open(invoke.arguments);
+      let items: Record<string, unknown>[] = [];
+      const take = async (more: readonly object[], least: number) => {
+        for (const item of more) items.push(item as Record<string, unknown>);
+        if (items.length < least) return;
+        await this.#sendRecords("items", items, counts);
+        items = [];
+      };
+      const inputs = new Inputs(channel, this.#cache, invoke);
+      await inputs.receive(async (chunks) => {
+        for await (const chunk of chunks) await take(reader.write(chunk), ITEMS_PER_SEND);
+      });
+      await take(reader.close(), 1);
+      await channel.message({
+        type: "done",
+        invocation: invoke.invocation,
+        seq: channel.seq,
+        facts: {},
+        counts,
+        skips: {},
+      });
+    } catch (err) {
+      await this.#fail("decode", err);
+    }
+  }
+
+  async #fail(stage: FailureStage, err: unknown): Promise<void> {
+    await this.#channel.message({
+      type: "failed",
+      invocation: this.#channel.invocation,
+      seq: this.#channel.seq,
+      stage,
+      message: messageOf(err).slice(0, 4096),
+      ...(this.#outdated.size > 0 ? { referenceOutdated: [...this.#outdated] } : {}),
+    });
+  }
+
+  async #invoke(invoke: SlotInvoke): Promise<void> {
     const feed = invoke.feed as unknown as ReaderFeed;
     const { invocation } = invoke;
-    this.#outdated = new Set();
     this.#importer.drainSkips(feed.id);
     try {
       const reader = this.#importer.slots[invoke.slot];
@@ -387,15 +454,7 @@ class Service {
       const result = await this.#decode(invoke, reader, feed);
       await this.#send(invocation, result, () => this.#importer.drainSkips(feed.id));
     } catch (err) {
-      const stage: FailureStage = err instanceof InputError ? "input" : "decode";
-      await this.#channel.message({
-        type: "failed",
-        invocation,
-        seq: this.#channel.seq,
-        stage,
-        message: messageOf(err).slice(0, 4096),
-        ...(this.#outdated.size > 0 ? { referenceOutdated: [...this.#outdated] } : {}),
-      });
+      await this.#fail(err instanceof InputError ? "input" : "decode", err);
     } finally {
       this.#importer.drainSkips(feed.id);
     }
@@ -426,7 +485,7 @@ class Service {
     });
   }
 
-  async #context(invoke: Invoke, inputs: Inputs): Promise<ParseContext> {
+  async #context(invoke: SlotInvoke, inputs: Inputs): Promise<ParseContext> {
     const reference: Record<string, unknown> = {};
     const [state] = inputs.of("state");
     await asInput(async () => {
@@ -543,7 +602,7 @@ class Service {
     return { ...this.#output(invoke, output), ...(inspection ? { inspection } : {}) };
   }
 
-  #output(invoke: Invoke, output: ParseOutput): Result {
+  #output(invoke: SlotInvoke, output: ParseOutput): Result {
     const { statusIndex, state, ...decoded } = output;
     return {
       ...split(decoded),
@@ -563,16 +622,9 @@ class Service {
   /** Sends a result as the host makes room for it: the records, the artifacts, then the end. */
   async #send(invocation: string, result: Result, drain: () => unknown): Promise<void> {
     const channel = this.#channel;
-    const counts: Partial<Record<RecordClass, number>> = {};
+    const counts: Partial<Record<ResultClass, number>> = {};
     for (const [cls, records] of Object.entries(result.records) as [RecordClass, never[]][]) {
-      if (records.length === 0) continue;
-      counts[cls] = records.length;
-      for (const groups of batches(records)) {
-        const text = recordsText(invocation, channel.seq, cls, groups);
-        await channel.credited(CONTROL_FRAME, Buffer.from(text));
-        channel.seq++;
-      }
-      records.length = 0;
+      await this.#sendRecords(cls, records, counts);
     }
     const { artifact, state } = result;
     if (artifact !== undefined) await this.#sendArtifact(artifact.name, artifact.data);
@@ -593,6 +645,23 @@ class Service {
         ? { state: { version: state.version, ...(state.base ? { base: state.base } : {}) } }
         : {}),
     });
+  }
+
+  /** Sends records in batches and lets go of them, adding them to the counts of the result. */
+  async #sendRecords(
+    cls: ResultClass,
+    records: Record<string, unknown>[],
+    counts: Partial<Record<ResultClass, number>>,
+  ): Promise<void> {
+    if (records.length === 0) return;
+    const channel = this.#channel;
+    counts[cls] = (counts[cls] ?? 0) + records.length;
+    for (const groups of batches(records)) {
+      const text = recordsText(channel.invocation, channel.seq, cls, groups);
+      await channel.credited(CONTROL_FRAME, Buffer.from(text));
+      channel.seq++;
+    }
+    records.length = 0;
   }
 
   async #sendArtifact(name: ArtifactName, data: Buffer): Promise<void> {

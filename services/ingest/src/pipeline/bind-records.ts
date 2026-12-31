@@ -12,7 +12,7 @@ import {
   type StatedDirection,
   toBindInput,
   travelDirectionOf,
-} from "@openconditions/roads";
+} from "@openconditions/road-network";
 import type postgres from "postgres";
 import { loadOsmRegions } from "./osm-import.js";
 

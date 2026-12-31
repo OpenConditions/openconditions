@@ -140,6 +140,7 @@ export function stubImporters(domain: StubDomain): ImporterRunner {
           observations,
           offers,
           revisions: observationRevisions as unknown as Record<string, unknown>[],
+          items: [],
         },
         artifacts: new Map(
           data
