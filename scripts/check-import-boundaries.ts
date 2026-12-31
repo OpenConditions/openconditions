@@ -192,9 +192,8 @@ export const HOSTS_WITH_READERS: ReadonlySet<string> = new Set([
   "services/ingest/src/pipeline/jma-run.ts",
   "services/ingest/src/pipeline/jma-state-store.ts",
   "services/ingest/src/pipeline/smn-messages.ts",
-  // Checks and fixtures over captured payloads.
+  // Checks over captured payloads.
   "scripts/feeds-check.ts",
-  "scripts/traff-interop/fixtures.ts",
 ]);
 
 /** Files whose conclusions must not depend on federation transport health. */
