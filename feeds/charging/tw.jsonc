@@ -7,19 +7,21 @@
       "name": "TDX EV charging stations",
       "tier": "authoritative",
       "format": "tdx",
-      // Per city, as TDX publishes no national set: the stations, their
-      // charging rates and their connectors' live states. `$top` defaults to
-      // 30, so every URL sets it. The free tier allows about 4,500 calls a
-      // month at 5 a minute, and every request is paced to that rate: the
-      // daily stations and rates (22 calls each, about 4.5 minutes per role)
-      // fit it, and so do the live states every six hours. The account's
-      // quota is shared with `tw-tdx-cameras`, whose two daily calls leave
-      // the total near 4,000 calls a month. An operator on the paid Bronze
-      // tier lowers the `status` cadence through the local catalogue layer,
-      // and may add the `connectors` (each plug's rated power, voltage,
-      // current and floor), `points` (payment and how charging starts),
-      // `operators` and `servicetimes` roles the format reads, 22 calls a
-      // day each, which the free tier has no room for.
+      // Per city, as TDX publishes no national set, plus the motorway service
+      // areas and the tourist sites, which the city lists checked lack: the
+      // stations, their charging rates and their connectors' live states.
+      // `$top` defaults to 30, so every URL sets it. The free tier allows about
+      // 4,500 calls a month at 5 a minute, and every request is paced to that
+      // rate: the daily stations and rates (24 calls each, about 5 minutes per
+      // role) fit it, and so do the live states every seven hours.
+      // The account's quota is shared with `tw-tdx-cameras`, whose two daily
+      // calls bring a 31-day month to about 4,100 calls; every six hours would
+      // pass 4,500. An operator on the paid Bronze tier lowers the `status`
+      // cadence through the local catalogue layer, and may add the
+      // `connectors` (each plug's rated power, voltage, current and floor),
+      // `points` (payment and how charging starts), `operators` and
+      // `servicetimes` roles the format reads, 24 calls a day each, which the
+      // free tier has no room for.
       "auth": {
         "kind": "oauth2-client-credentials",
         "tokenUrl": "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",
@@ -51,6 +53,8 @@
             "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/KinmenCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/PenghuCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/LienchiangCounty?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/Station/Freeway/ServiceArea?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/Station/Tourism?$top=10000&$format=JSON",
           ],
           "cadenceSec": 86400,
         },
@@ -78,6 +82,8 @@
             "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/KinmenCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/PenghuCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/LienchiangCounty?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/Freeway/ServiceArea?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/Tourism?$top=10000&$format=JSON",
           ],
           "cadenceSec": 86400,
         },
@@ -105,12 +111,14 @@
             "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/KinmenCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/PenghuCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/LienchiangCounty?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/Freeway/ServiceArea?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/Tourism?$top=10000&$format=JSON",
           ],
-          "cadenceSec": 21600,
+          "cadenceSec": 25200,
         },
       },
       // The window spans two polls of the live states.
-      "freshnessWindowSec": 43200,
+      "freshnessWindowSec": 50400,
       "requestLimits": { "perMinute": 5 },
       "license": "OGDL-Taiwan-1.0",
       "licenseUrl": "https://data.gov.tw/license",
@@ -118,7 +126,7 @@
       "terms": {
         "url": "https://tdx.transportdata.tw/term",
         "reviewedAt": "2026-10-06",
-        "note": "Data under the Open Government Data License v1.0, redistribution allowed; the source must be labelled 交通部運輸資料流通服務平臺 (TDX) or the source agency. Access itself is paid by quota: the free tier is 3 points a month (about 4,500 calls) at 5 calls a minute, which fits live states every six hours; operators on the paid Bronze tier lower the status cadence through the local catalogue layer.",
+        "note": "Data under the Open Government Data License v1.0, redistribution allowed; the source must be labelled 交通部運輸資料流通服務平臺 (TDX) or the source agency. Access itself is paid by quota: the free tier is 3 points a month (about 4,500 calls) at 5 calls a minute, which fits live states every seven hours; operators on the paid Bronze tier lower the status cadence through the local catalogue layer.",
       },
       "homepage": "https://tdx.transportdata.tw",
       "privacyUrl": "https://tdx.transportdata.tw/privacy",
