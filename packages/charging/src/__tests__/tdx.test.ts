@@ -350,4 +350,105 @@ describe("tdx", () => {
       expect.objectContaining({ standard: "UNKNOWN" }),
     ]);
   });
+
+  test("TDX: the motorway and tourist lists are read for every role, within the free quota", () => {
+    const feed = catalogFeed("tw-tdx-charging");
+    const areasOf = (role: string) =>
+      (feed.endpoints[role]?.urls ?? []).map((url) =>
+        new URL(url).pathname.split("/").slice(6).join("/"),
+      );
+    const areas = areasOf("sites");
+    expect(areas).toHaveLength(24);
+    expect(areas).toEqual(expect.arrayContaining(["Freeway/ServiceArea", "Tourism"]));
+    expect(areasOf("tariffs")).toEqual(areas);
+    expect(areasOf("status")).toEqual(areas);
+    // A 31-day month, with the two daily calls of the cameras on the same account.
+    const callsPerDay = ["sites", "tariffs", "status"].reduce(
+      (n, role) => n + (areas.length * 86_400) / (feed.endpoints[role]?.cadenceSec ?? 1),
+      2,
+    );
+    expect(callsPerDay * 31).toBeLessThan(4_500);
+  });
+
+  test("TDX: a motorway station joins its site, live state and time-of-day rates across lists", () => {
+    // Values TDX served on 2026-12-31, cut to one connector; the ids of the
+    // charging point and the connector are made up.
+    const plug = {
+      StationID: "85051710-S575",
+      ChargingPointID: "85051710-P1",
+      ConnectorID: "85051710-C1",
+    };
+    const rate = { RateType: 2, StartTime: "00:00", EndTime: "24:00" };
+    const wrap = (key: string, rows: unknown[]) => Buffer.from(JSON.stringify({ [key]: rows }));
+    const out = parse({
+      sites: [
+        fixture("tdx-station.json"),
+        wrap("Stations", [
+          {
+            StationID: "85051710-S575",
+            StationName: { Zh_tw: "南投服務區" },
+            OperatorID: "85051710",
+            PositionLat: 23.899386,
+            PositionLon: 120.710624,
+            Spaces: 10,
+            ChargingPoints: 5,
+            Connectors: [
+              { Type: 1, Power: 2, Quantity: 5 },
+              { Type: 2, Power: 2, Quantity: 5 },
+            ],
+            Location: { Freeway: { Road: "國道3號", ServiceArea: "南投服務區" } },
+          },
+        ]),
+      ],
+      tariffs: [
+        fixture("tdx-rate.json"),
+        wrap("ChargingRates", [
+          {
+            ...plug,
+            Rates: [
+              { ...rate, RateSequence: 1, DayType: 2, RatePrice: 10, EndTime: "15:00" },
+              {
+                ...rate,
+                RateSequence: 2,
+                DayType: 2,
+                RatePrice: 12.5,
+                StartTime: "15:00",
+                EndTime: "21:00",
+              },
+              { ...rate, RateSequence: 3, DayType: 2, RatePrice: 10, StartTime: "21:00" },
+              { ...rate, RateSequence: 4, DayType: 3, RatePrice: 10 },
+            ],
+          },
+        ]),
+      ],
+      status: [
+        fixture("tdx-live.json"),
+        wrap("LiveStatuses", [
+          {
+            ...plug,
+            ConnectorType: 2,
+            ConnectorStatus: 1,
+            LastUpdateTime: "2026-10-06T07:00:00+08:00",
+          },
+        ]),
+      ],
+    });
+    expect(site(out, "TPE0514")).toBeDefined();
+    const area = site(out, "85051710-S575");
+    expect(area).toMatchObject({ details: { parkingType: "along_motorway" } });
+    expect(components(area).find((c) => c.kind === "connector")?.details).toMatchObject({
+      standard: "IEC_62196_T2_COMBO",
+      current: "dc",
+    });
+    const [offer] = offersOf(out, "85051710-S575");
+    expect(offer).toMatchObject({ currency: "TWD" });
+    expect(
+      ((offer?.["elements"] ?? []) as { components: { price: { amount: string } }[] }[]).map(
+        (e) => e.components[0]?.price.amount,
+      ),
+    ).toEqual(["10", "12.5", "10", "10"]);
+    expect(
+      out.observations.filter((o) => JSON.stringify(o).includes("85051710-S575")),
+    ).toHaveLength(1);
+  });
 });

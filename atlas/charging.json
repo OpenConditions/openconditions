@@ -1833,7 +1833,9 @@
                 "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/TaitungCounty?$top=10000&$format=JSON",
                 "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/KinmenCounty?$top=10000&$format=JSON",
                 "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/PenghuCounty?$top=10000&$format=JSON",
-                "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/LienchiangCounty?$top=10000&$format=JSON"
+                "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/LienchiangCounty?$top=10000&$format=JSON",
+                "https://tdx.transportdata.tw/api/basic/v1/EV/Station/Freeway/ServiceArea?$top=10000&$format=JSON",
+                "https://tdx.transportdata.tw/api/basic/v1/EV/Station/Tourism?$top=10000&$format=JSON"
               ],
               "cadenceSec": 86400
             },
@@ -1860,7 +1862,9 @@
                 "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/TaitungCounty?$top=10000&$format=JSON",
                 "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/KinmenCounty?$top=10000&$format=JSON",
                 "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/PenghuCounty?$top=10000&$format=JSON",
-                "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/LienchiangCounty?$top=10000&$format=JSON"
+                "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/LienchiangCounty?$top=10000&$format=JSON",
+                "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/Freeway/ServiceArea?$top=10000&$format=JSON",
+                "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/Tourism?$top=10000&$format=JSON"
               ],
               "cadenceSec": 86400
             },
@@ -1887,9 +1891,11 @@
                 "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/TaitungCounty?$top=10000&$format=JSON",
                 "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/KinmenCounty?$top=10000&$format=JSON",
                 "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/PenghuCounty?$top=10000&$format=JSON",
-                "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/LienchiangCounty?$top=10000&$format=JSON"
+                "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/LienchiangCounty?$top=10000&$format=JSON",
+                "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/Freeway/ServiceArea?$top=10000&$format=JSON",
+                "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/Tourism?$top=10000&$format=JSON"
               ],
-              "cadenceSec": 21600
+              "cadenceSec": 25200
             }
           },
           "auth": {
@@ -1898,7 +1904,7 @@
             "clientId": "@tw-tdx.client_id",
             "clientSecret": "@tw-tdx.client_secret"
           },
-          "freshnessWindowSec": 43200,
+          "freshnessWindowSec": 50400,
           "requestLimits": {
             "perMinute": 5
           },
@@ -1923,7 +1929,7 @@
           "terms": {
             "url": "https://tdx.transportdata.tw/term",
             "reviewedAt": "2026-10-06",
-            "note": "Data under the Open Government Data License v1.0, redistribution allowed; the source must be labelled 交通部運輸資料流通服務平臺 (TDX) or the source agency. Access itself is paid by quota: the free tier is 3 points a month (about 4,500 calls) at 5 calls a minute, which fits live states every six hours; operators on the paid Bronze tier lower the status cadence through the local catalogue layer."
+            "note": "Data under the Open Government Data License v1.0, redistribution allowed; the source must be labelled 交通部運輸資料流通服務平臺 (TDX) or the source agency. Access itself is paid by quota: the free tier is 3 points a month (about 4,500 calls) at 5 calls a minute, which fits live states every seven hours; operators on the paid Bronze tier lower the status cadence through the local catalogue layer."
           },
           "privacyUrl": "https://tdx.transportdata.tw/privacy",
           "homepage": "https://tdx.transportdata.tw"
@@ -4749,7 +4755,9 @@
             "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/TaitungCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/KinmenCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/PenghuCounty?$top=10000&$format=JSON",
-            "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/LienchiangCounty?$top=10000&$format=JSON"
+            "https://tdx.transportdata.tw/api/basic/v1/EV/Station/City/LienchiangCounty?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/Station/Freeway/ServiceArea?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/Station/Tourism?$top=10000&$format=JSON"
           ],
           "cadenceSec": 86400
         },
@@ -4776,7 +4784,9 @@
             "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/TaitungCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/KinmenCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/PenghuCounty?$top=10000&$format=JSON",
-            "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/LienchiangCounty?$top=10000&$format=JSON"
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/City/LienchiangCounty?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/Freeway/ServiceArea?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ChargingRate/Tourism?$top=10000&$format=JSON"
           ],
           "cadenceSec": 86400
         },
@@ -4803,9 +4813,11 @@
             "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/TaitungCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/KinmenCounty?$top=10000&$format=JSON",
             "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/PenghuCounty?$top=10000&$format=JSON",
-            "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/LienchiangCounty?$top=10000&$format=JSON"
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/City/LienchiangCounty?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/Freeway/ServiceArea?$top=10000&$format=JSON",
+            "https://tdx.transportdata.tw/api/basic/v1/EV/ConnectorLiveStatus/Tourism?$top=10000&$format=JSON"
           ],
-          "cadenceSec": 21600
+          "cadenceSec": 25200
         }
       },
       "auth": {
@@ -4814,7 +4826,7 @@
         "clientId": "@tw-tdx.client_id",
         "clientSecret": "@tw-tdx.client_secret"
       },
-      "freshnessWindowSec": 43200,
+      "freshnessWindowSec": 50400,
       "requestLimits": {
         "perMinute": 5
       },
@@ -4839,7 +4851,7 @@
       "terms": {
         "url": "https://tdx.transportdata.tw/term",
         "reviewedAt": "2026-10-06",
-        "note": "Data under the Open Government Data License v1.0, redistribution allowed; the source must be labelled 交通部運輸資料流通服務平臺 (TDX) or the source agency. Access itself is paid by quota: the free tier is 3 points a month (about 4,500 calls) at 5 calls a minute, which fits live states every six hours; operators on the paid Bronze tier lower the status cadence through the local catalogue layer."
+        "note": "Data under the Open Government Data License v1.0, redistribution allowed; the source must be labelled 交通部運輸資料流通服務平臺 (TDX) or the source agency. Access itself is paid by quota: the free tier is 3 points a month (about 4,500 calls) at 5 calls a minute, which fits live states every seven hours; operators on the paid Bronze tier lower the status cadence through the local catalogue layer."
       },
       "privacyUrl": "https://tdx.transportdata.tw/privacy",
       "homepage": "https://tdx.transportdata.tw",
@@ -4875,7 +4887,7 @@
           "TW"
         ]
       },
-      "cadenceSec": 21600,
+      "cadenceSec": 25200,
       "country": "TW"
     },
     {
