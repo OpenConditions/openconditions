@@ -4,11 +4,12 @@ import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import type postgres from "postgres";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createParseGate, type ParseGate } from "../pipeline/parse-gate.js";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { type RunDeps, runSource } from "../pipeline/run.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -205,6 +206,10 @@ describe("the NDW travel time feed", () => {
   });
 });
 
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
+afterAll(() => readers.close());
+
 describe("a streamed feed at the parse gate", () => {
   const flow = repoFeed("nl-ndw-flow");
   const flowFixture = (name: string) =>
@@ -228,6 +233,7 @@ describe("a streamed feed at the parse gate", () => {
         )) as unknown as typeof fetch,
       now: () => "2026-10-16T09:56:00.000Z",
       lookup,
+      importers: readers,
       ...deps,
     });
   const written = async (source: string) =>
