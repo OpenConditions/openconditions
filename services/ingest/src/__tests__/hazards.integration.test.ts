@@ -164,14 +164,18 @@ function storedZip(entries: readonly { name: string; data: Buffer }[]): Buffer {
   return buildZip(entries.map((entry) => ({ ...entry, method: 0 })));
 }
 
-/** Every entry of the outbox: a page ends early for its size, so one page is not all of it. */
-async function readWholeOutbox(sql: postgres.Sql, now: string) {
+/**
+ * Every entry of the outbox, or every one after the cursor `from`: a page ends
+ * early for its size, so one page is not all of it.
+ */
+async function readWholeOutbox(sql: postgres.Sql, now: string, from?: string) {
   const orderedItems: Awaited<ReturnType<typeof readOutbox>>["orderedItems"] = [];
-  let after: string | undefined;
+  let after = from;
   for (;;) {
     const page = await readOutbox(sql, { limit: 500, now, ...(after ? { after } : {}) });
     orderedItems.push(...page.orderedItems);
-    if (page.next === undefined) return { orderedItems, withheld: page.withheld };
+    if (page.next === undefined)
+      return { orderedItems, withheld: page.withheld, end: page.highWaterMark };
     after = page.highWaterMark;
   }
 }
@@ -1299,6 +1303,8 @@ describe("JMA durable worker publication", () => {
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "rights-test" },
       fetch: fetcher as typeof fetch,
     };
+    // Whatever a refused poll journalled would come after what is there now.
+    const { end } = await readWholeOutbox(sql, clock);
     await runSource(feed, deps);
     const listing = (
       await api.inject({ url: "/situations?domain=hazards&limit=1000" })
@@ -1315,7 +1321,7 @@ describe("JMA durable worker publication", () => {
     ];
     const before = await Promise.all(urls.map(async (url) => (await api.inject({ url })).json()));
     const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
-    const exported = await readWholeOutbox(sql, clock);
+    const exported = await readWholeOutbox(sql, clock, end);
     expect(JSON.stringify(exported.orderedItems)).toContain(feed.id);
     const credit = "unreviewed embedded credit or restriction";
     const xmlForm = "unsupported or invalid XML form";
@@ -1420,7 +1426,7 @@ describe("JMA durable worker publication", () => {
           previous["records"] ?? previous["features"] ?? previous,
         );
       }
-      expect(await readWholeOutbox(sql, clock)).toEqual(exported);
+      expect(await readWholeOutbox(sql, clock, end)).toEqual(exported);
       const [attempt] =
         await sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source=${feed.id} ORDER BY id DESC LIMIT 1`;
       expect(attempt!.outcome).toBe("failed");
