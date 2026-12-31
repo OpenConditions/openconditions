@@ -1,4 +1,10 @@
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { afterAll, describe, expect, it } from "vitest";
 import type { InstalledArtifact } from "../importers/artifacts.js";
@@ -228,4 +234,129 @@ describe.skipIf(native === undefined)("the native measured reader", { timeout: 6
       expect(Math.min(outcomes.read, outcomes.refused)).toBeGreaterThan(5);
     },
   );
+});
+
+describe.skipIf(native === undefined)("a native child", { timeout: 60_000 }, () => {
+  const document = fixture("datex-measured-data/measured_data.xml");
+  const poll = (runner: ImporterRunner, body: Buffer = document) =>
+    read(runner, { feed: FEEDS[0]!, document: body });
+  /** The artifact's process as the host starts it, but for what a test changes. */
+  const start = (env: NodeJS.ProcessEnv, extra: "pipe"[] = [], memory = 2 ** 28) =>
+    spawn(native!.path, [String(memory)], {
+      env,
+      cwd: "/",
+      stdio: ["pipe", "pipe", "pipe", ...extra],
+    });
+
+  it("runs under what the kernel says contains it", async () => {
+    const runner = runnerOf(native!);
+    const { output } = await poll(runner);
+    expect(output.observations.length).toBeGreaterThan(0);
+    const { pid } = runner.children().stream[0]!;
+    const status = readFileSync(`/proc/${pid}/status`, "utf8");
+    expect(status).toMatch(/^NoNewPrivs:\s+1$/m);
+    expect(status).toMatch(/^Seccomp:\s+2$/m);
+    expect(status).toMatch(/^Threads:\s+1$/m);
+    const limits = readFileSync(`/proc/${pid}/limits`, "utf8");
+    const memory = laneLayout(1024).stream.heapMb * 1024 * 1024;
+    expect(limits).toMatch(new RegExp(`^Max address space\\s+${memory}\\s+${memory} `, "m"));
+    for (const [name, most] of [
+      ["processes", 0],
+      ["open files", 3],
+      ["file size", 0],
+      ["core file size", 0],
+    ]) {
+      expect(limits).toMatch(new RegExp(`^Max ${name}\\s+${most}\\s+${most} `, "m"));
+    }
+  });
+
+  it("closes a descriptor it was handed and refuses an environment", async () => {
+    const child = start({}, ["pipe"]);
+    const handed = child.stdio[3] as unknown as NodeJS.ReadableStream;
+    // It ends while the child still waits for its handshake.
+    expect(await text(handed)).toBe("");
+    expect(child.exitCode).toBeNull();
+    child.stdin.end();
+    expect(await once(child, "exit")).toEqual([0, null]);
+
+    const given = start({ TOKEN: "secret" });
+    const [said, [code]] = await Promise.all([text(given.stderr), once(given, "exit")]);
+    expect([code, said]).toEqual([
+      1,
+      "cannot be contained: the environment is not empty: it has TOKEN\n",
+    ]);
+  });
+
+  it("is refused before any poll when it is not contained as it says", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "native-measured-"));
+    try {
+      const claim = { noNewPrivileges: true, seccomp: true, landlock: 6 };
+      for (const [containment, reason] of [
+        [claim, /runs without the containment it names/],
+        [undefined, /does not say what contains it/],
+      ] as const) {
+        const path = join(directory, `liar-${containment ? "claims" : "silent"}`);
+        // Answers the handshake with the digest it was asked for, as a real child would.
+        writeFileSync(
+          path,
+          `#!${process.execPath}
+let held = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {
+  held = Buffer.concat([held, chunk]);
+  if (held.length < 5 || held.length < 5 + held.readUInt32BE(0)) return;
+  const { artifact } = JSON.parse(held.subarray(5, 5 + held.readUInt32BE(0)));
+  const ready = Buffer.from(JSON.stringify({ type: "ready", protocol: 1, artifact,
+    capabilities: [], slots: [], containment: ${JSON.stringify(containment)} }));
+  const header = Buffer.alloc(5);
+  header.writeUInt32BE(ready.length, 0);
+  header.writeUInt8(1, 4);
+  process.stdout.write(Buffer.concat([header, ready]));
+  held = Buffer.alloc(0);
+});
+`,
+          { mode: 0o755 },
+        );
+        const bytes = readFileSync(path);
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        const runner = runnerOf({ ...native!, path, digest, bytes: bytes.length });
+        await expect(runner.artifact(native!.family)).rejects.toThrow(reason);
+        await expect(poll(runner)).rejects.toThrow(reason);
+        expect(runner.children().stream).toEqual([]);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("says why it cannot be contained", async () => {
+    const layout = laneLayout(1024);
+    const runner = createImporterRunner({
+      artifacts: { current: async () => native! },
+      // No process fits this, so the kernel refuses the reader its first allocation or its start.
+      layout: { ...layout, small: { ...layout.small, heapMb: 0 } },
+    });
+    runners.push(runner);
+    await expect(runner.artifact(native!.family)).rejects.toThrow(
+      /the importer roads\/datex2-measured (?:exited|was killed)/,
+    );
+  });
+
+  it("is replaced when it outgrows its memory or is killed, and nothing of its answer is kept", async () => {
+    const layout = laneLayout(1024);
+    const runner = createImporterRunner({
+      artifacts: { current: async () => native! },
+      layout: { ...layout, stream: { ...layout.stream, heapMb: 24 } },
+    });
+    runners.push(runner);
+    const expected = await poll(runner);
+    const first = runner.children().stream[0]!.pid!;
+    const huge = document.toString().replace("NL-MS-001", "x".repeat(48 * 1024 * 1024));
+    await expect(poll(runner, Buffer.from(huge))).rejects.toThrow(/was killed by SIG/);
+    expect((await poll(runner)).output).toEqual(expected.output);
+    const second = runner.children().stream[0]!.pid!;
+    expect(second).not.toBe(first);
+    process.kill(second, "SIGKILL");
+    await expect.poll(() => runner.children().stream).toEqual([]);
+    expect((await poll(runner)).output).toEqual(expected.output);
+  });
 });

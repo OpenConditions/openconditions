@@ -312,7 +312,7 @@ export async function buildImporters(directory: string): Promise<ArtifactIndex> 
   await Promise.all([work(), work(), work(), work()]);
   artifacts.sort((a, b) => a.file.localeCompare(b.file));
   if (artifacts.some(({ target }) => target === "native")) {
-    await copyFile(join(ROOT, "importers/NOTICES.txt"), join(directory, NATIVE_NOTICES));
+    await copyFile(join(NATIVE, NATIVE_NOTICES), join(directory, NATIVE_NOTICES));
   }
   const index: ArtifactIndex = { protocol: PROTOCOL_VERSION, artifacts };
   await writeFile(join(directory, ARTIFACT_INDEX), `${JSON.stringify(index, null, 2)}\n`);

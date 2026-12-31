@@ -46,6 +46,11 @@ export function checkLicenseMetadata(root: string): string[] {
   checkManifest("package.json", AGPL, true);
   checkManifest("integrations/package.json", AGPL, true);
   checkManifest("extension.json", AGPL);
+  // Every crate of the workspace inherits its declaration.
+  checkText("importers/LICENSE", APACHE);
+  if (!read("importers/Cargo.toml").includes(`\nlicense = "${APACHE}"\n`)) {
+    issues.push(`importers/Cargo.toml must declare ${APACHE}`);
+  }
 
   for (const group of ["packages", "services", "integrations"]) {
     if (existsSync(join(root, group, "LICENSE"))) checkText(`${group}/LICENSE`, AGPL);

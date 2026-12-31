@@ -12,7 +12,7 @@ import { createImporterRunner, type ImporterRunner } from "../../importers/runne
 const sources = sourceArtifacts();
 
 /** The family whose one shipped reader is native. */
-export const MEASURED = "roads/datex2-measured";
+const MEASURED = "roads/datex2-measured";
 
 let oracle: Promise<InstalledArtifact> | undefined;
 
