@@ -1,0 +1,253 @@
+import { withPolledValidity } from "@openconditions/core";
+import { productionRegistry } from "@openconditions/model-registry";
+import { sweepRecords, syncSources, writeSnapshot } from "@openconditions/storage";
+import type postgres from "postgres";
+import { beforeEach, describe, expect, it } from "vitest";
+import { scheduleKey, scheduleOf } from "../acquisition/execution.js";
+import { recordAttempt } from "../pipeline/source-status.js";
+import { openAttempt, recordPoll } from "./helpers/authority.js";
+import { repoFeed } from "./helpers/catalog.js";
+import { useTestSql } from "./helpers/integration-sql.js";
+import { situationDraft } from "./helpers/situations.js";
+
+let sql: postgres.Sql;
+useTestSql(
+  (client) => {
+    sql = client;
+  },
+  { max: 3 },
+);
+
+const registry = productionRegistry();
+const SOURCE = "nl-ndw-charging";
+beforeEach(async () => {
+  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status, conditions.source,
+    conditions.source_approval, conditions.situation, conditions.federation_outbox,
+    conditions.federation_subscription CASCADE`;
+});
+
+const timing = (cadenceSec: number, freshnessWindowSec = 900, slowestCadenceSec = cadenceSec) => ({
+  cadenceSec,
+  slowestCadenceSec,
+  freshnessWindowSec,
+});
+const success = (over: ReturnType<typeof timing>, attemptAt = new Date().toISOString()) =>
+  recordPoll(
+    sql,
+    SOURCE,
+    { attemptAt, outcome: "validated_unchanged", freshnessWindowSec: over.freshnessWindowSec },
+    over,
+  );
+const failure = (over: ReturnType<typeof timing>, attemptAt = new Date().toISOString()) =>
+  recordPoll(
+    sql,
+    SOURCE,
+    {
+      attemptAt,
+      outcome: "error",
+      error: "down",
+      networkValidated: false,
+      freshnessWindowSec: over.freshnessWindowSec,
+    },
+    over,
+  );
+
+async function accepted() {
+  const [row] = await sql<
+    {
+      attempt: string;
+      finished: Date;
+      cadence: number;
+      slowest: number;
+      fresh: number;
+      since: Date | null;
+    }[]
+  >`SELECT accepted_attempt_id AS attempt, accepted_finished_at AS finished,
+           accepted_cadence_sec AS cadence, accepted_slowest_cadence_sec AS slowest,
+           accepted_freshness_window_sec AS fresh, fresh_since AS since
+      FROM conditions.source_status WHERE source = ${SOURCE}`;
+  return row!;
+}
+/** Moves the last success into the past, as time passing does. */
+const age = (seconds: number) => sql`
+  UPDATE conditions.source_status SET accepted_finished_at = clock_timestamp() - make_interval(secs => ${seconds}),
+         last_success_at = clock_timestamp() - make_interval(secs => ${seconds}),
+         last_network_success_at = clock_timestamp() - make_interval(secs => ${seconds})
+   WHERE source = ${SOURCE}`;
+
+/** For how long after the last success a reading of the source is current. */
+async function currentFor(): Promise<number> {
+  const reading = {
+    property: "charging.evse_status",
+    provenance: { origin: "feed", accessMode: "bulk", sourceId: SOURCE },
+  };
+  const runner = {
+    execute: async (query: string, params?: unknown[]) =>
+      (await sql.unsafe(query, params as never)) as never,
+  };
+  const [read] = await withPolledValidity(runner as never, registry, [reading]);
+  const until = Date.parse((read as { validUntil?: string }).validUntil!);
+  return Math.round((until - (await accepted()).finished.getTime()) / 1000);
+}
+
+/** The catalogue says how often the source is polled now. */
+const catalogued = (cadenceSec: number) => {
+  const feed = repoFeed(SOURCE);
+  return syncSources(sql, [{ ...feed, cadenceSec }]);
+};
+
+describe("what a source's last accepted success promised", () => {
+  it.each([
+    [600, 900, 1800],
+    [600, 1800, 3600],
+    [1800, 600, 1800],
+  ])(
+    "polled every %i s and then every %i s, holds by the first until the second was accepted",
+    async (from, to, then) => {
+      await catalogued(from);
+      await success(timing(from));
+      const before = await currentFor();
+      expect(before).toBe(Math.max(1800, 2 * from));
+      // The definition changes; nothing was polled at the new interval yet.
+      await catalogued(to);
+      expect(await currentFor()).toBe(before);
+      await failure(timing(to));
+      expect(await currentFor()).toBe(before);
+      await success(timing(to));
+      expect(await currentFor()).toBe(then);
+    },
+  );
+
+  it("stands for a source the catalogue no longer names", async () => {
+    await catalogued(1800);
+    await success(timing(1800));
+    await sql`DELETE FROM conditions.source WHERE id = ${SOURCE}`;
+    expect(await currentFor()).toBe(3600);
+  });
+
+  it("is not stretched by a failed attempt with a longer window", async () => {
+    await success(timing(600, 1800));
+    const before = await accepted();
+    await failure(timing(600, 3600));
+    expect(await accepted()).toEqual(before);
+    const [status] = await sql`
+      SELECT last_outcome, freshness_deadline - last_success_at = interval '1800 seconds' AS kept
+        FROM conditions.source_status WHERE source = ${SOURCE}`;
+    expect(status).toEqual({ last_outcome: "failed", kept: true });
+  });
+
+  it("is the later of two that began at the same instant, whole, and never an older one's", async () => {
+    const at = new Date().toISOString();
+    await success(timing(600, 900), at);
+    const second = await success(timing(1800, 3600), at);
+    expect(await accepted()).toMatchObject({
+      attempt: String(second),
+      cadence: 1800,
+      slowest: 1800,
+      fresh: 3600,
+    });
+    // One that began before it and ends after it moves nothing.
+    const whole = await accepted();
+    await success(timing(60, 60), new Date(Date.parse(at) - 60_000).toISOString());
+    expect(await accepted()).toEqual(whole);
+  });
+
+  it("is what its attempt was admitted with, however the feed reads when it ends", async () => {
+    const permit = await openAttempt(sql, SOURCE, new Date().toISOString(), timing(600, 900));
+    await recordAttempt(sql, permit, {
+      outcome: "validated_unchanged",
+      attemptAt: new Date().toISOString(),
+      freshnessWindowSec: 7200,
+    });
+    expect(await accepted()).toMatchObject({ cadence: 600, fresh: 900 });
+  });
+
+  it("does not come from an answer that renews nothing", async () => {
+    await success(timing(600));
+    const before = await accepted();
+    await recordPoll(
+      sql,
+      SOURCE,
+      {
+        outcome: "partial",
+        networkValidated: true,
+        publicationFresh: false,
+        freshnessWindowSec: 3600,
+      },
+      timing(1800, 3600),
+    );
+    expect(await accepted()).toEqual(before);
+  });
+
+  it("marks a return only after the window of the success before it ran out", async () => {
+    await success(timing(600, 900));
+    expect((await accepted()).since).toBeNull();
+    await age(890);
+    await success(timing(600, 900));
+    expect((await accepted()).since).toBeNull();
+    await age(910);
+    // The next one's longer window says nothing about the gap before it.
+    await success(timing(600, 7200));
+    const back = await accepted();
+    expect(back.since).toEqual(back.finished);
+    await success(timing(600, 7200));
+    expect((await accepted()).since).toEqual(back.since);
+  });
+});
+
+describe("a feed of several intervals", () => {
+  it("states its shortest and its slowest, and what changes them", () => {
+    const feed = repoFeed("fr-irve-charging");
+    const { cadenceSec, slowestCadenceSec } = scheduleOf(feed);
+    expect(cadenceSec).toBe(feed.cadenceSec);
+    expect(slowestCadenceSec).toBe(feed.endpoints["main"]!.cadenceSec);
+    const faster = {
+      ...feed,
+      endpoints: { ...feed.endpoints, main: { ...feed.endpoints["main"]!, cadenceSec: 3600 } },
+    };
+    expect(scheduleKey(faster)).not.toBe(scheduleKey(feed));
+  });
+
+  it("keeps its records by the base interval it was accepted at, until a faster one is", async () => {
+    await catalogued(60);
+    const day = 86_400;
+    const write = { registry, instanceId: "test.local", now: new Date().toISOString() };
+    await writeSnapshot(
+      sql,
+      SOURCE,
+      { situations: [situationDraft("base", {}, SOURCE)] },
+      { ...write, complete: true },
+    );
+    const sweep = async () =>
+      (
+        await sweepRecords(sql, {
+          registry,
+          instanceId: "test.local",
+          now: new Date().toISOString(),
+          maxAgeSec: 3600,
+          historyDays: 90,
+        })
+      ).orphaned;
+    await success(timing(60, 900, day));
+    await age(1.5 * day);
+    // The base is fetched every hour from now on, says the catalogue; no such poll succeeded yet.
+    await failure(timing(60, 900, 3600));
+    expect(await sweep()).toBe(0);
+    await success(timing(60, 900, 3600));
+    await age(1.5 * day);
+    expect(await sweep()).toBe(1);
+  });
+
+  it("tells peers the interval the poll was admitted at", async () => {
+    await catalogued(1800);
+    await sql`
+      INSERT INTO conditions.federation_subscription
+        (id, peer_id, delivery_mode, filter, created_at, updated_at)
+      VALUES ('sub', 'peer', 'pull', ${sql.json({ sourceLiveness: true })}, now(), now())`;
+    await success(timing(600));
+    const [entry] = await sql`
+      SELECT snapshot->'cadenceSec' AS cadence FROM conditions.federation_outbox
+       WHERE operation = 'liveness'`;
+    expect(entry).toEqual({ cadence: 600 });
+  });
+});
