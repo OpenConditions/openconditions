@@ -1,6 +1,7 @@
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogResolver } from "./catalog/resolvers.js";
+import type { CatalogFeed, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
 import type { DispatchGate } from "./egress.js";
 import type { HeldPayload } from "./held.js";
