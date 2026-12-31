@@ -32,6 +32,7 @@ export {
   negotiateCapabilities,
   RECORD_STATE_PROTOCOL_VERSION,
 } from "./capabilities.js";
+export * from "./contract/index.js";
 export type {
   AnsweredRequest,
   FederationFailureReason,
@@ -174,6 +175,7 @@ export {
 } from "./peer-subscribe.js";
 export type { PeerRecord, PinVerification } from "./peers.js";
 export { loadPeers, verifyActorAgainstPin } from "./peers.js";
+export * from "./publish/index.js";
 export type {
   DeliverWebhookOptions,
   DeliverWebhookOutcome,
@@ -198,6 +200,7 @@ export {
   RATE_WINDOW_MS,
   ratePolicyForTier,
 } from "./rate.js";
+export * from "./receive/index.js";
 export type {
   FederatedRecord,
   OutboxEntry,
@@ -207,8 +210,6 @@ export type {
 } from "./record-filter.js";
 export {
   applyRecordFilter,
-  DEFAULT_MIN_EVIDENCE_TIER,
-  EVIDENCE_TIERS,
   RECORD_FILTER_KEYS,
 } from "./record-filter.js";
 export type {

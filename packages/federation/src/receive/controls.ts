@@ -1,0 +1,206 @@
+import { type RecordClass, sha256Hex } from "@openconditions/model";
+import type postgres from "postgres";
+import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
+import { PROTOCOL_VERSION } from "../contract/selection.js";
+import { type HeldGrant, lockGrant, type ReceiverContext, voidBaseline } from "./grants.js";
+import { lockReceived } from "./landing.js";
+
+/**
+ * Erasures a peer tells of, applied before anything else it sends. They bind
+ * whatever became of the grant: a closed one, one whose source is read from
+ * elsewhere now, and one whose rights are gone are still subject to them.
+ */
+
+type Tx = postgres.TransactionSql;
+
+/**
+ * How long an erasure keeps an erased record out: longer than any backup a
+ * publisher is expected to come back from, which would publish it again.
+ */
+const ERASURE_KEPT_DAYS = 400;
+
+export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): ControlsRequest {
+  return {
+    type: "ControlsRequest",
+    protocol: PROTOCOL_VERSION,
+    origin: grant.origin,
+    audience: ctx.localInstanceId,
+    grant: grant.grant_id,
+    epoch: grant.epoch,
+    ...(grant.control_version === null || grant.control_ordinal === null
+      ? {}
+      : { after: { version: grant.control_version, ordinal: grant.control_ordinal } }),
+  };
+}
+
+/** Deletes a peer's record wherever it was received, and keeps it out from now on. */
+export async function eraseReceived(
+  tx: Tx,
+  origin: string,
+  cls: RecordClass,
+  id: string,
+  now: string,
+): Promise<number> {
+  const until = new Date(Date.parse(now) + ERASURE_KEPT_DAYS * 86_400_000).toISOString();
+  await tx`
+    INSERT INTO conditions.federation_tombstone
+      (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
+    VALUES (${sha256Hex(id)}, ${origin}, 'rights_revoked', ${now}, ${until})
+    ON CONFLICT (record_id_hash, peer_instance_id) DO UPDATE
+      SET expires_at = GREATEST(federation_tombstone.expires_at, excluded.expires_at)`;
+  const gone = await tx<{ ref: string }[]>`
+    DELETE FROM conditions.peer_record
+     WHERE origin = ${origin} AND class = ${cls} AND record_id = ${id}
+    RETURNING ref::text AS ref`;
+  await tx`
+    DELETE FROM conditions.peer_member
+     WHERE class = ${cls} AND item = ANY(${gone.map((row) => Number(row.ref))}::bigint[])`;
+  const events = await tx`
+    DELETE FROM conditions.peer_event e USING conditions.peer_grant g
+     WHERE g.ref = e.grant_ref AND g.origin = ${origin} AND e.class = ${cls} AND e.record_id = ${id}`;
+  return gone.length + events.count;
+}
+
+export type ControlsLanded =
+  | { status: "landed"; erased: number; repaired: boolean }
+  | { status: "stale" }
+  | { status: "malformed"; reason: string };
+
+/** Applies one page of a grant's controls and notes how far they were read, in one commit. */
+export async function landControlsPage(
+  ctx: ReceiverContext,
+  grant: HeldGrant,
+  request: ControlsRequest,
+  page: ControlsPage,
+): Promise<ControlsLanded> {
+  if (
+    page.grant !== request.grant ||
+    page.origin !== request.origin ||
+    page.audience !== request.audience
+  ) {
+    return { status: "malformed", reason: "the page answers for another grant" };
+  }
+  const now = ctx.now();
+  return ctx.sql.begin(async (tx): Promise<ControlsLanded> => {
+    const held = await lockGrant(tx, grant.ref);
+    if (
+      held?.grant_id !== grant.grant_id ||
+      held.control_version !== grant.control_version ||
+      held.control_ordinal !== grant.control_ordinal
+    ) {
+      return { status: "stale" };
+    }
+    await lockReceived(tx, held.origin, held.source_id);
+    let erased = 0;
+    let repaired = false;
+    for (const control of page.controls) {
+      if (control.kind === "erase") {
+        erased += await eraseReceived(tx, held.origin, control.class, control.id, now);
+      } else {
+        repaired = true;
+      }
+    }
+    if (repaired) {
+      await voidBaseline(tx, held.ref, "repair");
+      await tx`DELETE FROM conditions.peer_event WHERE grant_ref = ${held.ref}`;
+      await tx`
+        UPDATE conditions.peer_grant SET event_version = NULL, event_ordinal = NULL
+         WHERE ref = ${held.ref}`;
+    }
+    // Positions of the history the grant was given in: another one is read from its start again.
+    if (page.epoch === held.epoch) {
+      await tx`
+        UPDATE conditions.peer_grant
+           SET control_version = ${page.through.version}, control_ordinal = ${page.through.ordinal}
+         WHERE ref = ${held.ref}`;
+    }
+    return { status: "landed", erased, repaired };
+  }) as Promise<ControlsLanded>;
+}
+
+export interface Reclaimed {
+  members: number;
+  records: number;
+  events: number;
+  grants: number;
+}
+
+/** How long a peer's events are kept here: the window they are served in, and a week to notice. */
+const EVENTS_KEPT_DAYS = 37;
+
+/** How long a closed grant is remembered, to ask for the erasures of what it gave. */
+const CLOSED_KEPT_DAYS = 60;
+
+/**
+ * Deletes, at most `batch` rows of a kind at a time, what no reader sees any
+ * more: members of closed grants and of earlier baselines, records in no
+ * grant, the events of a source whose rights are gone, and events past their
+ * keep. It runs beside landings and never waits long for one.
+ */
+export async function reclaimReceived(
+  sql: postgres.Sql,
+  opts: { now: string; batch?: number },
+): Promise<Reclaimed> {
+  const batch = opts.batch ?? 1000;
+  const total: Reclaimed = { members: 0, records: 0, events: 0, grants: 0 };
+  const inBatches = async (
+    key: keyof Reclaimed,
+    statement: (tx: Tx) => Promise<{ count: number }>,
+  ) => {
+    let count: number;
+    do {
+      ({ count } = (await sql.begin(statement)) as { count: number });
+      total[key] += count;
+    } while (count === batch);
+  };
+  await inBatches(
+    "members",
+    (tx) => tx`
+      DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(
+        SELECT m.ctid FROM conditions.peer_member m
+          LEFT JOIN conditions.peer_grant g
+            ON g.ref = m.grant_ref AND g.state <> 'closed' AND g.baseline = m.baseline
+         WHERE g.ref IS NULL LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
+  );
+  const sources = await sql<{ origin: string; source_id: string }[]>`
+    SELECT DISTINCT origin, source_id FROM conditions.peer_grant`;
+  for (const { origin, source_id: sourceId } of sources) {
+    for (const [table, classes] of [
+      ["peer_record", "m.class = t.class"],
+      ["peer_series", "m.class = 'observation'"],
+    ] as const) {
+      await inBatches("records", async (tx) => {
+        await lockReceived(tx, origin, sourceId);
+        return tx.unsafe(
+          `DELETE FROM conditions.${table} WHERE ref = ANY(ARRAY(
+             SELECT t.ref FROM conditions.${table} t
+              WHERE t.origin = $1 AND t.source_id = $2
+                AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m
+                                 WHERE ${classes} AND m.item = t.ref) LIMIT ${batch}))`,
+          [origin, sourceId],
+        );
+      });
+    }
+  }
+  const eventsBefore = new Date(Date.parse(opts.now) - EVENTS_KEPT_DAYS * 86_400_000).toISOString();
+  await inBatches(
+    "events",
+    (tx) => tx`
+      DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
+        SELECT e.ctid FROM conditions.peer_event e
+          JOIN conditions.peer_grant g ON g.ref = e.grant_ref
+         WHERE e.journalled_at < ${eventsBefore} OR (g.state = 'closed' AND g.reason = 'withdrawn')
+         LIMIT ${batch}))`,
+  );
+  const closedBefore = new Date(Date.parse(opts.now) - CLOSED_KEPT_DAYS * 86_400_000).toISOString();
+  await inBatches(
+    "grants",
+    (tx) => tx`
+      DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
+        SELECT ref FROM conditions.peer_grant g
+         WHERE g.closed_at < ${closedBefore}
+           AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
+         LIMIT ${batch}))`,
+  );
+  return total;
+}

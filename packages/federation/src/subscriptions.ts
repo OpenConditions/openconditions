@@ -37,7 +37,8 @@
 import { assertPublicUrl } from "@openconditions/ingest-framework";
 import { RECORD_CLASSES } from "@openconditions/model";
 import type postgres from "postgres";
-import { EVIDENCE_TIERS, RECORD_FILTER_KEYS, type RecordFilter } from "./record-filter.js";
+import { EVIDENCE_TIERS } from "./contract/selection.js";
+import { RECORD_FILTER_KEYS, type RecordFilter } from "./record-filter.js";
 
 export type DeliveryMode = "pull" | "webhook" | "sse";
 export type SubscriptionStatus = "active" | "push_disabled";

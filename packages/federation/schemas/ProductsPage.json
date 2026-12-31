@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "ProductsPage"
+    },
+    "protocol": {
+      "type": "string",
+      "const": "0.4"
+    },
+    "origin": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253
+    },
+    "audience": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253
+    },
+    "products": {
+      "maxItems": 500,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "aliases": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "product": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "cadenceSec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "feature",
+                "situation",
+                "observation",
+                "offer"
+              ]
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "feature",
+                "situation",
+                "observation",
+                "offer"
+              ]
+            }
+          }
+        },
+        "required": [
+          "source",
+          "aliases",
+          "product",
+          "operator",
+          "license",
+          "cadenceSec",
+          "classes",
+          "events"
+        ]
+      }
+    },
+    "next": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  },
+  "required": [
+    "type",
+    "protocol",
+    "origin",
+    "audience",
+    "products"
+  ],
+  "title": "ProductsPage",
+  "x-openconditions-protocol": "0.4"
+}

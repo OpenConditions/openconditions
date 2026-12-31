@@ -1,0 +1,417 @@
+import {
+  readingOf,
+  recordOf,
+  seriesKeyOf,
+  templateHash,
+  templateOf,
+  validWhilePolled,
+} from "@openconditions/core";
+import { jcs, type RecordClass, sha256Hex } from "@openconditions/model";
+import type postgres from "postgres";
+import { admitFederatedRecord } from "../admit.js";
+import { type PublishedRecord, projectRecord } from "../contract/project.js";
+import type { Selection } from "../contract/selection.js";
+import type { ReceiverContext } from "./grants.js";
+
+/**
+ * Received records as they are stored: a situation, feature or offer whole, a
+ * reading split into what its series shares and what varies. Nothing here
+ * knows this instance's own tables: a received record is in no series,
+ * history, view or journal of this instance.
+ */
+
+type Tx = postgres.TransactionSql;
+type Rec = Record<string, unknown>;
+
+const get = (record: Rec, ...path: string[]): unknown =>
+  path.reduce<unknown>(
+    (value, key) => (value !== null && typeof value === "object" ? (value as Rec)[key] : undefined),
+    record,
+  );
+
+const orNull = (value: unknown) => value ?? null;
+
+/** A record a page states, admitted and ready to be stored. */
+export interface TakenItem {
+  at: number | null;
+  version: number;
+  id: string;
+  digest: string;
+  /** What names it among the rows of its table. */
+  key: string;
+  row: Rec;
+  series?: Rec;
+}
+
+export type Admitted = { ok: true; item: TakenItem } | { ok: false; id: string; reason: string };
+
+export interface ItemSource {
+  origin: string;
+  sourceId: string;
+  selection: Selection;
+  projection: string;
+  epoch: string;
+  peerVersions: readonly string[];
+  receivedAt: string;
+}
+
+const SEPARATOR = "\u0000";
+
+/**
+ * Admits one record as every record of a peer is admitted, holds it against
+ * the grant it came under, and splits it for storage. A record that is not
+ * the peer's own, that the grant does not cover, whose geometry cannot be
+ * right or that would not read back exactly as it was sent is refused.
+ */
+export function admitItem(
+  ctx: ReceiverContext,
+  from: ItemSource,
+  cls: RecordClass,
+  item: { at: number | null; version: number; record: Rec },
+): Admitted {
+  const id = typeof item.record["id"] === "string" ? item.record["id"] : "?";
+  const refuse = (reason: string): Admitted => ({ ok: false, id, reason });
+  if (item.record["class"] !== cls) return refuse("the record is of another class");
+  if (((get(item.record, "provenance", "originChain") as unknown[] | undefined) ?? []).length > 0) {
+    return refuse("a peer sends its own records only; this one was given to it");
+  }
+  const admission = admitFederatedRecord(
+    ctx.registry,
+    {
+      peerInstanceId: from.origin,
+      peerVersions: from.peerVersions,
+      receivedAt: from.receivedAt,
+    },
+    item.record,
+  );
+  if (!admission.admitted) {
+    return refuse(
+      "skipped" in admission
+        ? admission.skipped
+        : admission.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
+    );
+  }
+  // The receipt is stored beside the record, not in it: it is this instance's word, not the peer's.
+  const { originChain: _receipt, ...provenance } = admission.record["provenance"] as Rec;
+  const record: Rec = { ...admission.record, provenance };
+  if (provenance["sourceId"] !== from.sourceId) return refuse("the record is of another source");
+  const shown = projectRecord(record as unknown as PublishedRecord, from.selection, {
+    federateExtras: true,
+  });
+  if (shown === undefined) return refuse("the grant does not cover the record");
+  const geometry = orNull(get(record, "location", "geometry"));
+  const implausible = geometry === null ? [] : (ctx.implausible?.(geometry) ?? []);
+  if (implausible.length > 0) return refuse(`implausible geometry: ${implausible.join(", ")}`);
+  const canonical = jcs(record);
+  const taken = { at: item.at, version: item.version, id, digest: sha256Hex(canonical) };
+  if (cls !== "observation")
+    return { ok: true, item: { ...taken, ...recordRow(cls, record, from) } };
+  const template = templateOf(record);
+  const reading = readingOf(record);
+  if (jcs(recordOf(template, reading)) !== canonical) {
+    return refuse("the reading would not read back as it was sent");
+  }
+  return { ok: true, item: { ...taken, ...readingRow(ctx, record, template, reading, from) } };
+}
+
+function recordRow(cls: RecordClass, record: Rec, from: ItemSource): { key: string; row: Rec } {
+  const geometry = orNull(get(record, "location", "geometry"));
+  const effects = ((record["effects"] as Rec[] | undefined) ?? []).flatMap((effect) => {
+    const place = get(effect, "location", "geometry");
+    return place == null ? [] : [place];
+  });
+  return {
+    key: record["id"] as string,
+    row: {
+      class: cls,
+      origin: from.origin,
+      source_id: from.sourceId,
+      projection: from.projection,
+      record_id: record["id"],
+      received_at: from.receivedAt,
+      expires_at: orNull(get(record, "freshness", "expiresAt")),
+      kind: record["kind"],
+      type: orNull(record["type"]),
+      subtype: orNull(record["subtype"]),
+      domain: record["domain"],
+      record_origin: get(record, "provenance", "origin"),
+      subject_id: cls === "offer" ? orNull(get(record, "subject", "id")) : null,
+      geom: geometry,
+      reach:
+        effects.length === 0
+          ? geometry
+          : {
+              type: "GeometryCollection",
+              geometries: [...(geometry === null ? [] : [geometry]), ...effects],
+            },
+      record,
+    },
+  };
+}
+
+function readingRow(
+  ctx: ReceiverContext,
+  record: Rec,
+  template: Rec,
+  reading: Rec,
+  from: ItemSource,
+): { key: string; row: Rec; series: Rec } {
+  const key = seriesKeyOf(record);
+  const subject = record["subject"] as Rec;
+  const value = get(record, "result", "value");
+  return {
+    key: [key.subjectKey, key.property, key.qualifierKey].join(SEPARATOR),
+    series: {
+      origin: from.origin,
+      source_id: from.sourceId,
+      projection: from.projection,
+      subject_key: key.subjectKey,
+      property: key.property,
+      qualifier_key: key.qualifierKey,
+      subject_kind: subject["kind"],
+      feature_id: orNull(subject["featureId"]),
+      component_key: orNull(subject["componentKey"]),
+      polled_state: validWhilePolled(ctx.registry, record),
+      template_hash: templateHash(template),
+      geom: orNull(get(record, "location", "geometry")),
+      template,
+    },
+    row: {
+      effective_from:
+        get(record, "phenomenonTime", "instant") ?? get(record, "phenomenonTime", "start"),
+      fetched_at: get(record, "freshness", "fetchedAt"),
+      received_at: from.receivedAt,
+      valid_until: orNull(record["validUntil"]),
+      expires_at: orNull(get(record, "freshness", "expiresAt")),
+      value_num: typeof value === "number" ? value : null,
+      reading,
+    },
+  };
+}
+
+const geometryOf = (column: string) =>
+  `CASE WHEN jsonb_typeof(${column}) = 'object'
+     THEN ST_SetSRID(ST_Force2D(ST_GeomFromGeoJSON(${column}::text)), 4326) END`;
+
+interface StoredBody {
+  key: string;
+  ref: number;
+  epoch: string;
+  version: number;
+  digest: string;
+  template_hash?: string;
+}
+
+/** Rows written in one statement. */
+const BATCH = 500;
+
+function* batches<T>(rows: readonly T[]): Generator<T[]> {
+  for (let i = 0; i < rows.length; i += BATCH) yield rows.slice(i, i + BATCH);
+}
+
+/** What is stored of the items already, read without locking a row. */
+async function storedBodies(
+  tx: Tx,
+  cls: RecordClass,
+  from: ItemSource,
+  items: readonly TakenItem[],
+): Promise<Map<string, StoredBody>> {
+  const rows =
+    cls === "observation"
+      ? await tx.unsafe<StoredBody[]>(
+          `SELECT concat_ws(E'\\x01', s.subject_key, s.property, s.qualifier_key) AS key,
+                  s.ref::float8 AS ref, d.epoch::text AS epoch, d.version::float8 AS version, d.digest,
+                  s.template_hash
+             FROM jsonb_to_recordset($1::text::jsonb) AS q(subject_key text, property text, qualifier_key text)
+             JOIN conditions.peer_series s
+               ON s.origin = $2 AND s.source_id = $3 AND s.projection = $4
+              AND s.subject_key = q.subject_key AND s.property = q.property
+              AND s.qualifier_key = q.qualifier_key
+             JOIN conditions.peer_reading d ON d.series = s.ref`,
+          [
+            JSON.stringify(items.map((item) => item.series)),
+            from.origin,
+            from.sourceId,
+            from.projection,
+          ],
+        )
+      : await tx.unsafe<StoredBody[]>(
+          `SELECT record_id AS key, ref::float8 AS ref, epoch::text AS epoch,
+                  version::float8 AS version, digest
+             FROM conditions.peer_record
+            WHERE origin = $1 AND source_id = $2 AND projection = $3 AND class = $4
+              AND record_id = ANY($5::text[])`,
+          [from.origin, from.sourceId, from.projection, cls, items.map((item) => item.key)],
+        );
+  return new Map(rows.map((row) => [row.key.replaceAll("\u0001", SEPARATOR), row]));
+}
+
+export interface StoredItems {
+  /** The `ref` of each item's row, in the order given. */
+  refs: number[];
+  /** Rows whose record or reading was written. */
+  written: number;
+}
+
+/**
+ * Stores what is newer than the rows held and touches no other. Rows are
+ * compared before any is locked, and written only if still older then: a page
+ * of another grant of the peer may have brought a later version meanwhile. A
+ * record sent again as it is held costs a new version, never its body.
+ */
+export async function storeItems(
+  tx: Tx,
+  cls: RecordClass,
+  from: ItemSource,
+  items: readonly TakenItem[],
+): Promise<StoredItems> {
+  const result: StoredItems = { refs: [], written: 0 };
+  for (const batch of batches(items)) {
+    const held = await storedBodies(tx, cls, from, batch);
+    const fresh = batch.filter((item) => !held.has(item.key));
+    const newer = batch.filter((item) => {
+      const row = held.get(item.key);
+      return row !== undefined && (row.epoch !== from.epoch || row.version < item.version);
+    });
+    const same = newer.filter((item) => held.get(item.key)?.digest === item.digest);
+    const changed = newer.filter((item) => held.get(item.key)?.digest !== item.digest);
+    const refs = new Map([...held].map(([key, row]) => [key, row.ref]));
+    if (same.length > 0) {
+      const [table, ref] =
+        cls === "observation" ? ["peer_reading", "series"] : ["peer_record", "ref"];
+      await tx.unsafe(
+        `UPDATE conditions.${table} t SET version = n.version, epoch = $2::uuid
+           FROM jsonb_to_recordset($1::text::jsonb) AS n(ref bigint, version bigint)
+          WHERE t.${ref} = n.ref AND (t.epoch <> $2::uuid OR t.version < n.version)`,
+        [
+          JSON.stringify(same.map((i) => ({ ref: refs.get(i.key), version: i.version }))),
+          from.epoch,
+        ],
+      );
+    }
+    const write = cls === "observation" ? writeReadings : writeRecords;
+    result.written += await write(tx, from, [...fresh, ...changed], held, refs);
+    for (const item of batch) {
+      const ref = refs.get(item.key);
+      if (ref === undefined) throw new Error(`${item.id} was not stored`);
+      result.refs.push(ref);
+    }
+  }
+  return result;
+}
+
+async function writeRecords(
+  tx: Tx,
+  from: ItemSource,
+  items: readonly TakenItem[],
+  _held: ReadonlyMap<string, StoredBody>,
+  refs: Map<string, number>,
+): Promise<number> {
+  if (items.length === 0) return 0;
+  const rows = await tx.unsafe<{ record_id: string; ref: number }[]>(
+    `INSERT INTO conditions.peer_record AS held
+       (class, origin, source_id, projection, record_id, epoch, version, digest, received_at,
+        expires_at, kind, type, subtype, domain, record_origin, subject_id, geom, reach, record)
+     SELECT n.class, n.origin, n.source_id, n.projection, n.record_id, $2::uuid, n.version, n.digest,
+            n.received_at, n.expires_at, n.kind, n.type, n.subtype, n.domain, n.record_origin,
+            n.subject_id, ${geometryOf("n.geom")}, ${geometryOf("n.reach")}, n.record
+       FROM jsonb_to_recordset($1::text::jsonb) AS n(class text, origin text, source_id text,
+         projection text, record_id text, version bigint, digest text, received_at timestamptz,
+         expires_at timestamptz, kind text, type text, subtype text, domain text,
+         record_origin text, subject_id text, geom jsonb, reach jsonb, record jsonb)
+     ON CONFLICT (origin, source_id, projection, class, record_id) DO UPDATE
+       SET epoch = excluded.epoch, version = excluded.version, digest = excluded.digest,
+           received_at = excluded.received_at, expires_at = excluded.expires_at,
+           kind = excluded.kind, type = excluded.type, subtype = excluded.subtype,
+           domain = excluded.domain, record_origin = excluded.record_origin,
+           subject_id = excluded.subject_id, geom = excluded.geom, reach = excluded.reach,
+           record = excluded.record
+       WHERE held.epoch <> excluded.epoch OR held.version < excluded.version
+     RETURNING record_id, ref::float8 AS ref`,
+    [
+      JSON.stringify(items.map((i) => ({ ...i.row, version: i.version, digest: i.digest }))),
+      from.epoch,
+    ],
+  );
+  for (const row of rows) refs.set(row.record_id, row.ref);
+  await findMissed(tx, from, items, refs);
+  return rows.length;
+}
+
+/** Another transaction may have stored a later version between the comparison and the write: its row stands. */
+async function findMissed(
+  tx: Tx,
+  from: ItemSource,
+  items: readonly TakenItem[],
+  refs: Map<string, number>,
+): Promise<void> {
+  const missed = items.filter((item) => !refs.has(item.key));
+  if (missed.length === 0) return;
+  const cls = missed[0]?.row["class"] as RecordClass;
+  for (const [key, row] of await storedBodies(tx, cls, from, missed)) refs.set(key, row.ref);
+}
+
+async function writeReadings(
+  tx: Tx,
+  from: ItemSource,
+  items: readonly TakenItem[],
+  held: ReadonlyMap<string, StoredBody>,
+  refs: Map<string, number>,
+): Promise<number> {
+  if (items.length === 0) return 0;
+  const described = items.filter(
+    (item) => held.get(item.key)?.template_hash !== item.series?.["template_hash"],
+  );
+  if (described.length > 0) {
+    const rows = await tx.unsafe<
+      { subject_key: string; property: string; qualifier_key: string; ref: number }[]
+    >(
+      `INSERT INTO conditions.peer_series
+         (origin, source_id, projection, subject_key, property, qualifier_key, subject_kind,
+          feature_id, component_key, polled_state, template_hash, geom, template)
+       SELECT n.origin, n.source_id, n.projection, n.subject_key, n.property, n.qualifier_key,
+              n.subject_kind, n.feature_id, n.component_key, n.polled_state, n.template_hash,
+              ${geometryOf("n.geom")}, n.template
+         FROM jsonb_to_recordset($1::text::jsonb) AS n(origin text, source_id text, projection text,
+           subject_key text, property text, qualifier_key text, subject_kind text, feature_id text,
+           component_key text, polled_state boolean, template_hash text, geom jsonb, template jsonb)
+       ON CONFLICT (origin, source_id, projection, subject_key, property, qualifier_key) DO UPDATE
+         SET subject_kind = excluded.subject_kind, feature_id = excluded.feature_id,
+             component_key = excluded.component_key, polled_state = excluded.polled_state,
+             template_hash = excluded.template_hash, geom = excluded.geom, template = excluded.template
+       RETURNING subject_key, property, qualifier_key, ref::float8 AS ref`,
+      [JSON.stringify(described.map((item) => item.series))],
+    );
+    for (const row of rows) {
+      refs.set([row.subject_key, row.property, row.qualifier_key].join(SEPARATOR), row.ref);
+    }
+  }
+  const written = await tx.unsafe(
+    `INSERT INTO conditions.peer_reading AS held
+       (series, epoch, version, digest, effective_from, fetched_at, received_at, valid_until,
+        expires_at, value_num, reading)
+     SELECT n.series, $2::uuid, n.version, n.digest, n.effective_from, n.fetched_at, n.received_at,
+            n.valid_until, n.expires_at, n.value_num, n.reading
+       FROM jsonb_to_recordset($1::text::jsonb) AS n(series bigint, version bigint, digest text,
+         effective_from timestamptz, fetched_at timestamptz, received_at timestamptz,
+         valid_until timestamptz, expires_at timestamptz, value_num double precision, reading jsonb)
+     ON CONFLICT (series) DO UPDATE
+       SET epoch = excluded.epoch, version = excluded.version, digest = excluded.digest,
+           effective_from = excluded.effective_from, fetched_at = excluded.fetched_at,
+           received_at = excluded.received_at, valid_until = excluded.valid_until,
+           expires_at = excluded.expires_at, value_num = excluded.value_num, reading = excluded.reading
+       WHERE held.epoch <> excluded.epoch OR held.version < excluded.version`,
+    [
+      JSON.stringify(
+        items.map((i) => ({
+          ...i.row,
+          series: refs.get(i.key),
+          version: i.version,
+          digest: i.digest,
+        })),
+      ),
+      from.epoch,
+    ],
+  );
+  return written.count;
+}
