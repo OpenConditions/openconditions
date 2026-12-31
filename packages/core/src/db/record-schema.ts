@@ -203,6 +203,7 @@ export const situation = conditionsSchema.table(
     index("situation_kind_type_idx").on(t.kind, t.type),
     // A source's records, walked in the order they were inserted.
     unique("situation_source_id_position_key").on(t.sourceId, t.position),
+    index("situation_source_id_id_idx").on(t.sourceId, t.id),
     index("situation_canonical_id_idx").on(t.canonicalId),
     index("situation_valid_to_idx").on(t.validTo),
     index("situation_expires_at_idx").on(t.expiresAt),
@@ -281,6 +282,7 @@ export const feature = conditionsSchema.table(
     index("feature_geom_idx").using("gist", t.geom),
     index("feature_kind_type_idx").on(t.kind, t.type),
     unique("feature_source_id_position_key").on(t.sourceId, t.position),
+    index("feature_source_id_id_idx").on(t.sourceId, t.id),
     index("feature_canonical_id_idx").on(t.canonicalId),
     index("feature_kind_lifecycle_idx").on(t.kind, t.lifecycle),
     ...sweepIndexes("feature", t),
@@ -399,6 +401,7 @@ export const offer = conditionsSchema.table(
     index("offer_kind_valid_to_idx").on(t.kind, t.validTo),
     index("offer_geom_idx").using("gist", t.geom),
     unique("offer_source_id_position_key").on(t.sourceId, t.position),
+    index("offer_source_id_id_idx").on(t.sourceId, t.id),
     index("offer_canonical_id_idx").on(t.canonicalId),
     ...sweepIndexes("offer", t),
     index("offer_id_rights_revoked_idx")

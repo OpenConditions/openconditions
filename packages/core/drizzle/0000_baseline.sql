@@ -1136,6 +1136,7 @@ CREATE INDEX "raw_payload_tier_last_seen_at_idx" ON "conditions"."raw_payload" U
 CREATE INDEX "raw_payload_source_id_base_hash_idx" ON "conditions"."raw_payload" USING btree ("source_id","base_hash") WHERE "conditions"."raw_payload"."base_hash" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "feature_geom_idx" ON "conditions"."feature" USING gist ("geom");--> statement-breakpoint
 CREATE INDEX "feature_kind_type_idx" ON "conditions"."feature" USING btree ("kind","type");--> statement-breakpoint
+CREATE INDEX "feature_source_id_id_idx" ON "conditions"."feature" USING btree ("source_id","id");--> statement-breakpoint
 CREATE INDEX "feature_canonical_id_idx" ON "conditions"."feature" USING btree ("canonical_id");--> statement-breakpoint
 CREATE INDEX "feature_kind_lifecycle_idx" ON "conditions"."feature" USING btree ("kind","lifecycle");--> statement-breakpoint
 CREATE INDEX "feature_expires_at_idx" ON "conditions"."feature" USING btree ("expires_at") WHERE "conditions"."feature"."tombstoned_at" IS NULL;--> statement-breakpoint
@@ -1151,6 +1152,7 @@ CREATE INDEX "feature_revision_recorded_at_idx" ON "conditions"."feature_revisio
 CREATE INDEX "offer_subject_id_component_key_idx" ON "conditions"."offer" USING btree ("subject_id","component_key");--> statement-breakpoint
 CREATE INDEX "offer_kind_valid_to_idx" ON "conditions"."offer" USING btree ("kind","valid_to");--> statement-breakpoint
 CREATE INDEX "offer_geom_idx" ON "conditions"."offer" USING gist ("geom");--> statement-breakpoint
+CREATE INDEX "offer_source_id_id_idx" ON "conditions"."offer" USING btree ("source_id","id");--> statement-breakpoint
 CREATE INDEX "offer_canonical_id_idx" ON "conditions"."offer" USING btree ("canonical_id");--> statement-breakpoint
 CREATE INDEX "offer_expires_at_idx" ON "conditions"."offer" USING btree ("expires_at") WHERE "conditions"."offer"."tombstoned_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "offer_tombstoned_at_idx" ON "conditions"."offer" USING btree ("tombstoned_at") WHERE "conditions"."offer"."tombstoned_at" IS NOT NULL;--> statement-breakpoint
@@ -1160,6 +1162,7 @@ CREATE INDEX "offer_revision_recorded_at_idx" ON "conditions"."offer_revision" U
 CREATE INDEX "record_relation_to_class_to_id_idx" ON "conditions"."record_relation" USING btree ("to_class","to_id");--> statement-breakpoint
 CREATE INDEX "situation_geom_idx" ON "conditions"."situation" USING gist ("geom");--> statement-breakpoint
 CREATE INDEX "situation_kind_type_idx" ON "conditions"."situation" USING btree ("kind","type");--> statement-breakpoint
+CREATE INDEX "situation_source_id_id_idx" ON "conditions"."situation" USING btree ("source_id","id");--> statement-breakpoint
 CREATE INDEX "situation_canonical_id_idx" ON "conditions"."situation" USING btree ("canonical_id");--> statement-breakpoint
 CREATE INDEX "situation_valid_to_idx" ON "conditions"."situation" USING btree ("valid_to");--> statement-breakpoint
 CREATE INDEX "situation_expires_at_idx" ON "conditions"."situation" USING btree ("expires_at");--> statement-breakpoint

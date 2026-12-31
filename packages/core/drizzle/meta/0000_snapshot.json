@@ -1,5 +1,5 @@
 {
-  "id": "5914db41-8184-47fb-a21f-b467735ccb67",
+  "id": "a7dd87ab-c0e3-467a-8c82-4cb2eece5e98",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2094,6 +2094,27 @@
           "method": "btree",
           "with": {}
         },
+        "feature_source_id_id_idx": {
+          "name": "feature_source_id_id_idx",
+          "columns": [
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "feature_canonical_id_idx": {
           "name": "feature_canonical_id_idx",
           "columns": [
@@ -2926,6 +2947,27 @@
           "method": "gist",
           "with": {}
         },
+        "offer_source_id_id_idx": {
+          "name": "offer_source_id_id_idx",
+          "columns": [
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "offer_canonical_id_idx": {
           "name": "offer_canonical_id_idx",
           "columns": [
@@ -3531,6 +3573,27 @@
             },
             {
               "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "situation_source_id_id_idx": {
+          "name": "situation_source_id_id_idx",
+          "columns": [
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

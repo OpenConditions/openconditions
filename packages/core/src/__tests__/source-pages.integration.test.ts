@@ -29,10 +29,11 @@ beforeAll(async () => {
   ]) {
     await db.sql.unsafe(
       `
-      INSERT INTO conditions.${table} (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.${table} (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, expires_at, ${columns})
-      SELECT 'r' || n, jsonb_build_object('id', 'r' || n), 'r' || n, 'test', 'roads', 'live',
+      SELECT 1, 1, 1, 'r' || n, jsonb_build_object('id', 'r' || n), 'r' || n, 'test', 'roads', 'live',
              CASE WHEN n < 5000 THEN 'other' WHEN n % 2 = 0 THEN 'z' ELSE 'a' END,
              n::text, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(),
              CASE WHEN n = 5002 THEN $1::timestamptz END, ${values}
