@@ -63,6 +63,12 @@ export const permitHolds = (sql: Sql | postgres.ReservedSql, permit: WorkPermit)
    WHERE a.id = ${permit.attemptId} AND a.outcome = 'running'
      AND ${sql.unsafe(ATTEMPT_AUTHORIZED)})`;
 
+/** Throws {@link WorkSuperseded} once `permit` holds no more, for a change of the process's own memory. */
+export async function assertPermit(sql: postgres.Sql, permit: WorkPermit): Promise<void> {
+  const [row] = await sql<{ holds: boolean }[]>`SELECT ${permitHolds(sql, permit)} AS holds`;
+  if (row?.holds !== true) throw new WorkSuperseded(permit, "nothing it read is kept");
+}
+
 export interface WorkRequest {
   feed: CatalogFeed;
   purpose: Exclude<WorkPurpose, "auxiliary" | "operator">;

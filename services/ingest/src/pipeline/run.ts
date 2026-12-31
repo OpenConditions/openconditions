@@ -11,7 +11,13 @@ import {
 } from "@openconditions/ingest-framework";
 import { assertPermitted } from "../acquisition/permit.js";
 import { workGate } from "../authority/dispatch.js";
-import { type Admission, admitWork, closeSuperseded, WorkSuperseded } from "../authority/permit.js";
+import {
+  type Admission,
+  admitWork,
+  assertPermit,
+  closeSuperseded,
+  WorkSuperseded,
+} from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
@@ -429,6 +435,7 @@ async function runAttempt(
       teeFor(referenceCapture),
       env,
       importers,
+      () => assertPermit(deps.sql, attempt.permit),
     );
     if (table !== undefined) {
       reference[role] = { decoder: endpoint.decoder, table };

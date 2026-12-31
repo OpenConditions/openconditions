@@ -11,6 +11,7 @@ import {
   resolveEndpointUrls,
   resolveFeedTemplate,
 } from "@openconditions/ingest-framework";
+import { WorkSuperseded } from "../authority/permit.js";
 import { type Compiled, decode, importerOf } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -101,10 +102,14 @@ function requestInit(feed: CatalogFeed, role: string, env: Env): RequestInit | u
  * reader as it arrives: NDW's 362 MB site table is never held whole. A
  * connection that drops on the way is tried again from the start.
  *
- * Never throws. Returns undefined when the URL names a credential that is not
+ * Otherwise never throws. Returns undefined when the URL names a credential that is not
  * set (a dormant table), or when loading fails with nothing cached; a later
  * failure with a warm cache returns the last good table, so a transient outage
  * never strips geometry mid-run.
+ *
+ * The table outlives the poll, so it is kept only while `permitted` says that
+ * the poll still has its authority. One that lost it on the way rejects with
+ * {@link WorkSuperseded}: what it fetched serves neither this poll nor another.
  */
 export async function loadReference(
   feed: CatalogFeed,
@@ -114,6 +119,7 @@ export async function loadReference(
   teeFor: StreamTeeFactory = digestOnlyTee,
   env: Env = process.env,
   runner: ImporterRunner = importers(),
+  permitted: () => Promise<void> = async () => {},
 ): Promise<Compiled | undefined> {
   const endpoint = feedEndpoint(feed, role);
   const { decoder, reference, gzip = false } = endpoint;
@@ -171,9 +177,11 @@ export async function loadReference(
     );
     const table = result.reference;
     if (table === undefined) throw new Error("the reader returned no table");
+    await permitted();
     cache.set(key, { table, fetchedAt: now(), triedAt: now() });
     return table;
   } catch (err) {
+    if (err instanceof WorkSuperseded) throw err;
     coreLog.warn(
       `[ingest] ${decoder} load failed for ${feed.id} (${role}):`,
       err instanceof Error ? redact(err.message) : err,

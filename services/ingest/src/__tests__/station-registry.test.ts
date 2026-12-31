@@ -1,5 +1,6 @@
 import { DigestTee } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkSuperseded } from "../authority/permit.js";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import type { StreamTeeFactory } from "../raw/stream-tee.js";
 import { testFeed } from "./helpers/catalog.js";
@@ -62,6 +63,17 @@ describe("loadReference — station registries", () => {
     const out = await sitesOf(loadReference(feed(), "sites", retry, later));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(out?.get("1")?.geometry).toEqual({ type: "Point", coordinates: [24.9, 60.2] });
+  });
+
+  it("keeps no table of a poll that lost its authority on the way", async () => {
+    const lost = new WorkSuperseded({ sourceId: "f", attemptId: 1 }, "gone");
+    const superseded = vi.fn(async () => Promise.reject(lost));
+    const load = (fetchFn: typeof fetch, permitted?: () => Promise<void>) =>
+      loadReference(feed(), "sites", fetchFn, Date.now, undefined, {}, undefined, permitted);
+    await expect(load(okFetch, superseded)).rejects.toBe(lost);
+    expect(superseded).toHaveBeenCalledOnce();
+    // Nothing was kept, so the next poll asks again, and a failure has nothing to fall back on.
+    expect(await load(badFetch)).toBeUndefined();
   });
 
   it("archives the registry byte for byte as it was fetched", async () => {
