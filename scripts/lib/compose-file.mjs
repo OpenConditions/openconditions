@@ -9,6 +9,27 @@ export const COMPOSE_SERVICES = ["ingest", "ingest-heavy", "contributions-api", 
 const POSTGIS_IMAGE =
   "ghcr.io/baosystems/postgis:19-3.7@sha256:3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731";
 
+/**
+ * What the bundled server is started with. A poll changes rows all over its
+ * tables, and the first change to a page after a checkpoint logs the page
+ * whole: fewer checkpoints write fewer pages, compression shrinks those that
+ * are logged. The log's size has to hold what a checkpoint interval writes, or
+ * it brings the next checkpoint forward.
+ */
+const POSTGRES_SETTINGS = [
+  {
+    name: "wal_compression",
+    variable: "OPENCONDITIONS_POSTGRES_WAL_COMPRESSION",
+    value: "zstd",
+  },
+  {
+    name: "checkpoint_timeout",
+    variable: "OPENCONDITIONS_POSTGRES_CHECKPOINT_TIMEOUT",
+    value: "15min",
+  },
+  { name: "max_wal_size", variable: "OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE", value: "4GB" },
+];
+
 /** Both ingest processes read one selection and one assignment. Empty, no publisher is asked. */
 const SELECTION = {
   OPENCONDITIONS_INGEST_FEEDS: "${OPENCONDITIONS_INGEST_FEEDS:-}",
@@ -261,6 +282,10 @@ services:
     image: ${POSTGIS_IMAGE}
     restart: unless-stopped
     shm_size: 256m
+    # How often and how large pages are logged. Commits stay as durable as by default.
+    command:
+      - postgres
+${POSTGRES_SETTINGS.map(({ name, variable, value }) => `      - -c\n      - ${name}=\${${variable}:-${value}}`).join("\n")}
     environment:
       POSTGRES_DB: openconditions
       POSTGRES_PASSWORD_FILE: "${secretFile("POSTGRES_PASSWORD")}"

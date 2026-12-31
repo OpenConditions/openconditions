@@ -11,6 +11,15 @@ services:
     image: ghcr.io/baosystems/postgis:19-3.7@sha256:3b2dd2f3245f62658591f8e8ca18fc39c3c4d0421d2b48cdcb3dc545a284e731
     restart: unless-stopped
     shm_size: 256m
+    # How often and how large pages are logged. Commits stay as durable as by default.
+    command:
+      - postgres
+      - -c
+      - wal_compression=${OPENCONDITIONS_POSTGRES_WAL_COMPRESSION:-zstd}
+      - -c
+      - checkpoint_timeout=${OPENCONDITIONS_POSTGRES_CHECKPOINT_TIMEOUT:-15min}
+      - -c
+      - max_wal_size=${OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE:-4GB}
     environment:
       POSTGRES_DB: openconditions
       POSTGRES_PASSWORD_FILE: "${POSTGRES_PASSWORD:+/run/secrets/postgres-password}"

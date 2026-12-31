@@ -37,6 +37,31 @@ it("uses the documented default, external mode and per-service secret override",
     OPENCONDITIONS_INGEST_FEEDS: "",
     OPENCONDITIONS_INGEST_WORKER_FEEDS: "",
   });
+  // The bundled server writes less often, and durability is left to its defaults.
+  const settings = (command: string[]) => {
+    expect(command[0]).toBe("postgres");
+    const pairs = command.slice(1).filter((_, i) => i % 2 === 1);
+    expect(command.slice(1).filter((_, i) => i % 2 === 0)).toEqual(pairs.map(() => "-c"));
+    return Object.fromEntries(pairs.map((pair) => pair.split("=")));
+  };
+  const shipped = {
+    wal_compression: "zstd",
+    checkpoint_timeout: "15min",
+    max_wal_size: "4GB",
+  };
+  expect(settings(bundled.services.postgis.command)).toEqual(shipped);
+  // Each is set alone, through the line the example shows for it.
+  for (const [name, value] of Object.entries({
+    wal_compression: "off",
+    checkpoint_timeout: "5min",
+    max_wal_size: "1GB",
+  })) {
+    const variable = `OPENCONDITIONS_POSTGRES_${name.toUpperCase()}`;
+    const shown = `#${variable}=${shipped[name as keyof typeof shipped]}`;
+    expect(example).toContain(shown);
+    const tuned = config(example.replace(shown, `${variable}=${value}`));
+    expect(settings(tuned.services.postgis.command)).toEqual({ ...shipped, [name]: value });
+  }
   // A second directory still shares the fixed project name. The documented
   // restore setting must select an entirely separate set of volumes.
   const guide = readFileSync(new URL("../../docs/compose.md", import.meta.url), "utf8");

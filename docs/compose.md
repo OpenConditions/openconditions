@@ -125,6 +125,18 @@ The published host ports bind to loopback by default. Ingest uses 4100, contribu
 
 `docker compose down` keeps named volumes. **`docker compose down --volumes` deletes them, including the bundled database.**
 
+## Tuning the bundled database
+
+The bundled server starts with three settings that suit feeds rewriting many rows every few minutes. Change any one of them in `.env` and run `docker compose up --detach --wait postgis`, which restarts the database. Leave `fsync`, `full_page_writes` and `synchronous_commit` at their PostgreSQL defaults. Turning them off can corrupt the database or lose accepted polls in a crash.
+
+| Variable                                     | Default | Effect                                                                                                                                              |
+| -------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENCONDITIONS_POSTGRES_WAL_COMPRESSION`    | `zstd`  | Compresses whole pages in the write-ahead log for some processor time. Accepts `off`, `pglz`, `lz4` or `zstd`. Table and index writes stay the same |
+| `OPENCONDITIONS_POSTGRES_CHECKPOINT_TIMEOUT` | `15min` | Longest time between checkpoints. A longer interval writes a page that changes with every poll less often, and makes recovery after a crash longer  |
+| `OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE`       | `4GB`   | Log size that brings the next checkpoint forward. Leave at least this much free space on the volume in addition to the data                         |
+
+If the PostGIS log says that checkpoints occur too frequently, the log fills before the timeout. Raise the size if the disk has room. An external database keeps its own settings. To compare a change on your workload, [measure the writes](https://github.com/OpenConditions/openconditions/blob/main/docs/observation-write-load.md#compare-a-running-installation) with everything else unchanged.
+
 ## Backing up and restoring bundled PostGIS
 
 Follow the [backup and recovery guide](backup-restore-upgrade.md) for the full inventory, including the secrets key, volumes and erasures. The bundled database has no host port. Use the client tools in the running `postgis` container for the database steps. These examples use its local socket as `openconditions_ingest`. If you require password authentication on that socket, provide a protected `PGPASSFILE` inside the container.
