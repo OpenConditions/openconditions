@@ -108,11 +108,11 @@ For the Italian charging register, configure [the shared request budget and time
 
 ## Memory
 
-Compose and OpenMapX allow `8g` for primary ingest and `6g` for the heavy process. The image sets the main Node.js old-space limit to 55% of container memory. A child process for large parses can use another 30%. Allow room for buffers, decompression, database writes and graph rebuilds. The national charging registers can consume several gigabytes together. Check memory during full imports before lowering a limit.
+Compose and OpenMapX allow `8g` for primary ingest and `6g` for the heavy process. The image sets the main Node.js old-space limit to 50% of container memory. The importers, the child processes that read what feeds answer, can together use another 35%. Allow room for buffers, decompression, database writes and graph rebuilds. The national charging registers can consume several gigabytes together. Check memory during full imports before lowering a limit.
 
 | Setting                                    | Default                 | When to change it                                                                                                                                                |
 | ------------------------------------------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENCONDITIONS_PARSE_HEAP_MB`             | 30% of available memory | Set a positive heap size in MB for the parser child. It ignores the parent's `NODE_OPTIONS`.                                                                     |
+| `OPENCONDITIONS_IMPORTER_MEMORY_MB`        | 35% of available memory | Set the heap in MB that all importers share. Raise it when a large feed fails with `heap out of memory`. The parent's `NODE_OPTIONS` do not apply to them.       |
 | `OPENCONDITIONS_LATEST_CACHE_MB`           | 8% of the heap limit    | Bound the memory used to avoid rereading unchanged series. A source must fit as a whole. `0` disables this cache.                                                |
 | `OPENCONDITIONS_DB_WRITE_BATCH_SIZE`       | 1000                    | Use 1 to 1000 rows per bulk statement. Lower values can reduce PostgreSQL memory use and lengthen writes. A poll still commits as one transaction.               |
 | `OPENCONDITIONS_MAX_OBSERVATIONS_PER_POLL` | 1000000                 | Reject polls above this reading count. Other record classes have a separate 100,000-row limit per source and class.                                              |

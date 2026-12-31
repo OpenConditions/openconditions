@@ -253,10 +253,10 @@
         "default": "",
         "x-openmapx-secret": false
       },
-      "OPENCONDITIONS_PARSE_HEAP_MB": {
+      "OPENCONDITIONS_IMPORTER_MEMORY_MB": {
         "type": "string",
-        "title": "Parse process heap (MB)",
-        "description": "Heap ceiling of the child process that parses large payloads. Empty: 30% of the container's memory.",
+        "title": "Importer memory (MB)",
+        "description": "Heap shared out among the importers, the child processes that read what feeds answer. Empty: 35% of the container's memory.",
         "default": "",
         "x-openmapx-secret": false
       },

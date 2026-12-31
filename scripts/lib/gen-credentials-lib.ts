@@ -324,10 +324,10 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     description: "Cap on the raw payload archive's stored bytes; 0 = no cap. Empty: 10 GiB.",
     default: "",
   },
-  OPENCONDITIONS_PARSE_HEAP_MB: {
-    title: "Parse process heap (MB)",
+  OPENCONDITIONS_IMPORTER_MEMORY_MB: {
+    title: "Importer memory (MB)",
     description:
-      "Heap ceiling of the child process that parses large payloads. Empty: 30% of the container's memory.",
+      "Heap shared out among the importers, the child processes that read what feeds answer. Empty: 35% of the container's memory.",
     default: "",
   },
   OPENCONDITIONS_HISTORY_DAYS: {
