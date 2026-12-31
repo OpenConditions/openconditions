@@ -50,6 +50,7 @@ const run = (snapshotPath: string) =>
   resolveWithSnapshot(
     { id: "owned-fixture", snapshotPath, snapshot: [], resolve: async () => live },
     parent,
+    async () => [],
     noNetwork,
   );
 

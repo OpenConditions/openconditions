@@ -18,6 +18,7 @@ import type postgres from "postgres";
 import { assertPermitted } from "../acquisition/permit.js";
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
+import { interpretWith } from "../importers/auxiliary.js";
 import { decode } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -245,6 +246,7 @@ async function fetchAndWrite(
       };
       const result = await fetchEndpoint(feed, role, baseFetch, {
         resolvers: domainOf(feed).resolvers,
+        interpret: interpretWith(deps.importers ?? sharedImporters()),
         env,
         cell,
         ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),

@@ -1,7 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import type { CatalogResolver, ChildFeed } from "../catalog/resolvers.js";
+import type { CatalogResolver, ChildFeed, InterpretRegistry } from "../catalog/resolvers.js";
 import type { CatalogFeed, FeedEndpoint } from "../catalog/types.js";
 import { digestPayload } from "../digest.js";
 import { createFetchState, type FetchOptions, fetchEndpoint } from "../fetch.js";
@@ -21,6 +21,9 @@ function makeFeed(
     ...extra,
   });
 }
+
+/** The resolvers here list their children themselves. */
+const interpret: InterpretRegistry = async () => [];
 
 /**
  * Builds a feed backed by a one-off catalog resolver that resolves the given
@@ -42,7 +45,7 @@ function cataloguedFeed(
           qualifier: `c${i}`,
           name: `${id}-${i}`,
           endpoints: { main: { url, cadenceSec: 300 } },
-          selectionState: "discovered",
+          selectionState: "approved",
         }),
       ),
   };
@@ -54,7 +57,7 @@ function cataloguedFeed(
       ...extra,
     },
   );
-  return { feed, opts: { resolvers: [resolver] } };
+  return { feed, opts: { resolvers: [resolver], interpret } };
 }
 
 const okFor = (
@@ -277,8 +280,8 @@ describe("fetchEndpoint — catalog fan-out", () => {
       { catalog: { resolver: "parented" } },
     );
     const fetchFn = okFor(() => "{}");
-    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
-    expect(resolve).toHaveBeenCalledWith(feed, expect.any(Function));
+    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver], interpret });
+    expect(resolve).toHaveBeenCalledWith(feed, expect.any(Function), interpret);
   });
 
   it("prefers the catalog over the parent's own url", async () => {
@@ -307,13 +310,13 @@ describe("fetchEndpoint — catalog fan-out", () => {
             main: { urls: ["https://a.test/1", "https://a.test/2"], cadenceSec: 60 },
             detail: { url: "https://a.test/detail", cadenceSec: 60 },
           },
-          selectionState: "discovered",
+          selectionState: "approved",
         },
         {
           qualifier: "b",
           name: "b",
           endpoints: { detail: { url: "https://b.test/detail", cadenceSec: 60 } },
-          selectionState: "discovered",
+          selectionState: "approved",
         },
       ],
     };
@@ -329,7 +332,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
       seen.push(String(u));
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
-    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
+    await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver], interpret });
     expect(seen.sort()).toEqual(["https://a.test/1", "https://a.test/2"]);
   });
 
@@ -343,14 +346,14 @@ describe("fetchEndpoint — catalog fan-out", () => {
           qualifier: "us",
           name: "us",
           endpoints: { main: { url: "https://us.example/f", cadenceSec: 300 } },
-          selectionState: "discovered",
+          selectionState: "approved",
           attribution: "US",
         },
         {
           qualifier: "ca",
           name: "ca",
           endpoints: { main: { url: "https://ca.example/f", cadenceSec: 300 } },
-          selectionState: "discovered",
+          selectionState: "approved",
           attribution: "CA",
         },
       ],
@@ -368,11 +371,36 @@ describe("fetchEndpoint — catalog fan-out", () => {
         catalog: { resolver: "filtered-registry", filter: { attribution: "US" } },
       },
     );
-    const result = await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver] });
+    const result = await fetchEndpoint(feed, "main", fetchFn, { resolvers: [resolver], interpret });
     expect(result.status).toBe("fetched");
     if (result.status !== "fetched") throw new Error("expected fetched");
     expect(result.buffers).toHaveLength(1);
     expect(seen).toEqual(["https://us.example/f"]);
+  });
+
+  it("fetches no child its resolver has not approved", async () => {
+    const { feed, opts } = cataloguedFeed("listed", ["https://x.test/a", "https://x.test/b"]);
+    const [resolver] = opts.resolvers!;
+    const listed = await resolver!.resolve(feed, fetch, interpret);
+    resolver!.resolve = async () => [
+      listed[0]!,
+      { ...listed[1]!, selectionState: "discovered" as const },
+    ];
+    const bufs = await fetchBuffers(
+      feed,
+      okFor((u) => u),
+      opts,
+    );
+    expect(bufs.map(String)).toEqual(["https://x.test/a"]);
+  });
+
+  it("needs an importer to read the registry", async () => {
+    const { feed, opts } = cataloguedFeed("unread", ["https://x.test/a"]);
+    await expect(
+      fetchEndpoint(feed, "main", vi.fn() as unknown as typeof fetch, {
+        resolvers: opts.resolvers!,
+      }),
+    ).rejects.toThrow(/no importer to read the registry/);
   });
 
   it("throws for a feed referencing a resolver it was not given", async () => {

@@ -27,6 +27,7 @@ import {
   skippedRecords,
 } from "@openconditions/ingest-framework";
 import { domainOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
+import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
 import { type Compiled, decode } from "../services/ingest/src/importers/decode.js";
 import { importers } from "../services/ingest/src/importers/installed.js";
 import {
@@ -279,6 +280,7 @@ async function checkFeed(
       const fetched = await fetchEndpoint(feed, role, fetchFor(feed.endpoints[role]?.timeoutSec), {
         state: createFetchState(),
         resolvers: domainOf(feed).resolvers,
+        interpret: interpretWith(importers()),
         env,
         ...(cell ? { cell } : {}),
         ...(eachSource ? { eachSource } : {}),

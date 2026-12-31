@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { OsmWay } from "@openconditions/road-network";
 import {
+  AUTOBAHN_INDEX,
   FINTRAFFIC_FREE_FLOW,
   FINTRAFFIC_STATIONS,
   OSM_EXTRACT_WAYS,
@@ -213,5 +214,8 @@ describe("the roads importers", { timeout: 60_000 }, () => {
         body: Buffer.from(JSON.stringify({ features })),
       }),
     ).toEqual([{ station: "23001" }]);
+    expect(
+      await runAuxiliary(runner, AUTOBAHN_INDEX, { body: Buffer.from('{"roads":["A1","A1 "]}') }),
+    ).toEqual([{ road: "A1" }]);
   });
 });

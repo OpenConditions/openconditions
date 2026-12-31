@@ -4,7 +4,8 @@ import { z } from "zod";
 
 /**
  * What the roads importers read beside the feeds: the map the segment graph
- * is built from and the free-flow speeds of the Finnish stations.
+ * is built from, the free-flow speeds of the Finnish stations and the
+ * registries that list feeds.
  */
 
 const GIB = 1024 ** 3;
@@ -56,6 +57,36 @@ export const FINTRAFFIC_FREE_FLOW: AuxiliaryDescriptor<{
   item: z.strictObject({ direction: z.enum(["1", "2"]), freeFlowKph: z.number().positive() }),
 };
 
+export interface AutobahnRoad {
+  road: string;
+}
+
+/** The roads the Autobahn API has services for. */
+export const AUTOBAHN_INDEX: AuxiliaryDescriptor<AutobahnRoad> = {
+  id: "autobahn-index",
+  family: "registries",
+  item: z.strictObject({ road: z.string().min(1).max(32) }),
+};
+
+export interface WzdxListing {
+  url: string;
+  name: string;
+  state: string;
+  organization: string;
+}
+
+/** The work zone feeds the US registry lists in a version and format there is a reader for. */
+export const WZDX_REGISTRY: AuxiliaryDescriptor<WzdxListing> = {
+  id: "wzdx-registry",
+  family: "registries",
+  item: z.strictObject({
+    url: z.url({ protocol: /^https?$/ }),
+    name: z.string(),
+    state: z.string(),
+    organization: z.string(),
+  }),
+};
+
 /** Every auxiliary operation of the roads domain. */
 export const ROADS_AUXILIARY = [
   OSM_OVERPASS_WAYS,
@@ -63,4 +94,6 @@ export const ROADS_AUXILIARY = [
   OSM_OVERPASS_MAXSPEED,
   FINTRAFFIC_STATIONS,
   FINTRAFFIC_FREE_FLOW,
+  AUTOBAHN_INDEX,
+  WZDX_REGISTRY,
 ] as const;

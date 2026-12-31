@@ -4,6 +4,7 @@ import type {
   OperationArguments,
 } from "@openconditions/importer-contract";
 import { instantSchema } from "@openconditions/importer-contract";
+import type { InterpretRegistry } from "@openconditions/ingest-framework";
 import { ImporterError, type InputBody } from "./child-process.js";
 import { limitsOf, sha256 } from "./decode.js";
 import { AUXILIARY } from "./registry.js";
@@ -93,3 +94,9 @@ export async function runAuxiliary<T>(
     );
   });
 }
+
+/** Reads the registries of catalogue resolvers with the installed importers. */
+export const interpretWith =
+  (runner: ImporterRunner): InterpretRegistry =>
+  (operation, body) =>
+    runAuxiliary(runner, operation, { body });
