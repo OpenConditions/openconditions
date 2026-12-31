@@ -16,10 +16,11 @@ it("seeks to both parts of the flagged cursor even with a generic plan", async (
     // Five flags per second. Older groups have higher ids.
     await sql`
       INSERT INTO conditions.situation
-        (id, record, canonical_id, kind, domain, temporality, source_id, source_record_id,
+        (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality, source_id, source_record_id,
          origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
          fetched_at, severity, certainty, planned, validity_status, flagged_at)
-      SELECT 's' || g, jsonb_build_object('id', 's' || g), 's' || g, 'closure', 'roads', 'live',
+      SELECT 1, 1, 1, 's' || g, jsonb_build_object('id', 's' || g), 's' || g, 'closure', 'roads', 'live',
              'one', 's' || g, 'feed', 'bulk', 'authoritative', 'demo', 1, now(), 'h', now(),
              'moderate', 'observed', false, 'active',
              timestamptz '2026-07-12 08:00:00+00' - (g / 5) * interval '1 second'

@@ -37,7 +37,7 @@ export const CONTRIBUTIONS_GRANTS = [
     "feature",
     "feature_canonical",
     "feature_component",
-    "federation_subscription",
+    "event_publication",
     "instance_identity",
     "observation",
     "observation_rollup_progress",
@@ -61,8 +61,8 @@ export const CONTRIBUTIONS_GRANTS = [
   ...["report_refusal", "situation_effect"].flatMap((table) =>
     ["DELETE", "INSERT", "SELECT"].map((p) => `table ${table} ${p}`),
   ),
-  ...["binding_queue", "reporter", "situation", "token_quota"].flatMap((table) =>
-    ["INSERT", "SELECT", "UPDATE"].map((p) => `table ${table} ${p}`),
+  ...["binding_queue", "reporter", "situation", "source_publication", "token_quota"].flatMap(
+    (table) => ["INSERT", "SELECT", "UPDATE"].map((p) => `table ${table} ${p}`),
   ),
   ...["block_list", "observation_latest"].flatMap((table) =>
     ["DELETE", "INSERT", "SELECT", "UPDATE"].map((p) => `table ${table} ${p}`),
@@ -80,6 +80,7 @@ export const FEDERATION_GRANTS = [
     "source_status",
     "source_poll_attempt",
     "observation_rollup_progress",
+    "event_publication",
   ].map((table) => `table ${table} SELECT`),
   ...[
     "federation_journal",
@@ -100,6 +101,7 @@ export const FEDERATION_GRANTS = [
     "situation",
     "feature",
     "offer",
+    "source_publication",
     "binding_queue",
   ].flatMap((table) => ["SELECT", "INSERT", "UPDATE"].map((p) => `table ${table} ${p}`)),
   ...[

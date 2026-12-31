@@ -1,4 +1,9 @@
-import { coreLog, type RawTier } from "@openconditions/core/server";
+import {
+  CONFIRMED_SCOPES,
+  type ConfirmedScope,
+  coreLog,
+  type RawTier,
+} from "@openconditions/core/server";
 import type {
   CatalogFeed,
   Env,
@@ -294,6 +299,19 @@ export function dataRoles(src: CatalogFeed): string[] {
 export function liveRoles(src: CatalogFeed): string[] {
   const format = formatOf(src);
   return dataRoles(src).filter((role) => format.endpoints[role]?.status === true);
+}
+
+/**
+ * What answers without a change speak for, when the roles `renewed` gave them:
+ * the whole source once every data role did, its states once every live role did.
+ */
+export function unchangedScopes(
+  src: CatalogFeed,
+  renewed: ReadonlySet<string>,
+): readonly ConfirmedScope[] {
+  if (dataRoles(src).every((role) => renewed.has(role))) return CONFIRMED_SCOPES;
+  const live = liveRoles(src);
+  return live.length > 0 && live.every((role) => renewed.has(role)) ? ["state", "transient"] : [];
 }
 
 /**

@@ -1,7 +1,8 @@
 -- What drizzle-kit cannot express: the partitioned observation history, the
 -- storage settings of the latest readings, functions (among them the one
 -- that grants the roles of OpenMapX's traffic tile and the contributions
--- service), triggers and the federation journal's first epoch. Everything
+-- service), the trigger that removes a deleted reporter's key, the federation
+-- journal's first epoch and the record classes that have events by default. Everything
 -- drizzle-kit can express is declared in the schema code and generated into
 -- the baseline.
 --
@@ -129,43 +130,13 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
          ELSE '{}'::jsonb END
 $$;
 --> statement-breakpoint
--- Ingest may keep running after the federation service stops pruning leases.
-CREATE FUNCTION "conditions".federation_wants(cls text) RETURNS boolean AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM "conditions"."federation_subscription" s
-    WHERE s.expires_at > statement_timestamp()
-      AND (NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? cls))
-$$ LANGUAGE sql STABLE;
---> statement-breakpoint
 CREATE FUNCTION "conditions".federation_is_own(rec jsonb, access_mode text) RETURNS boolean AS $$
   SELECT access_mode <> 'on_demand'
      AND jsonb_array_length(COALESCE(rec #> '{provenance,originChain}', '[]'::jsonb)) = 0
 $$ LANGUAGE sql IMMUTABLE;
 --> statement-breakpoint
--- A journalled delete carries the revision the record ended at, so a
--- subscriber orders it against the record's changes: it ends a copy no newer
--- than that, and a change it received earlier by another channel stays.
-CREATE FUNCTION "conditions".federation_journal_tombstone(cls text, rec record) RETURNS void AS $$
-BEGIN
-  IF NOT "conditions".federation_wants(cls) AND NOT EXISTS (
-      SELECT 1 FROM "conditions"."federation_outbox"
-      WHERE record_class = cls AND record_id = rec.id) THEN
-    RETURN;
-  END IF;
-  INSERT INTO "conditions"."federation_outbox"
-    (operation, record_class, record_id, canonical_id, kind, domain, tombstone_reason, revision)
-  VALUES ('delete', cls, rec.id, rec.canonical_id, rec.kind, rec.domain, rec.tombstone_reason,
-          rec.revision);
-  IF rec.tombstone_reason = 'rights_revoked' THEN
-    DELETE FROM "conditions"."federation_outbox"
-    WHERE record_class = cls AND record_id = rec.id AND operation <> 'delete';
-  END IF;
-END;
-$$ LANGUAGE plpgsql;
---> statement-breakpoint
 -- A restricted source's records never leave the instance, as an on-demand
--- answer or a peer's record does not: the capture skips their creates and
--- updates, since none of their content may be journalled.
+-- answer or a peer's record does not.
 CREATE FUNCTION "conditions".federation_may_carry(rec jsonb, access_mode text, src text)
 RETURNS boolean AS $$
   SELECT "conditions".federation_is_own(rec, access_mode)
@@ -173,9 +144,7 @@ RETURNS boolean AS $$
        SELECT 1 FROM "conditions"."source" s WHERE s.id = src AND s.restricted)
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
--- A situation's journalled snapshot and priority, shared by the capture and
--- the boot's reconcile of a source turned public, so both journal the same
--- entry.
+-- A situation as a peer is told of it: the stored record with its evidence.
 CREATE FUNCTION "conditions".federation_situation_snapshot(s "conditions"."situation")
 RETURNS jsonb AS $$
   SELECT CASE WHEN s.evidence_state IS NULL THEN s.record
@@ -186,142 +155,23 @@ RETURNS jsonb AS $$
       'corroborations', s.corroborations)) END
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
--- Priority: what closes a road, all its lanes, or is an incident.
-CREATE FUNCTION "conditions".federation_situation_priority(kind text, rec jsonb)
-RETURNS boolean AS $$
-  SELECT kind = 'incident' OR EXISTS (
-    SELECT 1 FROM jsonb_array_elements(COALESCE(rec -> 'effects', '[]'::jsonb)) e
-    WHERE e ->> 'kind' = 'closure'
-       OR (e ->> 'kind' = 'lane_restriction' AND e ->> 'vehicleImpact' = 'all_lanes_closed'))
-$$ LANGUAGE sql IMMUTABLE;
---> statement-breakpoint
--- Whether a peer may hold this instance's record `rec_id`, of a source now
--- restricted: it has outbox entries, or a subscription wants its class and
--- it was stored by the time its source last turned restricted (entries a
--- peer pulled while the source was public may since have been pruned). A
--- record stored since its source turned restricted, or of a source
--- restricted since it was added, never reached a peer: nothing of it, not
--- even a delete, is journalled.
+-- Whether a peer may hold this instance's record `rec_id`, whose source may
+-- be restricted now: it has events, or its class is published and it was
+-- stored by the time its source last turned restricted (events a peer read
+-- while the source was public may since have been pruned). A record stored
+-- since its source turned restricted, or of a source restricted since it was
+-- added, never reached a peer: nothing of it, not even a delete, is said.
 CREATE FUNCTION "conditions".federation_was_shared(
   cls text, rec_id text, rec_created_at timestamptz, src text)
 RETURNS boolean AS $$
   SELECT EXISTS (
            SELECT 1 FROM "conditions"."federation_outbox" o
             WHERE o.record_class = cls AND o.record_id = rec_id)
-      OR ("conditions".federation_wants(cls) AND EXISTS (
+      OR (EXISTS (SELECT 1 FROM "conditions"."event_publication" e WHERE e.record_class = cls)
+          AND EXISTS (
            SELECT 1 FROM "conditions"."source" s
             WHERE s.id = src AND (NOT s.restricted OR rec_created_at <= s.restricted_since)))
 $$ LANGUAGE sql STABLE;
---> statement-breakpoint
--- An erasure of a restricted source's own record still erases what a peer
--- may hold of it, and goes out as a delete (which carries no content), so a
--- subscriber erases its copy too; a record no peer can hold journals nothing.
-CREATE FUNCTION "conditions".federation_situation_capture() RETURNS trigger AS $$
-BEGIN
-  IF NOT "conditions".federation_may_carry(NEW.record, NEW.access_mode, NEW.source_id) THEN
-    IF TG_OP = 'UPDATE' AND NEW.tombstone_reason = 'rights_revoked'
-       AND OLD.tombstone_reason IS DISTINCT FROM 'rights_revoked'
-       AND "conditions".federation_is_own(NEW.record, NEW.access_mode)
-       AND "conditions".federation_was_shared('situation', NEW.id, NEW.created_at, NEW.source_id) THEN
-      PERFORM "conditions".federation_journal_tombstone('situation', NEW);
-    END IF;
-    RETURN NULL;
-  END IF;
-  IF NEW.tombstoned_at IS NOT NULL THEN
-    IF TG_OP = 'UPDATE' AND (OLD.tombstoned_at IS NULL
-        OR OLD.tombstone_reason IS DISTINCT FROM NEW.tombstone_reason) THEN
-      PERFORM "conditions".federation_journal_tombstone('situation', NEW);
-    END IF;
-    RETURN NULL;
-  END IF;
-  IF NOT "conditions".federation_wants('situation') THEN
-    RETURN NULL;
-  END IF;
-  -- A change is a new revision, or new evidence on a crowd report (whose
-  -- lifetime is part of its evidence). An expiry a feed poll slides along
-  -- changes neither.
-  IF TG_OP = 'UPDATE' AND OLD.tombstoned_at IS NULL AND OLD.revision = NEW.revision
-     AND OLD.evidence_state IS NOT DISTINCT FROM NEW.evidence_state
-     AND OLD.confidence_score IS NOT DISTINCT FROM NEW.confidence_score
-     AND OLD.routing_eligible = NEW.routing_eligible
-     AND OLD.corroborations = NEW.corroborations
-     AND (NEW.origin <> 'crowd' OR OLD.expires_at IS NOT DISTINCT FROM NEW.expires_at) THEN
-    RETURN NULL;
-  END IF;
-  INSERT INTO "conditions"."federation_outbox"
-    (operation, record_class, record_id, canonical_id, kind, domain, priority, snapshot)
-  VALUES (
-    CASE WHEN TG_OP = 'INSERT' OR OLD.tombstoned_at IS NOT NULL THEN 'create' ELSE 'update' END,
-    'situation', NEW.id, NEW.canonical_id, NEW.kind, NEW.domain,
-    "conditions".federation_situation_priority(NEW.kind, NEW.record),
-    "conditions".federation_situation_snapshot(NEW));
-  RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
---> statement-breakpoint
-CREATE FUNCTION "conditions".federation_record_capture() RETURNS trigger AS $$
-BEGIN
-  IF NOT "conditions".federation_may_carry(NEW.record, NEW.access_mode, NEW.source_id) THEN
-    IF TG_OP = 'UPDATE' AND NEW.tombstone_reason = 'rights_revoked'
-       AND OLD.tombstone_reason IS DISTINCT FROM 'rights_revoked'
-       AND "conditions".federation_is_own(NEW.record, NEW.access_mode)
-       AND "conditions".federation_was_shared(TG_TABLE_NAME, NEW.id, NEW.created_at, NEW.source_id) THEN
-      PERFORM "conditions".federation_journal_tombstone(TG_TABLE_NAME, NEW);
-    END IF;
-    RETURN NULL;
-  END IF;
-  IF NEW.tombstoned_at IS NOT NULL THEN
-    IF TG_OP = 'UPDATE' AND (OLD.tombstoned_at IS NULL
-        OR OLD.tombstone_reason IS DISTINCT FROM NEW.tombstone_reason) THEN
-      PERFORM "conditions".federation_journal_tombstone(TG_TABLE_NAME, NEW);
-    END IF;
-    RETURN NULL;
-  END IF;
-  IF NOT "conditions".federation_wants(TG_TABLE_NAME) THEN
-    RETURN NULL;
-  END IF;
-  IF TG_OP = 'UPDATE' AND OLD.tombstoned_at IS NULL AND OLD.revision = NEW.revision THEN
-    RETURN NULL;
-  END IF;
-  INSERT INTO "conditions"."federation_outbox"
-    (operation, record_class, record_id, canonical_id, kind, domain, snapshot)
-  VALUES (
-    CASE WHEN TG_OP = 'INSERT' OR OLD.tombstoned_at IS NOT NULL THEN 'create' ELSE 'update' END,
-    TG_TABLE_NAME, NEW.id, NEW.canonical_id, NEW.kind, NEW.domain, NEW.record);
-  RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
---> statement-breakpoint
-CREATE FUNCTION "conditions".federation_observation_capture() RETURNS trigger AS $$
-DECLARE
-  rec jsonb;
-BEGIN
-  -- Cheapest first: the template is out of line, and a flow poll updates a
-  -- hundred thousand rows no subscription asks for.
-  IF NEW.source_id IN ('@fused', '@fused-public', 'crowd')
-     OR NOT EXISTS (
-       SELECT 1 FROM "conditions"."federation_subscription" s
-       WHERE s.expires_at > statement_timestamp()
-         AND s.filter -> 'properties' ? NEW.property
-         AND (NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? 'observation')) THEN
-    RETURN NULL;
-  END IF;
-  IF TG_OP = 'UPDATE' AND OLD.reading = NEW.reading AND OLD.template_hash = NEW.template_hash THEN
-    RETURN NULL;
-  END IF;
-  IF NOT "conditions".federation_may_carry(NEW.template, NEW.access_mode, NEW.source_id) THEN
-    RETURN NULL;
-  END IF;
-  rec := "conditions".observation_record(NEW.template, NEW.reading);
-  INSERT INTO "conditions"."federation_outbox"
-    (operation, record_class, record_id, canonical_id, kind, domain, property, snapshot)
-  VALUES (
-    CASE TG_OP WHEN 'INSERT' THEN 'create' ELSE 'update' END,
-    'observation', rec ->> 'id', rec ->> 'canonicalId', 'observation',
-    rec ->> 'domain', NEW.property, rec);
-  RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
 --> statement-breakpoint
 -- Flow credits and permissions. Credits are captured when a measurement is
 -- written, never at feature rendering; captured provenance is authoritative
@@ -489,28 +339,16 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql STABLE STRICT PARALLEL SAFE;
 --> statement-breakpoint
-CREATE TRIGGER federation_capture AFTER INSERT OR UPDATE ON "conditions"."situation"
-  FOR EACH ROW EXECUTE FUNCTION "conditions".federation_situation_capture();
---> statement-breakpoint
-CREATE TRIGGER federation_capture AFTER INSERT OR UPDATE ON "conditions"."feature"
-  FOR EACH ROW EXECUTE FUNCTION "conditions".federation_record_capture();
---> statement-breakpoint
-CREATE TRIGGER federation_capture AFTER INSERT OR UPDATE ON "conditions"."offer"
-  FOR EACH ROW EXECUTE FUNCTION "conditions".federation_record_capture();
---> statement-breakpoint
-CREATE TRIGGER federation_capture AFTER INSERT OR UPDATE ON "conditions"."observation_latest"
-  FOR EACH ROW EXECUTE FUNCTION "conditions".federation_observation_capture();
---> statement-breakpoint
 -- Deleting a crowd reporter also removes its key from what it reported, in
 -- the deleting transaction, whoever deletes it: its latest crowd readings,
--- its crowd situations, their revisions and their journal entries lose
--- `provenance.reporter` (the whole object: a reporter without its key is
--- not a valid record, a record without a reporter is). The rows are found
--- through the reporter's evidence, which still names the key until the
--- delete clears it, so no index on the readings is needed and flow updates
--- stay heap-only. Removing the reporter changes neither revision nor
--- evidence, so the capture journals nothing. Its caller holds the crowd lock
--- first, as landings do, so a landing never writes the key back.
+-- its crowd situations and their revisions lose `provenance.reporter` (the
+-- whole object: a reporter without its key is not a valid record, a record
+-- without a reporter is). The rows are found through the reporter's evidence,
+-- which still names the key until the delete clears it, so no index on the
+-- readings is needed and flow updates stay heap-only. No reader is ever
+-- shown a reporter and no event holds one, so the rows keep their versions
+-- and nothing is journalled. Its caller holds the crowd lock first, as
+-- landings do, so a landing never writes the key back.
 CREATE FUNCTION "conditions".reporter_strip_key() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -533,13 +371,6 @@ BEGIN
        SELECT e.record_id FROM "conditions"."report_evidence" AS e
         WHERE e.actor_key_id = OLD.key_id AND e.record_class = 'situation')
      AND r.snapshot #>> '{provenance,reporter,keyId}' = OLD.key_id;
-  UPDATE "conditions"."federation_outbox" AS o
-     SET snapshot = o.snapshot #- '{provenance,reporter}'
-   WHERE o.record_class = 'situation'
-     AND o.record_id IN (
-       SELECT e.record_id FROM "conditions"."report_evidence" AS e
-        WHERE e.actor_key_id = OLD.key_id AND e.record_class = 'situation')
-     AND o.snapshot #>> '{provenance,reporter,keyId}' = OLD.key_id;
   RETURN OLD;
 END;
 $$;
@@ -551,6 +382,10 @@ CREATE TRIGGER reporter_strip_key BEFORE DELETE ON "conditions"."reporter"
 -- federation service once it can read it.
 INSERT INTO "conditions"."federation_journal" (epoch, started_at, seen_xid, timeline_id)
 VALUES (gen_random_uuid(), now(), pg_snapshot_xmax(pg_current_snapshot()), NULL);
+--> statement-breakpoint
+-- What the ingest service sets at start from its configuration, for a service
+-- that publishes before it did.
+INSERT INTO "conditions"."event_publication" (record_class) VALUES ('situation');
 --> statement-breakpoint
 -- Grants the roles of OpenMapX's traffic tile, contributions and federation
 -- exactly what they use, each only if it exists. The ingest service calls it
@@ -581,8 +416,8 @@ BEGIN
   -- effects, revision and graph binding, or as a latest reading of a feed's
   -- feature; its evidence refreshes the fused readings, and a cross-check
   -- reads the feeds' readings and their history. Its writes to situations and
-  -- latest readings also run the federation capture triggers, which read the
-  -- subscriptions and journal into the outbox. Crowd readings keep no history
+  -- latest readings take the crowd's next version and journal their events.
+  -- Crowd readings keep no history
   -- (every crowd-reported property keeps its latest reading only), and crowd
   -- records carry no relations. The ids of the rows it inserts are identity
   -- columns, whose defaults need no grant on their sequences.
@@ -592,7 +427,7 @@ BEGIN
       "conditions"."feature", "conditions"."feature_component", "conditions"."offer",
       "conditions"."feature_canonical", "conditions"."observation",
       "conditions"."observation_rollup_progress", "conditions"."source_status",
-      "conditions"."source_poll_attempt", "conditions"."federation_subscription",
+      "conditions"."source_poll_attempt", "conditions"."event_publication",
       "conditions"."secrets_key_check", "conditions"."instance_identity"
       TO openconditions_contributions;
     GRANT INSERT ON "conditions"."situation_revision" TO openconditions_contributions;
@@ -603,7 +438,8 @@ BEGIN
     GRANT SELECT, INSERT, DELETE ON "conditions"."report_refusal", "conditions"."situation_effect"
       TO openconditions_contributions;
     GRANT SELECT, INSERT, UPDATE ON "conditions"."reporter", "conditions"."token_quota",
-      "conditions"."situation", "conditions"."binding_queue" TO openconditions_contributions;
+      "conditions"."situation", "conditions"."source_publication", "conditions"."binding_queue"
+      TO openconditions_contributions;
     GRANT SELECT, INSERT, UPDATE, DELETE ON "conditions"."block_list",
       "conditions"."observation_latest" TO openconditions_contributions;
   END IF;
@@ -612,7 +448,8 @@ BEGIN
     -- The schema wait sees the version only once all these grants commit.
     GRANT SELECT ON conditions.__drizzle_migrations, conditions.instance_identity,
       conditions.secrets_key_check, conditions.archive_file, conditions.source,
-      conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress
+      conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress,
+      conditions.event_publication
       TO openconditions_federation;
     -- Starting a new epoch carries pending deletions across an outbox truncate.
     GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox TO openconditions_federation;
@@ -627,7 +464,7 @@ BEGIN
     -- Admission and reconciliation write peer records, repair revision history
     -- and refresh the canonical view, including re-keying crowd observations.
     GRANT SELECT, INSERT, UPDATE ON conditions.situation, conditions.feature, conditions.offer,
-      conditions.binding_queue TO openconditions_federation;
+      conditions.source_publication, conditions.binding_queue TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.situation_revision, conditions.feature_revision,
       conditions.offer_revision, conditions.record_relation, conditions.situation_effect,
       conditions.feature_canonical TO openconditions_federation;

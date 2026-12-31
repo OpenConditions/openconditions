@@ -14,9 +14,10 @@ beforeAll(async () => {
   // page crosses a digit boundary so ordering the text cursor would fail.
   await db.sql`
     INSERT INTO conditions.observation_latest
-      (series_id, effective_from, since_at, subject_key, property, source_id, subject_kind,
+      (publication_version, selection_version, deadline_version,
+        series_id, effective_from, since_at, subject_key, property, source_id, subject_kind,
        access_mode, result_type, template_hash, reading, template)
-    SELECT n, now(), now(), 'feature:' || n, 'traffic.speed',
+    SELECT 1, 1, 1, n, now(), now(), 'feature:' || n, 'traffic.speed',
            CASE WHEN n < 9998 THEN 'other' WHEN n % 2 = 0 THEN 'z' ELSE 'a' END,
            'feature', 'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{}'
       FROM generate_series(5998, 10997) n`;

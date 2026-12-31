@@ -1034,58 +1034,6 @@ describe("a crowd reading never takes a restricted source's location", () => {
   }, 60_000);
 });
 
-describe("crowd readings and the federation", () => {
-  it("journals a changed feed reading but never a crowd reading of the same property", async () => {
-    clock.now = "2026-10-02T08:30:00.000Z";
-    await sql`
-      INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, filter, created_at, updated_at)
-      VALUES ('sub-status', 'peer-status', 'pull',
-        ${sql.json({ classes: ["observation"], properties: ["charging.evse_status"] })}, now(), now())`;
-    try {
-      const { id: _old, ...status } = live.statuses[0]! as Rec;
-      const result = status["result"] as Rec;
-      const draft = {
-        ...status,
-        result: { ...result, value: result["value"] === "occupied" ? "available" : "occupied" },
-        phenomenonTime: { instant: clock.now },
-        freshness: { fetchedAt: clock.now },
-      };
-      const feedId = observationId("de-bw-mobidata-charging", draft as never);
-      const written = await writeSnapshot(
-        sql,
-        "de-bw-mobidata-charging",
-        { observations: [{ ...draft, id: feedId }] },
-        { registry, instanceId: INSTANCE, now: clock.now, complete: false },
-      );
-      expect(written.rejected).toEqual([]);
-      const journal = () => sql`
-        SELECT record_id, snapshot #>> '{provenance,sourceId}' AS source
-          FROM conditions.federation_outbox
-         WHERE record_class = 'observation' AND property = 'charging.evse_status'`;
-      const expected = [{ record_id: feedId, source: "de-bw-mobidata-charging" }];
-      expect(await journal()).toEqual(expected);
-
-      const { key, grant } = await reporter();
-      const { featureId, componentKey } = status["subject"] as Rec;
-      const report = await signReport(
-        registry,
-        claimOf({ subject: { featureId, componentKey } }),
-        key,
-      );
-      const res = await post(report, grant);
-      expect(res.statusCode, res.body).toBe(200);
-      const id = res.json().record.id as string;
-      expect((await crowdRow(id))?.record).toMatchObject({
-        property: "charging.evse_status",
-        provenance: { sourceId: "crowd", reporter: { keyId: key.keyId } },
-      });
-      expect(await journal()).toEqual(expected);
-    } finally {
-      await sql`DELETE FROM conditions.federation_subscription WHERE id = 'sub-status'`;
-    }
-  }, 60_000);
-});
-
 describe("a deleted reporter's key", () => {
   const liveSubject = { featureId: live.feature["id"] as string, componentKey: "262397002" };
   const registerSubject = {
@@ -1096,13 +1044,6 @@ describe("a deleted reporter's key", () => {
 
   beforeAll(async () => {
     clock.now = "2026-10-02T09:00:00.000Z";
-    // A peer subscribed to every class, so crowd situations are journalled.
-    await sql`INSERT INTO conditions.federation_subscription (id, peer_id, created_at, updated_at)
-      VALUES ('strip-sub', 'peer.example.net', now(), now())`;
-  });
-
-  afterAll(async () => {
-    await sql`DELETE FROM conditions.federation_subscription WHERE id = 'strip-sub'`;
   });
 
   /** A crowd reading of `subject` and a crowd situation, both by `key`. */
@@ -1174,7 +1115,8 @@ describe("a deleted reporter's key", () => {
     landed: { reading: string; situation: string },
     erase: () => Promise<void>,
   ) {
-    const everywhere = { readings: 1, situations: 1, revisions: 1, journal: 1 };
+    // The journal was never told who reported.
+    const everywhere = { readings: 1, situations: 1, revisions: 1, journal: 0 };
     for (const [table, n] of Object.entries(await rowsNaming(gone.keyId))) {
       expect(n, table).toBeGreaterThanOrEqual(everywhere[table as keyof typeof everywhere]);
     }

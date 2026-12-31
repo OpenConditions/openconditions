@@ -1,7 +1,7 @@
 import type { SignedSubClaim } from "@openconditions/contrib-core";
 import type { EvidenceState, Registry } from "@openconditions/model";
 import type postgres from "postgres";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { recomputeEvidence } from "../evidence/recompute.js";
 import { GeometryInvalidError, isGeometryError } from "../landing/land.js";
 import { recordVote } from "./recordVote.js";
@@ -73,7 +73,7 @@ async function castWithin(
 ): Promise<VoteOutcome> {
   const action = subClaim.claimType;
   return sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    const publication = await publishCrowd(tx);
     const [target] = await tx<SituationVoteRow[]>`
       SELECT tombstoned_at IS NOT NULL AS tombstoned, evidence_state, routing_eligible
       FROM conditions.situation WHERE id = ${situationId} FOR UPDATE
@@ -105,7 +105,7 @@ async function castWithin(
 
     let state = { evidenceState: target.evidence_state, routingEligible: target.routing_eligible };
     if (isNew) {
-      const result = await recomputeEvidence(sql, registry, situationId, now, tx);
+      const result = await recomputeEvidence(publication, registry, situationId, now);
       if (result !== null) {
         state = { evidenceState: result.state, routingEligible: result.routingEligible };
       }

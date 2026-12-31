@@ -248,10 +248,11 @@ describe("a retention class no property keeps", () => {
   it("goes whole, but for a day holding readings of a rolled-up property the rollup has not reached", async () => {
     await ensureObservationPartitions(sql, { classes: [0, 1, 2, 7], now: NOW, aheadDays: 1 });
     await sql`
-      INSERT INTO conditions.observation_latest (series_id, subject_key, property, source_id,
+      INSERT INTO conditions.observation_latest (publication_version, selection_version, deadline_version,
+        series_id, subject_key, property, source_id,
         subject_kind, reading, template, template_hash, access_mode, result_type,
         effective_from, since_at)
-      VALUES (100, 'loc:x', 't.speed', 'src', 'location', '{}', '{}', 'h', 'bulk', 'quantity',
+      VALUES (1, 1, 1, 100, 'loc:x', 't.speed', 'src', 'location', '{}', '{}', 'h', 'bulk', 'quantity',
         '2026-10-01T08:00:00Z', '2026-10-01T08:00:00Z')`;
     await sql`
       INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,

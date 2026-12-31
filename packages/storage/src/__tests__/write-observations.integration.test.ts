@@ -3,6 +3,7 @@ import { captureLicensing } from "@openconditions/ingest-framework";
 import { contentHash, observationId, sealRecord } from "@openconditions/model";
 import postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
+import { openSourcePublication } from "../publication.js";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, firePixel, observationDraft } from "./drafts.js";
@@ -1087,7 +1088,7 @@ describe("observation writes", () => {
         },
       });
       return writeSnapshotIn(
-        racing,
+        await openSourcePublication(racing, ["nl-ndw-flow"]),
         "nl-ndw-flow",
         { observations: [speed(88, "2026-10-01T10:01:00Z")] },
         ctx,

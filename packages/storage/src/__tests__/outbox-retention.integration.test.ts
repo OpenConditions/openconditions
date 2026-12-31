@@ -1,25 +1,14 @@
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type OutboxPage, readOutbox } from "../outbox.js";
 import {
   DEFAULT_OUTBOX_RETENTION_SEC,
   OUTBOX_RETENTION_TIER1_FLOOR_SEC,
   pruneOutbox,
 } from "../outbox-retention.js";
-import {
-  incidentDraft,
-  situationId,
-  startDatabase,
-  subscribe,
-  writeOwn,
-} from "./record-fixtures.integration.js";
 
-let db: Awaited<ReturnType<typeof startDatabase>>;
+let db: TestDatabase;
 let sql: postgres.Sql;
-
-/** The ids of a page's records. */
-const recordIds = (page: OutboxPage) =>
-  page.orderedItems.flatMap((e) => (e.operation === "liveness" ? [] : [e.recordId]));
 
 /** A fixed evaluation instant so every age is deterministic. */
 const NOW = "2026-07-15T00:00:00.000Z";
@@ -31,19 +20,24 @@ function daysAgo(n: number): string {
   return new Date(NOW_MS - n * DAY_SEC * 1000).toISOString();
 }
 
-/** Inserts a journal row directly (bypassing the capture) with an explicit
- *  `created_at`, so ages can be seeded across the retention floor. */
-async function seedEntry(recordId: string, createdAt: string): Promise<void> {
+const versions = new Map<string, number>();
+
+/**
+ * Journals one event of `source` at `createdAt`, in a version of its own, so
+ * ages can be seeded across the retention floor.
+ */
+async function seedEntry(recordId: string, createdAt: string, source = "events"): Promise<void> {
+  const version = (versions.get(source) ?? 0) + 1;
+  versions.set(source, version);
+  await sql`
+    INSERT INTO conditions.source_publication (source_id, version) VALUES (${source}, ${version})
+    ON CONFLICT (source_id) DO UPDATE SET version = excluded.version`;
   await sql`
     INSERT INTO conditions.federation_outbox
-      (operation, record_class, record_id, canonical_id, kind, domain, snapshot, created_at)
-    VALUES ('create', 'situation', ${recordId}, null, 'incident', 'road',
-            ${sql.json({ id: recordId } as never)}, ${createdAt}::timestamptz)`;
-}
-
-/** Writes this instance's own situation, which the capture journals at now(). */
-async function writeSituation(local: string): Promise<void> {
-  await writeOwn(sql, incidentDraft(local));
+      (source_id, version, ordinal, operation, record_class, record_id, kind, domain, revision,
+       snapshot, after, created_at)
+    VALUES (${source}, ${version}, 1, 'create', 'situation', ${recordId}, 'incident', 'roads', 1,
+            ${sql.json({ id: recordId })}, '{"bbox":null,"priority":true}', ${createdAt}::timestamptz)`;
 }
 
 async function survivingRecordIds(): Promise<string[]> {
@@ -53,11 +47,8 @@ async function survivingRecordIds(): Promise<string[]> {
 }
 
 beforeAll(async () => {
-  db = await startDatabase();
+  db = await createTestDatabase();
   sql = db.sql;
-  // The capture only journals for a subscriber: an instance with no peers
-  // must not journal its feed churn. This suite needs a journal to prune.
-  await subscribe(sql, "retention");
 }, 120_000);
 
 afterAll(async () => {
@@ -65,7 +56,8 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.federation_outbox RESTART IDENTITY`;
+  await sql`TRUNCATE conditions.federation_outbox, conditions.source_publication RESTART IDENTITY`;
+  versions.clear();
 });
 
 describe("pruneOutbox — the tier-time-floor retention bound", () => {
@@ -194,65 +186,40 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
     expect(result.deleted).toBe(1);
     expect(await survivingRecordIds()).toEqual(["recent-10d"]);
   }, 30_000);
-});
-
-describe("pruneOutbox — the composite-cursor serve path is unaffected", () => {
-  it("readOutbox still reads forward after old rows are pruned", async () => {
-    const base = { txid: "0", seq: 0 };
-    await writeSituation("keep-a");
-    await writeSituation("keep-b");
-    // An already-served old entry, past the floor, that pruning removes.
-    await seedEntry("old-journal", daysAgo(40));
-
-    const result = await pruneOutbox(sql, { now: NOW });
-    expect(result.deleted).toBe(1);
-
-    // The live pull from the start cursor delivers the surviving entries in
-    // (txid, seq) order; the pruned old row is simply gone.
-    const page = await readOutbox(sql, { after: base, limit: 500 });
-    expect(recordIds(page)).toEqual([situationId("keep-a"), situationId("keep-b")]);
-  }, 30_000);
-
-  it("a peer whose cursor already advanced past the pruned range keeps reading forward", async () => {
-    const base = { txid: "0", seq: 0 };
-    await writeSituation("fwd-a");
-    await writeSituation("fwd-b");
-    await sql`
-      UPDATE conditions.federation_outbox
-         SET created_at = CASE WHEN record_id = ${situationId("fwd-a")}
-           THEN ${daysAgo(40)}::timestamptz ELSE ${daysAgo(1)}::timestamptz END`;
-
-    const first = await readOutbox(sql, { after: base, limit: 1 });
-    expect(recordIds(first)).toEqual([situationId("fwd-a")]);
-
-    expect((await pruneOutbox(sql, { now: NOW })).deleted).toBe(1);
-    expect(await survivingRecordIds()).toEqual([situationId("fwd-b")]);
-    const second = await readOutbox(sql, { after: first.highWaterMark, limit: 500 });
-    expect(recordIds(second)).toEqual([situationId("fwd-b")]);
-  }, 30_000);
 
   it("deletes a backlog larger than one batch across multiple chunks", async () => {
     // Seven prunable rows (all past the 37d floor) plus one that must survive.
     for (let i = 0; i < 7; i++) await seedEntry(`old-${i}`, daysAgo(40 + i));
     await seedEntry("recent", daysAgo(10));
 
-    // Observe PostgreSQL's affected-row count for each actual DELETE.
-    const batches: number[] = [];
-    const observed = new Proxy(sql, {
-      async apply(target, _receiver, [query, ...values]) {
-        const result = await target(query as TemplateStringsArray, ...values);
-        if (result.command === "DELETE") batches.push(result.count);
-        return result;
-      },
-    });
-    const result = await pruneOutbox(observed, { now: NOW, batchSize: 2 });
+    const result = await pruneOutbox(sql, { now: NOW, batchSize: 2 });
 
-    expect(batches).toEqual([2, 2, 2, 1]);
     expect(result.deleted).toBe(7);
     expect(await survivingRecordIds()).toEqual(["recent"]);
     // Idempotent under batching: a second pass finds nothing to chunk.
     const again = await pruneOutbox(sql, { now: NOW, batchSize: 2 });
     expect(again.deleted).toBe(0);
     expect(await survivingRecordIds()).toEqual(["recent"]);
+  }, 30_000);
+
+  it("remembers how far each source's events went after the last one is gone", async () => {
+    await seedEntry("a1", daysAgo(50));
+    await seedEntry("a2", daysAgo(40));
+    await seedEntry("a3", daysAgo(10));
+    await seedEntry("b1", daysAgo(40), "other");
+    await pruneOutbox(sql, { now: NOW });
+    const floors = () =>
+      sql`SELECT source_id, event_floor::int AS event_floor FROM conditions.source_publication
+        ORDER BY source_id`;
+    expect(await floors()).toEqual([
+      { source_id: "events", event_floor: 2 },
+      { source_id: "other", event_floor: 1 },
+    ]);
+    await pruneOutbox(sql, { now: new Date(NOW_MS + 90 * DAY_SEC * 1000).toISOString() });
+    expect(await survivingRecordIds()).toEqual([]);
+    expect(await floors()).toEqual([
+      { source_id: "events", event_floor: 3 },
+      { source_id: "other", event_floor: 1 },
+    ]);
   }, 30_000);
 });

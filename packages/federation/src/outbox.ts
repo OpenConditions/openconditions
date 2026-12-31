@@ -1,33 +1,32 @@
 /**
- * The federation outbox journal read (`conditions.federation_outbox`). The
- * journal is written by the database triggers on the record tables
- * (migration `record_outbox_capture`) in each change's own transaction, and
- * by the boot's reconcile of a source whose `restricted` flag flipped
- * (`reconcileFederation`), in the same shape; a peer pages it with a
- * COMPOSITE `(txid, seq)` cursor.
+ * The federation outbox journal read (`conditions.federation_outbox`): the
+ * events of the records this instance publishes, each written with its change
+ * by the publishing transaction (`SourcePublication` in the storage package),
+ * and by the boot's reconcile of a source whose `restricted` flag flipped. A
+ * reading has none, so a page never carries one.
  *
- * Each entry is one record change: its class, id, kind, domain and property
- * as columns, and the stored record (with a crowd report's evidence) as the
- * snapshot. A page carries what the outbox may carry of each
- * (`federatedSnapshot`: the reporter stripped, extras only from a source that
- * federates them; nothing of a source now restricted) and only what the
- * subscriber's filter keeps (`applyRecordFilter`). Delete entries carry the
- * reason and the revision the record ended at, and no record. A liveness entry says a source was polled
- * successfully (`journalSourceLiveness`); only a subscriber that asks for
- * them is served these, and none of a source now restricted.
+ * An entry holds the record as the public could see it at that change. It is
+ * checked again when it is read, against what the instance may tell now:
+ * extras only from a source that federates them, nothing of a source now
+ * restricted, only public licences, and only what the subscriber's filter
+ * keeps (`applyRecordFilter`). Delete entries carry the reason and the
+ * revision the record ended at, and no record. A liveness entry says a source
+ * was polled successfully (`journalSourceLiveness`); only a subscriber that
+ * asks for them is served these, and none of a source now restricted.
  *
- * WHY A COMPOSITE CURSOR (the gap-free ordering authority). `seq` (identity)
- * advances PER ROW, but `txid` (`pg_current_xact_id()`) is assigned at a
- * transaction's FIRST write and shared by all its rows. So an earlier-txid
- * multi-row write can hold HIGHER interleaved seqs than a later-txid concurrent
- * writer — e.g. R1 (txid 1000) writes seqs 10,12,14 and R2 (txid 1001) writes
- * 11,13. A bare `seq` cursor, even fenced by xmin, would serve R1's 10,12,14,
- * advance the reader to 14, and then permanently skip R2's 11,13 (both < 14)
- * once R2 commits. Ordering by `(txid, seq)` instead makes the cursor advance
- * in transaction order: no in-flight (higher-or-equal-txid) transaction's rows
- * can sort below the cursor's txid, so a later-committing row is always beyond
- * the composite cursor and is delivered on the next poll — never skipped.
- * Delivery order is `(txid, seq)`; only WITHIN one transaction is it seq order.
+ * THE CURSOR. The events of one source are ordered by its version and their
+ * ordinal, and no order holds between sources. A page spans every source, so
+ * it walks the journal by `(txid, seq)` instead: `seq` advances per row, but
+ * `txid` (`pg_current_xact_id()`) is assigned at a transaction's FIRST write
+ * and shared by all its rows, so an earlier-txid multi-row write can hold
+ * HIGHER interleaved seqs than a later-txid concurrent writer. A bare `seq`
+ * cursor, even fenced by xmin, would advance past the later writer's lower
+ * seqs and permanently skip them once it commits. By `(txid, seq)` no
+ * in-flight transaction's rows can sort below the cursor, so a later-committing
+ * row is always beyond it and is delivered on the next poll — never skipped.
+ * Delivery is complete, not ordered: a transaction that took its id before it
+ * waited for its source's lock is served before the one it waited for. A
+ * subscriber orders a record's changes by their revisions.
  *
  * A cursor belongs to one database history, which the journal's epoch names
  * (journal.ts); every page states it, and a page for a cursor this history has
@@ -40,12 +39,12 @@
  * cursor moving past it) and reported to the caller, never sent.
  */
 import { createHash } from "node:crypto";
+import { federatedSnapshot } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import {
   applyRecordFilter,
   type FederatedRecord,
-  federatedSnapshot,
   type OutboxEntry,
   type RecordFilter,
 } from "./record-filter.js";
@@ -113,8 +112,8 @@ export interface OutboxQuery {
   filter?: RecordFilter;
   /**
    * The PUSH-CHANNEL restriction: when set, the SQL scan returns ONLY priority
-   * entries (a situation that closes a road or all its lanes, or an incident)
-   * plus every delete — a retraction always propagates. The frontier
+   * entries (a situation that closes a road or all its lanes, or is an incident,
+   * or was before the change) plus every delete — a retraction always propagates. The frontier
    * ({@link OutboxPage.highWaterMark}) is then computed over the priority
    * subsequence, so a webhook/SSE channel's cursor advances ONLY across
    * priority entries and can never be advanced past a non-priority (but
@@ -220,12 +219,11 @@ interface JournalRow {
   seq: string;
   txid: string;
   operation: OutboxOperation | "liveness";
-  record_class: RecordClass;
+  record_class: RecordClass | null;
   record_id: string;
   canonical_id: string | null;
   kind: string;
   domain: string;
-  property: string | null;
   snapshot: FederatedRecord | { sourceId: string; polledAt: string; cadenceSec?: number } | null;
   tombstone_reason: string | null;
   revision: number | null;
@@ -241,7 +239,7 @@ interface JournalRow {
  * ends its copy.
  */
 function rowToEntry(row: JournalRow): OutboxEntry | undefined {
-  if (row.operation === "liveness") {
+  if (row.operation === "liveness" || row.record_class === null) {
     const stated = row.snapshot as { sourceId: string; polledAt: string; cadenceSec?: number };
     return row.restricted === false
       ? {
@@ -264,7 +262,6 @@ function rowToEntry(row: JournalRow): OutboxEntry | undefined {
     canonicalId: row.canonical_id,
     kind: row.kind,
     domain: row.domain,
-    ...(row.property === null ? {} : { property: row.property }),
     createdAt: row.created_at.toISOString(),
   };
   if (row.operation === "delete") {
@@ -350,7 +347,10 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
   // The push-channel restriction, applied AT SQL so the frontier is over the
   // priority subsequence (a delete always stays in the channel).
-  const priorityClause = q.priorityOnly ? sql`AND (o.operation = 'delete' OR o.priority)` : sql``;
+  const priorityClause = q.priorityOnly
+    ? sql`AND (o.operation = 'delete'
+    OR 'true' IN (o.before ->> 'priority', o.after ->> 'priority'))`
+    : sql``;
 
   // The tier-bounded backfill floor: only entries at or after this instant are
   // scanned. Composed with the cursor + fence, so within-floor gap-freeness holds.
@@ -359,11 +359,10 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
   const rows = await sql<JournalRow[]>`
     SELECT o.seq::text AS seq, o.txid::text AS txid, o.operation, o.record_class, o.record_id,
-           o.canonical_id, o.kind, o.domain, o.property, o.snapshot, o.tombstone_reason,
+           o.canonical_id, o.kind, o.domain, o.snapshot, o.tombstone_reason,
            o.revision, o.created_at, src.extras_federate, src.restricted
     FROM conditions.federation_outbox o
-    LEFT JOIN conditions.source src ON src.id = CASE o.operation
-      WHEN 'liveness' THEN o.record_id ELSE o.snapshot #>> '{provenance,sourceId}' END
+    LEFT JOIN conditions.source src ON src.id = o.source_id
     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
       ${priorityClause}

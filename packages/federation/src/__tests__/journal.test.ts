@@ -59,4 +59,6 @@ it("locks out writers in a separate statement before taking the delete snapshot"
   expect(statements[copy - 1]).toBe(
     "LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE",
   );
+  // In the order a writer takes them: its source's version, then its events.
+  expect(statements[copy - 3]).toBe("LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE");
 });

@@ -1,6 +1,9 @@
+import { REVISIONED_CLASSES } from "@openconditions/core/server";
 import {
   ensureObservationPartitions,
   retentionClasses,
+  type SelectionFacts,
+  syncEventPublication,
   syncSources,
   writeSnapshot,
 } from "@openconditions/storage";
@@ -28,19 +31,18 @@ interface JournalRow {
   record_id: string;
   operation: string;
   kind: string;
-  property: string | null;
-  priority: boolean;
-  revision: number | null;
+  before: SelectionFacts | null;
+  after: SelectionFacts | null;
+  revision: number;
   tombstone_reason: string | null;
 }
 
-async function journal(recordClass = "situation"): Promise<JournalRow[]> {
+async function journal(): Promise<JournalRow[]> {
   return sql<JournalRow[]>`
-    SELECT record_class, record_id, operation, kind, property, priority,
-           (snapshot ->> 'revision')::int AS revision, tombstone_reason
+    SELECT record_class, record_id, operation, kind, before, after, revision, tombstone_reason
     FROM conditions.federation_outbox
-    WHERE record_class = ${recordClass}
-    ORDER BY seq ASC`;
+    WHERE record_class IS NOT NULL
+    ORDER BY source_id, version, ordinal`;
 }
 
 /** One complete poll of the Autobahn feed, published as the ingest run does. */
@@ -149,29 +151,16 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.federation_outbox, conditions.federation_subscription, conditions.observation_latest CASCADE`;
-  // The capture journals only for a subscriber: an instance without peers
-  // must not journal its feed churn. This one wants every class, and names
-  // no observation property.
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, created_at, updated_at)
-    VALUES ('sub-capture', 'peer-capture', 'pull', now(), now())`;
+  await sql`TRUNCATE conditions.federation_outbox, conditions.federation_subscription,
+    conditions.observation_latest, conditions.source_publication CASCADE`;
+  await syncEventPublication(sql, REVISIONED_CLASSES);
 });
 
 afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-async function subscribeSpeed() {
-  await sql`
-      INSERT INTO conditions.federation_subscription
-        (id, peer_id, delivery_mode, filter, created_at, updated_at)
-      VALUES ('sub-speed', 'peer-speed', 'pull',
-        ${sql.json({ classes: ["observation"], properties: ["traffic.speed"] })}, now(), now())`;
-}
-
-describe("federation outbox capture through the ingest situation path", () => {
+describe("events through the ingest situation path", () => {
   it("journals a priority closure, skips an unchanged poll, then records its update and withdrawal", async () => {
     await poll([situationDraft("A46")], "2026-09-06T10:00:00.000Z");
     const created = await journal();
@@ -181,8 +170,8 @@ describe("federation outbox capture through the ingest situation path", () => {
         record_id: closureId,
         operation: "create",
         kind: "closure",
-        property: null,
-        priority: true,
+        before: null,
+        after: { bbox: expect.any(Array), priority: true },
         revision: 1,
         tombstone_reason: null,
       },
@@ -211,34 +200,28 @@ describe("federation outbox capture through the ingest situation path", () => {
       record_id: closureId,
       operation: "delete",
       kind: "closure",
-      revision: null,
+      revision: 3,
+      before: created[0]!.after,
+      after: null,
       tombstone_reason: "withdrawn",
     });
   }, 30_000);
 
-  it("journals no flow measurement for subscribers that do not name its property", async () => {
+  it("journals no flow measurement, though a subscription names its property", async () => {
+    await sql`
+      INSERT INTO conditions.federation_subscription
+        (id, peer_id, delivery_mode, filter, created_at, updated_at)
+      VALUES ('sub-speed', 'peer-speed', 'pull',
+        ${sql.json({ classes: ["observation"], properties: ["traffic.speed"] })}, now(), now())`;
     await flowReading(81, "2026-09-06T10:00:00.000Z");
     await flowReading(64, "2026-09-06T10:01:00.000Z");
-    expect(await journal("observation")).toEqual([]);
+    expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toEqual([]);
+    const [row] = await sql`SELECT publication_version::int AS version, value_num AS kph
+      FROM conditions.observation_latest`;
+    expect(row).toEqual({ version: 2, kph: 64 });
   }, 30_000);
 
-  it("journals a flow measurement once a subscription names its property", async () => {
-    await flowReading(64, "2026-09-06T10:01:00.000Z");
-    expect(await journal("observation")).toEqual([]);
-    await subscribeSpeed();
-    await flowReading(52, "2026-09-06T10:02:00.000Z");
-    expect(await journal("observation")).toEqual([
-      expect.objectContaining({
-        record_class: "observation",
-        operation: "update",
-        kind: "observation",
-        property: "traffic.speed",
-      }),
-    ]);
-  }, 30_000);
-
-  it("a restricted source's records never enter the federation outbox", async () => {
-    await subscribeSpeed();
+  it("a restricted source's records have no events, and neither has any reading", async () => {
     const restricted = "xx-restricted-events";
     await syncSources(sql, [
       {
@@ -255,18 +238,6 @@ describe("federation outbox capture through the ingest situation path", () => {
         freshnessWindowSec: 600,
       },
     ]);
-    // The subscriptions the capture needs exist, so an empty journal is the
-    // restriction's doing: one wants every class, one names the property.
-    const [wants] = await sql<
-      { situation: boolean; feature: boolean; offer: boolean; speed: boolean }[]
-    >`
-      SELECT conditions.federation_wants('situation') AS situation,
-             conditions.federation_wants('feature') AS feature,
-             conditions.federation_wants('offer') AS offer,
-             EXISTS (SELECT 1 FROM conditions.federation_subscription
-                      WHERE filter -> 'properties' ? 'traffic.speed') AS speed`;
-    expect(wants).toEqual({ situation: true, feature: true, offer: true, speed: true });
-
     const at = "2026-09-06T10:20:00.000Z";
     const journalOf = async (source: string) => {
       const summary = await writeSnapshot(
@@ -286,13 +257,8 @@ describe("federation outbox capture through the ingest situation path", () => {
          WHERE record_id LIKE ${`%:${source}:%`} ORDER BY record_class`;
       return rows.map((r) => r.record_class);
     };
-    // A source the catalogue does not restrict journals every class...
-    expect(await journalOf("xx-open-events")).toEqual([
-      "feature",
-      "observation",
-      "offer",
-      "situation",
-    ]);
+    // A source the catalogue does not restrict journals every class of record...
+    expect(await journalOf("xx-open-events")).toEqual(["feature", "offer", "situation"]);
     // ...and the restricted one none.
     expect(await journalOf(restricted)).toEqual([]);
   }, 30_000);
@@ -320,7 +286,7 @@ describe("source liveness through the ingest poll status", () => {
     const entries = () =>
       sql<{ operation: string; record_id: string; txid: string }[]>`
         SELECT operation, record_id, txid::text AS txid FROM conditions.federation_outbox
-         WHERE record_id = ${LIVE} OR record_id LIKE ${`%:${LIVE}:%`} ORDER BY txid, seq`;
+         WHERE source_id = ${LIVE} ORDER BY txid, seq`;
     const at = "2026-09-06T11:00:00.000Z";
     await upsertSourceStatus(sql, LIVE, { freshnessWindowSec: 600, outcome: "success" });
     expect(await entries()).toEqual([]);

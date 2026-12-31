@@ -5,6 +5,7 @@
  */
 import { type RecordClass, sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { publishSources, tombstoneRecords, writeRecord } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { ArchiveFile, ArchiveManifest } from "../archive.js";
 
@@ -147,38 +148,16 @@ export function ownSituation(local: string, opts: OwnSituationOptions = {}): Rec
   return sealed.value as Rec;
 }
 
-/**
- * Stores a sealed situation (insert, or a newer revision over the stored
- * one), so the outbox capture journals it as the write seam's store would.
- */
+/** Stores a sealed situation as its instance states it, whatever is stored, as the write seam does. */
 export async function storeSituation(sql: postgres.Sql, record: Rec): Promise<void> {
-  const provenance = record["provenance"] as Rec;
-  const location = record["location"] as Rec;
-  const validity = record["validity"] as Rec;
-  const severity = record["severity"] as Rec;
-  await sql`
-    INSERT INTO conditions.situation
-      (id, record, canonical_id, kind, type, domain, temporality, source_id, source_record_id,
-       origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
-       fetched_at, geom, severity, certainty, planned, validity_status, valid_from)
-    VALUES (
-      ${record["id"] as string}, ${sql.json(record as never)},
-      ${record["canonicalId"] as string}, ${record["kind"] as string},
-      ${record["type"] as string}, ${record["domain"] as string},
-      ${record["temporality"] as string}, ${provenance["sourceId"] as string},
-      ${provenance["recordId"] as string}, ${provenance["origin"] as string},
-      ${provenance["accessMode"] as string}, ${(provenance["privacy"] as Rec)["class"] as string},
-      ${provenance["instanceId"] as string}, ${record["revision"] as number},
-      ${record["recordedAt"] as string}, ${record["contentHash"] as string},
-      ${(record["freshness"] as Rec)["fetchedAt"] as string},
-      ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(location["geometry"])}), 4326),
-      ${severity["label"] as string}, ${record["certainty"] as string},
-      ${record["planned"] as boolean}, ${validity["status"] as string},
-      ${validity["start"] as string})
-    ON CONFLICT (id) DO UPDATE SET
-      record = EXCLUDED.record, revision = EXCLUDED.revision,
-      recorded_at = EXCLUDED.recorded_at, content_hash = EXCLUDED.content_hash,
-      geom = EXCLUDED.geom, tombstone_reason = NULL, tombstoned_at = NULL`;
+  const written = await writeRecord(
+    sql,
+    { stored: record, asStated: true },
+    { registry, instanceId: OWN_INSTANCE, now: record["recordedAt"] as string },
+  );
+  if (!["created", "updated", "restored"].includes(written.status)) {
+    throw new Error(JSON.stringify(written));
+  }
 }
 
 /** Tombstones a stored situation at its next revision, as the write seam does. */
@@ -188,26 +167,10 @@ export async function tombstoneSituation(
   reason: string,
   at = new Date().toISOString(),
 ): Promise<void> {
-  await sql`
-    UPDATE conditions.situation
-    SET record = record || jsonb_build_object(
-          'tombstone', jsonb_build_object('reason', ${reason}::text, 'at', ${at}::text),
-          'revision', revision + 1, 'recordedAt', ${at}::text),
-        revision = revision + 1, recorded_at = ${at}::timestamptz,
-        tombstone_reason = ${reason}, tombstoned_at = ${at}::timestamptz
-    WHERE id = ${id}`;
-}
-
-/**
- * A pull subscription wanting every class: the capture only journals for a
- * subscriber, so a suite that reads the journal registers one first.
- */
-export async function subscribeAll(sql: postgres.Sql, id: string): Promise<void> {
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, created_at, updated_at)
-    VALUES (${id}, ${`peer-${id}`}, 'pull', now(), now())
-    ON CONFLICT (id) DO NOTHING`;
+  const source = id.split(":")[2]!;
+  await publishSources(sql, [source], (publication) =>
+    tombstoneRecords(publication, source, "situation", [id], reason, { registry, now: at }),
+  );
 }
 
 /**

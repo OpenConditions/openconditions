@@ -17,7 +17,6 @@ import {
   setOutboxAge,
   situationId,
   storeSituation,
-  subscribeAll,
 } from "./record-fixtures.js";
 import { responseVerifier, signedGet } from "./signed-requests.js";
 
@@ -47,7 +46,6 @@ const ids = (page: { orderedItems: RecordOutboxEntry[] }) =>
 
 beforeAll(async () => {
   sql = await dedicatedDatabase(resources, "backfill-route.integration.test", { max: 4 });
-  await subscribeAll(sql, "sub-backfill-route");
 
   const now = new Date().toISOString();
   tier1Peer = await generateInstanceKey(now);

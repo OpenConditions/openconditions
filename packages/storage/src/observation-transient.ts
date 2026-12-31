@@ -1,6 +1,6 @@
 import { historyRowOf, seriesKeyOf } from "@openconditions/core";
 import { historyEligible } from "@openconditions/model";
-import { insertRows, type Sql, upsertClause, writeBatches } from "./bulk.js";
+import { insertRows, writeBatches } from "./bulk.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
 import {
   captureContributorReceipts,
@@ -24,6 +24,8 @@ import {
   type Transient,
 } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import type { SourcePublication } from "./publication.js";
+import { upsertSeries } from "./published-rows.js";
 import type { Rejection } from "./write-records.js";
 
 /**
@@ -37,7 +39,8 @@ import type { Rejection } from "./write-records.js";
  * series.
  */
 export async function writeTransient(
-  tx: Sql,
+  publication: SourcePublication,
+  sourceId: string,
   readings: readonly Transient[],
   ctx: ObservationWriteContext,
   counts: ObservationCounts,
@@ -46,6 +49,7 @@ export async function writeTransient(
   receipts: ReceiptCache,
 ): Promise<void> {
   if (readings.length === 0) return;
+  const { tx } = publication;
   const now = Date.parse(ctx.now);
   const covers = partitionCoverage(now);
   const seriesRows: Rec[] = [];
@@ -91,14 +95,16 @@ export async function writeTransient(
     "subject_key" | "property" | "qualifier_key" | "source_id",
     string
   >;
-  const written = await insertRows<Written>(
-    tx,
-    "observation_latest",
+  const { rows: written } = await upsertSeries<Written>(
+    publication,
+    sourceId,
+    SERIES_KEY,
     SERIES_COLUMNS,
     seriesRows,
-    `${upsertClause(SERIES_KEY, SERIES_COLUMNS)}
-       WHERE observation_latest.effective_from < excluded.effective_from`,
-    "series_id, subject_key, property, qualifier_key, source_id",
+    {
+      where: "observation_latest.effective_from < excluded.effective_from",
+      returning: "series_id, subject_key, property, qualifier_key, source_id",
+    },
   );
   // A series that already held its reading takes the receipt. A day of
   // detections, rows whole and in one statement, outgrows a string.

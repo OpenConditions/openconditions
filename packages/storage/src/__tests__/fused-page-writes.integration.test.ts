@@ -16,6 +16,7 @@ import { afterAll, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { refreshFused } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { openSourcePublication } from "../publication.js";
 import { syncSources } from "../sources.js";
 import { writeObservationsIn } from "../write-observations.js";
 import { type Rejection, writeSnapshotIn } from "../write-records.js";
@@ -220,9 +221,15 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
         complete: false,
         now: new Date(start).toISOString(),
       };
-      const measured = (tx: postgres.TransactionSql) => (arm === "reference" ? reference(tx) : tx);
-      const seed = await sql.begin((tx) =>
-        writeSnapshotIn(measured(tx), fuel, { features, observations: states(fuel, 0) }, ctx),
+      const measured = (tx: postgres.TransactionSql) =>
+        arm === "reference" ? (reference(tx) as postgres.TransactionSql) : tx;
+      const seed = await sql.begin(async (tx) =>
+        writeSnapshotIn(
+          await openSourcePublication(measured(tx), [fuel]),
+          fuel,
+          { features, observations: states(fuel, 0) },
+          ctx,
+        ),
       );
       expect(seed.rejected).toEqual([]);
       const canonical = (
@@ -235,9 +242,16 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
           now = new Date(cycleTime(cycle)).toISOString();
         return sql.begin(async (raw) => {
           const tx = measured(raw);
-          await writeObservationsIn(tx, fuel, states(fuel, cycle), { ...ctx, now }, rejected);
+          const publication = await openSourcePublication(tx, [fuel, restricted]);
           await writeObservationsIn(
-            tx,
+            publication,
+            fuel,
+            states(fuel, cycle),
+            { ...ctx, now },
+            rejected,
+          );
+          await writeObservationsIn(
+            publication,
             restricted,
             states(restricted, cycle),
             { ...ctx, now },
@@ -256,9 +270,9 @@ it.runIf(process.env["OC_RUN_FUSED_WRITE_BENCHMARK"] === "1")(
       await fuelPoll(0);
       const primary = async (cycle: number, drafts = lookupDrafts(rows, cycle, { indices })) => {
         const rejected: Rejection[] = [];
-        const count = await sql.begin((tx) =>
+        const count = await sql.begin(async (tx) =>
           writeObservationsIn(
-            measured(tx),
+            await openSourcePublication(measured(tx), ["nl-ndw-flow"]),
             "nl-ndw-flow",
             drafts,
             { ...ctx, now: new Date(cycleTime(cycle)).toISOString() },

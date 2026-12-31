@@ -4,11 +4,16 @@ import { pruneOutbox } from "../outbox-retention.js";
 
 it("terminates with a positive batch limit even when the override is less than one", async () => {
   const limits: number[] = [];
-  const sql = (_parts: TemplateStringsArray, _cutoff: string, limit: number) => {
+  const query = (parts: TemplateStringsArray, ...values: unknown[]) => {
+    if (parts[0]?.includes("SELECT DISTINCT source_id")) return [{ source_id: "events" }];
+    if (!parts[0]?.includes("DELETE")) return [];
     if (limits.length > 1) throw new Error("pruning continued after an empty batch");
-    limits.push(limit);
-    return { count: limits.length === 1 ? Math.min(1, limit) : 0 };
+    limits.push(values.at(-1) as number);
+    return limits.length === 1 ? [{ version: "1" }] : [];
   };
+  const sql = Object.assign(query, {
+    begin: async (work: (tx: typeof query) => Promise<unknown>) => work(query),
+  });
   const result = await pruneOutbox(sql as unknown as postgres.Sql, {
     now: "2026-07-15T00:00:00.000Z",
     batchSize: 0.5,

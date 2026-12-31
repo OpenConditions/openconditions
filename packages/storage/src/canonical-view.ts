@@ -33,6 +33,8 @@ import {
 import { deleteSeriesHistory } from "./observation-partitions.js";
 import { keyString } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import { CROWD_SOURCE_ID, type SourcePublication } from "./publication.js";
+import { removeRows } from "./published-rows.js";
 import { seriesRowOf } from "./write-observations.js";
 
 type Rec = Record<string, unknown>;
@@ -123,10 +125,11 @@ const decided = (l: LinkRow) => l.status === "rejected" || l.decided_by !== null
  * {@link rekeyCrowdSeries}); its fused rows are the caller's to recompute.
  */
 export async function relinkFeatures(
-  tx: Sql,
+  publication: SourcePublication,
   registry: Registry,
   opts: RelinkOptions,
 ): Promise<RelinkResult> {
+  const { tx } = publication;
   const result: RelinkResult = {
     canonicalIds: [],
     kindOf: new Map(),
@@ -287,7 +290,7 @@ export async function relinkFeatures(
     return kept !== undefined && jcs(kept.components) !== jcs(r.components);
   });
   const moved = await rekeyCrowdSeries(
-    tx,
+    publication,
     registry,
     [...vanished, ...rekeyed].map((r) => ({
       canonicalFeatureId: r.canonical_feature_id,
@@ -415,7 +418,7 @@ async function connected(
  * subject already holds a crowd row, the later reading stays.
  */
 export async function rekeyCrowdSeries(
-  tx: Sql,
+  publication: SourcePublication,
   registry: Registry,
   former: readonly CanonicalRow[],
   current: readonly CanonicalRow[],
@@ -426,7 +429,8 @@ export async function rekeyCrowdSeries(
   // Crowd rows are the crowd's to write: under its lock, a report resolved
   // against the former cluster before this relink lands before the move
   // reads the rows, and one resolved after it sees the new clusters.
-  await tx`SELECT pg_advisory_xact_lock(hashtext('crowd'))`;
+  await publication.includeCrowd();
+  const { tx } = publication;
   const holding = new Map<string, CanonicalRow>();
   for (const c of current) for (const m of c.memberIds) holding.set(m, c);
   const old = new Map(former.map((v) => [v.canonicalFeatureId, v]));
@@ -518,10 +522,13 @@ export async function rekeyCrowdSeries(
     winners.set(key, { series: s, move });
   }
   if (drop.length > 0) {
-    const records = await tx<{ id: string }[]>`
-      DELETE FROM conditions.observation_latest
-       WHERE series_id = ANY(${drop}::bigint[])
-      RETURNING crowd_record_id AS id`;
+    const records = await removeRows<{ id: string }>(
+      publication,
+      CROWD_SOURCE_ID,
+      "observation_latest",
+      drop,
+      { ended: false, returning: "crowd_record_id AS id" },
+    );
     await deleteSeriesHistory(tx, drop);
     const ids = records.map((r) => r.id);
     await tx`
@@ -547,7 +554,8 @@ export async function rekeyCrowdSeries(
     return [{ seriesId: s.series_id, oldId: s.record["id"] as string, row }];
   });
   // Two winning components may swap keys. Free the keys and record ids
-  // inside the transaction before assigning any of their destinations.
+  // inside the transaction before assigning any of their destinations. No
+  // reader ever sees them, so the version is the move's alone.
   if (moves.length > 1) {
     await tx`
       UPDATE conditions.observation_latest SET subject_key = 'rekey:' || series_id
@@ -560,14 +568,18 @@ export async function rekeyCrowdSeries(
   }
   for (const { seriesId, oldId, row } of moves) {
     const newId = row["crowd_record_id"] as string;
-    await tx`
+    await publication.write(
+      CROWD_SOURCE_ID,
+      (version) => tx`
       UPDATE conditions.observation_latest
-         SET subject_key = ${row["subject_key"] as string}, feature_id = ${row["feature_id"] as string},
+         SET publication_version = ${version}, selection_version = ${version},
+             subject_key = ${row["subject_key"] as string}, feature_id = ${row["feature_id"] as string},
              component_key = ${row["component_key"] as string | null}, reading = ${tx.json(row["reading"] as never)},
              template = ${tx.json(row["template"] as never)},
              template_hash = ${row["template_hash"] as string},
              crowd_record_id = ${newId}, updated_at = ${ctx.now}
-       WHERE series_id = ${seriesId}::bigint`;
+       WHERE series_id = ${seriesId}::bigint`,
+    );
     await moveEvidence(tx, oldId, newId);
     out.moved++;
   }
@@ -636,12 +648,13 @@ export interface CanonicalTouch {
  * take them in an order another writer can wait on in a cycle.
  */
 export async function updateCanonicalView(
-  tx: Sql,
+  publication: SourcePublication,
   registry: Registry,
   touch: CanonicalTouch,
   ctx: { instanceId: string; now: string },
 ): Promise<void> {
-  const relinked = await relinkFeatures(tx, registry, {
+  const { tx } = publication;
+  const relinked = await relinkFeatures(publication, registry, {
     featureIds: touch.featureIds,
     instanceId: ctx.instanceId,
     now: ctx.now,

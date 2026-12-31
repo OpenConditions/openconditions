@@ -103,7 +103,7 @@ it("migrating after the conditions schema was dropped recreates every table", as
   }
 }, 120_000);
 
-it("after a fresh migrate, segment_flow, the helper functions, the four capture triggers and the reporter strip exist", async () => {
+it("after a fresh migrate, segment_flow, the helper functions and the reporter strip exist", async () => {
   const db = await createTestDatabase();
   try {
     const functions = await db.sql<{ name: string }[]>`
@@ -111,14 +111,8 @@ it("after a fresh migrate, segment_flow, the helper functions, the four capture 
       WHERE n.nspname = 'conditions' ORDER BY 1`;
     expect(functions.map((f) => f.name)).toEqual([
       "federation_is_own",
-      "federation_journal_tombstone",
       "federation_may_carry",
-      "federation_observation_capture",
-      "federation_record_capture",
-      "federation_situation_capture",
-      "federation_situation_priority",
       "federation_situation_snapshot",
-      "federation_wants",
       "federation_was_shared",
       "flow_credit",
       "flow_credit_licensing",
@@ -141,18 +135,8 @@ it("after a fresh migrate, segment_flow, the helper functions, the four capture 
     const [tile] = await db.sql<{ body: string }[]>`
       SELECT pg_get_functiondef('conditions.segment_flow(integer,integer,integer,json)'::regprocedure) AS body`;
     expect(tile!.body).toContain(await customFunctionBody("segment_flow"));
-    const capture = await db.sql<{ relation: string; fn: string }[]>`
-      SELECT tgrelid::regclass::text AS relation, tgfoid::regproc::text AS fn FROM pg_trigger
-      WHERE tgname = 'federation_capture' ORDER BY 1`;
-    expect(capture).toEqual([
-      { relation: "conditions.feature", fn: "conditions.federation_record_capture" },
-      {
-        relation: "conditions.observation_latest",
-        fn: "conditions.federation_observation_capture",
-      },
-      { relation: "conditions.offer", fn: "conditions.federation_record_capture" },
-      { relation: "conditions.situation", fn: "conditions.federation_situation_capture" },
-    ]);
+    // Changes are journalled by the writers alone.
+    expect(await db.sql`SELECT 1 FROM pg_trigger WHERE tgname = 'federation_capture'`).toEqual([]);
     const strip = await db.sql<{ relation: string; fn: string }[]>`
       SELECT tgrelid::regclass::text AS relation, tgfoid::regproc::text AS fn FROM pg_trigger
       WHERE tgname = 'reporter_strip_key'`;

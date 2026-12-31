@@ -1,6 +1,8 @@
 import type { ObservationRevision } from "@openconditions/ingest-framework";
 import { contentHash, jcs } from "@openconditions/model";
-import { insertRows, type Sql, updateRows, upsertClause, writeBatches } from "./bulk.js";
+import { insertRows, type Sql, upsertClause, writeBatches } from "./bulk.js";
+import type { SourcePublication } from "./publication.js";
+import { updateSeries } from "./published-rows.js";
 import type { SnapshotDrafts, WriteContext } from "./write-records.js";
 
 type Rec = Record<string, unknown>;
@@ -80,13 +82,14 @@ async function loadDistinctRevisions(
   return new Map(held.map((r) => [`${r.feature_id}/${r.property}`, r]));
 }
 
-/** Called only under the source publication lock; the authority survives process/cache restarts. */
+/** The authority is stored, so it survives process and cache restarts. */
 export async function applyObservationRevisions(
-  tx: Sql,
+  publication: SourcePublication,
   source: string,
   observations: readonly Rec[],
   ctx: WriteContext,
 ) {
+  const { tx } = publication;
   const blocked = new Set<string>();
   const invalidated: { featureId: string; property: string }[] = [];
   let ended = 0;
@@ -103,10 +106,9 @@ export async function applyObservationRevisions(
          AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)
        ORDER BY series_id FOR UPDATE`;
     // Hash the complete record, but retain each row's compact or legacy layout.
-    await updateRows(
-      tx,
-      "observation_latest",
-      { name: "series_id", type: "bigint" },
+    await updateSeries(
+      publication,
+      source,
       [
         { name: "reading", type: "jsonb" },
         { name: "expires_at", type: "timestamptz" },

@@ -18,9 +18,9 @@
  */
 
 import type { EvidenceState, Registry } from "@openconditions/model";
-import { tombstoneRecords } from "@openconditions/storage";
+import { CROWD_SOURCE_ID, tombstoneRecords } from "@openconditions/storage";
 import type postgres from "postgres";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { applyExternalResolution } from "../reputation/resolve.js";
 
 type Sql = postgres.Sql;
@@ -58,7 +58,7 @@ export async function acceptSituation(
   now: string,
 ): Promise<DecisionOutcome> {
   return sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    const publication = await publishCrowd(tx);
     const row = await loadLocked(tx, id);
     if (row === null) return { code: 404, error: "situation not found" };
     if (
@@ -74,12 +74,11 @@ export async function acceptSituation(
     };
     if (row.origin === "crowd") {
       const resolution = await applyExternalResolution(
-        sql,
+        publication,
         registry,
         id,
         { source: "reviewer", outcome: "confirmed" },
         now,
-        tx,
       );
       if (resolution !== null) state = resolution;
     }
@@ -95,7 +94,7 @@ export async function rejectSituation(
   now: string,
 ): Promise<DecisionOutcome> {
   return sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    const publication = await publishCrowd(tx);
     const row = await loadLocked(tx, id);
     if (row === null) return { code: 404, error: "situation not found" };
     if (row.tombstoned) return { code: 409, error: "situation already ended" };
@@ -106,15 +105,17 @@ export async function rejectSituation(
       };
     }
     const resolution = await applyExternalResolution(
-      sql,
+      publication,
       registry,
       id,
       { source: "reviewer", outcome: "rejected" },
       now,
-      tx,
     );
     await tx`UPDATE conditions.situation SET flagged_at = NULL WHERE id = ${id}`;
-    await tombstoneRecords(tx, "situation", [id], "rejected", { registry, now });
+    await tombstoneRecords(publication, CROWD_SOURCE_ID, "situation", [id], "rejected", {
+      registry,
+      now,
+    });
     return {
       code: 200,
       record: { class: "situation", id },

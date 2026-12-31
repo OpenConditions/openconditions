@@ -1,289 +1,177 @@
-import type { RevisionedClass } from "@openconditions/core/server";
+import { REVISIONED_CLASSES, type RevisionedClass } from "@openconditions/core/server";
 import type postgres from "postgres";
-import type { Sql } from "./bulk.js";
 import { isLockTimeout } from "./db-timeouts.js";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
+import { publishSources, type SourcePublication } from "./publication.js";
 
 export interface FederationReconcileOptions {
-  /** Records (or series) scanned per transaction; default 500. */
+  /** Records scanned per transaction; default 500. */
   batchSize?: number;
   /** Stops the reconcile before its next batch. */
   signal?: AbortSignal;
   /** Called once the sources to reconcile are listed. */
   onStart?: (plan: { sources: string[] }) => void;
-  /** Called after each committed batch, with the entries journalled so far. */
+  /** Called after each committed batch, with the events journalled so far. */
   onBatch?: (progress: { source: string; journalled: number }) => void;
 }
 
 export interface FederationReconcileCounts {
-  /** The sources whose flag differed from the one the outbox reflects, in id order. */
+  /** The sources whose rights differed from the ones the journal reflects, in id order. */
   sources: string[];
-  /** Outbox entries journalled. */
+  /** Events journalled. */
   journalled: number;
-  /** Of the sources, the ones the outbox now reflects, in id order. */
+  /** Of the sources, the ones the journal now reflects, in id order. */
   settled: string[];
 }
 
-const RECORD_CLASSES: readonly RevisionedClass[] = ["feature", "situation", "offer"];
-
-/** The class's latest journal entry of record `r`, as `last.operation`. */
-const lastEntry = (cls: string, id: string) => `
-  LEFT JOIN LATERAL (
-    SELECT o.operation FROM conditions.federation_outbox o
-     WHERE o.record_class = '${cls}' AND o.record_id = ${id}
-     ORDER BY o.seq DESC LIMIT 1) last ON true`;
-
-/**
- * Journals a delete for each record of the page a peer may hold
- * (`federation_was_shared`, the rule an erasure's capture applies too) and
- * not yet retracted: its latest entry is a change, or it has none while a
- * subscription wants the class and it was stored by the time its source
- * turned restricted (its entries may have been pruned). A record stored
- * since, by a poll before or during the reconcile, is never journalled. An
- * ended record's delete carries its own reason; a live one's is
- * `withdrawn`, at the revision it stays at here, which its creates carry
- * again should the source turn public. An erasure removes the record's
- * earlier changes, as its capture does.
- */
-async function retract(tx: Sql, cls: RevisionedClass, ids: readonly string[]): Promise<number> {
-  const [row] = await tx.unsafe<{ n: number }[]>(
-    `WITH due AS (
-       SELECT r.id, r.canonical_id, r.kind, r.domain, r.revision,
-              COALESCE(r.tombstone_reason, 'withdrawn') AS reason
-         FROM conditions.${cls} r ${lastEntry(cls, "r.id")}
-        WHERE r.id = ANY($1::text[])
-          AND conditions.federation_is_own(r.record, r.access_mode)
-          AND last.operation IS DISTINCT FROM 'delete'
-          AND conditions.federation_was_shared('${cls}', r.id, r.created_at, r.source_id)
-     ), journalled AS (
-       INSERT INTO conditions.federation_outbox
-         (operation, record_class, record_id, canonical_id, kind, domain, tombstone_reason,
-          revision)
-       SELECT 'delete', '${cls}', id, canonical_id, kind, domain, reason, revision FROM due
-       RETURNING record_id, tombstone_reason
-     ), erased AS (
-       DELETE FROM conditions.federation_outbox o USING journalled j
-        WHERE j.tombstone_reason = 'rights_revoked' AND o.record_class = '${cls}'
-          AND o.record_id = j.record_id AND o.operation <> 'delete'
-     )
-     SELECT count(*)::int AS n FROM journalled`,
-    [ids as string[]],
-  );
-  return row?.n ?? 0;
-}
-
-/**
- * Journals a create for each live record of the page the outbox may carry,
- * as the capture writes it, while a subscription wants the class, unless its
- * latest entry is already a change (journalled since the flip, or by an
- * earlier run).
- */
-async function publish(tx: Sql, cls: RevisionedClass, ids: readonly string[]): Promise<number> {
-  const situation = cls === "situation";
-  const rows = await tx.unsafe(
-    `INSERT INTO conditions.federation_outbox
-       (operation, record_class, record_id, canonical_id, kind, domain, priority, snapshot)
-     SELECT 'create', '${cls}', r.id, r.canonical_id, r.kind, r.domain,
-            ${situation ? "conditions.federation_situation_priority(r.kind, r.record)" : "false"},
-            ${situation ? "conditions.federation_situation_snapshot(r)" : "r.record"}
-       FROM conditions.${cls} r ${lastEntry(cls, "r.id")}
-      WHERE r.id = ANY($1::text[])
-        AND r.tombstoned_at IS NULL
-        AND conditions.federation_may_carry(r.record, r.access_mode, r.source_id)
-        AND conditions.federation_wants('${cls}')
-        AND (last.operation IS NULL OR last.operation = 'delete')`,
-    [ids as string[]],
-  );
-  return rows.count;
-}
-
-/**
- * Journals a create of each series' current reading the outbox may carry,
- * as the capture writes it, for a subscription naming its property. An
- * expired reading is left out: it states nothing current.
- */
-async function publishReadings(tx: Sql, seriesIds: readonly number[]): Promise<number> {
-  const rows = await tx`
-    INSERT INTO conditions.federation_outbox
-      (operation, record_class, record_id, canonical_id, kind, domain, property, snapshot)
-    SELECT 'create', 'observation', x.rec ->> 'id', x.rec ->> 'canonicalId', 'observation',
-           x.rec ->> 'domain', x.property, x.rec
-      FROM (SELECT l.property, conditions.observation_record(l.template, l.reading) AS rec
-              FROM conditions.observation_latest l
-             WHERE l.series_id = ANY(${seriesIds as number[]}::bigint[])
-               AND l.source_id NOT IN ('@fused', '@fused-public', 'crowd')
-               AND (l.expires_at IS NULL OR l.expires_at > now())
-               AND EXISTS (
-                 SELECT 1 FROM conditions.federation_subscription s
-                  WHERE s.expires_at > statement_timestamp()
-                    AND s.filter -> 'properties' ? l.property
-                    AND (NOT (s.filter ? 'classes') OR s.filter -> 'classes' ? 'observation'))
-               AND conditions.federation_may_carry(l.template, l.access_mode, l.source_id)) x
-      LEFT JOIN LATERAL (
-        SELECT o.operation FROM conditions.federation_outbox o
-         WHERE o.record_class = 'observation' AND o.record_id = x.rec ->> 'id'
-         ORDER BY o.seq DESC LIMIT 1) last ON true
-     WHERE last.operation IS NULL OR last.operation = 'delete'`;
-  return rows.count;
-}
-
 interface JournalPage {
-  ids: string[] | number[];
+  /** The position of the last record scanned; none when the class is done. */
+  next: number | undefined;
   journalled: number;
 }
 
-/** One ordered page under the caller's source lock. Only a seed skips tombstones. */
+/**
+ * Journals one page of a source's records of a class, in the order they were
+ * inserted. `publish` creates each live record whose latest event is not a
+ * change, as its capture would have; `retract` deletes each record a peer may
+ * hold (`federation_was_shared`) and has not been told the end of, for the
+ * reason it ended here or else `withdrawn`, at the revision it stays at.
+ */
 async function journalPage(
-  tx: Sql,
+  publication: SourcePublication,
   source: string,
-  unit: RevisionedClass | "observation",
-  mode: "seed" | "publish" | "retract",
-  after: string | number | undefined,
+  cls: RevisionedClass,
+  mode: "publish" | "retract",
+  after: number,
   size: number,
 ): Promise<JournalPage> {
-  if (unit === "observation") {
-    const series = await tx<{ series_id: string }[]>`
-      SELECT series_id FROM conditions.observation_latest
-       WHERE source_id = ${source} AND series_id > ${after ?? 0}
-       ORDER BY series_id LIMIT ${size}`;
-    const ids = series.map((s) => Number(s.series_id));
-    return { ids, journalled: await publishReadings(tx, ids) };
-  }
-  const records = await tx.unsafe<{ id: string }[]>(
-    `SELECT id FROM conditions.${unit}
-      WHERE source_id = $1 AND id > $2 ${mode === "seed" ? "AND tombstoned_at IS NULL" : ""}
-      ORDER BY id LIMIT $3`,
-    [source, after ?? "", size],
+  const record = cls === "situation" ? "conditions.federation_situation_snapshot(r)" : "r.record";
+  const rows = await publication.tx.unsafe<
+    { position: string; record: Record<string, unknown>; last: string | null }[]
+  >(
+    `SELECT r.position::text AS position, ${record} AS record,
+            (SELECT o.operation FROM conditions.federation_outbox o
+              WHERE o.record_class = '${cls}' AND o.record_id = r.id
+              ORDER BY o.seq DESC LIMIT 1) AS last
+       FROM conditions.${cls} r
+      WHERE r.source_id = $1 AND r.position > $2
+        ${mode === "publish" ? "AND r.tombstoned_at IS NULL" : ""}
+      ORDER BY r.position LIMIT $3`,
+    [source, after, size],
   );
-  const ids = records.map((r) => r.id);
   const journalled =
-    mode === "retract" ? await retract(tx, unit, ids) : await publish(tx, unit, ids);
-  return { ids, journalled };
+    mode === "publish"
+      ? await publication.journal(
+          source,
+          cls,
+          rows
+            .filter((r) => r.last === null || r.last === "delete")
+            .map((r) => ({ before: undefined, after: r.record })),
+        )
+      : await publication.retract(
+          source,
+          cls,
+          rows
+            .filter((r) => r.last !== "delete")
+            .map((r) => ({ before: r.record, after: r.record })),
+        );
+  const last = rows.at(-1);
+  return {
+    next: rows.length < size || last === undefined ? undefined : Number(last.position),
+    journalled,
+  };
 }
 
 /**
- * Brings the federation outbox up to each source's current `restricted`
- * flag. A source is reconciled when its flag differs from the one the
- * outbox reflects (`federation_restricted`), because a catalogue sync
- * flipped it or an earlier reconcile did not finish, or when an earlier
- * reconcile journalled part of its records (`federation_pending`): even if a
- * flip back since made the basis match the flag again, those records are
- * brought to the flag. Toward the flag:
+ * Brings what is published of each source up to its current `restricted`
+ * flag. A source is reconciled when its flag differs from the one its
+ * publication reflects (`source_publication.restricted`), because a catalogue
+ * sync flipped it or an earlier reconcile did not finish, or when an earlier
+ * reconcile journalled part of its records (`pending`): even if a flip back
+ * since made the two agree again, those records are brought to the flag.
+ * Toward the flag:
  *  - turned restricted, a delete is journalled for each record a peer may
- *    hold, so subscribers end their copies. A reading has none: subscribers
- *    keep no tombstone of an observation, and the outbox withholds a
- *    restricted source's earlier changes (`readOutbox`);
- *  - turned public, a create is journalled for each live record and each
- *    series' current reading, as the capture would have written them.
- * An on-demand answer or a peer's record is never journalled, either way,
- * nor anything while no subscription wants it. A source with no basis yet
- * was added since the basis was introduced, so it has nothing journalled to
- * correct: it settles under its flag at once.
+ *    hold, so subscribers end their copies;
+ *  - turned public, a create is journalled for each live record of the
+ *    classes that have events.
+ * Either way the source takes a version no earlier one can be compared with
+ * ({@link SourcePublication.reset}): who may see its rows and readings changed
+ * though none of them was written. An on-demand answer or a peer's record is
+ * never journalled. A source never published has nothing to correct.
  *
- * Each source's records are journalled one page per transaction, under the
- * source's advisory lock, so no poll's capture interleaves with a page. The
- * first page marks the source pending; the transaction of its last page
- * records its basis and clears the mark. A reconcile stopped or failed
- * part-way resumes at the next call: a record whose latest entry already
- * says what the flag asks is skipped, and a settled source is not listed
- * again. The flag is the one read at the listing: a sync in between leaves
- * the source to reconcile again.
+ * Each source's records are journalled one page per transaction, so no poll
+ * interleaves with a page. The first page marks the source pending; the
+ * transaction of its last page records its flag and clears the mark. A
+ * reconcile stopped or failed part-way resumes at the next call: a record
+ * whose latest event already says what the flag asks is skipped, and a
+ * settled source is not listed again. The flag is the one read at the
+ * listing: a sync in between leaves the source to reconcile again.
  */
 export async function reconcileFederation(
   sql: postgres.Sql,
   opts: FederationReconcileOptions = {},
 ): Promise<FederationReconcileCounts> {
   const size = maintenanceBatchSize(opts.batchSize);
-  const counts: FederationReconcileCounts = { sources: [], journalled: 0, settled: [] };
-  const flips = await sql<
-    { id: string; restricted: boolean; basis: boolean | null; pending: boolean }[]
-  >`
-    SELECT id, restricted, federation_restricted AS basis, federation_pending AS pending
-      FROM conditions.source
-     WHERE federation_restricted IS DISTINCT FROM restricted OR federation_pending
-     ORDER BY id`;
-  counts.sources = flips.map((f) => f.id);
+  const flips = await sql<{ id: string; restricted: boolean }[]>`
+    SELECT s.id, s.restricted
+      FROM conditions.source s
+      JOIN conditions.source_publication p ON p.source_id = s.id
+     WHERE p.restricted <> s.restricted OR p.pending
+     ORDER BY s.id`;
+  const counts: FederationReconcileCounts = {
+    sources: flips.map((f) => f.id),
+    journalled: 0,
+    settled: [],
+  };
   opts.onStart?.({ sources: counts.sources });
-  const settled = new Set<string>();
-  const settle = async (tx: Sql, sources: readonly { id: string; restricted: boolean }[]) => {
-    if (sources.length === 0) return;
-    const basis = sources.map(({ id, restricted }) => ({ id, restricted }));
-    // Row locks in id order before the update, so two reconciles settling
-    // overlapping sources never wait on each other in a cycle.
-    await tx`
-      SELECT id FROM conditions.source
-       WHERE id = ANY(${basis.map((b) => b.id)}::text[])
-       ORDER BY id FOR NO KEY UPDATE`;
-    await tx`
-      UPDATE conditions.source s
-         SET federation_restricted = b.restricted, federation_pending = false
-        FROM jsonb_to_recordset(${tx.json(basis)}) AS b(id text, restricted boolean)
-       WHERE s.id = b.id`;
-    for (const b of basis) settled.add(b.id);
-  };
-  // In listing order, as `sources`.
-  const done = () => {
-    counts.settled = counts.sources.filter((id) => settled.has(id));
-    return counts;
-  };
-  const stopped = () => opts.signal?.aborted === true;
-  if (stopped()) return done();
-  const unjournalled = (f: (typeof flips)[number]) => f.basis === null && !f.pending;
-  await sql.begin((tx) => settle(tx, flips.filter(unjournalled)));
-  for (const flip of flips.filter((f) => !unjournalled(f))) {
-    const units = flip.restricted ? RECORD_CLASSES : [...RECORD_CLASSES, "observation" as const];
+  for (const { id, restricted } of flips) {
     let first = true;
-    for (const [u, unit] of units.entries()) {
-      let after: string | number | undefined;
-      for (;;) {
-        if (stopped()) return done();
-        const page = (await sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtext(${flip.id}))`;
+    for (const cls of REVISIONED_CLASSES) {
+      let after: number | undefined = 0;
+      while (after !== undefined) {
+        if (opts.signal?.aborted === true) return counts;
+        const from: number = after;
+        const page = await publishSources(sql, [id], async (publication) => {
           if (first) {
-            await tx`
-              UPDATE conditions.source SET federation_pending = true
-               WHERE id = ${flip.id} AND NOT federation_pending`;
+            await publication.reset(id);
+            await publication.tx`
+              UPDATE conditions.source_publication SET pending = true WHERE source_id = ${id}`;
           }
-          const page = await journalPage(
-            tx,
-            flip.id,
-            unit,
-            flip.restricted ? "retract" : "publish",
-            after,
-            size,
-          );
-          if (page.ids.length < size && u === units.length - 1) await settle(tx, [flip]);
-          return page;
-        })) as JournalPage;
+          const mode = restricted ? "retract" : "publish";
+          const done = await journalPage(publication, id, cls, mode, from, size);
+          if (done.next === undefined && cls === REVISIONED_CLASSES.at(-1)) {
+            await publication.tx`
+              UPDATE conditions.source_publication
+                 SET restricted = ${restricted}, pending = false WHERE source_id = ${id}`;
+            counts.settled.push(id);
+          }
+          return done;
+        });
         first = false;
         counts.journalled += page.journalled;
-        opts.onBatch?.({ source: flip.id, journalled: counts.journalled });
-        if (page.ids.length < size) break;
-        after = page.ids.at(-1);
+        opts.onBatch?.({ source: id, journalled: counts.journalled });
+        after = page.next;
       }
     }
   }
-  return done();
+  return counts;
 }
 
 export interface FederationSeedOptions {
-  /** Records (or series) scanned per transaction; default 500. */
+  /** Records scanned per transaction; default 500. */
   batchSize?: number;
   /** Stops the seed before its next batch. */
   signal?: AbortSignal;
 }
 
 /**
- * Journals what a subscriber would otherwise never be sent: the capture
- * journals a change only while a subscription wants it, so a record (or a
- * series' current reading) stored before the first such subscription, or
- * whose entries were pruned, is in the journal only once it next changes —
- * a long-lived feature or a quiet reading perhaps never. Each live record and
- * current reading the outbox may carry and a subscription wants, whose latest
- * entry is not a change, is journalled as a create, exactly as the capture
- * writes it (the same rule as a source turned public). Idempotent: a second
- * run journals nothing new. Pages of one source's records, one transaction
- * each under the source's advisory lock, as the reconcile; a source whose
+ * Journals what a reader of the events would otherwise never be told: a
+ * record stored before its class had events, or whose events were pruned, is
+ * in the journal only once it next changes, a long-lived one perhaps never.
+ * Each live record whose latest event is not a change is journalled as a
+ * create, exactly as its capture would be (the same rule as a source turned
+ * public). Idempotent: a second run journals nothing new. Pages of one
+ * source's records, one transaction each, as the reconcile; a source whose
  * lock stays held past `lock_timeout` (a long poll) is passed over and named
  * in `busy`, for a later run.
  */
@@ -292,47 +180,32 @@ export async function seedFederation(
   opts: FederationSeedOptions = {},
 ): Promise<{ journalled: number; busy: string[] }> {
   const size = maintenanceBatchSize(opts.batchSize);
-  const sources = await sql<{ source_id: string }[]>`
-    SELECT source_id FROM conditions.situation
-    UNION SELECT source_id FROM conditions.feature
-    UNION SELECT source_id FROM conditions.offer
-    UNION SELECT source_id FROM conditions.observation_latest
-     WHERE source_id NOT IN ('@fused', '@fused-public', 'crowd')
-    ORDER BY source_id`;
+  const classes = await sql<{ record_class: RevisionedClass }[]>`
+    SELECT record_class FROM conditions.event_publication ORDER BY record_class`;
   const result = { journalled: 0, busy: [] as string[] };
-  for (const { source_id: source } of sources) {
-    try {
-      await seedSource(sql, source, size, opts.signal, (added) => {
-        result.journalled += added;
-      });
-    } catch (err) {
-      if (!isLockTimeout(err)) throw err;
-      result.busy.push(source);
+  const busy = new Set<string>();
+  for (const { record_class: cls } of classes) {
+    const sources = await sql.unsafe<{ source_id: string }[]>(
+      `SELECT DISTINCT source_id FROM conditions.${cls} ORDER BY source_id`,
+    );
+    for (const { source_id: source } of sources) {
+      let after: number | undefined = 0;
+      try {
+        while (after !== undefined) {
+          if (opts.signal?.aborted === true) return result;
+          const from: number = after;
+          const page = await publishSources(sql, [source], (publication) =>
+            journalPage(publication, source, cls, "publish", from, size),
+          );
+          result.journalled += page.journalled;
+          after = page.next;
+        }
+      } catch (err) {
+        if (!isLockTimeout(err)) throw err;
+        if (!busy.has(source)) result.busy.push(source);
+        busy.add(source);
+      }
     }
-    if (opts.signal?.aborted === true) break;
   }
   return result;
-}
-
-/** Seeds one source's records and readings; see {@link seedFederation}. */
-async function seedSource(
-  sql: postgres.Sql,
-  source: string,
-  size: number,
-  signal: AbortSignal | undefined,
-  committed: (added: number) => void,
-): Promise<void> {
-  for (const unit of [...RECORD_CLASSES, "observation" as const]) {
-    let after: string | number | undefined;
-    for (;;) {
-      if (signal?.aborted === true) return;
-      const page = (await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
-        return journalPage(tx, source, unit, "seed", after, size);
-      })) as JournalPage;
-      committed(page.journalled);
-      if (page.ids.length < size) break;
-      after = page.ids.at(-1);
-    }
-  }
 }

@@ -15,6 +15,7 @@ import type { StartedTestContainer } from "testcontainers";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { openSourcePublication } from "../publication.js";
 import { writeObservationsIn } from "../write-observations.js";
 import type { Rejection } from "../write-records.js";
 import { startBenchmarkPostgis } from "./benchmark-postgis.integration.js";
@@ -104,9 +105,12 @@ describe("latest reading write amplification", () => {
           await sql`TRUNCATE conditions.observation`;
           const write = async (cycle: number, batch?: Rec[]) => {
             const rejected: Rejection[] = [];
-            const counts = await sql.begin((tx) =>
+            const counts = await sql.begin(async (tx) =>
               writeObservationsIn(
-                arm === "legacy" ? legacyWriter(tx) : tx,
+                await openSourcePublication(
+                  arm === "legacy" ? (legacyWriter(tx) as typeof tx) : tx,
+                  [source],
+                ),
                 source,
                 batch ?? groupedDrafts(rows, cycle),
                 {

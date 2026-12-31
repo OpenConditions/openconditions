@@ -5,6 +5,7 @@ import {
   analyzeClosedObservationPartitions,
   isLockTimeout,
   maintainObservationPartitions,
+  pruneOutbox,
   pruneRevisions,
   pruneRollups,
   refreshFlippedFusions,
@@ -27,6 +28,8 @@ const PARTITION_CRON = "5 * * * *";
 /** Hourly rollups run after the partition job; the daily ones once the night's lateness has passed. */
 const HOURLY_ROLLUP_CRON = "15 * * * *";
 const DAILY_ROLLUP_CRON = "45 6 * * *";
+/** Events past every window a subscriber may read are pruned once a day. */
+const EVENT_PRUNE_CRON = "25 4 * * *";
 /** Raw payloads are evicted by their tiers and the cap every 15 minutes. */
 const RAW_EVICTION_CRON = "*/15 * * * *";
 /** A feed record outlives its source's last success by at least this much. */
@@ -60,7 +63,7 @@ export interface RecordJobsOptions {
   feeds?: readonly CatalogFeed[];
   /**
    * Whether this process runs the jobs one process of a deployment runs
-   * (default true): partitions, rollups, the sweep and the fusion refresh.
+   * (default true): partitions, rollups, the sweep, the event retention and the fusion refresh.
    * Every process evicts the raw payloads in its own archive directory.
    */
   primary?: boolean;
@@ -223,6 +226,12 @@ export function startRecordJobs(
     });
     jobs.push(new Cron(cron, { catch: true }, rollup));
   }
+
+  const events = singleFlight("[records] event retention", async () => {
+    const { deleted, floorIso } = await pruneOutbox(maintenanceSql, { now: now().toISOString() });
+    if (deleted > 0) coreLog.info(`[records] pruned ${deleted} event(s) older than ${floorIso}`);
+  });
+  jobs.push(new Cron(EVENT_PRUNE_CRON, { catch: true }, events));
 
   const orphanAges = orphanMaxAges(opts.feeds ?? []);
   const sweep = singleFlight("[records] sweep", async () => {

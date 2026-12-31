@@ -28,16 +28,15 @@ import {
   sealRecord,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { type ColumnSpec, insertRows, type Sql, upsertClause } from "./bulk.js";
+import { type ColumnSpec, type Sql, upsertClause } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
 import { effectiveFrom } from "./observation-rows.js";
+import { CROWD_SOURCE_ID } from "./publication.js";
+import { writeFusedRows } from "./published-rows.js";
 import { SERIES_COLUMNS, SERIES_KEY, seriesRowOf } from "./write-observations.js";
 
 type Rec = Record<string, unknown>;
-
-/** The source id of every crowd row, local or a peer's. */
-const CROWD_SOURCE_ID = "crowd";
 
 /**
  * Whether a fusion candidate may feed the fusion the public scope reads: its
@@ -580,7 +579,7 @@ async function refreshCanonical(
     );
     if (publicFusion !== undefined) write(group, publicFusion, FUSED_PUBLIC_SOURCE_ID, true);
   }
-  await insertRows(tx, "observation_latest", FUSED_COLUMNS, writes, FUSED_CONFLICT);
+  await writeFusedRows(tx, FUSED_COLUMNS, writes, FUSED_CONFLICT);
   counts.written += writes.length;
 
   const gone = existing

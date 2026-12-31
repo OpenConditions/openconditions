@@ -77,7 +77,7 @@ export async function runJma(
       result.reports.map((r) => r.report),
       at,
       result.gap,
-      async (tx, _state, packed) => {
+      async (publication, _state, packed) => {
         const drafts = (
           await jmaNative(
             { kind: "situations", source: src, state: packed, at: attempt.at },
@@ -88,19 +88,23 @@ export async function runJma(
         await acquisition.close();
         signal.throwIfAborted();
         const summary = await writeSnapshotIn(
-          tx,
+          publication,
           src.id,
           { situations: drafts },
-          writeContext({
-            poll: { id: attempt.id, at: attempt.at },
-            now: attempt.at,
-            model: writeModel(deps.model),
-          }),
+          {
+            ...writeContext({
+              poll: { id: attempt.id, at: attempt.at },
+              now: attempt.at,
+              model: writeModel(deps.model),
+            }),
+            // The rolling index names what changed, never all that is in force.
+            rebuilt: true,
+          },
         );
         if (summary.rejected.length)
           throw new Error("JMA: canonical draft validation failed; poll rolled back");
         const counts = summary.counts.situation;
-        await upsertSourceStatus(tx, src.id, {
+        await upsertSourceStatus(publication.tx, src.id, {
           freshnessWindowSec: src.freshnessWindowSec,
           attemptId: attempt.id,
           attemptAt: attempt.at,

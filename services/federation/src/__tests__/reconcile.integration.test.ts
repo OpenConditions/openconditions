@@ -14,7 +14,12 @@ import {
 } from "@openconditions/federation";
 import { schemaVersions, sealRecord } from "@openconditions/model";
 import type { ArchivableRecord } from "@openconditions/publishers";
-import { seedFederation, tombstoneRecords, writeSnapshot } from "@openconditions/storage";
+import {
+  publishSources,
+  seedFederation,
+  tombstoneRecords,
+  writeSnapshot,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 import { refreshPeers } from "../peering.js";
@@ -44,8 +49,8 @@ const writeAtA = (drafts: Record<string, unknown>[]) =>
 
 /** Ends A's records with `reason`, as its sweep or an erasure does. */
 const endAtA = (locals: string[], reason: string) =>
-  sqlA.begin((tx) =>
-    tombstoneRecords(tx, "situation", locals.map(situationId), reason, {
+  publishSources(sqlA, [SOURCE], (publication) =>
+    tombstoneRecords(publication, SOURCE, "situation", locals.map(situationId), reason, {
       registry,
       now: new Date().toISOString(),
     }),

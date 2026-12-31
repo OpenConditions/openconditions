@@ -1,4 +1,9 @@
-import { ACCESS_MODES, EVIDENCE_STATES, enumCheckSql } from "@openconditions/model";
+import {
+  ACCESS_MODES,
+  EVIDENCE_STATES,
+  enumCheckSql,
+  FUSED_SOURCE_IDS,
+} from "@openconditions/model";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -60,6 +65,11 @@ export const observationLatest = conditionsSchema.table(
   // alignment padding.
   {
     seriesId: bigint("series_id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    // The source versions the row was last changed at, as the record tables
+    // keep them; null on a fused row, which no source publishes.
+    publicationVersion: bigint("publication_version", { mode: "number" }),
+    selectionVersion: bigint("selection_version", { mode: "number" }),
+    deadlineVersion: bigint("deadline_version", { mode: "number" }),
     effectiveFrom: tstz("effective_from").notNull(),
     sinceAt: tstz("since_at").notNull(),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
@@ -117,12 +127,21 @@ export const observationLatest = conditionsSchema.table(
       "observation_latest_evidence_state_check",
       sql.raw(`evidence_state IS NULL OR ${enumCheckSql("evidence_state", EVIDENCE_STATES)}`),
     ),
+    check(
+      "observation_latest_publication_check",
+      sql.raw(
+        `(source_id IN (${FUSED_SOURCE_IDS.map((id) => `'${id}'`).join(", ")}))
+          = (num_nulls(publication_version, selection_version, deadline_version) = 3)
+        AND num_nulls(publication_version, selection_version, deadline_version) IN (0, 3)`,
+      ),
+    ),
     index("observation_latest_geom_idx").using("gist", t.geom),
     // Leads with the property, so it serves a filter by property alone too.
     index("observation_latest_property_value_text_idx").on(t.property, t.valueText),
-    // A poll compares its readings with every series of its source; the
-    // federation reconcile pages them by series id. Neither column changes
-    // on a reading's update, which stays heap-only.
+    // A poll compares its readings with every series of its source. A series'
+    // id is also its position among them: taken at insertion and never
+    // changed. Neither column changes on a reading's update, which stays
+    // heap-only.
     index("observation_latest_source_id_series_id_idx").on(t.sourceId, t.seriesId),
     index("observation_latest_feature_id_component_key_idx").on(t.featureId, t.componentKey),
     index("observation_latest_value_money_fuel_price_idx")

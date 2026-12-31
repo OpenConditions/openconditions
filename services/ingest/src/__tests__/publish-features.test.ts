@@ -7,6 +7,7 @@ const { writeSnapshotIn, upsertSourceStatus } = vi.hoisted(() => ({
 }));
 vi.mock("@openconditions/storage", () => ({
   writeSnapshotIn,
+  openSourcePublication: async (tx: unknown) => ({ tx }),
   LatestCache: class {
     begin() {
       return { commit() {}, discard() {} };

@@ -1,6 +1,6 @@
 {
-  "id": "4eae300c-bde7-4ad0-ac10-5a389a2fbba7",
-  "prevId": "9b282bb0-50ae-404d-a2a1-0de510c9d83a",
+  "id": "e385e392-0431-4c2b-bce2-baa2f9b352d6",
+  "prevId": "e7060413-3352-4228-a161-de152dbbed87",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -879,6 +879,24 @@
             "type": "byDefault"
           }
         },
+        "publication_version": {
+          "name": "publication_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "selection_version": {
+          "name": "selection_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deadline_version": {
+          "name": "deadline_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "effective_from": {
           "name": "effective_from",
           "type": "timestamp with time zone",
@@ -1265,6 +1283,10 @@
         "observation_latest_evidence_state_check": {
           "name": "observation_latest_evidence_state_check",
           "value": "evidence_state IS NULL OR \"evidence_state\" IN ('self_reported', 'corroborated', 'externally_resolved', 'negated', 'expired')"
+        },
+        "observation_latest_publication_check": {
+          "name": "observation_latest_publication_check",
+          "value": "(source_id IN ('@fused', '@fused-public'))\n          = (num_nulls(publication_version, selection_version, deadline_version) = 3)\n        AND num_nulls(publication_version, selection_version, deadline_version) IN (0, 3)"
         }
       },
       "isRLSEnabled": false
@@ -1506,6 +1528,153 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.event_publication": {
+      "name": "event_publication",
+      "schema": "conditions",
+      "columns": {
+        "record_class": {
+          "name": "record_class",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "event_publication_record_class_check": {
+          "name": "event_publication_record_class_check",
+          "value": "\"record_class\" IN ('situation', 'feature', 'offer')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.source_confirmation": {
+      "name": "source_confirmation",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "polled_at": {
+          "name": "polled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "source_confirmation_pkey": {
+          "name": "source_confirmation_pkey",
+          "columns": [
+            "source_id",
+            "scope"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "source_confirmation_scope_check": {
+          "name": "source_confirmation_scope_check",
+          "value": "\"scope\" IN ('situation', 'feature', 'offer', 'state', 'transient')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.source_publication": {
+      "name": "source_publication",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "repair_floor": {
+          "name": "repair_floor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "event_floor": {
+          "name": "event_floor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "events_since": {
+          "name": "events_since",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "restricted": {
+          "name": "restricted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "pending": {
+          "name": "pending",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "source_publication_floor_check": {
+          "name": "source_publication_floor_check",
+          "value": "0 <= \"conditions\".\"source_publication\".\"repair_floor\" AND \"conditions\".\"source_publication\".\"repair_floor\" <= \"conditions\".\"source_publication\".\"version\"\n        AND 0 <= \"conditions\".\"source_publication\".\"event_floor\" AND \"conditions\".\"source_publication\".\"event_floor\" <= \"conditions\".\"source_publication\".\"version\""
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.raw_payload": {
@@ -1846,6 +2015,41 @@
           "notNull": true,
           "default": "now()"
         },
+        "publication_version": {
+          "name": "publication_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "selection_version": {
+          "name": "selection_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline_version": {
+          "name": "deadline_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "name": "feature_position_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "conditions",
+            "type": "byDefault"
+          }
+        },
         "lifecycle": {
           "name": "lifecycle",
           "type": "text",
@@ -1880,27 +2084,6 @@
             },
             {
               "expression": "type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "feature_source_id_id_idx": {
-          "name": "feature_source_id_id_idx",
-          "columns": [
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2030,7 +2213,16 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "feature_source_id_position_key": {
+          "name": "feature_source_id_position_key",
+          "columns": [
+            "source_id",
+            "position"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "feature_temporality_check": {
@@ -2592,6 +2784,41 @@
           "notNull": true,
           "default": "now()"
         },
+        "publication_version": {
+          "name": "publication_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "selection_version": {
+          "name": "selection_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline_version": {
+          "name": "deadline_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "name": "offer_position_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "conditions",
+            "type": "byDefault"
+          }
+        },
         "subject_class": {
           "name": "subject_class",
           "type": "text",
@@ -2699,27 +2926,6 @@
           "method": "gist",
           "concurrently": false
         },
-        "offer_source_id_id_idx": {
-          "name": "offer_source_id_id_idx",
-          "columns": [
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
         "offer_canonical_id_idx": {
           "name": "offer_canonical_id_idx",
           "columns": [
@@ -2801,7 +3007,16 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "offer_source_id_position_key": {
+          "name": "offer_source_id_position_key",
+          "columns": [
+            "source_id",
+            "position"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "offer_temporality_check": {
@@ -3173,6 +3388,41 @@
           "notNull": true,
           "default": "now()"
         },
+        "publication_version": {
+          "name": "publication_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "selection_version": {
+          "name": "selection_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline_version": {
+          "name": "deadline_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "name": "situation_position_seq",
+            "increment": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "startWith": "1",
+            "cache": "1",
+            "cycle": false,
+            "schema": "conditions",
+            "type": "byDefault"
+          }
+        },
         "severity": {
           "name": "severity",
           "type": "text",
@@ -3281,27 +3531,6 @@
             },
             {
               "expression": "type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
-        "situation_source_id_id_idx": {
-          "name": "situation_source_id_id_idx",
-          "columns": [
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3460,7 +3689,16 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "situation_source_id_position_key": {
+          "name": "situation_source_id_position_key",
+          "columns": [
+            "source_id",
+            "position"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "situation_temporality_check": {
@@ -4150,6 +4388,24 @@
             "type": "byDefault"
           }
         },
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ordinal": {
+          "name": "ordinal",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "operation": {
           "name": "operation",
           "type": "text",
@@ -4160,7 +4416,7 @@
           "name": "record_class",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "record_id": {
           "name": "record_id",
@@ -4186,18 +4442,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "property": {
-          "name": "property",
-          "type": "text",
+        "revision": {
+          "name": "revision",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
-        },
-        "priority": {
-          "name": "priority",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "snapshot": {
           "name": "snapshot",
@@ -4211,9 +4460,15 @@
           "primaryKey": false,
           "notNull": false
         },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
+        "before": {
+          "name": "before",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "after": {
+          "name": "after",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -4299,7 +4554,17 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "federation_outbox_source_id_version_ordinal_key": {
+          "name": "federation_outbox_source_id_version_ordinal_key",
+          "columns": [
+            "source_id",
+            "version",
+            "ordinal"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "federation_outbox_operation_check": {
@@ -4308,11 +4573,19 @@
         },
         "federation_outbox_record_class_check": {
           "name": "federation_outbox_record_class_check",
-          "value": "\"record_class\" IN ('feature', 'situation', 'observation', 'offer')"
+          "value": "record_class IS NULL OR \"record_class\" IN ('situation', 'feature', 'offer')"
+        },
+        "federation_outbox_event_check": {
+          "name": "federation_outbox_event_check",
+          "value": "num_nulls(record_class, revision, version, ordinal) = CASE operation WHEN 'liveness' THEN 4 ELSE 0 END"
         },
         "federation_outbox_delete_shape_check": {
           "name": "federation_outbox_delete_shape_check",
           "value": "(\"conditions\".\"federation_outbox\".\"operation\" = 'delete' AND \"conditions\".\"federation_outbox\".\"snapshot\" IS NULL AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NOT NULL)\n        OR (\"conditions\".\"federation_outbox\".\"operation\" <> 'delete' AND \"conditions\".\"federation_outbox\".\"snapshot\" IS NOT NULL\n            AND jsonb_typeof(\"conditions\".\"federation_outbox\".\"snapshot\") = 'object' AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NULL)"
+        },
+        "federation_outbox_selection_check": {
+          "name": "federation_outbox_selection_check",
+          "value": "CASE operation\n          WHEN 'create' THEN before IS NULL AND after IS NOT NULL\n          WHEN 'update' THEN before IS NOT NULL AND after IS NOT NULL\n          WHEN 'delete' THEN after IS NULL\n          ELSE before IS NULL AND after IS NULL END"
         }
       },
       "isRLSEnabled": false
@@ -7447,19 +7720,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "federation_restricted": {
-          "name": "federation_restricted",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "federation_pending": {
-          "name": "federation_pending",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "cadence_sec": {
           "name": "cadence_sec",

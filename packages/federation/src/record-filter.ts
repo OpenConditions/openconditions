@@ -1,18 +1,13 @@
 /**
- * Federation of model records: the snapshot the outbox may carry, and the
- * subscriber filter applied at source to every page of records before it
+ * Federation of model records: the subscriber filter applied at source to every page of records before it
  * leaves the instance. Federation is always public scope: only records whose
  * licence is public leave, whatever the subscriber asks. Crowd records pass
  * once corroborated by default, and a delete tombstone always passes,
  * because a retraction must reach every subscriber that might still hold
  * the record.
  */
-import {
-  type EgressRecord,
-  publicRecords,
-  withoutReporter,
-} from "@openconditions/ingest-framework";
-import { contentHash, federationEligible, type RecordClass } from "@openconditions/model";
+import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
+import type { RecordClass } from "@openconditions/model";
 import type { Geometry } from "geojson";
 import { intersectsBbox } from "./bbox.js";
 import type { OutboxOperation } from "./outbox.js";
@@ -148,30 +143,6 @@ const WITHDRAWN_STATES = new Set(["negated", "expired"]);
 
 const TIER_RANK = new Map<string, number>(EVIDENCE_TIERS.map((tier, rank) => [tier, rank]));
 const DEFAULT_MIN_EVIDENCE_RANK = EVIDENCE_TIERS.indexOf(DEFAULT_MIN_EVIDENCE_TIER);
-
-/**
- * What the outbox carries of a record, or undefined for a record that never
- * leaves the instance: an on-demand answer or a fused row. The reporter is
- * stripped, and the source's allow-listed extras ride along only when the
- * source opted in to federating them.
- */
-export function federatedSnapshot<T extends FederatedRecord>(
-  record: T,
-  opts: { federateExtras: boolean },
-): T | undefined {
-  if (!federationEligible(record)) return undefined;
-  let stripped = withoutReporter(record);
-  if (!opts.federateExtras && stripped.extras !== undefined) {
-    const { extras: _extras, ...rest } = stripped;
-    stripped = rest as T;
-  }
-  return stripped !== record && stripped.contentHash !== undefined
-    ? ({
-        ...stripped,
-        contentHash: contentHash(stripped as unknown as Record<string, unknown>),
-      } as T)
-    : stripped;
-}
 
 /** When a record was last stated: an observation's reading, else the publisher's or the fetch's time. */
 function statedAt(record: FederatedRecord): number {

@@ -47,13 +47,15 @@ import type { Registry } from "@openconditions/model";
 import {
   DECIDED_TOMBSTONE_REASONS,
   isLapsedCopy,
+  openSourcePublication,
   PEER_LIVENESS_LAPSE_SEC,
   restoreLapsedCopies,
+  type SourcePublication,
   tombstoneRecords,
   writeRecordIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { actorOf, lockCrowd } from "../crowd.js";
+import { actorOf } from "../crowd.js";
 import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
 import { recomputeEvidence } from "../evidence/recompute.js";
 import {
@@ -192,7 +194,7 @@ export async function ingestFederatedPage(
   // the peer's silence is live again, after this page's own retractions.
   for (const sourceId of alive.keys()) {
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${sourceId}))`;
+      const publication = await openSourcePublication(tx, [sourceId]);
       // Match the sweep's PEER_LAPSED cutoff against the effective receipt.
       // A late replay must leave the markers for the next current delivery.
       const current = await tx`
@@ -204,7 +206,7 @@ export async function ingestFederatedPage(
                                                4 * COALESCE(fr.cadence_sec, s.cadence_sec, 0)))
          FOR UPDATE OF fr`;
       if (current.length === 0) return;
-      await restoreLapsedCopies(tx, ctx.registry, ctx.peerInstanceId, sourceId, {
+      await restoreLapsedCopies(publication, ctx.registry, ctx.peerInstanceId, sourceId, {
         instanceId: ctx.localInstanceId,
         now: ctx.now,
       });
@@ -307,9 +309,9 @@ async function landRecord(
     if (await isErased(tx, record["id"] as string, ctx.now, ctx.peerInstanceId)) {
       return "erased" as const;
     }
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${sourceId}))`;
+    const publication = await openSourcePublication(tx, [sourceId]);
     const result = await writeRecordIn(
-      tx,
+      publication,
       { stored: record },
       { registry: ctx.registry, instanceId: ctx.localInstanceId, now: ctx.now },
     );
@@ -320,7 +322,7 @@ async function landRecord(
         result.status === "restored" ||
         result.status === "refreshed")
     ) {
-      await landCrowdEvidence(sql, tx, result.id, ctx);
+      await landCrowdEvidence(publication, result.id, ctx);
     }
     return result;
   });
@@ -345,12 +347,11 @@ async function landRecord(
  * `report`, from the peer rather than a key — and its evidence recomputed.
  */
 async function landCrowdEvidence(
-  sql: Sql,
-  tx: postgres.TransactionSql,
+  publication: SourcePublication,
   id: string,
   ctx: InboxContext,
 ): Promise<void> {
-  await lockCrowd(tx);
+  const { tx } = publication;
   const [row] = await tx<{ reported_at: string | null }[]>`
     SELECT record #>> '{validity,start}' AS reported_at
     FROM conditions.situation WHERE id = ${id}`;
@@ -368,7 +369,7 @@ async function landCrowdEvidence(
       SELECT 1 FROM conditions.report_evidence
       WHERE record_class = 'situation' AND record_id = ${id} AND evidence_kind = 'report'
     )`;
-  await recomputeEvidence(sql, ctx.registry, id, ctx.now, tx);
+  await recomputeEvidence(publication, ctx.registry, id, ctx.now);
 }
 
 /**
@@ -421,10 +422,10 @@ async function applyRetraction(
       return `a ${entry.recordClass} is not tombstoned`;
     }
     const cls = entry.recordClass as RevisionedClass;
-    const row = await storedVersion(tx, cls, entry.recordId);
+    const [publication, row] = await publishStored(tx, cls, entry.recordId);
     // Nothing to end: the record never reached this instance (a filter kept
     // it out), or the retraction arrives a second time, by push and by pull.
-    if (row === undefined) return "stale";
+    if (publication === undefined) return "stale";
     if (row.instance_id !== ctx.peerInstanceId) return "the record is not the peer's";
     // The peer changed the record since: that change arrived first. An
     // erasure ends every revision of it.
@@ -441,8 +442,7 @@ async function applyRetraction(
     ) {
       return "stale";
     }
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${row.source_id}))`;
-    await tombstoneRecords(tx, cls, [entry.recordId], entry.reason, {
+    await tombstoneRecords(publication, row.source_id, cls, [entry.recordId], entry.reason, {
       registry: ctx.registry,
       now: ctx.now,
       byOwner: true,
@@ -450,10 +450,16 @@ async function applyRetraction(
         ? { ownerRevision: entry.revision }
         : {}),
     });
-    await leaveCanonicalView(tx, ctx.registry, { class: cls, id: entry.recordId }, row.source_id, {
-      instanceId: ctx.localInstanceId,
-      now: ctx.now,
-    });
+    await leaveCanonicalView(
+      publication,
+      ctx.registry,
+      { class: cls, id: entry.recordId },
+      row.source_id,
+      {
+        instanceId: ctx.localInstanceId,
+        now: ctx.now,
+      },
+    );
     return "tombstoned";
   }) as Promise<string>;
 }
@@ -500,6 +506,24 @@ async function storedVersion(
     [id],
   );
   return row;
+}
+
+/**
+ * Opens the publication of a stored record's source and reads the record in
+ * it: what is decided on the version is decided under the source's lock. The
+ * source is the record's id's own, so it cannot change while the lock is
+ * waited for; the record can go.
+ */
+async function publishStored(
+  tx: postgres.TransactionSql,
+  cls: RevisionedClass,
+  id: string,
+): Promise<[SourcePublication, StoredVersion] | [undefined, undefined]> {
+  const found = await storedVersion(tx, cls, id);
+  if (found === undefined) return [undefined, undefined];
+  const publication = await openSourcePublication(tx, [found.source_id]);
+  const row = await storedVersion(tx, cls, id);
+  return row === undefined ? [undefined, undefined] : [publication, row];
 }
 
 /** Whether the stored version is still the one held at the comparison. */
@@ -584,10 +608,10 @@ async function landAsStated(
     if (await isErased(tx, record["id"] as string, ctx.now, ctx.peerInstanceId)) {
       return "erased" as const;
     }
+    const publication = await openSourcePublication(tx, [sourceId]);
     if (!stillHeld(await storedVersion(tx, cls, id), before)) return "moved" as const;
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${sourceId}))`;
     const result = await writeRecordIn(
-      tx,
+      publication,
       { stored: record, asStated: true },
       { registry: ctx.registry, instanceId: ctx.localInstanceId, now: ctx.now },
     );
@@ -595,7 +619,7 @@ async function landAsStated(
       isCrowd &&
       (result.status === "created" || result.status === "updated" || result.status === "restored")
     ) {
-      await landCrowdEvidence(sql, tx, result.id, ctx);
+      await landCrowdEvidence(publication, result.id, ctx);
     }
     return result;
   });
@@ -632,8 +656,8 @@ async function endAsStated(
   return sql.begin(async (tx) => {
     await lockRecord(tx, cls, entry.recordId);
     if (erasure) await recordErasure(tx, entry.recordId, ctx.now, ctx.peerInstanceId);
-    const row = await storedVersion(tx, cls, entry.recordId);
-    if (row === undefined || !stillHeld(row, before)) return "unchanged";
+    const [publication, row] = await publishStored(tx, cls, entry.recordId);
+    if (publication === undefined || !stillHeld(row, before)) return "unchanged";
     if (row.instance_id !== ctx.peerInstanceId) return "the record is not the peer's";
     if (row.ended && row.tombstone_reason === entry.reason && row.revision === entry.revision) {
       return "unchanged";
@@ -643,23 +667,28 @@ async function endAsStated(
     if (row.ended && !erasure && DECIDED_TOMBSTONE_REASONS.has(row.tombstone_reason ?? "")) {
       return "unchanged";
     }
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${row.source_id}))`;
     if (entry.revision !== undefined) {
       await tx.unsafe(
         `DELETE FROM conditions.${cls}_revision WHERE ${cls}_id = $1 AND revision >= $2`,
         [entry.recordId, entry.revision],
       );
     }
-    await tombstoneRecords(tx, cls, [entry.recordId], entry.reason, {
+    await tombstoneRecords(publication, row.source_id, cls, [entry.recordId], entry.reason, {
       registry: ctx.registry,
       now: ctx.now,
       byOwner: true,
       ...(entry.revision !== undefined ? { ownerRevision: entry.revision } : {}),
     });
-    await leaveCanonicalView(tx, ctx.registry, { class: cls, id: entry.recordId }, row.source_id, {
-      instanceId: ctx.localInstanceId,
-      now: ctx.now,
-    });
+    await leaveCanonicalView(
+      publication,
+      ctx.registry,
+      { class: cls, id: entry.recordId },
+      row.source_id,
+      {
+        instanceId: ctx.localInstanceId,
+        now: ctx.now,
+      },
+    );
     return "ended";
   }) as Promise<string>;
 }
@@ -681,23 +710,22 @@ export async function retireRecords(
   for (const [id, before] of held) {
     const retired = await sql.begin(async (tx) => {
       await lockRecord(tx, cls, id);
-      const row = await storedVersion(tx, cls, id);
+      const [publication, row] = await publishStored(tx, cls, id);
       if (
-        row === undefined ||
+        publication === undefined ||
         row.ended ||
         !stillHeld(row, before) ||
         row.instance_id !== ctx.peerInstanceId
       ) {
         return false;
       }
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${row.source_id}))`;
-      await tombstoneRecords(tx, cls, [id], "withdrawn", {
+      await tombstoneRecords(publication, row.source_id, cls, [id], "withdrawn", {
         registry: ctx.registry,
         now: ctx.now,
         byOwner: true,
         ownerRevision: row.revision,
       });
-      await leaveCanonicalView(tx, ctx.registry, { class: cls, id }, row.source_id, {
+      await leaveCanonicalView(publication, ctx.registry, { class: cls, id }, row.source_id, {
         instanceId: ctx.localInstanceId,
         now: ctx.now,
       });

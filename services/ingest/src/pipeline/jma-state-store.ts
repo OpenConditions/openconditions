@@ -5,6 +5,7 @@ import {
   type JmaAreaState,
   type JmaReport,
 } from "@openconditions/hazards";
+import { openSourcePublication, type SourcePublication } from "@openconditions/storage";
 import type postgres from "postgres";
 import { admitJmaWarnings, type JmaWithheld } from "./jma-admission.js";
 import { type JmaNativeSession, type JmaNativeTask, jmaNative } from "./jma-native-process.js";
@@ -102,7 +103,7 @@ export async function reconcileJmaIn<T>(
   at: number,
   gap: boolean,
   publish: (
-    tx: postgres.TransactionSql,
+    publication: SourcePublication,
     state: JmaPersistentState,
     packed: PackedState,
   ) => Promise<T>,
@@ -112,7 +113,7 @@ export async function reconcileJmaIn<T>(
   session?: JmaNativeSession,
 ): Promise<T> {
   return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
+    const publication = await openSourcePublication(tx, [source]);
     const [held] = await tx<
       { value: JmaPersistentState | PackedState }[]
     >`SELECT value FROM conditions.jma_state WHERE source = ${source}`;
@@ -133,7 +134,7 @@ export async function reconcileJmaIn<T>(
     );
     signal.throwIfAborted();
     const next = unpackJmaState(packed);
-    const result = await publish(tx, next, packed);
+    const result = await publish(publication, next, packed);
     signal.throwIfAborted();
     await tx`INSERT INTO conditions.jma_state (source, value) VALUES (${source}, ${tx.json(packed as unknown as postgres.JSONValue)})
       ON CONFLICT (source) DO UPDATE SET value = EXCLUDED.value`;

@@ -17,6 +17,7 @@ import {
 } from "@openconditions/federation";
 import {
   journalSourceLiveness,
+  publishSources,
   seedFederation,
   tombstoneRecords,
   writeSnapshot,
@@ -197,8 +198,9 @@ describe("two peered instances", () => {
     });
     expect(fromA).toEqual({ peer: B, capabilities: expect.objectContaining({ ok: true }) });
 
-    // What A's service does once a peer subscribed.
-    expect(await seedFederation(sqlA)).toEqual({ journalled: 1, busy: [] });
+    // What A's service does once a peer subscribed: the record stored before
+    // has its event already, whoever subscribed when.
+    expect(await seedFederation(sqlA)).toEqual({ journalled: 0, busy: [] });
     const now = new Date().toISOString();
     await writeSnapshot(
       sqlA,
@@ -395,8 +397,8 @@ describe("a peer that pulls", () => {
     await write(1);
     await pullA();
     // A's feed drops the incident, then lists it again: revisions 2 and 3.
-    await sqlA.begin((tx) =>
-      tombstoneRecords(tx, "situation", [id], "withdrawn", {
+    await publishSources(sqlA, [SOURCE], (publication) =>
+      tombstoneRecords(publication, SOURCE, "situation", [id], "withdrawn", {
         registry,
         now: new Date().toISOString(),
       }),

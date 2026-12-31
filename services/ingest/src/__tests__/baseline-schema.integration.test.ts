@@ -99,6 +99,18 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
     table: "federation_tombstone",
     values: ["expired", "withdrawn", "superseded", "cancelled", "rights_revoked", "rejected"],
   },
+  event_publication_record_class_check: {
+    table: "event_publication",
+    values: ["situation", "feature", "offer"],
+  },
+  federation_outbox_record_class_check: {
+    table: "federation_outbox",
+    values: ["situation", "feature", "offer"],
+  },
+  source_confirmation_scope_check: {
+    table: "source_confirmation",
+    values: ["situation", "feature", "offer", "state", "transient"],
+  },
 };
 
 /** Fixed-width columns first, widest alignment first, so no row pays alignment padding. */
@@ -139,11 +151,15 @@ const COLUMN_ORDER: Record<string, string[]> = {
   ],
   observation_latest: [
     "series_id",
+    "publication_version",
+    "selection_version",
+    "deadline_version",
     "effective_from",
     "since_at",
     "updated_at",
     "location_changed_at",
     "effective_until",
+    "los_confirmed_at",
     "expires_at",
     "value_num",
     "confidence_score",
@@ -169,12 +185,11 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "currency",
     "fused_from",
     "fused_sources",
+    "fused_location_source",
     "evidence_state",
     "geom",
     "reading",
     "template",
-    "los_confirmed_at",
-    "fused_location_source",
   ],
 };
 
@@ -260,10 +275,13 @@ describe("schema conventions", () => {
        ORDER BY 1`;
     expect(identity).toEqual(
       [
+        "feature.position",
         "federation_outbox.seq",
         "observation_latest.series_id",
+        "offer.position",
         "report_evidence.id",
         "report_refusal.id",
+        "situation.position",
         "source_poll_attempt.id",
       ].map((column) => ({ column, generation: "BY DEFAULT" })),
     );
@@ -289,7 +307,7 @@ describe("schema conventions", () => {
     expect(coverage?.definition).toBe("CHECK ((covered_from < covered_until))");
   }, 30_000);
 
-  it("preserves the baseline observation layout and appends later columns", async () => {
+  it("lays the observation columns out without alignment padding", async () => {
     const rows = await sql<{ table: string; columns: string[] }[]>`
       SELECT r.relname AS table, array_agg(a.attname::text ORDER BY a.attnum) AS columns
         FROM pg_attribute a

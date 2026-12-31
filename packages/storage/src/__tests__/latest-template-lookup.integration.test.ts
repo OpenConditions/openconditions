@@ -4,6 +4,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { writeObservationsIn } from "../write-observations.js";
 import type { Rejection } from "../write-records.js";
 import { historyRegistry } from "./history-registry.js";
@@ -34,9 +35,9 @@ beforeEach(async () => {
 
 async function write(drafts: Rec[], cycle: number, activeRegistry = registry) {
   const rejected: Rejection[] = [];
-  const counts = await sql.begin((tx) =>
+  const counts = await publishSources(sql, [source], (publication) =>
     writeObservationsIn(
-      tx,
+      publication,
       source,
       drafts,
       {
@@ -118,9 +119,9 @@ describe("latest template lookup", () => {
     const invalid = { ...draft, freshness: { fetchedAt: "invalid-time" } };
     expect(await write([invalid], 0)).toMatchObject({ latest: 0, history: 0, unchanged: 1 });
     const rejected: Rejection[] = [];
-    const counts = await sql.begin((tx) =>
+    const counts = await publishSources(sql, [source], (publication) =>
       writeObservationsIn(
-        tx,
+        publication,
         source,
         [{ ...lookupDrafts(1, 1)[0]!, freshness: { fetchedAt: "invalid-time" } }],
         {

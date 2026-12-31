@@ -7,6 +7,8 @@ import {
   reconcileFederation,
   seedFederation,
 } from "../federation-reconcile.js";
+import { publishSources, syncEventPublication } from "../publication.js";
+import type { SelectionFacts } from "../record-events.js";
 import { type SourceEntry, syncSources } from "../sources.js";
 import { writeRecord } from "../write-record.js";
 import { tombstoneRecords } from "../write-records.js";
@@ -50,17 +52,22 @@ async function syncRestricted(...restricted: string[]) {
   );
 }
 
-async function basisOf(id: string): Promise<boolean | null> {
-  const [row] = await sql<{ federation_restricted: boolean | null }[]>`
-    SELECT federation_restricted FROM conditions.source WHERE id = ${id}`;
-  return row!.federation_restricted;
+/** What the source's publication reflects; nothing for a source never published. */
+async function publicationOf(id: string) {
+  const [row] = await sql<
+    { restricted: boolean; pending: boolean; version: number; repair_floor: number }[]
+  >`
+    SELECT restricted, pending, version::int AS version, repair_floor::int AS repair_floor
+      FROM conditions.source_publication WHERE source_id = ${id}`;
+  return row;
 }
+const basisOf = async (id: string) => (await publicationOf(id))?.restricted;
+const pendingOf = async (id: string) => (await publicationOf(id))?.pending;
 
-async function pendingOf(id: string): Promise<boolean> {
-  const [row] = await sql<{ federation_pending: boolean }[]>`
-    SELECT federation_pending FROM conditions.source WHERE id = ${id}`;
-  return row!.federation_pending;
-}
+/** Takes every source as reconciled under its present flag. */
+const settle = () => sql`
+  UPDATE conditions.source_publication p SET restricted = s.restricted, pending = false
+    FROM conditions.source s WHERE s.id = p.source_id`;
 
 /** A reconcile stopped once a page of `source` has journalled more than `after` entries. */
 async function interrupted(source: string, after: number) {
@@ -80,7 +87,10 @@ async function write(draft: Rec, now = T1) {
 }
 
 async function tombstone(cls: "situation" | "feature" | "offer", id: string, reason: string) {
-  await sql.begin((tx) => tombstoneRecords(tx, cls, [id], reason, ctx(T2)));
+  const source = cls === "situation" ? EVENTS : cls === "offer" ? PARKING : FLOW;
+  await publishSources(sql, [source], (publication) =>
+    tombstoneRecords(publication, source, cls, [id], reason, ctx(T2)),
+  );
 }
 
 interface Entry {
@@ -90,8 +100,8 @@ interface Entry {
   canonical_id: string | null;
   kind: string;
   domain: string;
-  property: string | null;
-  priority: boolean;
+  before: SelectionFacts | null;
+  after: SelectionFacts | null;
   snapshot: Rec | null;
   tombstone_reason: string | null;
 }
@@ -99,7 +109,7 @@ interface Entry {
 /** The journal as a subscriber reads it, without the cursor columns. */
 async function journal(recordId?: string): Promise<Entry[]> {
   return sql<Entry[]>`
-    SELECT operation, record_class, record_id, canonical_id, kind, domain, property, priority,
+    SELECT operation, record_class, record_id, canonical_id, kind, domain, before, after,
            snapshot, tombstone_reason
       FROM conditions.federation_outbox
      WHERE ${recordId === undefined ? sql`true` : sql`record_id = ${recordId}`}
@@ -126,44 +136,43 @@ useStorageDatabase(registry, T1, (db) => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
-    conditions.observation_latest, conditions.federation_outbox, conditions.source CASCADE`;
+    conditions.observation_latest, conditions.federation_outbox, conditions.source,
+    conditions.source_publication CASCADE`;
   await sql`DELETE FROM conditions.federation_subscription`;
-  // A peer wanting every class, and the speed readings by name.
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES ('all', 'peer-all', ${sql.json({ properties: ["traffic.speed"] })}, 'pull', now(), now())`;
+  await syncEventPublication(sql, ["situation", "feature", "offer"]);
   await syncRestricted();
-  // Every source starts settled under its flag.
-  await sql`UPDATE conditions.source SET federation_restricted = restricted`;
 });
 
 describe("reconcileFederation", () => {
-  test("capture and seed need a live lease, but erasure still retracts shared records after expiry", async () => {
-    // Leave the expired row in place, as when only ingest is running.
-    await sql`UPDATE conditions.federation_subscription SET expires_at = now(),
-      filter = filter || '{"sourceLiveness": true}'::jsonb`;
-    await write(situationDraft("lease"));
+  test("events follow the operator's classes, whoever subscribes, and an erasure outlives them", async () => {
+    await syncEventPublication(sql, []);
+    // A peer that would take everything, readings by name and liveness.
+    await sql`
+      INSERT INTO conditions.federation_subscription
+        (id, peer_id, filter, delivery_mode, created_at, updated_at, expires_at)
+      VALUES ('all', 'peer-all', ${sql.json({ properties: ["traffic.speed"], sourceLiveness: true })},
+              'pull', now(), now(), now() + interval '30 days')`;
+    await write(situationDraft("held"));
     await write(featureDraft("site"));
     await write(speedReading(80, "2026-10-01T10:00:00Z"));
-    expect(await journalSourceLiveness(sql, FLOW)).toBe(false);
     expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
     expect(await journal()).toEqual([]);
 
-    await sql`UPDATE conditions.federation_subscription SET expires_at = now() + interval '30 days'`;
-    expect(await seedFederation(sql)).toEqual({ journalled: 3, busy: [] });
-    expect(await journalSourceLiveness(sql, FLOW)).toBe(true);
+    await syncEventPublication(sql, ["situation"]);
+    expect(await seedFederation(sql)).toEqual({ journalled: 1, busy: [] });
+    expect(await seedFederation(sql)).toEqual({ journalled: 0, busy: [] });
     await write(speedReading(70, "2026-10-01T10:05:00Z"), T2);
-    expect((await journal()).map((e) => e.operation)).toEqual([
-      "create",
-      "create",
-      "create",
-      "liveness",
-      "update",
+    expect(await journalSourceLiveness(sql, FLOW)).toBe(true);
+    expect((await journal()).map((e) => [e.operation, e.record_class])).toEqual([
+      ["create", "situation"],
+      ["liveness", null],
     ]);
-    await sql`UPDATE conditions.federation_subscription SET expires_at = now()`;
-    await tombstone("situation", situationId("lease"), "rights_revoked");
-    expect(await operations(situationId("lease"))).toEqual([["delete", "rights_revoked"]]);
+
+    // No longer published: its changes stay here, its end goes out to those told of it.
+    await syncEventPublication(sql, []);
+    await write(situationDraft("held", { certainty: "possible" }), T2);
+    await tombstone("situation", situationId("held"), "rights_revoked");
+    expect(await operations(situationId("held"))).toEqual([["delete", "rights_revoked"]]);
   });
 
   test("a source turning restricted journals a delete for each live record it had journalled", async () => {
@@ -206,25 +215,28 @@ describe("reconcileFederation", () => {
       kind: "incident",
       domain: "roads",
       snapshot: null,
-      property: null,
+      // Who could see it while its source was public.
+      before: { bbox: [4.9, 52.37, 4.9, 52.37], priority: true },
+      after: null,
     });
     const [stored] = await sql<{ canonical_id: string }[]>`
       SELECT canonical_id FROM conditions.situation WHERE id = ${situationId("a")}`;
     expect(deleted!.canonical_id).toBe(stored!.canonical_id);
-    // A reading has no retraction: a subscriber keeps no tombstone of it, and
-    // the outbox withholds the source's readings once it is restricted.
-    expect((await journal()).filter((e) => e.record_class === "observation")).toHaveLength(1);
+    // No event says who may see the readings now: no version from before the
+    // flip can be told what changed since.
+    const flow = (await publicationOf(FLOW))!;
+    expect(flow).toMatchObject({ restricted: true, pending: false, version: 2, repair_floor: 2 });
     // The unchanged source is left alone.
     expect(await operations(offerId("p1"))).toEqual([["create", null]]);
     expect(await basisOf(EVENTS)).toBe(true);
     expect(await basisOf(FLOW)).toBe(true);
-    expect(await basisOf(PARKING)).toBe(false);
+    expect(await publicationOf(PARKING)).toMatchObject({ restricted: false, repair_floor: 0 });
 
     expect(await reconcile()).toEqual({ sources: [], journalled: 0, settled: [] });
   });
 
   test("a source turning restricted journals no delete of a record no peer can hold", async () => {
-    await sql`DELETE FROM conditions.federation_subscription`;
+    await syncEventPublication(sql, []);
     await write(situationDraft("unseen"));
     await syncRestricted(EVENTS);
     expect(await reconcile()).toMatchObject({ journalled: 0, settled: [EVENTS] });
@@ -238,16 +250,11 @@ describe("reconcileFederation", () => {
     await write(offerDraft("p1"));
     await write(speedReading(80, "2026-10-01T10:00:00Z"));
     const captured = await journal();
-    expect(captured.map((e) => e.record_class).sort()).toEqual([
-      "feature",
-      "observation",
-      "offer",
-      "situation",
-    ]);
+    expect(captured.map((e) => e.record_class).sort()).toEqual(["feature", "offer", "situation"]);
 
     // The same records under restricted sources, settled so: nothing journalled.
     await syncRestricted(EVENTS, FLOW, PARKING);
-    await sql`UPDATE conditions.source SET federation_restricted = restricted`;
+    await settle();
     await sql`TRUNCATE conditions.federation_outbox`;
     await write(situationDraft("ended"));
     await tombstone("situation", situationId("ended"), "withdrawn");
@@ -259,7 +266,7 @@ describe("reconcileFederation", () => {
     const result = await reconcile();
     expect(result).toEqual({
       sources: [PARKING, EVENTS, FLOW],
-      journalled: 4,
+      journalled: 3,
       settled: [PARKING, EVENTS, FLOW],
     });
     const reconciled = await journal();
@@ -272,20 +279,16 @@ describe("reconcileFederation", () => {
         .filter((e) => e.record_id !== situationId("late"))
         .sort((x, y) => x.record_id.localeCompare(y.record_id));
     expect(byId(reconciled)).toEqual(byId(captured).map((e) => ({ ...e, operation: "create" })));
-    expect(reconciled.find((e) => e.record_id === situationId("a"))!.priority).toBe(true);
-    expect(reconciled.find((e) => e.record_class === "observation")!.property).toBe(
-      "traffic.speed",
-    );
     expect(await basisOf(EVENTS)).toBe(false);
 
     expect(await reconcile()).toEqual({ sources: [], journalled: 0, settled: [] });
   });
 
-  test("a source turning unrestricted journals nothing while no peer subscribes", async () => {
+  test("a source turning unrestricted journals nothing of a class without events", async () => {
     await syncRestricted(EVENTS);
-    await sql`UPDATE conditions.source SET federation_restricted = restricted`;
+    await settle();
     await write(situationDraft("a"));
-    await sql`DELETE FROM conditions.federation_subscription`;
+    await syncEventPublication(sql, []);
     await syncRestricted();
     expect(await reconcile()).toMatchObject({ journalled: 0, settled: [EVENTS] });
     expect(await journal()).toEqual([]);
@@ -357,27 +360,22 @@ describe("reconcileFederation", () => {
     expect(await journal()).toEqual(before);
   });
 
-  test("a source with no basis yet is taken as in sync with its flag", async () => {
+  test("a source never published has nothing to correct", async () => {
     await write(situationDraft("a"));
-    await write(offerDraft("p1"));
     await syncRestricted(EVENTS, PARKING);
-    await sql`UPDATE conditions.source SET federation_restricted = NULL WHERE id <> ${EVENTS}`;
     const before = await journal();
 
-    // Settled in listing order, the flipped source between the unjournalled ones.
-    expect(await reconcile()).toEqual({
-      sources: [PARKING, EVENTS, FLOW],
-      journalled: 1,
-      settled: [PARKING, EVENTS, FLOW],
-    });
+    expect(await reconcile()).toEqual({ sources: [EVENTS], journalled: 1, settled: [EVENTS] });
     const after = await journal();
     expect(after.slice(0, before.length)).toEqual(before);
     expect(after.slice(before.length).map((e) => [e.operation, e.record_id])).toEqual([
       ["delete", situationId("a")],
     ]);
-    expect(await basisOf(PARKING)).toBe(true);
-    expect(await basisOf(EVENTS)).toBe(true);
-    expect(await basisOf(FLOW)).toBe(false);
+    expect(await publicationOf(PARKING)).toBeUndefined();
+    // Its first change is published under the flag it has then.
+    await write(offerDraft("p1"));
+    expect(await publicationOf(PARKING)).toMatchObject({ restricted: true, pending: false });
+    expect(await reconcile()).toEqual({ sources: [], journalled: 0, settled: [] });
   });
 
   test("a record the source gained after turning restricted is never journalled, before or while the reconcile runs", async () => {
@@ -434,18 +432,11 @@ describe("reconcileFederation", () => {
   });
 });
 
-describe("the federation basis", () => {
-  test("a catalogue sync leaves it alone", async () => {
-    await syncRestricted(EVENTS);
-    expect(await basisOf(EVENTS)).toBe(false);
-  });
-});
-
 describe("a source restricted since it was added", () => {
   beforeEach(async () => {
     await sql`DELETE FROM conditions.source WHERE id = ${EVENTS}`;
     await syncRestricted(EVENTS);
-    await sql`UPDATE conditions.source SET federation_restricted = restricted`;
+    await settle();
   });
 
   test("an erasure of its record journals nothing", async () => {

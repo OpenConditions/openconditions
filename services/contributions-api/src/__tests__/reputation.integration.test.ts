@@ -2,12 +2,12 @@ import type { ReporterKey } from "@openconditions/contrib-core";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { lockCrowd } from "../crowd.js";
-import { recomputeEvidence } from "../evidence/recompute.js";
+import { publishCrowd } from "../crowd.js";
 import { applyExternalResolution } from "../reputation/resolve.js";
 import {
   enrolledKey,
   evidenceOf,
+  recompute,
   registry,
   seedCrowdReport,
   seedFeedSituation,
@@ -134,8 +134,7 @@ describe("reporter batches", () => {
     const reject = { source: "reviewer", outcome: "rejected" } as const;
     await expect(
       sql.begin(async (tx) => {
-        await lockCrowd(tx);
-        await applyExternalResolution(sql, registry, a.id, accept, T_RESOLVE, tx);
+        await applyExternalResolution(await publishCrowd(tx), registry, a.id, accept, T_RESOLVE);
         throw new Error("cancel review");
       }),
     ).rejects.toThrow("cancel review");
@@ -287,7 +286,7 @@ describe("reputation trains ONLY on external resolution", () => {
     const { id, reporter } = await seedCrowdReport(sql, T_REPORT);
     const confirmer = await enrolledKey(sql, T_REPORT);
     await addConfirm(id, confirmer, T_CONFIRM);
-    const result = await recomputeEvidence(sql, registry, id, T_CONFIRM);
+    const result = await recompute(sql, id, T_CONFIRM);
 
     // The crowd agreement DID change the evidence state …
     expect(result).toMatchObject({ state: "corroborated", routingEligible: false });

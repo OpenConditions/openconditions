@@ -1095,7 +1095,6 @@ describe("JMA durable worker publication", () => {
       };
       await syncSources(sql, [feed]);
       await sql`DELETE FROM conditions.jma_download`;
-      await sql`INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, created_at, updated_at) VALUES (${feed.id}, ${feed.id}, 'pull', now(), now())`;
       const api = Fastify();
       registerScope(api, TOKEN);
       registerApiRoutes(api, sql, {
@@ -1236,7 +1235,7 @@ describe("JMA durable worker publication", () => {
           [terminal],
           Date.parse("2026-11-09T12:02:00Z"),
           true,
-          async (tx) => {
+          async ({ tx }) => {
             await tx`UPDATE conditions.source_status SET last_outcome='failed' WHERE source=${feed.id}`;
             controller.abort(new Error("controlled transaction cancellation"));
           },
@@ -1264,9 +1263,6 @@ describe("JMA durable worker publication", () => {
   it("withholds uncleared native material before state, public projections, federation and raw archive", async () => {
     const feed = { ...repoFeed("jp-jma-quakes"), id: "jp-jma-rights", disabled: undefined };
     await syncSources(sql, [feed]);
-    await sql`INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, created_at, updated_at)
-      VALUES ('jma-rights', 'jma-rights', 'pull', now(), now())`;
     const api = Fastify();
     registerScope(api, TOKEN);
     registerApiRoutes(api, sql, {

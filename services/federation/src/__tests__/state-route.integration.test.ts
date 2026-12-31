@@ -15,6 +15,7 @@ import {
   recordStateStatement,
   signMessage,
 } from "@openconditions/federation";
+import { syncEventPublication } from "@openconditions/storage";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
@@ -29,7 +30,6 @@ import {
   peerSituation,
   situationId,
   storeSituation,
-  subscribeAll,
   tombstoneSituation,
 } from "./record-fixtures.js";
 import { responseVerifier, signedGet } from "./signed-requests.js";
@@ -82,7 +82,6 @@ beforeAll(async () => {
     max: 4,
     onnotice: () => {},
   });
-  await subscribeAll(sql, "sub-state-route");
   await syncNdwSource(sql);
   peerKey = await generateInstanceKey(new Date().toISOString());
   env = {
@@ -341,10 +340,10 @@ describe("POST /peer/records", () => {
     await storeSituation(sql, ownSituation("gone-withdrawn"));
     await tombstoneSituation(sql, situationId("gone-erased"), "rights_revoked");
     await tombstoneSituation(sql, situationId("gone-withdrawn"), "withdrawn");
-    // Its journal entries pruned, and no subscription wanting the class any more.
+    // Its events pruned, and its class without any more.
     const ids = [situationId("gone-erased"), situationId("gone-withdrawn")];
     await sql`DELETE FROM conditions.federation_outbox WHERE record_id = ANY(${ids})`;
-    await sql`DELETE FROM conditions.federation_subscription`;
+    await syncEventPublication(sql, []);
     try {
       const page = (await post({ class: "situation", ids })).json();
       expect(page).toMatchObject({ unknown: [situationId("gone-withdrawn")] });
@@ -366,7 +365,7 @@ describe("POST /peer/records", () => {
       ]);
       expect(readInboundEntry(page.orderedItems[0]).ok).toBe(true);
     } finally {
-      await subscribeAll(sql, "sub-state-route");
+      await syncEventPublication(sql, ["situation"]);
     }
   });
 
@@ -425,7 +424,7 @@ describe("reading records in byte order of their ids", () => {
     await sql`
       INSERT INTO conditions.situation
       SELECT (jsonb_populate_record(s, jsonb_build_object(
-                'id', s.id || '-' || lpad(g::text, 5, '0'),
+                'id', s.id || '-' || lpad(g::text, 5, '0'), 'position', s.position + g,
                 'instance_id', CASE WHEN g % 2 = 0 THEN 'peer.example.net' ELSE s.instance_id END))).*
         FROM conditions.situation s, generate_series(1, 20000) g
        WHERE s.id = ${situationId("plan-seed")}`;

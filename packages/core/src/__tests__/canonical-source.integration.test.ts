@@ -14,10 +14,11 @@ beforeAll(async () => {
     VALUES ('private', 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0',
             'Demo', true, 300, 900)`;
   await db.sql`
-    INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+    INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
       source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
       recorded_at, content_hash, fetched_at, expires_at, tombstoned_at, tombstone_reason, lifecycle)
-    SELECT 'r' || n, jsonb_build_object('id', 'r' || n), 'r' || n, 'test', 'roads', 'live',
+    SELECT 1, 1, 1, 'r' || n, jsonb_build_object('id', 'r' || n), 'r' || n, 'test', 'roads', 'live',
            CASE WHEN n <= 10000 THEN 'large' WHEN n <= 10006 THEN 'small'
                 WHEN n = 10007 THEN 'private' ELSE 'other' END,
            n::text, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(),

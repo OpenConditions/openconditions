@@ -1,18 +1,19 @@
 import type { AgreeingSituation, Validity } from "@openconditions/model";
+import {
+  CROWD_SOURCE_ID,
+  openSourcePublication,
+  type SourcePublication,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 
 type Db = postgres.Sql | postgres.TransactionSql;
 
-/** The source id every crowd record carries, local or a peer's. */
-const CROWD_SOURCE_ID = "crowd";
-
 /**
- * Takes the crowd source's advisory lock, as every write to a source's
- * records does (the poll, the sweep and the writer alike): crowd landings,
- * votes, merges and resolutions never interleave.
+ * Opens the crowd's publication in `tx`: every crowd landing, vote, merge and
+ * resolution holds its lock from the start, so none of them interleave.
  */
-export async function lockCrowd(tx: postgres.TransactionSql): Promise<void> {
-  await tx`SELECT pg_advisory_xact_lock(hashtext(${CROWD_SOURCE_ID}))`;
+export function publishCrowd(tx: postgres.TransactionSql): Promise<SourcePublication> {
+  return openSourcePublication(tx, [CROWD_SOURCE_ID]);
 }
 
 /** Who stands behind a stored situation, as agreement and reputation read it. */

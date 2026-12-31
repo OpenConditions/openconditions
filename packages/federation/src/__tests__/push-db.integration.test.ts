@@ -1,5 +1,5 @@
 import { SecretsKey } from "@openconditions/core/server";
-import { tombstoneRecords } from "@openconditions/storage";
+import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -252,8 +252,15 @@ describe("deliverWebhook — signed page, cursor advance, priority gating", () =
   it("under priorityOnly, still pushes the retraction of a non-priority record", async () => {
     const sub = await webhookSubFromNow({ priorityOnly: true, bbox: [26.0, 51.0, 27.0, 53.0] });
     await insertEvent("retract-works", { kind: "roadworks", lon: 26.5 });
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "situation", [situationId("retract-works")], "withdrawn", writeCtx()),
+    await publishSources(sql, ["nl-ndw-events"], (publication) =>
+      tombstoneRecords(
+        publication,
+        "nl-ndw-events",
+        "situation",
+        [situationId("retract-works")],
+        "withdrawn",
+        writeCtx(),
+      ),
     );
 
     const { fetchImpl, captured } = mockInbox(200);

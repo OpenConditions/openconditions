@@ -23,6 +23,7 @@
  * The parsers ({@link readRecordStatePage}, {@link readRecordsPage}) are what
  * a subscriber checks an answer against before it acts on it.
  */
+import { federatedSnapshot } from "@openconditions/ingest-framework";
 import { RECORD_ID_MAX_BYTES } from "@openconditions/model";
 import type postgres from "postgres";
 import {
@@ -35,7 +36,6 @@ import {
 import {
   applyRecordFilter,
   type FederatedRecord,
-  federatedSnapshot,
   type RecordFilter,
   type RecordOutboxEntry,
 } from "./record-filter.js";

@@ -249,10 +249,11 @@ describe("sweepRecords", () => {
 
   it("uses both partial indexes on a quiet register and scans it once on mass expiry", async () => {
     await polled("reg", LATER);
-    await sql`INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+    await sql`INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, lifecycle)
-      SELECT 'f' || n, '{}', 'f' || n, 'parking_site', 'parking', 'static',
+      SELECT 1, 1, 1, 'f' || n, '{}', 'f' || n, 'parking_site', 'parking', 'static',
              'reg', n::text, 'feed', 'bulk', 'authoritative', ${write.instanceId}, 1,
              ${T0}, 'h', ${T0}, 'operational' FROM generate_series(1, 4096) n`;
     await sql`ANALYZE conditions.feature`;
@@ -659,7 +660,7 @@ describe("sweepRecords retention", () => {
       expect(deletion).toBeGreaterThanOrEqual(3);
       expect(statements.slice(deletion - 3, deletion + 2)).toEqual([
         expect.stringMatching(/^begin$/i),
-        "SELECT pg_advisory_xact_lock(hashtext('crowd'))",
+        expect.stringMatching(/^SELECT pg_advisory_xact_lock\(s\.key\) FROM/),
         expect.stringMatching(/^SELECT key_id FROM conditions\.reporter .*FOR UPDATE SKIP LOCKED$/),
         expect.stringMatching(/^DELETE FROM conditions\.reporter WHERE key_id = ANY/),
         expect.stringMatching(/^commit$/i),

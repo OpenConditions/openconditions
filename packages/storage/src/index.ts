@@ -1,4 +1,11 @@
-export * from "./bulk.js";
+export {
+  type ColumnSpec,
+  DEFAULT_WRITE_BATCH_SIZE,
+  type Sql,
+  updateRows,
+  writeBatches,
+  writeBatchSizeFromEnv,
+} from "./bulk.js";
 export * from "./canonical-view.js";
 export * from "./caps.js";
 export * from "./db-timeouts.js";
@@ -9,6 +16,15 @@ export * from "./fused-rows.js";
 export * from "./latest-cache.js";
 export * from "./observation-partitions.js";
 export * from "./observation-rollup.js";
+export * from "./outbox-retention.js";
+export * from "./publication.js";
+export {
+  type Deadline,
+  type EvidenceSummary,
+  moveDeadlines,
+  storeEvidence,
+} from "./published-rows.js";
+export { isPeerCopy, type SelectionFacts } from "./record-events.js";
 export * from "./record-rows.js";
 export * from "./revision-retention.js";
 export * from "./shrink.js";

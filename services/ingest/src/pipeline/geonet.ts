@@ -248,7 +248,9 @@ export async function runGeonet(
   },
 ): Promise<RunResult> {
   // Acquisition is also used by the domain-only checker, which has no storage build.
-  const { tombstoneRecords, writeSnapshotIn } = await import("@openconditions/storage");
+  const { openSourcePublication, tombstoneRecords, writeSnapshotIn } = await import(
+    "@openconditions/storage"
+  );
   const { stampAttribution } = await import("./publish.js");
   const { openPollAttempt, upsertSourceStatus } = await import("./source-status.js");
   const started = Date.now();
@@ -305,7 +307,7 @@ export async function runGeonet(
       acquired.drafts = drafts;
     }
     const summary = await deps.sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
+      const publication = await openSourcePublication(tx, [src.id]);
       const [latest] = await tx<
         { covered_until: string }[]
       >`SELECT covered_until::text FROM conditions.geonet_coverage WHERE source_id = ${src.id}`;
@@ -320,19 +322,20 @@ export async function runGeonet(
         captureEvidence: "acquired" as const,
       };
       const drafts = acquired.drafts.map((d) => stampAttribution(d, src, new Date(at)));
-      const result = await writeSnapshotIn(tx, src.id, { situations: drafts }, ctx);
+      const result = await writeSnapshotIn(publication, src.id, { situations: drafts }, ctx);
       if (result.rejected.length) throw new Error("GeoNet canonical validation rejected a record");
       const terminalIds = acquired.terminal.map((id) => sourceRecordId("situation", src.id, id));
       const deletions = await tx<
         { id: string }[]
       >`SELECT id FROM conditions.situation WHERE source_id = ${src.id} AND tombstoned_at IS NULL AND id = ANY(${terminalIds}::text[])`;
       const deleted = deletions.map((r) => r.id);
-      await tombstoneRecords(tx, "situation", deleted, "withdrawn", ctx, result);
+      await tombstoneRecords(publication, src.id, "situation", deleted, "withdrawn", ctx, result);
       const expired = await tx<
         { id: string }[]
       >`SELECT id FROM conditions.situation WHERE source_id = ${src.id} AND tombstoned_at IS NULL AND expires_at <= ${at}::timestamptz`;
       await tombstoneRecords(
-        tx,
+        publication,
+        src.id,
         "situation",
         expired.map((r) => r.id),
         "expired",

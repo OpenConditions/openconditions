@@ -7,15 +7,18 @@ import {
   type ValidationIssue,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { insertRows, type Sql } from "./bulk.js";
+import { insertRows } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
+import { publishSources, type SourcePublication } from "./publication.js";
+import { moveDeadlines } from "./published-rows.js";
 import { expiryOf } from "./record-rows.js";
 import { writeObservationsIn } from "./write-observations.js";
 import {
   DECIDED_TOMBSTONE_REASONS,
+  deadlineOf,
+  loadRecords,
   REVISION_COLUMNS,
   type Rejection,
-  refreshExpiries,
   revisionRow,
   storeRecords,
   unchangedOwn,
@@ -68,15 +71,18 @@ export async function writeRecord(
   ctx: Omit<WriteContext, "complete">,
 ): Promise<WriteRecordResult> {
   const record = "draft" in input ? input.draft : input.stored;
-  const sourceId = (record["provenance"] as Rec | undefined)?.["sourceId"];
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${String(sourceId)}))`;
-    return writeRecordIn(tx, input, ctx);
-  }) as Promise<WriteRecordResult>;
+  return publishSources(sql, [sourceOf(record)], (publication) =>
+    writeRecordIn(publication, input, ctx),
+  );
 }
 
+/** The source a record names; one without a source is locked and refused under its absence. */
+const sourceOf = (record: Rec): string =>
+  String((record["provenance"] as Rec | undefined)?.["sourceId"]);
+
 /**
- * Writes one record inside the caller's transaction. A draft whose content
+ * Writes one record inside the caller's transaction, which publishes its
+ * source. A draft whose content
  * the stored record already has writes nothing; otherwise it is sealed with
  * the next revision. A stored record is validated as it is and written only
  * when its revision is newer than the stored one, so a peer's late or
@@ -92,10 +98,11 @@ export async function writeRecord(
  * observation goes to its series.
  */
 export async function writeRecordIn(
-  tx: Sql,
+  publication: SourcePublication,
   input: RecordInput,
   ctx: Omit<WriteContext, "complete">,
 ): Promise<WriteRecordResult> {
+  const { tx } = publication;
   const record = "draft" in input ? input.draft : input.stored;
   const cls = record["class"] as RevisionedClass | "observation" | undefined;
   const id = typeof record["id"] === "string" ? record["id"] : undefined;
@@ -107,7 +114,7 @@ export async function writeRecordIn(
       issues: [{ path: ["class"], code: "custom", message: "not a record class" }],
     };
   }
-  if (cls === "observation") return writeObservation(tx, input, ctx, id);
+  if (cls === "observation") return writeObservation(publication, input, ctx, id);
 
   const [existing] = await tx.unsafe<
     {
@@ -126,6 +133,7 @@ export async function writeRecordIn(
     [id ?? ""],
   );
 
+  const sourceId = sourceOf(record);
   let sealed: Rec;
   if ("draft" in input) {
     let hash: string;
@@ -136,7 +144,7 @@ export async function writeRecordIn(
     }
     if (existing && unchangedOwn(existing, hash, ctx.instanceId)) {
       if (expiryOf(input.draft) !== (existing.expires_at?.getTime() ?? null)) {
-        await refreshExpiries(tx, cls, [input.draft]);
+        await moveDeadlines(publication, sourceId, cls, [deadlineOf(input.draft)]);
       }
       return {
         status: "unchanged",
@@ -169,7 +177,7 @@ export async function writeRecordIn(
       const expiry = expiryOf(sealed);
       if (existing.revision === sealed["revision"] && expiry !== expiryOf(existing.record)) {
         if (!existing.tombstoned) {
-          await refreshExpiries(tx, cls, [sealed]);
+          await moveDeadlines(publication, sourceId, cls, [deadlineOf(sealed)]);
           return { status: "refreshed", class: cls, id: sealedId, revision: existing.revision };
         }
         // A copy that expired here, at the revision the peer has since moved
@@ -179,8 +187,7 @@ export async function writeRecordIn(
           sealed["tombstone"] === undefined &&
           (expiry === null || expiry > Date.parse(ctx.now))
         ) {
-          await storeRecords(tx, cls, [sealed], ctx.registry);
-          await relinkFeature(tx, cls, sealed, ctx);
+          await storeOne(publication, cls, sealed, ctx);
           return { status: "restored", class: cls, id: sealedId, revision: existing.revision };
         }
       }
@@ -192,8 +199,7 @@ export async function writeRecordIn(
         existing.tombstone_reason === "withdrawn" &&
         sealed["tombstone"] === undefined
       ) {
-        await storeRecords(tx, cls, [sealed], ctx.registry);
-        await relinkFeature(tx, cls, sealed, ctx);
+        await storeOne(publication, cls, sealed, ctx);
         return { status: "restored", class: cls, id: sealedId, revision: existing.revision };
       }
       return { status: "stale", class: cls, id: sealedId, revision: existing.revision };
@@ -211,13 +217,12 @@ export async function writeRecordIn(
     existing !== undefined && !existing.tombstoned
       ? computeChangeKinds(ctx.registry, existing.record, sealed)
       : ["created"];
-  await storeRecords(tx, cls, [sealed], ctx.registry);
+  await storeOne(publication, cls, sealed, ctx);
   if (historyEligible(sealed as unknown as Parameters<typeof historyEligible>[0])) {
     await insertRows(tx, `${cls}_revision`, REVISION_COLUMNS(cls), [
       revisionRow(cls, sealed, changeKinds),
     ]);
   }
-  await relinkFeature(tx, cls, sealed, ctx);
   return {
     status,
     class: cls,
@@ -226,37 +231,36 @@ export async function writeRecordIn(
   };
 }
 
-/** A written feature takes its place in the canonical view. */
-async function relinkFeature(
-  tx: Sql,
+/** Stores one sealed record; a feature takes its place in the canonical view. */
+async function storeOne(
+  publication: SourcePublication,
   cls: RevisionedClass,
   sealed: Rec,
   ctx: Omit<WriteContext, "complete">,
 ): Promise<void> {
+  const sourceId = sourceOf(sealed);
+  const previous = await loadRecords(publication.tx, cls, [sealed["id"] as string]);
+  await storeRecords(publication, sourceId, cls, [sealed], ctx.registry, previous);
   if (cls !== "feature") return;
   await updateCanonicalView(
-    tx,
+    publication,
     ctx.registry,
-    {
-      sourceId: (sealed["provenance"] as Rec)["sourceId"] as string,
-      featureIds: [sealed["id"] as string],
-      observations: [],
-    },
+    { sourceId, featureIds: [sealed["id"] as string], observations: [] },
     ctx,
   );
 }
 
 async function writeObservation(
-  tx: Sql,
+  publication: SourcePublication,
   input: RecordInput,
   ctx: Omit<WriteContext, "complete">,
   id: string | undefined,
 ): Promise<WriteRecordResult> {
   const record = "draft" in input ? input.draft : input.stored;
   const rejected: Rejection[] = [];
-  const sourceId = (record["provenance"] as Rec | undefined)?.["sourceId"] as string;
+  const sourceId = sourceOf(record);
   const counts = await writeObservationsIn(
-    tx,
+    publication,
     sourceId,
     [record],
     { ...ctx, complete: false },
@@ -268,7 +272,7 @@ async function writeObservation(
     return { status: "rejected", class: "observation", id, issues: firstRejected.issues };
   }
   await updateCanonicalView(
-    tx,
+    publication,
     ctx.registry,
     { sourceId, featureIds: [], observations: [record] },
     ctx,

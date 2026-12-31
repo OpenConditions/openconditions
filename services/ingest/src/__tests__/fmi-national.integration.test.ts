@@ -3,6 +3,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
   retentionClasses,
+  syncEventPublication,
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase } from "@openconditions/test-database";
@@ -92,7 +93,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
       now: new Date(clock),
     });
     await syncSources(db.sql, [feed]);
-    await db.sql`INSERT INTO conditions.federation_subscription (id,peer_id,filter,delivery_mode,created_at,updated_at) VALUES ('fmi-all','peer-fmi',${db.sql.json({ properties: ["weather.air_temperature", "weather.dew_point", "weather.humidity", "weather.visibility", "weather.wind_speed", "weather.wind_direction", "weather.wind_gust"] })},'pull',now(),now())`;
+    await syncEventPublication(db.sql, ["feature"]);
     registerApiRoutes(app, db.sql, { registry, now: () => new Date(clock) });
     await app.ready();
     expect((await run()).error).toBeUndefined();
@@ -116,12 +117,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     );
     const journal =
       await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE snapshot #>> '{provenance,sourceId}'=${feed.id}`;
-    expect(journal[0]?.n).toBe(1301);
-    const snapshots =
-      await db.sql`SELECT snapshot FROM conditions.federation_outbox WHERE record_class='observation'`;
-    expect(snapshots.map((r) => r.snapshot).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
-      [...readings].sort((a, b) => a.id.localeCompare(b.id)),
-    );
+    expect(journal[0]?.n).toBe(193);
     const expiry = readings.map((o) => [o.id, o.freshness.expiresAt]);
     mode = "304";
     clock = "2026-11-09T16:51:00Z";

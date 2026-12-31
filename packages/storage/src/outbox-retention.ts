@@ -1,19 +1,11 @@
 /**
- * Pull subscribers keep their cursors locally. The publisher tracks only push cursors, so it prunes the journal by age. Tier 0 can read 24 hours, Tier 1 can read 30 days and Tier 2 can have a longer governance window. The static GeoParquet archive serves older history.
+ * The events are written whichever services run, so the ingest service prunes them. Pull subscribers keep their cursors locally and the publisher tracks only push cursors, so it prunes the journal by age. Tier 0 can read 24 hours, Tier 1 can read 30 days and Tier 2 can have a longer governance window. The static GeoParquet archive serves older history.
  *
  * Keep at least 37 days, even if the caller requests less. The extra seven days protect peers mid-backfill and keep the rows that `lastPreFloorEntry` in `services/federation/src/backfill.ts` needs to detect a stale cursor. Pruning at the 30-day boundary would hide that gap from a Tier 1 peer and suppress the `beyondWindow` archive redirect.
  *
  * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor.
  */
 import type postgres from "postgres";
-
-/**
- * Prune cadence — daily, matching the registry-discovery cadence and well below
- * the retention window, so a missed run never risks over-pruning. The scheduling
- * itself (cron/interval) belongs to the federation service; this module is the
- * prune-and-report function it calls once per interval.
- */
-export const OUTBOX_PRUNE_INTERVAL_HOURS = 24;
 
 /**
  * The Tier-1 (peered) live-serve window in seconds — 30 days. The retention
@@ -94,6 +86,11 @@ function resolveFloorSec(retentionSec: number | undefined, governanceWindowSec: 
  * archive-coverage guard. Idempotent — a second run at the same `now` deletes
  * nothing. Returns the number deleted and the computed floor (the retention
  * boundary, not the archive-adjusted effective cutoff).
+ *
+ * A source's `event_floor` rises with the events that go, in the same
+ * transaction, so what is provable stays known after every event has aged
+ * out. One source's row and entries at a time, the row first, as its writers
+ * take them: the two never wait on each other in a cycle.
  */
 export async function pruneOutbox(
   sql: postgres.Sql,
@@ -130,19 +127,32 @@ export async function pruneOutbox(
       ? Math.max(1, Math.floor(opts.batchSize))
       : DEFAULT_OUTBOX_PRUNE_BATCH_SIZE;
 
-  // Delete oldest first via the created_at index. A short batch ends the run.
   let deleted = 0;
-  for (;;) {
-    const result = await sql`
-      DELETE FROM conditions.federation_outbox
-      WHERE seq IN (
-        SELECT seq FROM conditions.federation_outbox
-        WHERE created_at < ${cutoffIso}::timestamptz
-        ORDER BY created_at
-        LIMIT ${batchSize}
-      )`;
-    deleted += result.count;
-    if (result.count < batchSize) break;
+  const sources = await sql<{ source_id: string }[]>`
+    SELECT DISTINCT source_id FROM conditions.federation_outbox
+     WHERE created_at < ${cutoffIso}::timestamptz ORDER BY source_id`;
+  for (const { source_id } of sources) {
+    let count: number;
+    do {
+      count = await sql.begin(async (tx) => {
+        await tx`
+          SELECT 1 FROM conditions.source_publication
+           WHERE source_id = ${source_id} FOR NO KEY UPDATE`;
+        const gone = await tx<{ version: string | null }[]>`
+          DELETE FROM conditions.federation_outbox
+           WHERE seq IN (
+             SELECT seq FROM conditions.federation_outbox
+              WHERE source_id = ${source_id} AND created_at < ${cutoffIso}::timestamptz
+              ORDER BY created_at LIMIT ${batchSize})
+          RETURNING version::text AS version`;
+        const floor = gone.reduce((max, row) => Math.max(max, Number(row.version ?? 0)), 0);
+        await tx`
+          UPDATE conditions.source_publication SET event_floor = ${floor}
+           WHERE source_id = ${source_id} AND event_floor < ${floor}`;
+        return gone.length;
+      });
+      deleted += count;
+    } while (count === batchSize);
   }
 
   return { deleted, floorIso };

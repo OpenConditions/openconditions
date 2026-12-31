@@ -36,10 +36,6 @@ beforeAll(async () => {
   app = Fastify();
   registerScope(app, TOKEN);
   registerApiRoutes(app, sql, { registry: productionRegistry() });
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES ('all', 'peer-all', '{}', 'pull', now(), now())`;
 }, 120_000);
 afterAll(async () => {
   await app?.close();

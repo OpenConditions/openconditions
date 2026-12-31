@@ -6,6 +6,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { updateCanonicalView } from "../canonical-view.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { sweepRecords } from "../sweep.js";
 import { writeRecord } from "../write-record.js";
 import { type WriteContext, writeSnapshot } from "../write-records.js";
@@ -22,7 +23,7 @@ import {
 
 type Rec = Record<string, unknown>;
 
-const observationIdOf = (draft: Rec) => observationId("de-bw-mobidata-charging", draft as never);
+const _observationIdOf = (draft: Rec) => observationId("de-bw-mobidata-charging", draft as never);
 
 /**
  * Linking through the tables against real records of one city: MobiData BW's
@@ -294,9 +295,9 @@ describe("a crowd reading on the canonical car park", () => {
     await sql`
       UPDATE conditions.feature_link SET status = 'rejected', decided_by = 'reviewer', decided_at = ${NOW}
        WHERE a_id = ${LIVE} AND b_id = ${REGISTER}`;
-    await sql.begin((tx) =>
+    await publishSources(sql, ["de-bw-mobidata-charging"], (publication) =>
       updateCanonicalView(
-        tx,
+        publication,
         registry,
         { sourceId: "de-bw-mobidata-charging", featureIds: [LIVE, REGISTER], observations: [] },
         { instanceId: INSTANCE, now: NOW },
@@ -381,55 +382,5 @@ describe("a crowd reading on the canonical car park", () => {
     expect(row).toMatchObject({ evidence_state: "expired" });
     // The lapsed report fuses no more.
     expect((await shown())?.fused_from ?? []).not.toContain(id);
-  });
-});
-
-describe("federation of the canonical view", () => {
-  it("journals a feed's reading for a subscriber, never a crowd reading or a fused row", async () => {
-    const crowdId = await report(survivorEvse, "nonce-journal-0001", NOW);
-    await sql`
-      INSERT INTO conditions.federation_subscription
-        (id, peer_id, delivery_mode, filter, created_at, updated_at)
-      VALUES ('sub-status', 'peer-status', 'pull',
-        ${sql.json({ classes: ["observation"], properties: ["charging.evse_status"] })}, now(), now())`;
-    const later = "2026-10-02T07:00:00.000Z";
-    const status = live.statuses[0]!;
-    // A status only enters the journal when it changes.
-    const result = status["result"] as Rec;
-    await writeSnapshot(
-      sql,
-      "de-bw-mobidata-charging",
-      {
-        observations: [
-          {
-            ...status,
-            result: { ...result, value: result["value"] === "occupied" ? "available" : "occupied" },
-            phenomenonTime: { instant: later },
-            freshness: { fetchedAt: later },
-          },
-        ].map((d: Rec) => {
-          const { id: _id, ...rest } = d;
-          return { ...rest, id: observationIdOf(rest) };
-        }),
-      },
-      { ...ctx, now: later, complete: false },
-    );
-    const journal = await sql<{ snapshot: Rec }[]>`
-      SELECT snapshot FROM conditions.federation_outbox WHERE record_class = 'observation'`;
-    const sources = journal.map((j) => (j.snapshot["provenance"] as Rec)["sourceId"]);
-    expect(sources).toEqual(["de-bw-mobidata-charging"]);
-
-    const changedAt = "2026-10-02T07:01:00.000Z";
-    const changed = await sql<{ source_id: string }[]>`
-      UPDATE conditions.observation_latest
-         SET reading = jsonb_set(reading, '{freshness,fetchedAt}', to_jsonb(${changedAt}::text))
-       WHERE (source_id = '@fused' OR (source_id = 'crowd' AND crowd_record_id = ${crowdId}))
-         AND property = 'charging.evse_status'
-         AND reading IS DISTINCT FROM jsonb_set(reading, '{freshness,fetchedAt}', to_jsonb(${changedAt}::text))
-       RETURNING source_id`;
-    expect(new Set(changed.map((row) => row.source_id))).toEqual(new Set(["crowd", "@fused"]));
-    const [outboxRow] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_class = 'observation'`;
-    expect(outboxRow?.n).toBe(1);
   });
 });

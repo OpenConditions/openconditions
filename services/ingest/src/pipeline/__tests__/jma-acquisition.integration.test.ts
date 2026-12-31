@@ -114,7 +114,7 @@ test("lifecycle state, tombstones and cursors roll back with the publication cal
       [{ ...report, cancelled: true, controlAt: "2026-11-07T01:00:00Z" }],
       at() + 60_000,
       true,
-      async (tx) => {
+      async ({ tx }) => {
         await tx`INSERT INTO conditions.jma_download (url, value) VALUES ('rollback-marker', '{}'::jsonb)`;
         throw new Error("canonical publication failed");
       },
@@ -139,7 +139,7 @@ test("lifecycle state, tombstones and cursors roll back with the publication cal
     [report],
     at() + 120_000,
     false,
-    async (_tx, state) => {
+    async (_publication, state) => {
       expect(Object.values(state.native.products)[0]!.cancelled).toBe(true);
       expect(state.coverage).toBe("incomplete");
     },
@@ -230,7 +230,7 @@ test("quake retention floor prevents replay after tombstone cleanup", async () =
     [report],
     at() + 31 * 86_400_000,
     false,
-    async (_tx, state) => {
+    async (_publication, state) => {
       expect(state.native.products).toEqual({});
     },
   );

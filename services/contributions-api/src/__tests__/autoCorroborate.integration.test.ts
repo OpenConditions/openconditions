@@ -1,10 +1,10 @@
 import type { ReporterKey } from "@openconditions/contrib-core";
-import { tombstoneRecords } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
 import {
+  endReport,
   enrolledKey,
   evidenceOf,
   landAs,
@@ -186,10 +186,7 @@ describe("autoCorroborateOnLanding — direct matches", () => {
 
   it("never corroborates onto a report tombstoned for another reason", async () => {
     const rejected = await witness({ at: "2026-07-12T08:00:00.000Z" });
-    await tombstoneRecords(sql, "situation", [rejected.id], "rejected", {
-      registry,
-      now: "2026-07-12T08:01:00.000Z",
-    });
+    await endReport(sql, rejected.id, "rejected", "2026-07-12T08:01:00.000Z");
     const lander = await witness({ at: "2026-07-12T08:02:00.000Z", lon: LON + 0.0001 });
 
     expect(

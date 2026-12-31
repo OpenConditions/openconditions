@@ -12,6 +12,7 @@ import {
 import { encodeOpenlrLine } from "@openconditions/openlr";
 import {
   ensureObservationPartitions,
+  publishSources,
   retentionClasses,
   syncSources,
   writeSnapshotIn,
@@ -254,9 +255,9 @@ describe("writeSnapshotIn — binding work", () => {
 
     // A write that rolls back leaves neither the new revision nor its work.
     await expect(
-      sql.begin(async (tx) => {
+      publishSources(sql, ["binding-atomic"], async (publication) => {
         await writeSnapshotIn(
-          tx,
+          publication,
           "binding-atomic",
           { situations: [changed] },
           { registry, instanceId: "test.local", now: "2026-09-11T10:01:00Z", complete: true },

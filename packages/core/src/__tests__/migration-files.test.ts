@@ -137,14 +137,18 @@ const allowed = [
   /^ALTER TABLE "conditions"\."observation_latest" ALTER COLUMN "\w+" SET STORAGE (EXTERNAL|MAIN);?$/,
 ];
 
-// The federation journal's first epoch, the one seed row.
+// The federation journal's first epoch, and the class that has events by default.
 const seedRow =
   'INSERT INTO "conditions"."federation_journal" (epoch, started_at, seen_xid, timeline_id) VALUES (gen_random_uuid(), now(), pg_snapshot_xmax(pg_current_snapshot()), NULL);';
+const seedRows = [
+  seedRow,
+  `INSERT INTO "conditions"."event_publication" (record_class) VALUES ('situation');`,
+];
 
 /** The statements of a custom migration that are not of an allowed kind, each with why. */
 function refusals(sql: string): string[] {
   const refused: string[] = [];
-  let seeds = 0;
+  const seeded = new Set<string>();
   for (const chunk of sql.split("--> statement-breakpoint")) {
     const scanned = scan(chunk);
     const s = scanned.shape;
@@ -163,9 +167,10 @@ function refusals(sql: string): string[] {
       refused.push(`security definer function without a pinned search path: ${s}`);
       continue;
     }
-    if (s === seedRow) {
-      seeds += 1;
-      if (seeds > 1) refused.push(`second seed row: ${s}`);
+    const row = scan(chunk, true).shape;
+    if (seedRows.includes(row)) {
+      if (seeded.has(row)) refused.push(`second seed row: ${row}`);
+      seeded.add(row);
       continue;
     }
     const ok = roleGuard.test(s)

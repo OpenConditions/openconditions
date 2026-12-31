@@ -14,6 +14,7 @@ import {
   refreshOutdatedFusions,
 } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources, syncEventPublication } from "../publication.js";
 import { writeRecord } from "../write-record.js";
 import { writeSnapshot } from "../write-records.js";
 import { goldenFacilities, polled, registry, seedSources } from "./facility-fixtures.js";
@@ -127,7 +128,9 @@ it.each([true, false])(
     const [kept] = await sql`SELECT series_id FROM conditions.observation_latest
     WHERE source_id='crowd' AND component_key = ${winner}`;
     const next = { ...old, components: [{ kind: "fuel_product", key: "e5", members: [a, b] }] };
-    const counts = await sql.begin((tx) => rekeyCrowdSeries(tx, registry, [old], [next], ctx));
+    const counts = await publishSources(sql, ["crowd"], (publication) =>
+      rekeyCrowdSeries(publication, registry, [old], [next], ctx),
+    );
     expect(counts).toEqual({ moved: moverNewer ? 1 : 0, dropped: 1 });
     const rows = await sql`SELECT l.series_id, l.component_key, e.actor_key_id, v.id AS vote
     FROM conditions.observation_latest l
@@ -150,7 +153,11 @@ it("moves both sets of votes when two crowd components swap keys at the same ins
       { kind: "fuel_product", key: "other", members: [a] },
     ],
   };
-  expect(await sql.begin((tx) => rekeyCrowdSeries(tx, registry, [old], [next], ctx))).toEqual({
+  expect(
+    await publishSources(sql, ["crowd"], (publication) =>
+      rekeyCrowdSeries(publication, registry, [old], [next], ctx),
+    ),
+  ).toEqual({
     moved: 2,
     dropped: 0,
   });
@@ -263,8 +270,7 @@ it("rechecks membership after waiting for a relink, and refreshes the new cluste
 });
 
 it("counts a committed seed page if the next transaction times out", async () => {
-  await sql`INSERT INTO conditions.federation_subscription(id,peer_id,filter,delivery_mode,created_at,updated_at)
-    VALUES ('all','peer-all','{}','pull',now(),now())`;
+  await syncEventPublication(sql, ["feature"]);
   let started = 0;
   const interrupted = new Proxy(sql, {
     get(target, key, receiver) {

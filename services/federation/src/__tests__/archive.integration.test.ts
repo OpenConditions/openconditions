@@ -5,7 +5,12 @@
  */
 import { InMemoryNonceStore, type RecordFilter } from "@openconditions/federation";
 import type { ArchivableRecord } from "@openconditions/publishers";
-import { seedFederation, tombstoneRecords, writeSnapshot } from "@openconditions/storage";
+import {
+  publishSources,
+  seedFederation,
+  tombstoneRecords,
+  writeSnapshot,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 import { refreshPeers } from "../peering.js";
@@ -58,8 +63,8 @@ beforeAll(async () => {
     { situations: [situationDraft("changed", { headline: "changed since" })] },
     { registry, instanceId: A, now: new Date().toISOString(), complete: false },
   );
-  await sqlA.begin((tx) =>
-    tombstoneRecords(tx, "situation", [situationId("gone")], "withdrawn", {
+  await publishSources(sqlA, [SOURCE], (publication) =>
+    tombstoneRecords(publication, SOURCE, "situation", [situationId("gone")], "withdrawn", {
       registry,
       now: new Date().toISOString(),
     }),

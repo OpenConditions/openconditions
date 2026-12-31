@@ -27,7 +27,6 @@ import {
   setOutboxAge,
   situationId,
   storeSituation,
-  subscribeAll,
   tombstoneSituation,
 } from "./record-fixtures.js";
 import { headerStrings, responseVerifier, signedGet } from "./signed-requests.js";
@@ -69,7 +68,6 @@ function anonymousGet(path: string) {
 
 beforeAll(async () => {
   sql = await dedicatedDatabase(resources, "outbox-route.integration.test", { max: 3 });
-  await subscribeAll(sql, "sub-outbox-route");
   await seed("route-a");
   await seed("route-b");
 }, 120_000);

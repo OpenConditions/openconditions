@@ -28,10 +28,11 @@ beforeAll(async () => {
     },
   };
   await sql`
-    INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+    INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
       source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
       recorded_at, content_hash, fetched_at, lifecycle, geom)
-    SELECT 'oc:feature:de-register:' || n, jsonb_build_object('id', 'oc:feature:de-register:' || n),
+    SELECT 1, 1, 1, 'oc:feature:de-register:' || n, jsonb_build_object('id', 'oc:feature:de-register:' || n),
            'oc:feature:de-register:' || n, 'charging_site', 'charging', 'static', 'de-register',
            n::text, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(), 'operational',
            ST_SetSRID(ST_MakePoint(5 + (n % ${COLUMNS}) * 0.01, 47 + (n / ${COLUMNS}) * 0.01), 4326)

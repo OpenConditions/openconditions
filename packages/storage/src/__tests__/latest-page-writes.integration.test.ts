@@ -14,6 +14,7 @@ import type { StartedTestContainer } from "testcontainers";
 import { afterAll, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { openSourcePublication } from "../publication.js";
 import { writeObservationsIn } from "../write-observations.js";
 import type { Rejection } from "../write-records.js";
 import { startBenchmarkPostgis } from "./benchmark-postgis.integration.js";
@@ -119,9 +120,12 @@ it.runIf(process.env["OC_RUN_PAGE_WRITE_BENCHMARK"] === "1")(
       await sql`TRUNCATE conditions.observation`;
       const write = async (source: string, drafts: Rec[], cycle: number) => {
         const rejected: Rejection[] = [];
-        const counts = await sql.begin((tx) =>
+        const counts = await sql.begin(async (tx) =>
           writeObservationsIn(
-            arm === "reference" ? referenceLookup(tx) : tx,
+            await openSourcePublication(
+              arm === "reference" ? (referenceLookup(tx) as typeof tx) : tx,
+              [source],
+            ),
             source,
             drafts,
             {

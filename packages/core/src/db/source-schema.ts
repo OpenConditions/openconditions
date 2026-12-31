@@ -57,20 +57,6 @@ export const source = conditionsSchema.table(
     fusionRestricted: boolean("fusion_restricted"),
     fusionTier: text("fusion_tier"),
     fusionLicenses: text("fusion_licenses"),
-    /**
-     * The `restricted` flag the federation outbox last reflected for this
-     * source's records: set once a flip's deletes (turned restricted) or
-     * creates (turned public) are all journalled. Null for a source added
-     * since, which is taken as in sync with its flag. Where it differs, the
-     * ingest service's boot reconciles the outbox (`reconcileFederation`).
-     */
-    federationRestricted: boolean("federation_restricted"),
-    /**
-     * A reconcile has journalled part of this source's records and not yet
-     * settled: the next boot reconciles it toward its flag then, even when
-     * a flip back made the basis match it again.
-     */
-    federationPending: boolean("federation_pending").notNull().default(false),
     cadenceSec: integer("cadence_sec").notNull(),
     freshnessWindowSec: integer("freshness_window_sec").notNull(),
     rawRetention: text("raw_retention"),

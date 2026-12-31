@@ -2,7 +2,6 @@ import {
   CONFIGURED_INSTANCE_ID_PATTERN,
   enumCheckSql,
   MAX_INSTANCE_ID_LENGTH,
-  RECORD_CLASSES,
   TOMBSTONE_REASONS,
 } from "@openconditions/model";
 import { sql } from "drizzle-orm";
@@ -21,11 +20,12 @@ import {
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { bytea, conditionsSchema, geometry, sealedSecretCheck, xid8 } from "./columns.js";
-import { feature } from "./record-schema.js";
+import { feature, REVISIONED_CLASSES } from "./record-schema.js";
 
 /** A segment's level of service, worst last but `unknown`. */
 export const SEGMENT_LOS = [
@@ -593,32 +593,29 @@ export const blockList = conditionsSchema.table("block_list", {
 });
 
 /**
- * The append-only federation outbox journal — the single ordering authority
- * for what this instance federates. Row-level triggers on the situation,
- * feature and offer tables and on `observation_latest` (custom migration
- * `record_outbox_capture`; drizzle-kit cannot model triggers) append one entry
- * per change of one of this instance's own records IN THE CHANGE'S OWN
- * TRANSACTION, so a rollback appends nothing and a committed change is
- * journalled atomically. The columns say what an entry is without reading it
- * (class, id, kind, domain, property, priority); `snapshot` is the stored
- * record with its evidence summary, the reporter stripped at read. A
- * tombstone appends a `delete` entry with its reason, the revision the record
- * ended at (`revision`, so a subscriber orders it against the record's
- * changes), and no snapshot. A
- * successful poll of a public source appends a `liveness` entry (class
- * `observation`, the source's id as `record_id`, `{ sourceId, polledAt }` as
- * snapshot), at most one per source per ten minutes and only while a
- * subscription asks for them, so a peer keeps the source's unchanged readings
- * current (`journalSourceLiveness`). Erasure scrubs the earlier snapshots of the erased record.
+ * The ordered events of the records this instance publishes, each written in
+ * the transaction of its change, so a rollback appends nothing. Which classes
+ * have events is the operator's choice (`event_publication`). A reading never
+ * has one: only what a series says now is published, from its row.
  *
- * `txid` (the row's creating transaction id, `pg_current_xact_id()` captured
- * by the column DEFAULT) is the HIGH-ORDER half of the gap-free peer cursor.
- * `seq` advances per row but `txid` is assigned at a transaction's first write,
- * so an earlier-txid multi-row swap can interleave HIGHER seqs than a
- * later-txid concurrent writer — a bare `seq` cursor would skip the later
- * writer's lower seqs. {@link readOutbox} pages by the composite `(txid, seq)`
- * (ordering in transaction order) under an xmin fence, which is skip-free under
- * arbitrary interleaving; the covering index below serves that WHERE/ORDER BY.
+ * An event is placed by its source, the source's version its transaction took
+ * (`source_publication`) and its ordinal in that transaction. That is the
+ * order the changes of a source were committed in; events of two sources have
+ * no order. `(txid, seq)`, the position the service's pages continue from,
+ * says when an entry is settled, never which of a source's events came first:
+ * a transaction id may be taken long before the source's lock.
+ *
+ * `snapshot` is the record as the public could see it at that change, never
+ * rewritten: no reporter, no merged source whose terms are not public, extras
+ * only of a source that federates them. `before` and `after` say who could
+ * see the record around the change (`{ bbox, priority, evidence? }`, null when
+ * nobody could), so a reader whose area it left can be told so without what
+ * it became. A delete carries its reason and no record. An erasure removes the
+ * record's earlier events.
+ *
+ * A `liveness` entry says a public source was polled, at most every ten
+ * minutes and only while a subscription asks for it. It changes no record and
+ * has no place in the source's order.
  */
 export const federationOutbox = conditionsSchema.table(
   "federation_outbox",
@@ -626,26 +623,28 @@ export const federationOutbox = conditionsSchema.table(
     // By default, not always: a new journal epoch copies carried entries
     // back with the seq they had.
     seq: bigint("seq", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+    sourceId: text("source_id").notNull(),
+    version: bigint("version", { mode: "number" }),
+    ordinal: integer("ordinal"),
     operation: text("operation").notNull(),
-    recordClass: text("record_class").notNull(),
+    recordClass: text("record_class"),
     recordId: text("record_id").notNull(),
     canonicalId: text("canonical_id"),
     kind: text("kind").notNull(),
     domain: text("domain").notNull(),
-    property: text("property"),
-    priority: boolean("priority").notNull().default(false),
+    revision: integer("revision"),
     snapshot: jsonb("snapshot"),
     tombstoneReason: text("tombstone_reason"),
-    revision: integer("revision"),
+    before: jsonb("before"),
+    after: jsonb("after"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     txid: xid8("txid").notNull().default(sql`pg_current_xact_id()`),
   },
   (t) => [
+    unique("federation_outbox_source_id_version_ordinal_key").on(t.sourceId, t.version, t.ordinal),
     index("federation_outbox_record_class_record_id_seq_idx").on(t.recordClass, t.recordId, t.seq),
-    // The composite peer cursor's covering index: WHERE/ORDER BY are (txid, seq).
     index("federation_outbox_txid_seq_idx").on(t.txid, t.seq),
-    // The daily retention prune deletes on `created_at < floor`; this btree
-    // keeps that a range scan instead of a full seq-scan as the journal grows.
+    // The daily retention prune deletes the oldest entries first.
     index("federation_outbox_created_at_idx").on(t.createdAt),
     check(
       "federation_outbox_operation_check",
@@ -653,7 +652,14 @@ export const federationOutbox = conditionsSchema.table(
     ),
     check(
       "federation_outbox_record_class_check",
-      sql.raw(enumCheckSql("record_class", RECORD_CLASSES)),
+      sql.raw(`record_class IS NULL OR ${enumCheckSql("record_class", REVISIONED_CLASSES)}`),
+    ),
+    // An event has its class, its record's revision and its place; a liveness entry none of them.
+    check(
+      "federation_outbox_event_check",
+      sql.raw(
+        "num_nulls(record_class, revision, version, ordinal) = CASE operation WHEN 'liveness' THEN 4 ELSE 0 END",
+      ),
     ),
     // A change carries its record, a delete its reason and nothing else.
     check(
@@ -661,6 +667,17 @@ export const federationOutbox = conditionsSchema.table(
       sql`(${t.operation} = 'delete' AND ${t.snapshot} IS NULL AND ${t.tombstoneReason} IS NOT NULL)
         OR (${t.operation} <> 'delete' AND ${t.snapshot} IS NOT NULL
             AND jsonb_typeof(${t.snapshot}) = 'object' AND ${t.tombstoneReason} IS NULL)`,
+    ),
+    // Who could see the record: nobody before a create, somebody after it, nobody after a delete.
+    check(
+      "federation_outbox_selection_check",
+      sql.raw(
+        `CASE operation
+          WHEN 'create' THEN before IS NULL AND after IS NOT NULL
+          WHEN 'update' THEN before IS NOT NULL AND after IS NOT NULL
+          WHEN 'delete' THEN after IS NULL
+          ELSE before IS NULL AND after IS NULL END`,
+      ),
     ),
   ],
 );

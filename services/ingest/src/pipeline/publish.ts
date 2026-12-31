@@ -24,6 +24,7 @@ import type { FlowOutput } from "@openconditions/roads";
 import {
   LatestCache,
   type LatestCacheWrite,
+  openSourcePublication,
   tombstoneRecords,
   type WriteContext,
   type WriteSummary,
@@ -354,7 +355,7 @@ export async function publishSituations(
       ? "complete_empty"
       : "changed";
   return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
+    const publication = await openSourcePublication(tx, [src.id]);
     // A delayed generation can still be within its freshness window. Check
     // under the same lock as withdrawals, including after a terminal-only poll.
     const published = input.sourcePublishedAt;
@@ -398,13 +399,14 @@ export async function publishSituations(
         : { feature: true, situation: input.situationsComplete ?? true, offer: true },
     };
     if (input.smnWindow && !input.smnDecision) throw new Error("SMN: missing partial decision");
-    const summary = await writeSnapshotIn(tx, src.id, { situations }, context);
+    const summary = await writeSnapshotIn(publication, src.id, { situations }, context);
     if (input.smnDecision) {
       const held = await tx<
         { id: string }[]
       >`SELECT id FROM conditions.situation WHERE source_id=${src.id} AND tombstoned_at IS NULL AND NOT id = ANY(${ids}::text[]) AND (id = ANY(${input.smnDecision.suppress}::text[]) OR EXISTS (SELECT 1 FROM unnest(${input.smnDecision.suppress}::text[]) AS s(id) WHERE left(conditions.situation.id,length(s.id)+1)=s.id || '#'))`;
       await tombstoneRecords(
-        tx,
+        publication,
+        src.id,
         "situation",
         held.map((r) => r.id),
         "withdrawn",
@@ -520,10 +522,10 @@ export async function publishFlows(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
+    const publication = await openSourcePublication(tx, [src.id]);
     const { output } = input;
     const summary = await writeSnapshotIn(
-      tx,
+      publication,
       src.id,
       {
         situations: await withOngoingOnsets(tx, src.id, output.situations),
@@ -658,7 +660,7 @@ export async function publishFeatures(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
+    const publication = await openSourcePublication(tx, [src.id]);
     const { output } = input;
     const context = writeContext(input);
     if (input.dwdStationPayloads) {
@@ -694,7 +696,7 @@ export async function publishFeatures(
     const stated = output.publication?.stated;
     if (stated) {
       context.retained = await retainUnstated(
-        tx,
+        publication,
         src.id,
         context.instanceId,
         input.now,
@@ -738,7 +740,7 @@ export async function publishFeatures(
     if (output.offersNamedOnly && kept === undefined)
       features = dropUnheldRefs(features, output.offers);
     const summary = await writeSnapshotIn(
-      tx,
+      publication,
       src.id,
       {
         features: kept?.features ?? features,
@@ -764,7 +766,15 @@ export async function publishFeatures(
       },
     );
     if (kept !== undefined && kept.ended.length > 0) {
-      await tombstoneRecords(tx, "offer", kept.ended, "withdrawn", context, summary);
+      await tombstoneRecords(
+        publication,
+        src.id,
+        "offer",
+        kept.ended,
+        "withdrawn",
+        context,
+        summary,
+      );
       summary.counts.offer.withdrawn += kept.ended.length;
     }
     if (src.id === "dk-geofa-charging" && summary.rejected.length > 0)
@@ -843,9 +853,9 @@ export async function publishReadings(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${src.id}))`;
+    const publication = await openSourcePublication(tx, [src.id]);
     const summary = await writeSnapshotIn(
-      tx,
+      publication,
       src.id,
       { observations: input.observations },
       {

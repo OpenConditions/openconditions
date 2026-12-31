@@ -1,7 +1,7 @@
 import type { SignedSubClaim } from "@openconditions/contrib-core";
 import type { EvidenceState, Registry } from "@openconditions/model";
 import type postgres from "postgres";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { recomputeObservationEvidence } from "../evidence/recompute.js";
 import { GeometryInvalidError, isGeometryError } from "../landing/land.js";
 import { recordVote } from "./recordVote.js";
@@ -44,7 +44,7 @@ export async function castObservationVote(
   }
   try {
     return await sql.begin(async (tx) => {
-      await lockCrowd(tx);
+      const publication = await publishCrowd(tx);
       const [target] = await tx<{ evidence_state: EvidenceState | null; expired: boolean }[]>`
         SELECT evidence_state, expires_at <= ${now}::timestamptz AS expired
           FROM conditions.observation_latest
@@ -58,7 +58,12 @@ export async function castObservationVote(
       }
       let evidenceState: EvidenceState | null = target.evidence_state;
       if (await recordVote(tx, "observation", observationId, subClaim, now)) {
-        const result = await recomputeObservationEvidence(tx, registry, observationId, now);
+        const result = await recomputeObservationEvidence(
+          publication,
+          registry,
+          observationId,
+          now,
+        );
         if (result !== null) evidenceState = result.state;
       }
       return {

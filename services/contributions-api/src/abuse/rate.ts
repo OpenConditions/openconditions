@@ -1,6 +1,6 @@
 import { coarseCell } from "@openconditions/core";
 import type postgres from "postgres";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -102,7 +102,7 @@ export async function countRefusal(
   rule: RateRule = REPORT_RATE_RULE,
 ): Promise<void> {
   await sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    await publishCrowd(tx);
     const admission = await checkReportRate(tx, keyId, lon, lat, now, rule);
     if (!admission.ok) throw new ReportRateLimitError(admission.reason);
     await tx`

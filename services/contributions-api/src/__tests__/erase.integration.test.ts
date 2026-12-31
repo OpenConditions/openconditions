@@ -1,4 +1,9 @@
-import { writeSnapshot } from "@openconditions/storage";
+import {
+  publishSources,
+  syncEventPublication,
+  tombstoneRecords,
+  writeSnapshot,
+} from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
@@ -18,13 +23,13 @@ let sql: postgres.Sql;
 
 interface JournalRow {
   operation: string;
-  revision: number | null;
+  revision: number;
   tombstone_reason: string | null;
 }
 
 async function journal(recordId: string): Promise<JournalRow[]> {
   return sql<JournalRow[]>`
-    SELECT operation, (snapshot ->> 'revision')::int AS revision, tombstone_reason
+    SELECT operation, revision, tombstone_reason
     FROM conditions.federation_outbox
     WHERE record_class = 'situation' AND record_id = ${recordId}
     ORDER BY seq`;
@@ -54,20 +59,12 @@ async function stored(id: string) {
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 10 } });
   sql = db.sql;
-  await subscribe();
 });
 
-async function subscribe() {
-  // The outbox journals only for a subscriber; this one wants every class.
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, created_at, updated_at)
-    VALUES ('sub-erase', 'peer-erase', 'pull', now(), now())`;
-}
-
-async function unsubscribe() {
-  await sql`DELETE FROM conditions.federation_subscription WHERE id = 'sub-erase'`;
-  onTestFinished(subscribe);
+/** Runs the rest of the test without events of any class. */
+async function publishNothing() {
+  await syncEventPublication(sql, []);
+  onTestFinished(() => syncEventPublication(sql, ["situation"]));
 }
 
 afterAll(async () => {
@@ -114,7 +111,7 @@ describe("eraseRecord", () => {
     // The earlier snapshots are gone from the outbox; the delete stays to
     // carry the erasure to every peer.
     expect(await journal(id)).toEqual([
-      { operation: "delete", revision: null, tombstone_reason: "rights_revoked" },
+      { operation: "delete", revision: 3, tombstone_reason: "rights_revoked" },
     ]);
     const [snapshots] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.federation_outbox
@@ -153,14 +150,10 @@ describe("eraseRecord", () => {
 
   it("erases a record already tombstoned for another reason", async () => {
     const id = await seedFeedSituation(sql, "E3", {}, T0);
-    await sql`
-      UPDATE conditions.situation
-      SET tombstone_reason = 'withdrawn', tombstoned_at = ${T1}::timestamptz,
-          revision = revision + 1,
-          record = record || jsonb_build_object(
-            'tombstone', jsonb_build_object('reason', 'withdrawn', 'at', ${T1}::text),
-            'revision', revision + 1)
-      WHERE id = ${id}`;
+    const source = "de-autobahn-events";
+    await publishSources(sql, [source], (publication) =>
+      tombstoneRecords(publication, source, "situation", [id], "withdrawn", { registry, now: T1 }),
+    );
     expect((await journal(id)).map((e) => e.operation)).toEqual(["create", "delete"]);
 
     expect(await eraseRecord(sql, registry, { class: "situation", id }, ERASED_AT, INSTANCE)).toBe(
@@ -169,8 +162,8 @@ describe("eraseRecord", () => {
     expect((await stored(id)).tombstone_reason).toBe(ERASURE_REASON);
     // The withdrawn delete stays (it carries no content); the erasure adds its own.
     expect(await journal(id)).toEqual([
-      { operation: "delete", revision: null, tombstone_reason: "withdrawn" },
-      { operation: "delete", revision: null, tombstone_reason: "rights_revoked" },
+      { operation: "delete", revision: 2, tombstone_reason: "withdrawn" },
+      { operation: "delete", revision: 3, tombstone_reason: "rights_revoked" },
     ]);
   }, 30_000);
 
@@ -191,10 +184,10 @@ describe("eraseRecord", () => {
     ).toHaveLength(0);
   }, 30_000);
 
-  it("purges and retracts a journalled record after its subscriber left", async () => {
+  it("purges and retracts a journalled record after its class stopped having events", async () => {
     const id = await seedFeedSituation(sql, "E4", {}, T0);
     expect(await journal(id)).toHaveLength(1);
-    await unsubscribe();
+    await publishNothing();
 
     expect(await eraseRecord(sql, registry, { class: "situation", id }, ERASED_AT, INSTANCE)).toBe(
       "erased",
@@ -203,12 +196,12 @@ describe("eraseRecord", () => {
     // The outbox and backfill serve without a subscription, so the snapshot
     // must go and the retraction must reach peers that pulled it.
     expect(await journal(id)).toEqual([
-      { operation: "delete", revision: null, tombstone_reason: "rights_revoked" },
+      { operation: "delete", revision: 2, tombstone_reason: "rights_revoked" },
     ]);
   }, 30_000);
 
-  it("journals no tombstone of a record never journalled while nobody subscribes", async () => {
-    await unsubscribe();
+  it("journals no tombstone of a record never journalled while its class has no events", async () => {
+    await publishNothing();
     const id = await seedFeedSituation(sql, "E5", {}, T0);
     expect(await journal(id)).toEqual([]);
     expect(await eraseRecord(sql, registry, { class: "situation", id }, ERASED_AT, INSTANCE)).toBe(

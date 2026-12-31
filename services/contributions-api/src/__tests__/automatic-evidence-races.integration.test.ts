@@ -1,7 +1,7 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { autoCorroborateOnLanding } from "../evidence/autoCorroborate.js";
 import { crossValidateAgainstFeeds } from "../evidence/crossValidate.js";
 import { sweepCrossValidate, sweepFederatedCrossValidate } from "../evidence/crossValidateSweep.js";
@@ -47,7 +47,7 @@ async function report(
 async function flagDuringMatch<T>(id: string, match: () => Promise<T>): Promise<T> {
   let pending!: Promise<T>;
   await sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    await publishCrowd(tx);
     await tx`UPDATE conditions.situation SET flagged_at = ${LATER} WHERE id = ${id}`;
     pending = match();
     await expect

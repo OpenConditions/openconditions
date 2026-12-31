@@ -7,11 +7,13 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { reconcileFederation } from "../federation-reconcile.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { openSourcePublication, publishSources, syncEventPublication } from "../publication.js";
+import { moveDeadlines } from "../published-rows.js";
 import { rowOf } from "../record-rows.js";
 import { syncSources } from "../sources.js";
 import {
   CLASS_COLUMNS,
-  refreshExpiries,
+  deadlineOf,
   storeRecords,
   tombstoneRecords,
   writeSnapshotIn,
@@ -174,7 +176,9 @@ async function generatedIsExact() {
 }
 
 async function store(records: Rec[]) {
-  await sql.begin((tx) => storeRecords(tx, "feature", records, registry));
+  await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+    storeRecords(publication, "nl-ndw-flow", "feature", records, registry, new Map()),
+  );
 }
 
 const flowSource = (restricted: boolean) => ({
@@ -517,22 +521,19 @@ describe("external-ID generated representation experiment", () => {
   it("preserves expiry JSON, rights erasure, restoration and federation under old writable columns", async () => {
     await prepare("generated");
     await syncSources(sql, [flowSource(false)]);
-    await sql`UPDATE conditions.source SET federation_restricted=false WHERE id='nl-ndw-flow'`;
-    await sql`INSERT INTO conditions.federation_subscription(id,peer_id,delivery_mode,filter,created_at,updated_at)
-      VALUES('hot-sub','hot-peer','pull','{"classes":["feature"]}'::jsonb,now(),now())`;
+    await syncEventPublication(sql, ["feature"]);
     const draft = featureDraft("rights", 1, {
       externalIds: [{ scheme: "provider", id: "rights-private-id" }],
       freshness: { fetchedAt: NOW, expiresAt: "2026-10-02T10:00:00.000Z" },
     });
-    const first = await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext('nl-ndw-flow'))`;
-      return writeSnapshotIn(tx, "nl-ndw-flow", { features: [draft] }, context());
-    });
+    const first = await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+      writeSnapshotIn(publication, "nl-ndw-flow", { features: [draft] }, context()),
+    );
     expect(first.rejected).toEqual([]);
     expect(await sql`SELECT snapshot FROM conditions.feature_revision`).toHaveLength(1);
-    await sql.begin((tx) =>
-      refreshExpiries(tx, "feature", [
-        { ...draft, freshness: { fetchedAt: LATER, expiresAt: "2026-10-03T10:00:00.000Z" } },
+    await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+      moveDeadlines(publication, "nl-ndw-flow", "feature", [
+        { key: draft["id"] as string, expiresAt: "2026-10-03T10:00:00.000Z" },
       ]),
     );
     await generatedIsExact();
@@ -548,8 +549,15 @@ describe("external-ID generated representation experiment", () => {
         await sql`SELECT operation FROM conditions.federation_outbox WHERE record_class='feature' ORDER BY seq DESC LIMIT 1`
       )[0]?.["operation"],
     ).toBe("delete");
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "feature", [draft["id"] as string], "rights_revoked", context(LATER)),
+    await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+      tombstoneRecords(
+        publication,
+        "nl-ndw-flow",
+        "feature",
+        [draft["id"] as string],
+        "rights_revoked",
+        context(LATER),
+      ),
     );
     expect(
       (
@@ -560,10 +568,9 @@ describe("external-ID generated representation experiment", () => {
       await sql`SELECT snapshot FROM conditions.federation_outbox WHERE operation <> 'delete'`,
     ).toEqual([]);
     expect(await sql`SELECT snapshot FROM conditions.feature_revision`).toEqual([]);
-    const restored = await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext('nl-ndw-flow'))`;
-      return writeSnapshotIn(tx, "nl-ndw-flow", { features: [draft] }, context(LATER));
-    });
+    const restored = await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+      writeSnapshotIn(publication, "nl-ndw-flow", { features: [draft] }, context(LATER)),
+    );
     expect(restored.rejected).toEqual([]);
     expect(restored.counts.feature.restored).toBe(1);
     await generatedIsExact();
@@ -587,9 +594,9 @@ describe("external-ID generated representation experiment", () => {
         ["es-hot-poll", polled, LATER],
       ] as const) {
         const result = await sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
+          const writer = mode === "generated" ? candidateLookup(tx, trace) : tx;
           return writeSnapshotIn(
-            mode === "generated" ? candidateLookup(tx, trace) : tx,
+            await openSourcePublication(writer, [source]),
             source,
             { features },
             context(now),
@@ -641,7 +648,14 @@ describe("external-ID generated representation experiment", () => {
             }));
             const expiry = await measure(
               async () => {
-                await sql.begin((tx) => refreshExpiries(tx, "feature", expiryDrafts));
+                await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+                  moveDeadlines(
+                    publication,
+                    "nl-ndw-flow",
+                    "feature",
+                    expiryDrafts.map(deadlineOf),
+                  ),
+                );
               },
               { inserts: 0, updates: drafts.length },
             );
@@ -748,9 +762,9 @@ describe("external-ID generated representation experiment", () => {
           const initialMetrics = await measure(
             async () => {
               const initial = await sql.begin(async (tx) => {
-                await tx`SELECT pg_advisory_xact_lock(hashtext('es-hot-register'))`;
+                const writer = mode === "generated" ? candidateLookup(tx, []) : tx;
                 return writeSnapshotIn(
-                  mode === "generated" ? candidateLookup(tx, []) : tx,
+                  await openSourcePublication(writer, ["es-hot-register"]),
                   "es-hot-register",
                   { features: baseline },
                   context(),
@@ -774,9 +788,9 @@ describe("external-ID generated representation experiment", () => {
             metrics = await measure(
               async () => {
                 const result = await sql.begin(async (tx) => {
-                  await tx`SELECT pg_advisory_xact_lock(hashtext('es-hot-poll'))`;
+                  const writer = mode === "generated" ? candidateLookup(tx, trace) : tx;
                   return writeSnapshotIn(
-                    mode === "generated" ? candidateLookup(tx, trace) : tx,
+                    await openSourcePublication(writer, ["es-hot-poll"]),
                     "es-hot-poll",
                     { features: polled },
                     context(LATER),

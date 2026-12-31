@@ -26,6 +26,7 @@ import {
   type RoleState,
   type RunDeps,
   type RunResult,
+  unchangedScopes,
 } from "./run-types.js";
 import { smhiHttpPolicy } from "./smhi-http.js";
 import type { smnMessages } from "./smn-messages.js";
@@ -538,6 +539,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         outcome: "validated_unchanged",
         attemptAt,
         networkValidated: true,
+        confirms: unchangedScopes(src, renewed),
         durationMs: Date.now() - start,
         ...(warnings.length > 0 ? { error: warnings.join("; ") } : {}),
       });

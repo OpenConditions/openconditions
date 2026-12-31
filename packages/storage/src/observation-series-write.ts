@@ -1,6 +1,6 @@
 import { historyRowOf, templateHash, templateOf, validWhilePolled } from "@openconditions/core";
 import { historyEligible, jcs, type ValidationResult } from "@openconditions/model";
-import { insertRows, type Sql, updateRows, upsertClause } from "./bulk.js";
+import { insertRows, upsertClause } from "./bulk.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
 import { cachedUnchanged, type LatestLookup, loadLatest } from "./observation-latest-lookup.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
@@ -32,6 +32,8 @@ import {
   startOf,
 } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import type { SourcePublication } from "./publication.js";
+import { moveDeadlines, updateSeries, upsertSeries } from "./published-rows.js";
 import { expiryOf } from "./record-rows.js";
 import type { Rejection } from "./write-records.js";
 
@@ -44,7 +46,8 @@ export const SERIES_PER_SLICE = 1000;
 
 /** What one write of a source's series uses throughout. */
 export interface SeriesWrite {
-  tx: Sql;
+  publication: SourcePublication;
+  sourceId: string;
   ctx: ObservationWriteContext;
   rejected: Rejection[];
   seal: Seal;
@@ -65,7 +68,9 @@ export async function writeSeries(
   write: SeriesWrite,
   slice: readonly (readonly [string, PendingSeries])[],
 ): Promise<void> {
-  const { tx, ctx, rejected, seal, hash: hashOf, cache, frontiers, counts, lap, receipts } = write;
+  const { publication, sourceId, ctx, rejected, seal, cache, frontiers, counts, lap } = write;
+  const { hash: hashOf, receipts } = write;
+  const { tx } = publication;
   const now = Date.parse(ctx.now);
   const covers = partitionCoverage(now);
   const hashes = new Map<Rec, string>();
@@ -116,7 +121,7 @@ export async function writeSeries(
   lap("readings/lookup");
   const bySeries = new Map<string, Rec[]>();
   const legacyAcquisitions: ReceiptAcquisition[] = [];
-  const expiryMoved = new Map<number, unknown>();
+  const expiryMoved = new Map<number, string | null>();
   let handled = 0;
   for (const [k, { drafts: series }] of looked) {
     const held = latest.get(k);
@@ -188,7 +193,7 @@ export async function writeSeries(
         ) {
           expiryMoved.set(
             held.series_id,
-            (draft["freshness"] as Rec | undefined)?.["expiresAt"] ?? null,
+            ((draft["freshness"] as Rec | undefined)?.["expiresAt"] as string | undefined) ?? null,
           );
         }
         continue;
@@ -223,22 +228,12 @@ export async function writeSeries(
       [JSON.stringify(legacyAcquisitions.map((a) => a.row))],
     );
 
-  if (expiryMoved.size > 0) {
-    await tx.unsafe(
-      `UPDATE conditions.observation_latest l
-          SET expires_at = n.expires_at::timestamptz,
-              reading = CASE WHEN n.expires_at IS NULL
-                THEN l.reading #- '{freshness,expiresAt}'
-                ELSE jsonb_set(l.reading, '{freshness,expiresAt}', to_jsonb(n.expires_at)) END
-         FROM jsonb_to_recordset($1::text::jsonb) AS n(series_id bigint, expires_at text)
-        WHERE l.series_id = n.series_id`,
-      [
-        JSON.stringify(
-          [...expiryMoved].map(([series_id, expires_at]) => ({ series_id, expires_at })),
-        ),
-      ],
-    );
-  }
+  await moveDeadlines(
+    publication,
+    sourceId,
+    "observation_latest",
+    [...expiryMoved].map(([key, expiresAt]) => ({ key, expiresAt })),
+  );
   lap("readings/restated");
 
   const acquisitions: ReceiptAcquisition[] = [];
@@ -341,27 +336,23 @@ export async function writeSeries(
     "subject_key" | "property" | "qualifier_key" | "source_id",
     string
   >;
-  const upsert = (rows: readonly Rec[]) =>
-    insertRows<Written>(
-      tx,
-      "observation_latest",
-      SERIES_COLUMNS,
-      rows,
-      // A moved speed site keeps its series ID and history. Fence the
-      // previous location out of new road profiles without deleting history.
-      // Reading-only updates never write the template or this boundary.
-      `${upsertClause(SERIES_KEY, SERIES_COLUMNS)},
-        location_changed_at = CASE WHEN excluded.property='traffic.speed'
+  const upsert = async (rows: readonly Rec[]) =>
+    (
+      await upsertSeries<Written>(publication, sourceId, SERIES_KEY, SERIES_COLUMNS, rows, {
+        // A moved speed site keeps its series ID and history. Fence the
+        // previous location out of new road profiles without deleting history.
+        // Reading-only updates never write the template or this boundary.
+        set: `location_changed_at = CASE WHEN excluded.property='traffic.speed'
           AND (observation_latest.template->'location') IS DISTINCT FROM (excluded.template->'location')
           THEN GREATEST(observation_latest.location_changed_at,excluded.effective_from)
           ELSE observation_latest.location_changed_at END`,
-      returning,
-    );
+        returning,
+      })
+    ).rows;
   // A series whose template did not change: only its reading moves.
-  const moved = await updateRows<Written>(
-    tx,
-    "observation_latest",
-    { name: "series_id", type: "bigint" },
+  const { rows: moved } = await updateSeries<Written>(
+    publication,
+    sourceId,
     READING_COLUMNS_OF_LATEST,
     readingRows,
     returning,
@@ -462,7 +453,7 @@ export async function writeSeries(
             ? (held.expires_at?.getTime() ?? null)
             : movedTo === null
               ? null
-              : Date.parse(movedTo as string),
+              : Date.parse(movedTo),
         ended: held.ended,
       });
     } else if (cache.get(k) !== undefined) {

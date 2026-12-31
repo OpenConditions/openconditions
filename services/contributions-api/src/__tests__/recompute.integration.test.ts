@@ -3,10 +3,11 @@ import { crowdRulesFor } from "@openconditions/model";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { recomputeEvidence } from "../evidence/recompute.js";
+import { publishCrowd } from "../crowd.js";
 import {
   enrolledKey,
   landAs,
+  recompute,
   registry,
   seedFeedSituation,
   situationClaim,
@@ -73,21 +74,21 @@ async function readDerived(id: string): Promise<DerivedRow> {
 
 describe("recomputeEvidence — no-op cases", () => {
   it("returns null for a non-existent situation", async () => {
-    expect(await recomputeEvidence(sql, registry, "oc:situation:nope", T0)).toBeNull();
+    expect(await recompute(sql, "oc:situation:nope", T0)).toBeNull();
   }, 30_000);
 
   it("returns null and writes nothing for a crowd situation with zero evidence rows", async () => {
     const id = await landReport();
     await sql`DELETE FROM conditions.report_evidence WHERE record_id = ${id}`;
     const before = await readDerived(id);
-    expect(await recomputeEvidence(sql, registry, id, "2026-07-12T08:05:00.000Z")).toBeNull();
+    expect(await recompute(sql, id, "2026-07-12T08:05:00.000Z")).toBeNull();
     expect(await readDerived(id)).toEqual(before);
   }, 30_000);
 
   it("returns null for a feed situation even when it carries evidence rows", async () => {
     const feed = await seedFeedSituation(sql, "recompute-feed");
     await addEvidence(feed, "confirm", T0, bob.keyId);
-    expect(await recomputeEvidence(sql, registry, feed, "2026-07-12T08:05:00.000Z")).toBeNull();
+    expect(await recompute(sql, feed, "2026-07-12T08:05:00.000Z")).toBeNull();
     const row = await readDerived(feed);
     expect(row.evidence_state).toBeNull();
     expect(row.routing_eligible).toBe(false);
@@ -99,7 +100,7 @@ describe("recomputeEvidence — evidence lifecycle", () => {
   it("climbs self_reported → corroborated → externally_resolved, extending the expiry in place", async () => {
     const id = await landReport();
 
-    const reported = await recomputeEvidence(sql, registry, id, "2026-07-12T08:05:00.000Z");
+    const reported = await recompute(sql, id, "2026-07-12T08:05:00.000Z");
     expect(reported).toMatchObject({
       state: "self_reported",
       routingEligible: false,
@@ -116,7 +117,7 @@ describe("recomputeEvidence — evidence lifecycle", () => {
     });
 
     await addEvidence(id, "confirm", "2026-07-12T08:10:00.000Z", bob.keyId);
-    const corroborated = await recomputeEvidence(sql, registry, id, "2026-07-12T08:12:00.000Z");
+    const corroborated = await recompute(sql, id, "2026-07-12T08:12:00.000Z");
     // Incremental crowd confidence for one confirmation: 0.3 + (0.75 - 0.3) * (1 - 0.5).
     expect(corroborated!.confidenceScore).toBeCloseTo(0.525, 10);
     // The confirm at 08:10 plus the 15-minute obstruction lifetime, under the 2 h ceiling.
@@ -137,7 +138,7 @@ describe("recomputeEvidence — evidence lifecycle", () => {
       source: "reviewer",
       outcome: "confirmed",
     });
-    const resolved = await recomputeEvidence(sql, registry, id, "2026-07-12T08:22:00.000Z");
+    const resolved = await recompute(sql, id, "2026-07-12T08:22:00.000Z");
     expect(resolved!.confidenceScore).toBeCloseTo(0.9, 10);
     expect(resolved).toMatchObject({
       state: "externally_resolved",
@@ -158,7 +159,7 @@ describe("recomputeEvidence — evidence lifecycle", () => {
     await addEvidence(id, "confirm", "2026-07-12T08:03:00.000Z", alice.keyId);
     await addEvidence(id, "confirm", "2026-07-12T08:04:00.000Z", bob.keyId);
     await addEvidence(id, "confirm", "2026-07-12T08:05:00.000Z", bob.keyId);
-    const result = await recomputeEvidence(sql, registry, id, "2026-07-12T08:06:00.000Z");
+    const result = await recompute(sql, id, "2026-07-12T08:06:00.000Z");
     expect(result!.corroborations).toBe(1);
     expect((await readDerived(id)).corroborations).toBe(1);
   }, 30_000);
@@ -170,7 +171,7 @@ describe("recomputeEvidence — evidence lifecycle", () => {
       outcome: "rejected",
     });
 
-    const result = await recomputeEvidence(sql, registry, id, "2026-07-12T08:06:00.000Z");
+    const result = await recompute(sql, id, "2026-07-12T08:06:00.000Z");
     expect(result).toMatchObject({
       state: "negated",
       routingEligible: false,
@@ -191,19 +192,19 @@ describe("recomputeEvidence — evidence lifecycle", () => {
       type: "accident",
     })!.ttlSec;
     expect(ttl).toBe(30 * 60);
-    const result = await recomputeEvidence(sql, registry, id, "2026-07-12T08:01:00.000Z");
+    const result = await recompute(sql, id, "2026-07-12T08:01:00.000Z");
     expect(result!.expiresAt).toBe(new Date(Date.parse(T0) + ttl * 1000).toISOString());
   }, 30_000);
 
   it("counts a report's lifetime from when it was made, not when it arrived", async () => {
     const id = await landReport({ reportedAt: "2026-07-12T07:55:00.000Z" });
-    const result = await recomputeEvidence(sql, registry, id, "2026-07-12T08:01:00.000Z");
+    const result = await recompute(sql, id, "2026-07-12T08:01:00.000Z");
     expect(result!.expiresAt).toBe("2026-07-12T08:10:00.000Z");
   }, 30_000);
 });
 
-describe("recomputeEvidence — concurrency (FOR UPDATE)", () => {
-  it("blocks behind another transaction's row lock and then sees its committed evidence", async () => {
+describe("recomputeEvidence — concurrency", () => {
+  it("waits for another crowd transaction and then sees its committed evidence", async () => {
     const id = await landReport();
 
     let releaseLock!: () => void;
@@ -211,12 +212,12 @@ describe("recomputeEvidence — concurrency (FOR UPDATE)", () => {
     let signalAcquired!: () => void;
     const lockAcquired = new Promise<void>((resolve) => (signalAcquired = resolve));
 
-    // tx1 takes the situation's row lock, then (while still holding it)
+    // tx1 opens the crowd's publication, then (while still holding its lock)
     // appends a reviewer_reject before committing — the exact interleaving
-    // where a recompute WITHOUT the FOR UPDATE would read the pre-reject
-    // ledger and commit a stale non-negated state last, masking the reject.
+    // where a recompute that read the ledger first would commit a stale
+    // non-negated state last, masking the reject.
     const tx1 = sql.begin(async (tx) => {
-      await tx`SELECT id FROM conditions.situation WHERE id = ${id} FOR UPDATE`;
+      await publishCrowd(tx);
       signalAcquired();
       await lockHeld;
       await tx`
@@ -228,21 +229,19 @@ describe("recomputeEvidence — concurrency (FOR UPDATE)", () => {
 
     await lockAcquired;
     let recomputeSettled = false;
-    const recompute = recomputeEvidence(sql, registry, id, "2026-07-12T08:02:00.000Z").then(
-      (result) => {
-        recomputeSettled = true;
-        return result;
-      },
-    );
+    const pending = recompute(sql, id, "2026-07-12T08:02:00.000Z").then((result) => {
+      recomputeSettled = true;
+      return result;
+    });
 
-    // While tx1 holds the row lock the recompute must be blocked, not running
+    // While tx1 holds the crowd's lock the recompute must be blocked, not running
     // on a stale snapshot.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(recomputeSettled).toBe(false);
 
     releaseLock();
     await tx1;
-    const result = await recompute;
+    const result = await pending;
     expect(result!.state).toBe("negated");
     expect((await readDerived(id)).evidence_state).toBe("negated");
   }, 30_000);
@@ -258,7 +257,7 @@ describe("recomputeEvidence — replay determinism", () => {
     });
 
     const NOW = "2026-07-12T08:08:00.000Z";
-    const first = await recomputeEvidence(sql, registry, id, NOW);
+    const first = await recompute(sql, id, NOW);
     const firstRow = await readDerived(id);
 
     // Wipe the materialised outputs; the raw ledger stays authoritative.
@@ -269,7 +268,7 @@ describe("recomputeEvidence — replay determinism", () => {
         record = record #- '{freshness,expiresAt}'
       WHERE id = ${id}`;
 
-    const second = await recomputeEvidence(sql, registry, id, NOW);
+    const second = await recompute(sql, id, NOW);
     expect(second).toEqual(first);
     expect(await readDerived(id)).toEqual(firstRow);
   }, 30_000);

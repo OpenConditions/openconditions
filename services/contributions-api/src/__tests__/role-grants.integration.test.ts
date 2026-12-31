@@ -140,10 +140,6 @@ beforeAll(async () => {
       freshnessWindowSec: 900,
     })),
   );
-  // A peer subscribed to every class, so the capture triggers journal.
-  await owner`
-    INSERT INTO conditions.federation_subscription (id, peer_id, created_at, updated_at)
-    VALUES ('sub-1', 'peer.example.net', now(), now())`;
   await seedFeedSituation(owner, "feed-1");
   await seedPeerCrowdReport(owner, "peer-1", [8.7, 49.2]);
   await ensureObservationPartitions(owner, {

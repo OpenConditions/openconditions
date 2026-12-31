@@ -1,12 +1,11 @@
 import { updateReliability } from "@openconditions/core";
 import type { EvidenceState, Registry } from "@openconditions/model";
-import { updateRows } from "@openconditions/storage";
+import { SourcePublication, updateRows } from "@openconditions/storage";
 import type postgres from "postgres";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { recomputeEvidence, recomputeObservationEvidence } from "../evidence/recompute.js";
 
 type Sql = postgres.Sql;
-type Tx = postgres.TransactionSql;
 
 /** An external resolution of a crowd report's truth. */
 export interface ExternalResolution {
@@ -66,27 +65,25 @@ function evidenceKindFor(
  * Crowd corroboration alone changes evidence state but never reputation, so
  * colluding keys cannot train one another.
  *
- * Pass a transaction handle as `tx` to COMPOSE the resolution inside a larger
- * transaction (e.g. a reviewer reject that resolves then tombstones); the
- * caller then holds the crowd lock.
+ * Pass the crowd's publication to COMPOSE the resolution inside a larger
+ * transaction (e.g. a reviewer reject that resolves then tombstones); with a
+ * pool it runs in one of its own.
  *
  * Returns null for a missing record or an official match on a disputed or ended situation.
  */
 export async function applyExternalResolution(
-  sql: Sql,
+  db: Sql | SourcePublication,
   registry: Registry,
   target: string | CrowdRecordRef,
   resolution: ExternalResolution,
   now: string,
-  tx?: Tx,
 ): Promise<ResolutionResult | null> {
   const ref: CrowdRecordRef =
     typeof target === "string" ? { class: "situation", id: target } : target;
-  if (tx !== undefined) return resolveWithin(tx, sql, registry, ref, resolution, now);
-  return sql.begin(async (t) => {
-    await lockCrowd(t);
-    return resolveWithin(t, sql, registry, ref, resolution, now);
-  });
+  if (db instanceof SourcePublication) return resolveWithin(db, registry, ref, resolution, now);
+  return db.begin(async (tx) =>
+    resolveWithin(await publishCrowd(tx), registry, ref, resolution, now),
+  );
 }
 
 /** A crowd record evidence is kept for: a situation, or an observation by its record id. */
@@ -96,13 +93,13 @@ export interface CrowdRecordRef {
 }
 
 async function resolveWithin(
-  tx: Tx,
-  sql: Sql,
+  publication: SourcePublication,
   registry: Registry,
   ref: CrowdRecordRef,
   resolution: ExternalResolution,
   now: string,
 ): Promise<ResolutionResult | null> {
+  const { tx } = publication;
   const situationId = ref.id;
   const recordClass = ref.class;
   const [situation] =
@@ -158,8 +155,8 @@ async function resolveWithin(
 
   const result =
     recordClass === "situation"
-      ? await recomputeEvidence(sql, registry, situationId, now, tx)
-      : await recomputeObservationEvidence(tx, registry, situationId, now);
+      ? await recomputeEvidence(publication, registry, situationId, now)
+      : await recomputeObservationEvidence(publication, registry, situationId, now);
 
   const [originator] = await tx<{ actor_key_id: string | null }[]>`
     SELECT actor_key_id FROM conditions.report_evidence

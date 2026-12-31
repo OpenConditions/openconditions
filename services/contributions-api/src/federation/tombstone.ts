@@ -18,7 +18,12 @@
 
 import type { RevisionedClass } from "@openconditions/core/server";
 import { parseRecordId, type Registry, sha256Hex } from "@openconditions/model";
-import { tombstoneRecords, updateCanonicalView } from "@openconditions/storage";
+import {
+  openSourcePublication,
+  type SourcePublication,
+  tombstoneRecords,
+  updateCanonicalView,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -30,7 +35,7 @@ type Sql = postgres.Sql | postgres.TransactionSql;
  * rows it fed follow, so its readings and location stop showing there.
  */
 export async function leaveCanonicalView(
-  tx: postgres.TransactionSql,
+  publication: SourcePublication,
   registry: Registry,
   ref: { class: string; id: string },
   sourceId: string,
@@ -38,7 +43,7 @@ export async function leaveCanonicalView(
 ): Promise<void> {
   if (ref.class !== "feature") return;
   await updateCanonicalView(
-    tx,
+    publication,
     registry,
     { sourceId, featureIds: [ref.id], observations: [] },
     ctx,
@@ -55,9 +60,9 @@ export async function lockRecord(
 }
 
 /**
- * Erases a record held here: tombstones it `rights_revoked` under its source's
- * lock (a new revision, and its revision history removed) and records the
- * erasure fact. Erasing an erased record
+ * Erases a record held here: tombstones it `rights_revoked` in its source's
+ * publication (a new revision, and its revision history removed) and records
+ * the erasure fact. Erasing an erased record
  * changes nothing.
  */
 export async function eraseRecord(
@@ -71,15 +76,24 @@ export async function eraseRecord(
     throw new TypeError("record id and class disagree");
   return sql.begin(async (tx) => {
     await lockRecord(tx, ref.class, ref.id);
-    const [row] = await tx.unsafe<{ source_id: string; tombstone_reason: string | null }[]>(
-      `SELECT source_id, tombstone_reason FROM conditions.${ref.class} WHERE id = $1`,
-      [ref.id],
-    );
+    const load = () =>
+      tx.unsafe<{ source_id: string; tombstone_reason: string | null }[]>(
+        `SELECT source_id, tombstone_reason FROM conditions.${ref.class} WHERE id = $1`,
+        [ref.id],
+      );
+    const [found] = await load();
+    if (found === undefined) return "not found";
+    const { source_id: sourceId } = found;
+    const publication = await openSourcePublication(tx, [sourceId]);
+    // Its source may have purged or ended it while the lock was waited for.
+    const [row] = await load();
     if (row === undefined) return "not found";
     if (row.tombstone_reason === ERASURE_REASON) return "already erased";
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${row.source_id}))`;
-    await tombstoneRecords(tx, ref.class, [ref.id], ERASURE_REASON, { registry, now });
-    await leaveCanonicalView(tx, registry, ref, row.source_id, { instanceId, now });
+    await tombstoneRecords(publication, sourceId, ref.class, [ref.id], ERASURE_REASON, {
+      registry,
+      now,
+    });
+    await leaveCanonicalView(publication, registry, ref, sourceId, { instanceId, now });
     await recordErasure(tx, ref.id, now);
     return "erased";
   }) as Promise<"erased" | "already erased" | "not found">;

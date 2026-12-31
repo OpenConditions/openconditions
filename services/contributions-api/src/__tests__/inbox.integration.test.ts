@@ -3,6 +3,7 @@ import { withPolledValidity } from "@openconditions/core";
 import { observationId, schemaVersions } from "@openconditions/model";
 import {
   ensureObservationPartitions,
+  publishSources,
   retentionClasses,
   sweepRecords,
   tombstoneRecords,
@@ -803,8 +804,9 @@ describe("a peer's copy this instance ended", () => {
   const minorSeverity = { severity: { label: "minor", source: "derived" } };
 
   async function endHere(id: string, reason: string) {
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "situation", [id], reason, { registry, now: NOW }),
+    const sourceId = id.split(":")[2]!;
+    await publishSources(sql, [sourceId], (publication) =>
+      tombstoneRecords(publication, sourceId, "situation", [id], reason, { registry, now: NOW }),
     );
   }
 
@@ -924,24 +926,17 @@ describe("a peer's copy this instance ended", () => {
   });
 
   it("journals nothing of a peer's copy it erases, and keeps where the copy came from", async () => {
-    await sql`
-      INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, created_at, updated_at)
-      VALUES ('sub-peer-copy', 'peer-sub', 'pull', now(), now())`;
-    try {
-      const own = peerSituation("t-6");
-      const id = own["id"] as string;
-      await ingestFederatedPage(sql, page(change(own, 1)), ctx());
-      await ingestFederatedPage(sql, page(retraction(own, "rights_revoked", 2)), ctx(LATER));
-      const [outboxCount] = await sql`
-        SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_id = ${id}`;
-      expect(outboxCount?.["n"]).toBe(0);
-      const provenance = (await rowOf(id))!.record["provenance"] as Record<string, unknown>;
-      expect(provenance["originChain"]).toEqual([
-        { instanceId: PEER, viaPeer: PEER, receivedAt: NOW },
-      ]);
-    } finally {
-      await sql`DELETE FROM conditions.federation_subscription WHERE id = 'sub-peer-copy'`;
-    }
+    const own = peerSituation("t-6");
+    const id = own["id"] as string;
+    await ingestFederatedPage(sql, page(change(own, 1)), ctx());
+    await ingestFederatedPage(sql, page(retraction(own, "rights_revoked", 2)), ctx(LATER));
+    const [outboxCount] = await sql`
+      SELECT count(*)::int AS n FROM conditions.federation_outbox WHERE record_id = ${id}`;
+    expect(outboxCount?.["n"]).toBe(0);
+    const provenance = (await rowOf(id))!.record["provenance"] as Record<string, unknown>;
+    expect(provenance["originChain"]).toEqual([
+      { instanceId: PEER, viaPeer: PEER, receivedAt: NOW },
+    ]);
   });
 
   it("still takes the peer's own retraction as a revision of its own", async () => {

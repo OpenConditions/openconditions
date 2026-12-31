@@ -1,0 +1,284 @@
+import type { RevisionedClass } from "@openconditions/core/server";
+import {
+  type ColumnSpec,
+  insertInto,
+  type PublishedTable,
+  type Sql,
+  updateIn,
+  upsertClause,
+  type Written,
+  writeBatches,
+} from "./bulk.js";
+import type { SourcePublication } from "./publication.js";
+
+/**
+ * Every write of a row a reader can see: the records and the latest readings.
+ * Each stamps what it changes with the source's version
+ * ({@link SourcePublication.write}) and touches no row it would leave as it
+ * is, so a version always stands for a change.
+ */
+
+type Rec = Record<string, unknown>;
+
+/** The columns a change stamps, all three on a new row. */
+const stamps = (version: number) => ({
+  publication_version: version,
+  selection_version: version,
+  deadline_version: version,
+});
+
+/**
+ * What decides who may see a record, of the row aliased `row`: see
+ * `selection_version`. Its evidence is written apart ({@link storeEvidence}).
+ */
+const recordSelection = (row: string) =>
+  `(${row}.geom, ${row}.kind, ${row}.domain, ${row}.privacy_class, ${row}.access_mode,
+    ${row}.instance_id, ${row}.tombstoned_at IS NULL,
+    ${row}.record #> '{provenance,attribution}', ${row}.record #> '{provenance,upstream}')`;
+
+/** `selection_version` as `version` where `changed` holds, else as it was. */
+const reselected = (table: string, version: number, changed: string) =>
+  `selection_version = CASE WHEN ${changed} THEN ${version} ELSE ${table}.selection_version END`;
+
+/** Inserts or replaces whole records of one source and class. */
+export async function upsertRecords(
+  publication: SourcePublication,
+  sourceId: string,
+  cls: RevisionedClass,
+  columns: readonly ColumnSpec[],
+  rows: readonly Rec[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const moved = `${recordSelection(cls)} IS DISTINCT FROM ${recordSelection("excluded")}`;
+  await publication.write(sourceId, (version) =>
+    insertInto(publication.tx, cls, columns, rows, {
+      constants: stamps(version),
+      conflict: `${upsertClause(["id"], columns)}, publication_version = ${version},
+        ${reselected(cls, version, moved)}`,
+    }),
+  );
+}
+
+const TOMBSTONE_COLUMNS: ColumnSpec[] = [
+  { name: "record", type: "jsonb" },
+  { name: "revision", type: "integer" },
+  { name: "recorded_at", type: "timestamptz" },
+  { name: "tombstone_reason", type: "text" },
+  { name: "tombstoned_at", type: "timestamptz" },
+];
+
+/** Marks records of one source and class ended; an erased one also loses its place. */
+export async function endRecords(
+  publication: SourcePublication,
+  sourceId: string,
+  cls: RevisionedClass,
+  rows: readonly Rec[],
+  erased: boolean,
+): Promise<void> {
+  if (rows.length === 0) return;
+  await publication.write(sourceId, (version) =>
+    updateIn(publication.tx, cls, { name: "id", type: "text" }, TOMBSTONE_COLUMNS, rows, {
+      constants: { publication_version: version, selection_version: version },
+      ...(erased ? { set: "geom = NULL" } : {}),
+    }),
+  );
+}
+
+/** A record or series and the instant it now lapses at, null for never. */
+export interface Deadline {
+  key: string | number;
+  expiresAt: string | null;
+}
+
+/**
+ * Moves the deadlines of rows whose content stands, in the column and in the
+ * stored text alike. An earlier deadline takes something away, so it is a
+ * change like any other; a later one only says the row holds for longer
+ * (`deadline_version`).
+ */
+export async function moveDeadlines(
+  publication: SourcePublication,
+  sourceId: string,
+  table: PublishedTable,
+  deadlines: readonly Deadline[],
+): Promise<void> {
+  if (deadlines.length === 0) return;
+  const [key, type, json] =
+    table === "observation_latest" ? ["series_id", "bigint", "reading"] : ["id", "text", "record"];
+  await publication.write(sourceId, async (version) => {
+    let count = 0;
+    for (const batch of writeBatches(deadlines)) {
+      const moved = await publication.tx.unsafe(
+        `UPDATE conditions.${table} r
+            SET expires_at = n.expires_at,
+                ${json} = CASE WHEN n.expires_at IS NULL
+                  THEN r.${json} #- '{freshness,expiresAt}'
+                  ELSE jsonb_set(r.${json}, '{freshness,expiresAt}', to_jsonb(n.expires_text)) END,
+                publication_version = CASE
+                  WHEN COALESCE(n.expires_at, 'infinity') < COALESCE(r.expires_at, 'infinity')
+                  THEN ${version} ELSE r.publication_version END,
+                deadline_version = ${version}
+           FROM (SELECT x.key, x.expires_at::timestamptz AS expires_at, x.expires_at AS expires_text
+                   FROM jsonb_to_recordset($1::text::jsonb) AS x(key ${type}, expires_at text)) n
+          WHERE r.${key} = n.key
+            AND (r.expires_at IS DISTINCT FROM n.expires_at
+              OR r.${json} #>> '{freshness,expiresAt}' IS DISTINCT FROM n.expires_text)`,
+        [JSON.stringify(batch.map((d) => ({ key: d.key, expires_at: d.expiresAt })))],
+      );
+      count += moved.count;
+    }
+    return { count };
+  });
+}
+
+/** What the crowd's evidence makes of a report: how far it is believed, and until when. */
+export interface EvidenceSummary {
+  state: string;
+  confidenceScore: number;
+  corroborations: number;
+  expiresAt: string;
+}
+
+/**
+ * Writes a crowd report's evidence beside it. `stated` keeps the deadline the
+ * report itself states: a peer's is its own instance's to say. Returns
+ * whether anything changed.
+ */
+export async function storeEvidence(
+  publication: SourcePublication,
+  sourceId: string,
+  target: { situation: string; routingEligible: boolean; stated: boolean } | { seriesId: string },
+  evidence: EvidenceSummary,
+): Promise<boolean> {
+  const situation = "situation" in target;
+  const [table, key, json] = situation
+    ? ["situation", "id = $1", "record"]
+    : ["observation_latest", "series_id = $1::bigint", "reading"];
+  const columns = [
+    "evidence_state",
+    "confidence_score",
+    "corroborations",
+    "expires_at",
+    ...(situation ? ["routing_eligible"] : []),
+  ];
+  const values = [
+    "$2::text",
+    "$3::double precision",
+    "$4::integer",
+    "$5::timestamptz",
+    ...(situation ? ["$6::boolean"] : []),
+  ];
+  const keeps = situation && target.stated;
+  const written = await publication.write(sourceId, (version) =>
+    publication.tx.unsafe(
+      `UPDATE conditions.${table}
+          SET ${columns.map((c, i) => `${c} = ${values[i]}`).join(", ")},
+              ${
+                keeps
+                  ? ""
+                  : `${json} = jsonb_set(${json}, '{freshness,expiresAt}', to_jsonb($${values.length + 2}::text)),`
+              }
+              publication_version = ${version},
+              ${reselected(table as string, version, "evidence_state IS DISTINCT FROM $2::text")}
+        WHERE ${key} AND (${columns.join(", ")}) IS DISTINCT FROM (${values.join(", ")})`,
+      [
+        situation ? target.situation : target.seriesId,
+        evidence.state,
+        evidence.confidenceScore,
+        evidence.corroborations,
+        evidence.expiresAt,
+        ...(situation ? [target.routingEligible] : []),
+        ...(keeps ? [] : [evidence.expiresAt]),
+      ],
+    ),
+  );
+  return written.count > 0;
+}
+
+const SERIES_ID: ColumnSpec = { name: "series_id", type: "bigint" };
+
+/**
+ * Inserts latest readings with their templates, or replaces those of series
+ * stored already. `conflict` is the rest of the `DO UPDATE`: further
+ * assignments, and what a stored row must be like to be replaced.
+ */
+export function upsertSeries<R extends Rec>(
+  publication: SourcePublication,
+  sourceId: string,
+  key: readonly string[],
+  columns: readonly ColumnSpec[],
+  rows: readonly Rec[],
+  { set = "", where = "", returning }: { set?: string; where?: string; returning: string },
+): Promise<Written<R>> {
+  return publication.write(sourceId, (version) =>
+    insertInto<R>(publication.tx, "observation_latest", columns, rows, {
+      constants: stamps(version),
+      conflict: `${upsertClause(key, columns)}, publication_version = ${version},
+        ${reselected(
+          "observation_latest",
+          version,
+          "observation_latest.template_hash IS DISTINCT FROM excluded.template_hash",
+        )}${set === "" ? "" : `, ${set}`}
+        ${where === "" ? "" : `WHERE ${where}`}`,
+      returning,
+    }),
+  );
+}
+
+/** Updates latest readings whose templates stand, found by series id. */
+export function updateSeries<R extends Rec>(
+  publication: SourcePublication,
+  sourceId: string,
+  columns: readonly ColumnSpec[],
+  rows: readonly Rec[],
+  returning = "",
+): Promise<Written<R>> {
+  return publication.write(sourceId, (version) =>
+    updateIn<R>(publication.tx, "observation_latest", SERIES_ID, columns, rows, {
+      constants: { publication_version: version },
+      returning,
+    }),
+  );
+}
+
+/**
+ * Deletes rows of one source and says so to its readers: rows that were over
+ * (`ended`) leave a gap only for a reader that had not read how they ended,
+ * rows that still stood leave with a version of their own.
+ */
+export async function removeRows<R extends Rec = Rec>(
+  publication: SourcePublication,
+  sourceId: string,
+  table: PublishedTable,
+  keys: readonly string[],
+  { ended, returning = "" }: { ended: boolean; returning?: string },
+): Promise<R[]> {
+  if (keys.length === 0) return [];
+  const [key, type] = table === "observation_latest" ? ["series_id", "bigint"] : ["id", "text"];
+  const rows = await publication.tx.unsafe<(R & { stamped: string })[]>(
+    `DELETE FROM conditions.${table} WHERE ${key} = ANY($1::${type}[]) AND source_id = $2
+     RETURNING GREATEST(publication_version, deadline_version)::text AS stamped
+       ${returning === "" ? "" : `, ${returning}`}`,
+    [keys as string[], sourceId],
+  );
+  if (rows.length === 0) return [];
+  if (ended) {
+    await publication.forget(
+      sourceId,
+      rows.reduce((last, row) => Math.max(last, Number(row.stamped)), 0),
+    );
+  } else {
+    await publication.reset(sourceId);
+  }
+  return rows;
+}
+
+/** Inserts or replaces fused readings: this instance's own, which no source publishes. */
+export async function writeFusedRows(
+  sql: Sql,
+  columns: readonly ColumnSpec[],
+  rows: readonly Rec[],
+  conflict: string,
+): Promise<void> {
+  await insertInto(sql, "observation_latest", columns, rows, { conflict });
+}

@@ -130,15 +130,6 @@ export {
   readOutbox,
   wirePage,
 } from "./outbox.js";
-export type { PruneOutboxOptions, PruneOutboxResult } from "./outbox-retention.js";
-export {
-  DEFAULT_OUTBOX_PRUNE_BATCH_SIZE,
-  DEFAULT_OUTBOX_RETENTION_SEC,
-  OUTBOX_PRUNE_INTERVAL_HOURS,
-  OUTBOX_RETENTION_SAFETY_MARGIN_SEC,
-  OUTBOX_RETENTION_TIER1_FLOOR_SEC,
-  pruneOutbox,
-} from "./outbox-retention.js";
 export type { PeerAuthContext, PeerAuthRequest, PeerAuthResult } from "./peer-auth.js";
 export { authenticatePeerRequest } from "./peer-auth.js";
 export type { BlockedPeer, BlockPeerInput } from "./peer-blocklist.js";
@@ -218,7 +209,6 @@ export {
   applyRecordFilter,
   DEFAULT_MIN_EVIDENCE_TIER,
   EVIDENCE_TIERS,
-  federatedSnapshot,
   RECORD_FILTER_KEYS,
 } from "./record-filter.js";
 export type {

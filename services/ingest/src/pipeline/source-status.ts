@@ -1,5 +1,6 @@
+import type { ConfirmedScope } from "@openconditions/core/server";
 import type { SkipCounts } from "@openconditions/ingest-framework";
-import { clearShrink, journalSourceLiveness } from "@openconditions/storage";
+import { clearShrink, confirmUnchanged, journalSourceLiveness } from "@openconditions/storage";
 import type postgres from "postgres";
 import { scrubFeedMessage } from "../feed-error.js";
 import { inScope, type SourceScope } from "../ingest-role.js";
@@ -41,6 +42,11 @@ export interface SourceStatusUpdate {
   payloadHashes?: readonly string[];
   /** The attempt this poll opened ({@link openPollAttempt}); absent, a new attempt row is written. */
   attemptId?: number;
+  /**
+   * What a `validated_unchanged` answer covered of the source: the scopes the
+   * last accepted poll confirmed among these stand again. Absent, none does.
+   */
+  confirms?: readonly ConfirmedScope[];
   /** Compatibility input used by callers predating explicit publication facts. */
   rowCount?: number;
 }
@@ -275,7 +281,10 @@ export async function upsertSourceStatus(
   if (publication || outcome === "validated_unchanged") {
     await clearShrink(sql, sourceId, "records");
   }
-  if (outcome === "validated_unchanged") await clearShrink(sql, sourceId, "series");
+  if (outcome === "validated_unchanged") {
+    await clearShrink(sql, sourceId, "series");
+    await confirmUnchanged(sql, sourceId, update.confirms ?? [], attemptedAt);
+  }
   // After the poll's changes, in its transaction when it published: a peer
   // takes the source as polled only once it has what the poll wrote.
   if (networkValidated) await journalSourceLiveness(sql, sourceId);

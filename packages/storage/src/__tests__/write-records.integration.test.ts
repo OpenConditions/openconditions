@@ -3,6 +3,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { componentRows } from "../record-rows.js";
 import { tombstoneRecords, type WriteContext, writeSnapshot } from "../write-records.js";
 import {
@@ -369,8 +370,15 @@ describe("feature component synchronization", () => {
 
   it("erases components and history on rights revocation and recreates them on owner restore", async () => {
     await seedComponents();
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "feature", [featureId("s1")], "rights_revoked", ctx(T2)),
+    await publishSources(sql, ["nl-ndw-flow"], (publication) =>
+      tombstoneRecords(
+        publication,
+        "nl-ndw-flow",
+        "feature",
+        [featureId("s1")],
+        "rights_revoked",
+        ctx(T2),
+      ),
     );
     expect(await storedComponents()).toEqual([]);
     expect(await componentDml()).toEqual([
@@ -861,17 +869,12 @@ describe("writeSnapshot", () => {
   it("withdraws situations in bounded updates with history and binding work for every revision", async () => {
     const situations = ["a", "b", "c", "d", "e"].map((id) => situationDraft(id));
     await writeSnapshot(sql, "nl-ndw-events", { situations }, ctx(T1));
-    const updates: (number | "point")[] = [];
+    const updates: number[] = [];
     const debug = sql.options.debug;
     vi.stubEnv("OPENCONDITIONS_DB_WRITE_BATCH_SIZE", "2");
     sql.options.debug = (_connection, query, parameters) => {
       if (!/^UPDATE conditions\.situation\b/.test(query)) return;
-      const payload = parameters[0];
-      updates.push(
-        typeof payload === "string" && payload.startsWith("[")
-          ? JSON.parse(payload).length
-          : "point",
-      );
+      updates.push(JSON.parse(parameters[0] as string).length);
     };
     try {
       const result = await writeSnapshot(
@@ -897,25 +900,25 @@ describe("writeSnapshot", () => {
       ORDER BY s.id`;
     expect(withdrawn).toEqual(situations.map(({ id }) => ({ id })));
     expect(await sql`SELECT 1 FROM conditions.situation_effect`).toEqual([]);
-    expect(updates).toEqual([2, 2, "point"]);
+    expect(updates).toEqual([2, 2, 1]);
   });
 
-  it("updates a repeated ID twice from the same previous revision and skips missing IDs", async () => {
+  it("erases a repeated ID once, its place with it, and skips missing IDs", async () => {
     await seedComponents();
     const id = featureId("s1");
-    await sql.begin(async (tx) => {
+    await publishSources(sql, ["nl-ndw-flow"], async (publication) => {
       await tombstoneRecords(
-        tx,
+        publication,
+        "nl-ndw-flow",
         "feature",
         [id, featureId("missing"), id],
         "rights_revoked",
         ctx(T2),
       );
-      // Two tombstones fire row triggers, then erasure clears the geometry once.
-      const stats = await tx`
+      const stats = await publication.tx`
         SELECT n_tup_upd::int AS updates FROM pg_stat_xact_user_tables
         WHERE relid = 'conditions.feature'::regclass`;
-      expect(stats).toEqual([{ updates: 3 }]);
+      expect(stats).toEqual([{ updates: 1 }]);
     });
     expect(await sql`SELECT revision, geom FROM conditions.feature`).toEqual([
       { revision: 2, geom: null },

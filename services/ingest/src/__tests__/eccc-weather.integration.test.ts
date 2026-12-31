@@ -9,7 +9,7 @@ import {
   publishedRecords,
   recordArchiveBuffer,
 } from "@openconditions/publishers";
-import { syncSources } from "@openconditions/storage";
+import { syncEventPublication, syncSources } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
 import { weatherDomain } from "@openconditions/weather";
 import Fastify from "fastify";
@@ -72,9 +72,7 @@ const poll = (source = feed, state = roles) =>
 beforeAll(async () => {
   db = await startOutboxDatabase("eccc-weather.integration.test.ts");
   await syncSources(db.sql, [feed]);
-  await db.sql`INSERT INTO conditions.federation_subscription
-    (id, peer_id, filter, delivery_mode, created_at, updated_at)
-    VALUES ('eccc-test', 'test-peer', ${db.sql.json({ properties: ["weather.air_temperature", "weather.humidity", "weather.wind_speed", "weather.wind_direction", "weather.precipitation_amount"] })}, 'pull', now(), now())`;
+  await syncEventPublication(db.sql, ["feature"]);
 
   app = Fastify();
   registerScope(app, "operator-test-token".repeat(4));
@@ -341,19 +339,18 @@ test.each([false, true])(
       if (page.next) expect(page.highWaterMark).not.toBe(after);
       entries.push(...page.orderedItems);
     }
-    expect(
-      entries.some(
-        (e) =>
-          e.operation !== "liveness" &&
-          e.property === "weather.humidity" &&
-          e.record?.provenance.sourceId === isolated.id,
-      ),
-    ).toBe(true);
+    const own = entries.filter((e) => JSON.stringify(e).includes(isolated.id));
+    expect(own.length).toBeGreaterThan(0);
+    // The stations have events; what they measure is read from its rows alone.
+    expect(own.every((e) => e.operation !== "liveness" && e.recordClass === "feature")).toBe(true);
     expect(entries.every((e) => !JSON.stringify(e).includes("NOASSERTION"))).toBe(true);
-    // The correction journals expiry of the earlier public reading for peers.
-    const journal = await db.sql`SELECT snapshot FROM conditions.federation_outbox
-    WHERE snapshot #>> '{provenance,sourceId}'=${isolated.id} AND property='weather.air_temperature' ORDER BY seq DESC LIMIT 1`;
-    expect(Date.parse(journal[0]!.snapshot.freshness.expiresAt)).toBe(Date.parse(at));
+    // The correction ends the earlier public reading, at a version of its own.
+    const [corrected] = await db.sql`
+      SELECT l.expires_at, l.publication_version = p.version AS latest
+        FROM conditions.observation_latest l
+        JOIN conditions.source_publication p USING (source_id)
+       WHERE l.source_id = ${isolated.id} AND l.property = 'weather.air_temperature'`;
+    expect(corrected).toEqual({ expires_at: new Date(at), latest: true });
     const stored =
       await db.sql`SELECT conditions.observation_record(template, reading) AS record FROM conditions.observation_latest WHERE source_id=${isolated.id}`;
     expect(

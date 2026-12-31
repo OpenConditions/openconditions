@@ -14,11 +14,12 @@ beforeAll(async () => {
       'CC0-1.0', 'test', true, 300, 900)`;
   // The last 126 points lie in the small box, including one on each edge.
   await db.sql`
-    INSERT INTO conditions.situation (id, record, canonical_id, kind, domain, temporality,
+    INSERT INTO conditions.situation (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
       source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
       recorded_at, content_hash, fetched_at, severity, certainty, planned, validity_status,
       geom, expires_at)
-    SELECT id, jsonb_build_object('id', id), id, 'closure', 'roads', 'live',
+    SELECT 1, 1, 1, id, jsonb_build_object('id', id), id, 'closure', 'roads', 'live',
       CASE WHEN n = 4998 THEN 'private' ELSE 'test' END, id, 'feed', 'bulk', 'authoritative',
       'local', 1, now(), 'h', now(), 'major', 'observed', false, 'active',
       ST_SetSRID(ST_Point(10 + (5000 - n) / 1000.0, 50), 4326),

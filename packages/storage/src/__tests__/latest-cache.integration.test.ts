@@ -4,6 +4,7 @@ import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { LatestCache } from "../latest-cache.js";
+import { openSourcePublication, publishSources } from "../publication.js";
 import { type WriteContext, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, observationDraft } from "./drafts.js";
 import { useStorageDatabase } from "./storage-database.integration.js";
@@ -101,9 +102,8 @@ async function run(
     let observations: unknown;
     try {
       await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext(${source}))`;
         const summary = await writeSnapshotIn(
-          counting(tx, asked),
+          await openSourcePublication(counting(tx, asked) as typeof tx, [source]),
           source,
           { observations: step.drafts, ...(step.features ? { features: step.features } : {}) },
           { ...ctx, ...step.ctx, ...(write ? { latestCache: write } : {}) },
@@ -367,7 +367,9 @@ describe("a latest cache in front of the readings write", () => {
 
 it("preserves a legacy reading's complete record when its series ends after upgrade", async () => {
   const observations = statuses(T0);
-  await sql.begin((tx) => writeSnapshotIn(tx, SOURCE, { observations }, ctx));
+  await publishSources(sql, [SOURCE], (publication) =>
+    writeSnapshotIn(publication, SOURCE, { observations }, ctx),
+  );
   await sql`
     WITH original AS (
       SELECT series_id, conditions.observation_record(template, reading) AS record
@@ -381,9 +383,9 @@ it("preserves a legacy reading's complete record when its series ends after upgr
     FROM original o WHERE l.series_id = o.series_id`;
   const [before] = await sql`SELECT conditions.observation_record(template, reading) AS record
     FROM conditions.observation_latest WHERE feature_id = 'oc:feature:nl-ndw-flow:s3'`;
-  const result = await sql.begin((tx) =>
+  const result = await publishSources(sql, [SOURCE], (publication) =>
     writeSnapshotIn(
-      tx,
+      publication,
       SOURCE,
       { observations: observations.slice(0, 2) },
       { ...ctx, now: T2, statesComplete: true },

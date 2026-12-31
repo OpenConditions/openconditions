@@ -3,6 +3,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
   retentionClasses,
+  syncEventPublication,
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -16,7 +17,7 @@ import { repoFeed } from "./catalog.js";
 const feed = repoFeed("pl-granica-waits");
 const registry = productionRegistry();
 
-export function useGranicaCapture(now: string, { subscribe = false } = {}) {
+export function useGranicaCapture(now: string, { events = false } = {}) {
   const body = readFileSync(
     new URL(
       `../../../../../packages/border/src/__tests__/fixtures/granica-${now.slice(0, 10)}.html.txt`,
@@ -43,8 +44,7 @@ export function useGranicaCapture(now: string, { subscribe = false } = {}) {
   beforeAll(async () => {
     db = await createTestDatabase();
     await syncSources(db.sql, [feed]);
-    if (subscribe)
-      await db.sql`INSERT INTO conditions.federation_subscription (id, peer_id, delivery_mode, filter, created_at, updated_at) VALUES ('granica', 'granica-peer', 'pull', ${db.sql.json({ properties: ["border.wait"] })}, now(), now())`;
+    if (events) await syncEventPublication(db.sql, ["feature"]);
     await ensureObservationPartitions(db.sql, {
       classes: retentionClasses(registry),
       now: new Date(now),

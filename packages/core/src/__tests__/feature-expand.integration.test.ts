@@ -86,12 +86,15 @@ async function insertReading(r: Reading): Promise<void> {
     ...(r.validUntil === undefined ? {} : { validUntil: r.validUntil }),
   };
   const subjectKey = `feature:${r.featureId}${r.componentKey === undefined ? "" : `#${r.componentKey}`}`;
+  // No source publishes a fused reading, so it has no version.
+  const version = r.source.startsWith("@") ? null : 1;
   await sql`
     INSERT INTO conditions.observation_latest
-      (subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
+      (publication_version, selection_version, deadline_version,
+        subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
        template, template_hash, access_mode, result_type, effective_from, since_at, fused_sources,
        fused_public, fused_location_source, expires_at)
-    VALUES (${subjectKey}, 'fuel.price', ${r.source}, 'feature', ${r.featureId},
+    VALUES (${version}, ${version}, ${version}, ${subjectKey}, 'fuel.price', ${r.source}, 'feature', ${r.featureId},
             ${r.componentKey ?? null}, ${sql.json(reading)}, ${sql.json(template)}, ${r.id}, 'bulk',
             'money', '2026-09-22T11:00:00Z', '2026-09-22T11:00:00Z', ${r.fusedSources ?? null},
             ${r.fusedPublic ?? null}, ${r.fusedPublic ? PUBLIC : null}, ${r.expiresAt ?? null})`;
@@ -116,10 +119,11 @@ async function insertOffer(o: {
   };
   await sql`
     INSERT INTO conditions.offer
-      (id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
+      (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
        access_mode, privacy_class, instance_id, revision, recorded_at, content_hash, fetched_at,
        subject_class, subject_id, component_key, currency, valid_to)
-    VALUES (${o.id}, ${sql.json(record)}, ${o.id}, 'fuel_tariff', 'facilities', 'static',
+    VALUES (1, 1, 1, ${o.id}, ${sql.json(record)}, ${o.id}, 'fuel_tariff', 'facilities', 'static',
             ${o.source}, ${o.id}, 'feed', 'bulk', 'authoritative', 'test.local', 1,
             '2026-09-22T11:00:00Z', ${o.id}, '2026-09-22T11:00:00Z', 'feature', ${o.subjectId},
             ${o.componentKey ?? null}, 'EUR', ${o.validTo ?? null})`;
@@ -265,9 +269,10 @@ describe("latestOfFeatures", () => {
     // The station stopped selling E5, but its series remains. The twin has no feature row.
     await sql`
       INSERT INTO conditions.feature
-        (id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
+        (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality, source_id, source_record_id, origin,
          access_mode, privacy_class, instance_id, revision, recorded_at, content_hash, fetched_at, lifecycle)
-      VALUES (${STATION}, ${sql.json({ id: STATION, components: [{ key: "diesel" }] })}, ${STATION},
+      VALUES (1, 1, 1, ${STATION}, ${sql.json({ id: STATION, components: [{ key: "diesel" }] })}, ${STATION},
               'fuel_station', 'fuel', 'static', ${PUBLIC}, '1', 'feed', 'bulk', 'authoritative',
               'test.local', 1, now(), 'h', now(), 'operational')`;
     try {
@@ -593,9 +598,10 @@ describe("latestOfFeatures: validity of a polled feed's change-only readings", (
       };
       await sql`
         INSERT INTO conditions.observation_latest
-          (subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
+          (publication_version, selection_version, deadline_version,
+        subject_key, property, source_id, subject_kind, feature_id, component_key, reading,
            template, template_hash, access_mode, result_type, effective_from, since_at)
-        VALUES (${`feature:${featureId}#e5`}, 'fuel.price', ${source}, 'feature', ${featureId}, 'e5',
+        VALUES (1, 1, 1, ${`feature:${featureId}#e5`}, 'fuel.price', ${source}, 'feature', ${featureId}, 'e5',
                 ${sql.json(reading)}, ${sql.json(template)}, ${`peer-${source}`}, 'bulk', 'money',
                 ${ago(THREE_DAYS)}, ${ago(THREE_DAYS)})`;
     };

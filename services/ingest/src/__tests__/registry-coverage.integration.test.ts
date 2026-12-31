@@ -86,9 +86,10 @@ describe("boot coverage check", () => {
 
   it("fails when a series holds a property the registry does not register", async () => {
     await sql`
-      INSERT INTO conditions.observation_latest (subject_key, property, source_id, subject_kind,
+      INSERT INTO conditions.observation_latest (publication_version, selection_version, deadline_version,
+        subject_key, property, source_id, subject_kind,
         reading, template, template_hash, access_mode, result_type, effective_from, since_at)
-      VALUES ('location:x', 'air.pm10', 'de-uba', 'location', '{}'::jsonb, '{}'::jsonb, '', 'bulk',
+      VALUES (1, 1, 1, 'location:x', 'air.pm10', 'de-uba', 'location', '{}'::jsonb, '{}'::jsonb, '', 'bulk',
         'quantity', now(), now())`;
     const error = await assertStoredCodesRegistered(sql, productionRegistry()).catch((e) => e);
     expect((error as RegistryCoverageError).gaps).toEqual(['property "air.pm10"']);
@@ -115,19 +116,21 @@ describe("boot coverage check", () => {
       VALUES ('f', 'a', 'shared', '{}', 'h'), ('f', 'b', 'shared', '{}', 'h'),
              ('g', 'c', '', '{}', 'h'), ('g', 'd', ${unusual}, '{}', 'h')`;
     await sql`
-      INSERT INTO conditions.offer (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.offer (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, subject_class, subject_id, currency)
-      SELECT id, record, canonical_id, CASE WHEN id = 'h' THEN 'tariff' ELSE kind END,
+      SELECT 1, 1, 1, id, record, canonical_id, CASE WHEN id = 'h' THEN 'tariff' ELSE kind END,
              domain, temporality, source_id, source_record_id,
              origin, access_mode, privacy_class, instance_id, revision, recorded_at, content_hash,
              fetched_at, 'feature', id, 'EUR'
         FROM conditions.feature`;
     // Triples cross batch boundaries. One long duplicate run interrupts the short ones.
     await sql`
-      INSERT INTO conditions.observation_latest (subject_key, property, source_id, subject_kind,
+      INSERT INTO conditions.observation_latest (publication_version, selection_version, deadline_version,
+        subject_key, property, source_id, subject_kind,
         reading, template, template_hash, access_mode, result_type, effective_from, since_at)
-      SELECT n::text, CASE WHEN n > 3075 THEN 'unknown.5' ELSE 'unknown.' || (n % 1025) END,
+      SELECT 1, 1, 1, n::text, CASE WHEN n > 3075 THEN 'unknown.5' ELSE 'unknown.' || (n % 1025) END,
              'one', 'location', '{}', '{}', '', 'on_demand',
              'quantity', now(), now()
         FROM generate_series(1, 4096) AS n`;
@@ -196,10 +199,10 @@ async function insertRecord(
         }
       : { cols: ", lifecycle", vals: ", 'operational'" };
   await sql.unsafe(
-    `INSERT INTO conditions.${table} (id, record, canonical_id, kind, domain, temporality,
+    `INSERT INTO conditions.${table} (publication_version, selection_version, deadline_version, id, record, canonical_id, kind, domain, temporality,
        source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
        recorded_at, content_hash, fetched_at${extra.cols})
-     VALUES ('${id}', '{}'::jsonb, 'c', '${kind}', 'roads', 'live', 'nl-ndw-events', 'x', 'feed',
+     VALUES (1, 1, 1, '${id}', '{}'::jsonb, 'c', '${kind}', 'roads', 'live', 'nl-ndw-events', 'x', 'feed',
        'bulk', '${over.privacyClass ?? "authoritative"}', 'local', 1, now(), 'h', now()${extra.vals})`,
   );
 }

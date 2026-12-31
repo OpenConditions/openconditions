@@ -1,3 +1,4 @@
+import { federatedSnapshot } from "@openconditions/ingest-framework";
 import {
   buildRegistry,
   contentHash,
@@ -15,7 +16,6 @@ import {
   admitFederatedRecord,
   applyRecordFilter,
   type FederatedRecord,
-  federatedSnapshot,
   OUTBOX_CURSOR_START,
   outboxEtag,
   type RecordOutboxEntry,

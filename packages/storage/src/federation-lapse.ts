@@ -2,6 +2,7 @@ import type { RevisionedClass } from "@openconditions/core/server";
 import type { Registry } from "@openconditions/model";
 import type { Sql } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
+import type { SourcePublication } from "./publication.js";
 import { storeRecords } from "./write-records.js";
 
 /**
@@ -77,16 +78,16 @@ export async function isLapsedCopy(tx: Sql, cls: string, id: string): Promise<bo
  * copy still at the revision it ended at and ended so is stored live again
  * as it was (a quiet record is never re-sent). A copy the peer changed or
  * retracted since stays as the peer left it. Every note of the source is
- * then forgotten. Run under the source's advisory lock. Returns how many
- * copies came back.
+ * then forgotten. Returns how many copies came back.
  */
 export async function restoreLapsedCopies(
-  tx: Sql,
+  publication: SourcePublication,
   registry: Registry,
   peer: string,
   sourceId: string,
   ctx: { instanceId: string; now: string },
 ): Promise<number> {
+  const { tx } = publication;
   const notes = await tx<{ record_class: RevisionedClass; record_id: string; revision: number }[]>`
     DELETE FROM conditions.federation_lapsed_copy
      WHERE peer_instance_id = ${peer} AND source_id = ${sourceId}
@@ -107,10 +108,10 @@ export async function restoreLapsedCopies(
       const { tombstone: _tombstone, ...rest } = record;
       return rest;
     });
-    await storeRecords(tx, cls, live, registry);
+    await storeRecords(publication, sourceId, cls, live, registry, new Map());
     if (cls === "feature") {
       await updateCanonicalView(
-        tx,
+        publication,
         registry,
         { sourceId, featureIds: rows.map((r) => r.id), observations: [] },
         ctx,

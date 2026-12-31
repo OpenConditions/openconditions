@@ -21,6 +21,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { refreshFused } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { syncSources } from "../sources.js";
 import { tombstoneRecords, type WriteContext, writeSnapshot } from "../write-records.js";
 import { observationDraft, offerDraft, situationDraft } from "./drafts.js";
@@ -401,11 +402,16 @@ describe("reader scope", () => {
       );
     expect(await listed("public")).not.toContain(twin["id"]);
     expect(await listed("operator")).toContain(twin["id"]);
-    await sql.begin((tx) =>
-      tombstoneRecords(tx, "feature", [twin["id"] as string], "rights_revoked", {
-        ...ctx,
-        now: LATER,
-      }),
+    const twinSource = (twin["provenance"] as Rec)["sourceId"] as string;
+    await publishSources(sql, [twinSource], (publication) =>
+      tombstoneRecords(
+        publication,
+        twinSource,
+        "feature",
+        [twin["id"] as string],
+        "rights_revoked",
+        { ...ctx, now: LATER },
+      ),
     );
     expect(
       await sql`SELECT key, details, external_ids FROM conditions.feature_component

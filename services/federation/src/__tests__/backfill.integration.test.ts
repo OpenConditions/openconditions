@@ -2,9 +2,9 @@ import {
   encodeOutboxCursor,
   type OutboxCursor,
   type OutboxPage,
-  pruneOutbox,
   readOutbox,
 } from "@openconditions/federation";
+import { pruneOutbox } from "@openconditions/storage";
 import type postgres from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ArchiveManifest } from "../archive.js";
@@ -15,13 +15,7 @@ import {
   readBackfill,
 } from "../backfill.js";
 import { dedicatedDatabase, suiteResources } from "./dedicated-database.integration.js";
-import {
-  ownSituation,
-  setOutboxAge,
-  situationId,
-  storeSituation,
-  subscribeAll,
-} from "./record-fixtures.js";
+import { ownSituation, setOutboxAge, situationId, storeSituation } from "./record-fixtures.js";
 
 let sql: postgres.Sql;
 const resources = suiteResources();
@@ -71,7 +65,6 @@ const ids = (page: OutboxPage) =>
 beforeAll(async () => {
   // Keep reads and the flush of their per-backend statistics on one connection.
   sql = await dedicatedDatabase(resources, "backfill.integration.test", { max: 1 });
-  await subscribeAll(sql, "sub-backfill");
   // Reserve sequence numbers 9 and 10 for the digit-boundary case regardless of test order.
   await sql`ALTER TABLE conditions.federation_outbox ALTER COLUMN seq RESTART WITH 11`;
 }, 120_000);
@@ -204,9 +197,10 @@ describe("readBackfill — the tier-bounded time floor", () => {
     const after = await frontier();
     const [row] = await sql<{ txid: string }[]>`
       INSERT INTO conditions.federation_outbox
-        (seq, operation, record_class, record_id, kind, domain, tombstone_reason, created_at)
-      SELECT n, 'delete', 'situation', 'oc:situation:nl-ndw-events:bf-digit-' || n,
-             'incident', 'roads', 'withdrawn', ${NOW}::timestamptz - interval '40 days'
+        (seq, source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+         revision, tombstone_reason, created_at)
+      SELECT n, 'bf-digit', 1, n, 'delete', 'situation', 'oc:situation:nl-ndw-events:bf-digit-' || n,
+             'incident', 'roads', 1, 'withdrawn', ${NOW}::timestamptz - interval '40 days'
         FROM generate_series(9, 10) AS n
       RETURNING txid::text`;
     const expected = `${row!.txid}.10`;
@@ -229,9 +223,10 @@ describe("readBackfill — the tier-bounded time floor", () => {
     const offset = Number.MAX_SAFE_INTEGER - 5000;
     await sql`
       INSERT INTO conditions.federation_outbox
-        (seq, operation, record_class, record_id, kind, domain, tombstone_reason, created_at)
-      SELECT ${offset}::bigint + n, 'delete', 'situation', 'bf-old-' || n,
-             'incident', 'roads', 'withdrawn', ${NOW}::timestamptz - interval '25 hours'
+        (seq, source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+         revision, tombstone_reason, created_at)
+      SELECT ${offset}::bigint + n, 'bf-old', 1, n, 'delete', 'situation', 'bf-old-' || n,
+             'incident', 'roads', 1, 'withdrawn', ${NOW}::timestamptz - interval '25 hours'
         FROM generate_series(1, 5000) AS n`;
     await sql`ANALYZE conditions.federation_outbox`;
     const { txid } = await frontier();

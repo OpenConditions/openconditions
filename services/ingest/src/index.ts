@@ -9,8 +9,10 @@ import {
 import { resolveCrowdCredit } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
+  eventClassesFromEnv,
   reconcileFederation,
   refreshOutdatedFusions,
+  syncEventPublication,
   writeBatchSizeFromEnv,
 } from "@openconditions/storage";
 import Fastify from "fastify";
@@ -92,6 +94,7 @@ async function boot() {
   const crowd = resolveCrowdCredit(process.env, instanceId);
   // So does a malformed batch size, before a write would throw on it.
   const writeBatchSize = writeBatchSizeFromEnv();
+  const eventClasses = eventClassesFromEnv();
   coreLog.info(
     `[ingest] instance id ${instanceId}, role ${role}, ${writeBatchSize} rows per write batch`,
   );
@@ -200,7 +203,10 @@ async function boot() {
   const background: BackgroundJob[] = [inFlight];
 
   async function startWork() {
-    if (primary) await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
+    if (primary) {
+      await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
+      await syncEventPublication(sql, eventClasses);
+    }
     const abandoned = await closeAbandonedPollAttempts(
       sql,
       plan.scope,
@@ -234,7 +240,7 @@ async function boot() {
           ...opts,
         }),
       );
-      // The outbox entries a catalogue flip of `restricted` (or an unfinished
+      // The events a catalogue flip of `restricted` (or an unfinished
       // reconcile) left owed, in the background: deletes for a source turned
       // restricted, creates for one turned public. Until then the outbox
       // withholds a now-restricted source's earlier changes.

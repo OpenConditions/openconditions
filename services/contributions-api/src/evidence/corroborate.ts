@@ -1,7 +1,7 @@
 import type { Registry } from "@openconditions/model";
-import { tombstoneRecords } from "@openconditions/storage";
+import { CROWD_SOURCE_ID, tombstoneRecords } from "@openconditions/storage";
 import type postgres from "postgres";
-import { actorOf, loadSituation, lockCrowd, type StoredSituation } from "../crowd.js";
+import { actorOf, loadSituation, publishCrowd, type StoredSituation } from "../crowd.js";
 import { recomputeEvidence } from "./recompute.js";
 
 type Sql = postgres.Sql;
@@ -152,7 +152,7 @@ export async function mergePair(
     throw new TypeError("applyCorroboration: a report cannot corroborate itself");
   }
   return sql.begin(async (tx) => {
-    await lockCrowd(tx);
+    const publication = await publishCrowd(tx);
     const locked = await lockInOrder(tx, [idA, idB]);
     const a = locked.get(idA);
     const b = locked.get(idB);
@@ -198,8 +198,11 @@ export async function mergePair(
             AND s.details = m.details
         )
     `;
-    await tombstoneRecords(tx, "situation", [merged.id], "superseded", { registry, now });
-    await recomputeEvidence(sql, registry, survivor.id, now, tx);
+    await tombstoneRecords(publication, CROWD_SOURCE_ID, "situation", [merged.id], "superseded", {
+      registry,
+      now,
+    });
+    await recomputeEvidence(publication, registry, survivor.id, now);
     return true;
   });
 }

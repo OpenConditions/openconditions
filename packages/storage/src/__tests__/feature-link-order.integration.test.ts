@@ -2,6 +2,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { relinkFeatures } from "../canonical-view.js";
+import { publishSources } from "../publication.js";
 
 /**
  * Two car parks of one source on one spot, named as Mobidrom names them. In
@@ -28,10 +29,11 @@ beforeAll(async () => {
       provenance: { sourceId: "mob" },
     };
     await db.sql`
-      INSERT INTO conditions.feature (id, record, canonical_id, kind, domain, temporality,
+      INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
+        id, record, canonical_id, kind, domain, temporality,
         source_id, source_record_id, origin, access_mode, privacy_class, instance_id, revision,
         recorded_at, content_hash, fetched_at, lifecycle, geom)
-      VALUES (${id}, ${db.sql.json(record)}, ${id}, 'parking_site', 'parking', 'static', 'mob',
+      VALUES (1, 1, 1, ${id}, ${db.sql.json(record)}, ${id}, 'parking_site', 'parking', 'static', 'mob',
         ${id}, 'feed', 'bulk', 'authoritative', 'local', 1, now(), 'h', now(), 'operational',
         ST_SetSRID(ST_MakePoint(7.0982, 50.7323), 4326))`;
   }
@@ -47,8 +49,8 @@ describe("a link between features whose ids collations order differently", () =>
       SELECT ${UPPER}::text > ${LOWER}::text AS linguistic`;
     expect(row?.linguistic).toBe(true);
 
-    await db.sql.begin((tx) =>
-      relinkFeatures(tx, productionRegistry(), {
+    await publishSources(db.sql, ["mob"], (publication) =>
+      relinkFeatures(publication, productionRegistry(), {
         featureIds: [UPPER, LOWER],
         instanceId: "local",
         now: new Date().toISOString(),

@@ -4,7 +4,7 @@
  * claim drafts it, a peer's record as the inbox admits it, and a disposable
  * PostGIS database with every migration applied. Test-only.
  */
-import { runMigrations } from "@openconditions/core/server";
+import { REVISIONED_CLASSES, runMigrations } from "@openconditions/core/server";
 import {
   landClaim,
   observationId,
@@ -14,8 +14,13 @@ import {
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
+  CROWD_SOURCE_ID,
   ensureObservationPartitions,
+  loadRecords,
+  publishSources,
   retentionClasses,
+  storeEvidence,
+  syncEventPublication,
   writeRecord,
 } from "@openconditions/storage";
 import { ensurePostgis } from "@openconditions/test-database";
@@ -70,6 +75,7 @@ export async function startDatabase(): Promise<{
       classes: retentionClasses(registry),
       now: new Date(FETCHED_AT),
     });
+    await syncEventPublication(sql, REVISIONED_CLASSES);
     return {
       sql,
       async close() {
@@ -107,7 +113,7 @@ export async function journalFrontier(sql: postgres.Sql): Promise<OutboxCursor> 
   return row ? { txid: row.txid, seq: Number(row.seq) } : { txid: "0", seq: 0 };
 }
 
-/** Adds a subscription with the given filter: what gates the capture. */
+/** Adds a subscription with the given filter. */
 export async function subscribe(sql: postgres.Sql, id: string, filter: RecordFilter = {}) {
   await sql`
     INSERT INTO conditions.federation_subscription
@@ -318,6 +324,35 @@ export function peerSituation(local: string, revision = 1): Rec {
   );
   if (!admitted.admitted) throw new Error(JSON.stringify(admitted));
   return admitted.record as Rec;
+}
+
+/** Weighs a crowd report's evidence as it was found, as the evidence recompute does. */
+export async function setEvidence(
+  sql: postgres.Sql,
+  id: string,
+  state: string,
+  corroborations: number,
+  expiresAt = "2026-10-01T10:30:05.000Z",
+) {
+  const evidence = {
+    state,
+    confidenceScore: 0.2 * (corroborations + 1),
+    routingEligible: state !== "self_reported",
+    corroborations,
+  };
+  await publishSources(sql, [CROWD_SOURCE_ID], async (publication) => {
+    const load = async () => (await loadRecords(publication.tx, "situation", [id])).get(id);
+    const before = await load();
+    await storeEvidence(
+      publication,
+      CROWD_SOURCE_ID,
+      { situation: id, routingEligible: evidence.routingEligible, stated: false },
+      { ...evidence, expiresAt },
+    );
+    const after = await load();
+    if (after === undefined) throw new Error(`${id} is not stored`);
+    await publication.journal(CROWD_SOURCE_ID, "situation", [{ before, after }]);
+  });
 }
 
 /** Writes a draft as this instance's own record; fails the test on anything but a write. */

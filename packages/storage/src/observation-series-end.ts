@@ -1,8 +1,9 @@
 import { coreLog, seriesKeyOf } from "@openconditions/core";
 import { contentHash } from "@openconditions/model";
-import { type Sql, updateRows } from "./bulk.js";
 import { type EndedSeries, keyString, type Rec, seriesRowKey } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import type { SourcePublication } from "./publication.js";
+import { moveDeadlines, updateSeries } from "./published-rows.js";
 import { clearShrink, noteShrink } from "./shrink.js";
 import type { WriteContext } from "./write-records.js";
 
@@ -19,11 +20,12 @@ import type { WriteContext } from "./write-records.js";
  * for long enough ({@link noteShrink}): those it withholds are counted.
  */
 export async function endUnstatedSeries(
-  tx: Sql,
+  publication: SourcePublication,
   sourceId: string,
   drafts: readonly Rec[],
   ctx: Pick<WriteContext, "registry" | "now">,
 ): Promise<{ ended: EndedSeries[]; withheld: number }> {
+  const { tx } = publication;
   const stated = await statedSeries(drafts);
   const changeOnly = ctx.registry
     .properties()
@@ -90,10 +92,9 @@ export async function endUnstatedSeries(
       },
     };
   });
-  await updateRows(
-    tx,
-    "observation_latest",
-    { name: "series_id", type: "bigint" },
+  await updateSeries(
+    publication,
+    sourceId,
     [
       { name: "reading", type: "jsonb" },
       { name: "effective_until", type: "timestamptz" },
@@ -117,11 +118,12 @@ export async function endUnstatedSeries(
  * polled series end.
  */
 export async function endUnrestatedTransient(
-  tx: Sql,
+  publication: SourcePublication,
   sourceId: string,
   drafts: readonly Rec[],
   ctx: Pick<WriteContext, "registry" | "now">,
 ): Promise<EndedSeries[]> {
+  const { tx } = publication;
   const stated = await statedSeries(drafts);
   const transient = ctx.registry
     .properties()
@@ -142,15 +144,11 @@ export async function endUnrestatedTransient(
   );
   const ending = held.filter((r) => !stated.has(seriesRowKey(r, sourceId)));
   if (ending.length === 0) return [];
-  await updateRows(
-    tx,
+  await moveDeadlines(
+    publication,
+    sourceId,
     "observation_latest",
-    { name: "series_id", type: "bigint" },
-    [
-      { name: "expires_at", type: "timestamptz" },
-      { name: "updated_at", type: "timestamptz" },
-    ],
-    ending.map((r) => ({ series_id: r.series_id, expires_at: ctx.now, updated_at: ctx.now })),
+    ending.map((r) => ({ key: r.series_id, expiresAt: ctx.now })),
   );
   return ending.map((r) => ({ featureId: r.feature_id, property: r.property }));
 }

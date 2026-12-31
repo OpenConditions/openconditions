@@ -13,7 +13,7 @@ import {
   resolveEndpointUrls,
 } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
-import { writeSnapshotIn } from "@openconditions/storage";
+import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
 import { assertPermitted } from "../acquisition/permit.js";
 import { domainOf, formatOf } from "../domains.js";
@@ -273,7 +273,7 @@ async function fetchAndWrite(
       output.offers.length === 0;
     const fetchId = attemptId;
     const written = await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext(${feed.id}))`;
+      const publication = await openSourcePublication(tx, [feed.id]);
       if (!(await markFresh(tx, feed.id, cell.id, held, now, expiresAt))) {
         // The claim lapsed and another fetcher took the cell: its answer
         // stands, this one is dropped.
@@ -287,7 +287,7 @@ async function fetchAndWrite(
         });
         return false;
       }
-      const summary = await writeSnapshotIn(tx, feed.id, output, {
+      const summary = await writeSnapshotIn(publication, feed.id, output, {
         registry: deps.registry,
         instanceId: deps.instanceId,
         now: at,

@@ -43,9 +43,10 @@ beforeAll(async () => {
   db = await createTestDatabase();
   await db.sql`
     INSERT INTO conditions.observation_latest
-      (series_id, effective_from, since_at, subject_key, property, source_id, subject_kind,
+      (publication_version, selection_version, deadline_version,
+        series_id, effective_from, since_at, subject_key, property, source_id, subject_kind,
        access_mode, result_type, template_hash, reading, template, retention_days)
-    SELECT n, now(), now(), 'feature:' || n, 'traffic.speed', 'demo', 'feature',
+    SELECT 1, 1, 1, n, now(), now(), 'feature:' || n, 'traffic.speed', 'demo', 'feature',
            'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{}', 2
       FROM unnest(ARRAY[2, 9, 10, 9007199254740993, 9007199254740994]::bigint[]) AS ids(n)`;
   await db.sql`

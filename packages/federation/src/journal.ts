@@ -22,8 +22,9 @@
  *   cluster's identifier stay); the operator deletes the row before starting
  *   the service.
  *
- * In each case {@link ensureJournalEpoch} starts a new epoch at boot: the
- * journal is emptied of everything but its delete entries (entries of two
+ * In each case {@link ensureJournalEpoch} starts a new epoch at boot: every
+ * source's publication gets a new epoch of its own, since its versions belong
+ * to the same history, the journal is emptied of everything but its delete entries (entries of two
  * histories cannot be ordered against each other, so the deletes are carried
  * over under one new transaction id), every push cursor goes back to the
  * start, and the journal seed that runs next journals the current records
@@ -213,7 +214,11 @@ async function epochTransaction(
   // would never reach it. The delete entries are carried into the new epoch
   // under this transaction's id, in their old order, with the time they were
   // journalled at, so each tier's window still decides who is served them.
-  // Wait for pending writers before the copy takes its READ COMMITTED snapshot.
+  // Wait for pending writers before the copy takes its READ COMMITTED snapshot,
+  // the versions' first: a writer takes its source's version, then journals.
+  await tx`LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE`;
+  await tx`
+    UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version`;
   await tx`LOCK TABLE conditions.federation_outbox IN ACCESS EXCLUSIVE MODE`;
   await tx`
     CREATE TEMP TABLE federation_journal_carried ON COMMIT DROP AS

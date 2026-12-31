@@ -18,7 +18,12 @@ import {
   sealRecord,
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { writeRecord } from "@openconditions/storage";
+import {
+  CROWD_SOURCE_ID,
+  publishSources,
+  tombstoneRecords,
+  writeRecord,
+} from "@openconditions/storage";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type postgres from "postgres";
 import { recomputeEvidence } from "../evidence/recompute.js";
@@ -271,9 +276,21 @@ export async function seedPeerCrowdReport(
       (record_class, record_id, evidence_kind, actor_key_id, source_id, occurred_at, details)
     VALUES ('situation', ${id}, 'report', NULL, ${PEER}, ${now},
             ${sql.json({ via: "federation", peer: PEER, reportedAt })})`;
-  await recomputeEvidence(sql, registry, id, now);
+  await recompute(sql, id, now);
   return id;
 }
+
+/** Recomputes a report's evidence in a publication of its own. */
+export const recompute = (sql: postgres.Sql, id: string, now: string) =>
+  publishSources(sql, [CROWD_SOURCE_ID], (publication) =>
+    recomputeEvidence(publication, registry, id, now),
+  );
+
+/** Ends a crowd report for `reason` in a publication of its own. */
+export const endReport = (sql: postgres.Sql, id: string, reason: string, now: string) =>
+  publishSources(sql, [CROWD_SOURCE_ID], (publication) =>
+    tombstoneRecords(publication, CROWD_SOURCE_ID, "situation", [id], reason, { registry, now }),
+  );
 
 /** A local crowd report of an obstruction at the base point, by a fresh reporter. */
 export async function seedCrowdReport(

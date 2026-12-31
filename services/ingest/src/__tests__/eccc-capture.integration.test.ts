@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createFetchState, readCatalogDir } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { syncSources } from "@openconditions/storage";
+import { syncEventPublication, syncSources } from "@openconditions/storage";
 import { createTestDatabase } from "@openconditions/test-database";
 import { weatherDomain } from "@openconditions/weather";
 import Fastify from "fastify";
@@ -100,9 +100,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
     };
     try {
       await syncSources(db.sql, [feed]);
-      await db.sql`INSERT INTO conditions.federation_subscription
-        (id, peer_id, filter, delivery_mode, created_at, updated_at)
-        VALUES ('eccc-capture', 'test-peer', ${db.sql.json({ kinds: ["weather_station"], properties: ["weather.air_temperature", "weather.humidity", "weather.wind_speed", "weather.wind_direction", "weather.precipitation_amount"] })}, 'pull', now(), now())`;
+      await syncEventPublication(db.sql, ["feature"]);
       expect((await run()).error).toBeUndefined();
       expect(child.running).toBe(true);
       const initial = [
@@ -185,7 +183,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
       expect(geo.json().features).toHaveLength(oracle.stations.length);
       const journal =
         await db.sql`SELECT snapshot FROM conditions.federation_outbox WHERE snapshot #>> '{provenance,sourceId}'=${feed.id}`;
-      expect(journal.length).toBeGreaterThanOrEqual(features.length + readings.length);
+      expect(journal).toHaveLength(features.length);
       for (const row of journal) expect(row.snapshot.contentHash).toBe(contentHash(row.snapshot));
       // A forced due conditional cycle exercises held bytes, not a new source lease.
       const beforeConditional = calls.length;

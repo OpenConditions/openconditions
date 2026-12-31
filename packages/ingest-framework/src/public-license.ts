@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { contentHash } from "@openconditions/model";
+import { contentHash, federationEligible } from "@openconditions/model";
 import { LICENSES, type LicenseInfo, licenseInfo } from "./catalog/licenses.js";
 
 /**
@@ -101,4 +101,33 @@ export function publicRecords<T extends EgressRecord>(records: readonly T[]): T[
       provenance: clean.length === 0 ? provenance : { ...provenance, mergedSources: clean },
     } as T);
   });
+}
+
+/** What {@link federatedSnapshot} reads of a record. */
+export interface FederableRecord extends EgressRecord {
+  provenance: EgressRecord["provenance"] & { accessMode: string; sourceId: string };
+}
+
+/**
+ * What a record may carry to another instance, or undefined for one that
+ * never leaves this one: an on-demand answer or a fused row. The reporter is
+ * stripped, and the source's allow-listed extras ride along only when the
+ * source opted in to federating them.
+ */
+export function federatedSnapshot<T extends FederableRecord>(
+  record: T,
+  opts: { federateExtras: boolean },
+): T | undefined {
+  if (!federationEligible(record)) return undefined;
+  let stripped = withoutReporter(record);
+  if (!opts.federateExtras && stripped.extras !== undefined) {
+    const { extras: _extras, ...rest } = stripped;
+    stripped = rest as T;
+  }
+  return stripped !== record && stripped.contentHash !== undefined
+    ? ({
+        ...stripped,
+        contentHash: contentHash(stripped as unknown as Record<string, unknown>),
+      } as T)
+    : stripped;
 }

@@ -26,7 +26,7 @@ import {
 import { isPublicCandidate, loadCanonical, writeRecordIn } from "@openconditions/storage";
 import type postgres from "postgres";
 import { checkReportRate, countRefusal, ReportRateLimitError } from "../abuse/rate.js";
-import { lockCrowd } from "../crowd.js";
+import { publishCrowd } from "../crowd.js";
 import { recomputeObservationEvidence } from "../evidence/recompute.js";
 import { ClaimRefusedError, GeometryInvalidError, isGeometryError } from "./land.js";
 
@@ -96,7 +96,7 @@ export async function landObservationReport(
   const localId = crowdLocalId(keyId, claim.nonce);
   try {
     return await sql.begin(async (tx) => {
-      await lockCrowd(tx);
+      const publication = await publishCrowd(tx);
       const replayed = await replay(tx, keyId, localId);
       if (replayed !== undefined) return replayed;
 
@@ -134,7 +134,7 @@ export async function landObservationReport(
 
       if (held === undefined) {
         const written = await writeRecordIn(
-          tx,
+          publication,
           { draft },
           { registry, instanceId: ctx.instanceId, now: ctx.now },
         );
@@ -155,7 +155,7 @@ export async function landObservationReport(
                   ...(held === undefined ? { result: draft["result"] } : { via: "same-reading" }),
                 } as never)})
       `;
-      const result = await recomputeObservationEvidence(tx, registry, id, ctx.now);
+      const result = await recomputeObservationEvidence(publication, registry, id, ctx.now);
       return {
         record: { class: "observation" as const, id },
         evidenceState: result?.state ?? null,

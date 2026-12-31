@@ -27,9 +27,7 @@ import {
   KEY_PUBLICATION_LEAD_DAYS,
   loadSigningKey,
   maintainInstanceKey,
-  OUTBOX_PRUNE_INTERVAL_HOURS,
   type PeerRecord,
-  pruneOutbox,
   RECORD_STATE_PROTOCOL_VERSION,
   REGISTRY_SYNC_INTERVAL_HOURS,
   readFenceHolder,
@@ -72,8 +70,8 @@ const HOST = process.env["HOST"] || "0.0.0.0";
 /** How often the webhook push cron drains active webhook subscriptions. */
 const WEBHOOK_CYCLE_MS = 5_000;
 
-/** How often the retention cron trims the append-only outbox journal. */
-const PRUNE_CYCLE_MS = OUTBOX_PRUNE_INTERVAL_HOURS * 60 * 60 * 1000;
+/** How often the transaction id the database has reached is noted. */
+const SEEN_XID_CYCLE_MS = 24 * 60 * 60 * 1000;
 
 /** How long a journal seed waits before it retries the sources that were busy polling. */
 const SEED_RETRY_MS = 5 * 60 * 1000;
@@ -158,9 +156,9 @@ async function boot() {
     log: (line) => coreLog.warn(`[federation-api] ${line}`),
   });
 
-  // Journal seed: what a subscription wants of the records stored before it
-  // (the capture journals only while one wants them), at boot and whenever a
-  // peer subscribes or changes its filter. Single-flight; a request during a
+  // Journal seed: the records of a published class that have no event to tell of
+  // them, stored before the class was published or their events pruned, at boot
+  // and whenever a peer subscribes or changes its filter. Single-flight; a request during a
   // run, or a source busy polling, has it run again.
   // All periodic and retry timers are owned by one scheduler closed in `close()`.
   const scheduler = createManagedScheduler();
@@ -287,36 +285,20 @@ async function boot() {
     scheduler.every("webhook", WEBHOOK_CYCLE_MS, runCycle);
   }
 
-  // Retention cron: trims the append-only outbox journal on the tier-bounded time
-  // floor (never a subscriber cursor), at boot and daily, so a service that
-  // restarts more often than that still prunes. Single-flight, and it runs regardless of
-  // push settings — the journal grows on every observation mutation. The default
-  // retention keeps the widest serve window plus a safety margin; an operator
-  // running the static archive can later thread its high-water mark here.
-  let pruneRunning = false;
-  const runPrune = async () => {
-    if (scheduler.isClosed || pruneRunning) return;
-    pruneRunning = true;
+  // How far the transaction ids got, noted at boot and daily, so the next boot
+  // can tell they went back.
+  const noteSeenXid = async () => {
     try {
-      const { deleted, floorIso } = await pruneOutbox(sql, { now: new Date().toISOString() });
-      if (deleted > 0) {
-        coreLog.info(
-          `[federation-api] outbox prune: deleted ${deleted} rows older than ${floorIso}`,
-        );
-      }
-      // How far the transaction ids got, so the next boot can tell they went back.
       await advanceJournalSeenXid(sql);
     } catch (err) {
-      coreLog.error("[federation-api] outbox prune failed:", err);
-    } finally {
-      pruneRunning = false;
+      coreLog.error("[federation-api] noting the journal's transaction ids failed:", err);
     }
   };
-  void runPrune();
-  scheduler.every("prune", PRUNE_CYCLE_MS, runPrune);
+  void noteSeenXid();
+  scheduler.every("seen-xid", SEEN_XID_CYCLE_MS, noteSeenXid);
 
   // Lease expiry: a subscription its peer stopped renewing is deleted, at boot
-  // and hourly, so this instance stops journalling for a peer that went away.
+  // and hourly, so this instance stops delivering to a peer that went away.
   // Single-flight.
   let expiryRunning = false;
   const runExpiry = async () => {

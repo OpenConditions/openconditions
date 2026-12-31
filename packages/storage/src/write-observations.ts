@@ -1,6 +1,5 @@
 import { seriesKeyOf, validWhilePolled } from "@openconditions/core";
 import { contentHasher, observationSealer } from "@openconditions/model";
-import type { Sql } from "./bulk.js";
 import { rollupFrontiers } from "./observation-latest-lookup.js";
 import { receiptCache } from "./observation-receipts.js";
 import {
@@ -18,6 +17,7 @@ import {
 import { SERIES_PER_SLICE, writeSeries } from "./observation-series-write.js";
 import { writeTransient } from "./observation-transient.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
+import type { SourcePublication } from "./publication.js";
 import { stepTimer } from "./steps.js";
 import type { Rejection } from "./write-records.js";
 
@@ -56,13 +56,14 @@ export { endUnrestatedTransient, endUnstatedSeries } from "./observation-series-
  * (`cachedUnchanged`), and the cache learns what the write leaves.
  */
 export async function writeObservationsIn(
-  tx: Sql,
+  publication: SourcePublication,
   sourceId: string,
   drafts: readonly Rec[],
   ctx: ObservationWriteContext,
   rejected: Rejection[],
   stage: "draft" | "stored" = "draft",
 ): Promise<ObservationCounts> {
+  const { tx } = publication;
   const counts: ObservationCounts = {
     latest: 0,
     history: 0,
@@ -134,7 +135,8 @@ export async function writeObservationsIn(
   const cache = stage === "draft" ? ctx.latestCache : undefined;
   const restates = restatesDigest();
   const write = {
-    tx,
+    publication,
+    sourceId,
     ctx,
     rejected,
     seal,
@@ -155,7 +157,16 @@ export async function writeObservationsIn(
     }
   }
   if (slice.length > 0) await writeSeries(write, slice);
-  await writeTransient(tx, [...transient.values()], ctx, counts, rejected, seal, receipts);
+  await writeTransient(
+    publication,
+    sourceId,
+    [...transient.values()],
+    ctx,
+    counts,
+    rejected,
+    seal,
+    receipts,
+  );
   lap("readings/transient");
   return counts;
 }

@@ -4,6 +4,7 @@
  * callers start one, and how long the fence holds back committed entries
  * while another session's write transaction is open.
  */
+import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -19,6 +20,7 @@ import {
   situationId,
   startDatabase,
   subscribe,
+  writeCtx,
   writeOwn,
 } from "./record-fixtures.integration.js";
 
@@ -78,7 +80,8 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.federation_outbox CASCADE`;
+  await sql`TRUNCATE conditions.situation, conditions.federation_outbox,
+    conditions.source_publication CASCADE`;
   await sql`DELETE FROM conditions.federation_subscription`;
   await subscribe(sql, "all");
   // Each test starts from a settled journal of its own.
@@ -128,8 +131,8 @@ describe("ensureJournalEpoch", () => {
     await journalSomething("entry-ahead");
     await sql`
       INSERT INTO conditions.federation_outbox
-        (operation, record_class, record_id, kind, domain, snapshot, txid)
-      VALUES ('liveness', 'observation', 'some-source', 'liveness', 'roads',
+        (source_id, operation, record_id, kind, domain, snapshot, txid)
+      VALUES ('some-source', 'liveness', 'some-source', 'liveness', 'roads',
               ${sql.json({ sourceId: "some-source", polledAt: NOW })}, '900000000000'::xid8)`;
     const started = await ensureJournalEpoch(sql, { now: NOW });
     expect(started).toMatchObject({ started: true, reason: "transaction-ids-went-back" });
@@ -137,20 +140,47 @@ describe("ensureJournalEpoch", () => {
     expect((await subscriptions())[0]!.cursor).toBe("0.0");
   });
 
+  it("starts each source's own epoch anew, its versions going on and its events forgotten", async () => {
+    await writeOwn(sql, incidentDraft("a"));
+    await writeOwn(sql, incidentDraft("b"));
+    const read = async () =>
+      (
+        await sql`SELECT epoch::text AS epoch, version::int AS version, event_floor::int AS event_floor
+        FROM conditions.source_publication WHERE source_id = 'nl-ndw-events'`
+      )[0] as {
+        epoch: string;
+        version: number;
+        event_floor: number;
+      };
+    const before = await read();
+    await ensureJournalEpoch(sql, { now: NOW });
+    expect(await read()).toEqual(before);
+    await sql`DELETE FROM conditions.federation_journal`;
+    await ensureJournalEpoch(sql, { now: NOW });
+    const after = await read();
+    expect(after.epoch).not.toBe(before.epoch);
+    expect(after).toMatchObject({ version: before.version, event_floor: before.version });
+  });
+
   it("carries a deletion committed while a requested reset waits for the writer", async () => {
+    await writeOwn(sql, incidentDraft("pending"));
     await sql`DELETE FROM conditions.federation_journal`;
     let reset: ReturnType<typeof ensureJournalEpoch> | undefined;
-    await sql.begin(async (tx) => {
-      await tx`
-        INSERT INTO conditions.federation_outbox
-          (operation, record_class, record_id, kind, domain, tombstone_reason, revision)
-        VALUES ('delete', 'situation', ${situationId("pending")}, 'incident', 'roads', 'rights_revoked', 4)`;
+    await publishSources(sql, ["nl-ndw-events"], async (publication) => {
+      await tombstoneRecords(
+        publication,
+        "nl-ndw-events",
+        "situation",
+        [situationId("pending")],
+        "rights_revoked",
+        writeCtx(),
+      );
       reset = ensureJournalEpoch(sql, { now: NOW });
       await expect
         .poll(async () => {
-          const [row] = await tx`
-          SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'conditions.federation_outbox'::regclass
-            AND mode = 'AccessExclusiveLock' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
+          const [row] = await publication.tx`
+          SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'conditions.source_publication'::regclass
+            AND mode = 'ExclusiveLock' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting`;
           return row?.waiting;
         })
         .toBe(true);
@@ -165,9 +195,9 @@ describe("ensureJournalEpoch", () => {
     await journalSomething("carried");
     const [carried] = await sql<{ seq: string }[]>`
       INSERT INTO conditions.federation_outbox
-        (operation, record_class, record_id, kind, domain, tombstone_reason, revision,
-         created_at, txid)
-      VALUES ('delete', 'situation', ${situationId("gone")}, 'incident', 'roads',
+        (source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+         tombstone_reason, revision, created_at, txid)
+      VALUES ('other-source', 1, 1, 'delete', 'situation', ${situationId("gone")}, 'incident', 'roads',
               'rights_revoked', 4, '2026-09-30T08:00:00Z', '900000000000'::xid8)
       RETURNING seq::text AS seq`;
     const started = await ensureJournalEpoch(sql, { now: NOW });
@@ -209,11 +239,12 @@ describe("ensureJournalEpoch", () => {
     // old journal served A, B, C. Their timestamps are independent.
     await sql`
       INSERT INTO conditions.federation_outbox
-        (operation, record_class, record_id, kind, domain, tombstone_reason, revision, created_at, txid)
+        (source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+         tombstone_reason, revision, created_at, txid)
       VALUES
-        ('delete', 'situation', ${situationId("a")}, 'incident', 'roads', 'withdrawn', 1, '2026-09-30T08:00:00Z', '10'::xid8),
-        ('delete', 'situation', ${situationId("c")}, 'incident', 'roads', 'withdrawn', 2, '2026-09-30T09:00:00Z', '11'::xid8),
-        ('delete', 'situation', ${situationId("b")}, 'incident', 'roads', 'rights_revoked', 3, '2026-09-30T10:00:00Z', '10'::xid8)`;
+        ('other-source', 1, 1, 'delete', 'situation', ${situationId("a")}, 'incident', 'roads', 'withdrawn', 1, '2026-09-30T08:00:00Z', '10'::xid8),
+        ('other-source', 2, 1, 'delete', 'situation', ${situationId("c")}, 'incident', 'roads', 'withdrawn', 2, '2026-09-30T09:00:00Z', '11'::xid8),
+        ('other-source', 1, 2, 'delete', 'situation', ${situationId("b")}, 'incident', 'roads', 'rights_revoked', 3, '2026-09-30T10:00:00Z', '10'::xid8)`;
     const before = await readOutbox(sql, { now: NOW });
     const describeDeletes = (page: typeof before) =>
       page.orderedItems.map((item) => {

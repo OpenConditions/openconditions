@@ -3,6 +3,7 @@ import { createTestDatabase } from "@openconditions/test-database";
 import { expect, it } from "vitest";
 import { refreshFused } from "../fused-rows.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import { publishSources } from "../publication.js";
 import { syncSources } from "../sources.js";
 import { writeObservationsIn } from "../write-observations.js";
 import { type Rejection, writeSnapshot } from "../write-records.js";
@@ -105,8 +106,8 @@ it("refreshes fused points without rewriting unchanged static credit", async () 
       const value = draft(cycle, provider, timeCycle),
         at = new Date(Date.parse(now) + timeCycle * 300_000).toISOString();
       const rejected: Rejection[] = [];
-      await sql.begin((tx) =>
-        writeObservationsIn(tx, source, [value], { ...ctx, now: at }, rejected),
+      await publishSources(sql, [source], (publication) =>
+        writeObservationsIn(publication, source, [value], { ...ctx, now: at }, rejected),
       );
       expect(rejected).toEqual([]);
       const n = await toastInserts();

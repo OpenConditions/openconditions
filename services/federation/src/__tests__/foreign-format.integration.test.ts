@@ -6,7 +6,7 @@
 import { listSituations } from "@openconditions/core";
 import { InMemoryNonceStore, type RecordFilter } from "@openconditions/federation";
 import { schemaVersions } from "@openconditions/model";
-import { tombstoneRecords, writeSnapshot } from "@openconditions/storage";
+import { publishSources, tombstoneRecords, writeSnapshot } from "@openconditions/storage";
 import type postgres from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 import { refreshPeers } from "../peering.js";
@@ -137,8 +137,8 @@ describe("a closure of a parser this instance does not have", () => {
       expect(repaired?.record.effects).toEqual(closure.effects);
       expect(repaired?.record.provenance.sourceFormat).toBe(format);
 
-      await sqlA.begin((tx) =>
-        tombstoneRecords(tx, "situation", [id], "withdrawn", {
+      await publishSources(sqlA, [SOURCE], (publication) =>
+        tombstoneRecords(publication, SOURCE, "situation", [id], "withdrawn", {
           registry,
           now: new Date().toISOString(),
         }),
