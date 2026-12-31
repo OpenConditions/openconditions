@@ -12,8 +12,6 @@ export * from "./digitraffic-restrictions.js";
 export * from "./digitraffic-token.js";
 export * from "./feed-schema.js";
 export * from "./feeds.js";
-export * from "./fintraffic-constants.js";
-export * from "./fintraffic-url.js";
 export * from "./flatjson.js";
 export type {
   FlowChannel,
@@ -27,7 +25,6 @@ export * from "./geojson.js";
 export { parseHkDetectors } from "./hk.js";
 export * from "./ibi511.js";
 export * from "./lta.js";
-export * from "./maxspeed.js";
 export { parseMivConfig } from "./miv.js";
 // A parser's intermediates (`RoadEvent`, `UnresolvedRoadEvent`, the flow
 // readings) stay inside this package: other packages see drafts only.
@@ -43,8 +40,6 @@ export {
   type SituationHints,
 } from "./model.js";
 export * from "./open511.js";
-export * from "./overpass.js";
-export * from "./pbf-geojson.js";
 export * from "./predefined-locations.js";
 export * from "./routing.js";
 export * from "./siteTable.js";

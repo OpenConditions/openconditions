@@ -40,6 +40,10 @@
       // Pinned explicitly alongside @divviup/prio3 and kept external in tsup.config.ts.
       "ignoreDependencies": ["@divviup/vdaf"]
     },
+    "packages/roads": {
+      // Bundled by path into the importers (`services/ingest/tools/build-importers.ts`).
+      "entry": ["src/importers/*.ts"]
+    },
     "services/contributions-api": {
       // Transitive dependency of bundled @openconditions/ingest-framework (noExternal);
       // kept as a direct production dependency so tsup externalizes CommonJS undici

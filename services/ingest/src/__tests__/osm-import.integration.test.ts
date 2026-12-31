@@ -1,14 +1,17 @@
 import { resolveEndpointUrls } from "@openconditions/ingest-framework";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createImporterRunner } from "../importers/runner.js";
 import {
   importOsmRoads,
   loadOsmRegions,
+  type OsmRegion,
   overpassInterpreterUrls,
   overpassSource,
 } from "../pipeline/osm-import.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 /** Where the import tests' Overpass answers; the stub fetch ignores it. */
 const OVERPASS = "https://overpass.test/api/interpreter";
@@ -45,6 +48,48 @@ afterEach(async () => {
 });
 
 describe("importOsmRoads", () => {
+  it("keeps a region's roads when its answer cannot be read or its importer is lost", async () => {
+    const bbox: OsmRegion["bbox"] = [4.8, 51.9, 5.0, 52.1];
+    const deps = {
+      now: () => new Date().toISOString(),
+      regions: [{ id: "nl", bbox, tz: "Europe/Amsterdam" }],
+      force: true,
+    };
+    await importOsmRoads(sql, { ...deps, source: overpassSource(fetchFn, OVERPASS) });
+    const roads = () => sql`SELECT way_id, imported_at FROM conditions.osm_road`;
+    const before = await roads();
+    expect(before).toHaveLength(1);
+
+    const missing = createImporterRunner({
+      artifacts: {
+        current: async (family) => {
+          throw new Error(`no importer is installed for ${family}`);
+        },
+      },
+    });
+    const late = testImporters({ timeoutMs: 1 });
+    const cut = (async () => new Response(fixture.slice(0, -2))) as unknown as typeof fetch;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const [source, reason] of [
+        [overpassSource(cut, OVERPASS), /not valid JSON/],
+        [overpassSource(fetchFn, OVERPASS, missing), /no importer is installed for roads\/osm/],
+        [overpassSource(fetchFn, OVERPASS, late), /timed out/],
+      ] as const) {
+        expect(await importOsmRoads(sql, { ...deps, source })).toEqual({
+          imported: 0,
+          succeededRegions: [],
+          failedRegions: ["nl"],
+        });
+        expect(String(warn.mock.lastCall?.[1])).toMatch(reason);
+        expect(await roads()).toEqual(before);
+      }
+    } finally {
+      warn.mockRestore();
+      await Promise.all([missing.close(), late.close()]);
+    }
+  }, 60_000);
+
   it("imports ways into osm_road with valid geometry", async () => {
     const { imported } = await importOsmRoads(sql, {
       source: overpassSource(fetchFn, OVERPASS),

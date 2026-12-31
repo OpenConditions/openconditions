@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { decodeOpenLrBinary } from "@openconditions/openlr";
-import { parseOsmiumGeojsonSeq, parseOverpassWays } from "@openconditions/roads";
+import { OSM_EXTRACT_WAYS, OSM_OVERPASS_WAYS } from "@openconditions/roads/descriptor";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runAuxiliary } from "../importers/auxiliary.js";
+import { importers } from "../importers/installed.js";
 import { activateRoadGraph, beginRoadGraphRebuild } from "../pipeline/graph-state.js";
 import {
   importOsmRoads,
@@ -39,19 +41,25 @@ function overpassBody(tags: Tag[]): string {
   });
 }
 function waysFrom(representation: Representation, tags: Tag[]) {
-  if (representation === "overpass") return parseOverpassWays(overpassBody(tags));
-  return parseOsmiumGeojsonSeq(
-    tags
-      .map((oneway, i) =>
-        JSON.stringify({
-          type: "Feature",
-          id: `w${100 + i}`,
-          properties: { highway: "primary", ref: "N44", oneway },
-          geometry: { type: "LineString", coordinates: COORDS },
-        }),
-      )
-      .join("\n"),
-  );
+  if (representation === "overpass") {
+    return runAuxiliary(importers(), OSM_OVERPASS_WAYS, {
+      body: Buffer.from(overpassBody(tags)),
+    });
+  }
+  return runAuxiliary(importers(), OSM_EXTRACT_WAYS, {
+    body: Buffer.from(
+      tags
+        .map((oneway, i) =>
+          JSON.stringify({
+            type: "Feature",
+            id: `w${100 + i}`,
+            properties: { highway: "primary", ref: "N44", oneway },
+            geometry: { type: "LineString", coordinates: COORDS },
+          }),
+        )
+        .join("\n"),
+    ),
+  });
 }
 function importTags(tags: Tag[], representation: Representation = "overpass", region = REGION) {
   return importOsmRoads(sql, {
