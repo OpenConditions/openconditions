@@ -156,6 +156,33 @@ const auxiliary = {
   limits: EXCHANGE.limits,
   deadline: invoke.deadline,
 };
+const PROGRESS = Buffer.from("opaque progress");
+/** A later round: what the first carried forward, one new answer, and the state of the last poll. */
+const planOn = {
+  ...plan,
+  facts: { fetchedAt: "2026-12-31T07:30:00Z", retained: ["2026p979001"] },
+  inputs: [
+    { ...invoke.inputs[0], role: "window" },
+    {
+      role: "main",
+      use: "state",
+      encoding: "identity",
+      delivery: "held",
+      digest: sha256(INDEX),
+      bytes: INDEX.length,
+    },
+    {
+      role: "main",
+      use: "progress",
+      encoding: "identity",
+      delivery: "held",
+      digest: sha256(PROGRESS),
+      bytes: PROGRESS.length,
+    },
+  ],
+  state: { version: 1, revision: "41", asOf: "2026-12-31T07:20:00Z" },
+  receipts: [{ ...plan.receipts[0], status: 200, input: 0 }],
+};
 const hostCredit = { type: "credit", invocation: INVOCATION, bytes: 4096 };
 
 const need = { type: "need", invocation: INVOCATION, digests: [sha256(PAYLOAD)] };
@@ -187,6 +214,12 @@ const done = (seq: number, features: number) => ({
   facts: { rejected: 1 },
   counts: features === 0 ? {} : { features },
   skips: { malformed: 1 },
+});
+const planned = (step: unknown) => ({
+  ...done(0, 0),
+  facts: {},
+  skips: {},
+  plan: step,
 });
 const failed = {
   type: "failed",
@@ -294,6 +327,20 @@ export const VECTORS: readonly VectorCase[] = [
     layer: "host",
     about: "an auxiliary operation, which is told of no feed, naming one",
     bytes: control({ ...auxiliary, feed: invoke.feed }),
+    error: "invalid_message",
+  },
+  {
+    name: "host-plan-round",
+    layer: "host",
+    about: "a later round of a plan: the new answer, the state and what the last round carried",
+    bytes: bytes(control(hello), control(planOn), chunk(PAYLOAD), control(end)),
+    error: null,
+  },
+  {
+    name: "host-state-without-clock",
+    layer: "host",
+    about: "a state that does not say which poll it is of",
+    bytes: control({ ...planOn, state: { version: 1, revision: "41" } }),
     error: "invalid_message",
   },
   {
@@ -411,6 +458,49 @@ export const VECTORS: readonly VectorCase[] = [
     about: "a child that holds every input asks for none",
     bytes: bytes(control({ ...need, digests: [] }), control(done(0, 0))),
     error: null,
+  },
+  {
+    name: "child-plan",
+    layer: "child",
+    about: "the next requests, what was read of the answer, and what the next round needs",
+    bytes: bytes(
+      control(need),
+      chunk(PROGRESS),
+      control({
+        ...artifact(0),
+        name: "progress",
+        digest: sha256(PROGRESS),
+        bytes: PROGRESS.length,
+      }),
+      control({
+        ...planned({
+          operations: [{ operation: "detail", arguments: { item: "2026p979001" } }],
+          read: [{ receipt: 0, publishedAt: "2026-12-31T07:29:00Z" }],
+        }),
+        seq: 1,
+      }),
+    ),
+    error: null,
+  },
+  {
+    name: "child-plan-refused",
+    layer: "child",
+    about: "answers the reader cannot use, with the one before them it could",
+    bytes: bytes(
+      control(need),
+      control(planned({ refuse: "the second answer is no index", read: [{ receipt: 0 }] })),
+    ),
+    error: null,
+  },
+  {
+    name: "child-plan-url",
+    layer: "child",
+    about: "a plan that names a URL instead of an operation",
+    bytes: bytes(
+      control(need),
+      control(planned({ operations: [{ url: "https://example.org/", arguments: {} }] })),
+    ),
+    error: "invalid_message",
   },
   {
     name: "child-failed",

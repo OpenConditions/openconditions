@@ -150,8 +150,8 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
     expect(observation).toEqual({ kind: "p", strategy: "l" });
     expect(
       await db.sql`SELECT conname FROM pg_constraint
-        WHERE conrelid = 'conditions.geonet_coverage'::regclass AND contype = 'c'`,
-    ).toEqual([{ conname: "geonet_coverage_order_check" }]);
+        WHERE conrelid = 'conditions.importer_checkpoint'::regclass AND contype = 'c'`,
+    ).toEqual([{ conname: "importer_checkpoint_positive_check" }]);
     expect(await db.sql`SELECT count(*)::int AS n FROM conditions.federation_journal`).toEqual([
       { n: 1 },
     ]);

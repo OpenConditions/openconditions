@@ -187,14 +187,15 @@ describe("each keep and held payload age", () => {
 
     const first = await h.tick(0);
     expect(first.error).toBeUndefined();
-    expect(h.requested).toEqual([
-      root,
-      `${root}CWTO/`,
-      `${root}CWTO/09/`,
-      `${root}CWTO/10/`,
-      `${root}CWTO/09/a.cap`,
-      `${root}CWTO/10/b.cap`,
+    // One level is asked for after the other, and what is on one side by side.
+    const levels = [1, 1, 2, 2].map((n) => h.requested.splice(0, n).sort());
+    expect(levels).toEqual([
+      [root],
+      [`${root}CWTO/`],
+      [`${root}CWTO/09/`, `${root}CWTO/10/`],
+      [`${root}CWTO/09/a.cap`, `${root}CWTO/10/b.cap`],
     ]);
+    expect(h.requested).toEqual([]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
 
     // Hour 10 gains c.cap and loses b.cap; hour 09 is unchanged.

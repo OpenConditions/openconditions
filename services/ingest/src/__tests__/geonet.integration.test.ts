@@ -15,10 +15,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { sourcesOf } from "../api/sources.js";
-import { acquireGeonet, runGeonet } from "../pipeline/geonet.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { createRoleState } from "../pipeline/run.js";
 import { createRawArchive } from "../raw/archive.js";
-import { openAttempt, runSource, withdrawAtWrite } from "./helpers/authority.js";
+import { runSource, withdrawAtWrite } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 
@@ -99,8 +99,9 @@ const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => 
 }) as typeof fetch;
 let db: TestDatabase;
 let now = "2026-11-07T12:00:00Z";
-const poll = () =>
+const poll = (importers?: ImporterRunner) =>
   runSource(feed, {
+    ...(importers ? { importers } : {}),
     sql: db.sql,
     fetch: fakeFetch,
     lookup,
@@ -119,7 +120,7 @@ const cursor = async () =>
   (
     await db.sql<
       { t: string }[]
-    >`SELECT covered_until::text AS t FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`
+    >`SELECT as_of::text AS t FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`
   )[0]?.t;
 
 beforeAll(async () => {
@@ -371,12 +372,32 @@ describe("GeoNet bounded worker and durable publication lifecycle", () => {
       await app.close();
     }
   });
-  it("cancels bounded acquisition", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    await expect(
-      acquireGeonet(feed, fakeFetch, now, [], undefined, controller.signal),
-    ).rejects.toThrow();
+  it("ends with its source, in the middle of its requests, and leaves the coverage as it was", async () => {
+    const before = await cursor();
+    noData = false;
+    recent = true;
+    now = "2026-11-10T00:10:00Z";
+    const withdrawn = new AbortController();
+    const asked = calls.length;
+    const result = await runSource(feed, {
+      sql: db.sql,
+      fetch: (async (input, init) => {
+        if (String(input).includes("fdsnws")) withdrawn.abort(new Error("withdrawn"));
+        return fakeFetch(input, init);
+      }) as typeof fetch,
+      lookup,
+      now: () => now,
+      model: { registry, instanceId: "geonet-test" },
+      retired: withdrawn.signal,
+      roles: createRoleState(),
+    });
+    expect(result).toMatchObject({ superseded: true });
+    expect(calls.length - asked).toBeLessThanOrEqual(2);
+    expect(await cursor()).toBe(before);
+    // The request that was cut off may still be under way: the next poll would wait for it.
+    const cut = await db.sql`
+      DELETE FROM conditions.dispatch_reservation WHERE source_id = ${feed.id} RETURNING 1`;
+    expect(cut).toHaveLength(1);
   });
 });
 
@@ -415,7 +436,7 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
     split = false;
     failSplit = false;
     // The preceding expiry test used Nov 10; use an independent source publication baseline.
-    await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
+    await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
     now = "2026-11-08T12:00:00Z";
     expect((await poll()).error).toBeUndefined();
     const before = await kept();
@@ -477,7 +498,7 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
   });
   it("accepts a newer exact earthquake after an older window reclassification", async () => {
     // Independent intra-acquisition ordering scenario, not the preceding durable generation.
-    await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
+    await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
     malformedDiscovery = false;
     Object.assign(feature, structuredClone(captured));
     historyRows = [];
@@ -495,7 +516,7 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
   });
   it("accepts contractual absent measurements with XML 204", async () => {
     // Independent cold-start missing-measurement scenario.
-    await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
+    await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
     Object.assign(feature, structuredClone(captured));
     historyRows = [];
     xmlMissing = true;
@@ -515,7 +536,7 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
 it.each(["older deleted", "equal-clock deleted", "equal-clock XML reclassification"])(
   "rejects %s after a newer durable publication",
   async (scenario) => {
-    await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
+    await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
     Object.assign(feature, structuredClone(captured));
     feature.properties.modificationTime = "2026-11-08T12:03:30Z";
     xml = capturedXml.replaceAll("2026-11-06T20:06:22.536381Z", "2026-11-08T12:03:30Z");
@@ -575,7 +596,7 @@ it("moves neither the quake nor its coverage once its approval ended, whether it
     const restore = await withdrawAtWrite(
       db.sql,
       feed.id,
-      failing ? "source_status" : "geonet_coverage",
+      failing ? "source_status" : "importer_checkpoint",
     );
     outage = failing;
     try {
@@ -588,8 +609,8 @@ it("moves neither the quake nor its coverage once its approval ended, whether it
   }
 });
 
-it("runs reconciled original XML and selected detail through its installed reader", async () => {
-  await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
+it("decodes the very bytes it was sent, once each, with the reader that planned them", async () => {
+  await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
   Object.assign(feature, structuredClone(captured));
   xml = capturedXml;
   exactXml = undefined;
@@ -600,22 +621,17 @@ it("runs reconciled original XML and selected detail through its installed reade
   now = "2026-11-08T12:07:00Z";
   const child = testImporters();
   const run = vi.spyOn(child, "run");
+  const asked = calls.length;
   try {
-    const permit = await openAttempt(db.sql, feed, now);
-    const result = await runGeonet(
-      feed,
-      {
-        sql: db.sql,
-        fetch: fakeFetch,
-        model: { registry, instanceId: "geonet-child" },
-        importers: child,
-        recheckBytes: 0,
-      },
-      { id: permit.attemptId, at: now, permit, closed: false },
+    expect((await poll(child)).error).toBeUndefined();
+    const operations = run.mock.calls.map(([, { invoke }]) => invoke.operation);
+    expect(operations.filter((operation) => operation === "decode")).toEqual(["decode"]);
+    expect(operations.at(-1)).toBe("decode");
+    const [artifact, { bodies, invoke }] = run.mock.lastCall!;
+    expect(new Set(run.mock.calls.map(([used]) => used.digest))).toEqual(
+      new Set([artifact.digest]),
     );
-    expect(result.error).toBeUndefined();
-    expect(run).toHaveBeenCalledOnce();
-    const [, { bodies }] = run.mock.calls[0]!;
+    expect(invoke).toMatchObject({ receipts: { length: calls.length - asked } });
     expect(bodies.some((body) => String(body) === capturedXml)).toBe(true);
     expect((await kept()).record).toHaveProperty("details.magnitude.scale", "MLv");
   } finally {

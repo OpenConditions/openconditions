@@ -1,13 +1,9 @@
 import { createHash } from "node:crypto";
-import {
-  applyJmaAreaReports,
-  assertJmaRights,
-  type JmaAreaState,
-  type JmaReport,
-  JmaRightsError,
-  jmaUnit,
-} from "@openconditions/hazards";
+import type { JmaReport } from "./report.js";
+import { assertJmaRights, JmaRightsError } from "./rights.js";
+import { applyJmaAreaReports, type JmaAreaState, jmaUnit } from "./state.js";
 
+/** The newest revision of each unit that was withheld: its clock and digest, never its bytes. */
 export type JmaWithheld = Record<string, { controlAt: string; hash: string }>;
 
 /** Keep restricted bytes out of lifecycle/public state while remembering their revision floor. */

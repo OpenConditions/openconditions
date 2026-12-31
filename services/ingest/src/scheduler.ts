@@ -17,6 +17,7 @@ import { runJob } from "./authority/auxiliary.js";
 import type { WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
 import type { Retirements } from "./authority/retirements.js";
+import { slotOf } from "./domains.js";
 import { feedErrorMessage } from "./feed-error.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
@@ -582,8 +583,7 @@ export function startScheduler(
         authority,
         now: () => new Date().toISOString(),
         openlrClient,
-        // Keep raw capture out of JMA's dedicated acquisition path.
-        ...(feed.format === "jma-xml" ? {} : { raw }),
+        ...(slotOf(feed).neverArchived ? {} : { raw }),
         parseGate,
         grants,
         ...(feed.format === "pun" ? { signal: punShutdown.signal } : {}),

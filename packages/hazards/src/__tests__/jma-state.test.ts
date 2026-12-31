@@ -62,13 +62,15 @@ test("batch recovery applies older area deltas before later partial reports", ()
   expect(applyJmaAreaReports({ areas: {}, products: {} }, [changed, rain])).toEqual(expected);
 });
 
-test("JSONB key ordering does not turn a duplicate into a same-clock conflict", () => {
+test("neither key order nor a second download turns a duplicate into a same-clock conflict", () => {
   const original = report;
   const reordered = Object.fromEntries(
     Object.entries(original).reverse(),
   ) as unknown as typeof original;
   const held = applyJmaAreaReports({ products: {}, areas: {} }, [original]);
   expect(() => applyJmaAreaReports(held, [reordered])).not.toThrow();
+  const again = { ...original, acquiredAt: "2026-11-08T00:00:00Z" };
+  expect(applyJmaAreaReports(held, [again])).toEqual(held);
 });
 
 test.each([

@@ -79,23 +79,110 @@ export interface RoleDescriptor {
   offers?: boolean;
 }
 
-/** One typed argument of an operation a reader's `plan` may ask for. */
+/** What an argument's value may be traced to besides the answers of an operation. */
+export const ARGUMENT_ORIGINS = ["retained", "state"] as const;
+
+/**
+ * One typed argument of an operation a reader's `plan` may ask for. The host
+ * checks a value against all of it before it builds a request from it.
+ */
 export interface ArgumentDescriptor {
   type: "string" | "integer" | "instant";
   optional?: true;
   /** What a string must match whole. */
   pattern?: string;
+  /** The only strings allowed. */
+  values?: readonly string[];
   min?: number;
   max?: number;
+  /** How long before the poll an instant may lie; none lies after it. Unset, any time before. */
+  beforeSec?: number;
+  /**
+   * Where a string must occur as a word of its own: in an answer this poll had
+   * from one of these operations, among the `retained` ids or in the `state`
+   * the host gave the plan. A value found in none of them is one the reader
+   * never received. Needs a `pattern`, or `values`, which already name them all.
+   */
+  from?: readonly string[];
 }
 
 /**
- * A request the host can make for a reader's `plan`, by id. The descriptor
- * names the arguments only: the host builds the URL, authorizes it, paces it
+ * A request the host can make for a reader's `plan`, by id. The reader names
+ * the id and the arguments; the host builds the URL, authorizes it, paces it
  * and pays for it.
  */
 export interface OperationDescriptor {
+  /** The endpoint role whose URL is asked, `{name}` in it standing for an argument. */
+  role?: string;
+  /**
+   * The URL asked, for a request no endpoint of the feed names. An operator
+   * reviews it with the feed.
+   */
+  url?: string;
+  /** Query parameters added to the URL; one whose argument is absent is left out. */
+  query?: Readonly<Record<string, string>>;
+  accept?: string;
   arguments: Readonly<Record<string, ArgumentDescriptor>>;
+  /** Statuses that are an answer without a body, besides a success with one. */
+  answers?: readonly number[];
+  /** How many of these one poll may ask for. */
+  most: number;
+  /** How often one poll may ask for the very same; once, unless a check needs it again. */
+  repeats?: number;
+}
+
+/** How the host acquires a feed through its reader's plan, and what that may cost. */
+export interface AcquisitionDescriptor {
+  /** What the errors of the acquisition call the publisher. */
+  name: string;
+  /** Only a feed one of whose endpoints has this option is acquired by plan; unset, every feed is. */
+  endpointOption?: "smnRss";
+  /** How many times a poll may ask the reader for its next step. */
+  rounds: number;
+  /** Requests as sent, retries included. */
+  requests: number;
+  /** Each answer's body, and all of them together, in bytes. */
+  answerBytes: number;
+  totalBytes: number;
+  /** The time all requests may take together, waits included. */
+  timeoutSec: number;
+  /** How often a refused or failed request is sent again. */
+  retries?: number;
+  /**
+   * Requests are paid from a daily budget and a store of downloads that every
+   * worker behind one address shares: nothing without them may ask.
+   */
+  sharedBudget?: true;
+  /**
+   * The span before the poll that the answers of `operation` must cover without
+   * a gap before the plan may finish: an answer with a status in `notBy`, or a
+   * request that names the argument `unless`, covers nothing.
+   */
+  covers?: {
+    operation: string;
+    start: string;
+    end: string;
+    spanSec: number;
+    notBy: readonly number[];
+    unless?: string;
+  };
+}
+
+/**
+ * The messages of a rolling bulletin the host keeps between polls and has
+ * decoded with the new ones, since the bulletin names no predecessor itself.
+ */
+export interface MessageWindowDescriptor {
+  /** The endpoint role whose messages these are. */
+  role: string;
+  /** The operation that answers with one message. */
+  operation: string;
+  /** How long after its publication a message is kept, which also bounds how long it may be in force. */
+  keepSec: number;
+  /** How far ahead of the poll a publisher's clock may be. */
+  aheadSec: number;
+  messages: number;
+  bytes: number;
 }
 
 /** The arguments of an operation, by name. */
@@ -159,8 +246,11 @@ export interface SlotDescriptor {
   roles: Readonly<Record<string, RoleDescriptor>>;
   /** The public facts the reader needs beyond the mandatory ones. An absent required one refuses the decode. */
   facts?: Readonly<Partial<Record<FactName, "required" | "optional">>>;
+  /** The requests its reader's `plan` may ask for; `acquisition` says what they may cost. */
   operations?: Readonly<Record<string, OperationDescriptor>>;
+  acquisition?: AcquisitionDescriptor;
   state?: StateDescriptor;
+  messageWindow?: MessageWindowDescriptor;
   limits?: Partial<InvocationLimits>;
   lane?: Lane;
   /** Source formats its records may name besides the slot's own and its decoders'. */
@@ -190,12 +280,41 @@ export interface SlotDescriptor {
   restatesTransient?: true;
   /** Retained responses must be decoded and their publisher clock validated even after HTTP 304. */
   sourceClock?: true;
+  /**
+   * What the publisher no longer lists has not ended: absence withdraws
+   * nothing, whatever a decode says of its completeness.
+   */
+  rolling?: true;
+  /**
+   * Every decode states the publisher's own clocks (`nswRfsOrdering`), which
+   * the publication holds against those of earlier polls; one without them is
+   * refused.
+   */
+  ordersReports?: true;
+  /** The answers go to no raw archive: whose rights they embed is not cleared. */
+  neverArchived?: true;
   /** What the service asks the publisher for besides the feed's endpoints, which an operator reviews with them. */
   alsoRequests?: readonly string[];
 }
 
 /** The key of a slot, or of an auxiliary operation, in every registry, index and message. */
 export const slotKey = (domain: string, format: string): string => `${domain}/${format}`;
+
+/** The slot's acquisition where a feed with these endpoints is acquired by its reader's plan. */
+export function plannedBy(
+  slot: SlotDescriptor,
+  feed: { endpoints: Readonly<Record<string, object>> },
+): AcquisitionDescriptor | undefined {
+  const option = slot.acquisition?.endpointOption;
+  return option === undefined ||
+    Object.values(feed.endpoints).some((endpoint) => Object.hasOwn(endpoint, option))
+    ? slot.acquisition
+    : undefined;
+}
+
+/** The URLs a plan may ask for that no endpoint of its feed names, as the descriptor writes them. */
+export const plannedUrls = (slot: SlotDescriptor): string[] =>
+  Object.values(slot.operations ?? {}).flatMap(({ url }) => (url === undefined ? [] : [url]));
 
 /** The decoders of a slot's reference roles. */
 export const decodersOf = (slot: SlotDescriptor): string[] => [

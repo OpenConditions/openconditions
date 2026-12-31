@@ -165,7 +165,6 @@ async function jma(minute: number, report: string) {
     sql,
     now: () => clock,
     lookup: fakeLookup,
-    jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
     model: { registry, instanceId: "test.local" },
     env: { OPENCONDITIONS_JMA_EGRESS_ID: "guard-test" },
     fetch: (async (input: RequestInfo | URL) =>
@@ -195,7 +194,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.federation_outbox, conditions.source_publication,
-    conditions.source_confirmation, conditions.source_status, conditions.jma_state,
+    conditions.source_confirmation, conditions.source_status, conditions.importer_checkpoint,
     conditions.jma_download CASCADE`;
 });
 

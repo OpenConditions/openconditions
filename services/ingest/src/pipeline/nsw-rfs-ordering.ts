@@ -1,5 +1,4 @@
 import type { ParseOutput } from "@openconditions/ingest-framework";
-import { sourceRecordId } from "@openconditions/model";
 import type postgres from "postgres";
 
 type Clock = NonNullable<ParseOutput["nswRfsOrdering"]>;
@@ -26,20 +25,7 @@ export async function checkNswRfsOrdering(
     throw new Error("RFS ordering: regressed distribution");
   for (const incident of clock.incidents) {
     const old = prior.get(incident.id);
-    if (!old) {
-      // Upgrade safety: a surviving pre-receipt record/history is a lower
-      // bound. Equal-time content cannot be authenticated from that projection,
-      // so require a strictly newer native revision to initialize its receipt.
-      const id = sourceRecordId("situation", sourceId, incident.id);
-      const legacy = await tx<{ sent: string }[]>`
-        SELECT record #>> '{provenance,sourceUpdatedAt}' AS sent
-          FROM conditions.situation WHERE source_id = ${sourceId} AND id = ${id}
-        UNION ALL SELECT snapshot #>> '{provenance,sourceUpdatedAt}' AS sent
-          FROM conditions.situation_revision WHERE situation_id = ${id}`;
-      if (legacy.some((r) => Date.parse(r.sent) >= Date.parse(incident.sent)))
-        throw new Error(`RFS ordering: unreceipted retained revision ${incident.id}`);
-      continue;
-    }
+    if (!old) continue;
     const delta = Date.parse(incident.sent) - Date.parse(old.sent);
     if (
       delta < 0 ||

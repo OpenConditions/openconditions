@@ -253,6 +253,12 @@ impl Facts {
             }
             Ok(())
         })?;
+        fields.optional("retained", |value, name| match value {
+            Json::List(ids) if ids.len() <= 65_536 => ids
+                .into_iter()
+                .try_for_each(|id| short(id, name, 256).map(drop)),
+            _ => Err(invalid(name, "a list is expected")),
+        })?;
         fields.optional("endpointUrls", |value, name| {
             for (role, url) in Fields::of(value, name)?.members {
                 short(Json::Text(role), name, 64)?;
@@ -272,6 +278,7 @@ pub enum Use {
     Reference,
     StatusIndex,
     State,
+    Progress,
 }
 
 /// The bytes of an input the host holds whole; a stream names them once sent.
@@ -298,6 +305,7 @@ impl Input {
             "reference" => Use::Reference,
             "status-index" => Use::StatusIndex,
             "state" => Use::State,
+            "progress" => Use::Progress,
             _ => return Err(invalid("use", "it is unknown")),
         };
         fields.optional("decoder", |v, n| short(v, n, 64))?;
@@ -399,6 +407,9 @@ pub enum HostMessage {
         window: i64,
     },
     Invoke(Box<Invoke>),
+    /// An operation over one body that belongs to no slot. No native importer
+    /// declares any, so nothing of it is kept.
+    Auxiliary,
     End {
         invocation: String,
         input: u64,
@@ -415,7 +426,7 @@ pub fn host_message(value: Json) -> Result<HostMessage, Broken> {
     let mut fields = Fields::of(value, "its root")?;
     let message = match fields.text("type")?.as_str() {
         "hello" => hello(&mut fields)?,
-        "invoke" => HostMessage::Invoke(Box::new(invoke(&mut fields)?)),
+        "invoke" => invoke(&mut fields)?,
         "end" => HostMessage::End {
             invocation: fields.short("invocation", 64)?,
             input: fields.count("input")?,
@@ -452,25 +463,14 @@ fn hello(fields: &mut Fields) -> Result<HostMessage, Broken> {
     Ok(HostMessage::Hello { artifact, window })
 }
 
-fn invoke(fields: &mut Fields) -> Result<Invoke, Broken> {
+fn invoke(fields: &mut Fields) -> Result<HostMessage, Broken> {
     let invocation = fields.short("invocation", 64)?;
-    let slot = slot_key(fields.text("slot")?)?;
-    let feed = match fields.need("feed")? {
-        Json::Object(feed) => feed,
-        _ => return Err(invalid("feed", "an object is expected")),
-    };
-    let facts = Facts::read(fields.need("facts")?, "facts")?;
+    let operation = fields.text("operation")?;
     let inputs = fields.list("inputs", 65_536)?;
     let inputs = inputs
         .into_iter()
         .map(Input::read)
-        .collect::<Result<_, _>>()?;
-    fields.optional("state", |value, name| {
-        let mut state = Fields::of(value, name)?;
-        state.positive("version")?;
-        state.text("revision")?;
-        state.finish()
-    })?;
+        .collect::<Result<Vec<_>, _>>()?;
     let mut limits = Fields::of(fields.need("limits")?, "limits")?;
     let ceilings = Limits {
         input_bytes: limits.positive("inputBytes")?,
@@ -481,25 +481,45 @@ fn invoke(fields: &mut Fields) -> Result<Invoke, Broken> {
     };
     limits.finish()?;
     fields.instant("deadline")?;
-    let operation = match fields.text("operation")?.as_str() {
+    if operation == "auxiliary" {
+        slot_key(fields.text("auxiliary")?)?;
+        arguments(fields.need("arguments")?)?;
+        if inputs.len() != 1 {
+            return Err(invalid("inputs", "one body is expected"));
+        }
+        return Ok(HostMessage::Auxiliary);
+    }
+    let slot = slot_key(fields.text("slot")?)?;
+    let feed = match fields.need("feed")? {
+        Json::Object(feed) => feed,
+        _ => return Err(invalid("feed", "an object is expected")),
+    };
+    let facts = Facts::read(fields.need("facts")?, "facts")?;
+    fields.optional("state", |value, name| {
+        let mut state = Fields::of(value, name)?;
+        state.positive("version")?;
+        state.text("revision")?;
+        state.instant("asOf")?;
+        state.finish()
+    })?;
+    let operation = match operation.as_str() {
         "decode" => {
             for role in fields.list("roles", 256)? {
                 short(role, "roles", 64)?;
             }
+            fields.optional("receipts", receipts)?;
             Operation::Decode {
                 mode: Mode::read(&fields.text("mode")?)?,
                 decoder: fields.optional("decoder", |v, n| short(v, n, 64))?,
             }
         }
         "plan" => {
-            for receipt in fields.list("receipts", 65_536)? {
-                receipt_of(receipt)?;
-            }
+            receipts(fields.need("receipts")?, "receipts")?;
             Operation::Plan
         }
         _ => return Err(invalid("operation", "it is unknown")),
     };
-    Ok(Invoke {
+    Ok(HostMessage::Invoke(Box::new(Invoke {
         invocation,
         slot,
         operation,
@@ -507,20 +527,33 @@ fn invoke(fields: &mut Fields) -> Result<Invoke, Broken> {
         facts,
         inputs,
         limits: ceilings,
-    })
+    })))
 }
 
-/// Checks a receipt; no native reader plans, so none is kept.
-fn receipt_of(value: Json) -> Result<(), Broken> {
-    let mut receipt = Fields::of(value, "receipts")?;
-    receipt.short("operation", 64)?;
-    for (_, argument) in Fields::of(receipt.need("arguments")?, "arguments")?.members {
+/// Checks receipts; no native reader plans, so none is kept.
+fn receipts(value: Json, name: &str) -> Result<(), Broken> {
+    match value {
+        Json::List(items) if items.len() <= 65_536 => items.into_iter().try_for_each(receipt),
+        _ => Err(invalid(name, "a list is expected")),
+    }
+}
+
+/// The arguments of an operation: text and whole numbers, by name.
+pub fn arguments(value: Json) -> Result<(), Broken> {
+    for (_, argument) in Fields::of(value, "arguments")?.members {
         match argument {
             Json::Text(_) => {}
             Json::Number(n) if n.fract() == 0.0 => {}
             _ => return Err(invalid("arguments", "text or a whole number is expected")),
         }
     }
+    Ok(())
+}
+
+fn receipt(value: Json) -> Result<(), Broken> {
+    let mut receipt = Fields::of(value, "receipts")?;
+    receipt.short("operation", 64)?;
+    arguments(receipt.need("arguments")?)?;
     if !(100..=599).contains(&receipt.count("status")?) {
         return Err(invalid("status", "it is out of range"));
     }

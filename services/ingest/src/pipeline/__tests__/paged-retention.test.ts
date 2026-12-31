@@ -32,6 +32,7 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
         roles,
         fetchState,
       },
+      importers: {} as never,
       env: {},
       due: ["status", "sources"],
       attemptAt,

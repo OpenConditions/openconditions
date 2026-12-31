@@ -138,6 +138,9 @@ function declared(slots: FamilyDescriptor["slots"]): ServedSlot[] {
         ],
         decoders,
         plan: descriptor.operations !== undefined,
+        ...(descriptor.state
+          ? { state: { version: descriptor.state.version, reads: [...descriptor.state.reads] } }
+          : {}),
       };
     })
     .sort((a, b) => a.slot.localeCompare(b.slot));
@@ -152,9 +155,8 @@ export async function writeArtifact(opts: {
   name: (digest: string) => string;
   slots: ServedSlot[];
   auxiliary?: readonly string[];
-  stateful?: boolean;
 }): Promise<InstalledArtifact> {
-  const { family, directory, slots, auxiliary = [], stateful = false } = opts;
+  const { family, directory, slots, auxiliary = [] } = opts;
   const { code, data } = await bundle(family, opts.entry);
   const digest = sha256(code);
   const file = opts.name(digest);
@@ -164,7 +166,7 @@ export async function writeArtifact(opts: {
     file,
     digest,
     bytes: code.length,
-    capabilities: capabilitiesOf(slots, { state: stateful, auxiliary: auxiliary.length > 0 }),
+    capabilities: capabilitiesOf(slots, auxiliary),
     slots,
     ...(auxiliary.length > 0 ? { auxiliary: [...auxiliary] } : {}),
     data,
@@ -282,7 +284,6 @@ async function buildFamily(
     name,
     slots: declared(slots),
     auxiliary: [...operations.keys()].sort(),
-    stateful: [...slots.values()].some(({ state }) => state !== undefined),
   });
   await checkServed(artifact);
   return artifact;

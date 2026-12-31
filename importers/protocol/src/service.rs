@@ -369,6 +369,9 @@ pub fn serve<I: Importer>(
                 channel.taken = 0;
                 run(importer, &mut channel, &mut tables, &invoke)?;
             }
+            Frame::Message(HostMessage::Auxiliary) => {
+                return Err(unexpected("this importer has no auxiliary operation"));
+            }
             // What was on its way when an invocation failed early.
             Frame::Chunk | Frame::Message(HostMessage::End { .. } | HostMessage::Credit { .. }) => {
             }

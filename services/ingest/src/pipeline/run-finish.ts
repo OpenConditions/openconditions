@@ -209,7 +209,7 @@ export function finishPoll(
         slot,
         skipped,
       )
-    : finishEventPoll(poll, parse, options.snapshotInspection, skipped);
+    : finishEventPoll(poll, parse, slot, options.snapshotInspection, skipped);
 }
 
 /**
@@ -220,10 +220,14 @@ export function finishPoll(
 async function finishEventPoll(
   poll: PollContext,
   parse: DecodedRecords,
+  slot: Pick<SlotDescriptor, "rolling" | "ordersReports">,
   inspection: SnapshotInspection | undefined,
   skipped: SkipCounts,
 ): Promise<RunResult> {
   const { src, deps } = poll;
+  if (slot.ordersReports && parse.nswRfsOrdering === undefined) {
+    return fail(poll, "failed", "its reader left out the publisher's clocks; nothing was stored");
+  }
   if (parse.snapshotQualified === false) {
     return fail(
       poll,
@@ -293,7 +297,7 @@ async function finishEventPoll(
     published = await publishSituations(deps.sql, src, {
       situations,
       ...(poll.smnWindow ? { smnWindow: poll.smnWindow, smnDecision: parse.smn } : {}),
-      situationsComplete: parse.situationsComplete ?? true,
+      situationsComplete: !slot.rolling && (parse.situationsComplete ?? true),
       sourcePublishedAt: parse.situationsPublishedAt,
       atomicCandidate: poll.atomicCandidate,
       nswRfsOrdering: parse.nswRfsOrdering,

@@ -15,6 +15,7 @@ import { checkSmnWindow, smnMessages } from "../pipeline/smn-messages.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
+import { bulletinOf, SMN_WINDOW } from "./helpers/smn.js";
 
 // Recorded HTTP replay: no provider traffic and no synthetic provider messages.
 const dir = new URL(
@@ -167,7 +168,7 @@ it("publishes all independent current captured variants as partial scope with lo
       expect(JSON.stringify(r)).toContain("LicenseRef-CC-BY-2.5-AR");
     }
     expect(await db.sql`SELECT 1 FROM conditions.observation`).toHaveLength(0);
-    const staleWindow = await smnMessages(db.sql, feed, [], at);
+    const staleWindow = await smnMessages(db.sql, feed, SMN_WINDOW, [], at);
     await parser.close();
     parser = testImporters();
     const replay = await replayPoll(db, registry, feed, parser, fetch);
@@ -351,11 +352,13 @@ it("bounds variants by count and combined original/provenance bytes before publi
     const variants = Array.from({ length: 4097 }, (_, n) =>
       Buffer.concat([original, Buffer.from(`<!-- synthetic ${n} -->`)]),
     );
-    await expect(smnMessages(db.sql, feed, variants, at)).rejects.toThrow("budget exceeded");
+    await expect(
+      smnMessages(db.sql, feed, SMN_WINDOW, variants.map(bulletinOf), at),
+    ).rejects.toThrow("budget exceeded");
     expect(await db.sql`SELECT body FROM conditions.smn_cap_message`).toHaveLength(0);
     const oversized = Buffer.alloc(32 * 1024 * 1024 + 1, 32);
     await db.sql`INSERT INTO conditions.smn_cap_message(source_id,identifier,body,retrieval,retain_until) VALUES (${feed.id},'synthetic-budget',${oversized},${db.sql.json({ source: feed.id })},'2026-11-15T23:13:22Z')`;
-    await expect(smnMessages(db.sql, feed, [], at)).rejects.toThrow("budget exceeded");
+    await expect(smnMessages(db.sql, feed, SMN_WINDOW, [], at)).rejects.toThrow("budget exceeded");
   } finally {
     await db.close();
   }

@@ -11,16 +11,24 @@ use crate::json::{Json, Object};
 use crate::messages::{self, Fields, credit, short, text};
 use crate::write;
 
-const CLASSES: [&str; 5] = [
+const CLASSES: [&str; 6] = [
     "situations",
     "features",
     "observations",
     "offers",
     "revisions",
+    "items",
 ];
 const MODES: [&str; 5] = ["full", "status", "cell", "stream", "reference"];
-const CAPABILITIES: [&str; 5] = ["status", "stream", "reference", "plan", "state"];
-const ARTIFACTS: [&str; 3] = ["status-index", "reference", "state"];
+const CAPABILITIES: [&str; 6] = [
+    "status",
+    "stream",
+    "reference",
+    "plan",
+    "state",
+    "auxiliary",
+];
+const ARTIFACTS: [&str; 4] = ["status-index", "reference", "state", "progress"];
 const REASONS: [&str; 5] = [
     "no_geometry",
     "unknown_type",
@@ -164,7 +172,7 @@ pub fn child_message(value: Json) -> Result<ChildMessage, Broken> {
             let skips = counts(fields.need("skips")?, "skips", &REASONS)?;
             fields.optional("inspection", members)?;
             let state = fields.optional("state", members)?.is_some();
-            fields.optional("plan", members)?;
+            fields.optional("plan", plan)?;
             ChildMessage::Done {
                 invocation,
                 seq,
@@ -199,6 +207,44 @@ pub fn child_message(value: Json) -> Result<ChildMessage, Broken> {
     Ok(message)
 }
 
+/// The next requests, the end of them, or why the answers cannot be used.
+fn plan(value: Json, name: &str) -> Result<(), Broken> {
+    let mut step = Fields::of(value, name)?;
+    if let Some(finish) = step.take("finish") {
+        if finish != Json::Bool(true) {
+            return Err(invalid("finish"));
+        }
+    } else if let Some(reason) = step.take("refuse") {
+        short(reason, "refuse", 4096)?;
+    } else {
+        let operations = step.list("operations", 1024)?;
+        if operations.is_empty() {
+            return Err(invalid("operations"));
+        }
+        for operation in operations {
+            let mut operation = Fields::of(operation, "operations")?;
+            operation.short("operation", 64)?;
+            messages::arguments(operation.need("arguments")?)?;
+            operation.finish()?;
+        }
+    }
+    step.optional("read", |value, name| {
+        let Json::List(answers) = value else {
+            return Err(invalid(name));
+        };
+        for answer in answers {
+            let mut answer = Fields::of(answer, name)?;
+            answer.count("receipt")?;
+            answer.optional("id", |v, n| short(v, n, 1024))?;
+            answer.optional("publishedAt", messages::instant)?;
+            answer.optional("expiresAt", messages::instant)?;
+            answer.finish()?;
+        }
+        Ok(())
+    })?;
+    step.finish()
+}
+
 fn ready(mut fields: Fields) -> Result<ChildMessage, Broken> {
     if fields.count("protocol")? != crate::frames::PROTOCOL_VERSION {
         return Err(invalid("protocol"));
@@ -215,8 +261,26 @@ fn ready(mut fields: Fields) -> Result<ChildMessage, Broken> {
         if !matches!(slot.need("plan")?, Json::Bool(_)) {
             return Err(invalid("plan"));
         }
+        slot.optional("state", |value, name| {
+            let mut state = Fields::of(value, name)?;
+            state.positive("version")?;
+            let reads = state.list("reads", usize::MAX)?;
+            if reads.is_empty() {
+                return Err(invalid("reads"));
+            }
+            for version in reads {
+                messages::count(version, "reads", 1)?;
+            }
+            state.finish()
+        })?;
         slot.finish()?;
     }
+    fields.optional("auxiliary", |value, name| match value {
+        Json::List(keys) if !keys.is_empty() => keys
+            .into_iter()
+            .try_for_each(|key| text(key, name).map(drop)),
+        _ => Err(invalid(name)),
+    })?;
     fields.optional("containment", |value, name| {
         let mut containment = Fields::of(value, name)?;
         for part in ["noNewPrivileges", "seccomp"] {

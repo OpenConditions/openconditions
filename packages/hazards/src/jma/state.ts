@@ -1,6 +1,6 @@
 import type { JmaReport } from "./report.js";
 
-// PostgreSQL jsonb reorders object keys. Equality must survive durable round trips.
+// Two reads of one report are equal whatever order their members come in.
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value !== null && typeof value === "object")
@@ -11,6 +11,9 @@ function canonical(value: unknown): string {
       .join(",")}}`;
   return JSON.stringify(value);
 }
+/** Whether two reads are of one report; when each was fetched is not JMA's to say. */
+const same = (a: JmaReport, b: JmaReport): boolean =>
+  canonical({ ...a, acquiredAt: undefined }) === canonical({ ...b, acquiredAt: undefined });
 export type JmaState = Record<string, JmaReport>;
 /** Product identity follows the manual's independent information unit, never Serial. */
 export function jmaUnit(r: JmaReport): string {
@@ -29,7 +32,7 @@ export function applyJmaReports(previous: JmaState, reports: readonly JmaReport[
       held = next[key];
     if (held && Date.parse(held.controlAt) > Date.parse(r.controlAt)) continue;
     if (held && Date.parse(held.controlAt) === Date.parse(r.controlAt)) {
-      if (canonical(held) !== canonical(r)) throw new Error("JMA: conflicting same-clock report");
+      if (!same(held, r)) throw new Error("JMA: conflicting same-clock report");
       continue;
     }
     next[key] = structuredClone(r);

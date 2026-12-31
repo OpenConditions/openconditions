@@ -184,15 +184,7 @@ export const HOSTS_WITH_READERS: ReadonlySet<string> = new Set([
   // Sources that fetch, order or keep state in ways of their own.
   "services/ingest/src/pipeline/dwd-retained.ts",
   "services/ingest/src/pipeline/geofa-ownership.ts",
-  "services/ingest/src/pipeline/geonet.ts",
-  "services/ingest/src/pipeline/jma-acquisition.ts",
-  "services/ingest/src/pipeline/jma-admission.ts",
-  "services/ingest/src/pipeline/jma-native-child.ts",
-  "services/ingest/src/pipeline/jma-native-process.ts",
-  "services/ingest/src/pipeline/jma-run.ts",
-  "services/ingest/src/pipeline/jma-state-store.ts",
-  "services/ingest/src/pipeline/smn-messages.ts",
-  // Checks over captured payloads.
+  // Checks and fixtures over captured payloads.
   "scripts/feeds-check.ts",
 ]);
 

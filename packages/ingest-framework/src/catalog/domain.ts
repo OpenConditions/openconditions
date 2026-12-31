@@ -1,4 +1,5 @@
 import {
+  ARGUMENT_ORIGINS,
   type AuxiliaryDescriptor,
   type SlotDescriptor,
   slotKey,
@@ -63,6 +64,52 @@ function slotIssues(slot: SlotDescriptor): string[] {
   }
   if (slot.state !== undefined && !slot.state.reads.includes(slot.state.version)) {
     issues.push("a slot reads the state version it writes");
+  }
+  if (slot.messageWindow !== undefined && !data.includes(slot.messageWindow.role)) {
+    issues.push(`its message window is of role ${slot.messageWindow.role}, which it lacks`);
+  }
+  return [...issues, ...operationIssues(slot)];
+}
+
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+/** The contradictions within the requests a slot's plan may ask for. */
+function operationIssues({ operations = {}, acquisition, roles }: SlotDescriptor): string[] {
+  const issues: string[] = [];
+  if ((acquisition === undefined) !== (Object.keys(operations).length === 0)) {
+    issues.push("operations need an acquisition that bounds them, and the reverse");
+  }
+  for (const [id, operation] of Object.entries(operations)) {
+    if ((operation.role === undefined) === (operation.url === undefined)) {
+      issues.push(`operation ${id} asks either a role's endpoint or a URL of its own`);
+    }
+    if (operation.role !== undefined && !Object.hasOwn(roles, operation.role)) {
+      issues.push(`operation ${id} asks role ${operation.role}, which the slot lacks`);
+    }
+    const named = [operation.url ?? "", ...Object.values(operation.query ?? {})]
+      .flatMap((template) => [...template.matchAll(PLACEHOLDER)])
+      .map(([, name = ""]) => name);
+    const unknown = named.find((name) => !Object.hasOwn(operation.arguments, name));
+    if (unknown !== undefined) issues.push(`operation ${id} has no argument ${unknown}`);
+    for (const [name, argument] of Object.entries(operation.arguments)) {
+      if (argument.type !== "string") continue;
+      if (argument.values === undefined && (!argument.pattern || !argument.from)) {
+        issues.push(`argument ${name} of ${id} needs a pattern and where it comes from`);
+      }
+      const stray = argument.from?.find(
+        (from) =>
+          !Object.hasOwn(operations, from) &&
+          !(ARGUMENT_ORIGINS as readonly string[]).includes(from),
+      );
+      if (stray !== undefined) issues.push(`argument ${name} of ${id} comes from no ${stray}`);
+    }
+  }
+  const { covers } = acquisition ?? {};
+  if (covers !== undefined) {
+    const covering = operations[covers.operation]?.arguments ?? {};
+    if (covering[covers.start]?.type !== "instant" || covering[covers.end]?.type !== "instant") {
+      issues.push("what an acquisition covers is told by two instants of one operation");
+    }
   }
   return issues;
 }

@@ -45,7 +45,6 @@
     "@openconditions/core": "workspace:*",
     "@openconditions/importer-contract": "workspace:*",
     "@openconditions/model": "workspace:*",
-    "fast-xml-parser": "^5.12.1",
     "impit": "^0.14.10",
     "jsonc-parser": "^3.3.1",
     "proj4": "^2.23.0",

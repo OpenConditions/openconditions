@@ -1,6 +1,7 @@
 import { coreLog } from "@openconditions/core/server";
 import type { Facts, SlotDescriptor } from "@openconditions/importer-contract";
 import type {
+  BulletinMessage,
   CatalogFeed,
   Env,
   PayloadDigest,
@@ -16,7 +17,8 @@ import {
 import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
-import { importers } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import { plannedRole } from "./planned-role.js";
 import {
   type AttemptStatusState,
   dataRoles,
@@ -30,7 +32,6 @@ import {
   unchangedScopes,
 } from "./run-types.js";
 import { smhiHttpPolicy } from "./smhi-http.js";
-import type { smnMessages } from "./smn-messages.js";
 import type { SourceStatusUpdate } from "./source-status.js";
 
 /** How far before the last answer a role of changes asks from. */
@@ -40,6 +41,7 @@ export interface FetchRolesInput {
   src: CatalogFeed;
   slot: SlotDescriptor;
   deps: RunDeps;
+  importers: ImporterRunner;
   env: Env;
   due: readonly string[];
   attemptAt: string;
@@ -65,7 +67,8 @@ interface FetchedRoles {
   statesComplete: boolean;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
   offersLeftOut: boolean;
-  smnRetrieval?: Parameters<typeof smnMessages>[5];
+  /** The messages of a rolling bulletin the poll acquired. */
+  bulletin?: readonly BulletinMessage[];
 }
 
 const evidenceOf = (payloads: readonly PayloadDigest[]) =>
@@ -83,6 +86,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     src,
     slot,
     deps,
+    importers,
     env,
     due,
     attemptAt,
@@ -112,7 +116,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
   let statesComplete = true;
-  let smnRetrieval: Parameters<typeof smnMessages>[5];
+  let bulletin: readonly BulletinMessage[] | undefined;
   const polledAt = Date.parse(attemptAt);
 
   /**
@@ -267,7 +271,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           {
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
-            interpret: interpretWith(deps.importers ?? importers()),
+            interpret: interpretWith(importers),
+            planned: plannedRole(importers, facts),
             ...(deps.signal ? { signal: deps.signal } : {}),
             onHeldOver: recordHeldOver,
             env,
@@ -364,7 +369,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         continue;
       }
       if (result.status === "fetched" || result.status === "partial") {
-        if (src.endpoints[role]?.smnRss) smnRetrieval = result.smnRetrieval;
+        bulletin = result.messages ?? bulletin;
         statusState.payloadHashes = [
           ...(statusState.payloadHashes ?? []),
           ...result.payloads.map((p) => p.sha256),
@@ -574,7 +579,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
       statesComplete,
       offersLeftOut,
-      ...(smnRetrieval !== undefined ? { smnRetrieval } : {}),
+      ...(bulletin !== undefined ? { bulletin } : {}),
     };
   } catch (err) {
     return { status: "done", result: await failFetch(err) };

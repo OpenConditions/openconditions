@@ -69,7 +69,10 @@ fn read(case: &Object, base: &Object, bytes: &[u8], size: usize) -> Result<Vec<O
     let mut exchange = Exchange::new(
         base.text("invocation").expect("an invocation"),
         texts(member(base, "held")),
-        texts(member(base, "classes")),
+        texts(
+            own.and_then(|own| own.get("classes"))
+                .unwrap_or(member(base, "classes")),
+        ),
         Limits {
             window: number(base, own, "windowBytes") as i64,
             output_bytes: number(limits, own, "outputBytes") as u64,

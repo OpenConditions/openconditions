@@ -17,7 +17,7 @@ The catalogue includes `jp-jma-quakes` and `jp-jma-alerts`. Neither needs an acc
 
 ## Incomplete warning initialization and recovery
 
-On the first successful warning poll, ingest records the observed weather and volcano reports and the incomplete coverage status in one database transaction. An empty index can initialize an empty state. A restart reloads the stored areas, releases and report positions. Recent indexes refresh every minute and longer indexes hourly. They can fill some gaps after downtime. They cannot reconstruct a complete list of active warnings.
+On the first successful warning poll, ingest records the observed weather and volcano reports and the incomplete coverage status in one database transaction. An empty index can initialize an empty state. A restart or a new version reloads the stored areas, releases and report positions. If the installed reader cannot read them, the poll fails without contacting JMA and the error names the stored version. Install a version that reads it. Deleting the state would forget past releases. Recent indexes refresh every minute and longer indexes hourly. They can fill some gaps after downtime. They cannot reconstruct a complete list of active warnings.
 
 An omitted area keeps its previous warning until an explicit release or publisher expiry. A message cancellation has different semantics and fails a warning poll. Earthquake reports for one event can supply complementary fields. Cancelling one report family removes its contribution. Earthquake state ages out after 30 days by the source revision clock.
 
@@ -25,7 +25,7 @@ An omitted area keeps its previous warning until an explicit release or publishe
 
 The workers share a budget of 8,000,000,000 bytes per UTC day. Each request reserves up to 8 MB in advance. A retry costs another reservation. Failed transfers can leave the full reservation charged until the next UTC day. Restarting cannot reset the counter.
 
-A two-minute poll accepts up to 1,000 selected messages per channel. Weather and volcano reports share a 16 MB input limit, including cached bodies, with room reserved for the next response. The private download cache has a 45-day horizon and a 25,000-entry limit. An oversized batch leaves the previous publication in place. Cache reuse alone cannot advance network freshness. The scheduler skips [raw archival](ingest.md#raw-payloads) for JMA even when enabled globally.
+A two-minute poll accepts up to 1,000 selected messages per channel. Weather and volcano reports share a 16 MB input limit, including cached bodies, with room reserved for the next response. The private download cache has a 45-day horizon and a 25,000-entry limit. An oversized batch leaves the previous publication in place. Cache reuse alone cannot advance network freshness. If a JMA feed's files may no longer be kept, ingest deletes the downloads kept for it and refuses further polls of that feed. The scheduler skips [raw archival](ingest.md#raw-payloads) for JMA even when enabled globally.
 
 ## Supported reports and rights
 
