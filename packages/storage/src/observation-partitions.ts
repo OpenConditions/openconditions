@@ -3,7 +3,8 @@ import type postgres from "postgres";
 import { isLockTimeout } from "./db-timeouts.js";
 import { rollupFrontiers } from "./observation-latest-lookup.js";
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 
 /**
  * How many days of raw readings a property keeps: its registry `rawDays`, or
@@ -33,14 +34,34 @@ export async function deleteSeriesHistory(
   return result.count;
 }
 
-/** Every retention class the registry's properties use, ascending. */
-export function retentionClasses(registry: Registry): number[] {
-  const classes = new Set<number>();
+/** The readings a class of properties keeps, and how their partitions are cut. */
+export interface RetentionClass {
+  /** Days of raw readings kept; 0 for every reading, in a partition per month. */
+  days: number;
+  /**
+   * Its days are cut into hours. Many series each read many times an hour
+   * land their rows all over the primary key of the partition being written,
+   * and every checkpoint writes each page they touch anew: an hour's index is
+   * small enough to be touched whole, and is left alone once the hour is over.
+   */
+  hourly: boolean;
+}
+
+/**
+ * Every retention class the registry's properties use, ascending. A class is
+ * cut hourly when one of its properties rolls its hours up into histograms,
+ * which is only worth keeping of a dense measurement.
+ */
+export function retentionClasses(registry: Registry): RetentionClass[] {
+  const classes = new Map<number, boolean>();
   for (const p of registry.properties()) {
     const days = retentionDaysOf(p);
-    if (days !== undefined) classes.add(days);
+    if (days === undefined) continue;
+    const rollup = p.retention?.rollup;
+    const dense = days > 0 && rollup !== undefined && "histogram" in rollup;
+    classes.set(days, dense || classes.get(days) === true);
   }
-  return [...classes].sort((a, b) => a - b);
+  return [...classes].map(([days, hourly]) => ({ days, hourly })).sort((a, b) => a.days - b.days);
 }
 
 const dayStart = (t: number) => Math.floor(t / DAY_MS) * DAY_MS;
@@ -56,7 +77,7 @@ const nextMonth = (t: number) => {
 const iso = (t: number) => new Date(t).toISOString();
 
 /** The partitions one retention class needs around `now`: [name, from, to) in ms. */
-function wanted(days: number, now: number, aheadDays: number): [string, number, number][] {
+function wanted({ days }: RetentionClass, now: number, aheadDays: number) {
   const out: [string, number, number][] = [];
   if (days === 0) {
     // Keep-everything series are sparse: one partition per month, from the
@@ -76,6 +97,17 @@ function wanted(days: number, now: number, aheadDays: number): [string, number, 
 export const PARTITION_AHEAD_DAYS = 16;
 
 /**
+ * How far ahead an hourly class has partitions, each day 24 of them. What it
+ * keeps is measured, not forecast: only a clock that runs fast puts a reading
+ * in the future, and a reading further ahead than this is kept as the latest
+ * and left out of the history.
+ */
+export const DENSE_PARTITION_AHEAD_DAYS = 1;
+
+const aheadOf = (cls: RetentionClass) =>
+  cls.hourly ? DENSE_PARTITION_AHEAD_DAYS : PARTITION_AHEAD_DAYS;
+
+/**
  * Maintenance keeps a day more on each side than a writer counts on: it runs
  * hourly, so a write can come up to an hour after the last run (and an hour
  * later still if a run is skipped), when the writer's window has already moved.
@@ -90,6 +122,15 @@ const MAINTENANCE_MARGIN_DAYS = 1;
  */
 const DROP_SLACK_MS = 60 * 60 * 1000;
 
+/** The instants [from, to) a class's partitions around `now` hold. */
+function windowOf(cls: RetentionClass, now: number, aheadDays: number) {
+  const windows = wanted(cls, now, aheadDays);
+  const first = windows[0];
+  const last = windows.at(-1);
+  if (first === undefined || last === undefined) throw new RangeError("a class has partitions");
+  return [first[1], last[2]] as const;
+}
+
 /**
  * Whether the partitions {@link ensureObservationPartitions} keeps around
  * `now` hold a reading of this retention class starting at `start`. A
@@ -97,77 +138,97 @@ const DROP_SLACK_MS = 60 * 60 * 1000;
  * far ahead, and one such row would fail a whole batch.
  */
 export function partitionCovers(
-  days: number,
+  cls: RetentionClass,
   start: number,
   now: number,
-  aheadDays = PARTITION_AHEAD_DAYS,
+  aheadDays = aheadOf(cls),
 ): boolean {
-  const windows = wanted(days, now, aheadDays);
-  const first = windows[0];
-  const last = windows.at(-1);
-  return first !== undefined && last !== undefined && start >= first[1] && start < last[2];
+  const [from, to] = windowOf(cls, now, aheadDays);
+  return start >= from && start < to;
 }
 
 /**
- * {@link partitionCovers} at one `now`, each retention class's window worked
- * out once: a write checks every reading it keeps.
+ * {@link partitionCovers} at one `now` for the registry's classes, named by
+ * their days, each class's window worked out once: a write checks every
+ * reading it keeps.
  */
-export function partitionCoverage(now: number): (days: number, start: number) => boolean {
-  const spans = new Map<number, readonly [number, number]>();
+export function partitionCoverage(
+  registry: Registry,
+  now: number,
+): (days: number, start: number) => boolean {
+  const spans = new Map(
+    retentionClasses(registry).map((cls) => [cls.days, windowOf(cls, now, aheadOf(cls))]),
+  );
   return (days, start) => {
-    let span = spans.get(days);
-    if (span === undefined) {
-      const windows = wanted(days, now, PARTITION_AHEAD_DAYS);
-      const first = windows[0];
-      const last = windows.at(-1);
-      if (first === undefined || last === undefined) return false;
-      span = [first[1], last[2]];
-      spans.set(days, span);
-    }
-    return start >= span[0] && start < span[1];
+    const span = spans.get(days);
+    return span !== undefined && start >= span[0] && start < span[1];
   };
 }
 
 /**
  * Creates the history partitions every retention class needs: each class's
  * list partition, then its range partitions from the start of its retention
- * window to `aheadDays` ahead. Idempotent; returns the partitions it created.
+ * window to its look-ahead, `aheadDays` when given. A day of an hourly class
+ * comes with its 24 hours. Idempotent; returns the list and range partitions
+ * it created.
  */
 export async function ensureObservationPartitions(
   sql: postgres.ISql,
-  opts: { classes: readonly number[]; now: Date; aheadDays?: number },
+  opts: { classes: readonly RetentionClass[]; now: Date; aheadDays?: number },
 ): Promise<string[]> {
   const now = opts.now.getTime();
-  const aheadDays = opts.aheadDays ?? PARTITION_AHEAD_DAYS;
   const existing = new Set(await partitionNames(sql));
   const created: string[] = [];
-  for (const days of opts.classes) {
-    const parent = `observation_r${days}`;
+  for (const cls of opts.classes) {
+    const parent = `observation_r${cls.days}`;
     if (!existing.has(parent)) {
       await sql.unsafe(
         `CREATE TABLE conditions.${parent} PARTITION OF conditions.observation
-           FOR VALUES IN (${days}) PARTITION BY RANGE (phenomenon_start)`,
+           FOR VALUES IN (${cls.days}) PARTITION BY RANGE (phenomenon_start)`,
       );
       created.push(parent);
     }
-    for (const [name, from, to] of wanted(days, now, aheadDays + MAINTENANCE_MARGIN_DAYS)) {
+    const aheadDays = opts.aheadDays ?? aheadOf(cls);
+    for (const [name, from, to] of wanted(cls, now, aheadDays + MAINTENANCE_MARGIN_DAYS)) {
       if (existing.has(name)) continue;
-      await sql.unsafe(
-        `CREATE TABLE conditions.${name} PARTITION OF conditions.${parent}
-           FOR VALUES FROM ('${iso(from)}') TO ('${iso(to)}')`,
-      );
+      await sql.unsafe(rangePartition(parent, name, from, to, cls.hourly));
       created.push(name);
     }
   }
   return created;
 }
 
+const bounds = (from: number, to: number) => `FOR VALUES FROM ('${iso(from)}') TO ('${iso(to)}')`;
+
+/**
+ * The statements that add a range partition, run as one transaction: it is
+ * built apart, its hours with it, and then attached. Attaching an empty table
+ * does not wait for the class's writers, as creating it in place would, and
+ * no reader or writer ever meets a day without its hours.
+ */
+function rangePartition(parent: string, name: string, from: number, to: number, hourly: boolean) {
+  const hours = [];
+  for (let h = from; hourly && h < to; h += HOUR_MS) {
+    const hour = String((h - from) / HOUR_MS).padStart(2, "0");
+    hours.push(
+      `CREATE TABLE conditions.${name}_h${hour} PARTITION OF conditions.${name}
+         ${bounds(h, h + HOUR_MS)};`,
+    );
+  }
+  return `CREATE TABLE conditions.${name}
+      (LIKE conditions.observation INCLUDING DEFAULTS INCLUDING CONSTRAINTS)
+      ${hourly ? "PARTITION BY RANGE (phenomenon_start)" : ""};
+    ${hours.join("\n")}
+    ALTER TABLE conditions.${parent} ATTACH PARTITION conditions.${name} ${bounds(from, to)};`;
+}
+
 /**
  * Drops the daily partitions whose every reading is older than its class's
- * retention. A day of a class holding a property that rolls up stays until
- * the rollup has finalized past its end, unless it holds no reading: its
- * readings are the rollup's only input. Keep-everything partitions are never
- * dropped while a property keeps everything.
+ * retention, a day cut into hours with all of them. A day of a class holding
+ * a property that rolls up stays until the rollup has finalized past its end,
+ * unless it holds no reading: its readings are the rollup's only input.
+ * Keep-everything partitions are never dropped while a property keeps
+ * everything.
  *
  * A retention class no property declares any more goes whole, day and month
  * partitions alike, then its list partition: what it holds is history no
@@ -180,7 +241,7 @@ export async function dropExpiredObservationPartitions(
   opts: { now: Date; registry: Registry },
 ): Promise<string[]> {
   const now = opts.now.getTime();
-  const classes = new Set(retentionClasses(opts.registry));
+  const classes = new Set(retentionClasses(opts.registry).map((cls) => cls.days));
   const rolledUp = new Map<number, Set<string>>();
   const rolledUpProperties = new Map<string, string[]>();
   for (const p of opts.registry.properties()) {
@@ -210,12 +271,13 @@ export async function dropExpiredObservationPartitions(
   const names = await partitionNames(sql);
   for (const name of names) {
     const range = partitionRange(name);
-    if (range === undefined) continue;
-    const { days, end, daily } = range;
+    // An hour goes with its day.
+    if (range === undefined || range.unit === "hour") continue;
+    const { days, end, unit } = range;
     if (!classes.has(days)) {
       if (await awaitsRollup(name, end)) continue;
     } else {
-      if (!daily || days === 0 || end > now - days * DAY_MS - DROP_SLACK_MS) continue;
+      if (unit !== "day" || days === 0 || end > now - days * DAY_MS - DROP_SLACK_MS) continue;
       const pending = [...(rolledUp.get(days) ?? [])].some((p) => (frontiers.get(p) ?? 0) < end);
       if (pending) {
         const [held] = await sql.unsafe<{ any: boolean }[]>(
@@ -275,20 +337,23 @@ export async function maintainObservationPartitions(
   }
 }
 
-/** A day or month child partition. List parents never name a range. */
-function partitionRange(name: string) {
-  const day = /^observation_r(\d+)_d(\d{4})(\d{2})(\d{2})$/.exec(name);
-  if (day !== null)
-    return {
-      days: Number(day[1]),
-      daily: true,
-      end: Date.UTC(Number(day[2]), Number(day[3]) - 1, Number(day[4])) + DAY_MS,
-    };
+/** What a range partition's name says. List parents never name a range. */
+function partitionRange(
+  name: string,
+): { days: number; unit: "hour" | "day" | "month"; end: number } | undefined {
+  const day = /^observation_r(\d+)_d(\d{4})(\d{2})(\d{2})(?:_h(\d{2}))?$/.exec(name);
+  if (day !== null) {
+    const days = Number(day[1]);
+    const start = Date.UTC(Number(day[2]), Number(day[3]) - 1, Number(day[4]));
+    return day[5] === undefined
+      ? { days, unit: "day", end: start + DAY_MS }
+      : { days, unit: "hour", end: start + (Number(day[5]) + 1) * HOUR_MS };
+  }
   const month = /^observation_r(\d+)_m(\d{4})(\d{2})$/.exec(name);
   if (month !== null)
     return {
       days: Number(month[1]),
-      daily: false,
+      unit: "month",
       end: Date.UTC(Number(month[2]), Number(month[3]), 1),
     };
   return undefined;
@@ -302,7 +367,9 @@ function partitionRange(name: string) {
  * like a single row, and the hourly rollup of it was planned as a nested
  * loop that ran past its timeout. A closed partition changes little more, so
  * one analysis covers it. A partition whose lock is held, by a vacuum of it,
- * is left to the next run. Returns the partitions it analyzed.
+ * is left to the next run. A day cut into hours is analyzed hour by hour: it
+ * holds no row itself, and the rollup reads one hour at a time. Returns the
+ * partitions it analyzed.
  */
 export async function analyzeClosedObservationPartitions(
   sql: postgres.Sql,
@@ -314,7 +381,7 @@ export async function analyzeClosedObservationPartitions(
   >`
     SELECT s.relname AS name, GREATEST(s.last_analyze, s.last_autoanalyze) AS analyzed,
            s.n_mod_since_analyze AS changed
-      FROM pg_stat_user_tables s
+      FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid AND c.relkind = 'r'
      WHERE s.schemaname = 'conditions' AND s.relname = ANY(${await partitionNames(sql)})`;
   const analyzed: string[] = [];
   for (const row of rows) {

@@ -466,7 +466,7 @@ describe("a series' history", () => {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    const classes = retentionClasses(registry);
+    const classes = retentionClasses(registry).map((cls) => cls.days);
     const other = classes.find((days) => days !== own)!;
     const longest = classes.includes(0) ? 0 : Math.max(...classes);
     const reading = (days: number, start: string, price: number) => sql`

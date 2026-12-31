@@ -72,7 +72,7 @@ export async function writeSeries(
   const { hash: hashOf, receipts } = write;
   const { tx } = publication;
   const now = Date.parse(ctx.now);
-  const covers = partitionCoverage(now);
+  const covers = partitionCoverage(ctx.registry, now);
   const hashes = new Map<Rec, string>();
   let cached = new Set<string>();
   if (cache !== undefined) {

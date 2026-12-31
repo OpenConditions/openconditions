@@ -51,7 +51,7 @@ export async function writeTransient(
   if (readings.length === 0) return;
   const { tx } = publication;
   const now = Date.parse(ctx.now);
-  const covers = partitionCoverage(now);
+  const covers = partitionCoverage(ctx.registry, now);
   const seriesRows: Rec[] = [];
   const acquisitions: ReceiptAcquisition[] = [];
   const history = new Map<string, Rec>();

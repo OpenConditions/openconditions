@@ -21,7 +21,7 @@ beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 1 } });
   sql = db.sql;
   await ensureObservationPartitions(sql, {
-    classes: [...new Set([...retentionClasses(registry), ...retentionClasses(historyRegistry())])],
+    classes: retentionClasses(historyRegistry()),
     now: new Date(start),
   });
 });
