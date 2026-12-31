@@ -1,12 +1,14 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { CatalogFeed } from "../catalog/types.js";
-import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { smnLinks } from "../smn-rss.js";
+import {
+  createFetchState,
+  type FetchOptions,
+  fetchEndpoint as fetchRole,
+  type PlannedRole,
+} from "../fetch.js";
+import { withPlannedTransport } from "../fetch-planned.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
-const root = new URL("../../../hazards/src/__tests__/fixtures/smn/", import.meta.url);
-const fixture = (name: string) => readFileSync(new URL(name, root));
 const at = Date.parse("2026-11-07T15:48:00Z");
 const indexUrl = "https://ssl.smn.gob.ar/CAP/AR.php";
 
@@ -18,29 +20,44 @@ const arFeed = (requestLimits?: CatalogFeed["requestLimits"]) =>
     endpoints: { alerts: { url: indexUrl, smnRss: "ar", cadenceSec: 180 } },
   });
 
-describe("SMN RSS discovery", () => {
-  it("validates the ordinary index and deduplicates official sibling CAP links", () => {
-    const links = smnLinks(fixture("ar-rss.xml"), "ar", at);
-    expect(links.length).toBeGreaterThan(10);
-    expect(new Set(links).size).toBe(links.length);
-    expect(
-      links.every((url) => url.startsWith("https://ssl.smn.gob.ar/feeds/CAP/xml_generados/")),
-    ).toBe(true);
-  });
-  it("accounts the ACP sentinel as zero without following its HTML link", () => {
-    expect(smnLinks(fixture("acp-rss.xml"), "acp", at)).toEqual([]);
-    expect(() => smnLinks(fixture("acp-rss.xml"), "ar", at)).toThrow();
-  });
-  it("refuses frozen, HTML, malformed and escaped-path indexes", () => {
-    expect(() => smnLinks(fixture("ar-rss.xml"), "ar", at + 3 * 86400000)).toThrow();
-    for (const text of [
-      "<html>maintenance</html>",
-      "<rss>",
-      fixture("ar-rss.xml").toString().replaceAll("/feeds/CAP/xml_generados/", "/private/"),
-    ]) {
-      expect(() => smnLinks(Buffer.from(text), "ar", at)).toThrow();
-    }
-  });
+/** A plan in the place of the reader's: the listing, then every address it names. */
+const planned: PlannedRole = ({ feed, role, state, fetchFn, redact, signal }) =>
+  withPlannedTransport(
+    { feed, role, state, fetchFn, redact, name: "SMN", timeoutSec: 120, signal },
+    async ({ request, accept }) => {
+      const listing = feed.endpoints[role]!.url!;
+      const index = await request(listing);
+      const links = new Set(
+        [...index.buffer.toString().matchAll(/<link>(.*?)<\/link>/g)].map(([, link]) => link!),
+      );
+      const children = [];
+      for (const url of links) children.push(await request(url));
+      const all = [index, ...children];
+      return {
+        status: "fetched",
+        validatedAtNetwork: true,
+        bodyFreshness: all.every(({ changed }) => changed) ? "acquired" : "held",
+        buffers: children.map(({ buffer }) => buffer),
+        urls: [...links],
+        payloads: all.map(({ payload }) => payload),
+        partitions: { succeeded: all.length, failed: 0, total: all.length },
+        accept: () => accept([listing, ...links]),
+      };
+    },
+  );
+const fetchEndpoint = (
+  feed: CatalogFeed,
+  role: string,
+  fetch: typeof globalThis.fetch,
+  opts: FetchOptions,
+) => fetchRole(feed, role, fetch, { planned, ...opts });
+
+it("refuses a planned role without its plan, before any request", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  await expect(fetchRole(arFeed(), "alerts", fetch, { at })).rejects.toThrow(
+    "is acquired by its reader's plan alone",
+  );
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("revalidates unversioned children even on index 304 and stages validators until acceptance", async () => {
@@ -79,9 +96,6 @@ it("revalidates unversioned children even on index 304 and stages validators unt
     "503",
   );
   expect(state.conditional.size).toBe(2);
-  await expect(
-    fetchEndpoint(feed, "alerts", fetch, { state, at: at + 3 * 86400000 }),
-  ).rejects.toThrow("stale");
 
   unchanged = false;
   fail = false;
@@ -97,35 +111,6 @@ it("revalidates unversioned children even on index 304 and stages validators unt
   ]);
   fresh.accept();
   expect(state.conditional.size).toBe(0);
-});
-
-it("returns an accounted ACP zero without requesting the sentinel HTML target", async () => {
-  const calls: string[] = [];
-  const feed = catalogFeed({
-    domain: "hazards",
-    format: "cap",
-    endpoints: {
-      alerts: {
-        url: "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml",
-        cadenceSec: 180,
-        smnRss: "acp",
-      },
-    },
-  });
-  const result = await fetchEndpoint(
-    feed,
-    "alerts",
-    (async (input: string | URL | Request) => {
-      calls.push(String(input));
-      return new Response(fixture("acp-rss.xml"));
-    }) as typeof fetch,
-    { state: createFetchState(), at },
-  );
-  expect(result.status).toBe("fetched");
-  if (result.status !== "fetched") throw new Error(result.status);
-  expect(result.buffers).toEqual([]);
-  expect(result.partitions).toEqual({ succeeded: 1, failed: 0, total: 1 });
-  expect(calls).toEqual([feed.endpoints["alerts"]!.url]);
 });
 
 it("refuses a final child that overruns the shared deadline", async () => {

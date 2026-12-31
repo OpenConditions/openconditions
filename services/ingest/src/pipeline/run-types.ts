@@ -127,8 +127,6 @@ export interface RunDeps {
   retired?: AbortSignal;
   /** Set for admitted work by the poll itself. */
   egress?: WorkEgress;
-  /** Native child entry override, for built-runtime tests. */
-  jmaNativeEntry?: URL;
   fetchState?: FetchState;
   acquisitionCheck?: () => void;
   sql: Sql;

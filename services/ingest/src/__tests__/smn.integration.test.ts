@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
-import { syncSources } from "@openconditions/storage";
+import { requestRawPurges, syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -11,6 +12,7 @@ import { createRoleState } from "../pipeline/run.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
+import { bulletinOf, SMN_WINDOW } from "./helpers/smn.js";
 
 const dir = new URL("../../../../packages/hazards/src/__tests__/fixtures/smn/", import.meta.url);
 const cap = readFileSync(new URL("cap-1.xml", dir), "utf8");
@@ -142,8 +144,8 @@ it("refuses a stale durable window after another worker commits", async () => {
   );
   const source = { ...feed, id: "ar-smn-concurrency-alerts" };
   const now = "2026-11-07T15:48:00Z";
-  const first = await smnMessages(db.sql, source, [Buffer.from(cap)], now);
-  const stale = await smnMessages(db.sql, source, [], now);
+  const first = await smnMessages(db.sql, source, SMN_WINDOW, [bulletinOf(Buffer.from(cap))], now);
+  const stale = await smnMessages(db.sql, source, SMN_WINDOW, [], now);
   await db.sql.begin(async (tx) => {
     await checkSmnWindow(tx, source.id, first, now);
     await storeSmnMessages(tx, source.id, first.messages, now);
@@ -207,4 +209,53 @@ it("retains both hazards, exact durable bytes and validators after a malformed s
   expect(await durable()).toEqual(originals);
   expect((await tick()).error).toBeUndefined();
   expect(conditionals.slice(-4)).toEqual(["v1", "v1", "v1", "v1"]);
+});
+
+it("holds a decision to the window it was made on", async () => {
+  const { checkSmnDecision, smnMessages } = await import("../pipeline/smn-messages.js");
+  const body = Buffer.from(cap);
+  const digest = createHash("sha256").update(body).digest("hex");
+  const source = { ...feed, id: "ar-smn-decision-alerts" };
+  const window = await smnMessages(db.sql, source, SMN_WINDOW, [bulletinOf(body)], clock);
+  const decision = (suppress: string[], retained = 1) => ({
+    partial: true as const,
+    accepted: 1,
+    terminal: 0,
+    retained,
+    expired: 0,
+    withheld: 0,
+    diagnostics: [],
+    suppress,
+  });
+  const check = (suppress: string[], retained?: number) => () =>
+    checkSmnDecision(source.id, window, decision(suppress, retained));
+  const own = [digest, id].map((name) => `oc:situation:${source.id}:${name}`);
+  expect(check(own)).not.toThrow();
+  expect(check([`oc:situation:${source.id}:another`])).toThrow("which no message names");
+  expect(check(own.map((name) => name.replace(source.id, feed.id)))).toThrow("no message names");
+  expect(check([], 0)).toThrow("leaves out messages");
+});
+
+it("keeps no message and asks for nothing once its source may keep no files", async () => {
+  const source = { ...feed, id: "ar-smn-kept-alerts" };
+  await syncSources(db.sql, [source]);
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) =>
+    String(input).endsWith("AR.php")
+      ? new Response(
+          `<rss version="2.0"><channel><lastBuildDate>Sat, 07 Nov 2026 15:48:00 GMT</lastBuildDate><copyright>Licencia CC BY 4.0</copyright><item><link>${url}</link></item></channel></rss>`,
+        )
+      : new Response(cap),
+  );
+  const tick = () => pollSmn(source, fetch, () => "2026-11-07T15:48:00Z");
+  const kept = () => db.sql`SELECT 1 FROM conditions.smn_cap_message WHERE source_id=${source.id}`;
+  expect((await tick()).error).toBeUndefined();
+  expect(await kept()).toHaveLength(1);
+  await db.sql`UPDATE conditions.source
+    SET effective_policy = jsonb_set(effective_policy, '{permissions,retain}', '"no"')
+    WHERE id = ${source.id}`;
+  await db.sql.begin((tx) => requestRawPurges(tx));
+  expect(await kept()).toEqual([]);
+  fetch.mockClear();
+  await expect(tick()).rejects.toThrow("may be kept no longer");
+  expect(fetch).not.toHaveBeenCalled();
 });

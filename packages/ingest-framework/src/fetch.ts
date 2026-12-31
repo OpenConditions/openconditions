@@ -7,7 +7,7 @@ import { endpointFetch } from "./endpoint-budget.js";
 import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
 import { fetchEndpointPagination, pagesInSequence } from "./fetch-pagination.js";
-import { createCaltransCmsTracker, fetchEndpointGeofa, fetchSmnRss } from "./fetch-special.js";
+import { createCaltransCmsTracker, fetchEndpointGeofa } from "./fetch-special.js";
 import {
   abortable,
   fetchAllBounded,
@@ -20,6 +20,7 @@ import {
   withChangesSince,
 } from "./fetch-transport.js";
 import {
+  type BulletinMessage,
   createFetchState,
   type FetchOptions,
   type FetchResult,
@@ -27,6 +28,7 @@ import {
   fanoutResult,
   type KeptItem,
   type KeptItems,
+  type PlannedRole,
   type ReceivedResponse,
 } from "./fetch-types.js";
 import { guardedImpersonatingFetch } from "./impersonate.js";
@@ -36,6 +38,7 @@ import { feedSecretValues, redactSecrets } from "./redact.js";
 import { unzipEntries } from "./zip.js";
 
 export {
+  type BulletinMessage,
   createFetchState,
   type FetchOptions,
   type FetchResult,
@@ -43,6 +46,7 @@ export {
   fetchOverpass,
   type KeptItem,
   type KeptItems,
+  type PlannedRole,
   type ReceivedResponse,
   withChangesSince,
 };
@@ -242,7 +246,11 @@ async function fetchRole(
   }
 
   if (endpoint.smnRss) {
-    return fetchSmnRss(feed, role, endpoint.smnRss, state, at, fetchFn, redact, opts.signal);
+    if (opts.planned === undefined) {
+      throw new Error(`${feed.id}: ${role} is acquired by its reader's plan alone`);
+    }
+    const { signal, onHeldOver } = opts;
+    return opts.planned({ feed, role, state, fetchFn, redact, at, signal, onHeldOver });
   }
 
   // Resolvers and GeoFA build their own request options, including local deadlines.

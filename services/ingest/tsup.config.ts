@@ -24,11 +24,10 @@ const bundledFeeds = fileURLToPath(new URL("./dist/feeds", import.meta.url));
 const bundledImporters = fileURLToPath(new URL("./dist/importers", import.meta.url));
 
 export default defineConfig({
-  // JMA's native child and the operator's commands (`node dist/feed-review.js`
-  // in the image) run from files of their own, next to the entry.
+  // The operator's commands (`node dist/feed-review.js` in the image) run from
+  // files of their own, next to the entry.
   entry: {
     index: "src/index.ts",
-    "jma-native-child": "src/pipeline/jma-native-child.ts",
     raw: "src/ops/raw.ts",
     bootstrap: "src/ops/bootstrap.ts",
     "feed-auth": "src/ops/feed-auth.ts",

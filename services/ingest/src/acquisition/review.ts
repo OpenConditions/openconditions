@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { plannedBy, plannedUrls } from "@openconditions/importer-contract";
 import {
   type Catalog,
   type CatalogFeed,
@@ -112,6 +113,12 @@ function shownAddress(value: string): string {
   return url.origin + url.pathname;
 }
 
+/** The URLs the service asks for a feed that none of its endpoints names. */
+function otherRequests(feed: CatalogFeed): string[] {
+  const slot = slotOf(feed);
+  return [...(slot.alsoRequests ?? []), ...(plannedBy(slot, feed) ? plannedUrls(slot) : [])];
+}
+
 /** The hosts the feed contacts, including any override for a shared service. */
 function destinationsOf(feed: CatalogFeed): string[] {
   const urls = Object.values(feed.endpoints).flatMap((endpoint) => {
@@ -125,7 +132,7 @@ function destinationsOf(feed: CatalogFeed): string[] {
   const auth = feed.auth;
   if (auth && "tokenUrl" in auth) urls.push(auth.tokenUrl);
   return sorted(
-    [...urls, ...(slotOf(feed).alsoRequests ?? [])].map(
+    [...urls, ...otherRequests(feed)].map(
       (url) =>
         /^[a-z]+:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? url.trim(),
     ),
@@ -181,7 +188,7 @@ export function reviewDescription(
         resourceOf(endpoint, searched.has(role)),
       ]),
     ),
-    alsoRequests: slotOf(feed).alsoRequests ? [...(slotOf(feed).alsoRequests ?? [])] : undefined,
+    alsoRequests: otherRequests(feed).length > 0 ? otherRequests(feed) : undefined,
     credentials: {
       auth: auth && auth.kind !== "none" ? ({ ...auth } as Json) : undefined,
       names: feedCredentialNames(feed)

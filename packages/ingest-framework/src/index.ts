@@ -20,6 +20,7 @@ export * from "./crowd.js";
 export * from "./download.js";
 export * from "./egress.js";
 export * from "./fetch.js";
+export * from "./fetch-planned.js";
 export * from "./impersonate.js";
 export * from "./importer.js";
 export * from "./oauth-grant.js";

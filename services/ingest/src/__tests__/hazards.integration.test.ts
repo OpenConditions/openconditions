@@ -28,6 +28,7 @@ import { decode } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
+import { readCheckpoint } from "../pipeline/checkpoint.js";
 import { plainPayloads } from "../pipeline/facts.js";
 import { publishSituations, stampAttribution } from "../pipeline/publish.js";
 import { createRoleState, type RunResult } from "../pipeline/run.js";
@@ -748,6 +749,20 @@ describe("hazards feeds in the catalogue", () => {
   });
 });
 
+interface StoredJma {
+  areas: Record<string, { ended: boolean; warning: { area: string } }>;
+  withheld: Record<string, { controlAt: string }>;
+  initialization: { coverage: string; payloadHashes: string[] };
+  [member: string]: unknown;
+}
+
+/** What a JMA source keeps between polls: its reader's state and the coverage the service states. */
+async function jmaState(id: string): Promise<StoredJma> {
+  const held = await readCheckpoint(sql, id);
+  if (held === undefined) throw new Error(`${id} keeps no state`);
+  return { ...JSON.parse(Buffer.from(held.data).toString("utf8")), ...held.coverage };
+}
+
 describe("JMA durable worker publication", () => {
   it("dispatches native reports, commits status and serves public API projections without CAP", async () => {
     const feed = repoFeed("jp-jma-quakes");
@@ -761,7 +776,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "jma-api-test" },
       fetch: (async (input) => {
@@ -801,7 +815,7 @@ describe("JMA durable worker publication", () => {
     expect(cachedAttempt!.network_validated).toBe(false);
     expect(cachedAttempt!.payload_hashes).toHaveLength(1);
     expect(requested.filter((u) => u === message)).toHaveLength(1);
-    const [before] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [before] = [{ value: await jmaState(feed.id) }];
     clock = "2012-02-14T12:45:00Z";
     const uncleared = message.replace("20120214124253", "20120214124453");
     index = `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated><entry><id>${uncleared}</id><link href="${uncleared}"/></entry></feed>`;
@@ -815,7 +829,7 @@ describe("JMA durable worker publication", () => {
         .replace("2012-02-14T12:42:53Z", "2012-02-14T12:44:53Z"),
     );
     await expect(runSource(feed, deps)).rejects.toThrow("office");
-    const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [after] = [{ value: await jmaState(feed.id) }];
     expect(after!.value).toEqual(before!.value);
     expect((await get("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
 
@@ -824,13 +838,13 @@ describe("JMA durable worker publication", () => {
     index = `<feed xmlns="http://www.w3.org/2005/Atom"><updated>${clock}</updated></feed>`;
     const statusRow = () => sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`;
     const statusBefore = await statusRow();
-    const restore = await withdrawAtWrite(sql, feed.id, "jma_state");
+    const restore = await withdrawAtWrite(sql, feed.id, "importer_checkpoint");
     try {
       expect(await runSource(feed, deps)).toMatchObject({ superseded: true, count: 0 });
     } finally {
       await restore();
     }
-    const [kept] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [kept] = [{ value: await jmaState(feed.id) }];
     expect(kept!.value).toEqual(before!.value);
     expect(await statusRow()).toEqual(statusBefore);
     const [last] =
@@ -847,7 +861,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "jma-api-test" },
       fetch: (async (input) =>
@@ -954,7 +967,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: {
         OPENCONDITIONS_JMA_EGRESS_ID: "warning-test",
@@ -993,7 +1005,7 @@ describe("JMA durable worker publication", () => {
     const [status] =
       await sql`SELECT last_outcome FROM conditions.source_status WHERE source=${feed.id}`;
     expect(status!.last_outcome).toBe("partial");
-    const [initialized] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [initialized] = [{ value: await jmaState(feed.id) }];
     expect(initialized!.value.initialization).toMatchObject({
       source: feed.id,
       coverage: "incomplete",
@@ -1056,14 +1068,14 @@ describe("JMA durable worker publication", () => {
         ),
       );
       if (family === "VPWW56") {
-        const [before] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+        const [before] = [{ value: await jmaState(feed.id) }];
         await runSource(feed, deps);
-        const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+        const [after] = [{ value: await jmaState(feed.id) }];
         expect(Object.entries(after!.value.areas).filter(([k]) => k.includes("VPWW56"))).toEqual(
           Object.entries(before!.value.areas).filter(([k]) => k.includes("VPWW56")),
         );
         const unit = JSON.stringify(["VPWW56", "", "横浜地方気象台"]);
-        expect(after!.value.withheld[unit].controlAt, suffix).toBe(clock);
+        expect(after!.value.withheld[unit]?.controlAt, suffix).toBe(clock);
         const listing = await get("/situations?domain=hazards&limit=1000");
         expect(publicLandslides(listing["records"] as Rec[])).toEqual(landslides);
         // Actual partner fixtures, including release, are withheld. The separate
@@ -1103,8 +1115,7 @@ describe("JMA durable worker publication", () => {
     expect(volcanoes.some((r) => ((r["details"] as Rec)["jma"] as Rec)["eventId"] === "306")).toBe(
       true,
     );
-    const [releaseState] =
-      await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [releaseState] = [{ value: await jmaState(feed.id) }];
     const volcanoTombstones = Object.values(
       releaseState!.value.areas as Record<string, { ended: boolean; warning: { area: string } }>,
     ).filter((a) => a.warning.area === "105");
@@ -1146,7 +1157,6 @@ describe("JMA durable worker publication", () => {
         sql,
         now: () => clock,
         lookup: fakeLookup,
-        jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
         model: { registry, instanceId: "test.local" },
         env: {
           OPENCONDITIONS_JMA_EGRESS_ID: "mixed",
@@ -1200,7 +1210,7 @@ describe("JMA durable worker publication", () => {
       expect(
         mixed.filter((r) => ((r["details"] as Rec)["jma"] as Rec)["family"] === "VPWW56"),
       ).toEqual(initial56);
-      const [held] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+      const [held] = [{ value: await jmaState(feed.id) }];
       expect(Object.values(held!.value.withheld)).toEqual([
         expect.objectContaining({ controlAt: "2026-11-09T11:30:00Z" }),
       ]);
@@ -1226,61 +1236,45 @@ describe("JMA durable worker publication", () => {
       const [status] =
         await sql`SELECT last_outcome FROM conditions.source_status WHERE source=${feed.id}`;
       expect(status!.last_outcome).toBe("partial");
-      const { reconcileJmaIn } = await import("../pipeline/jma-state-store.js");
-      const { readJmaReport } = await import("@openconditions/hazards");
-      const [beforeRollback] =
-        await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
-      const cacheBefore = await sql`SELECT * FROM conditions.jma_download ORDER BY url`;
-      const terminal = readJmaReport(
-        Buffer.from(body("2026-11-09T12:01:00Z", "<Text>Copyright Partner</Text>", true)),
-        "VPWW56",
-      );
-      await expect(
-        reconcileJmaIn(
-          sql,
-          feed.id,
-          [terminal],
-          Date.parse("2026-11-09T12:02:00Z"),
-          true,
-          async () => {
-            throw new Error("forced publication rollback");
-          },
-          undefined,
-          true,
-        ),
-      ).rejects.toThrow("forced publication rollback");
-      const controller = new AbortController();
+      // A publication that fails at its very end takes state, status and records back with it.
+      const [beforeRollback] = [{ value: await jmaState(feed.id) }];
       const publicBefore = await records();
       const outboxBefore = JSON.stringify((await readWholeOutbox(sql, clock)).orderedItems);
-      const statusBefore =
-        await sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`;
-      await expect(
-        reconcileJmaIn(
-          sql,
-          feed.id,
-          [terminal],
-          Date.parse("2026-11-09T12:02:00Z"),
-          true,
-          async ({ tx }) => {
-            await tx`UPDATE conditions.source_status SET last_outcome='failed' WHERE source=${feed.id}`;
-            controller.abort(new Error("controlled transaction cancellation"));
-          },
-          undefined,
-          true,
-          controller.signal,
-        ),
-      ).rejects.toThrow("controlled transaction cancellation");
+      const statusRow = () =>
+        sql`SELECT last_success_at, last_outcome, active_event_count
+              FROM conditions.source_status WHERE source=${feed.id}`;
+      const statusBefore = await statusRow();
+      clock = "2026-11-09T12:02:00Z";
+      selected = new Map([
+        [
+          url("20261109120100"),
+          body("2026-11-09T12:01:00Z", "<Text>Copyright Partner</Text>", true),
+        ],
+      ]);
+      await sql`CREATE FUNCTION conditions.refuse_state() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RAISE EXCEPTION 'forced publication rollback'; END $$`;
+      await sql`CREATE TRIGGER refuse_state BEFORE UPDATE ON conditions.importer_checkpoint
+        FOR EACH ROW EXECUTE FUNCTION conditions.refuse_state()`;
+      try {
+        await expect(runSource(feed, deps)).rejects.toThrow("forced publication rollback");
+      } finally {
+        await sql`DROP FUNCTION conditions.refuse_state() CASCADE`;
+      }
       expect(await records()).toEqual(publicBefore);
       expect(JSON.stringify((await readWholeOutbox(sql, clock)).orderedItems)).toEqual(
         outboxBefore,
       );
-      expect(await sql`SELECT * FROM conditions.source_status WHERE source=${feed.id}`).toEqual(
-        statusBefore,
-      );
-      const [afterRollback] =
-        await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
-      expect(afterRollback!.value).toEqual(beforeRollback!.value);
-      expect(await sql`SELECT * FROM conditions.jma_download ORDER BY url`).toEqual(cacheBefore);
+      const [statusAfter] = await statusRow();
+      expect(statusAfter).toMatchObject({ last_success_at: statusBefore[0]!.last_success_at });
+      expect(await jmaState(feed.id)).toEqual(beforeRollback!.value);
+      // What it downloaded was paid for and stays; the next poll goes on from the old state.
+      const keptReport = await sql`
+        SELECT 1 FROM conditions.jma_download WHERE url = ${url("20261109120100")}`;
+      expect(keptReport).toHaveLength(1);
+      await runSource(feed, deps);
+      expect(Object.values((await jmaState(feed.id)).withheld)).toEqual([
+        expect.objectContaining({ controlAt: "2026-11-09T12:01:00Z" }),
+      ]);
       expect(await records()).toEqual(mixed);
       await api.close();
       await sql`DELETE FROM conditions.jma_download`;
@@ -1320,7 +1314,6 @@ describe("JMA durable worker publication", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: { OPENCONDITIONS_JMA_EGRESS_ID: "rights-test" },
       fetch: fetcher as typeof fetch,
@@ -1342,7 +1335,7 @@ describe("JMA durable worker publication", () => {
       `/situations/${encodeURIComponent(String(record["id"]))}`,
     ];
     const before = await Promise.all(urls.map(async (url) => (await api.inject({ url })).json()));
-    const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+    const [state] = [{ value: await jmaState(feed.id) }];
     const exported = await readWholeOutbox(sql, clock, end);
     expect(JSON.stringify(exported.orderedItems)).toContain(feed.id);
     const credit = "unreviewed embedded credit or restriction";
@@ -1436,7 +1429,7 @@ describe("JMA durable worker publication", () => {
       fetcher.mockClear();
       await expect(runSource(feed, deps)).rejects.toThrow(`JMA: ${refusal}`);
       expect(fetcher.mock.calls.map(([url]) => String(url))).toContain(message);
-      const [after] = await sql`SELECT value FROM conditions.jma_state WHERE source=${feed.id}`;
+      const [after] = [{ value: await jmaState(feed.id) }];
       expect(after!.value).toEqual(state!.value);
       for (const [n, url] of urls.entries()) {
         const response = await api.inject({ url });
@@ -1496,7 +1489,6 @@ describe("JMA retained operational byte qualification", () => {
       sql,
       now: () => clock,
       lookup: fakeLookup,
-      jmaNativeEntry: new URL("../../dist/jma-native-child.js", import.meta.url),
       model: { registry, instanceId: "test.local" },
       env: {
         OPENCONDITIONS_JMA_EGRESS_ID: "retained-operational",
@@ -1544,7 +1536,7 @@ describe("JMA retained operational byte qualification", () => {
           .statusCode,
       ).toBe(200);
     }
-    const [state] = await sql`SELECT value FROM conditions.jma_state WHERE source=${alerts.id}`;
+    const [state] = [{ value: await jmaState(alerts.id) }];
     expect(state!.value.initialization.coverage).toBe("incomplete");
     // Fresh invocation reuses persisted payloads and retains the original fetch clock.
     clock = "2026-11-09T11:20:01Z";
