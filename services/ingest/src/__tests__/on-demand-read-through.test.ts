@@ -13,6 +13,10 @@ vi.mock("../domains.js", async (importOriginal) => {
   const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
   return mockOnDemandDomain(importOriginal);
 });
+vi.mock("../importers/installed.js", async () => {
+  const { mockOnDemandImporters } = await import("./helpers/on-demand.js");
+  return mockOnDemandImporters();
+});
 
 const WORLD: [number, number, number, number] = [-180, -90, 180, 90];
 

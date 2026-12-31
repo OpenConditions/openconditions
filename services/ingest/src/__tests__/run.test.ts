@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inspectSnapshotCompleteness } from "../importers/child/snapshot-inspection.js";
 import { attributionStamp, stampAttribution } from "../pipeline/publish.js";
 import { createOpenlrClient, guardedFeedFetch } from "../pipeline/run.js";
-import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { fakeLookup } from "./helpers/on-demand.js";
 
@@ -90,6 +90,7 @@ describe("stampAttribution", () => {
   it("credits each reading with the year it was observed, one attribution per year", () => {
     const feed = testFeed({
       id: "eumetsat-slstr-fires",
+      domain: "hazards",
       format: "slstr-frp",
       attribution: "Contains modified Copernicus Sentinel data {year}, processed by EUMETSAT",
       license: "LicenseRef-Copernicus-Sentinel-Data",

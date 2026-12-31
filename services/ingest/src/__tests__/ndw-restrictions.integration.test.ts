@@ -8,14 +8,15 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { FeedStatusStore } from "../feed-status.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
-import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
 import { runSource } from "../pipeline/run.js";
 import { buildSegments } from "../pipeline/segment-build.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG, repoFeed, testFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { liveSituationIds, spineToWays, storedSituation } from "./helpers/restrictions.js";
 import { registry, sweepSituations, writeSituations } from "./helpers/situations.js";
 
@@ -203,7 +204,7 @@ async function ownBinding(id: string) {
 
 async function ingest(
   body = xml,
-  init: { status?: number; etag?: string; now?: string; parseProcess?: ParseProcess } = {},
+  init: { status?: number; etag?: string; now?: string; importers?: ImporterRunner } = {},
 ): Promise<Awaited<ReturnType<typeof runSource>>> {
   return runSource(ndwFeed, {
     sql,
@@ -211,7 +212,7 @@ async function ingest(
     lookup: fakeLookup,
     now: () => init.now ?? CHECKED_AT,
     model: MODEL,
-    ...(init.parseProcess ? { parseProcess: init.parseProcess } : {}),
+    ...(init.importers ? { importers: init.importers } : {}),
   });
 }
 
@@ -245,9 +246,9 @@ describe("ndw record lifecycle against a real database", () => {
     const inline = await ingest(xml, { etag: 'W/"inline"' });
     expect(inline.error).toBeUndefined();
     const before = await stored(ROADWORKS_ID);
-    const child = createParseProcess({ minBytes: 0 });
+    const child = testImporters();
     try {
-      const apart = await ingest(xml, { etag: 'W/"apart"', parseProcess: child });
+      const apart = await ingest(xml, { etag: 'W/"apart"', importers: child });
       expect(apart.error).toBeUndefined();
       // The same drafts: every situation stands as it was, none written again.
       expect(apart).toMatchObject({ count: 0, inserted: 0, updated: 0, deleted: 0 });

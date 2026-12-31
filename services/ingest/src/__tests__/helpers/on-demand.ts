@@ -1,16 +1,11 @@
-import {
-  type CatalogFeed,
-  defineIngestDomain,
-  type FeedDefinition,
-  type IngestDomain,
-  type LookupFn,
-} from "@openconditions/ingest-framework";
+import type { CatalogFeed, FeedDefinition, LookupFn } from "@openconditions/ingest-framework";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import type { ReadThroughDeps } from "../../on-demand/read-through.js";
 import { permittedFeed } from "./catalog.js";
 import { withFuelDomain } from "./fuel-domain.js";
 import { fuelStations } from "./fuel-stations.js";
+import { defineStubDomain, stubImporters } from "./stub-importers.js";
 
 /**
  * A test-only on-demand source: an upstream answering one fuel station per
@@ -22,17 +17,16 @@ const FORMAT = "cell-stations";
 
 export const START = new Date("2026-10-03T10:00:00.000Z");
 
-export const testDomain: IngestDomain = defineIngestDomain({
+export const testDomain = defineStubDomain({
   id: "fuel",
   products: ["fuel"],
-  feedShape: {},
   formats: {
     [FORMAT]: {
-      id: FORMAT,
       kind: "features",
       products: ["fuel"],
       produces: { kinds: ["fuel_station", "energy_tariff"], properties: ["fuel.price"] },
-      endpoints: { main: { required: true } },
+      roles: { main: { required: true } },
+      cell: true,
       parse: (feed, payloads, ctx) =>
         fuelStations(feed, payloads, {
           format: FORMAT,
@@ -42,7 +36,6 @@ export const testDomain: IngestDomain = defineIngestDomain({
         }),
     },
   },
-  resolvers: [],
 });
 
 export const registry: Registry = buildRegistry(productionModules);
@@ -147,6 +140,9 @@ export async function mockOnDemandDomain(importOriginal: <T>() => Promise<T>) {
   const original = await importOriginal<typeof import("../../domains.js")>();
   return withFuelDomain(original, () => testDomain);
 }
+
+/** The readers of {@link testDomain} in place of the process's runner. */
+export const mockOnDemandImporters = async () => ({ importers: () => stubImporters(testDomain) });
 
 export function readThroughDeps(
   fetch: typeof globalThis.fetch,

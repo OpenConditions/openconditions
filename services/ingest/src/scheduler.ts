@@ -27,7 +27,6 @@ import { updateFintrafficNativeBaselines } from "./pipeline/fintraffic-native.js
 import { overpassInterpreterUrls } from "./pipeline/osm-import.js";
 import { resolveOsmMaxspeed } from "./pipeline/osm-maxspeed.js";
 import { createParseGate } from "./pipeline/parse-gate.js";
-import { createParseProcess } from "./pipeline/parse-process.js";
 import { rebindOnBoot } from "./pipeline/rebind.js";
 import type { RunDeps } from "./pipeline/run.js";
 import {
@@ -530,8 +529,6 @@ export function startScheduler(
   // One gate for all feeds: a large payload is parsed and written while no
   // other large one is, which bounds the heap two national registers need.
   const parseGate = createParseGate();
-  // And one child process that parses them, so the event loop stays free meanwhile.
-  const parseProcess = createParseProcess();
   // One holder of the OAuth2 grants, so the feeds of one account share its access token.
   const grants = createOAuthGrants(sql, opts.secretsKey);
   const bindingDrain = primary
@@ -558,7 +555,6 @@ export function startScheduler(
         // Keep raw capture out of JMA's dedicated acquisition path.
         ...(feed.format === "jma-xml" ? {} : { raw }),
         parseGate,
-        parseProcess,
         grants,
         ...(feed.format === "pun" ? { signal: punShutdown.signal } : {}),
       },

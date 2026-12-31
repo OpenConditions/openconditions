@@ -10,6 +10,10 @@ vi.mock("../domains.js", async (importOriginal) => {
   const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
   return mockOnDemandDomain(importOriginal);
 });
+vi.mock("../importers/installed.js", async () => {
+  const { mockOnDemandImporters } = await import("./helpers/on-demand.js");
+  return mockOnDemandImporters();
+});
 
 let db: TestDatabase;
 let sql: postgres.Sql;

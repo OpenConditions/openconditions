@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { decodersOf, sourceFormatsOf } from "@openconditions/importer-contract";
 import {
   jsonSchemaArtifacts,
   SourceFormat,
@@ -7,17 +8,16 @@ import {
   sealRecord,
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { ROAD_REFERENCE_DECODERS } from "@openconditions/roads";
 import { describe, expect, it } from "vitest";
+import { SLOTS } from "../importers/registry.js";
 import { stampAttribution } from "../pipeline/publish.js";
-import { localSourceFormats } from "../source-formats.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { situationDraft } from "./helpers/situations.js";
 
 const PACKAGES = join(import.meta.dirname, "../../../../packages");
 
 describe("the source formats of this service", () => {
-  const formats = localSourceFormats();
+  const formats = new Set([...SLOTS.values()].flatMap((slot) => [...sourceFormatsOf(slot)]));
 
   it("are labels any instance accepts, whichever parsers it runs", () => {
     for (const format of formats) expect(SourceFormat.safeParse(format).success, format).toBe(true);
@@ -25,8 +25,9 @@ describe("the source formats of this service", () => {
 
   it("cover the catalogue's formats and the nine reference decoders", () => {
     for (const feed of REPO_CATALOG.feeds) expect(formats).toContain(feed.format);
-    expect(ROAD_REFERENCE_DECODERS).toHaveLength(9);
-    for (const decoder of ROAD_REFERENCE_DECODERS) expect(formats).toContain(decoder);
+    const decoders = [...SLOTS.values()].flatMap(decodersOf);
+    expect(decoders).toHaveLength(9);
+    for (const decoder of decoders) expect(formats).toContain(decoder);
   });
 
   it("cover every format a parser writes by name; crowd and derived are no parser's", () => {
@@ -79,13 +80,30 @@ describe("the source formats of this service", () => {
     expect(artifacts).toContain('"maxLength":64,"pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$"');
   });
 
+  it("are each slot's own: a label another slot declares stops the draft", () => {
+    const draft = (sourceFormat: string) => ({ provenance: { sourceFormat } }) as never;
+    expect(() => stampAttribution(draft("irve"), repoFeed("fr-irve-charging"))).not.toThrow();
+    expect(() => stampAttribution(draft("caltrans-lcs"), repoFeed("fr-irve-charging"))).toThrow(
+      "undeclared source format caltrans-lcs",
+    );
+    // The conditions of a 511 platform carry the platform's format, and only they do.
+    const conditions = { ...repoFeed("us-ga-511-cameras"), domain: "roads" };
+    expect(() =>
+      stampAttribution(draft("ibi511"), { ...conditions, format: "ibi511-conditions" }),
+    ).not.toThrow();
+    expect(() =>
+      stampAttribution(draft("ibi511-conditions"), { ...conditions, format: "ibi511" }),
+    ).toThrow(/undeclared source format/);
+    expect(() => stampAttribution(draft("datex2-sites"), repoFeed("nl-ndw-flow"))).not.toThrow();
+  });
+
   it("stop a draft that names another", () => {
     const feed = repoFeed("nl-ndw-events");
     const draft = (sourceFormat: string) => ({ provenance: { sourceFormat } }) as never;
     expect(() => stampAttribution(draft("datex2"), feed)).not.toThrow();
     expect(() => stampAttribution({ provenance: {} }, feed)).toThrow(/undeclared source format/);
     expect(() => stampAttribution(draft("typo"), { ...feed, format: "typo" })).toThrow(
-      /undeclared source format/,
+      /unknown roads format typo/,
     );
     for (const wrong of ["datex-2", "crowd", "derived", "constructor"]) {
       expect(() => stampAttribution(draft(wrong), feed), wrong).toThrow(/undeclared source format/);

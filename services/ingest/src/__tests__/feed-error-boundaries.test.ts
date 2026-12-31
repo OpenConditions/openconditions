@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
+import { importers } from "../importers/installed.js";
 import type { RunDeps } from "../pipeline/run.js";
 import { runSource } from "../pipeline/run.js";
 import { upsertSourceStatus } from "../pipeline/source-status.js";
@@ -82,13 +83,11 @@ describe("feed error disclosure boundaries", () => {
         kind === "parse"
           ? {
               fetch: async () => new Response("<payload/>"),
-              parseProcess: {
-                minBytes: 0,
-                running: false,
-                parse: async () => {
+              importers: {
+                ...importers(),
+                run: async () => {
                   throw failure();
                 },
-                close: async () => {},
               },
             }
           : {},

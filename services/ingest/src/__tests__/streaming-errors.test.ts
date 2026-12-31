@@ -3,7 +3,7 @@ import { buffer } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import { digestPayload } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
-import { formatOf } from "../domains.js";
+import { importers } from "../importers/installed.js";
 import { fetchStreamedBody, streamFeed } from "../pipeline/measured-data.js";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import { isTransientSocketError, withStreamRetry } from "../pipeline/stream-retry.js";
@@ -45,7 +45,7 @@ function erroringResponse(): Response {
 }
 
 const NDW_FLOW = repoFeed("nl-ndw-flow");
-const CTX = { fetchedAt: new Date(0).toISOString(), cadenceSec: 60, reference: {} };
+const FACTS = { fetchedAt: new Date(0).toISOString(), cadenceSec: 60 };
 
 describe("streaming feed error handling", () => {
   it("loadReference catches a mid-stream source error and falls back (no crash)", async () => {
@@ -104,13 +104,13 @@ describe("streamed payload digest", () => {
         "</siteMeasurements></payloadPublication></d2LogicalModel>",
     );
     const body = NDW_FLOW.endpoints["main"]?.gzip ? gzipSync(xml) : xml;
-    const { output, payload } = await streamFeed(
+    const { decoded, payload } = await streamFeed(
+      importers(),
       NDW_FLOW,
-      formatOf(NDW_FLOW).stream!,
       await fetchStreamedBody(NDW_FLOW, async () => Readable.from([body])),
-      CTX,
+      { facts: FACTS },
     );
-    const { features, observations, situations } = output;
+    const { features, observations, situations } = decoded.output;
     expect(features).toEqual([]);
     expect(observations).toEqual([]);
     expect(situations).toEqual([]);

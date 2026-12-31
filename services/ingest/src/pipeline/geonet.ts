@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   GEONET_ACCEPT,
   GEONET_COVERAGE_MS,
@@ -13,15 +14,20 @@ import {
 import type { CatalogFeed, FeedPayloads, RecordDraft } from "@openconditions/ingest-framework";
 import { sourceRecordId } from "@openconditions/model";
 import type postgres from "postgres";
+import { decode } from "../importers/decode.js";
+import { importers as sharedImporters } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import type { RawArchive } from "../raw/archive.js";
 import { rawTierFor } from "../raw/tiers.js";
-import { payloadBytes } from "./parse-gate.js";
-import type { ParseProcess } from "./parse-process.js";
+import { plainPayloads } from "./facts.js";
+import { LARGE_PAYLOAD_BYTES, payloadBytes } from "./parse-gate.js";
 import type { WriteModel } from "./publish.js";
 import type { RunResult } from "./run-types.js";
 import type { SourcePollOutcome } from "./source-status.js";
 
 type Rec = Record<string, unknown>;
+/** A draft as it reads once it has crossed to or from a child. */
+const plain = (draft: unknown): unknown => JSON.parse(JSON.stringify(draft ?? null));
 const properties = (f: Rec) => f["properties"] as Rec;
 const GEONET_MAX_EVENTS = 512;
 type RevisionState = Record<string, { feature?: Rec; solution?: GeonetSolution }>;
@@ -244,7 +250,9 @@ export async function runGeonet(
     model: WriteModel;
     signal?: AbortSignal;
     raw?: RawArchive;
-    parseProcess?: ParseProcess;
+    importers?: ImporterRunner;
+    /** The size from which the reader decodes the acquisition again; tests lower it. */
+    recheckBytes?: number;
   },
 ): Promise<RunResult> {
   // Acquisition is also used by the domain-only checker, which has no storage build.
@@ -283,25 +291,21 @@ export async function runGeonet(
       },
       prior?.revisions,
     );
-    if (deps.parseProcess && payloadBytes(acquired.payloads) >= deps.parseProcess.minBytes) {
-      const parsed = await deps.parseProcess.parse({
+    if (payloadBytes(acquired.payloads) >= (deps.recheckBytes ?? LARGE_PAYLOAD_BYTES)) {
+      const { output } = await decode(deps.importers ?? sharedImporters(), {
         feed: src,
-        payloads: Object.fromEntries(
-          Object.entries(acquired.payloads).map(([role, bodies]) => [
-            role,
-            bodies.map((data) => ({ data, gzipped: false })),
-          ]),
-        ),
-        ctx: { fetchedAt: at, cadenceSec: src.cadenceSec, reference: {} },
+        mode: "full",
+        facts: { fetchedAt: at },
+        payloads: plainPayloads(acquired.payloads),
       });
-      // The acquisition validates durable authority; the child must reproduce the same drafts.
+      // The acquisition validates durable authority; the reader must reproduce the same drafts.
       const expected = new Map(acquired.drafts.map((d) => [String(d["id"]), d]));
-      const drafts = parsed.output.situations.filter((d) => expected.has(String(d["id"])));
+      const drafts = output.situations.filter((d) => expected.has(String(d["id"])));
       if (
         drafts.length !== expected.size ||
-        drafts.some((d) => JSON.stringify(d) !== JSON.stringify(expected.get(String(d["id"]))))
+        drafts.some((d) => !isDeepStrictEqual(d, plain(expected.get(String(d["id"])))))
       )
-        throw new Error("GeoNet child/acquisition draft disagreement");
+        throw new Error("GeoNet reader/acquisition draft disagreement");
       acquired.drafts = drafts;
     }
     const summary = await deps.sql.begin(async (tx) => {

@@ -1,4 +1,4 @@
-import { recordSkipped, type SkipReason } from "@openconditions/ingest-framework";
+import { recordSkipped, type SkipReason } from "@openconditions/ingest-framework/importer";
 
 /** How a decoder is run. */
 export interface DatexDecodeOptions {

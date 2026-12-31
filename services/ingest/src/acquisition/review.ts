@@ -6,7 +6,7 @@ import {
   feedCredentialNames,
   listingRoles,
 } from "@openconditions/ingest-framework";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 
 /**
  * What an operator reviews before a feed may contact its publisher, and the
@@ -123,7 +123,7 @@ function destinationsOf(feed: CatalogFeed): string[] {
   const auth = feed.auth;
   if (auth && "tokenUrl" in auth) urls.push(auth.tokenUrl);
   return sorted(
-    [...urls, ...(formatOf(feed).alsoRequests ?? [])].map(
+    [...urls, ...(slotOf(feed).alsoRequests ?? [])].map(
       (url) =>
         /^[a-z]+:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? url.trim(),
     ),
@@ -179,9 +179,7 @@ export function reviewDescription(
         resourceOf(endpoint, searched.has(role)),
       ]),
     ),
-    alsoRequests: formatOf(feed).alsoRequests
-      ? [...(formatOf(feed).alsoRequests ?? [])]
-      : undefined,
+    alsoRequests: slotOf(feed).alsoRequests ? [...(slotOf(feed).alsoRequests ?? [])] : undefined,
     credentials: {
       auth: auth && auth.kind !== "none" ? ({ ...auth } as Json) : undefined,
       names: feedCredentialNames(feed)

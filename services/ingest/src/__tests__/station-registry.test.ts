@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearReferenceCaches, loadReference } from "../pipeline/reference.js";
 import type { StreamTeeFactory } from "../raw/stream-tee.js";
 import { testFeed } from "./helpers/catalog.js";
+import { readCompiled } from "./helpers/importers.js";
 
 const geojson = JSON.stringify({
   type: "FeatureCollection",
@@ -34,7 +35,9 @@ function feed(sites: Record<string, unknown> = {}, over: Record<string, unknown>
 
 const okFetch = (async () => new Response(geojson, { status: 200 })) as unknown as typeof fetch;
 const badFetch = (async () => new Response("", { status: 500 })) as unknown as typeof fetch;
-type Sites = Map<string, { geometry?: unknown }> | undefined;
+type Sites = Map<string, { geometry?: unknown }>;
+const sitesOf = async (table: ReturnType<typeof loadReference>) =>
+  readCompiled<Sites>((await table)!);
 
 describe("loadReference — station registries", () => {
   // The module-level cache is shared across `it`s; clear it so each starts
@@ -42,7 +45,7 @@ describe("loadReference — station registries", () => {
   beforeEach(() => clearReferenceCaches());
 
   it("parses a fintraffic-stations registry into its sites", async () => {
-    const map = (await loadReference(feed(), "sites", okFetch)) as Sites;
+    const map = await sitesOf(loadReference(feed(), "sites", okFetch));
     expect(map?.get("1")?.geometry).toEqual({ type: "Point", coordinates: [24.9, 60.2] });
   });
 
@@ -51,12 +54,12 @@ describe("loadReference — station registries", () => {
   });
 
   it("serves the stale good map when a later fetch fails (cache survives failure)", async () => {
-    const warm = (await loadReference(feed(), "sites", okFetch)) as Sites;
+    const warm = await sitesOf(loadReference(feed(), "sites", okFetch));
     expect(warm?.get("1")).toBeDefined();
     // Past the endpoint's cadence the registry is due again; that fetch fails.
     const later = () => Date.now() + 21_601_000;
     const retry = vi.fn(badFetch);
-    const out = (await loadReference(feed(), "sites", retry, later)) as Sites;
+    const out = await sitesOf(loadReference(feed(), "sites", retry, later));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(out?.get("1")?.geometry).toEqual({ type: "Point", coordinates: [24.9, 60.2] });
   });
@@ -96,11 +99,13 @@ describe("loadReference — station registries", () => {
       seen(init?.headers);
       return new Response(geojson, { status: 200 });
     }) as unknown as typeof fetch;
-    const map = (await loadReference(
-      feed({ headers: { "Digitraffic-User": "OpenConditions/1.0" } }),
-      "sites",
-      capturingFetch,
-    )) as Sites;
+    const map = await sitesOf(
+      loadReference(
+        feed({ headers: { "Digitraffic-User": "OpenConditions/1.0" } }),
+        "sites",
+        capturingFetch,
+      ),
+    );
     expect(map?.get("1")).toBeDefined();
     expect(seen).toHaveBeenCalledWith({ "Digitraffic-User": "OpenConditions/1.0" });
   });

@@ -9,9 +9,9 @@ import { weatherDomain } from "@openconditions/weather";
 import Fastify from "fastify";
 import { expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { permittedFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 // External immutable capture plus an independently computed oracle. No provider requests,
 // timestamp edits or source-clock changes are made by this opt-in qualification.
@@ -59,7 +59,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
       now: () => new Date(at),
       catalog: { sources: [feed] },
     });
-    let child = createParseProcess({ minBytes: 0 });
+    let child = testImporters();
     let fetchState = createFetchState();
     const calls: { role: string; validator: string | null; status: number }[] = [];
     const upstream = (async (input: unknown, init?: RequestInit) => {
@@ -81,7 +81,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
         lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
         now: () => at,
         roles,
-        parseProcess: child,
+        importers: child,
         model: { registry: productionRegistry(), instanceId: "test.local" },
       });
     const pages = async (path: string) => {
@@ -104,7 +104,7 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
         (id, peer_id, filter, delivery_mode, created_at, updated_at)
         VALUES ('eccc-capture', 'test-peer', ${db.sql.json({ kinds: ["weather_station"], properties: ["weather.air_temperature", "weather.humidity", "weather.wind_speed", "weather.wind_direction", "weather.precipitation_amount"] })}, 'pull', now(), now())`;
       expect((await run()).error).toBeUndefined();
-      expect(child.running).toBe(true);
+      expect(child.children().small).toHaveLength(1);
       const initial = [
         { role: "sites", validator: null, status: 200 },
         { role: "status", validator: null, status: 200 },
@@ -199,12 +199,12 @@ test.runIf(Boolean(process.env["ECCC_CAPTURE_DIR"]))(
       ]);
       // Cold restart is explicitly bounded to two requests; persisted authority stays in PG.
       await child.close();
-      child = createParseProcess({ minBytes: 0 });
+      child = testImporters();
       const beforeCold = calls.length;
       fetchState = createFetchState();
       roles = createRoleState();
       expect((await run()).error).toBeUndefined();
-      expect(child.running).toBe(true);
+      expect(child.children().small).toHaveLength(1);
       expect(calls.slice(beforeCold)).toEqual(initial);
       expect(await pages("/observations/latest")).toEqual(readings);
       at = new Date(Date.parse(oracle.at) + 3600000).toISOString();

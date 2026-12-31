@@ -9,7 +9,7 @@ import {
 import type { KindClass, Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { isPermitted } from "../acquisition/permit.js";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 import type { InFlight } from "../shutdown.js";
 import { type CellOutcome, type FetchCellDeps, fetchCell } from "./fetch-cell.js";
 import { cellState, readLedger } from "./ledger.js";
@@ -95,7 +95,7 @@ const LISTED_KIND_CLASSES = {
  * domain of one of them. A read naming none of them fetches nothing.
  */
 function answers(feed: CatalogFeed, q: ReadThroughQuery, registry: Registry): boolean {
-  const produces = formatOf(feed).produces;
+  const produces = slotOf(feed).produces;
   if (produces === undefined) return false;
   if (q.kinds === undefined && q.properties === undefined && q.domain === undefined) return false;
   const listed = LISTED_KIND_CLASSES[q.class].flatMap((cls) => registry.kinds(cls));

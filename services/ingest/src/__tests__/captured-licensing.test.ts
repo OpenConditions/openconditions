@@ -16,6 +16,7 @@ import { registry, situationDraft } from "./helpers/situations.js";
 
 const source = {
   id: "example",
+  domain: "roads",
   format: "datex2",
   name: "Named dataset",
   license: "LicenseRef-TfL-Transport-Data-Service",
@@ -241,7 +242,7 @@ it("captures the actual national issuer of a MeteoAlarm warning without changing
         cap: { senderName: [{ lang: "de", text: "Actual NMHS" }], web: "https://warning.test/" },
       },
     },
-    { ...source, format: "meteoalarm" },
+    { ...source, domain: "hazards", format: "meteoalarm" },
   );
   expect(
     Attribution.parse((stamped.provenance as { attribution: unknown }).attribution).publisher?.name,
@@ -254,7 +255,7 @@ it("captures the actual national issuer of a MeteoAlarm warning without changing
 });
 
 it("stamps one poll's drafts with one attribution, unless a draft names its own publisher", () => {
-  const stamp = attributionStamp({ ...source, format: "meteoalarm" });
+  const stamp = attributionStamp({ ...source, domain: "hazards", format: "meteoalarm" });
   const attributionOf = (draft: Record<string, unknown>) =>
     (stamp(draft).provenance as { attribution: unknown }).attribution;
   const first = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "a" } });
@@ -268,7 +269,7 @@ it("stamps one poll's drafts with one attribution, unless a draft names its own 
     (
       stampAttribution(
         { provenance: { sourceFormat: "meteoalarm" } },
-        { ...source, format: "meteoalarm" },
+        { ...source, domain: "hazards", format: "meteoalarm" },
       ).provenance as {
         attribution: unknown;
       }
@@ -291,12 +292,12 @@ it("does not emit an invalid publisher or truncate the CAP originator when local
       },
     },
   };
-  const stamped = stampAttribution(draft, { ...source, format: "meteoalarm" });
+  const stamped = stampAttribution(draft, { ...source, domain: "hazards", format: "meteoalarm" });
   const attr = Attribution.parse((stamped.provenance as { attribution: unknown }).attribution);
   expect(attr.publisher).toEqual({ name: "Actual NMHS" });
   const invalidOnly = stampAttribution(
     { ...draft, details: { cap: { senderName: "x".repeat(1001) } } },
-    { ...source, format: "meteoalarm" },
+    { ...source, domain: "hazards", format: "meteoalarm" },
   );
   expect(
     Attribution.parse((invalidOnly.provenance as { attribution: unknown }).attribution).publisher,
@@ -399,7 +400,10 @@ describe("National Highways acquisition terms", () => {
     expect(refreshed.buffers).toEqual(first.buffers);
     expect(refreshed.bodyFreshness).toBe("acquired");
     expect(conditionalHeaders).toEqual([null, '"same-payload"', null]);
-    const retained = stampAttribution(situationDraft("nh-record", {}, feed.id), old);
+    const retained = stampAttribution(
+      situationDraft("nh-record", { provenance: { sourceFormat: feed.format } }, feed.id),
+      old,
+    );
     const updated = stampAttribution(retained, feed);
     const attr = Attribution.parse((updated.provenance as { attribution: unknown }).attribution);
     expect(attr.licensing?.bindings[0]?.notice).toBe(

@@ -7,15 +7,15 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources, writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { sourcesOf } from "../api/sources.js";
-import { acquireGeonet } from "../pipeline/geonet.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
+import { acquireGeonet, runGeonet } from "../pipeline/geonet.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { createRawArchive } from "../raw/archive.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const root = new URL("../../../../", import.meta.url).pathname;
 const feed = repoFeed("nz-geonet-quakes");
@@ -554,7 +554,7 @@ it("commits one durable generation when two same-clock polls race", async () => 
   expect(await cursor()).toContain("12:06:00");
 });
 
-it("runs reconciled original XML and selected detail through the normal parse child", async () => {
+it("runs reconciled original XML and selected detail through its installed reader", async () => {
   await db.sql`DELETE FROM conditions.geonet_coverage WHERE source_id = ${feed.id}`;
   Object.assign(feature, structuredClone(captured));
   xml = capturedXml;
@@ -564,33 +564,21 @@ it("runs reconciled original XML and selected detail through the normal parse ch
   noDetail = false;
   malformedDiscovery = false;
   now = "2026-11-08T12:07:00Z";
-  const child = createParseProcess({ minBytes: 0 });
-  let tasks = 0;
+  const child = testImporters();
+  const run = vi.spyOn(child, "run");
   try {
-    const result = await runSource(feed, {
+    const result = await runGeonet(feed, {
       sql: db.sql,
       fetch: fakeFetch,
-      lookup,
       now: () => now,
       model: { registry, instanceId: "geonet-child" },
-      roles: createRoleState(),
-      parseProcess: {
-        minBytes: 0,
-        get running() {
-          return child.running;
-        },
-        close: () => child.close(),
-        parse: async (task) => {
-          tasks++;
-          expect(
-            task.payloads.solutions!.some((p) => Buffer.from(p.data).toString() === capturedXml),
-          ).toBe(true);
-          return child.parse(task);
-        },
-      },
+      importers: child,
+      recheckBytes: 0,
     });
     expect(result.error).toBeUndefined();
-    expect(tasks).toBe(1);
+    expect(run).toHaveBeenCalledOnce();
+    const [, { bodies }] = run.mock.calls[0]!;
+    expect(bodies.some((body) => String(body) === capturedXml)).toBe(true);
     expect((await kept()).record).toHaveProperty("details.magnitude.scale", "MLv");
   } finally {
     await child.close();

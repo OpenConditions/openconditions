@@ -30,7 +30,7 @@ import {
   writeSnapshotIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import { assertLocalFormat } from "../source-formats.js";
+import { assertSlotFormat } from "../source-formats.js";
 import { checkDwdRetained } from "./dwd-retained.js";
 import {
   describeConflict,
@@ -219,7 +219,7 @@ export function attributionStamp(
   return (draft) => {
     const provenance = draft["provenance"] as Record<string, unknown> | undefined;
     if (provenance === undefined) return draft;
-    assertLocalFormat(src, provenance["sourceFormat"]);
+    assertSlotFormat(src, provenance["sourceFormat"]);
     const cameraCredit =
       draft["property"] === "camera.image"
         ? AttributionPublisher.safeParse(

@@ -24,13 +24,16 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { formatOf } from "../domains.js";
+import { decode } from "../importers/decode.js";
+import { importers } from "../importers/installed.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
-import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
+import { plainPayloads } from "../pipeline/facts.js";
 import { publishSituations, stampAttribution } from "../pipeline/publish.js";
 import { createRoleState, type RunResult, runSource } from "../pipeline/run.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 import { registry } from "./helpers/situations.js";
 
@@ -122,7 +125,7 @@ function harness(
     requested.push(href);
     return serve(href, init);
   }) as typeof globalThis.fetch;
-  const poll = (at: string, parseProcess?: ParseProcess): Promise<RunResult> => {
+  const poll = (at: string, runner?: ImporterRunner): Promise<RunResult> => {
     clock = at;
     return runSource(feed, {
       sql,
@@ -131,7 +134,7 @@ function harness(
       lookup: fakeLookup,
       model: { registry, instanceId: "test.local" },
       roles,
-      parseProcess,
+      ...(runner ? { importers: runner } : {}),
       ...(raw ? { raw } : {}),
       ...(grants ? { grants } : {}),
     });
@@ -1590,13 +1593,13 @@ describe("NSW RFS current incidents qualification", () => {
       Object.assign(rfs.feed, { rfsCurrentSnapshotQualified: true });
       // Replay captured provider bytes; this is local qualification, not new HTTP.
       delete rfs.roles.lastFetchedAt["alerts"];
-      const child = createParseProcess({ minBytes: 0 });
-      const dispatched = vi.spyOn(child, "parse");
+      const child = testImporters();
+      const dispatched = vi.spyOn(child, "run");
       try {
         const first = await rfs.poll(later(T, 1), child);
         expect(first.error).toBeUndefined();
         expect(dispatched).toHaveBeenCalledOnce();
-        expect(dispatched.mock.calls[0]![0].feed.id).toBe(rfs.feed.id);
+        expect(dispatched.mock.calls[0]![1].invoke.feed["id"]).toBe(rfs.feed.id);
       } finally {
         dispatched.mockRestore();
         await child.close();
@@ -1859,14 +1862,17 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect((await read()).freshness.expiresAt).toBe("2026-11-09T10:10:45.000Z");
   // Two already-parsed generations commit under the same publication lock.
   const at = later(T, 67);
-  const parsed = (xml: string) =>
-    formatOf(h.feed).parse(
-      h.feed,
-      { alerts: [Buffer.from(xml)] },
-      { fetchedAt: at, cadenceSec: 60, reference: {} },
-    );
-  const olderParsed = parsed(body);
-  const newerParsed = parsed(
+  const parsed = async (xml: string) => {
+    const { output } = await decode(importers(), {
+      feed: h.feed,
+      mode: "full",
+      facts: { fetchedAt: at },
+      payloads: plainPayloads({ alerts: [Buffer.from(xml)] }),
+    });
+    return output;
+  };
+  const olderParsed = await parsed(body);
+  const newerParsed = await parsed(
     advanced(
       body
         .replaceAll("20:10:00+11:00", "20:11:00+11:00")
@@ -1877,7 +1883,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   const [attempt] = await sql<
     { id: number }[]
   >`SELECT id FROM conditions.source_poll_attempt WHERE source = ${h.feed.id} ORDER BY id DESC LIMIT 1`;
-  const commit = (output: typeof olderParsed) =>
+  const commit = (output: Awaited<ReturnType<typeof parsed>>) =>
     publishSituations(sql, h.feed, {
       situations: output.situations.map((d) => stampAttribution(d, h.feed, new Date(at))),
       nswRfsOrdering: output.nswRfsOrdering,
@@ -1902,7 +1908,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect(await rows()).toEqual(newestRows);
   expect(await durable()).toEqual(newestClock);
   // Model refusal rolls back even the candidate clock written earlier in the transaction.
-  const invalid = parsed(
+  const invalid = await parsed(
     advanced(body.replaceAll("20:10:00+11:00", "20:11:30+11:00"), "2026-11-09T20:11:45+11:00"),
   );
   invalid.situations[0]!["kind"] = "invalid-kind";

@@ -1,5 +1,5 @@
 import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 import type { IngestRole, SourceScope } from "../ingest-role.js";
 import { type PermittedFeed, permitAcquisition } from "./permit.js";
 import {
@@ -202,7 +202,7 @@ export function planAcquisition(
     bulk: primary ? bulk.filter((feed) => !workerFeeds.has(feed.id)) : delegated,
     onDemand: primary ? permitted.filter((feed) => feed.accessMode === "on_demand") : [],
     delegated,
-    baseline: primary ? bulk.filter((feed) => (formatOf(feed).alsoRequests ?? []).length > 0) : [],
+    baseline: primary ? bulk.filter((feed) => (slotOf(feed).alsoRequests ?? []).length > 0) : [],
     maxspeedSources: primary && selection.networkJobs.osmMaxspeed ? ids(bulk) : [],
     // A delegated feed's leftovers are the worker's. Everything else, a feed
     // no process polls any longer included, is the primary's to settle.

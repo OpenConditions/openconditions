@@ -10,9 +10,9 @@ const payload = readFileSync(
 const feed = repoFeed("sg-lta-events");
 
 describe("offline feed inspection", () => {
-  it("links captured bytes to validated canonical previews and actual exports deterministically", () => {
-    const report = inspectFeed(feed, [payload], at);
-    expect(report).toEqual(inspectFeed(feed, [payload], at));
+  it("links captured bytes to validated canonical previews and actual exports deterministically", async () => {
+    const report = await inspectFeed(feed, [payload], at);
+    expect(report).toEqual(await inspectFeed(feed, [payload], at));
     expect(report.inputs).toEqual([
       { sha256: expect.stringMatching(/^[a-f0-9]{64}$/), bytes: payload.length },
     ]);
@@ -29,9 +29,9 @@ describe("offline feed inspection", () => {
     expect(report.records[0]!.projection.cifs).toBeDefined();
   });
 
-  it("keeps local drafts visible while explaining public source and licence withholding", () => {
+  it("keeps local drafts visible while explaining public source and licence withholding", async () => {
     for (const over of [{ restricted: true }, { license: "NOASSERTION" }]) {
-      const report = inspectFeed({ ...feed, ...over }, [payload], at);
+      const report = await inspectFeed({ ...feed, ...over }, [payload], at);
       expect(report.records).toHaveLength(3);
       expect(report.records[0]!.canonicalPreview).toBeDefined();
       expect(report.records[0]!.projection.public.reason).toBe(
@@ -43,10 +43,10 @@ describe("offline feed inspection", () => {
     }
   });
 
-  it("reports model validation failures without passing bad geometry to exporters", () => {
+  it("reports model validation failures without passing bad geometry to exporters", async () => {
     const invalid = JSON.parse(payload.toString());
     invalid.value[0].Latitude = 1000;
-    const report = inspectFeed(feed, [Buffer.from(JSON.stringify(invalid))], at);
+    const report = await inspectFeed(feed, [Buffer.from(JSON.stringify(invalid))], at);
     expect(report.counts).toMatchObject({ parsed: 3, valid: 2 });
     const rejected = report.records.find((r) => !r.validation.ok)!;
     expect(rejected.validation).toMatchObject({
@@ -60,14 +60,14 @@ describe("offline feed inspection", () => {
     expect(report.exports.geojson.features).toHaveLength(2);
   });
 
-  it("reports Finnish weight restriction diagnostics for each withholding publisher and retains the canonical location", () => {
+  it("reports Finnish weight restriction diagnostics for each withholding publisher and retains the canonical location", async () => {
     const bytes = readFileSync(
       new URL(
         "../../../../packages/roads/src/__tests__/fixtures/digitraffic/weight-restriction.json",
         import.meta.url,
       ),
     );
-    const report = inspectFeed(repoFeed("fi-digitraffic-events"), [bytes], at);
+    const report = await inspectFeed(repoFeed("fi-digitraffic-events"), [bytes], at);
     expect(report.counts).toMatchObject({ parsed: 1, valid: 1, publicEligible: 1 });
     expect(report.records[0]!.projection).toMatchObject({
       traff: { messages: 0, reason: "vehicle_specific_effect" },
@@ -91,14 +91,14 @@ describe("offline feed inspection", () => {
     }
   });
 
-  it("keeps DATEX snapshot accounting and the source record identity alongside exports", () => {
+  it("keeps DATEX snapshot accounting and the source record identity alongside exports", async () => {
     const bytes = readFileSync(
       new URL(
         "../../../../packages/roads/src/__tests__/fixtures/cita-lu/situations.xml",
         import.meta.url,
       ),
     );
-    const report = inspectFeed(repoFeed("lu-cita-events"), [bytes], at);
+    const report = await inspectFeed(repoFeed("lu-cita-events"), [bytes], at);
     expect(report.snapshot.complete).toBe(true);
     expect(report.snapshot.inputRecords).toBeGreaterThan(0);
     expect(report.accounting?.inputCount).toBe(report.snapshot.inputRecords);
@@ -106,49 +106,51 @@ describe("offline feed inspection", () => {
     expect(report.records[0]!.canonicalPreview?.["provenance"]).toHaveProperty("recordId");
   });
 
-  it("refuses a large report with an actionable exact-ID example", () => {
+  it("refuses a large report with an actionable exact-ID example", async () => {
     const sample = JSON.parse(payload.toString());
     sample.value = Array.from({ length: 101 }, (_, i) => ({
       ...sample.value[0],
       Message: `Example ${i}`,
       Latitude: 1.0 + i * 0.01,
     }));
-    expect(() => inspectFeed(feed, [Buffer.from(JSON.stringify(sample))], at)).toThrow(
+    await expect(inspectFeed(feed, [Buffer.from(JSON.stringify(sample))], at)).rejects.toThrow(
       /select --id.*oc:situation:/,
     );
-    expect(() => inspectFeed(feed, [], at)).toThrow("payload");
+    await expect(inspectFeed(feed, [], at)).rejects.toThrow("payload");
   });
 
-  it("selects a record by exact ID without pretending the subset is the full parse", () => {
-    const all = inspectFeed(feed, [payload], at);
+  it("selects a record by exact ID without pretending the subset is the full parse", async () => {
+    const all = await inspectFeed(feed, [payload], at);
     const id = String(all.records[1]!.draft["id"]);
-    const selected = inspectFeed(feed, [payload], at, { id });
+    const selected = await inspectFeed(feed, [payload], at, { id });
     expect(selected.counts).toMatchObject({ parsed: 3, selected: 1 });
     expect(selected.records.map((r) => r.draft["id"])).toEqual([id]);
-    expect(() => inspectFeed(feed, [payload], at, { id: "missing" })).toThrow("not found");
+    await expect(inspectFeed(feed, [payload], at, { id: "missing" })).rejects.toThrow("not found");
   });
 
-  it("rejects non-situation formats, ambiguous time and oversized inputs", () => {
-    expect(() => inspectFeed(repoFeed("sg-lta-flow"), [payload], at)).toThrow("situation");
-    expect(() => inspectFeed(feed, [payload], "2026-06-28")).toThrow("offset");
-    expect(() => inspectFeed(feed, [Buffer.alloc(32 * 1024 * 1024 + 1)], at)).toThrow("32 MiB");
-    expect(inspectFeed(feed, [Buffer.from("broken JSON")], at).warnings).toContain(
+  it("rejects non-situation formats, ambiguous time and oversized inputs", async () => {
+    await expect(inspectFeed(repoFeed("sg-lta-flow"), [payload], at)).rejects.toThrow("situation");
+    await expect(inspectFeed(feed, [payload], "2026-06-28")).rejects.toThrow("offset");
+    await expect(inspectFeed(feed, [Buffer.alloc(32 * 1024 * 1024 + 1)], at)).rejects.toThrow(
+      "32 MiB",
+    );
+    expect((await inspectFeed(feed, [Buffer.from("broken JSON")], at)).warnings).toContain(
       "empty_parse_is_not_proof_of_empty_source",
     );
-    expect(() =>
+    await expect(
       inspectFeed(repoFeed("lu-cita-events"), [Buffer.from("broken XML")], at),
-    ).toThrow();
+    ).rejects.toThrow();
   });
 });
 
-it("exposes publisher loss paths alongside actual outputs, including successful partial projections", () => {
+it("exposes publisher loss paths alongside actual outputs, including successful partial projections", async () => {
   const bytes = readFileSync(
     new URL(
       "../../../../packages/roads/src/__tests__/fixtures/dir-fr/situations.xml",
       import.meta.url,
     ),
   );
-  const report = inspectFeed(repoFeed("fr-dir-events"), [bytes], at);
+  const report = await inspectFeed(repoFeed("fr-dir-events"), [bytes], at);
   expect(report.schemaVersion).toBe(2);
   const emitted = report.records.filter((r) => r.projection.datex.records > 0);
   expect(emitted.flatMap((r) => r.projection.datex.diagnostics)).toEqual(
@@ -162,8 +164,8 @@ it("exposes publisher loss paths alongside actual outputs, including successful 
   );
 });
 
-it("does not run XML diagnostics on records blocked before projection", () => {
-  const report = inspectFeed({ ...feed, restricted: true }, [payload], at);
+it("does not run XML diagnostics on records blocked before projection", async () => {
+  const report = await inspectFeed({ ...feed, restricted: true }, [payload], at);
   for (const record of report.records) {
     expect(record.projection.traff).toMatchObject({ reason: "restricted_source", diagnostics: [] });
     expect(record.projection.cifs).toMatchObject({ reason: "restricted_source", diagnostics: [] });
@@ -171,14 +173,14 @@ it("does not run XML diagnostics on records blocked before projection", () => {
   }
 });
 
-it("preserves VILD precision without overriding TraFF direction and timing gates", () => {
+it("preserves VILD precision without overriding TraFF direction and timing gates", async () => {
   const bytes = readFileSync(
     new URL(
       "../../../../packages/roads/src/__tests__/fixtures/vild/ndw-method2-points.xml",
       import.meta.url,
     ),
   );
-  const report = inspectFeed(repoFeed("nl-ndw-events"), [bytes], at);
+  const report = await inspectFeed(repoFeed("nl-ndw-events"), [bytes], at);
   expect(report.counts.valid).toBeGreaterThan(0);
   for (const record of report.records) {
     expect(record.canonicalPreview).toMatchObject({

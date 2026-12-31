@@ -9,9 +9,9 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { registry } from "./helpers/situations.js";
 
 const source = "us-ia-iowadot-maintenance";
@@ -36,14 +36,14 @@ let clock = "2026-11-09T17:28:40.247Z";
 let db: TestDatabase;
 const app = Fastify();
 const roles = createRoleState();
-const child = createParseProcess({ minBytes: 0 });
+const child = testImporters();
 const poll = (at: string) => {
   clock = at;
   return runSource(feed, {
     sql: db.sql,
     now: () => at,
     roles,
-    parseProcess: child,
+    importers: child,
     fetch: (async () => new Response(body.toString())) as typeof fetch,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     model: { registry, instanceId: "test.local" },

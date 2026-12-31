@@ -22,7 +22,6 @@ import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
 import { type RestrictionTally, tallyRestrictions } from "../pipeline/restriction-tally.js";
-import { inspectSnapshotCompleteness } from "../pipeline/snapshot-inspection.js";
 
 /**
  * A finite, operator-run smoke check for the restriction path.
@@ -213,12 +212,10 @@ export async function runRestrictionSmoke(
     throw new Error(`smoke acquisition: ${acquired.status}`);
   }
 
-  // The completeness contract is checked before the parser, so a structurally
-  // truncated snapshot fails here rather than looking like a small feed.
-  const completeness = inspectSnapshotCompleteness(feed, acquired.buffers);
-  if (!completeness.complete) throw new Error("smoke: source declares no complete snapshot");
-
-  const parsed = parseMainPayloads(feed, acquired.buffers, checkedAt);
+  // The reader checks the completeness contract before it parses, so a
+  // structurally truncated snapshot fails here rather than looking like a small feed.
+  const { output: parsed, inspection } = await parseMainPayloads(feed, acquired.buffers, checkedAt);
+  if (!inspection?.complete) throw new Error("smoke: source declares no complete snapshot");
   const accounting = parsed.records;
   if (!accounting) throw new Error("source lacks complete road snapshot reporting");
 

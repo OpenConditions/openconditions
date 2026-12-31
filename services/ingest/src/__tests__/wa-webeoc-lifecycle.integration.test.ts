@@ -7,9 +7,9 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { runSource } from "../pipeline/run.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const feed = repoFeed("au-wa-mainroads-closures-events");
 const NOW = "2026-11-07T06:00:00.000Z";
@@ -188,14 +188,14 @@ it("publishes the current real generation through the worker and expires absent 
       "utf8",
     ),
   );
-  const child = createParseProcess({ minBytes: 0 });
+  const child = testImporters();
   try {
     const result = await runSource(feed, {
       sql: db.sql,
       fetch: serve(current),
       lookup,
       now: () => NOW,
-      parseProcess: child,
+      importers: child,
     });
     expect(result.error).toBeUndefined();
     const published = await rows();

@@ -6,12 +6,12 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { runSource } from "../pipeline/run.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 let db: TestDatabase;
-const child = createParseProcess({ minBytes: 0 });
+const child = testImporters();
 beforeAll(async () => {
   db = await createTestDatabase();
 });
@@ -53,7 +53,7 @@ const now = () => new Date(Date.parse("2026-11-07T12:00:00Z") + minute * 60_000)
 async function run(src: CatalogFeed, rows: unknown[], status = 200) {
   return runSource(src, {
     sql: db.sql,
-    parseProcess: child,
+    importers: child,
     now,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: (async () =>
@@ -65,7 +65,7 @@ async function run(src: CatalogFeed, rows: unknown[], status = 200) {
 function runNonWithdrawing(src: CatalogFeed, data: unknown[]) {
   return runSource(src, {
     sql: db.sql,
-    parseProcess: child,
+    importers: child,
     now,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: (async (input: RequestInfo | URL) =>

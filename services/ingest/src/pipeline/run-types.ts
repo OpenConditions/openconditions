@@ -9,7 +9,6 @@ import type {
   LookupFn,
   OAuthGrants,
   SkipCounts,
-  StatusIndex,
 } from "@openconditions/ingest-framework";
 import {
   dueRoles,
@@ -21,11 +20,12 @@ import {
 import type { MapMatchClient } from "@openconditions/openlr";
 import { createResolverClient } from "@openconditions/openlr";
 import type postgres from "postgres";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
+import type { Compiled } from "../importers/decode.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { ParseGate } from "./parse-gate.js";
-import type { ParseProcess } from "./parse-process.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
 import { smhiHttpPolicy } from "./smhi-http.js";
@@ -99,7 +99,7 @@ export interface RunResult {
 }
 
 export interface RunDeps {
-  /** Native child entry override, matching ParseProcess entry injection for built-runtime tests. */
+  /** Native child entry override, for built-runtime tests. */
   jmaNativeEntry?: URL;
   fetchState?: FetchState;
   acquisitionCheck?: () => void;
@@ -138,8 +138,8 @@ export interface RunDeps {
    * while no other large one is; without it, polls never wait for each other.
    */
   parseGate?: ParseGate;
-  /** Where a large payload is parsed off the event loop; without it, every parse runs inline. */
-  parseProcess?: ParseProcess;
+  /** What decodes the payloads; defaults to the process's own runner. */
+  importers?: ImporterRunner;
 }
 
 /**
@@ -175,11 +175,11 @@ export interface RoleState {
    */
   answers: Record<string, Record<string, { at: number; body: HeldPayload }>>;
   /**
-   * The status index of the last full parse that published, for a feed with
-   * a live status role: a poll that fetches only live states reads them
-   * through it, without the snapshot.
+   * The status index of the last full decode that published, for a feed with
+   * a live status role, as its reader compiled it: a poll that fetches only
+   * live states reads them through it, without the snapshot.
    */
-  statusIndex?: StatusIndex;
+  statusIndex?: Compiled;
   /**
    * For a format with whole lists of states: the parse that built the index
    * withheld no reading as a suspected shrink, so the index places every
@@ -292,8 +292,8 @@ export function dataRoles(src: CatalogFeed): string[] {
 
 /** The data roles of a feed its format reads as live states only. */
 export function liveRoles(src: CatalogFeed): string[] {
-  const format = formatOf(src);
-  return dataRoles(src).filter((role) => format.endpoints[role]?.status === true);
+  const { roles } = slotOf(src);
+  return dataRoles(src).filter((role) => roles[role]?.status === true);
 }
 
 /**

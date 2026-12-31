@@ -12,16 +12,16 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { attributionStamp, publishFeatures } from "../pipeline/publish.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { registry } from "./helpers/situations.js";
 
 const dir = join(import.meta.dirname, "../../../../packages/weather/src/__tests__/fixtures/smhi");
 const feed = permitAcquisition(structuredClone(repoFeed("se-smhi-weather")));
 const roles = createRoleState();
-const parser = createParseProcess({ minBytes: 0 });
+const parser = testImporters();
 let db: TestDatabase;
 let app: FastifyInstance;
 let clock = "2026-11-08T00:30:00Z";
@@ -82,7 +82,7 @@ const poll = () => {
     sql: db.sql,
     fetch: upstream,
     roles,
-    parseProcess: parser,
+    importers: parser,
     now: () => clock,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     model: { registry, instanceId: "test.local" },

@@ -6,9 +6,9 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { runSource } from "../pipeline/run.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const feed = repoFeed("ca-qc-mtmd-cameras");
 const fixture = () =>
@@ -21,7 +21,7 @@ const fixture = () =>
       "utf8",
     ),
   );
-const worker = createParseProcess({ minBytes: 0 });
+const worker = testImporters();
 let db: TestDatabase;
 let app: FastifyInstance;
 let now = "2026-11-07T12:00:00Z";
@@ -47,7 +47,7 @@ async function poll(body: unknown, status = 200, broken = false) {
   return runSource(feed, {
     sql: db.sql,
     now: () => now,
-    parseProcess: worker,
+    importers: worker,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
     fetch: async (input) => {
       expect(String(input)).toContain("srsname=EPSG:4326");
@@ -64,7 +64,7 @@ const rows = () =>
 
 test("worker publication, public APIs and last-good inventory retention", async () => {
   expect((await poll(fixture())).error).toBeUndefined();
-  expect(worker.running).toBe(true);
+  expect(worker.children().small).toHaveLength(1);
   const before = await rows();
   expect(before).toHaveLength(4);
   for (const suffix of ["", "&canonical=1"]) {

@@ -1,13 +1,13 @@
 import { coreLog } from "@openconditions/core/server";
+import type { SlotDescriptor, SnapshotInspection } from "@openconditions/importer-contract";
 import type {
-  FeedFormat,
+  DecodedRecords,
   FeedPayloads,
-  ParseOutput,
   RecordDraft,
   SkipCounts,
   StatusOutput,
 } from "@openconditions/ingest-framework";
-import { drainSkipped, skippedRecords } from "@openconditions/ingest-framework";
+import { skippedRecords } from "@openconditions/ingest-framework";
 import type { FlowOutput } from "@openconditions/roads";
 import { enrichReadings } from "@openconditions/roads";
 import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
@@ -27,7 +27,6 @@ import {
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
 import type { PollContext, RunResult, Sql } from "./run-types.js";
-import type { SnapshotInspection } from "./snapshot-inspection.js";
 import { getLastRowCount } from "./source-status.js";
 
 /**
@@ -178,23 +177,25 @@ async function finishBoundPublication(poll: PollContext, summary: WriteSummary):
   poll.steps.lap("bind");
 }
 
-/** Dispatches a parsed poll to the finisher matching its format kind. */
+/** Dispatches a decoded poll to the finisher matching its slot's kind. */
 export function finishPoll(
   poll: PollContext,
-  format: FeedFormat,
-  parse: ParseOutput,
+  slot: SlotDescriptor,
+  parse: DecodedRecords,
   options: {
     heldPayload: boolean;
+    /** What the reader left unread, by reason. */
+    skipped: SkipCounts;
     snapshotInspection?: SnapshotInspection;
     dwdStationPayloads?: FeedPayloads;
   },
 ): Promise<RunResult> {
   poll.deps.acquisitionCheck?.();
-  const skipped = drainSkipped(poll.src.id);
-  if (format.kind === "features") {
+  const { skipped } = options;
+  if (slot.kind === "features") {
     return finishFeaturePoll(poll, parse, options.heldPayload, skipped, options.dwdStationPayloads);
   }
-  return format.kind === "measurements"
+  return slot.kind === "measurements"
     ? finishFlowPoll(
         poll,
         {
@@ -203,7 +204,7 @@ export function finishPoll(
           situations: parse.situations,
           ...(parse.featuresComplete === true ? { featuresComplete: true } : {}),
         },
-        format,
+        slot,
         skipped,
       )
     : finishEventPoll(poll, parse, options.snapshotInspection, skipped);
@@ -216,7 +217,7 @@ export function finishPoll(
  */
 async function finishEventPoll(
   poll: PollContext,
-  parse: ParseOutput,
+  parse: DecodedRecords,
   inspection: SnapshotInspection | undefined,
   skipped: SkipCounts,
 ): Promise<RunResult> {
@@ -353,13 +354,13 @@ async function finishEventPoll(
 async function finishFlowPoll(
   poll: PollContext,
   parse: FlowOutput,
-  format: Pick<FeedFormat, "mayBeEmpty" | "restatesTransient" | "atomicMeasurements">,
+  slot: Pick<SlotDescriptor, "mayBeEmpty" | "restatesTransient" | "atomicMeasurements">,
   skipped: SkipCounts,
 ): Promise<RunResult> {
-  if (format.atomicMeasurements && skippedRecords(skipped) > 0) {
+  if (slot.atomicMeasurements && skippedRecords(skipped) > 0) {
     return fail(poll, "error", "atomic measurements: malformed source records");
   }
-  const mayBeEmpty = format.mayBeEmpty === true;
+  const mayBeEmpty = slot.mayBeEmpty === true;
   const { src, deps } = poll;
   let output = parse;
   // Best-effort: a baseline-load failure must never throw away a good fetch —
@@ -418,8 +419,8 @@ async function finishFlowPoll(
       output: stamped,
       situationsComplete: baselinesLoaded,
       featuresComplete: output.featuresComplete === true,
-      restatesTransient: format.restatesTransient === true && poll.statesComplete,
-      atomic: format.atomicMeasurements === true,
+      restatesTransient: slot.restatesTransient === true && poll.statesComplete,
+      atomic: slot.atomicMeasurements === true,
       rejected: skippedRecords(skipped),
       ...publicationInput(poll, skipped),
     });
@@ -463,7 +464,7 @@ async function finishFlowPoll(
  */
 async function finishFeaturePoll(
   poll: PollContext,
-  parse: ParseOutput,
+  parse: DecodedRecords,
   heldPayload: boolean,
   skipped: SkipCounts,
   dwdStationPayloads?: FeedPayloads,
@@ -645,7 +646,7 @@ function skipNote(skipped: SkipCounts): string {
 
 /** Bounded per-run counts for a complete-snapshot source. */
 function snapshotCounts(
-  accounting: NonNullable<ParseOutput["records"]>,
+  accounting: NonNullable<DecodedRecords["records"]>,
   unplacedSituations: readonly string[],
   written: readonly RecordDraft[],
 ): NonNullable<RunResult["snapshot"]> {

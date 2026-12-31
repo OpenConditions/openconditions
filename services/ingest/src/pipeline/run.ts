@@ -1,24 +1,23 @@
 import { deserialize, serialize } from "node:v8";
 import { coreLog, type RawTier } from "@openconditions/core/server";
-import type {
-  CatalogFeed,
-  ParseContext,
-  ParseOutput,
-  PayloadDigest,
-} from "@openconditions/ingest-framework";
+import type { Facts } from "@openconditions/importer-contract";
 import {
-  drainSkipped,
+  type CatalogFeed,
   feedSecretValues,
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
 import { assertPermitted } from "../acquisition/permit.js";
-import { formatOf } from "../domains.js";
+import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
+import { ImporterError } from "../importers/child-process.js";
+import type { Compiled, DecodeResult } from "../importers/decode.js";
+import { importers as sharedImporters } from "../importers/installed.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { acquisitionBudget } from "./acquisition-budget.js";
 import { bodyStreamFrom } from "./body-stream.js";
+import { endpointUrls } from "./facts.js";
 import { runGeonet } from "./geonet.js";
 import { runJma } from "./jma-run.js";
 import { fetchStreamedBody, type StreamedBody, streamFeed } from "./measured-data.js";
@@ -58,8 +57,8 @@ export {
  *      reference endpoints' own cadence.
  *   2. Fetch every data endpoint that is due (gunzip transparently), or
  *      stream the main endpoint when the format reads it as a stream.
- *   3. Parse the latest payloads of every data endpoint through the feed's
- *      format into record drafts.
+ *   3. Decode the latest payloads of every data endpoint into record drafts,
+ *      with the reader installed for the feed's format, in a child process.
  *   4. Resolve any OpenLR-only situations via the map-match service.
  *   5. Write the drafts as one complete snapshot: a situations format's
  *      situations, or a measurements format's sites, readings and derived
@@ -98,7 +97,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       now: deps.now,
       model: writeModel(deps.model),
       raw: deps.raw,
-      parseProcess: deps.parseProcess,
+      ...(deps.importers ? { importers: deps.importers } : {}),
     });
   }
   if (src.format === "smhi-metobs" && src.disabled) {
@@ -109,11 +108,9 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       error: `SMHI qualification gate: ${src.disabled.reason}`,
     };
   }
+  const slot = slotOf(src);
   const priorRoles =
-    (formatOf(src).atomicCandidate ||
-      formatOf(src).atomicMeasurements ||
-      src.format === "smhi-metobs") &&
-    deps.roles
+    (slot.atomicCandidate || slot.atomicMeasurements || src.format === "smhi-metobs") && deps.roles
       ? (deserialize(serialize(deps.roles)) as RoleState)
       : undefined;
   const restoreRoles = () => {
@@ -122,7 +119,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       for (const key of Object.keys(deps.roles))
         delete (deps.roles as unknown as Record<string, unknown>)[key];
       Object.assign(deps.roles, priorRoles);
-      if (formatOf(src).atomicMeasurements) deps.roles.failing = failing;
+      if (slot.atomicMeasurements) deps.roles.failing = failing;
     }
   };
   const attemptAt = deps.now();
@@ -146,7 +143,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     if (src.format === "jma-xml") return await runJma(src, deps, attempt);
     const accepted = deps.roles;
     const candidate =
-      accepted && formatOf(src).transactionalRoles
+      accepted && slot.transactionalRoles
         ? {
             ...accepted,
             lastFetchedAt: { ...accepted.lastFetchedAt },
@@ -186,7 +183,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     if (
       result.error ||
       result.outcome === "partial" ||
-      (formatOf(src).atomicMeasurements && (result.rejected ?? 0) > 0)
+      (slot.atomicMeasurements && (result.rejected ?? 0) > 0)
     )
       restoreRoles();
     return result;
@@ -227,12 +224,13 @@ async function runAttempt(
   // every poll fact recorded after it (the raw-payload
   // identity an archived blob will be filed under).
   const statusState: AttemptStatusState = { sourceClockNetworkValidated: false };
-  const format = formatOf(src);
+  const slot = slotOf(src);
+  const importers = deps.importers ?? sharedImporters();
   const recordStatus = async (update: SourceStatusUpdate) => {
     await upsertSourceStatus(deps.sql, src.id, {
       ...update,
-      ...(format.sourceClock ? { attemptAt } : {}),
-      ...(format.sourceClock
+      ...(slot.sourceClock ? { attemptAt } : {}),
+      ...(slot.sourceClock
         ? { publicationFresh: false, networkValidated: statusState.sourceClockNetworkValidated }
         : {}),
       attemptId,
@@ -254,38 +252,37 @@ async function runAttempt(
   // one guarded, authorized fetch per role; the scheduler passes undici's fetch.
   const env = deps.env ?? process.env;
   const fetchFor = (role: string) => feedFetch(src, { ...deps, env }, role);
-  if (format.acquisitionBlockedReason) {
-    const error = format.acquisitionBlockedReason;
+  // Nothing is asked of a publisher whose answer could not be decoded.
+  if (slot.acquisitionBlocked) {
+    const error = slot.acquisitionBlocked;
     await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
     return { count: 0, durationMs: Date.now() - start, error };
   }
-  if (format.acquisitionBlocked) throw new Error(format.acquisitionBlocked);
+  try {
+    await importers.artifact(`${src.domain}/${slot.family}`);
+  } catch (err) {
+    return failAttemptStage("parse", src, env, start, recordStatus, err);
+  }
   const teeFor = (c: RawCaptureTarget | undefined): StreamTeeFactory =>
     c ? archivingTee(c.archive, c.meta) : digestOnlyTee;
-
-  // Discard whatever a PREVIOUS run left behind. Most failure paths below return
-  // before the drain at the end, so without this reset a run that parsed and then
-  // failed (shrink tripwire, fan-out threshold, write error) would carry its count
-  // into the next successful run and report the two summed — reading as a sudden
-  // doubling of the loss rather than the same loss counted twice.
-  drainSkipped(src.id);
 
   // Load the reference data (a site table, a station registry) before the feed
   // fetch, so the streaming path has its join map ready. Each loads on its
   // endpoint's own cadence, through the same guarded fetch as the feed.
-  const reference: Record<string, unknown> = {};
+  const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(src.endpoints)) {
     if (endpoint.decoder === undefined) continue;
-    const data = await loadReference(
+    const table = await loadReference(
       src,
       role,
       fetchFor(role),
       Date.now,
       teeFor(referenceCapture),
       env,
+      importers,
     );
-    if (data !== undefined) {
-      reference[role] = data;
+    if (table !== undefined) {
+      reference[role] = { decoder: endpoint.decoder, table };
       continue;
     }
     // A COLD failure of reference data the feed declares (none ever loaded,
@@ -299,12 +296,10 @@ async function runAttempt(
   }
   steps.lap("reference");
 
-  const payloadEvidence: Record<string, readonly PayloadDigest[]> = {};
-  const ctx: ParseContext = {
+  const facts: Facts = {
     fetchedAt: attemptAt,
     cadenceSec: src.cadenceSec,
-    reference,
-    payloadEvidence,
+    endpointUrls: endpointUrls(src, env),
   };
 
   const buildPollContext = (opts: {
@@ -331,19 +326,21 @@ async function runAttempt(
     ...(opts.warning ? { warning: opts.warning } : {}),
     statesComplete: opts.statesComplete,
     offersLeftOut: opts.offersLeftOut,
-    atomicCandidate: format.atomicCandidate === true,
+    atomicCandidate: slot.atomicCandidate === true,
     ...(opts.smnWindow ? { smnWindow: opts.smnWindow } : {}),
   });
 
-  if (format.stream) {
+  if (slot.modes.includes("stream")) {
     // A payload too large to buffer decoded (NDW's 70 MB DATEX flow document):
-    // download it gzipped, then gunzip → SAX. An HTTP error names the URL with
-    // the feed's secrets scrubbed, path included.
-    const { stream } = format;
+    // download it gzipped, then pass it on as it is gunzipped. An HTTP error
+    // names the URL with the feed's secrets scrubbed, path included.
     const secrets = feedSecretValues(src, env);
     const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
     const failStream = (err: unknown) =>
       failAttemptStage("stream", src, env, start, recordStatus, err);
+    const noteOutdated = (roles: readonly string[] = []) => {
+      for (const role of roles) referenceOutdated(src, role);
+    };
     let body: StreamedBody;
     try {
       body = await fetchStreamedBody(src, bodyStreamFrom(fetchFor("main"), redact), deps.now, env);
@@ -353,28 +350,29 @@ async function runAttempt(
     }
     const parseAndFinish = async (): Promise<RunResult> => {
       steps.lap("gate");
-      let parsed: ParseOutput;
+      let decoded: DecodeResult;
       try {
         const streamed = await streamFeed(
+          importers,
           src,
-          stream,
           body,
-          // Added here only: the context of a poll that is parsed in the child process is plain data.
-          { ...ctx, referenceOutdated: (role) => referenceOutdated(src, role, env) },
+          { facts, reference, ...(deps.signal ? { signal: deps.signal } : {}) },
           teeFor(feedCapture),
         );
         statusState.payloadHashes = [streamed.payload.sha256];
         if (deps.roles) deps.roles.lastFetchedAt["main"] = Date.parse(attemptAt);
-        parsed = streamed.output;
+        decoded = streamed.decoded;
+        noteOutdated(decoded.output.referenceOutdated);
         steps.lap("stream");
       } catch (err) {
+        if (err instanceof ImporterError) noteOutdated(err.referenceOutdated);
         return failStream(err);
       }
       return finishPoll(
         buildPollContext({ captureEvidence: true, statesComplete: true, offersLeftOut: false }),
-        format,
-        parsed,
-        { heldPayload: true },
+        slot,
+        decoded.output,
+        { heldPayload: true, skipped: decoded.skipped },
       );
     };
     // As for a buffered payload, the drafts stay on the heap until their write
@@ -389,15 +387,14 @@ async function runAttempt(
 
   const fetched = await fetchDataRoles({
     src,
-    format,
+    slot,
     deps,
     env,
     due,
     attemptAt,
     start,
     httpDeadline,
-    ctx,
-    payloadEvidence,
+    facts,
     ...(feedCapture ? { feedCapture } : {}),
     statusState,
     recordStatus,
@@ -408,8 +405,9 @@ async function runAttempt(
 
   return parseAndFinishRoles({
     src,
-    format,
+    slot,
     deps,
+    importers,
     attempt,
     steps,
     due,
@@ -417,7 +415,7 @@ async function runAttempt(
     fresh: fetched.fresh,
     ...(fetched.keptRoles ? { keptRoles: fetched.keptRoles } : {}),
     reference,
-    ctx,
+    facts,
     ...(fetched.smnRetrieval !== undefined ? { smnRetrieval: fetched.smnRetrieval } : {}),
     buildPollContext: (smnWindow) =>
       buildPollContext({

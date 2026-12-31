@@ -10,9 +10,9 @@ import Fastify from "fastify";
 import { expect, test } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { createParseProcess } from "../pipeline/parse-process.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 const fixture = (n: string) =>
   readFileSync(
@@ -35,7 +35,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     ).url,
   };
   const db = await createTestDatabase();
-  let child = createParseProcess({ minBytes: 0 });
+  let child = testImporters();
   const app = Fastify();
   let clock = "2026-11-09T16:40:18.421Z";
   let mode = "cold";
@@ -45,7 +45,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     runSource(feed, {
       sql: db.sql,
       roles,
-      parseProcess: child,
+      importers: child,
       now: () => clock,
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       model: { registry, instanceId: "test.local" },
@@ -145,7 +145,7 @@ test("national FMI capture survives ordinary guarded acquisition, native child, 
     expect((await run()).error).toBeDefined();
     expect(JSON.stringify(roles)).toBe(accepted);
     await child.close();
-    child = createParseProcess({ minBytes: 0 });
+    child = testImporters();
     mode = "identical";
     clock = "2026-11-09T17:24:00Z";
     expect((await run()).error).toBeUndefined();

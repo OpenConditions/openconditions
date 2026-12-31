@@ -9,10 +9,11 @@ import Fastify from "fastify";
 import { expect, it, onTestFinished } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { createParseProcess, type ParseProcess } from "../pipeline/parse-process.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
 import { checkSmnWindow, smnMessages } from "../pipeline/smn-messages.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 // Recorded HTTP replay: no provider traffic and no synthetic provider messages.
 const dir = new URL(
@@ -31,7 +32,7 @@ function replayPoll(
   db: TestDatabase,
   registry: ReturnType<typeof buildRegistry>,
   feed: CatalogFeed,
-  parseProcess: ParseProcess,
+  importers: ImporterRunner,
   fetch: typeof globalThis.fetch,
 ) {
   // Replay removes the network pacer. Provider pacing is measured in the capture receipt.
@@ -44,7 +45,7 @@ function replayPoll(
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       model: { registry, instanceId: "test.local" },
       roles: createRoleState(),
-      parseProcess,
+      importers,
     },
   );
 }
@@ -52,7 +53,7 @@ function replayPoll(
 it("publishes all independent current captured variants as partial scope with lossless durable originals", async () => {
   const db = await createTestDatabase();
   onTestFinished(() => db.close());
-  let parser = createParseProcess({ minBytes: 1 });
+  let parser = testImporters();
   const registry = buildRegistry(productionModules);
   const app = Fastify();
   const feed = repoFeed("ar-smn-alerts");
@@ -87,7 +88,7 @@ it("publishes all independent current captured variants as partial scope with lo
         : new Response(seed.body)) as typeof globalThis.fetch;
     const seedResult = await replayPoll(db, registry, feed, parser, seedFetch);
     expect(seedResult.error).toBeUndefined();
-    expect(parser.running).toBe(true);
+    expect(parser.children().small).toHaveLength(1);
     const before =
       await db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     expect(before).toHaveLength(1);
@@ -167,7 +168,7 @@ it("publishes all independent current captured variants as partial scope with lo
     expect(await db.sql`SELECT 1 FROM conditions.observation`).toHaveLength(0);
     const staleWindow = await smnMessages(db.sql, feed, [], at);
     await parser.close();
-    parser = createParseProcess({ minBytes: 1 });
+    parser = testImporters();
     const replay = await replayPoll(db, registry, feed, parser, fetch);
     expect(replay.error).toBeUndefined();
     await expect(
@@ -228,7 +229,7 @@ for (const order of [
   it(`retains both byte variants and canonical records across restart and mutation poll ${order.join(" -> ")}`, async () => {
     const db = await createTestDatabase();
     onTestFinished(() => db.close());
-    let parser = createParseProcess({ minBytes: 1 });
+    let parser = testImporters();
     const registry = buildRegistry(productionModules);
     const feed = repoFeed("ar-smn-alerts");
     const app = Fastify();
@@ -270,7 +271,7 @@ for (const order of [
       expect(JSON.parse(apiBefore.body).records).toHaveLength(1);
       // A new parser and fresh role state ensure the protection is durable, not process memory.
       await parser.close();
-      parser = createParseProcess({ minBytes: 1 });
+      parser = testImporters();
       expect((await tick()).error).toBeUndefined();
       expect(await durable()).toEqual(stored);
       body = originals[1]!;
@@ -365,7 +366,7 @@ it.each(["severity", "grouped-event"])(
   async (mode) => {
     const db = await createTestDatabase();
     onTestFinished(() => db.close());
-    const parser = createParseProcess({ minBytes: 1 });
+    const parser = testImporters();
     const registry = buildRegistry(productionModules);
     const feed = repoFeed("ar-smn-alerts");
     const original = readFileSync(new URL("ar-000.xml", dir), "utf8");
