@@ -1,0 +1,213 @@
+import { decodersOf, slotFacts } from "@openconditions/importer-contract";
+import type { DecodedRecords } from "@openconditions/ingest-framework";
+import { afterAll, describe, expect, it } from "vitest";
+import { INGEST_DOMAINS } from "../domains.js";
+import { runAuxiliary } from "../importers/auxiliary.js";
+import type { DecodeResult } from "../importers/decode.js";
+import { planGeneration } from "../importers/plan.js";
+import { AUXILIARY, SLOTS } from "../importers/registry.js";
+import { stampAttribution } from "../pipeline/publish.js";
+import { REPO_CATALOG } from "./helpers/catalog.js";
+import { readCompiled, testImporters } from "./helpers/importers.js";
+import { bodyOf, feedOf, given, ledgerRun, readTable } from "./helpers/ledger-run.js";
+import type { Call, SlotEntry } from "./ledger/entry.js";
+import { AUXILIARY_LEDGER, SLOT_LEDGER } from "./ledger/ledger.js";
+
+/**
+ * Nothing a source answers with is read outside a built importer, and nothing a
+ * built importer serves goes untried. The ledger beside this test says what
+ * there is; here every entry is run against the artifact built from the working
+ * tree, once with a fixture and once with a sign-in page in place of each body.
+ * What a format does with a record it cannot use is the skip gate's to show.
+ */
+
+const runner = testImporters();
+afterAll(() => runner.close());
+
+const entries = Object.entries(SLOT_LEDGER);
+const callable = entries.filter((e): e is [string, SlotEntry & { full: Call }] => !!e[1].full);
+const SIGN_IN = Buffer.from("<!doctype html><html><body>Please sign in</body></html>");
+/** The same roles, each with a page that is no data. */
+const refused = (payloads: Call["payloads"]): Call["payloads"] =>
+  Object.fromEntries(Object.keys(payloads).map((role) => [role, SIGN_IN]));
+
+/** A body that is no answer fails the decode, or gives nothing that could be published. */
+async function expectNothing(run: Promise<DecodeResult>): Promise<void> {
+  const settled = await run.then(
+    ({ output }) => given(output),
+    () => ({}),
+  );
+  expect(settled).toEqual({});
+}
+
+/** What a publication does with a decode's records before it writes them: it accepts every one. */
+function expectPublishable(key: string, entry: SlotEntry, output: DecodedRecords, call: Call) {
+  const feed = feedOf(key, call.feed);
+  const classes = Object.keys(given(output));
+  if (entry.kind === "situations") expect(classes).toEqual(["situations"]);
+  if (entry.kind === "features") expect(classes).not.toContain("situations");
+  for (const draft of [...output.situations, ...output.features, ...output.observations]) {
+    expect(String(draft["id"])).toContain(feed.id);
+    expect(() => stampAttribution(draft, feed)).not.toThrow();
+  }
+}
+
+describe("the ledger", () => {
+  it("has every slot of the registry and no other", () => {
+    expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...SLOTS.keys()].sort());
+  });
+
+  it("says of each slot what its descriptor says", () => {
+    const declared = [...SLOTS].map(([key, slot]) => [
+      key,
+      {
+        kind: slot.kind,
+        delivery: slotFacts(slot).delivery,
+        modes: slot.modes.filter((mode) => mode !== "cell" && mode !== "full").sort(),
+        decoders: decodersOf(slot).length > 0,
+      },
+    ]);
+    const entered = entries.map(([key, entry]) => [
+      key,
+      {
+        kind: entry.kind,
+        delivery: entry.delivery ?? "roles",
+        modes: [...(entry.status ? ["status"] : []), ...(entry.stream ? ["stream"] : [])],
+        decoders: entry.full?.tables !== undefined,
+      },
+    ]);
+    expect(Object.fromEntries(entered)).toEqual(Object.fromEntries(declared));
+  });
+
+  it("runs every slot but the ones another task still converts", () => {
+    const open = entries.filter(([, entry]) => entry.full === undefined);
+    expect(open.map(([key]) => key).sort()).toEqual([
+      "hazards/geonet",
+      "hazards/jma-xml",
+      "hazards/nsw-rfs",
+    ]);
+    for (const [, entry] of open) expect(entry.pending).toMatch(/^SESSION TASK: /);
+  });
+
+  it("knows the six slots no approved feed uses", () => {
+    const used = new Set(REPO_CATALOG.feeds.map(({ domain, format }) => `${domain}/${format}`));
+    const unused = entries.filter(([, entry]) => entry.candidate === false).map(([key]) => key);
+    expect(unused.sort()).toEqual([...SLOTS.keys()].filter((key) => !used.has(key)).sort());
+    expect(unused).toHaveLength(6);
+  });
+
+  it("has every reference decoder, auxiliary operation and catalogue resolver", () => {
+    const decoders = [...SLOTS].flatMap(([key, slot]) =>
+      decodersOf(slot).map((d) => `${key} ${d}`),
+    );
+    const entered = callable.flatMap(([key, { full }]) => [
+      ...Object.values(full.tables ?? {}).map(({ decoder }) => `${key} ${decoder}`),
+      ...Object.keys(OTHER_DECODERS).filter((name) => name.startsWith(`${key} `)),
+    ]);
+    expect(entered.sort()).toEqual(decoders.sort());
+    expect(entered).toHaveLength(9);
+    expect(Object.keys(AUXILIARY_LEDGER).sort()).toEqual([...AUXILIARY.values()].sort());
+    const resolvers = INGEST_DOMAINS.flatMap(({ resolvers = [] }) => resolvers.map(({ id }) => id));
+    expect(
+      Object.values(AUXILIARY_LEDGER)
+        .flatMap(({ resolver }) => resolver ?? [])
+        .sort(),
+    ).toEqual(resolvers.sort());
+  });
+});
+
+/** Decoders a slot has beside the one its ledger call reads its table with. */
+const OTHER_DECODERS: Readonly<Record<string, { feed: string; document: Buffer }>> = {
+  "roads/datex2-measured france-comptage-csv": {
+    feed: "fr-dir-flow",
+    // Lambert 93 metres near Paris; the last five columns hold the line's ends and a code.
+    document: Buffer.from(
+      "code_pme;x_deb;y_deb;x_fin;y_fin;code\nMXX1.a1;652000;6862000;652100;6862100;1\n",
+    ),
+  },
+};
+
+// The first call of a family builds its artifact.
+describe("a built importer", { timeout: 60_000 }, () => {
+  it.each(callable)(
+    "%s reads its fixture, and nothing out of a sign-in page",
+    async (key, entry) => {
+      const { full, status, stream } = entry;
+      const run = await ledgerRun(runner, key, entry);
+      const whole = await run.full();
+      expect(given(whole.output)).toEqual(full.gives);
+      expectPublishable(key, entry, whole.output, full);
+      await expectNothing(run.full(refused(full.payloads)));
+
+      if (stream) {
+        expect(given((await run.stream()).output)).toEqual(full.gives);
+        await expectNothing(run.stream(SIGN_IN));
+        const document = bodyOf(full.payloads["main"] as string);
+        const half = document.subarray(0, document.length / 2);
+        await expect(run.stream(half)).rejects.toThrow();
+      }
+      if (status) {
+        const index = whole.statusIndex;
+        if (index === undefined) throw new Error(`${key} gave no index to place its states`);
+        const live = await run.status(index);
+        expect(given(live.output)).toEqual(status.gives);
+        expect(live.output.features).toEqual([]);
+        await expectNothing(run.status(index, refused(status.payloads)));
+      }
+      for (const [role, { decoder }] of Object.entries(full.tables ?? {})) {
+        const garbage = readTable(runner, run.feed, full.at, role, { decoder, document: SIGN_IN });
+        // A table nothing can be placed by is as good as none.
+        const table = await garbage.catch(() => undefined);
+        expect(table?.digest).not.toBe(run.tables[role]?.table.digest);
+      }
+    },
+  );
+
+  it.each(Object.entries(OTHER_DECODERS))("%s reads a table", async (name, { feed, document }) => {
+    const [key, decoder] = name.split(" ") as [string, string];
+    const table = await readTable(runner, feedOf(key, feed), "2026-07-31T12:00:00Z", "sites", {
+      decoder,
+      document,
+    });
+    expect(readCompiled<Map<string, unknown>>(table).size).toBe(1);
+  });
+
+  it.each([...AUXILIARY])("$id is served, and refuses a sign-in page", async (operation, key) => {
+    const { body, arguments: args = {}, gives } = AUXILIARY_LEDGER[key]!;
+    const items = await runAuxiliary(runner, operation, { body: bodyOf(body), arguments: args });
+    expect(items).toHaveLength(gives);
+    const none = await runAuxiliary(runner, operation, { body: SIGN_IN, arguments: args }).catch(
+      () => [],
+    );
+    expect(none).toEqual([]);
+  });
+
+  it("plans the files of a generation from its index, and nothing from another", async () => {
+    const { full } = SLOT_LEDGER["charging/pun"]!;
+    const feed = feedOf("charging/pun", full!.feed);
+    const [index, file] = full!.payloads["main"] as Buffer[];
+    const plan = (body: Buffer) => planGeneration(runner, feed, body, full!.at);
+    expect(await plan(index!)).toEqual({
+      operations: [
+        {
+          operation: "file",
+          arguments: {
+            key: "pun/092090.json",
+            size: file!.length,
+            md5: expect.stringMatching(/^[0-9a-f]{32}$/),
+            generation: "2026-11-06T07:08:53Z",
+          },
+        },
+      ],
+    });
+    await expect(plan(SIGN_IN)).rejects.toThrow();
+    const listing = JSON.parse(index!.toString()) as {
+      sources: { pun: { files: { key: string }[] } };
+    };
+    listing.sources.pun.files[0]!.key = "pun/../../secret.json";
+    await expect(plan(Buffer.from(JSON.stringify(listing)))).rejects.toThrow();
+    await expect(
+      planGeneration(runner, feedOf("charging/irve", "fr-irve-charging"), index!, full!.at),
+    ).rejects.toThrow(/plans no requests/);
+  });
+});
