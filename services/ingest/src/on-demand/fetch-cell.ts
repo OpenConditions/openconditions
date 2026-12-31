@@ -24,7 +24,7 @@ import {
   type WorkPermit,
   WorkSuperseded,
 } from "../authority/permit.js";
-import { domainOf } from "../domains.js";
+import { domainOf, slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { decode } from "../importers/decode.js";
@@ -330,6 +330,7 @@ async function fetchAndWrite(
         role,
         guardedFeedFetch({ ...deps, egress }, endpoint?.timeoutSec),
         {
+          slot: slotOf(feed),
           resolvers: domainOf(feed).resolvers,
           interpret: interpretWith(deps.importers ?? sharedImporters()),
           env,

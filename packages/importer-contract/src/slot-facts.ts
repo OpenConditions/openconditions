@@ -2,6 +2,7 @@ import {
   type CompletenessFacts,
   decodersOf,
   type RetentionFacts,
+  type RoleDescriptor,
   type SlotDescriptor,
 } from "./slots.js";
 
@@ -75,23 +76,24 @@ function detailOf(slot: SlotDescriptor): Detail[] {
   return [
     "inventory",
     ...((slot.produces?.properties.length ?? 0) > 0 ? (["state"] as const) : []),
-    ...(slot.produces?.kinds.some((kind) => kind.endsWith("_tariff") || kind.endsWith("_price")) ||
+    ...(slot.produces?.kinds.some((kind) => /_(?:tariff|rate)$/.test(kind)) ||
     Object.values(slot.roles).some((role) => role.offers)
       ? (["offers"] as const)
       : []),
   ];
 }
 
+function updateOf(role: RoleDescriptor): RoleUpdate {
+  if (role.accumulatesSince !== undefined) return "changes";
+  if (role.status !== true) return "snapshot";
+  return role.states === "whole" ? "whole-states" : "some-states";
+}
+
 function updatesOf(slot: SlotDescriptor): Record<string, RoleUpdate> {
   return Object.fromEntries(
-    Object.entries(slot.roles).flatMap(([name, role]) => {
-      if (role.decoders !== undefined) return [];
-      if (role.accumulatesSince !== undefined) return [[name, "changes" as const]];
-      if (role.status !== true) return [[name, "snapshot" as const]];
-      return [
-        [name, role.states === "whole" ? ("whole-states" as const) : ("some-states" as const)],
-      ];
-    }),
+    Object.entries(slot.roles)
+      .filter(([, role]) => role.decoders === undefined)
+      .map(([name, role]) => [name, updateOf(role)]),
   );
 }
 

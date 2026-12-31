@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogResolver, ChildFeed, InterpretRegistry } from "../catalog/resolvers.js";
 import type { CatalogFeed, FeedEndpoint } from "../catalog/types.js";
@@ -1460,12 +1461,23 @@ describe("payload digests", () => {
   });
 });
 
-describe("Caltrans transport freshness", () => {
+/** A slot whose records may be shown no longer than their answer counts as fresh. */
+const aged: SlotDescriptor = {
+  id: "aged",
+  family: "aged",
+  kind: "features",
+  products: ["signs"],
+  modes: ["full"],
+  roles: { main: { required: true } },
+  shownWhile: "http-fresh",
+};
+
+describe("records shown while their answer is fresh", () => {
   const at = Date.parse("2026-11-07T08:00:00Z");
   const feed = makeFeed(
     "caltrans-age",
     { url: "https://example.test/cms" },
-    { format: "caltrans-cms", freshnessWindowSec: 900 },
+    { freshnessWindowSec: 900 },
   );
   it.each([
     [{ age: "900" }, "stale response"],
@@ -1482,17 +1494,21 @@ describe("Caltrans transport freshness", () => {
     const response = new Response(new ReadableStream({ cancel }), {
       headers: { ...headers, etag: '"old"' },
     });
-    await expect(fetchEndpoint(feed, "main", async () => response, { state, at })).rejects.toThrow(
-      new Error(`Caltrans transport freshness: ${reason}`),
-    );
+    await expect(
+      fetchEndpoint(feed, "main", async () => response, { slot: aged, state, at }),
+    ).rejects.toThrow(new Error(`HTTP freshness: ${reason}`));
     expect(cancel).toHaveBeenCalledOnce();
     expect(state.conditional.size).toBe(0);
   });
   it("preserves the freshness error when there is no body", async () => {
     const response = new Response(null, { headers: { age: "bad" } });
     await expect(
-      fetchEndpoint(feed, "main", async () => response, { state: createFetchState(), at }),
-    ).rejects.toThrow(new Error("Caltrans transport freshness: malformed Age"));
+      fetchEndpoint(feed, "main", async () => response, {
+        slot: aged,
+        state: createFetchState(),
+        at,
+      }),
+    ).rejects.toThrow(new Error("HTTP freshness: malformed Age"));
   });
   it("requests revalidation and caps accepted age without using Last-Modified", async () => {
     let request: RequestInit | undefined;
@@ -1509,7 +1525,7 @@ describe("Caltrans transport freshness", () => {
           },
         });
       }) as typeof fetch,
-      { state: createFetchState(), at },
+      { slot: aged, state: createFetchState(), at },
     );
     expect(new Headers(request?.headers).get("cache-control")).toBe("no-cache");
     expect(result).toMatchObject({
@@ -1524,12 +1540,12 @@ it.each([
   [{ age: "899" }, "2026-11-07T08:00:01.000Z"],
   [{ date: "Sat, 07 Nov 2026 09:00:00 GMT" }, "2026-11-07T08:15:00.000Z"],
   [{ "last-modified": "Wed, 01 Jan 2020 00:00:00 GMT" }, "2026-11-07T08:15:00.000Z"],
-])("bounds Caltrans response %j", async (headers, expiry) => {
+])("bounds an aged response %j", async (headers, expiry) => {
   const result = await fetchEndpoint(
-    makeFeed("age-bound", { url: "https://example.test/cms" }, { format: "caltrans-cms" }),
+    makeFeed("age-bound", { url: "https://example.test/cms" }),
     "main",
     (async () => new Response("ok", { headers })) as typeof fetch,
-    { state: createFetchState(), at: Date.parse("2026-11-07T08:00:00Z") },
+    { slot: aged, state: createFetchState(), at: Date.parse("2026-11-07T08:00:00Z") },
   );
   expect(result.status).toBe("fetched");
   if (result.status === "fetched")
@@ -1537,7 +1553,7 @@ it.each([
       100,
     );
 });
-it("keeps the transport policy scoped to CMS", async () => {
+it("keeps that policy to the slots that ask for it", async () => {
   const result = await fetchEndpoint(
     makeFeed("other-feed", { url: "https://example.test/other" }),
     "main",

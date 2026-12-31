@@ -61,7 +61,10 @@ test("GeoFA combines the caller cancellation with its own deadline", async () =>
     "main",
     async (_, init) => {
       signal = init?.signal ?? undefined;
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      // Answers only once it was cancelled, as a slow transport does.
+      await new Promise<void>((resolve) =>
+        signal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
       return response([]);
     },
     { signal: controller.signal, state: createFetchState() },

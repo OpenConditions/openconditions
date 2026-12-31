@@ -112,13 +112,22 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
     table: "source_confirmation",
     values: ["situation", "feature", "offer", "state", "transient"],
   },
-  ingest_role_lease_role_check: { table: "ingest_role_lease", values: ["primary", "heavy"] },
-  dispatch_reservation_role_check: { table: "dispatch_reservation", values: ["primary", "heavy"] },
+  ingest_role_lease_role_check: {
+    table: "ingest_role_lease",
+    values: ["primary", "heavy", "operator"],
+  },
+  dispatch_reservation_role_check: {
+    table: "dispatch_reservation",
+    values: ["primary", "heavy", "operator"],
+  },
   raw_purge_role_check: { table: "raw_purge", values: ["primary", "heavy"] },
-  source_poll_attempt_role_check: { table: "source_poll_attempt", values: ["primary", "heavy"] },
+  source_poll_attempt_role_check: {
+    table: "source_poll_attempt",
+    values: ["primary", "heavy", "operator"],
+  },
   source_poll_attempt_purpose_check: {
     table: "source_poll_attempt",
-    values: ["poll", "cell", "baseline", "auxiliary"],
+    values: ["poll", "cell", "baseline", "auxiliary", "operator"],
   },
 };
 

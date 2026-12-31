@@ -64,6 +64,22 @@ describe("defineDomain", () => {
       /accumulates since status/,
     ],
     [
+      "whole states of a role that lists changes",
+      {
+        modes: ["full", "status"],
+        roles: {
+          main: { required: true },
+          s: { required: true, status: true, states: "whole", accumulatesSince: "main" },
+        },
+      },
+      /never lists every state/,
+    ],
+    ["an empty answer of events", { completeness: { empty: "answer" } }, /only measurements/],
+    ["restated events", { transient: "restated" }, /only measurements/],
+    ["qualified events", { completeness: { absence: "qualified" } }, /only features/],
+    ["events that cohere", { coherent: true }, /only features/],
+    ["a generation without its files", { delivery: "generation" }, /operation file/],
+    [
       "a state version it cannot read back",
       { state: { version: 2, reads: [1], maxBytes: 1 } },
       /state/,
