@@ -1,7 +1,7 @@
 import { createHash, type Hash } from "node:crypto";
 import type { ArtifactName, ChildMessage, Done, InvocationLimits } from "./messages.js";
 import { ProtocolError } from "./protocol.js";
-import type { RecordClass } from "./slots.js";
+import type { ResultClass } from "./slots.js";
 
 /** An opaque result of a decode, which the host keeps and sends back by digest. */
 export interface OpaqueArtifact {
@@ -13,7 +13,7 @@ export interface ExchangeOptions {
   invocation: string;
   /** The digests of the held inputs, which the child may ask for. */
   held: ReadonlySet<string>;
-  classes: ReadonlySet<RecordClass>;
+  classes: ReadonlySet<ResultClass>;
   limits: InvocationLimits;
   /** The credit the child starts with. */
   windowBytes: number;
@@ -24,7 +24,7 @@ export type ExchangeEvent =
   | { type: "need"; digests: string[] }
   /** The child took in so many bytes: the host may send as many more. */
   | { type: "credit"; bytes: number }
-  | { type: "records"; class: RecordClass; records: Record<string, unknown>[] }
+  | { type: "records"; class: ResultClass; records: Record<string, unknown>[] }
   | { type: "done"; done: Done }
   | { type: "failed"; failed: Extract<ChildMessage, { type: "failed" }> }
   | { type: "none" };
@@ -45,7 +45,7 @@ export class Exchange {
   #terminal = false;
   #outputBytes = 0;
   #records = 0;
-  readonly #counts = new Map<RecordClass, number>();
+  readonly #counts = new Map<ResultClass, number>();
   #chunks: Buffer[] = [];
   #chunkBytes = 0;
   #hash: Hash | undefined;
@@ -217,7 +217,7 @@ export class Exchange {
       throw new ProtocolError("unexpected_message", "a result inside an artifact");
     }
     const classes = new Set([...this.#counts.keys(), ...Object.keys(done.counts)]);
-    for (const cls of classes as Set<RecordClass>) {
+    for (const cls of classes as Set<ResultClass>) {
       if ((this.#counts.get(cls) ?? 0) !== (done.counts[cls] ?? 0)) {
         throw new ProtocolError(
           "count_mismatch",

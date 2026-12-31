@@ -1,4 +1,8 @@
-import { type SlotDescriptor, slotKey } from "@openconditions/importer-contract";
+import {
+  type AuxiliaryDescriptor,
+  type SlotDescriptor,
+  slotKey,
+} from "@openconditions/importer-contract";
 import type { ZodRawShape } from "zod";
 import type { CatalogResolver } from "./resolvers.js";
 import type { CatalogFeed, FeedDefinition } from "./types.js";
@@ -14,6 +18,8 @@ export interface DomainDescriptor {
   products: readonly string[];
   feedShape: ZodRawShape;
   slots: Readonly<Record<string, SlotDescriptor>>;
+  /** What the domain's importers read beside its feeds, by id. */
+  auxiliary?: Readonly<Record<string, AuxiliaryDescriptor>>;
   /**
    * The domain's own checks of one feed as its region file writes it, beyond
    * what the feed shape can say (a field a format needs); one message per
@@ -64,10 +70,13 @@ function slotIssues(slot: SlotDescriptor): string[] {
 /**
  * Builds a domain from its slot list and refuses one that contradicts itself:
  * it names at least one product, every slot serves only the domain's products,
- * and no two slots share a format.
+ * and no two slots share a format, nor two auxiliary operations an id.
  */
 export function defineDomain(
-  d: Omit<DomainDescriptor, "slots"> & { slots: readonly SlotDescriptor[] },
+  d: Omit<DomainDescriptor, "slots" | "auxiliary"> & {
+    slots: readonly SlotDescriptor[];
+    auxiliary?: readonly AuxiliaryDescriptor[];
+  },
 ): DomainDescriptor {
   if (d.products.length === 0) throw new Error(`domain ${d.id} names no product`);
   const slots = new Map<string, SlotDescriptor>();
@@ -83,7 +92,18 @@ export function defineDomain(
     const [issue] = slotIssues(slot);
     if (issue !== undefined) throw new Error(`domain ${d.id}: format ${slot.id}: ${issue}`);
   }
-  return { ...d, slots: Object.fromEntries(slots) };
+  const auxiliary = new Map<string, AuxiliaryDescriptor>();
+  for (const operation of d.auxiliary ?? []) {
+    if (auxiliary.has(operation.id)) {
+      throw new Error(`domain ${d.id}: auxiliary operation ${operation.id} is declared twice`);
+    }
+    auxiliary.set(operation.id, operation);
+  }
+  return {
+    ...d,
+    slots: Object.fromEntries(slots),
+    auxiliary: Object.fromEntries(auxiliary),
+  };
 }
 
 /** A domain with its catalogue resolvers; throws when two share an id. */

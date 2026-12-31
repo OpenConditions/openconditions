@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sha256Schema } from "./facts.js";
-import { CAPABILITIES, servedSlotSchema } from "./messages.js";
+import { CAPABILITIES, servedAuxiliarySchema, servedSlotSchema } from "./messages.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 
 /** The domain and the reader package: `roads/datex2`. */
@@ -19,7 +19,8 @@ export const importerArtifactSchema = z.strictObject({
   digest: sha256Schema,
   bytes: z.int().positive(),
   capabilities: z.array(z.enum(CAPABILITIES)),
-  slots: z.array(servedSlotSchema).min(1),
+  slots: z.array(servedSlotSchema),
+  auxiliary: servedAuxiliarySchema,
   /** The vendored data the file carries, by its path in the repository. */
   data: z.array(
     z.strictObject({ path: z.string(), digest: sha256Schema, bytes: z.int().nonnegative() }),

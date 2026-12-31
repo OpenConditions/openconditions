@@ -77,7 +77,7 @@ export interface DecodeResult {
   state?: SlotState & { base?: string };
 }
 
-const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+export const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 /** The facts a slot is given; throws when the host has none it requires. */
 export function factsFor(slot: SlotDescriptor, facts: Facts, mode: DecodeMode): Facts {
@@ -96,7 +96,8 @@ export function factsFor(slot: SlotDescriptor, facts: Facts, mode: DecodeMode): 
   return given as unknown as Facts;
 }
 
-function limitsOf(slot: SlotDescriptor): InvocationLimits {
+/** The ceilings of an invocation, with what its descriptor sets for itself. */
+export function limitsOf({ limits }: { limits?: Partial<InvocationLimits> }): InvocationLimits {
   const feedBytes = maxFeedBytes();
   return {
     inputBytes: feedBytes,
@@ -104,7 +105,7 @@ function limitsOf(slot: SlotDescriptor): InvocationLimits {
     outputBytes: 1024 * 1024 * 1024,
     records: 5_000_000,
     artifactBytes: 256 * 1024 * 1024,
-    ...slot.limits,
+    ...limits,
   };
 }
 
@@ -235,7 +236,7 @@ export async function decode(
     ...(request.signal ? { signal: request.signal } : {}),
   });
 
-  const { revisions, ...output } = records;
+  const { revisions, items: _, ...output } = records;
   for (const drafts of Object.values(output)) {
     for (const draft of drafts) {
       const { sourceFormat } = (draft["provenance"] ?? {}) as { sourceFormat?: unknown };

@@ -3,7 +3,12 @@ import { camerasDomain } from "@openconditions/cameras/descriptor";
 import { chargingDomain } from "@openconditions/charging/descriptor";
 import { fuelDomain } from "@openconditions/fuel/descriptor";
 import { hazardsDomain } from "@openconditions/hazards/descriptor";
-import { decodersOf, type SlotDescriptor, slotKey } from "@openconditions/importer-contract";
+import {
+  type AuxiliaryDescriptor,
+  decodersOf,
+  type SlotDescriptor,
+  slotKey,
+} from "@openconditions/importer-contract";
 import { type DomainDescriptor, slotRegistry } from "@openconditions/ingest-framework/importer";
 import { parkingDomain } from "@openconditions/parking/descriptor";
 import { roadsDomain } from "@openconditions/roads/descriptor";
@@ -26,12 +31,23 @@ export const DOMAINS: readonly DomainDescriptor[] = [
 /** Every slot of those domains by its key, such as `charging/irve`. */
 export const SLOTS: ReadonlyMap<string, SlotDescriptor> = slotRegistry(DOMAINS);
 
-/** A reader package: the slots it must decode, each with its modes and reference decoders. */
+/** Every auxiliary operation of those domains, with its key, such as `roads/osm-extract-ways`. */
+export const AUXILIARY: ReadonlyMap<AuxiliaryDescriptor, string> = new Map(
+  DOMAINS.flatMap(({ id, auxiliary = {} }) =>
+    Object.values(auxiliary).map((operation) => [operation, slotKey(id, operation.id)] as const),
+  ),
+);
+
+/**
+ * A reader package: the slots it must decode, each with its modes and
+ * reference decoders, and the auxiliary operations it must have.
+ */
 export interface FamilyDescriptor {
   /** The domain and the package: `charging/irve`. */
   family: string;
   domain: string;
   slots: ReadonlyMap<string, SlotDescriptor>;
+  auxiliary: ReadonlyMap<string, AuxiliaryDescriptor>;
 }
 
 /**
@@ -39,14 +55,30 @@ export interface FamilyDescriptor {
  * slots have nothing a host may invoke has no package.
  */
 export function families(domains: readonly DomainDescriptor[] = DOMAINS): FamilyDescriptor[] {
-  const found = new Map<string, { domain: string; slots: Map<string, SlotDescriptor> }>();
+  const found = new Map<
+    string,
+    {
+      domain: string;
+      slots: Map<string, SlotDescriptor>;
+      auxiliary: Map<string, AuxiliaryDescriptor>;
+    }
+  >();
+  const entryOf = (domain: string, name: string) => {
+    const family = `${domain}/${name}`;
+    const entry = found.get(family) ?? { domain, slots: new Map(), auxiliary: new Map() };
+    found.set(family, entry);
+    return entry;
+  };
   for (const domain of domains) {
     for (const slot of Object.values(domain.slots)) {
       if (slot.modes.length === 0 && decodersOf(slot).length === 0) continue;
-      const family = `${domain.id}/${slot.family}`;
-      const entry = found.get(family) ?? { domain: domain.id, slots: new Map() };
-      found.set(family, entry);
-      entry.slots.set(slotKey(domain.id, slot.id), slot);
+      entryOf(domain.id, slot.family).slots.set(slotKey(domain.id, slot.id), slot);
+    }
+    for (const operation of Object.values(domain.auxiliary ?? {})) {
+      entryOf(domain.id, operation.family).auxiliary.set(
+        slotKey(domain.id, operation.id),
+        operation,
+      );
     }
   }
   return [...found]

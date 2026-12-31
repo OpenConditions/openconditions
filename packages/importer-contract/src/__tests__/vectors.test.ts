@@ -10,7 +10,7 @@ import {
   hostMessage,
   type InvocationLimits,
   type ProtocolError,
-  type RecordClass,
+  type ResultClass,
 } from "../index.js";
 
 interface Case {
@@ -19,7 +19,7 @@ interface Case {
   about: string;
   file: string;
   error: string | null;
-  exchange?: Partial<InvocationLimits> & { windowBytes?: number };
+  exchange?: Partial<InvocationLimits> & { windowBytes?: number; classes?: ResultClass[] };
 }
 
 const directory = new URL("../../vectors/", import.meta.url);
@@ -27,7 +27,7 @@ const index = JSON.parse(readFileSync(new URL("index.json", directory), "utf8"))
   exchange: {
     invocation: string;
     held: string[];
-    classes: RecordClass[];
+    classes: ResultClass[];
     windowBytes: number;
     limits: InvocationLimits;
   };
@@ -38,11 +38,11 @@ const index = JSON.parse(readFileSync(new URL("index.json", directory), "utf8"))
 function read({ layer, exchange: own = {} }: Case, bytes: Buffer, size: number) {
   const decoder = new FrameDecoder();
   const { exchange: base } = index;
-  const { windowBytes, ...limits } = own;
+  const { windowBytes, classes, ...limits } = own;
   const exchange = new Exchange({
     invocation: base.invocation,
     held: new Set(base.held),
-    classes: new Set(base.classes),
+    classes: new Set(classes ?? base.classes),
     windowBytes: windowBytes ?? base.windowBytes,
     limits: { ...base.limits, ...limits },
   });

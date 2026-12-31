@@ -1,4 +1,4 @@
-import { jsonText, type RecordClass } from "@openconditions/importer-contract";
+import { jsonText, type ResultClass } from "@openconditions/importer-contract";
 
 type Rec = Record<string, unknown>;
 
@@ -81,7 +81,7 @@ export function* batches(records: Rec[]): Generator<string> {
 export const recordsText = (
   invocation: string,
   seq: number,
-  cls: RecordClass,
+  cls: ResultClass,
   groups: string,
 ): string =>
   `{"type":"records","invocation":${JSON.stringify(invocation)},"seq":${seq},"class":"${cls}","groups":[${groups}]}`;

@@ -1601,7 +1601,7 @@ describe("NSW RFS current incidents qualification", () => {
         const first = await rfs.poll(later(T, 1), child);
         expect(first.error).toBeUndefined();
         expect(dispatched).toHaveBeenCalledOnce();
-        expect(dispatched.mock.calls[0]![1].invoke.feed["id"]).toBe(rfs.feed.id);
+        expect(dispatched.mock.calls[0]![1].invoke).toMatchObject({ feed: { id: rfs.feed.id } });
       } finally {
         dispatched.mockRestore();
         await child.close();

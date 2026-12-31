@@ -47,12 +47,12 @@
                 "stream",
                 "reference",
                 "plan",
-                "state"
+                "state",
+                "auxiliary"
               ]
             }
           },
           "slots": {
-            "minItems": 1,
             "type": "array",
             "items": {
               "type": "object",
@@ -93,6 +93,14 @@
                 "plan"
               ],
               "additionalProperties": false
+            }
+          },
+          "auxiliary": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
             }
           },
           "data": {

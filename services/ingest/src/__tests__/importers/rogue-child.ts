@@ -79,7 +79,9 @@ async function reach(): Promise<Record<string, unknown>> {
   };
 }
 
-function answer({ invocation, feed }: Invoke): void {
+function answer(invoke: Invoke): void {
+  if (invoke.operation === "auxiliary") throw new Error("the rogue only decodes");
+  const { invocation, feed } = invoke;
   const need = control({ type: "need", invocation, digests: [] });
   const batch = control(records(invocation, 0));
   const header = Buffer.alloc(5);

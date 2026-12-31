@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { defineDomain } from "../catalog/domain.js";
 import { feedBaseShape } from "../catalog/schema.js";
-import { defineImporter, servedSlots, wholeText } from "../define-importer.js";
+import { defineImporter, servedSlots, wholeBody, wholeText } from "../define-importer.js";
 import { emptyParseOutput } from "../parse-output.js";
 import { readerFeed } from "../reader-feed.js";
 import { recordSkipped } from "../skips.js";
@@ -45,6 +45,17 @@ describe("defineImporter", () => {
       "binds no decoder",
     );
   });
+});
+
+test("binds auxiliary operations, without a slot, by key", () => {
+  const read = wholeBody((body, { times }) => [{ text: body.toString().repeat(Number(times)) }]);
+  const importer = defineImporter({ family: "roads/osm", auxiliary: { "roads/osm-ways": read } });
+  expect(servedSlots(importer)).toEqual([]);
+  const reader = importer.auxiliary["roads/osm-ways"]!({ times: 2 });
+  expect(reader.write(Buffer.from("a"))).toEqual([]);
+  expect(reader.write(Buffer.from("b"))).toEqual([]);
+  expect(reader.close()).toEqual([{ text: "abab" }]);
+  expect(() => defineImporter({ family: "roads/osm", auxiliary: { ways: read } })).toThrow();
 });
 
 test("a reference decoder that needs its document whole is handed all of it", () => {
