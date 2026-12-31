@@ -30,6 +30,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/core/package.json packages/core/
 COPY packages/datex2/package.json packages/datex2/
 COPY packages/ocpi/package.json packages/ocpi/
+COPY packages/importer-contract/package.json packages/importer-contract/
 COPY packages/ingest-framework/package.json packages/ingest-framework/
 COPY packages/roads/package.json packages/roads/
 COPY packages/fuel/package.json packages/fuel/
@@ -72,6 +73,7 @@ COPY tsconfig.base.json turbo.json ./
 COPY packages/core/ packages/core/
 COPY packages/datex2/ packages/datex2/
 COPY packages/ocpi/ packages/ocpi/
+COPY packages/importer-contract/ packages/importer-contract/
 COPY packages/ingest-framework/ packages/ingest-framework/
 COPY packages/roads/ packages/roads/
 COPY packages/fuel/ packages/fuel/

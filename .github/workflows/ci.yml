@@ -100,6 +100,9 @@ jobs:
       - name: Feed schemas up to date
         run: pnpm check:feed-schemas
 
+      - name: Importer contract up to date
+        run: pnpm check:importer-contract
+
       - name: Credential guide up to date
         run: pnpm check-credentials
 

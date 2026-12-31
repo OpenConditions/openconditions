@@ -1,0 +1,324 @@
+{
+  "protocol": 1,
+  "exchange": {
+    "invocation": "7f0c",
+    "held": [
+      "715bb46b7bd4dc6e7869e28d0ba43d32418e081f6eacc9ac3c0f65aa4492f6ec"
+    ],
+    "classes": [
+      "features",
+      "observations",
+      "offers",
+      "revisions"
+    ],
+    "windowBytes": 8388608,
+    "limits": {
+      "inputBytes": 1000000,
+      "decodedBytes": 1000000,
+      "outputBytes": 1000000,
+      "records": 1000,
+      "artifactBytes": 1000
+    }
+  },
+  "cases": [
+    {
+      "name": "frames-mixed",
+      "layer": "frames",
+      "about": "a control frame, two chunks and a control frame",
+      "error": null,
+      "file": "frames-mixed.bin"
+    },
+    {
+      "name": "frames-truncated-header",
+      "layer": "frames",
+      "about": "the stream ends inside a header",
+      "error": "truncated_frame",
+      "file": "frames-truncated-header.bin"
+    },
+    {
+      "name": "frames-truncated-payload",
+      "layer": "frames",
+      "about": "the stream ends inside a payload",
+      "error": "truncated_frame",
+      "file": "frames-truncated-payload.bin"
+    },
+    {
+      "name": "frames-oversized-control",
+      "layer": "frames",
+      "about": "a length beyond the control limit, refused at the header",
+      "error": "oversized_frame",
+      "file": "frames-oversized-control.bin"
+    },
+    {
+      "name": "frames-oversized-chunk",
+      "layer": "frames",
+      "about": "a length beyond the chunk limit, refused at the header",
+      "error": "oversized_frame",
+      "file": "frames-oversized-chunk.bin"
+    },
+    {
+      "name": "frames-unknown-kind",
+      "layer": "frames",
+      "about": "a kind this version does not define",
+      "error": "unknown_frame_kind",
+      "file": "frames-unknown-kind.bin"
+    },
+    {
+      "name": "frames-empty",
+      "layer": "frames",
+      "about": "a frame without a payload",
+      "error": "empty_frame",
+      "file": "frames-empty.bin"
+    },
+    {
+      "name": "host-decode",
+      "layer": "host",
+      "about": "a handshake, a decode and its one held body",
+      "error": null,
+      "file": "host-decode.bin"
+    },
+    {
+      "name": "host-reference-stream",
+      "layer": "host",
+      "about": "a reference table that arrives while it is read",
+      "error": null,
+      "file": "host-reference-stream.bin"
+    },
+    {
+      "name": "host-plan",
+      "layer": "host",
+      "about": "a plan over the receipt of a request refused for its size",
+      "error": null,
+      "file": "host-plan.bin"
+    },
+    {
+      "name": "host-unknown-version",
+      "layer": "host",
+      "about": "a protocol version neither side has agreed on",
+      "error": "invalid_message",
+      "file": "host-unknown-version.bin"
+    },
+    {
+      "name": "host-local-instant",
+      "layer": "host",
+      "about": "an instant without an offset",
+      "error": "invalid_message",
+      "file": "host-local-instant.bin"
+    },
+    {
+      "name": "host-held-without-digest",
+      "layer": "host",
+      "about": "a held input that does not say which bytes it is",
+      "error": "invalid_message",
+      "file": "host-held-without-digest.bin"
+    },
+    {
+      "name": "host-unknown-member",
+      "layer": "host",
+      "about": "a member this version does not define",
+      "error": "invalid_message",
+      "file": "host-unknown-member.bin"
+    },
+    {
+      "name": "json-duplicate-key",
+      "layer": "host",
+      "about": "one member named twice",
+      "error": "duplicate_key",
+      "file": "json-duplicate-key.bin"
+    },
+    {
+      "name": "json-duplicate-escaped-key",
+      "layer": "host",
+      "about": "one member named twice, once with an escape",
+      "error": "duplicate_key",
+      "file": "json-duplicate-escaped-key.bin"
+    },
+    {
+      "name": "json-unsafe-integer",
+      "layer": "host",
+      "about": "an integer beyond 2^53 as a number",
+      "error": "unsafe_number",
+      "file": "json-unsafe-integer.bin"
+    },
+    {
+      "name": "json-overflow",
+      "layer": "host",
+      "about": "a number no double holds",
+      "error": "unsafe_number",
+      "file": "json-overflow.bin"
+    },
+    {
+      "name": "json-nan",
+      "layer": "host",
+      "about": "a value JSON does not have",
+      "error": "invalid_json",
+      "file": "json-nan.bin"
+    },
+    {
+      "name": "json-invalid-utf8",
+      "layer": "host",
+      "about": "a payload that is not UTF-8",
+      "error": "invalid_utf8",
+      "file": "json-invalid-utf8.bin"
+    },
+    {
+      "name": "json-spaced",
+      "layer": "host",
+      "about": "white space, an exponent and a reordered object are the writer's to choose",
+      "error": null,
+      "file": "json-spaced.bin"
+    },
+    {
+      "name": "child-full",
+      "layer": "child",
+      "about": "two batches, an index and one result",
+      "error": null,
+      "file": "child-full.bin"
+    },
+    {
+      "name": "child-warm",
+      "layer": "child",
+      "about": "a child that holds every input asks for none",
+      "error": null,
+      "file": "child-warm.bin"
+    },
+    {
+      "name": "child-failed",
+      "layer": "child",
+      "about": "a body the child could not read",
+      "error": null,
+      "file": "child-failed.bin"
+    },
+    {
+      "name": "child-missing-terminal",
+      "layer": "child",
+      "about": "the child ends after its records without a result",
+      "error": "missing_terminal",
+      "file": "child-missing-terminal.bin"
+    },
+    {
+      "name": "child-duplicated-batch",
+      "layer": "child",
+      "about": "one batch sent twice",
+      "error": "out_of_order",
+      "file": "child-duplicated-batch.bin"
+    },
+    {
+      "name": "child-reordered-batches",
+      "layer": "child",
+      "about": "the second batch before the first",
+      "error": "out_of_order",
+      "file": "child-reordered-batches.bin"
+    },
+    {
+      "name": "child-two-results",
+      "layer": "child",
+      "about": "a second result",
+      "error": "after_terminal",
+      "file": "child-two-results.bin"
+    },
+    {
+      "name": "child-trailing-chunk",
+      "layer": "child",
+      "about": "bytes after the result",
+      "error": "after_terminal",
+      "file": "child-trailing-chunk.bin"
+    },
+    {
+      "name": "child-wrong-invocation",
+      "layer": "child",
+      "about": "a batch of another invocation",
+      "error": "wrong_invocation",
+      "file": "child-wrong-invocation.bin"
+    },
+    {
+      "name": "child-second-handshake",
+      "layer": "child",
+      "about": "a handshake during an invocation",
+      "error": "unexpected_message",
+      "file": "child-second-handshake.bin"
+    },
+    {
+      "name": "child-unknown-need",
+      "layer": "child",
+      "about": "a need of bytes the host never named",
+      "error": "invalid_message",
+      "file": "child-unknown-need.bin"
+    },
+    {
+      "name": "child-undeclared-class",
+      "layer": "child",
+      "about": "records of a class the slot does not return",
+      "error": "invalid_message",
+      "file": "child-undeclared-class.bin"
+    },
+    {
+      "name": "child-shared-member-repeated",
+      "layer": "child",
+      "about": "a record naming a member its group shares",
+      "error": "duplicate_key",
+      "file": "child-shared-member-repeated.bin"
+    },
+    {
+      "name": "child-count-mismatch",
+      "layer": "child",
+      "about": "a result counting more records than arrived",
+      "error": "count_mismatch",
+      "file": "child-count-mismatch.bin"
+    },
+    {
+      "name": "child-artifact-digest",
+      "layer": "child",
+      "about": "an artifact whose bytes are not the ones it names",
+      "error": "digest_mismatch",
+      "file": "child-artifact-digest.bin"
+    },
+    {
+      "name": "child-unclosed-artifact",
+      "layer": "child",
+      "about": "a result while an artifact is open",
+      "error": "unexpected_message",
+      "file": "child-unclosed-artifact.bin"
+    },
+    {
+      "name": "child-over-credit",
+      "layer": "child",
+      "about": "a second batch without the credit for it",
+      "exchange": {
+        "windowBytes": 10
+      },
+      "error": "over_credit",
+      "file": "child-over-credit.bin"
+    },
+    {
+      "name": "child-too-many-records",
+      "layer": "child",
+      "about": "more records than the invocation allows",
+      "exchange": {
+        "records": 2
+      },
+      "error": "limit_exceeded",
+      "file": "child-too-many-records.bin"
+    },
+    {
+      "name": "child-too-many-bytes",
+      "layer": "child",
+      "about": "more record bytes than the invocation allows",
+      "exchange": {
+        "outputBytes": 100
+      },
+      "error": "limit_exceeded",
+      "file": "child-too-many-bytes.bin"
+    },
+    {
+      "name": "child-oversized-artifact",
+      "layer": "child",
+      "about": "an artifact larger than the invocation allows",
+      "exchange": {
+        "artifactBytes": 10
+      },
+      "error": "limit_exceeded",
+      "file": "child-oversized-artifact.bin"
+    }
+  ]
+}
