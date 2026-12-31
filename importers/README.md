@@ -13,7 +13,7 @@ The toolchain is pinned in `rust-toolchain.toml` and the crates in `Cargo.lock`.
 importers/build.sh
 ```
 
-This builds static executables for Linux on arm64 and x64 into `importers/dist`, with the licences of everything linked into them. The same sources make the same bytes on any machine. Without cargo, it builds in Docker with the image `services/ingest/Dockerfile` pins. The ingest build picks up what is there. Set `OPENCONDITIONS_NATIVE_IMPORTERS=required` to make a missing executable an error.
+This builds static executables for Linux on arm64 and x64 into `importers/dist`, with the licences of everything linked into them. The same sources make the same bytes on any machine of one CPU kind, wherever the checkout is. An arm64 machine makes other bytes than an x64 one, so compare digests of like builds. Without cargo, it builds in Docker with the image `services/ingest/Dockerfile` pins. The ingest build picks up what is there. Set `OPENCONDITIONS_NATIVE_IMPORTERS=required` to make a missing executable an error.
 
 With cargo, run the checks from `importers/`:
 

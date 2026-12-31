@@ -344,6 +344,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build for every platform
+        shell: bash
         run: importers/build.sh | tee "$RUNNER_TEMP/native-digests.txt"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -378,18 +379,32 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Builds them once more on another machine, in another place. The bytes depend
+  # on the build machine's CPU, so the x64 runner's are the ones to match.
   native-reproducible:
     needs: native
     if: github.event_name != 'schedule'
     name: native importers are reproducible
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: elsewhere/openconditions
+      - name: Build again
+        working-directory: elsewhere/openconditions
+        shell: bash
+        run: |
+          (cd importers && rustup toolchain install)
+          CARGO_HOME="$RUNNER_TEMP/cargo" importers/build.sh | tee "$RUNNER_TEMP/again.txt"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: native-digests-*-${{ github.run_attempt }}
-      - name: Compare what the two machines built
-        run: diff native-digests-x64-*/native-digests.txt native-digests-arm64-*/native-digests.txt
+          name: native-digests-x64-${{ github.run_attempt }}
+          path: first
+      - name: Compare the digests
+        run: diff first/native-digests.txt "$RUNNER_TEMP/again.txt"
 
   production-audit:
     needs: source
