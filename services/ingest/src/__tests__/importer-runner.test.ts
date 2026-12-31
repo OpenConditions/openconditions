@@ -1,0 +1,790 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { gzipSync } from "node:zlib";
+import type { ServedSlot } from "@openconditions/importer-contract";
+import { build } from "esbuild";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { entryOf, writeArtifact } from "../../tools/build-importers.js";
+import {
+  ARTIFACT_INDEX,
+  type ArtifactSource,
+  type InstalledArtifact,
+  installedArtifacts,
+} from "../importers/artifacts.js";
+import { ImporterError } from "../importers/child-process.js";
+import { decode, factsFor } from "../importers/decode.js";
+import { importerMemoryMb, laneLayout, laneOf } from "../importers/lanes.js";
+import { SLOTS } from "../importers/registry.js";
+import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
+import { plainPayloads } from "../pipeline/facts.js";
+import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { readCompiled, testImporters } from "./helpers/importers.js";
+
+const fixture = (path: string) =>
+  readFileSync(new URL(`../../../../packages/${path}`, import.meta.url));
+
+const facts = { fetchedAt: "2026-10-13T20:00:00.000Z", cadenceSec: 300 };
+const source = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+
+const SLOTS_OF_PROBE: ServedSlot[] = [
+  { slot: "fuel/minetur", modes: ["full", "reference"], decoders: ["table"], plan: false },
+  { slot: "fuel/prix-carburants", modes: ["full"], decoders: [], plan: false },
+];
+
+let directory: string;
+let probe: InstalledArtifact;
+let rogue: InstalledArtifact;
+const runners: ImporterRunner[] = [];
+
+beforeAll(async () => {
+  directory = mkdtempSync(join(tmpdir(), "importer-runner-"));
+  probe = await writeArtifact({
+    family: "fuel/registers",
+    entry: entryOf(source("./importers/probe-importer.ts")),
+    directory,
+    name: () => "probe.mjs",
+    slots: SLOTS_OF_PROBE,
+  });
+  // Built without the checks: it is what they keep out.
+  const path = join(directory, "rogue.mjs");
+  await build({
+    entryPoints: [source("./importers/rogue-child.ts")],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    outfile: path,
+    logLevel: "error",
+  });
+  const bytes = readFileSync(path);
+  rogue = {
+    ...probe,
+    file: "rogue.mjs",
+    path,
+    bytes: bytes.length,
+    digest: createHash("sha256").update(bytes).digest("hex"),
+  };
+}, 60_000);
+
+afterEach(async () => {
+  await Promise.all(runners.splice(0).map((runner) => runner.close()));
+});
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
+
+/** A runner over the given artifacts, by family. */
+function runnerOf(
+  artifacts: Record<string, InstalledArtifact> | ArtifactSource,
+  opts: Omit<Parameters<typeof createImporterRunner>[0], "artifacts"> = {},
+): ImporterRunner {
+  const from: ArtifactSource =
+    typeof (artifacts as ArtifactSource).current === "function"
+      ? (artifacts as ArtifactSource)
+      : {
+          current: async (family) => {
+            const artifact = (artifacts as Record<string, InstalledArtifact>)[family];
+            if (artifact === undefined) throw new Error(`no importer is installed for ${family}`);
+            return artifact;
+          },
+        };
+  const runner = createImporterRunner({ artifacts: from, ...opts });
+  runners.push(runner);
+  return runner;
+}
+
+const fuel = () => repoFeed("es-minetur-fuel");
+/** Has the probe obey an order, and says which process did and how often it has served. */
+const order = async (
+  runner: ImporterRunner,
+  what: object,
+  over: { signal?: AbortSignal; interactive?: boolean; gzipped?: boolean } = {},
+) => {
+  const { gzipped = false, ...rest } = over;
+  const body = Buffer.from(JSON.stringify(what));
+  const result = await decode(runner, {
+    feed: fuel(),
+    mode: "full",
+    facts,
+    payloads: {
+      main: [{ data: gzipped ? gzipSync(body) : body, gzipped, bytes: body.length }],
+    },
+    ...rest,
+  });
+  const last = result.output.features.at(-1) as { served: number; pid: number };
+  return { ...result, served: last.served, pid: last.pid };
+};
+
+// Every case starts at least one process of its own.
+describe("a reader in its child", { timeout: 60_000 }, () => {
+  it("is reused for its family's next decode, and keeps nothing of the last one's skips", async () => {
+    const runner = runnerOf({ "fuel/registers": probe });
+    const first = await order(runner, { do: "skip", count: 3 });
+    expect(first.skipped).toEqual({ malformed: 3 });
+    const second = await order(runner, { do: "nothing" });
+    expect(second).toMatchObject({ pid: first.pid, served: 2, skipped: {} });
+  });
+
+  it("refuses a payload without losing its child, its skips or its next answer", async () => {
+    const runner = runnerOf({ "fuel/registers": probe });
+    const { pid } = await order(runner, { do: "nothing" });
+    const refused = order(runner, {
+      do: "refuse",
+      text: "no list at https://example.org/a?key=s3cret",
+    });
+    await expect(refused).rejects.toBeInstanceOf(ImporterError);
+    await expect(refused).rejects.toMatchObject({
+      stage: "decode",
+      message: expect.not.stringContaining("s3cret"),
+    });
+    expect(await order(runner, { do: "nothing" })).toMatchObject({ pid, skipped: {} });
+  });
+
+  it("hands back records in batches of any number, and members they share as one object", async () => {
+    const runner = runnerOf({ "fuel/registers": probe });
+    const { output } = await order(runner, { do: "records", count: 20_000 });
+    expect(output.features).toHaveLength(20_001);
+    expect(output.features.slice(0, 20_000).map((f) => f["id"])).toEqual(
+      Array.from({ length: 20_000 }, (_, i) => `s${i}`),
+    );
+    const { output: alike } = await order(runner, { do: "shared" });
+    const [a, b, c] = alike.features;
+    expect(a).toMatchObject({ id: "s0", location: { geometry: { coordinates: [1, 2] } } });
+    expect(b?.["location"]).toBe(a?.["location"]);
+    expect(c?.["location"]).toBe(a?.["location"]);
+  });
+
+  it("refuses a record no frame can carry, after others were sent, and keeps its child", async () => {
+    const runner = runnerOf({ "fuel/registers": probe }, { timeoutMs: 10_000 });
+    const { pid } = await order(runner, { do: "nothing" });
+    await expect(order(runner, { do: "giant" })).rejects.toMatchObject({
+      stage: "decode",
+      message: expect.stringMatching(/a frame of \d+ bytes exceeds/),
+    });
+    expect(await order(runner, { do: "nothing" })).toMatchObject({ pid });
+  });
+
+  it("logs to the service, scrubbed and up to a limit, never into the protocol", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const runner = runnerOf({ "fuel/registers": probe });
+      await order(runner, { do: "log", text: "read https://example.org/a?token=s3cret" });
+      await order(runner, { do: "log", count: 5000, text: "y".repeat(100) });
+      await vi.waitFor(() =>
+        expect(warn.mock.calls.flat().join("\n")).toContain("further output dropped"),
+      );
+      const logged = warn.mock.calls.flat().join("\n");
+      expect(logged).toContain("[importer] fuel/registers: read https://example.org/a");
+      expect(logged).not.toContain("s3cret");
+      expect(logged.length).toBeLessThan(200_000);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("tells a body it cannot read from one it can make nothing of", async () => {
+    const runner = testImporters();
+    runners.push(runner);
+    const feed = repoFeed("nl-ndw-events");
+    const read = (data: Buffer, gzipped: boolean) =>
+      decode(runner, {
+        feed,
+        mode: "full",
+        facts,
+        payloads: { main: [{ data, gzipped, bytes: data.length }] },
+      });
+    await expect(read(Buffer.from("not gzip"), true)).rejects.toMatchObject({ stage: "input" });
+    // The snapshot contract is checked before anything is decoded.
+    await expect(read(Buffer.from("<html/>"), false)).rejects.toMatchObject({ stage: "input" });
+    await expect(
+      decode(runner, {
+        feed: { ...feed, format: "no-such-format" },
+        mode: "full",
+        facts,
+      }),
+    ).rejects.toThrow(/no-such-format/);
+  });
+
+  it("stops inflating a body that expands past its limit", async () => {
+    const runner = runnerOf({ "fuel/registers": probe });
+    vi.stubEnv("OPENCONDITIONS_MAX_FEED_BYTES", String(8 * 1024 * 1024));
+    try {
+      const bomb = gzipSync(Buffer.alloc(200 * 1024 * 1024));
+      expect(bomb.length).toBeLessThan(1024 * 1024);
+      await expect(
+        decode(runner, {
+          feed: fuel(),
+          mode: "full",
+          facts,
+          payloads: { main: [{ data: bomb, gzipped: true, bytes: 100 }] },
+        }),
+      ).rejects.toMatchObject({ stage: "input" });
+      const real = testImporters();
+      runners.push(real);
+      const streamed = decode(real, {
+        feed: repoFeed("nl-ndw-flow"),
+        mode: "reference",
+        facts,
+        table: { role: "sites", decoder: "datex2-sites" },
+        document: { body: bomb, gzip: true, url: "https://example.org/x" },
+      });
+      await expect(streamed).rejects.toMatchObject({ stage: "input" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps nothing of an answer its caller is done with", async () => {
+    setFlagsFromString("--expose-gc");
+    const gc = runInNewContext("gc") as () => void;
+    const runner = runnerOf({ "fuel/registers": probe });
+    const answer = async () =>
+      new WeakRef((await order(runner, { do: "records", count: 10 })).output);
+    const output = await answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+    expect(output.deref()).toBeUndefined();
+  });
+});
+
+describe("a child that fails", { timeout: 60_000 }, () => {
+  it.each([
+    ["is killed on the way", { do: "die" }, /was killed by SIGKILL/],
+    ["outgrows its heap", { do: "exhaust" }, /heap out of memory/],
+  ])(
+    "%s takes its invocation with it, and the next one starts afresh",
+    async (_what, what, message) => {
+      const runner = runnerOf(
+        { "fuel/registers": probe },
+        { layout: { ...laneLayout(2048), small: { children: 1, active: 1, heapMb: 64 } } },
+      );
+      const { pid } = await order(runner, { do: "nothing" });
+      await expect(order(runner, what)).rejects.toMatchObject({
+        stage: "decode",
+        message: expect.stringMatching(message),
+      });
+      const next = await order(runner, { do: "nothing" });
+      expect(next.served).toBe(1);
+      expect(next.pid).not.toBe(pid);
+    },
+  );
+
+  it("is ended when it hangs past its time, and frees its lane", async () => {
+    const runner = runnerOf(
+      { "fuel/registers": probe },
+      {
+        timeoutMs: 1500,
+        layout: { ...laneLayout(2048), small: { children: 1, active: 1, heapMb: 96 } },
+      },
+    );
+    const hung = order(runner, { do: "hang" });
+    const behind = order(runner, { do: "nothing" });
+    await expect(hung).rejects.toMatchObject({ message: expect.stringMatching(/timed out/) });
+    expect(await behind).toMatchObject({ served: 1 });
+  });
+
+  it("is ended when its poll is cancelled, under way or still waiting", async () => {
+    const runner = runnerOf(
+      { "fuel/registers": probe },
+      { layout: { ...laneLayout(2048), small: { children: 1, active: 1, heapMb: 96 } } },
+    );
+    await order(runner, { do: "nothing" });
+    const [child] = runner.children().small;
+    const stop = new AbortController();
+    const running = order(runner, { do: "hang" }, { signal: stop.signal });
+    const waiting = order(runner, { do: "nothing" }, { signal: stop.signal });
+    setTimeout(() => stop.abort(new Error("the poll was cancelled")), 200);
+    const cancelled = { status: "rejected", reason: new Error("the poll was cancelled") };
+    expect(await Promise.allSettled([running, waiting])).toEqual([cancelled, cancelled]);
+    expect(() => process.kill(child?.pid as number, 0)).toThrow(/ESRCH/);
+    expect(await order(runner, { do: "nothing" })).toMatchObject({ served: 1 });
+  });
+
+  it.each([
+    ["truncated", /ended inside|exited/],
+    ["missing-terminal", /exited/],
+    ["oversized", /exceeds/],
+    ["duplicated", /result 0 where 1 was due/],
+    ["reordered", /result 1 where 0 was due/],
+    ["wrong-invocation", /of invocation another/],
+    ["miscounted", /1 features arrived of 5/],
+    ["garbage", /frame/],
+  ])("that sends a %s answer is ended with nothing of it kept", async (breach, message) => {
+    const runner = runnerOf({ "fuel/registers": rogue });
+    await expect(
+      decode(runner, {
+        feed: { ...fuel(), region: breach },
+        mode: "full",
+        facts: { ...facts },
+      }),
+    ).rejects.toMatchObject({ stage: "decode", message: expect.stringMatching(message) });
+    expect(runner.children().small).toEqual([]);
+  });
+
+  it.each(["two-results", "trailing"])(
+    "that goes on after its answer (%s) is not used again",
+    async (breach) => {
+      const runner = runnerOf({ "fuel/registers": rogue });
+      const request = {
+        feed: { ...fuel(), region: breach },
+        mode: "full",
+        facts,
+      } as const;
+      await decode(runner, request).catch(() => undefined);
+      await vi.waitFor(() => expect(runner.children().small).toEqual([]));
+    },
+  );
+
+  it("may read its own file and reach nothing else", async () => {
+    const runner = runnerOf({ "fuel/registers": rogue });
+    vi.stubEnv("OPENCONDITIONS_SECRETS_KEY", "s3cret");
+    try {
+      const { output } = await decode(runner, {
+        feed: { ...fuel(), region: "reach" },
+        mode: "full",
+        facts,
+      });
+      const denied = "ERR_ACCESS_DENIED";
+      expect(output.features[0]?.["reached"]).toEqual({
+        env: ["TZ"],
+        fetch: "undefined",
+        read: denied,
+        write: denied,
+        spawn: denied,
+        worker: denied,
+        // Node covers the network in its permission model from version 25 on.
+        net: process.allowedNodeEnvironmentFlags.has("--allow-net") ? denied : "ECONNREFUSED",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("the lanes", { timeout: 60_000 }, () => {
+  it("retire an idle child, and the next decode starts another", async () => {
+    const runner = runnerOf({ "fuel/registers": probe }, { idleMs: 100 });
+    const { pid } = await order(runner, { do: "nothing" });
+    expect(runner.children().small).toEqual([{ family: "fuel/registers", pid }]);
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+    expect(runner.children().small).toEqual([]);
+    expect(await order(runner, { do: "nothing" })).toMatchObject({ served: 1 });
+  });
+
+  it("run small jobs side by side up to their number, and keep no more children than fit", async () => {
+    const small = { children: 2, active: 2, heapMb: 96 };
+    const runner = runnerOf(
+      { "fuel/registers": probe },
+      { layout: { ...laneLayout(2048), small } },
+    );
+    const answers = await Promise.all(
+      Array.from({ length: 6 }, () => order(runner, { do: "records", count: 2000 })),
+    );
+    expect(new Set(answers.map(({ pid }) => pid)).size).toBe(2);
+    expect(runner.children().small).toHaveLength(2);
+  });
+
+  it("let someone waiting for an answer pass the polls of their lane", async () => {
+    const runner = runnerOf(
+      { "fuel/registers": probe },
+      { layout: { ...laneLayout(2048), small: { children: 1, active: 1, heapMb: 96 } } },
+    );
+    const finished: string[] = [];
+    const job = (name: string, interactive = false) =>
+      order(runner, { do: "records", count: 2000 }, { interactive }).then(() =>
+        finished.push(name),
+      );
+    await Promise.all([job("poll 1"), job("poll 2"), job("poll 3"), job("read", true)]);
+    expect(finished).toEqual(["poll 1", "read", "poll 2", "poll 3"]);
+  });
+
+  it("send a decode that would outgrow a small child to the one of the large lane", async () => {
+    const small = { children: 1, active: 1, heapMb: 96 };
+    const runner = testImporters({ layout: { ...laneLayout(2048), small } });
+    runners.push(runner);
+    const feed = repoFeed("nl-ndw-charging");
+    const list = (mb: number) => Buffer.from(`[${" ".repeat(mb * 1024 * 1024)}]`);
+    await decode(runner, {
+      feed,
+      mode: "full",
+      facts,
+      payloads: plainPayloads({ main: [list(5)] }),
+    });
+    expect(runner.children()).toMatchObject({ large: [], stream: [] });
+    await decode(runner, {
+      feed,
+      mode: "full",
+      facts,
+      payloads: plainPayloads({ main: [list(7)] }),
+    });
+    expect(runner.children().large).toHaveLength(1);
+  });
+
+  it("keep a slot's own lane but for a job past a small child's heap", () => {
+    const layout = laneLayout(3000);
+    expect(laneOf("small", 1024, layout)).toBe("small");
+    expect(laneOf("small", Number.POSITIVE_INFINITY, layout)).toBe("large");
+    expect(laneOf("stream", Number.POSITIVE_INFINITY, layout)).toBe("stream");
+  });
+
+  it("give every child they may keep a heap that fits the readers' memory together", () => {
+    const layout = laneLayout(3000);
+    const total = Object.values(layout).reduce((sum, l) => sum + l.children * l.heapMb, 0);
+    expect(total).toBeLessThanOrEqual(3000);
+    expect(layout.large).toMatchObject({ children: 1, active: 1 });
+    expect(layout.stream).toMatchObject({ children: 1, active: 1 });
+    expect(importerMemoryMb({ OPENCONDITIONS_IMPORTER_MEMORY_MB: "900" })).toBe(900);
+    for (const unset of ["", "0", "-5", "lots"]) {
+      expect(importerMemoryMb({ OPENCONDITIONS_IMPORTER_MEMORY_MB: unset })).toBe(
+        importerMemoryMb({}),
+      );
+    }
+  });
+
+  it("end their children and refuse whoever still waits when they close", async () => {
+    const runner = runnerOf(
+      { "fuel/registers": probe },
+      { layout: { ...laneLayout(2048), small: { children: 1, active: 1, heapMb: 96 } } },
+    );
+    const { pid } = await order(runner, { do: "nothing" });
+    const running = order(runner, { do: "hang" });
+    const waiting = order(runner, { do: "nothing" });
+    const settled = Promise.allSettled([running, waiting]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await runner.close();
+    expect((await settled).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+    await expect(order(runner, { do: "nothing" })).rejects.toThrow(/closed/);
+  });
+});
+
+describe("compiled tables", { timeout: 60_000 }, () => {
+  const sites = fixture("roads/src/__tests__/fixtures/ndw-flow/measurement_site_table.xml");
+  const speeds = fixture("roads/src/__tests__/fixtures/ndw-flow/trafficspeed.xml");
+  const feed = () => repoFeed("nl-ndw-flow");
+  const compile = async (runner: ImporterRunner) => {
+    const { reference } = await decode(runner, {
+      feed: feed(),
+      mode: "reference",
+      facts,
+      table: { role: "sites", decoder: "datex2-sites" },
+      document: { body: sites, gzip: false, url: "https://example.org/sites.xml" },
+    });
+    return reference!;
+  };
+
+  it("are sent once, kept decoded by the child, and sent again when it is lost", async () => {
+    const runner = testImporters();
+    runners.push(runner);
+    const table = await compile(runner);
+    // A table's bytes count as sent when they are read from the buffer.
+    const reads = vi.fn();
+    const watched = Object.assign(Buffer.from(table.data), {
+      subarray(...args: [number?, number?]) {
+        reads();
+        return Buffer.prototype.subarray.apply(this, args);
+      },
+    });
+    const poll = () =>
+      decode(runner, {
+        feed: feed(),
+        mode: "stream",
+        facts,
+        document: { body: speeds, gzip: false, url: "https://example.org/speeds.xml" },
+        reference: { sites: { decoder: "datex2-sites", table: { ...table, data: watched } } },
+      });
+    const first = await poll();
+    expect(first.output.observations.length).toBeGreaterThan(0);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect((await poll()).output).toEqual(first.output);
+    expect(reads).toHaveBeenCalledTimes(1);
+    process.kill(runner.children().stream[0]!.pid!, "SIGKILL");
+    await vi.waitFor(() => expect(runner.children().stream).toEqual([]));
+    expect((await poll()).output).toEqual(first.output);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it("are refused by any artifact but the one that made them", async () => {
+    const runner = testImporters();
+    runners.push(runner);
+    const table = await compile(runner);
+    expect(readCompiled<Map<string, unknown>>(table).size).toBeGreaterThan(0);
+    await expect(
+      decode(runner, {
+        feed: feed(),
+        mode: "stream",
+        facts,
+        document: { body: speeds, gzip: false, url: "x" },
+        reference: {
+          sites: { decoder: "datex2-sites", table: { ...table, importer: "0".repeat(64) } },
+        },
+      }),
+    ).rejects.toThrow(/replaced during the poll/);
+  });
+});
+
+describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
+  let paging: InstalledArtifact;
+  beforeAll(async () => {
+    paging = await writeArtifact({
+      family: "fuel/registers",
+      entry: entryOf(source("./importers/paging-importer.ts")),
+      directory,
+      name: () => "paging.mjs",
+      slots: [{ slot: "fuel/minetur", modes: ["full"], decoders: [], plan: true }],
+      stateful: true,
+    });
+  });
+  const limits = {
+    inputBytes: 1024,
+    decodedBytes: 1024,
+    outputBytes: 1024,
+    records: 10,
+    artifactBytes: 1024,
+  };
+  const digestOf = (body: Buffer) => createHash("sha256").update(body).digest("hex");
+  /** The next step after the pages answered so far, from a state where there is one. */
+  const next = async (runner: ImporterRunner, pages: string[], state?: string) => {
+    const bodies = [...pages, ...(state === undefined ? [] : [state])].map((b) => Buffer.from(b));
+    const { done } = await runner.run(paging, {
+      lane: "small",
+      bytes: 0,
+      invoke: {
+        type: "invoke",
+        slot: "fuel/minetur",
+        operation: "plan",
+        feed: { id: "xx-paged" },
+        facts,
+        inputs: bodies.map((body, i) => ({
+          role: "main",
+          use: i < pages.length ? "payload" : "state",
+          encoding: "identity",
+          delivery: "held",
+          digest: digestOf(body),
+          bytes: body.length,
+        })),
+        receipts: pages.map((_, input) => ({
+          operation: "page",
+          arguments: { after: "x" },
+          status: 200,
+          input,
+          fetchedAt: facts.fetchedAt,
+        })),
+        ...(state === undefined ? {} : { state: { version: 2, revision: "r1" } }),
+        limits,
+      },
+      bodies,
+      classes: new Set(),
+    });
+    return done.plan;
+  };
+
+  it("names the next request from the answers so far, until there is none", async () => {
+    const runner = runnerOf({ "fuel/registers": paging });
+    const page = (after: string) => ({ operations: [{ operation: "page", arguments: { after } }] });
+    expect(await next(runner, [])).toEqual(page("start"));
+    expect(await next(runner, [], "page 7")).toEqual(page("page 7"));
+    expect(await next(runner, ["page 8"], "page 7")).toEqual(page("page 8"));
+    expect(await next(runner, ["page 8", ""])).toEqual({ finish: true });
+  });
+
+  it("proposes its next state against the revision it was given, and keeps none itself", async () => {
+    const runner = runnerOf({ "fuel/registers": paging });
+    const poll = async (pages: string[], state?: { data: Uint8Array; revision: string }) => {
+      const { state: proposed } = await decode(runner, {
+        feed: fuel(),
+        mode: "full",
+        facts,
+        payloads: plainPayloads({ main: pages.map((page) => Buffer.from(page)) }),
+        ...(state ? { state: { version: 2, ...state } } : {}),
+      });
+      return { ...proposed, data: Buffer.from(proposed!.data).toString() };
+    };
+    expect(await poll(["page 1"])).toEqual({ version: 2, data: "page 1" });
+    expect(await poll([], { data: Buffer.from("page 1"), revision: "r1" })).toEqual({
+      version: 2,
+      base: "r1",
+      data: "page 1",
+    });
+  });
+});
+
+describe("installed artifacts", { timeout: 60_000 }, () => {
+  /** A directory holding two families, as a build leaves it. */
+  const install = (into: string, ...artifacts: InstalledArtifact[]) => {
+    writeFileSync(
+      join(into, ARTIFACT_INDEX),
+      JSON.stringify({
+        protocol: 1,
+        artifacts: artifacts.map(({ path: _, ...artifact }) => artifact),
+      }),
+    );
+    for (const { path, file } of artifacts) writeFileSync(join(into, file), readFileSync(path));
+  };
+  const border: ServedSlot[] = [
+    { slot: "border/cbsa-bwt", modes: ["full"], decoders: [], plan: false },
+  ];
+  let into: string;
+  let other: InstalledArtifact;
+  beforeAll(async () => {
+    into = mkdtempSync(join(tmpdir(), "importers-installed-"));
+    other = await writeArtifact({
+      family: "border/waits",
+      entry: entryOf(source("../../../../packages/border/src/importers/waits.ts")),
+      directory,
+      name: () => "border.mjs",
+      slots: border,
+    });
+  });
+  afterAll(() => rmSync(into, { recursive: true, force: true }));
+  const crossing = (runner: ImporterRunner) =>
+    decode(runner, {
+      feed: repoFeed("ca-cbsa-waits"),
+      mode: "full",
+      facts,
+      payloads: plainPayloads({
+        main: [fixture("border/src/__tests__/fixtures/cbsa-bwt-eng.csv")],
+      }),
+    });
+
+  it("are picked up when replaced, and only the replaced one's child goes", async () => {
+    install(into, probe, other);
+    const runner = runnerOf(installedArtifacts(into));
+    const before = await order(runner, { do: "nothing" });
+    await crossing(runner);
+    const pids = () => Object.fromEntries(runner.children().small.map((c) => [c.family, c.pid]));
+    const { "border/waits": untouched } = pids();
+    const replaced = await writeArtifact({
+      family: "fuel/registers",
+      entry: `globalThis.replaced = true;\n${entryOf(source("./importers/probe-importer.ts"))}`,
+      directory,
+      name: () => "probe-2.mjs",
+      slots: SLOTS_OF_PROBE,
+    });
+    expect(replaced.digest).not.toBe(probe.digest);
+    install(into, replaced, other);
+    const after = await order(runner, { do: "nothing" });
+    expect(after.pid).not.toBe(before.pid);
+    expect(after.served).toBe(1);
+    expect(pids()).toEqual({ "border/waits": untouched, "fuel/registers": after.pid });
+  });
+
+  it.each([
+    ["changed", (path: string) => writeFileSync(path, `${readFileSync(path, "utf8")} `)],
+    ["missing", (path: string) => rmSync(path)],
+  ])("are refused when their file is %s, with nothing in its place", async (_how, damage) => {
+    install(into, probe, other);
+    damage(join(into, probe.file));
+    const runner = runnerOf(installedArtifacts(into));
+    await expect(order(runner, { do: "nothing" })).rejects.toThrow(
+      /fuel\/registers (is not the bytes its index names|has no file)/,
+    );
+    expect(runner.children().small).toEqual([]);
+    expect((await crossing(runner)).output.features.length).toBeGreaterThan(0);
+  });
+
+  it("are refused when the file runs other bytes than it was checked for", async () => {
+    const lying = { ...rogue, digest: rogue.digest };
+    const runner = runnerOf({ "fuel/registers": { ...lying, digest: probe.digest } });
+    await expect(order(runner, { do: "nothing" })).rejects.toThrow(/not the bytes/);
+  });
+
+  it("must be listed once, and be there at all", async () => {
+    install(into, probe, { ...probe });
+    await expect(installedArtifacts(into).current("fuel/registers")).rejects.toThrow(/twice/);
+    install(into, other);
+    await expect(installedArtifacts(into).current("fuel/registers")).rejects.toThrow(
+      "no importer is installed for fuel/registers",
+    );
+    await expect(installedArtifacts(join(into, "nowhere")).current("a/b")).rejects.toThrow();
+  });
+
+  it("run only where this host can contain them", async () => {
+    const runner = runnerOf({ "fuel/registers": { ...probe, target: "native" } });
+    await expect(order(runner, { do: "nothing" })).rejects.toThrow(/cannot contain a native/);
+  });
+});
+
+describe("what a reader is asked and answers", { timeout: 60_000 }, () => {
+  it("is held to its slot: a mode, a class or a source format it does not declare is refused", async () => {
+    const runner = runnerOf({ "fuel/registers": probe });
+    await expect(order(runner, { do: "mislabel" })).rejects.toThrow(
+      /undeclared source format caltrans-lcs/,
+    );
+    await expect(order(runner, { do: "misclass" })).rejects.toThrow(/returns no situations/);
+    await expect(decode(runner, { feed: fuel(), mode: "status", facts })).rejects.toThrow(
+      /has no status decode/,
+    );
+    // JMA's reports only mean something to the worker holding the ones before.
+    await expect(
+      decode(runner, { feed: repoFeed("jp-jma-quakes"), mode: "full", facts }),
+    ).rejects.toThrow(/has no full decode/);
+  });
+
+  it("is refused where the host lacks a fact the slot needs, and is given no other", () => {
+    const slot = SLOTS.get("charging/geofa")!;
+    const all = { ...facts, endpointUrls: {}, payloadEvidence: {} };
+    expect(factsFor(slot, all, "full")).toEqual({
+      fetchedAt: facts.fetchedAt,
+      endpointUrls: {},
+      payloadEvidence: {},
+    });
+    const { payloadEvidence: _, ...without } = all;
+    expect(() => factsFor(slot, without, "full")).toThrow(/needs the fact payloadEvidence/);
+    expect(factsFor(SLOTS.get("charging/irve")!, all, "full")).toEqual({
+      fetchedAt: facts.fetchedAt,
+    });
+    expect(() => factsFor(SLOTS.get("charging/ocm")!, all, "cell")).toThrow(/names its cell/);
+  });
+
+  it("never holds a credential, a request or a path, for any feed of the catalogue", async () => {
+    const run = vi.fn(async () => {
+      throw new Error("seen");
+    });
+    const runner: ImporterRunner = {
+      artifact: async (family) => ({
+        ...probe,
+        family,
+        slots: [...SLOTS].map(([slot, { modes }]) => ({
+          slot,
+          modes: [...modes],
+          decoders: [],
+          plan: false,
+        })),
+      }),
+      run,
+      children: () => ({ small: [], large: [], stream: [] }),
+      close: async () => {},
+    };
+    let sent = 0;
+    for (const feed of [...REPO_CATALOG.feeds, ...REPO_CATALOG.disabled]) {
+      const [mode] = SLOTS.get(`${feed.domain}/${feed.format}`)!.modes;
+      if (mode === undefined) continue;
+      const cell = { id: "1/0/0", west: 0, south: 0, east: 1, north: 1 };
+      const urls = { ...facts, cell, endpointUrls: {}, payloadEvidence: {} };
+      await decode(runner, { feed, mode, facts: urls }).catch((err: Error) => {
+        if (err.message !== "seen") expect(err.message).toMatch(/qualif/);
+      });
+      const request = run.mock.lastCall as unknown as [unknown, { invoke: { feed: object } }];
+      const seen = request[1].invoke.feed as Record<string, unknown>;
+      if (seen["id"] !== feed.id) continue;
+      sent++;
+      for (const field of [
+        "auth",
+        "credentials",
+        "file",
+        "maintainers",
+        "requestLimits",
+        "terms",
+      ]) {
+        expect(seen, `${feed.id} ${field}`).not.toHaveProperty(field);
+      }
+      for (const endpoint of Object.values(seen["endpoints"] as object)) {
+        expect(Object.keys(endpoint).filter((k) => !["geofa", "smnRss"].includes(k))).toEqual([]);
+      }
+    }
+    expect(sent).toBeGreaterThan(200);
+  });
+});

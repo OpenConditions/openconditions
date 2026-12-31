@@ -1,16 +1,6 @@
 import { parseXmlDocument } from "@openconditions/datex2";
-import { type CatalogFeed, decodeLayout } from "@openconditions/ingest-framework";
-
-/**
- * What a complete-snapshot feed's payload says about itself: whether the
- * feed declares a snapshot contract, how many records it holds, and whether
- * it is a complete snapshot of none.
- */
-export interface SnapshotInspection {
-  complete: boolean;
-  inputRecords?: number;
-  completeEmpty: boolean;
-}
+import type { SnapshotInspection } from "@openconditions/importer-contract";
+import { decodeLayout, type ReaderFeed } from "@openconditions/ingest-framework/importer";
 
 function valueAtPath(value: unknown, path: string): unknown {
   if (path === "$" || path === "") return value;
@@ -53,8 +43,12 @@ function xmlPublicationType(value: unknown): string | undefined {
   return raw.slice(raw.lastIndexOf(":") + 1);
 }
 
+/**
+ * Holds a payload to the snapshot contract its feed declares. It reads the
+ * whole document, so it runs in the child, beside the reader.
+ */
 export function inspectSnapshotCompleteness(
-  src: Pick<CatalogFeed, "snapshot">,
+  src: Pick<ReaderFeed, "snapshot">,
   buffers: readonly Buffer[],
 ): SnapshotInspection {
   const contract = src.snapshot;

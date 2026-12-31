@@ -37,6 +37,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@openconditions/core": "workspace:*",
     "@openconditions/datex2": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",

@@ -356,6 +356,9 @@ importers:
 
   packages/charging:
     dependencies:
+      '@openconditions/core':
+        specifier: workspace:*
+        version: link:../core
       '@openconditions/datex2':
         specifier: workspace:*
         version: link:../datex2
@@ -1606,6 +1609,9 @@ importers:
       '@openconditions/hazards':
         specifier: workspace:*
         version: link:../../packages/hazards
+      '@openconditions/importer-contract':
+        specifier: workspace:*
+        version: link:../../packages/importer-contract
       '@openconditions/ingest-framework':
         specifier: workspace:*
         version: link:../../packages/ingest-framework
@@ -1676,6 +1682,9 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@^7.1.2
         version: typescript@7.1.2
+      esbuild:
+        specifier: ^0.28.1
+        version: 0.28.2
       eventsource:
         specifier: 5.1.7
         version: 5.1.7

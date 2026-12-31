@@ -1,6 +1,7 @@
 import { cp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "tsup";
+import { buildImporters } from "./tools/build-importers.js";
 
 // @openconditions/core is inlined into this bundle (noExternal), so its
 // drizzle-kit migrations folder no longer travels with it. runMigrations()
@@ -17,13 +18,17 @@ const bundledDrizzle = fileURLToPath(new URL("./dist/drizzle", import.meta.url))
 const repoFeeds = fileURLToPath(new URL("../../feeds", import.meta.url));
 const bundledFeeds = fileURLToPath(new URL("./dist/feeds", import.meta.url));
 
+// The readers, one file per family with its index: the service starts them as
+// child processes from ./importers beside its own bundle, and holds none of
+// their code itself.
+const bundledImporters = fileURLToPath(new URL("./dist/importers", import.meta.url));
+
 export default defineConfig({
-  // The parse child process runs from a file of its own, next to the entry, as
-  // do the operator's commands (`node dist/feed-review.js` in the image).
+  // JMA's native child and the operator's commands (`node dist/feed-review.js`
+  // in the image) run from files of their own, next to the entry.
   entry: {
     index: "src/index.ts",
     "jma-native-child": "src/pipeline/jma-native-child.ts",
-    "parse-child": "src/pipeline/parse-child.ts",
     raw: "src/ops/raw.ts",
     bootstrap: "src/ops/bootstrap.ts",
     "feed-auth": "src/ops/feed-auth.ts",
@@ -43,5 +48,6 @@ export default defineConfig({
     await cp(coreDrizzle, bundledDrizzle, { recursive: true });
     await rm(bundledFeeds, { recursive: true, force: true });
     await cp(repoFeeds, bundledFeeds, { recursive: true });
+    await buildImporters(bundledImporters);
   },
 });
