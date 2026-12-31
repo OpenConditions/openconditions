@@ -1,52 +1,14 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import type { Env } from "./catalog/credentials.js";
 import type { FetchFn } from "./catalog/types.js";
+import { digestPayload } from "./digest.js";
 import { envInt } from "./env-number.js";
 import type { FetchOptions, FetchResult, FetchState, ReceivedResponse } from "./fetch-types.js";
 import { heldBuffer, holdPayload } from "./held.js";
-import { digestPayload } from "./payload.js";
 import { punCoordinationDirectory, withPunCoordination } from "./pun-coordination.js";
+import { checkPunShard, MAX_PUN_MANIFEST, MAX_PUN_SHARD, punManifest } from "./pun-manifest.js";
 
 export const PUN_ROOT = "https://cruscotto-italia.dati.gov.it/data/";
-const MAX_MANIFEST = 16 * 1024 * 1024;
-const MAX_SHARD = 8 * 1024 * 1024;
-const MAX_TOTAL = 96 * 1024 * 1024;
-const manifestSchema = z.object({
-  sources: z.object({
-    pun: z.object({
-      status: z.literal("ok"),
-      last_run: z.iso.datetime({ offset: true }),
-      files: z
-        .array(
-          z.object({
-            key: z.string().regex(/^pun\/[0-9]{6}\.json$/),
-            size: z.number().int().positive().max(MAX_SHARD),
-            md5: z.string().regex(/^[a-f0-9]{32}$/),
-          }),
-        )
-        .min(1)
-        .max(10000),
-    }),
-  }),
-});
-
-/** Only the PUN generation matters; other products may change during the pass. */
-export function punManifest(body: Buffer) {
-  if (body.length > MAX_MANIFEST) throw Error("PUN manifest exceeds byte budget");
-  const pun = manifestSchema.parse(JSON.parse(body.toString())).sources.pun;
-  pun.files.sort((a, b) => a.key.localeCompare(b.key));
-  if (new Set(pun.files.map((f) => f.key)).size !== pun.files.length)
-    throw Error("PUN duplicate manifest paths");
-  if (pun.files.reduce((sum, f) => sum + f.size, 0) > MAX_TOTAL)
-    throw Error("PUN generation exceeds byte budget");
-  return pun;
-}
-export function checkPunShard(body: Buffer, file: ReturnType<typeof punManifest>["files"][number]) {
-  if (body.length !== file.size || createHash("md5").update(body).digest("hex") !== file.md5)
-    throw Error(`PUN size/digest mismatch: ${file.key}`);
-}
-
 // One in-process queue across feeds and fetch states; the persistent lease also
 // coordinates participating processes. Operators manage independent NAT traffic.
 let turn = Promise.resolve();
@@ -187,7 +149,7 @@ export function punHostFetch(base: FetchFn, deadline = Date.now() + PUN_BUDGET.e
             const body = await boundedBody(
               response,
               Math.min(
-                url.endsWith("manifest.json") ? MAX_MANIFEST : MAX_SHARD,
+                url.endsWith("manifest.json") ? MAX_PUN_MANIFEST : MAX_PUN_SHARD,
                 bounded ? PUN_BUDGET.bytes - bytes : Number.POSITIVE_INFINITY,
               ),
               signal,

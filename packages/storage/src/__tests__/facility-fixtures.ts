@@ -7,7 +7,8 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import type { ChargingCatalogFeed } from "@openconditions/charging";
+import { chargingReaders } from "@openconditions/charging/test/readers";
 import { buildRegistry, type Registry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
 import { historyModules } from "@openconditions/test-database/registry";
@@ -131,7 +132,7 @@ const ocpdbFeed = {
  * register's rows carry no live state and no eMI3 ids.
  */
 function chargingSites(file: string, fetchedAt: string): { feature: Rec; statuses: Rec[] }[] {
-  const parsed = chargingDomain.formats["ocpi"]!.parse(
+  const parsed = chargingReaders["ocpi"]!.parse(
     ocpdbFeed,
     { main: [readFileSync(path.join(MODEL_TESTS, file))] },
     { fetchedAt, cadenceSec: 300, reference: {} },

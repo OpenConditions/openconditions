@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
+import { camerasDomain } from "../descriptor.js";
 import { parseQuebecCameras } from "../formats/quebec-cameras.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/cameras-feed.js";
 import { sealFailures } from "./helpers/seal.js";

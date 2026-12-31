@@ -2,43 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
-import { parseDatexSituations } from "../datex.js";
 import { parseDigitraffic } from "../digitraffic.js";
 import { feedToSourceDescriptor } from "../feeds.js";
-import { parseFlatJson } from "../flatjson.js";
-import { parseGddkia } from "../gddkia.js";
-import { parseGeoJson } from "../geojson.js";
-import { parseIbi511 } from "../ibi511.js";
-import { parseLtaIncidents } from "../lta.js";
 import { parseOpen511 } from "../open511.js";
-import { situationParserOf } from "../parse.js";
-import { parseTrafikverket } from "../trafikverket.js";
 import { parseWzdx } from "../wzdx.js";
 import { testFeed } from "./helpers/test-feeds.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
-
-describe("situationParserOf", () => {
-  it.each([
-    ["datex2", parseDatexSituations],
-    ["open511", parseOpen511],
-    ["wzdx", parseWzdx],
-    ["geojson", parseGeoJson],
-    ["ibi511", parseIbi511],
-    ["lta", parseLtaIncidents],
-    ["gddkia", parseGddkia],
-    ["autobahn", parseAutobahn],
-    ["digitraffic", parseDigitraffic],
-    ["flatjson", parseFlatJson],
-    ["trafikverket", parseTrafikverket],
-  ] as const)("returns the %s parser", (format, parser) => {
-    expect(situationParserOf(format)).toBe(parser);
-  });
-
-  it("throws for an unsupported format", () => {
-    expect(() => situationParserOf("traff")).toThrow(/No situation parser registered/);
-  });
-});
 
 describe("Buffer tolerance", () => {
   const drivebc_src = {

@@ -13,7 +13,7 @@ import {
   xmlNodeToArray,
   xmlText,
 } from "@openconditions/datex2";
-import { isPlausibleWgs84 } from "@openconditions/ingest-framework";
+import { isPlausibleWgs84 } from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import type { RoadEvent } from "./model.js";
 

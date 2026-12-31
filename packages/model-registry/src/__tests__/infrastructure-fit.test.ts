@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
-import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
+import type { CamerasCatalogFeed } from "@openconditions/cameras";
+import { camerasReaders } from "@openconditions/cameras/test/readers";
 import { buildRegistry } from "@openconditions/model";
-import { type WeatherCatalogFeed, weatherDomain } from "@openconditions/weather";
+import type { WeatherCatalogFeed } from "@openconditions/weather";
+import { weatherReaders } from "@openconditions/weather/test/readers";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { productionModules } from "../index.js";
@@ -75,7 +77,7 @@ function digitrafficWeatherStation() {
   const data = json("digitraffic-weather-station-1001-data.json") as {
     sensorValues: { measuredTime: string }[];
   };
-  const out = weatherDomain.formats["digitraffic-weather"]!.parse(
+  const out = weatherReaders["digitraffic-weather"]!.parse(
     digitrafficWeatherFeed,
     {
       sites: [Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [station] }))],
@@ -96,7 +98,7 @@ function digitrafficWeatherStation() {
   return { feature: feature as Draft, observations };
 }
 
-type CamerasParse = ReturnType<(typeof camerasDomain.formats)[string]["parse"]>;
+type CamerasParse = ReturnType<(typeof camerasReaders)[string]["parse"]>;
 
 /** A parse's features, each with the readings about it. */
 function perFeature(out: CamerasParse) {
@@ -129,7 +131,7 @@ function digitrafficWeathercam() {
   const station = json("digitraffic-weathercam-C01503.json");
   const data = json("digitraffic-weathercam-C01503-data.json");
   return perFeature(
-    camerasDomain.formats["digitraffic"]!.parse(
+    camerasReaders["digitraffic"]!.parse(
       digitrafficCamerasFeed,
       {
         sites: [Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [station] }))],
@@ -155,7 +157,7 @@ const ontarioCamerasFeed = {
 /** Ontario 511's cameras through the cameras domain's IBI 511 parser. */
 function ontarioCameras() {
   return perFeature(
-    camerasDomain.formats["ibi511"]!.parse(
+    camerasReaders["ibi511"]!.parse(
       ontarioCamerasFeed,
       { main: [Buffer.from(text("ontario511-cameras.json"))] },
       { fetchedAt: FETCHED, cadenceSec: 3600, reference: {} },

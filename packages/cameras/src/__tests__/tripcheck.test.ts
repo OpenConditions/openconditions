@@ -5,8 +5,8 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { cameraFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -30,11 +30,7 @@ const tripcheckFeed = (cameras: Record<string, unknown> = {}) =>
   });
 
 const parse = (payloads: FeedPayloads, cameras = {}): ParseOutput =>
-  camerasDomain.formats["tripcheck"]!.parse(
-    tripcheckFeed(cameras),
-    payloads,
-    parseContext(FETCHED, 3600),
-  );
+  camerasReaders["tripcheck"]!.parse(tripcheckFeed(cameras), payloads, parseContext(FETCHED, 3600));
 
 const doc = () => JSON.parse(fixture("us-or-tripcheck-cctv-inventory.json").toString("utf8"));
 const body = (d: unknown): Buffer => Buffer.from(JSON.stringify(d));

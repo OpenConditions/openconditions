@@ -1,5 +1,6 @@
 import { toCatalogFeed } from "@openconditions/ingest-framework";
-import { parseEvents, type RoadFeed } from "@openconditions/roads";
+import type { RoadFeed } from "@openconditions/roads";
+import { parseEvents } from "@openconditions/roads/test/readers";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";

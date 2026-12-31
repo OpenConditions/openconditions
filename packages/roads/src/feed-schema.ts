@@ -1,4 +1,8 @@
-import { type CatalogFeed, feedBaseShape } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  feedBaseShape,
+  type ReaderFeed,
+} from "@openconditions/ingest-framework/importer";
 import { isKnownTimeZone } from "@openconditions/model";
 import { ROADS_SITUATION_KINDS } from "@openconditions/model-roads";
 import { z } from "zod";
@@ -193,3 +197,6 @@ export const roadsFeedShape = { ...feedBaseShape, ...roadsFeedExtension } as con
 
 /** A loaded roads feed: the catalogue feed plus the roads fields. */
 export type RoadFeed = CatalogFeed & z.infer<z.ZodObject<typeof roadsFeedExtension>>;
+
+/** The same feed as its reader sees it. */
+export type RoadReaderFeed = ReaderFeed & z.infer<z.ZodObject<typeof roadsFeedExtension>>;

@@ -11,7 +11,8 @@ import {
 } from "@openconditions/publishers";
 import { syncSources } from "@openconditions/storage";
 import type { TestDatabase } from "@openconditions/test-database";
-import { weatherDomain } from "@openconditions/weather";
+import { weatherDomain } from "@openconditions/weather/descriptor";
+import { weatherReaders } from "@openconditions/weather/test/readers";
 import Fastify from "fastify";
 import { parquetReadObjects } from "hyparquet";
 import { fetch as undiciFetch } from "undici";
@@ -130,7 +131,7 @@ test("actual acquisition, status joins, public API, expiry and atomic rollback",
   const before = deserialize(serialize(roles));
   const [journalBefore] = await db.sql`SELECT count(*)::int AS n FROM conditions.federation_outbox`;
 
-  const format = weatherDomain.formats["eccc-swob"]!;
+  const format = weatherReaders["eccc-swob"]!;
   const parseStatus = format.parseStatus!;
   const spy = vi.spyOn(format, "parseStatus").mockImplementation((...args) => {
     const out = parseStatus(...args);
@@ -439,7 +440,7 @@ test("rights-changing retained features refuse the whole generation and all publ
     (SELECT jsonb_agg(to_jsonb(r) ORDER BY property) FROM conditions.observation_revision r WHERE source_id=${isolated.id}) AS authority,
     (SELECT count(*) FROM conditions.federation_outbox) AS journal`;
   const held = await snapshot();
-  const format = weatherDomain.formats["eccc-swob"]!;
+  const format = weatherReaders["eccc-swob"]!;
   const parse = format.parse;
   const spy = vi.spyOn(format, "parse").mockImplementation((...args) => {
     const out = parse(...args);

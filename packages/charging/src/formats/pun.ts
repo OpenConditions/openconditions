@@ -4,9 +4,9 @@ import {
   type FeedPayloads,
   type ParseContext,
   punManifest,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { type Lifecycle, siteDraft } from "../site.js";
 
 const rowSchema = z.object({
@@ -38,7 +38,7 @@ const shardSchema = z.object({
 });
 
 /** Inventory only. A complete mirror pass establishes no national census or live states. */
-export function parsePun(feed: ChargingCatalogFeed, payloads: FeedPayloads, ctx: ParseContext) {
+export function parsePun(feed: ChargingReaderFeed, payloads: FeedPayloads, ctx: ParseContext) {
   const bodies = payloads["main"] ?? [];
   const firstBody = bodies[0];
   const lastBody = bodies.at(-1);

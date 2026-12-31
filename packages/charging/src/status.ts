@@ -3,7 +3,7 @@ import type {
   StatusIndex,
   StatusOutput,
   StatusSubject,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { movedReading } from "./colocate.js";
 import type { ChargingFeed } from "./records.js";
 import {

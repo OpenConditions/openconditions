@@ -10,7 +10,7 @@ import {
   regionFileSchema,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import { camerasDomain } from "../../domain.js";
+import { camerasDomain } from "../../descriptor.js";
 import { type CamerasBlock, type CamerasCatalogFeed, camerasFeedShape } from "../../feed-schema.js";
 
 const FEEDS_DIR = join(import.meta.dirname, "..", "..", "..", "..", "..", "feeds");

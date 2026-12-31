@@ -5,12 +5,13 @@ import type {
   RecordDraft,
   StatusOutput,
 } from "@openconditions/ingest-framework";
-import { chargingDomain } from "../../domain.js";
+import { chargingDomain } from "../../descriptor.js";
 import type { ChargingCatalogFeed } from "../../feed-schema.js";
+import { chargingReaders } from "./readers.js";
 
 /** The roles a charging format reads status from. */
 function statusRoles(format: string): string[] {
-  return Object.entries(chargingDomain.formats[format]!.endpoints)
+  return Object.entries(chargingDomain.slots[format]!.roles)
     .filter(([, role]) => role.status === true)
     .map(([role]) => role);
 }
@@ -26,7 +27,7 @@ export function fullAndStatus(
   ctx: ParseContext,
   status?: FeedPayloads,
 ): { full: ParseOutput; status: StatusOutput } {
-  const f = chargingDomain.formats[format]!;
+  const f = chargingReaders[format]!;
   const full = f.parse(feed, payloads, ctx);
   if (full.statusIndex === undefined)
     throw new Error(`${format}: the full parse returned no index`);

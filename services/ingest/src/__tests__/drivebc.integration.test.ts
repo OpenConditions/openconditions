@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
+import type { CamerasCatalogFeed } from "@openconditions/cameras";
+import { camerasReaders } from "@openconditions/cameras/test/readers";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources, writeSnapshot } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -203,7 +204,7 @@ test("actual pipeline publishes public view credits and keeps last good inventor
 test("an explicit unapproved upstream licence is retained for operators but rejected publicly", async () => {
   const restricted = { ...feed, id: "zz-unapproved-camera" } as CamerasCatalogFeed;
   await syncSources(db.sql, [feed, restricted]);
-  const parsed = camerasDomain.formats.csv!.parse(
+  const parsed = camerasReaders.csv!.parse(
     restricted,
     { main: [bytes] },
     {

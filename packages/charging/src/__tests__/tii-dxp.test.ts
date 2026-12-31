@@ -5,9 +5,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId, fullAndStatus } from "./helpers/status-only.js";
 
@@ -41,11 +41,7 @@ const operator = (answer: Answer, idroId: string) =>
 const json = (doc: unknown) => [Buffer.from(JSON.stringify(doc))];
 
 function parse(payloads: FeedPayloads = dxpPayloads()): ParseOutput {
-  const out = chargingDomain.formats["tii-dxp"]!.parse(
-    catalogFeed(FEED),
-    payloads,
-    parseContext(FETCHED),
-  );
+  const out = chargingReaders["tii-dxp"]!.parse(catalogFeed(FEED), payloads, parseContext(FETCHED));
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return out;
 }

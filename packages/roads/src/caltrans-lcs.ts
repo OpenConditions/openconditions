@@ -4,20 +4,20 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { type Issue, localDateInZone, localTimeInZone } from "@openconditions/model";
 import { z } from "zod";
 import { feedOrigin } from "./feed-origin.js";
-import type { RoadFeed } from "./feed-schema.js";
+import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
 import type { RoadEvent, RoadRef, SituationHints } from "./model.js";
-import { roadSnapshotAccounting } from "./parse.js";
 import { situationDrafts } from "./situation/assemble.js";
 import {
   canonicalSnapshotValue,
   type RoadSnapshotReport,
   reconcileRoadSnapshots,
 } from "./snapshot.js";
+import { roadSnapshotAccounting } from "./snapshot-accounting.js";
 import type { SourceDescriptor } from "./types.js";
 
 // https://cwwp2.dot.ca.gov/documentation/lcs/lcs-field-description.html
@@ -323,7 +323,7 @@ function eventOf(
 /** A file covers one district. Its record clock advances on unchanged rows,
  * so use it for freshness and ordering, never as a content revision. */
 export function parseCaltransLcs(
-  feed: RoadFeed,
+  feed: RoadReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

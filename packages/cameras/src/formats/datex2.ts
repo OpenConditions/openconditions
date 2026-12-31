@@ -5,9 +5,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 
 /** The publication's language: DGT writes its road destinations in Spanish. */
 const LANG = "es";
@@ -26,7 +26,7 @@ const LANG = "es";
  * A camera without a placeable point is counted as `no_geometry`.
  */
 export function parseDatex2Cameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

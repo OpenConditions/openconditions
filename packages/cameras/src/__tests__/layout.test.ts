@@ -5,9 +5,9 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import type { CamerasCatalogFeed } from "../feed-schema.js";
 import { cameraFeed, catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -33,7 +33,7 @@ const caltransFeed = (imageHosts?: string[]) =>
 const nswFeed = () => catalogFeed("au-nsw-livetraffic-cameras");
 
 function parse(feed: CamerasCatalogFeed, ...bodies: Buffer[]): ParseOutput {
-  return camerasDomain.formats[feed.format]!.parse(
+  return camerasReaders[feed.format]!.parse(
     feed,
     { main: bodies },
     parseContext(FETCHED, feed.cadenceSec),

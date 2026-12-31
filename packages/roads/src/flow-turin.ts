@@ -1,6 +1,6 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Point } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, plausibleSpeed } from "./flow-reading.js";

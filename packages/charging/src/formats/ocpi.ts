@@ -6,7 +6,7 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   CHARGING_BAY_DIRECTIONS,
   CHARGING_BAY_VEHICLE_TYPES,
@@ -41,7 +41,7 @@ import {
 } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
 import { ocpiEnergyMix } from "../energy-mix.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
 import { languageOf, own, reserveKey, type Upstream } from "../records.js";
 import {
@@ -430,7 +430,7 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
  * (`offersNamedOnly`).
  */
 export function mapOcpi(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   input: OcpiInput,
   ctx: ParseContext,
 ): ParseOutput {
@@ -706,7 +706,7 @@ const readable = (state: EvseState, zone: string, fetchedAt: string) => {
  * `unknown_value`.
  */
 export function ocpiStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   statuses: ReadonlyMap<string, EvseState>,
   index: StatusIndex,
   ctx: ParseContext,
@@ -740,7 +740,7 @@ export function ocpiStatusReadings(
 
 /** The status-only reading of an OCPI feed's `status` role. */
 export function parseOcpiStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,
@@ -853,7 +853,7 @@ function statusesOf(
  * reads them, without which nothing says what a connector named.
  */
 export const tariffsLeftOut = (
-  feed: Partial<Pick<ChargingCatalogFeed, "endpoints">>,
+  feed: Partial<Pick<ChargingReaderFeed, "endpoints">>,
   payloads: FeedPayloads,
 ): boolean =>
   (payloads["tariffs"] ?? []).length === 0 &&
@@ -879,7 +879,7 @@ function associationsOf(bodies: readonly Buffer[]): Map<string, string[]> {
  * without usable coordinates, else `malformed`.
  */
 export function parseOcpi(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry, Severity } from "@openconditions/core";
 import { coreLog, deriveSeverity, orderedLine } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   DIGITRAFFIC_SITUATIONS,
   digitrafficClassification,

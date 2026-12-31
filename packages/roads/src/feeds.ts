@@ -1,10 +1,10 @@
-import { resolveAttribution } from "@openconditions/ingest-framework";
-import type { RoadFeed } from "./feed-schema.js";
+import { resolveAttribution } from "@openconditions/ingest-framework/importer";
+import type { RoadReaderFeed } from "./feed-schema.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** The catalogue fields a parser's source descriptor is made of. */
 export type DescribedFeed = Pick<
-  RoadFeed,
+  RoadReaderFeed,
   | "id"
   | "attribution"
   | "country"

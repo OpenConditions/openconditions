@@ -6,7 +6,7 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import { weatherDomain } from "@openconditions/weather";
+import { weatherReaders } from "@openconditions/weather/test/readers";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
@@ -205,7 +205,7 @@ test("real worker/API publication, correction, acquisition rollback, membership 
       ),
     ]),
   );
-  const parsed = weatherDomain.formats["smhi-metobs"]!.parse(feed, payloads, {
+  const parsed = weatherReaders["smhi-metobs"]!.parse(feed, payloads, {
     fetchedAt: clock,
     cadenceSec: 600,
     reference: {},

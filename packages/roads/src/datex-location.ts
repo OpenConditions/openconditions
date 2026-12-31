@@ -9,7 +9,7 @@ import {
   stripXmlNamespace,
   type XmlObject,
 } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { Text } from "@openconditions/model";
 import type { RestrictionIssue, RoadRestrictionFact } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";

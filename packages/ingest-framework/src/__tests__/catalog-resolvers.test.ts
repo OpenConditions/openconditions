@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineIngestDomain, type IngestDomain } from "../catalog/domain.js";
+import { defineDomain, type IngestDomain, withResolvers } from "../catalog/domain.js";
 import {
   type CatalogResolver,
   type ChildFeed,
@@ -29,13 +29,10 @@ const child = (
 });
 
 function domainWith(snapshot: readonly ChildFeed[]): IngestDomain {
-  return defineIngestDomain({
-    id: "roads",
-    products: ["events"],
-    feedShape: {},
-    formats: {},
-    resolvers: [{ id: "test-catalog", snapshotPath: "/unused", snapshot, resolve: async () => [] }],
-  });
+  return withResolvers(
+    defineDomain({ id: "roads", products: ["events"], feedShape: {}, slots: [] }),
+    [{ id: "test-catalog", snapshotPath: "/unused", snapshot, resolve: async () => [] }],
+  );
 }
 
 const parent: CatalogFeed = catalogFeed({

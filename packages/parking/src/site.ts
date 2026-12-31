@@ -11,7 +11,7 @@ import {
   recordSkipped,
   utcInstant,
   webUrl,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   type AUDIENCES,
   type ExternalId,
@@ -835,4 +835,4 @@ export function rateDraft(
   };
 }
 
-export { entryOf, utcInstant } from "@openconditions/ingest-framework";
+export { entryOf, utcInstant } from "@openconditions/ingest-framework/importer";

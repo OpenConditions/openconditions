@@ -4,9 +4,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { sourceRecordId } from "@openconditions/model";
-import type { VehiclesCatalogFeed } from "../feed-schema.js";
+import type { VehiclesReaderFeed } from "../feed-schema.js";
 import {
   isRecord,
   jsonOf,
@@ -27,7 +27,7 @@ const isWgs84 = (sr: unknown): boolean =>
 
 /** Selected moving trucks, not a fleet snapshot. Only the UTC ping dates a position. */
 export function parseIowaAvl(
-  feed: VehiclesCatalogFeed,
+  feed: VehiclesReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { COMPASS_POINTS, observationId, sourceRecordId } from "@openconditions/model";
-import type { RoadFeed } from "./feed-schema.js";
+import type { RoadReaderFeed } from "./feed-schema.js";
 
 const LANG = "en";
 
@@ -53,7 +53,7 @@ const utcInstant = (ms: number): string =>
 const positive = (n: unknown): number | undefined =>
   typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined;
 
-function provenance(feed: RoadFeed, recordId: string): Record<string, unknown> {
+function provenance(feed: RoadReaderFeed, recordId: string): Record<string, unknown> {
   return {
     origin: "feed",
     sourceId: feed.id,
@@ -90,7 +90,7 @@ function pagesOf(sign: CarsSign) {
  * direction the vocabularies do not hold is counted as an unknown value.
  */
 export function parseCarsSigns(
-  feed: RoadFeed,
+  feed: RoadReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

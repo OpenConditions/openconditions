@@ -8,10 +8,10 @@ import {
   type ParseOutput,
   recordSkipped,
   reprojectorFor,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import { normaliseEmi3 } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { type EvseInput, evseKey, siteDraft } from "../site.js";
 import { isRecord, placeAt, text } from "./raw.js";
 
@@ -98,7 +98,7 @@ function matchesCrsRequest(request: URL, base: URL, pageSize: number): boolean {
 }
 
 export function parseGeofa(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -120,7 +120,7 @@ export function parseGeofa(
     const crs = JSON.parse(buffer.toString("utf8")).crs?.properties?.name;
     if (crs === undefined) {
       const evidence = ctx.payloadEvidence?.["main"]?.[i];
-      const configured = feed.endpoints?.["main"]?.url;
+      const configured = ctx.endpointUrls?.["main"];
       if (!evidence || !configured) throw new Error("GeoFA: missing CRS request evidence");
       const request = new URL(evidence.url);
       const base = new URL(configured);

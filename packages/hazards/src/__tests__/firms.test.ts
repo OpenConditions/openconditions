@@ -5,13 +5,13 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { firmsModisFeed, firmsViirsFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
 import { byLocation } from "./helpers/observations.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T21:10:00Z";
-const firms = hazardsDomain.formats["firms"]!;
+const firms = hazardsReaders["firms"]!;
 const viirs = firmsViirsFeed();
 const modis = firmsModisFeed();
 const parse = (feed: typeof viirs, ...bodies: (Buffer | string)[]): ParseOutput =>

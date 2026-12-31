@@ -5,7 +5,7 @@ import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { beforeEach, describe, expect, it } from "vitest";
 import { parseCarsSigns } from "../cars-signs.js";
-import { roadsDomain } from "../domain.js";
+import { roadsDomain } from "../descriptor.js";
 import type { RoadFeed } from "../feed-schema.js";
 
 const FETCHED = "2026-10-14T07:00:00Z";
@@ -45,7 +45,7 @@ describe("cars-signs", () => {
   beforeEach(() => __resetSkips());
 
   it("is the roads domain's sign format", () => {
-    expect(roadsDomain.formats["cars-signs"]).toMatchObject({
+    expect(roadsDomain.slots["cars-signs"]).toMatchObject({
       kind: "features",
       products: ["signs"],
       produces: { kinds: ["vms", "sign_face"], properties: ["vms.display"] },

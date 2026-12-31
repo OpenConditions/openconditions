@@ -151,7 +151,7 @@ afterAll(async () => {
 });
 
 test("national acquisition declares cumulative bounds", () => {
-  expect(weatherDomain.formats["dwd-cdc-10min"]!.acquisitionBlockedReason).toBeUndefined();
+  expect(weatherDomain.slots["dwd-cdc-10min"]!.acquisitionBlockedReason).toBeUndefined();
   expect(feed.acquisitionLimits).toEqual({ requests: 3000, bytes: 16777216, deadlineSec: 1200 });
 });
 test("real worker publishes public station channels, canonical units and credit, retains failed polls and same-clock corrections", async () => {

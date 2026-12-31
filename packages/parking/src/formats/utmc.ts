@@ -5,9 +5,9 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { ParkingStatus } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   instantIn,
   lonLat,
@@ -81,7 +81,7 @@ function staticSite(record: UtmcStatic): SiteInput | "malformed" | "no_geometry"
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: SiteInput,
   record: UtmcDynamic,
   ctx: ParseContext,
@@ -125,7 +125,7 @@ function readingsOf(
  * an unknown value, the readings published without it.
  */
 export function parseUtmc(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

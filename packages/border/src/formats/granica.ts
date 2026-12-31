@@ -4,7 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { type DefaultTreeAdapterTypes, parse } from "parse5";
 import { GRANICA_CROSSINGS } from "../granica-crossings.js";
 import {

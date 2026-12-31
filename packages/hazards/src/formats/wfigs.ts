@@ -5,11 +5,11 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
 import { arcgisFeatures } from "../arcgis.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry, polygonalGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 import { ACRE_HA, finite, round2, text } from "./values.js";
@@ -125,7 +125,7 @@ function toDraft(
   entry: Incident,
   geometry: Geometry,
   category: "WF" | "RX",
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft {
   const { perimeter, incident } = entry;
@@ -251,7 +251,7 @@ function toDraft(
  * fails the payload; a publisher `{error}` document fails the parse. A snapshot with no incident is an accounted zero.
  */
 export function parseWfigs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

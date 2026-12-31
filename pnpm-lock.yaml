@@ -720,6 +720,9 @@ importers:
       '@openconditions/core':
         specifier: workspace:*
         version: link:../core
+      '@openconditions/importer-contract':
+        specifier: workspace:*
+        version: link:../importer-contract
       '@openconditions/model':
         specifier: workspace:*
         version: link:../model

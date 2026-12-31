@@ -1,4 +1,8 @@
-import { type CatalogFeed, feedBaseShape } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  feedBaseShape,
+  type ReaderFeed,
+} from "@openconditions/ingest-framework/importer";
 
 /**
  * Raw per-field shape of a border feed: the base shape alone. Each border
@@ -9,3 +13,6 @@ export const borderFeedShape: typeof feedBaseShape = { ...feedBaseShape };
 
 /** A loaded border feed. */
 export type BorderCatalogFeed = CatalogFeed;
+
+/** The same feed as its reader sees it. */
+export type BorderReaderFeed = ReaderFeed;

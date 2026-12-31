@@ -6,8 +6,8 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import {
   type ConnectorInput,
@@ -226,7 +226,7 @@ function hoursOf(
  * nothing is counted once, as such.
  */
 export function parseKeco(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -356,7 +356,7 @@ const msOf = (instant: string | undefined) => Date.parse(instant ?? "") || 0;
  * state the API does not list is no reading and counted.
  */
 export function parseKecoStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

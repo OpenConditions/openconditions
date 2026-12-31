@@ -4,11 +4,11 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { haversineMetres } from "@openconditions/model";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { SAME_SITE_METRES } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { compareIds, reserveKey } from "../records.js";
 import {
   type ConnectorInput,
@@ -170,7 +170,7 @@ function inOrder<T>(rows: readonly T[], fieldsOf: (row: T) => readonly unknown[]
  * then wrong, and since nothing tells which, none is kept. The order of the
  * records and of their chargers changes nothing.
  */
-function stationsOf(feed: ChargingCatalogFeed, bodies: readonly Buffer[]): Station[] {
+function stationsOf(feed: ChargingReaderFeed, bodies: readonly Buffer[]): Station[] {
   const byId = new Map<string, Part[]>();
   for (const { stations, updatedAt } of bodies.map(batchOf)) {
     for (const record of stations) {
@@ -344,7 +344,7 @@ interface PlugReading {
   tariff?: OcpiTariff;
 }
 
-function readPlug(feed: ChargingCatalogFeed, plug: Raw): PlugReading {
+function readPlug(feed: ChargingReaderFeed, plug: Raw): PlugReading {
   const tariff = tariffOf(plug);
   const written = [text(plug["price"]), text(plug["priceType"])];
   const price =
@@ -382,7 +382,7 @@ interface ListedPoint {
  * Never transfer data between listings. Withhold the point if two named
  * operators claim it, and count the inconsistent id once in either case.
  */
-function pointOwners(feed: ChargingCatalogFeed, sites: Site[]): Map<string, Site | null> {
+function pointOwners(feed: ChargingReaderFeed, sites: Site[]): Map<string, Site | null> {
   const owners = new Map<string, Site | null>();
   const inconsistent = new Set<string>();
   if (sites.length < 2) return owners;
@@ -404,7 +404,7 @@ function pointOwners(feed: ChargingCatalogFeed, sites: Site[]): Map<string, Site
 }
 
 function listedPoints(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   locationId: string,
   site: Site,
   owners: Map<string, Site | null>,
@@ -496,7 +496,7 @@ function agreedConnector(id: string, readings: readonly PlugReading[]) {
  * guide does not list is left unread and counted.
  */
 export function parseLta(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

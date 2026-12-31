@@ -13,10 +13,10 @@ import {
   cachedRegex as regex,
   scalarText,
   fieldText as text,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { chargingCrosswalk } from "@openconditions/model-charging";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed, ChargingMapping } from "../feed-schema.js";
+import type { ChargingLayoutFormat, ChargingMapping, ChargingReaderFeed } from "../feed-schema.js";
 import { reserveKey } from "../records.js";
 import {
   type ConnectorInput,
@@ -28,11 +28,6 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
-
-/** The generic layouts a charging feed may be written in. */
-export const CHARGING_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
-
-export type ChargingLayoutFormat = (typeof CHARGING_LAYOUT_FORMATS)[number];
 
 /** Called for each enumerated value a record holds that its mapping does not name. */
 type OnUnknown = () => void;
@@ -436,7 +431,7 @@ function siteInput(
  * paginated feed are read as one list, so a site may span them.
  */
 export function parseLayout(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

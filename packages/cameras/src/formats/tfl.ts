@@ -4,10 +4,10 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { COMPASS_POINTS, DirectionRef } from "@openconditions/model";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { entryOf, isRecord, jsonOf, placedCamera, textOf } from "../records.js";
 
 /** TfL says its images refresh every three minutes. */
@@ -85,7 +85,7 @@ function directionOf(view: string): DirectionRef {
  * no geometry.
  */
 export function parseTfl(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

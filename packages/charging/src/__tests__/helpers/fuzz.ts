@@ -17,8 +17,8 @@ import {
   skippedRecords,
 } from "@openconditions/ingest-framework";
 import * as fc from "fast-check";
-import { chargingDomain } from "../../domain.js";
 import { catalogFeed, parseContext } from "./charging-feed.js";
+import { chargingReaders } from "./readers.js";
 import { sealFailures } from "./seal.js";
 
 const FETCHED = "2026-10-17T08:00:00Z";
@@ -35,7 +35,7 @@ export interface Parsed {
 export function parseFeed(feedId: string, payloads: FeedPayloads): Parsed {
   const feed = catalogFeed(feedId);
   drainSkipped(feed.id);
-  const out = chargingDomain.formats[feed.format]!.parse(feed, payloads, parseContext(FETCHED));
+  const out = chargingReaders[feed.format]!.parse(feed, payloads, parseContext(FETCHED));
   return { out, skips: drainSkipped(feed.id) };
 }
 

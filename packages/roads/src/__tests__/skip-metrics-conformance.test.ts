@@ -1,8 +1,8 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, it } from "vitest";
-import { roadsDomain } from "../domain.js";
-import { situationParserOf } from "../parse.js";
+import { roadsDomain } from "../descriptor.js";
 import type { SourceDescriptor } from "../types.js";
+import { eventParserOf } from "./helpers/event-parsers.js";
 
 /**
  * Every event parser must report the records it drops for want of coordinates.
@@ -103,7 +103,7 @@ const EXEMPT: Record<string, string> = {
   "caltrans-lcs":
     "Native district parser. The worker skip gate and caltrans-lcs.test.ts exercise missing endpoints.",
   sevas:
-    "Native FeedFormat.parse bypasses situationParserOf; ingest skip-reasons/roads-events.ts exercises its counted GML no_geometry reporting, and sevas-lifecycle.integration.test.ts proves known-ID last-good protection.",
+    "Its own reader, not an event parser; ingest skip-reasons/roads-events.ts exercises its counted GML no_geometry reporting, and sevas-lifecycle.integration.test.ts proves known-ID last-good protection.",
 };
 
 const src = (id: string): SourceDescriptor => ({
@@ -116,7 +116,7 @@ const src = (id: string): SourceDescriptor => ({
 });
 
 /** Every situation format (measurement formats read flow, not events). */
-const EVENT_FORMATS = Object.values(roadsDomain.formats)
+const EVENT_FORMATS = Object.values(roadsDomain.slots)
   .filter((f) => f.kind === "situations")
   .map((f) => f.id)
   .sort();
@@ -133,7 +133,7 @@ describe("no-geometry accounting is instrumented for every situation format", ()
     "%s drops the record AND reports the loss",
     (format) => {
       const id = `conformance-${format}`;
-      const events = situationParserOf(format)(GEOMETRYLESS_SAMPLE[format]!, src(id));
+      const events = eventParserOf(format)(Buffer.from(GEOMETRYLESS_SAMPLE[format]!), src(id));
 
       expect(events, `${format} should emit no event for a geometry-less record`).toEqual([]);
       expect(

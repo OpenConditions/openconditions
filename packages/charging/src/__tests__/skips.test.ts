@@ -1,15 +1,15 @@
 import { __resetSkips, drainSkipped, type FeedPayloads } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { unplacedReason } from "../formats/raw.js";
 import { catalogFeed, OICP_FEED_ID, parseContext } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 
 const FETCHED = "2026-07-31T12:00:00Z";
 const json = (value: unknown) => [Buffer.from(JSON.stringify(value))];
 
 function parse(format: string, feedId: string, payloads: FeedPayloads) {
   const feed = catalogFeed(feedId);
-  const out = chargingDomain.formats[format]!.parse(feed, payloads, parseContext(FETCHED));
+  const out = chargingReaders[format]!.parse(feed, payloads, parseContext(FETCHED));
   return { out, skipped: drainSkipped(feed.id) };
 }
 
@@ -42,7 +42,7 @@ describe("charging skip reasons", () => {
 
   test("OICP: a status poll counts a status outside OICP's list as unread, an unplaced EVSE as rejected", () => {
     const feed = catalogFeed(OICP_FEED_ID);
-    const format = chargingDomain.formats["oicp"]!;
+    const format = chargingReaders["oicp"]!;
     const full = format.parse(
       feed,
       {

@@ -17,7 +17,6 @@ import {
 } from "@openconditions/ingest-framework";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { fuelDomain } from "../domain.js";
 import {
   econtrolFeed,
   fixture,
@@ -27,6 +26,7 @@ import {
   prixCarburantsFeed,
   tankerkoenigFeed,
 } from "./helpers/fuel-feed.js";
+import { fuelReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -114,7 +114,7 @@ function run(c: FuzzCase, list: Mutation[]) {
   __resetSkips();
   let out: ParseOutput;
   try {
-    out = fuelDomain.formats[feed.format]!.parse(
+    out = fuelReaders[feed.format]!.parse(
       feed,
       { main: docs.map((d) => Buffer.from(JSON.stringify(d))) },
       parseContext(c.fetchedAt),

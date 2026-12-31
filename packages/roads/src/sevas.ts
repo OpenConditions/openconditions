@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { SaxesParser, type SaxesTagNS } from "saxes";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";

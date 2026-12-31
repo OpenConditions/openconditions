@@ -6,13 +6,13 @@ import {
   type Validity,
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
-import { parseEvents } from "../parse.js";
 import {
   type DatexVersion,
   datexDocument,
   parseRecord,
   type RecordSpec,
 } from "./helpers/datex-records.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 /**

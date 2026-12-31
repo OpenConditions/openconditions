@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, measuredReading } from "./flow-reading.js";
 import { parseJson } from "./reader-fields.js";

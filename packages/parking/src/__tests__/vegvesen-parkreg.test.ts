@@ -1,6 +1,8 @@
 import { drainSkipped } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { parkregAcquisitionHash, parseVegvesenParkreg } from "../formats/vegvesen-parkreg.js";
+import { parkingDomain } from "../descriptor.js";
+import { parseVegvesenParkreg } from "../formats/vegvesen-parkreg.js";
+import { parkregAcquisitionHash } from "../parkreg-acquisition.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/parking-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -114,9 +116,8 @@ test("missing deactivation, invalid dates, geometry and duplicate identities rej
 test("partial and unqualified snapshots have no write authority, qualified empty is explicit", () => {
   expect(() => parse(rows().slice(1), rows())).toThrow(/inventory/);
   const unqualified = { ...catalogFeed("no-vegvesen-parking"), parkreg: { qualified: false } };
-  expect(() => parseVegvesenParkreg(unqualified, {}, parseContext("2026-11-07T12:00:00Z"))).toThrow(
-    /qualified/,
-  );
+  expect(parkingDomain.refuseFeed?.(unqualified)).toMatch(/not been qualified/);
+  expect(parkingDomain.refuseFeed?.(feed())).toBeUndefined();
   expect(parse([], []).featureSnapshotComplete).toBe(true);
 });
 
@@ -142,29 +143,14 @@ test("equal-ID organization subsets and substituted national acquisition cannot 
     const scoped = feed();
     for (const endpoint of Object.values(scoped.endpoints)) endpoint.url += change;
     scoped.parkreg.acquisitionSha256 = parkregAcquisitionHash(scoped);
-    expect(() =>
-      parseVegvesenParkreg(
-        scoped,
-        {
-          main: [Buffer.from(JSON.stringify(rows().slice(0, 1)))],
-          inventory: [Buffer.from(JSON.stringify([{ id: rows()[0].id }]))],
-        },
-        parseContext("2026-11-07T12:00:00Z"),
-      ),
-    ).toThrow(/national acquisition/);
+    expect(parkingDomain.refuseFeed?.(scoped)).toMatch(/national acquisition/);
   }
 });
 
 test("qualification is invalidated when a reviewed acquisition budget changes", () => {
   const changed = feed();
   changed.endpoints["main"]!.budget!.maxBytes++;
-  expect(() =>
-    parseVegvesenParkreg(
-      changed,
-      { main: [Buffer.from("[]")], inventory: [Buffer.from("[]")] },
-      parseContext("2026-11-07T12:00:00Z"),
-    ),
-  ).toThrow(/national acquisition/);
+  expect(parkingDomain.refuseFeed?.(changed)).toMatch(/national acquisition/);
 });
 
 test("absent capacities remain unknown without losing a valid inventory site", () => {

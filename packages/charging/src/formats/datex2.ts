@@ -18,7 +18,7 @@ import {
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import {
   DATEX2_CONNECTOR_FORMATS,
@@ -28,7 +28,7 @@ import {
 import type { OcpiPriceComponent, OcpiRestrictions, OcpiTariff } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
 import type { EnergyMixInput } from "../energy-mix.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours } from "../hours.js";
 import { detached, lookup, own } from "../records.js";
 import {
@@ -454,7 +454,7 @@ const bicyclesOnly = (site: DatexEnergySite) =>
  * decoder counts what it cannot read at all as `malformed`.
  */
 export function parseDatex2(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -659,7 +659,7 @@ function statusesOf(bodies: readonly Buffer[], feedId: string): Map<string, Date
  * window: the publisher has stopped renewing it.
  */
 function datexStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   statuses: ReadonlyMap<string, DatexEnergyStatus>,
   index: StatusIndex,
   ctx: ParseContext,
@@ -693,7 +693,7 @@ function datexStatusReadings(
 
 /** The status-only reading of a DATEX II energy infrastructure status publication. */
 export function parseDatex2Status(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

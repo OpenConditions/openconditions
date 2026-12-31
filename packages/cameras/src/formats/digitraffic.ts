@@ -9,18 +9,16 @@ import {
   type StatusIndex,
   type StatusOutput,
   type StatusSubject,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { DirectionRef, LocalizedText } from "@openconditions/model";
 import {
-  type CameraStatus,
-  type CameraType,
   cameraDraft,
   type DraftContext,
   imageReading,
   imageRedistributionOf,
   type ViewInput,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import {
   cameraFeatureId,
   entryOf,
@@ -32,6 +30,7 @@ import {
   positionSkip,
   textOf,
 } from "../records.js";
+import type { CameraStatus, CameraType } from "../vocabulary.js";
 
 /** Where every preset's still is served; the list and the details name the preset only. */
 const IMAGES = "https://weathercam.digitraffic.fi";
@@ -157,7 +156,7 @@ const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
  * The stations of the `sites` list; one without an id or a place is skipped,
  * and so is a preset without an id.
  */
-function stationsOf(feed: CamerasCatalogFeed, body: Buffer): Station[] {
+function stationsOf(feed: CamerasReaderFeed, body: Buffer): Station[] {
   const doc = jsonOf(body, "the weather camera station list");
   if (!isRecord(doc) || !Array.isArray(doc["features"])) {
     throw new Error("the weather camera station list carries no features");
@@ -213,7 +212,7 @@ function stationsOf(feed: CamerasCatalogFeed, body: Buffer): Station[] {
  * list's data.
  */
 function detailsOf(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   bodies: readonly Buffer[],
 ): Map<string, StationDetails> {
   const details = new Map<string, StationDetails>();
@@ -289,7 +288,7 @@ function detailsOf(
  * one with no image time yet is not.
  */
 function imageTimesOf(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   bodies: readonly Buffer[],
   lenient = false,
 ): Map<string, string> {
@@ -348,7 +347,7 @@ function statusOf(
 
 /** The image reading of one preset, as both the full and the status-only parse write it. */
 function presetReading(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   dc: DraftContext,
   subject: PresetSubject,
   imageAt: string | undefined,
@@ -371,7 +370,7 @@ function presetReading(
  * counted as rejected.
  */
 function readingsOf(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   dc: DraftContext,
   index: StatusIndex,
   times: ReadonlyMap<string, string>,
@@ -394,7 +393,7 @@ function readingsOf(
  * A station without details keeps the list's technical name.
  */
 export function parseDigitraffic(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -524,7 +523,7 @@ export function parseDigitraffic(
 
 /** The status-only reading of the `status` data document, placed through the last full parse's index. */
 export function parseDigitrafficStatus(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

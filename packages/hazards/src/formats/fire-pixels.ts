@@ -2,7 +2,7 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { freshness, utcInstant } from "../records.js";
 
 /** A detection stays current for the longest age range a map offers, three days. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { digestPayload } from "../digest.js";
 import { createFetchState, fetchEndpoint } from "../fetch.js";
-import { digestPayload } from "../payload.js";
 import { unzipEntries } from "../zip.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 import { buildZip } from "./helpers/zip.js";

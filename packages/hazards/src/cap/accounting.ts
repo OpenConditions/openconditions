@@ -6,7 +6,7 @@ import {
   recordSkipped,
   type SkipCounts,
   type SkipReason,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { CAP_1_2, capReferences } from "@openconditions/model-hazards";
 import { type HazardsFeed, isRecord, situationId } from "../records.js";
 import { capToken, currentMessages } from "./messages.js";

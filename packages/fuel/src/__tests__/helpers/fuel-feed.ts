@@ -7,7 +7,7 @@ import {
   readCatalogDir,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
-import { fuelDomain } from "../../domain.js";
+import { fuelDomain } from "../../descriptor.js";
 
 const FEEDS_DIR = join(import.meta.dirname, "..", "..", "..", "..", "..", "feeds");
 const { catalogFeed } = testCatalogue(FEEDS_DIR, fuelDomain, readCatalogDir, toCatalogFeed);

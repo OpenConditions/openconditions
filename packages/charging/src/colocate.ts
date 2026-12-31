@@ -1,4 +1,4 @@
-import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework";
+import type { ParseOutput, RecordDraft } from "@openconditions/ingest-framework/importer";
 import { haversineMetres, houseNumbersDiffer, observationId } from "@openconditions/model";
 import { compareIds, detached, reserveKey } from "./records.js";
 import { connectorKey, evseKey } from "./site.js";

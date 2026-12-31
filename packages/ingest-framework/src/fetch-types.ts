@@ -1,10 +1,10 @@
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogResolver } from "./catalog/resolvers.js";
+import type { PayloadDigest } from "./digest.js";
 import type { HeldPayload } from "./held.js";
 import type { ImpersonationOptions } from "./impersonate.js";
 import type { OAuthGrants } from "./oauth-grant.js";
-import type { PayloadDigest } from "./payload.js";
 
 /** When a feed's recent requests started, and the turn the next one waits for. */
 export interface Pacer {

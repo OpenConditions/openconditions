@@ -1,4 +1,4 @@
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./feed-schema.js";
 export * from "./formats/digitraffic.js";
 export * from "./formats/digitraffic-sensors.js";

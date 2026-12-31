@@ -1,12 +1,12 @@
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, test } from "vitest";
 import { isSettingsGroup } from "../catalog/credentials.js";
-import { defineIngestDomain, type FeedFormat, type IngestDomain } from "../catalog/domain.js";
+import { defineDomain, type IngestDomain } from "../catalog/domain.js";
 import { lintCatalog } from "../catalog/lint.js";
 import { type CatalogFile, readCatalogDir, type SharedCredentials } from "../catalog/load.js";
 import type { ChildFeed } from "../catalog/resolvers.js";
 import { feedBaseShape } from "../catalog/schema.js";
 import type { FeedDefinition } from "../catalog/types.js";
-import { emptyParseOutput } from "../parse-output.js";
 import { fixture, otherDomain, testDomain, testDomainWith } from "./helpers/catalog-domain.js";
 
 const filesOf = (name: string) => readCatalogDir(fixture(name), [testDomain]).files;
@@ -403,21 +403,21 @@ describe("lintCatalog", () => {
   });
 
   test("fetch options an endpoint would silently ignore are errors", () => {
-    const streamed = defineIngestDomain({
+    const streamed = defineDomain({
       id: "roads",
       products: ["events"],
       feedShape: feedBaseShape,
-      formats: {
-        datex2: {
+      slots: [
+        {
           id: "datex2",
+          family: "datex2",
           kind: "situations",
           products: ["events"],
-          endpoints: { main: { required: true }, sites: { required: false, decoders: ["d"] } },
-          parse: () => emptyParseOutput(),
-          stream: { read: async () => ({ output: emptyParseOutput(), payload: {} as never }) },
+          modes: ["full", "stream"],
+          lane: "stream",
+          roles: { main: { required: true }, sites: { required: false, decoders: ["d"] } },
         },
-      },
-      resolvers: [],
+      ],
     });
     const feed = def({
       endpoints: {
@@ -449,25 +449,25 @@ describe("lintCatalog", () => {
   });
 
   test("a per-item endpoint reads a fetched data role of its own feed", () => {
-    const perItem = defineIngestDomain({
+    const perItem = defineDomain({
       id: "roads",
       products: ["events"],
       feedShape: feedBaseShape,
-      formats: {
-        datex2: {
+      slots: [
+        {
           id: "datex2",
+          family: "datex2",
           kind: "situations",
           products: ["events"],
-          endpoints: {
+          modes: ["full"],
+          roles: {
             main: { required: true },
             details: { required: false },
             more: { required: false },
             sites: { required: false, decoders: ["d"] },
           },
-          parse: () => emptyParseOutput(),
         },
-      },
-      resolvers: [],
+      ],
     });
     const item = (role: string) => ({
       url: "https://example.test/x/{item}",
@@ -784,24 +784,24 @@ describe("lintCatalog", () => {
   });
 
   describe("on-demand feeds", () => {
-    const featuresFormat = (produces: boolean): FeedFormat => ({
+    const featuresFormat = (produces: boolean): SlotDescriptor => ({
       id: "overpass",
+      family: "overpass",
       kind: "features",
       products: ["events"],
-      endpoints: { main: { required: true } },
+      modes: ["cell"],
+      roles: { main: { required: true } },
       ...(produces ? { produces: { kinds: ["station"], properties: ["brand"] } } : {}),
-      parse: () => emptyParseOutput(),
     });
     const onDemandDomain = (produces = true): IngestDomain =>
-      defineIngestDomain({
+      defineDomain({
         id: "roads",
         products: ["events"],
         feedShape: feedBaseShape,
-        formats: {
-          overpass: featuresFormat(produces),
-          plain: { ...featuresFormat(true), id: "plain", kind: "situations" },
-        },
-        resolvers: [],
+        slots: [
+          featuresFormat(produces),
+          { ...featuresFormat(true), id: "plain", kind: "situations" },
+        ],
       });
     const BBOX: [number, number, number, number] = [5, 47, 15, 55];
     const ON_DEMAND = { cellDeg: 0.25, ttlSec: 600, maxCellsPerRead: 8, probe: [13.4, 52.5] };

@@ -26,8 +26,8 @@ function forJsonc(schema: z.ZodType, override?: Override): object {
 
 /** The decoders a domain's formats name for their reference endpoints, sorted. */
 function domainDecoders(domain: IngestDomain): string[] {
-  const decoders = Object.values(domain.formats).flatMap((format) =>
-    Object.values(format.endpoints).flatMap((role) => role.decoders ?? []),
+  const decoders = Object.values(domain.slots).flatMap((format) =>
+    Object.values(format.roles).flatMap((role) => role.decoders ?? []),
   );
   return [...new Set(decoders)].sort();
 }
@@ -41,7 +41,7 @@ export function regionFileJsonSchema(domain: IngestDomain): object {
   // Keyed by schema instance: the base fields every domain shape spreads in.
   const enums = new Map<unknown, readonly string[]>([
     [feedBaseShape.product, domain.products],
-    [feedBaseShape.format, Object.keys(domain.formats).sort()],
+    [feedBaseShape.format, Object.keys(domain.slots).sort()],
     [feedBaseShape.license, LICENSES.map((l) => l.id)],
     [endpointSchema.shape.decoder.unwrap(), domainDecoders(domain)],
   ]);

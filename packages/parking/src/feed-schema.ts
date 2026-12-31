@@ -4,7 +4,8 @@ import {
   fieldRef,
   layoutBlockSchema,
   mapped,
-} from "@openconditions/ingest-framework";
+  type ReaderFeed,
+} from "@openconditions/ingest-framework/importer";
 import { Quantity } from "@openconditions/model";
 import {
   PARKING_LAYOUTS,
@@ -14,6 +15,11 @@ import {
   PARKING_VEHICLE_TYPES,
 } from "@openconditions/model-parking";
 import { z } from "zod";
+
+/** The generic layouts a parking feed may be written in. */
+export const PARKING_LAYOUT_FORMATS = ["geojson", "json", "csv"] as const;
+
+export type ParkingLayoutFormat = (typeof PARKING_LAYOUT_FORMATS)[number];
 
 /** A source value: what `equals` and the value maps compare against. */
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
@@ -165,3 +171,6 @@ export const parkingFeedShape = { ...feedBaseShape, ...parkingFeedExtension } as
 
 /** A loaded parking feed: the catalogue feed plus the parking fields. */
 export type ParkingCatalogFeed = CatalogFeed & ParkingFeedExtension;
+
+/** The same feed as its reader sees it. */
+export type ParkingReaderFeed = ReaderFeed & ParkingFeedExtension;

@@ -4,10 +4,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { DirectionRef } from "@openconditions/model";
 import {
-  type CameraStatus,
   cameraDraft,
   type DraftContext,
   imageReading,
@@ -15,8 +14,9 @@ import {
   type ViewInput,
   viewKey,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { entryOf, isRecord, jsonOf, numberOf, placedCamera, textOf } from "../records.js";
+import type { CameraStatus } from "../vocabulary.js";
 
 /** The IBI 511 systems OpenConditions reads publish in English. */
 const LANG = "en";
@@ -42,10 +42,7 @@ const WORDS = new Set(["Inbound", "Outbound"]);
 const NO_DIRECTION = new Set(["Both Directions", "All Directions", "None", "Unknown"]);
 
 /** A camera's direction; a word that is none of the known ones is skipped as an unknown value. */
-function directionOf(
-  feed: CamerasCatalogFeed,
-  value: string | undefined,
-): DirectionRef | undefined {
+function directionOf(feed: CamerasReaderFeed, value: string | undefined): DirectionRef | undefined {
   if (value === undefined || NO_DIRECTION.has(value)) return undefined;
   const compass = entryOf(COMPASS, value);
   if (compass !== undefined) return compass;
@@ -75,7 +72,7 @@ interface View {
  * none of the known ones is kept with an unknown status, and the status is
  * skipped as an unknown value.
  */
-function viewsOf(feed: CamerasCatalogFeed, value: unknown): View[] {
+function viewsOf(feed: CamerasReaderFeed, value: unknown): View[] {
   const views = (Array.isArray(value) ? value : []).flatMap((view): View[] => {
     const key = isRecord(view) ? textOf(view["Id"]) : undefined;
     if (!isRecord(view) || key === undefined) {
@@ -123,7 +120,7 @@ function viewsOf(feed: CamerasCatalogFeed, value: unknown): View[] {
  * otherwise.
  */
 export function parseIbi511(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

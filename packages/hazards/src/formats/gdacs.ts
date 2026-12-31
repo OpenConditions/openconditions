@@ -7,12 +7,12 @@ import {
   type RecordDraft,
   type RecordSkipReason,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { capPolygon } from "@openconditions/model-hazards";
 import { XMLParser } from "fast-xml-parser";
 import type { Geometry } from "geojson";
 import { accountSituations } from "../accounting.js";
-import type { HazardsCatalogFeed } from "../feed-schema.js";
+import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
 import { freshness, isRecord, provenance, situationId, utcInstant } from "../records.js";
 
@@ -238,7 +238,7 @@ function toDraft(
   eventType: string,
   localId: string,
   geometry: Geometry,
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   fetchedAt: string,
 ): RecordDraft | null {
   const start = gdacsTime(item["fromdate"]);
@@ -361,7 +361,7 @@ function toDraft(
  * with no RSS channel fails the parse.
  */
 export function parseGdacs(
-  feed: HazardsCatalogFeed,
+  feed: HazardsReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

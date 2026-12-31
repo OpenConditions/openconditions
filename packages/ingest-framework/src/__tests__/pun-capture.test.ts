@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { createFetchState } from "../fetch.js";
-import { acquirePun, PUN_BUDGET, punManifest } from "../pun.js";
+import { acquirePun, PUN_BUDGET } from "../pun.js";
+import { punManifest } from "../pun-manifest.js";
 
 // Local-byte replay only. Persistent coordination is separately tested with real filesystem clients.
 vi.mock("../pun-coordination.js", () => ({

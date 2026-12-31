@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { type ChargingCatalogFeed, chargingDomain } from "@openconditions/charging";
+import type { ChargingCatalogFeed } from "@openconditions/charging";
+import { chargingReaders } from "@openconditions/charging/test/readers";
 import {
   canonicalClusters,
   type FeatureLink,
@@ -83,7 +84,7 @@ const osmFeatures = (kind: string, amenity: string): LinkableFeature[] =>
  * ids (BNETZA*…) as EVSE ids, which are no eMI3 ids.
  */
 const chargingFeatures = (): LinkableFeature[] =>
-  chargingDomain.formats["ocpi"]!.parse(
+  chargingReaders["ocpi"]!.parse(
     ocpdbFeed,
     {
       main: [
@@ -195,7 +196,7 @@ describe("charging sites against OpenStreetMap", () => {
 
 describe("a relayed register row against the register", () => {
   it("links the Luisenstraße 2F register row to the register's own device by its id", () => {
-    const [, relayed] = chargingDomain.formats["ocpi"]!.parse(
+    const [, relayed] = chargingReaders["ocpi"]!.parse(
       ocpdbFeed,
       {
         main: [
@@ -210,7 +211,7 @@ describe("a relayed register row against the register", () => {
       "Ladeeinrichtungs-ID;Betreiber;Status;Anzahl Ladepunkte;Breitengrad;Längengrad",
       "1031489;Stadtwerke Karlsruhe;In Betrieb;1;49,001725;8,404824",
     ].join("\r\n");
-    const [device] = chargingDomain.formats["bnetza"]!.parse(
+    const [device] = chargingReaders["bnetza"]!.parse(
       { id: "de-bnetza-charging", format: "bnetza", region: "de" } as ChargingCatalogFeed,
       { main: [Buffer.from(`${csv}\r\n`)] },
       { fetchedAt: "2026-09-22T11:10:00Z", cadenceSec: 86400, reference: {} },

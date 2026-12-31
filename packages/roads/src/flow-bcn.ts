@@ -1,4 +1,4 @@
-import { recordSkipped, type SkipCounts } from "@openconditions/ingest-framework";
+import { recordSkipped, type SkipCounts } from "@openconditions/ingest-framework/importer";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSites } from "./flow-output.js";
 import { type FlowParse, type FlowReading, measuredReading } from "./flow-reading.js";

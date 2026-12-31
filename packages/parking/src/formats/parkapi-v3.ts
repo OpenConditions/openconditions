@@ -6,7 +6,7 @@ import {
   type ParseOutput,
   type RecordDraft,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { ExternalId, Quantity } from "@openconditions/model";
 import {
   PARKAPI_KERB_POSITIONS,
@@ -24,7 +24,7 @@ import {
   type ParkingVehicleType,
   parkingCrosswalk,
 } from "@openconditions/model-parking";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import {
   type AreaInput,
   areaKey,
@@ -390,7 +390,7 @@ function webUrl(value: unknown): string | undefined {
  * licence, with the licence's own page where the source links one.
  */
 function upstreamOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: ParkApiSite,
   source: ParkApiSource | undefined,
 ): SiteInput["upstream"] {
@@ -421,7 +421,7 @@ function upstreamOf(
  * longer than its 1000 characters), so one source cannot fail the poll.
  */
 function licensingOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   publisher: string,
   license: string | undefined,
   licenseUrl: string,
@@ -440,7 +440,7 @@ function licensingOf(
 }
 
 function siteInput(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: ParkApiSite,
   stationId: string,
   point: [number, number],
@@ -537,7 +537,7 @@ function siteInput(
 }
 
 function readingsOf(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   site: ParkApiSite,
   stationId: string,
   point: [number, number],
@@ -614,7 +614,7 @@ interface PlacedSpot extends Placement {
 }
 
 /** Sites and spots share the car purpose, identity and geometry checks, in that order. */
-function placement(feed: ParkingCatalogFeed, record: ParkApiSite): Placement | undefined {
+function placement(feed: ParkingReaderFeed, record: ParkApiSite): Placement | undefined {
   if (typeof record !== "object" || record === null || Array.isArray(record)) {
     recordSkipped(feed.id, "malformed");
     return undefined;
@@ -637,7 +637,7 @@ function placement(feed: ParkingCatalogFeed, record: ParkApiSite): Placement | u
   return { id, point };
 }
 
-function spotsOf(feed: ParkingCatalogFeed, payloads: FeedPayloads): PlacedSpot[] {
+function spotsOf(feed: ParkingReaderFeed, payloads: FeedPayloads): PlacedSpot[] {
   return (payloads["spots"] ?? []).flatMap((body) =>
     items<ParkApiSpot>(body).flatMap((spot) => {
       const placed = placement(feed, spot);
@@ -655,7 +655,7 @@ const unreadState = (spot: ParkApiSpot) =>
 
 /** The live state of a site's bay, as a free count of one or none, or an unknown status. */
 function spaceReadings(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   { spot, id, point }: PlacedSpot,
   stationId: string,
   ctx: ParseContext,
@@ -724,7 +724,7 @@ function spotAsSite({ spot }: PlacedSpot): ParkApiSite {
  * that is published without is counted as unknown.
  */
 export function parseParkApiV3(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

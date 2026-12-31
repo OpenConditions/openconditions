@@ -1,5 +1,5 @@
-import type { CatalogFeed } from "@openconditions/ingest-framework";
-import { clean, utcInstant } from "@openconditions/ingest-framework";
+import type { CatalogFeed } from "@openconditions/ingest-framework/importer";
+import { clean, utcInstant } from "@openconditions/ingest-framework/importer";
 import { Bcp47, sourceRecordId } from "@openconditions/model";
 
 /** What a charging record takes from its feed. */
@@ -96,4 +96,4 @@ export {
   siteProvenance as provenance,
   utcInstant,
   webUrl,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";

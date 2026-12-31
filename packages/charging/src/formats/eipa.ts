@@ -7,11 +7,11 @@ import {
   recordSkipped,
   type StatusIndex,
   type StatusOutput,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
 import { CONNECTOR_STANDARDS } from "@openconditions/model-charging";
 import type { OcpiTariff } from "@openconditions/ocpi";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
 import { own } from "../records.js";
 import {
@@ -397,7 +397,7 @@ function meets(to: string, from: string): boolean {
  * connector standards is left unread and counted.
  */
 export function parseEipa(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {
@@ -665,7 +665,7 @@ export function parseEipa(
  * as unknown and counted. Its prices are the full parse's: they change offers.
  */
 function eipaStatusReadings(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   dynamic: ReadonlyMap<string, Dynamic>,
   index: StatusIndex,
   ctx: ParseContext,
@@ -688,7 +688,7 @@ function eipaStatusReadings(
 
 /** The status-only reading of the reader's `dynamic.json`. */
 export function parseEipaStatus(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,

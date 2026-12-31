@@ -1,7 +1,7 @@
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import { fetchGeofa } from "./fetch-geofa.js";
 import { abortable, fetchOne } from "./fetch-transport.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
-import { fetchGeofa } from "./geofa.js";
 import { SMN_INDEX, smnLinks } from "./smn-rss.js";
 
 /**

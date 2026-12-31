@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, normaliseSeverity, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { feedOrigin } from "./feed-origin.js";

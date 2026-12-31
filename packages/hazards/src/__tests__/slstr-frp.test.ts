@@ -5,14 +5,14 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { runBoundedScript } from "./helpers/bounded-script.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
 import { byLocation } from "./helpers/observations.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-16T21:00:00Z";
-const slstr = hazardsDomain.formats["slstr-frp"]!;
+const slstr = hazardsReaders["slstr-frp"]!;
 const feed = catalogFeed("eumetsat-slstr-fires");
 const parse = (...granules: (Buffer | string)[]): ParseOutput =>
   slstr.parse(

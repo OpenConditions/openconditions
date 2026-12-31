@@ -5,8 +5,8 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { camerasDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext, value } from "./helpers/cameras-feed.js";
+import { camerasReaders } from "./helpers/readers.js";
 import { expectCamerasSealed } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-08T07:00:00Z";
@@ -14,7 +14,7 @@ const FETCHED = "2026-10-08T07:00:00Z";
 const osmFeed = () => catalogFeed("osm-cameras");
 
 function parse(body: Buffer): ParseOutput {
-  return camerasDomain.formats["overpass"]!.parse(
+  return camerasReaders["overpass"]!.parse(
     osmFeed(),
     { main: [body] },
     parseContext(FETCHED, 86400),

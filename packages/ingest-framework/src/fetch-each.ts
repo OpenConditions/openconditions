@@ -2,6 +2,7 @@ import { coreLog } from "@openconditions/core";
 import type { Env } from "./catalog/credentials.js";
 import { eachItemPath, resolveEachUrl } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
+import type { PayloadDigest } from "./digest.js";
 import {
   abortable,
   assertDenseUrls,
@@ -21,7 +22,6 @@ import {
 } from "./fetch-types.js";
 import { heldBuffer, holdPayload } from "./held.js";
 import { getPath } from "./layouts/row.js";
-import type { PayloadDigest } from "./payload.js";
 import { assertProviderMethod, listingInit } from "./provider-policy.js";
 import { redactUrl } from "./redact.js";
 

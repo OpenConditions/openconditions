@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { emptyParseOutput } from "@openconditions/ingest-framework";
+import { emptyParseOutput } from "@openconditions/ingest-framework/importer";
 import { capReferences } from "@openconditions/model-hazards";
 import { type HazardsFeed, situationId } from "../records.js";
 import { capOutput } from "./accounting.js";

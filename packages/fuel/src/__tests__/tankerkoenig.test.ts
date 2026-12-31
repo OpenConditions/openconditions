@@ -1,9 +1,9 @@
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { observationId } from "@openconditions/model";
 import { beforeEach, describe, expect, test } from "vitest";
-import { fuelDomain } from "../domain.js";
 import { readingsFor } from "./helpers/component-readings.js";
 import { fixture, parseContext, tankerkoenigFeed } from "./helpers/fuel-feed.js";
+import { fuelReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -20,7 +20,7 @@ const EXPIRES = "2026-10-04T01:41:00Z";
 type Draft = Record<string, unknown>;
 
 const parse = (payload: Buffer = fixture("tankerkoenig-list.json")) =>
-  fuelDomain.formats["tankerkoenig"]!.parse(
+  fuelReaders["tankerkoenig"]!.parse(
     tankerkoenigFeed(),
     { main: [payload] },
     parseContext(FETCHED),

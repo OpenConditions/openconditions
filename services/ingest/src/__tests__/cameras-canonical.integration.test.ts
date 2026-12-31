@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CamerasCatalogFeed, camerasDomain } from "@openconditions/cameras";
+import type { CamerasCatalogFeed } from "@openconditions/cameras";
+import { camerasReaders } from "@openconditions/cameras/test/readers";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -78,7 +79,7 @@ beforeAll(async () => {
   });
   await syncSources(sql, [{ ...digitraffic }, { ...osm }, { ...windy }]);
 
-  const stations = camerasDomain.formats["digitraffic"]!.parse(
+  const stations = camerasReaders["digitraffic"]!.parse(
     digitraffic,
     {
       sites: [fixture("fi-digitraffic-stations.json")],
@@ -102,7 +103,7 @@ beforeAll(async () => {
   const at = (station["location"] as { geometry: { coordinates: number[] } }).geometry.coordinates;
   // Two webcams of one mapper's making 5 m apart, far from any station.
   const elsewhere: [number, number] = [25.5, 62.0];
-  const mapped = camerasDomain.formats["overpass"]!.parse(
+  const mapped = camerasReaders["overpass"]!.parse(
     osm,
     {
       main: [
@@ -135,7 +136,7 @@ beforeAll(async () => {
   const [lon, lat] = north(loviisaAt, 6);
   webcam!["categories"] = [];
   webcam!["location"] = { ...(webcam!["location"] as Rec), longitude: lon, latitude: lat };
-  const webcams = camerasDomain.formats["windy"]!.parse(
+  const webcams = camerasReaders["windy"]!.parse(
     windy,
     { main: [Buffer.from(JSON.stringify({ ...page, webcams: [webcam] }))] },
     ctx(540),

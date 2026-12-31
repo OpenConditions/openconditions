@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { featuresToRoadEvents } from "../geojson.js";
 import { parseIbi511, parseIbi511Conditions } from "../ibi511.js";
 import type { GeoJsonMapping } from "../model.js";
-import { parseEvents } from "../parse.js";
+import { parseEvents } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const src = { id: "test-events", attribution: "test", license: "CC0-1.0" };

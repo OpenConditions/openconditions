@@ -133,7 +133,7 @@ export function materializeCatalogChildren(
     }
     const domain = domains.find((d) => d.id === parent.domain);
     if (!domain) throw new Error(`feed ${parent.id}: unknown domain ${parent.domain}`);
-    const resolver = catalogResolverFor(parent, domain.resolvers);
+    const resolver = catalogResolverFor(parent, domain.resolvers ?? []);
     const byId = new Map<string, CatalogFeed>();
     for (const child of resolver.snapshot) {
       try {

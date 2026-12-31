@@ -1,5 +1,5 @@
 export * from "./crossings.js";
-export * from "./domain.js";
+export * from "./descriptor.js";
 export * from "./feed-schema.js";
 export * from "./formats/cbp.js";
 export * from "./formats/cbsa.js";

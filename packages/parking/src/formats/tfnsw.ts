@@ -4,8 +4,8 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ParkingCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { ParkingReaderFeed } from "../feed-schema.js";
 import { instantIn, lonLat, occupancyDrafts, type SiteInput, siteDraft } from "../site.js";
 import { bareArray, text } from "./values.js";
 
@@ -93,7 +93,7 @@ function siteInput(
  * particular vehicles or users, reading a zone as an area would invent one.
  */
 export function parseTfnsw(
-  feed: ParkingCatalogFeed,
+  feed: ParkingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -7,9 +7,9 @@ import {
   type SkipCounts,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import { hazardsDomain } from "../../domain.js";
 import type { HazardsCatalogFeed } from "../../feed-schema.js";
 import { parseContext } from "./hazards-feed.js";
+import { hazardsReaders } from "./readers.js";
 import { sealFailures } from "./seal.js";
 
 /** What one parse of a mutated document gave: its output and skips, or what it threw. */
@@ -28,7 +28,7 @@ export function runFormat(
 ): FuzzRun {
   __resetSkips();
   try {
-    const out = hazardsDomain.formats[format]!.parse(feed, payloads, parseContext(fetchedAt));
+    const out = hazardsReaders[format]!.parse(feed, payloads, parseContext(fetchedAt));
     return { out, skipped: drainSkipped(feed.id) };
   } catch (error) {
     return { skipped: drainSkipped(feed.id), error };

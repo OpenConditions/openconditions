@@ -5,9 +5,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, OICP_FEED_ID, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -20,11 +20,7 @@ const FETCHED = "2026-10-17T08:00:00Z";
 const json = (value: unknown) => Buffer.from(JSON.stringify(value));
 
 function parse(format: string, feedId: string, payloads: FeedPayloads) {
-  const out = chargingDomain.formats[format]!.parse(
-    catalogFeed(feedId),
-    payloads,
-    parseContext(FETCHED),
-  );
+  const out = chargingReaders[format]!.parse(catalogFeed(feedId), payloads, parseContext(FETCHED));
   expect(sealFailures([...out.features, ...out.observations, ...out.offers])).toEqual([]);
   return { out, skipped: drainSkipped(feedId) };
 }

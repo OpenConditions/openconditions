@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseEvents, parseFlows } from "../parse.js";
+import { parseEvents, parseFlows } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const ndw = readFileSync(new URL("./fixtures/ndw/restrictions-v3.xml", import.meta.url), "utf8");

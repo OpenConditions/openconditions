@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { boundRestrictionIssue, registeredClassification } from "@openconditions/model-roads";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";

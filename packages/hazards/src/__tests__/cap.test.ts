@@ -14,15 +14,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { capOutput } from "../cap/accounting.js";
 import type { CapAlert } from "../cap/types.js";
 import { readCapXml } from "../cap/xml.js";
-import { hazardsDomain } from "../domain.js";
 import type { HazardsCatalogFeed } from "../feed-schema.js";
 import { dwdFeed, ecccFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
 const FETCHED = "2026-10-08T22:00:00Z";
-const cap = hazardsDomain.formats["cap"]!;
+const cap = hazardsReaders["cap"]!;
 const parse = (feed: HazardsCatalogFeed, payloads: FeedPayloads, at = FETCHED): ParseOutput =>
   cap.parse(feed, payloads, parseContext(at));
 /** Polls while the fit captures were current: DWD's of 2026-09-29, ECCC's of 2026-09-30. */

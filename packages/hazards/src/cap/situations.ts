@@ -1,4 +1,4 @@
-import type { RecordDraft, SkipCounts } from "@openconditions/ingest-framework";
+import type { RecordDraft, SkipCounts } from "@openconditions/ingest-framework/importer";
 import { Bcp47, Iso8601 } from "@openconditions/model";
 import {
   type CapPair,

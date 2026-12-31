@@ -4,10 +4,10 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { OcpiTariff } from "@openconditions/ocpi";
 import { colocateSites } from "../colocate.js";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { compareIds, lookup } from "../records.js";
 import { type EvseInput, evseKey, parsePowerKw, siteDraft } from "../site.js";
 import { tariffDraft } from "../tariff.js";
@@ -157,7 +157,7 @@ function shared<T>(values: readonly (T | undefined)[]): T | undefined {
  * site name, or listed again at its site, is malformed.
  */
 export function parseCircuitElectrique(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

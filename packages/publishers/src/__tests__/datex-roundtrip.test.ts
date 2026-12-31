@@ -6,7 +6,7 @@ import {
 } from "@openconditions/conformance/standards/datex2-v3";
 import { buildRegistry, kernelModule, sealRecord } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
-import { parseEvents } from "@openconditions/roads";
+import { parseEvents } from "@openconditions/roads/test/readers";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ExportDiagnostic } from "../export-diagnostics.js";
 import { datexRecordsOf, situationsToDatex } from "../situation-datex.js";

@@ -1,7 +1,7 @@
 import { digestPayload } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const row = (properties: Record<string, unknown> = {}) => ({
@@ -32,7 +32,7 @@ const collection = (features: ReturnType<typeof row>[], name: string | undefined
   );
 
 const parse = (rows = [row()], at = "2026-11-07T12:00:00Z") =>
-  chargingDomain.formats["geofa"]!.parse(
+  chargingReaders["geofa"]!.parse(
     catalogFeed("dk-geofa-charging"),
     {
       main: [collection(rows, "EPSG:4326")],
@@ -139,7 +139,7 @@ test("strict snapshot still rejects duplicate facility identities", () => {
   const feed = catalogFeed("dk-geofa-charging");
   feed.endpoints["main"]!.geofa = {};
   expect(() =>
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       feed,
       {
         main: [collection([row(), row()], "EPSG:4326")],
@@ -152,7 +152,7 @@ test("strict snapshot still rejects duplicate facility identities", () => {
 test("bounded real GeoFA captures seal in both CRSs and respect exclusions", () => {
   for (const name of ["unsorted4326", "unsorted25832", "twoids", "planned", "bicycles"]) {
     const body = fixture(`geofa/${name}.json`);
-    const out = chargingDomain.formats["geofa"]!.parse(
+    const out = chargingReaders["geofa"]!.parse(
       catalogFeed("dk-geofa-charging"),
       { main: [body] },
       parseContext("2026-11-07T12:00:00Z"),
@@ -165,7 +165,7 @@ test("bounded real GeoFA captures seal in both CRSs and respect exclusions", () 
 });
 
 test("captured count eight remains unresolved and preserves the named ID", () => {
-  const out = chargingDomain.formats["geofa"]!.parse(
+  const out = chargingReaders["geofa"]!.parse(
     catalogFeed("dk-geofa-charging"),
     { main: [fixture("geofa/count8.json")] },
     parseContext("2026-11-07T12:00:00Z"),
@@ -192,7 +192,7 @@ test.each(
 });
 test("projection and CRS84 captures agree on placement", () => {
   const result = (name: string) =>
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       catalogFeed("dk-geofa-charging"),
       { main: [fixture(`geofa/${name}.json`)] },
       parseContext("2026-11-07T12:00:00Z"),
@@ -222,12 +222,12 @@ test("reordering pages preserves canonical facility and component drafts", () =>
     row(),
     row({ objekt_id: "b", internationalt_id: "DK*SPA*E3", internationalt_id1: "DK*SPA*E4" }),
   ].map((feature) => collection([feature], "EPSG:4326"));
-  const one = chargingDomain.formats["geofa"]!.parse(
+  const one = chargingReaders["geofa"]!.parse(
     feed,
     { main: bodies },
     parseContext("2026-11-07T12:00:00Z"),
   );
-  const two = chargingDomain.formats["geofa"]!.parse(
+  const two = chargingReaders["geofa"]!.parse(
     feed,
     { main: [...bodies].reverse() },
     parseContext("2026-11-07T12:00:00Z"),
@@ -251,7 +251,7 @@ test("non-withdrawing GeoFA inventory expires at the earlier static TTL or Copen
   const feed = catalogFeed("dk-geofa-charging");
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
   const at = "2026-10-25T00:00:00Z";
-  const out = chargingDomain.formats["geofa"]!.parse(
+  const out = chargingReaders["geofa"]!.parse(
     feed,
     {
       main: [collection([row({ gyldig_til: "2026-10-25" })], "EPSG:4326")],
@@ -268,7 +268,7 @@ test("non-withdrawing GeoFA inventory expires at the earlier static TTL or Copen
 const parsePartial = (features: ReturnType<typeof row>[]) => {
   const feed = catalogFeed("dk-geofa-charging");
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
-  return chargingDomain.formats["geofa"]!.parse(
+  return chargingReaders["geofa"]!.parse(
     feed,
     {
       main: [collection(features, "EPSG:4326")],
@@ -327,11 +327,7 @@ test("agreeing coordinates in different CRSs cannot coalesce a facility", () => 
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
   const bodies = ["EPSG:4326", "EPSG:25832"].map((name) => collection([row()], name));
   expect(() =>
-    chargingDomain.formats["geofa"]!.parse(
-      feed,
-      { main: bodies },
-      parseContext("2026-11-09T06:00:00Z"),
-    ),
+    chargingReaders["geofa"]!.parse(feed, { main: bodies }, parseContext("2026-11-09T06:00:00Z")),
   ).toThrow(/CRS/);
 });
 
@@ -350,21 +346,19 @@ test("CRS aliases share geographic axes but missing declaration needs byte-bound
   const bodies = ["urn:ogc:def:crs:OGC:1.3:CRS84", undefined].map((name) =>
     collection([row()], name),
   );
-  const ctx = parseContext("2026-11-09T06:00:00Z");
-  expect(() => chargingDomain.formats["geofa"]!.parse(feed, { main: [bodies[1]!] }, ctx)).toThrow(
-    /CRS/,
-  );
+  const ctx = { ...parseContext("2026-11-09T06:00:00Z"), endpointUrls: { main: url } };
+  expect(() => chargingReaders["geofa"]!.parse(feed, { main: [bodies[1]!] }, ctx)).toThrow(/CRS/);
   const evidence = bodies.map((body) => digestPayload(url, body));
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
   expect(
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       feed,
       { main: bodies },
       { ...ctx, payloadEvidence: { main: evidence } },
     ).features,
   ).toHaveLength(1);
   expect(() =>
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       feed,
       { main: bodies },
       { ...ctx, payloadEvidence: { main: evidence.map((e) => ({ ...e, sha256: "wrong" })) } },
@@ -377,11 +371,12 @@ test.each(["EPSG:3857", "EPSG:25832"])("request evidence cannot override declare
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true };
   const bodies = ["urn:ogc:def:crs:OGC:1.3:CRS84", name].map((crs) => collection([row()], crs));
   expect(() =>
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       feed,
       { main: bodies },
       {
         ...parseContext("2026-11-09T06:00:00Z"),
+        endpointUrls: { main: feed.endpoints["main"]!.url! },
         payloadEvidence: {
           main: bodies.map((b) => digestPayload(feed.endpoints["main"]!.url!, b)),
         },
@@ -407,11 +402,12 @@ test.each([
   request.searchParams.set(key!, value!);
   const body = collection([row()], undefined);
   expect(() =>
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       feed,
       { main: [body] },
       {
         ...parseContext("2026-11-09T06:00:00Z"),
+        endpointUrls: { main: feed.endpoints["main"]!.url! },
         payloadEvidence: { main: [digestPayload(request.href, body)] },
       },
     ),
@@ -422,11 +418,12 @@ test("missing CRS evidence permits bounded pagination and rejects duplicate quer
   const feed = catalogFeed("dk-geofa-charging");
   const body = collection([row()], undefined);
   const parseRequest = (request: URL) =>
-    chargingDomain.formats["geofa"]!.parse(
+    chargingReaders["geofa"]!.parse(
       feed,
       { main: [body] },
       {
         ...parseContext("2026-11-09T06:00:00Z"),
+        endpointUrls: { main: feed.endpoints["main"]!.url! },
         payloadEvidence: { main: [digestPayload(request.href, body)] },
       },
     );

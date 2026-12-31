@@ -5,9 +5,9 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import { observationId } from "@openconditions/model";
-import type { RoadFeed } from "./feed-schema.js";
+import type { RoadReaderFeed } from "./feed-schema.js";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj =>
@@ -39,7 +39,7 @@ export function cmsTime(date: unknown, time: unknown): string | undefined {
 
 /** Agency CMS only; district is configuration, never the unreliable wire district. */
 export function parseCaltransCms(
-  feed: RoadFeed,
+  feed: RoadReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -4,7 +4,7 @@
  * {@link FlowReading}s the site assembler drafts features, readings and
  * derived congestion situations from.
  */
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
 import type { LineString } from "geojson";
 import type { FlowContext } from "./flow-output.js";

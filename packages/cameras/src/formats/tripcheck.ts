@@ -4,7 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { LinearRef, LocalizedText, RoadRef } from "@openconditions/model";
 import {
   cameraDraft,
@@ -14,7 +14,7 @@ import {
   type ViewInput,
   viewKey,
 } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { isRecord, jsonOf, numberOf, placedCamera, textOf, urlOf } from "../records.js";
 
 interface Device {
@@ -59,7 +59,7 @@ function fileKey(url: string | undefined): string {
  * malformed, one without a position as having no geometry.
  */
 export function parseTripcheck(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

@@ -1,14 +1,7 @@
-import { Readable } from "node:stream";
-import {
-  __resetSkips,
-  DigestTee,
-  drainSkipped,
-  type ParseContext,
-} from "@openconditions/ingest-framework";
+import { __resetSkips, drainSkipped, type ParseContext } from "@openconditions/ingest-framework";
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { roadsDomain } from "../domain.js";
 import type { RoadFeed } from "../feed-schema.js";
 import {
   createTravelTimeRoutesParser,
@@ -16,6 +9,7 @@ import {
   type TravelTimeRoutes,
 } from "../travel-times/routes.js";
 import { fixture, text } from "./flow-fixtures.js";
+import { roadsReaders } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
 
 const ROUTES = text("ndw-travel-times/routes.xml");
@@ -37,7 +31,7 @@ const feed: RoadFeed = roadFeed({
   attribution: "NDW / Rijkswaterstaat",
   license: "CC0-1.0",
 });
-const format = roadsDomain.formats["datex2-travel-times"]!;
+const format = roadsReaders["datex2-travel-times"]!;
 
 type Draft = Record<string, unknown>;
 const context = (sites: unknown, extra: Partial<ParseContext> = {}): ParseContext => ({
@@ -467,31 +461,17 @@ describe("travel times", () => {
     ]);
   });
 
-  it("streams to the same drafts, also when a chunk splits a character", async () => {
+  it("streams to the same drafts, also when a chunk splits a character", () => {
     const xml = READINGS.replace("<com:country>nl<", "<com:country>nl ë<");
     const bytes = Buffer.from(xml);
     const cut = bytes.indexOf(0xc3) + 1;
     const table = parseTravelTimeRoutes(fixture("ndw-travel-times/routes.xml"));
-    const finished: boolean[] = [];
-    const input = (chunks: Buffer[]) => ({
-      url: "https://example.test/times.xml",
-      open: async () => Readable.from(chunks),
-      tee: async () => ({
-        tee: new DigestTee("https://example.test/times.xml"),
-        finish: async (ok: boolean) => {
-          finished.push(ok);
-        },
-      }),
-    });
-    const { output } = await format.stream!.read(
-      feed,
-      input([bytes.subarray(0, cut), bytes.subarray(cut)]),
-      context(table),
-    );
-    expect(output).toEqual(parse(xml, table));
-    expect(finished).toEqual([true]);
-    await expect(
-      format.stream!.read(feed, input([bytes.subarray(0, cut)]), context(table)),
-    ).rejects.toThrow();
+    const stream = (...chunks: Buffer[]) => {
+      const reader = format.stream!(feed, context(table));
+      for (const chunk of chunks) reader.write(chunk);
+      return reader.close();
+    };
+    expect(stream(bytes.subarray(0, cut), bytes.subarray(cut))).toEqual(parse(xml, table));
+    expect(() => stream(bytes.subarray(0, cut))).toThrow();
   });
 });

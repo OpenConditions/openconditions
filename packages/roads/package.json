@@ -13,6 +13,21 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./descriptor": {
+      "types": "./dist/descriptor.d.ts",
+      "import": "./dist/descriptor.js",
+      "require": "./dist/descriptor.cjs"
+    },
+    "./resolvers": {
+      "types": "./dist/resolvers.d.ts",
+      "import": "./dist/resolvers.js",
+      "require": "./dist/resolvers.cjs"
+    },
+    "./test/readers": {
+      "types": "./dist/readers.d.ts",
+      "import": "./dist/readers.js",
+      "require": "./dist/readers.cjs"
     }
   },
   "main": "./dist/index.cjs",

@@ -6,9 +6,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FEED = "gb-plug-charging";
@@ -22,7 +22,7 @@ const siteOf = siteFor(FEED);
 const siteId = (id: string) => `oc:feature:${FEED}:${id}`;
 
 function parse(): ParseOutput {
-  const out = chargingDomain.formats["ocpi"]!.parse(
+  const out = chargingReaders["ocpi"]!.parse(
     catalogFeed(FEED),
     { main: [fixture("gb-plug-locations.json")], tariffs: [fixture("gb-plug-tariffs.json")] },
     parseContext("2026-12-30T14:21:36Z"),

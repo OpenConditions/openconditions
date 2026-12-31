@@ -6,12 +6,12 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { eonetFeed, fixture, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-09T01:15:00Z";
-const eonet = hazardsDomain.formats["eonet"]!;
+const eonet = hazardsReaders["eonet"]!;
 const feed = eonetFeed();
 const parse = (payloads: FeedPayloads, fetchedAt = FETCHED): ParseOutput =>
   eonet.parse(feed, payloads, parseContext(fetchedAt, 900));

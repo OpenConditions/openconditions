@@ -1,6 +1,6 @@
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import { isXmlObject } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework";
+import { recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef, Issue, Schedule } from "@openconditions/model";
 import { cifsClassification, isCifsType, isValidCifsPair } from "@openconditions/model-roads";
 import {

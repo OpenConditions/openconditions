@@ -3,7 +3,7 @@ import {
   countryOf,
   type ParseContext,
   type RecordDraft,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import {
   type AUDIENCES,
   type AUTHENTICATION_METHODS,

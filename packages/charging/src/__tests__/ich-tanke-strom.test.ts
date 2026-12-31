@@ -6,9 +6,9 @@ import {
   type StatusOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-12-29T10:40:00Z";
@@ -56,7 +56,7 @@ const payloads = (over: FeedPayloads = {}): FeedPayloads => ({
   ...over,
 });
 
-const format = () => chargingDomain.formats["ich-tanke-strom"]!;
+const format = () => chargingReaders["ich-tanke-strom"]!;
 const siteOf = siteFor(FEED);
 
 function parse(over: FeedPayloads = {}, at = FETCHED): ParseOutput {

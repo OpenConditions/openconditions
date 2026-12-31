@@ -13,8 +13,8 @@ import {
 } from "@openconditions/ingest-framework";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { borderDomain } from "../domain.js";
 import { cbpFeed, cbsaFeed, fixture, parseContext } from "./helpers/border-feed.js";
+import { borderReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 /**
@@ -30,7 +30,7 @@ function parsed(feed: CatalogFeed, body: string, fetchedAt: string, applied: rea
   __resetSkips();
   let out: ParseOutput;
   try {
-    out = borderDomain.formats[feed.format]!.parse(
+    out = borderReaders[feed.format]!.parse(
       feed,
       { main: [Buffer.from(body)] },
       parseContext(fetchedAt),

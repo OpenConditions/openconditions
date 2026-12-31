@@ -5,10 +5,10 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { LocalizedText } from "@openconditions/model";
 import { cameraDraft, type DraftContext, imageReading, imageRedistributionOf } from "../camera.js";
-import type { CamerasCatalogFeed } from "../feed-schema.js";
+import type { CamerasReaderFeed } from "../feed-schema.js";
 import { clean, lonLat, positionSkip } from "../records.js";
 
 interface Image {
@@ -64,7 +64,7 @@ const SNAPSHOT_REFRESH_SEC = 120;
  * without a position as having no geometry.
  */
 export function parseHkTdCameras(
-  feed: CamerasCatalogFeed,
+  feed: CamerasReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

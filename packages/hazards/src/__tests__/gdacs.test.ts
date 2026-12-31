@@ -6,14 +6,14 @@ import {
   type RecordDraft,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { hazardsDomain } from "../domain.js";
 import { fixture, gdacsFeed, parseContext } from "./helpers/hazards-feed.js";
+import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 beforeEach(() => __resetSkips());
 
 const FETCHED = "2026-10-09T01:15:00Z";
-const gdacs = hazardsDomain.formats["gdacs"]!;
+const gdacs = hazardsReaders["gdacs"]!;
 const feed = gdacsFeed();
 const parse = (payloads: FeedPayloads): ParseOutput =>
   gdacs.parse(feed, payloads, parseContext(FETCHED, 600));

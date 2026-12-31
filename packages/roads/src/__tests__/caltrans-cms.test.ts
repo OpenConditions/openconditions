@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { roadsDomain } from "../domain.js";
+import { roadsDomain } from "../descriptor.js";
 
 it("registers a dedicated Caltrans CMS decoder", () => {
-  expect(roadsDomain.formats["caltrans-cms"]?.kind).toBe("features");
+  expect(roadsDomain.slots["caltrans-cms"]?.kind).toBe("features");
 });
 
 import { readFileSync } from "node:fs";

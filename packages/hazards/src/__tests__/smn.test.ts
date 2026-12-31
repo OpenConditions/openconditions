@@ -100,7 +100,7 @@ it("validity begins at effective or sent and preserves forecast onset separately
 });
 
 it("enforces ACP qualification and refuses complete-snapshot authority in catalogue lint", async () => {
-  const { hazardsDomain } = await import("../domain.js");
+  const { hazardsDomain } = await import("../descriptor.js");
   expect(
     hazardsDomain.lintFeed?.({ ...catalogFeed("ar-smn-acp-alerts"), disabled: undefined }),
   ).toEqual(["SMN ACP requires a real active CAP capture before activation"]);
@@ -143,7 +143,7 @@ it("refuses a malformed secondary hazard while generic CAP stays tolerant", () =
   expect(() => parseCap(feed, { alerts: [mixed] }, ctx)).toThrow("unusable");
   const generic = {
     ...feed,
-    endpoints: { alerts: { url: "https://example.org/cap", cadenceSec: 180 } },
+    endpoints: { alerts: {} },
   };
   expect(parseCap(generic, { alerts: [mixed] }, ctx).situations).toHaveLength(1);
 });
@@ -252,7 +252,7 @@ it.each(["severity", "urgency", "certainty"])(
     expect(() => parseCap(feed, { alerts: [Buffer.from(xml)] }, ctx)).toThrow("unusable");
     const generic = {
       ...feed,
-      endpoints: { alerts: { url: "https://example.org/cap", cadenceSec: 180 } },
+      endpoints: { alerts: {} },
     };
     expect(() => parseCap(generic, { alerts: [Buffer.from(xml)] }, ctx)).not.toThrow();
   },
@@ -271,7 +271,7 @@ it.each([false, true])(
     expect(() => parseCap(feed, { alerts: [grouped] }, ctx)).toThrow("unusable");
     const generic = {
       ...feed,
-      endpoints: { alerts: { url: "https://example.org/cap", cadenceSec: 180 } },
+      endpoints: { alerts: {} },
     };
     expect(() => parseCap(generic, { alerts: [grouped] }, ctx)).not.toThrow();
   },

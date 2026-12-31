@@ -1,14 +1,14 @@
 import { drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, datexFixture, parseContext } from "./helpers/charging-feed.js";
 import { components } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 import { byReadingId } from "./helpers/status-only.js";
 
 const FEED = "pt-mobie-charging";
 const CTX = parseContext("2026-12-30T15:00:00Z");
-const format = chargingDomain.formats["datex2"]!;
+const format = chargingReaders["datex2"]!;
 
 function parse() {
   drainSkipped(FEED);

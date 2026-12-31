@@ -1,10 +1,10 @@
 import type { FeedEndpoint, FetchFn } from "./catalog/types.js";
+import type { PayloadDigest } from "./digest.js";
 import { askedSince, fetchOne } from "./fetch-transport.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
 import { epochOf, utcInstant } from "./instants.js";
 import { getPath } from "./layouts/row.js";
 import { nextLinkTarget } from "./link-header.js";
-import type { PayloadDigest } from "./payload.js";
 import { redactUrl } from "./redact.js";
 
 /** Default ceiling on pages a single paginated feed fetches per cycle. */

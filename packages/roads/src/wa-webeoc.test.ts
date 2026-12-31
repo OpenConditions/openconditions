@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { buildRegistry, kernelModule } from "@openconditions/model";
 import { roadsModule } from "@openconditions/model-roads";
 import { expect, it } from "vitest";
+import { parseEvents } from "./__tests__/helpers/readers.js";
 import { roadFeed } from "./__tests__/helpers/road-feed.js";
-import { parseEvents } from "./parse.js";
 import { reconcileRoadSnapshots } from "./snapshot.js";
 import { parseWaWebeoc, parseWaWebeocSnapshot } from "./wa-webeoc.js";
 

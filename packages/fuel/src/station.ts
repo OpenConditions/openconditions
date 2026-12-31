@@ -1,4 +1,4 @@
-import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
+import type { ReaderFeed, RecordDraft } from "@openconditions/ingest-framework/importer";
 import {
   type AUDIENCES,
   type DirectionRef,
@@ -12,7 +12,7 @@ import { type FuelGrade, type FuelUnit, GRADE_UNIT } from "./grades.js";
 
 /** What a fuel record takes from its feed. */
 export type FuelFeed = Pick<
-  CatalogFeed,
+  ReaderFeed,
   "id" | "format" | "attribution" | "license" | "licenseUrl" | "accessMode" | "onDemand"
 >;
 

@@ -7,7 +7,7 @@ import {
   recordSkipped,
   type SkipReason,
   osmTag as tag,
-} from "@openconditions/ingest-framework";
+} from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES, PAYMENT_METHODS } from "@openconditions/model";
 import {
   availabilityDraft,

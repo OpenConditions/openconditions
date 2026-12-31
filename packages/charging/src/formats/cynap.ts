@@ -10,8 +10,8 @@ import {
   type ParseContext,
   type ParseOutput,
   recordSkipped,
-} from "@openconditions/ingest-framework";
-import type { ChargingCatalogFeed } from "../feed-schema.js";
+} from "@openconditions/ingest-framework/importer";
+import type { ChargingReaderFeed } from "../feed-schema.js";
 import { osmOpeningHours, type WeeklyPeriod } from "../hours.js";
 import { own } from "../records.js";
 import {
@@ -107,7 +107,7 @@ const valueText = (node: unknown, key: string) => getXmlChildText(getXmlChild(no
  * does not list is left unread and counted.
  */
 export function parseCynap(
-  feed: ChargingCatalogFeed,
+  feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
 ): ParseOutput {

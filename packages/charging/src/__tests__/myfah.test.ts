@@ -5,9 +5,9 @@ import {
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
-import { chargingDomain } from "../domain.js";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { connectorsOf, evsesOf, siteFor } from "./helpers/components.js";
+import { chargingReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-12-30T13:21:43Z";
@@ -41,7 +41,7 @@ function file(name: "static" | "dynamic", change: (locations: Location[]) => voi
   return Buffer.from(`\uFEFF${JSON.stringify(envelope)}`);
 }
 
-const format = () => chargingDomain.formats["myfah"]!;
+const format = () => chargingReaders["myfah"]!;
 const siteOf = siteFor(FEED);
 const evsesAt = (locations: Location[], id: string) => locations.find((l) => l.id === id)!.evses;
 
