@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { LICENSES, licenseInfo } from "../catalog/licenses.js";
 
 describe("licence registry", () => {
-  it("holds the forty licences in use", () => {
-    expect(LICENSES).toHaveLength(40);
+  it("holds the forty-one licences in use", () => {
+    expect(LICENSES).toHaveLength(41);
   });
 
   it("uses a single identifier for each licence, excluding composite expressions", () => {

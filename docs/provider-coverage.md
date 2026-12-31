@@ -155,6 +155,14 @@ The register does not say whether a charger is available. An operator can declar
 
 A few entries are inconsistent. If a charge point's ID differs from its station's only in the postal code, OpenConditions still joins them. If the rest differs, the station keeps the number of charge points it declares, without plugs or power. Domestic sockets carry no power, because the declared one belongs to the whole charge point. A Type 2 plug can deliver at most 43.7 kW, so one declared above that carries no power either. Stations of one operator within 15 metres of each other form one site. Keep the credit in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/nc.jsonc) with the [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence). The licence also asks for the date of the last update. The records have none, so show each record's `freshness.fetchedAt` and link to the register, whose page gives the date.
 
+## Saraburi charging stations
+
+`th-saraburi-charging` reads the [list of charging stations](https://saraburi.gdcatalog.go.th/dataset/ev-station) that the energy office of Saraburi, a province north-east of Bangkok, publishes. It covers that province only and gives each station's position, plugs and power. The office plans one update a year. The file has no prices, opening hours or availability, and nothing marks a closed station.
+
+A few values are not published because the file contradicts itself. Every row names the same district, including stations elsewhere in the province. Some powers do not fit their plug, such as 120 kW on Type 2. Stations at Bangchak filling stations have no operator, because the file names the host and another network runs many of the chargers. The count for each kind of plug is a count of plugs, so two cables that share one charger appear as two charge points.
+
+The [DGA Open Government License](https://data.go.th/pages/dga-open-government-license) allows copying, distribution and processing, and does not mention commercial use. It requires the source and a fixed sentence, both in the [catalogue attribution](https://github.com/OpenConditions/openconditions/blob/main/feeds/charging/th.jsonc).
+
 ## GeoNet earthquakes
 
 `nz-geonet-quakes` combines the [GeoNet API](https://api.geonet.org.nz/) with overlapping earthquake catalogue queries. The recent list alone stops at 100 events. OpenConditions also scans the last 72 hours and rechecks retained IDs. A preferred origin or magnitude correction can be newer than the event header. Conflicting revisions, an incomplete request or a limit failure preserve the last accepted records. The poll allows five minutes and up to 512 event IDs.

@@ -1800,6 +1800,71 @@
         }
       ]
     },
+    "charging/th": {
+      "$schema": "../schema/charging.schema.json",
+      "feeds": [
+        {
+          "operator": "saraburi",
+          "product": "charging",
+          "name": "Saraburi EV charging stations (Thailand)",
+          "format": "csv",
+          "tier": "authoritative",
+          "endpoints": {
+            "main": {
+              "url": "https://saraburi.gdcatalog.go.th/dataset/a34acccf-c2a3-4fc0-ac34-a060453391f7/resource/3d8e0685-669f-4aee-9cbd-abd0d247ee27/download/saraburi-energy-ev.csv",
+              "cadenceSec": 86400
+            }
+          },
+          "freshnessWindowSec": 172800,
+          "license": "LicenseRef-DGA-OGL-Thailand",
+          "licenseUrl": "https://data.go.th/pages/dga-open-government-license",
+          "attribution": "Saraburi Provincial Energy Office (สำนักงานพลังงานจังหวัดสระบุรี), \"สถานีชาร์จรถไฟฟ้า EV\". The right to Use the Data is subject to the terms and conditions for DGA Open Government License.",
+          "terms": {
+            "url": "https://data.go.th/uploads/page_images/2021-06-11-053225.908526Terms-and-Conditions-for-DGA-Open-Government-LicenseEN04062021.pdf",
+            "reviewedAt": "2026-12-31",
+            "note": "Licence review 2026-12-31: DGA Open Government License, which covers the datasets agencies publish on data.go.th, this one included (ev-station). \"The User can copy, publish, distribute or benefitially processing the Data in whatever methods\". It does not mention commercial use. The dataset's licence field reads \"Open Data Common\", which names no licence; the office's API (https://energy.saraburidev.org/api/public/stations) states \"Open Government License - Thailand (OGDL)\"."
+          },
+          "privacyUrl": "https://data.go.th/pages/dga-open-government-license",
+          "homepage": "https://saraburi.gdcatalog.go.th/dataset/ev-station",
+          "layout": {
+            "lon": "Longitude",
+            "lat": "Latitude"
+          },
+          "charging": {
+            "id": "Station_ID",
+            "name": [
+              "Station_Name"
+            ],
+            "lang": "th",
+            "operator": {
+              "field": "Brand",
+              "pattern": "^(?!.*Bangchak)(?:.* / )?(.+)$"
+            },
+            "address": {
+              "region": "Province"
+            },
+            "connectors": {
+              "list": {
+                "field": "Chargers_Summary",
+                "separator": "\\|",
+                "pattern": "^(?<type>.+?) (?:(?<=Type 2 )\\d{3,}|(?<=CSS2 )\\d(?:\\.\\d+)?|(?<power>\\d+(?:\\.\\d+)?))kW \\((?<count>\\d+) หัว\\)$",
+                "map": {
+                  "AC Type 2": {
+                    "standard": "IEC_62196_T2",
+                    "current": "ac"
+                  },
+                  "CSS2": {
+                    "standard": "IEC_62196_T2_COMBO",
+                    "current": "dc",
+                    "format": "cable"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "charging/tw": {
       "$schema": "../schema/charging.schema.json",
       "feeds": [
@@ -4718,6 +4783,100 @@
       },
       "cadenceSec": 300,
       "country": "SI"
+    },
+    {
+      "operator": "saraburi",
+      "product": "charging",
+      "name": "Saraburi EV charging stations (Thailand)",
+      "format": "csv",
+      "tier": "authoritative",
+      "endpoints": {
+        "main": {
+          "url": "https://saraburi.gdcatalog.go.th/dataset/a34acccf-c2a3-4fc0-ac34-a060453391f7/resource/3d8e0685-669f-4aee-9cbd-abd0d247ee27/download/saraburi-energy-ev.csv",
+          "cadenceSec": 86400
+        }
+      },
+      "freshnessWindowSec": 172800,
+      "license": "LicenseRef-DGA-OGL-Thailand",
+      "licenseUrl": "https://data.go.th/pages/dga-open-government-license",
+      "attribution": "Saraburi Provincial Energy Office (สำนักงานพลังงานจังหวัดสระบุรี), \"สถานีชาร์จรถไฟฟ้า EV\". The right to Use the Data is subject to the terms and conditions for DGA Open Government License.",
+      "terms": {
+        "url": "https://data.go.th/uploads/page_images/2021-06-11-053225.908526Terms-and-Conditions-for-DGA-Open-Government-LicenseEN04062021.pdf",
+        "reviewedAt": "2026-12-31",
+        "note": "Licence review 2026-12-31: DGA Open Government License, which covers the datasets agencies publish on data.go.th, this one included (ev-station). \"The User can copy, publish, distribute or benefitially processing the Data in whatever methods\". It does not mention commercial use. The dataset's licence field reads \"Open Data Common\", which names no licence; the office's API (https://energy.saraburidev.org/api/public/stations) states \"Open Government License - Thailand (OGDL)\"."
+      },
+      "privacyUrl": "https://data.go.th/pages/dga-open-government-license",
+      "homepage": "https://saraburi.gdcatalog.go.th/dataset/ev-station",
+      "layout": {
+        "lon": "Longitude",
+        "lat": "Latitude"
+      },
+      "charging": {
+        "id": "Station_ID",
+        "name": [
+          "Station_Name"
+        ],
+        "lang": "th",
+        "operator": {
+          "field": "Brand",
+          "pattern": "^(?!.*Bangchak)(?:.* / )?(.+)$"
+        },
+        "address": {
+          "region": "Province"
+        },
+        "connectors": {
+          "list": {
+            "field": "Chargers_Summary",
+            "separator": "\\|",
+            "pattern": "^(?<type>.+?) (?:(?<=Type 2 )\\d{3,}|(?<=CSS2 )\\d(?:\\.\\d+)?|(?<power>\\d+(?:\\.\\d+)?))kW \\((?<count>\\d+) หัว\\)$",
+            "map": {
+              "AC Type 2": {
+                "standard": "IEC_62196_T2",
+                "current": "ac"
+              },
+              "CSS2": {
+                "standard": "IEC_62196_T2_COMBO",
+                "current": "dc",
+                "format": "cable"
+              }
+            }
+          }
+        }
+      },
+      "id": "th-saraburi-charging",
+      "domain": "charging",
+      "region": "th",
+      "file": "feeds/charging/th.jsonc",
+      "maintainers": [],
+      "rights": {
+        "display": true,
+        "redistribution": true,
+        "derivedRedistribution": true,
+        "commercialUse": null,
+        "attributionRequired": true,
+        "changeNotice": false,
+        "retention": true,
+        "shareAlike": false
+      },
+      "evidence": {
+        "url": "https://data.go.th/uploads/page_images/2021-06-11-053225.908526Terms-and-Conditions-for-DGA-Open-Government-LicenseEN04062021.pdf",
+        "reviewedAt": "2026-12-31"
+      },
+      "permissions": {
+        "display": "yes",
+        "redistribute": "yes",
+        "derive": "yes",
+        "retain": "yes",
+        "commercial": "unknown"
+      },
+      "restricted": false,
+      "coverage": {
+        "countries": [
+          "TH"
+        ]
+      },
+      "cadenceSec": 86400,
+      "country": "TH"
     },
     {
       "operator": "tdx",

@@ -1,0 +1,58 @@
+{
+  "$schema": "../schema/charging.schema.json",
+  "feeds": [
+    {
+      "operator": "saraburi",
+      "product": "charging",
+      "name": "Saraburi EV charging stations (Thailand)",
+      "tier": "authoritative",
+      "format": "csv",
+      // The provincial energy office's list for Saraburi alone: 64 stations in
+      // its export of 23 September 2026. The office's JSON API holds the same
+      // stations, with the plugs nested where a layout cannot read them.
+      "endpoints": {
+        "main": {
+          "url": "https://saraburi.gdcatalog.go.th/dataset/a34acccf-c2a3-4fc0-ac34-a060453391f7/resource/3d8e0685-669f-4aee-9cbd-abd0d247ee27/download/saraburi-energy-ev.csv",
+          "cadenceSec": 86400,
+        },
+      },
+      "freshnessWindowSec": 172800,
+      "license": "LicenseRef-DGA-OGL-Thailand",
+      "licenseUrl": "https://data.go.th/pages/dga-open-government-license",
+      "attribution": "Saraburi Provincial Energy Office (สำนักงานพลังงานจังหวัดสระบุรี), \"สถานีชาร์จรถไฟฟ้า EV\". The right to Use the Data is subject to the terms and conditions for DGA Open Government License.",
+      "homepage": "https://saraburi.gdcatalog.go.th/dataset/ev-station",
+      "privacyUrl": "https://data.go.th/pages/dga-open-government-license",
+      "layout": { "lon": "Longitude", "lat": "Latitude" },
+      "charging": {
+        "id": "Station_ID",
+        "lang": "th",
+        "name": ["Station_Name"],
+        // The brand's Latin name (`พีที / PT`). Bangchak is the filling station
+        // that hosts chargers of PEA VOLTA and others, so it names no operator.
+        "operator": { "field": "Brand", "pattern": "^(?!.*Bangchak)(?:.* / )?(.+)$" },
+        // The district stays unread: every row says Mueang Saraburi, those in
+        // Kaeng Khoi or Muak Lek too.
+        "address": { "region": "Province" },
+        // `AC Type 2 43kW (1 หัว) | CSS2 50kW (2 หัว)`, a count of plugs. A power
+        // the plug cannot have stays unread: 120 kW on a Type 2 plug, 7.9 kW on
+        // a fast charger.
+        "connectors": {
+          "list": {
+            "field": "Chargers_Summary",
+            "separator": "\\|",
+            "pattern": "^(?<type>.+?) (?:(?<=Type 2 )\\d{3,}|(?<=CSS2 )\\d(?:\\.\\d+)?|(?<power>\\d+(?:\\.\\d+)?))kW \\((?<count>\\d+) หัว\\)$",
+            "map": {
+              "AC Type 2": { "standard": "IEC_62196_T2", "current": "ac" },
+              "CSS2": { "standard": "IEC_62196_T2_COMBO", "current": "dc", "format": "cable" },
+            },
+          },
+        },
+      },
+      "terms": {
+        "url": "https://data.go.th/uploads/page_images/2021-06-11-053225.908526Terms-and-Conditions-for-DGA-Open-Government-LicenseEN04062021.pdf",
+        "reviewedAt": "2026-12-31",
+        "note": "Licence review 2026-12-31: DGA Open Government License, which covers the datasets agencies publish on data.go.th, this one included (ev-station). \"The User can copy, publish, distribute or benefitially processing the Data in whatever methods\". It does not mention commercial use. The dataset's licence field reads \"Open Data Common\", which names no licence; the office's API (https://energy.saraburidev.org/api/public/stations) states \"Open Government License - Thailand (OGDL)\".",
+      },
+    },
+  ],
+}
