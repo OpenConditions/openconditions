@@ -1,10 +1,16 @@
+import { REVISIONED_CLASSES } from "@openconditions/core/server";
 import { type CatalogFeed, type Cell, cellsCovering } from "@openconditions/ingest-framework";
 import {
   ensureObservationPartitions,
   retentionClasses,
   sweepRecords,
+  syncEventPublication,
 } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  guardPublications,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -34,13 +40,8 @@ beforeAll(async () => {
   db = await createTestDatabase();
   sql = db.sql;
   await ensureObservationPartitions(sql, { classes: retentionClasses(registry), now: START });
-  // The capture journals only for a subscriber: this one wants every class
-  // and fuel prices.
-  await sql`
-    INSERT INTO conditions.federation_subscription
-      (id, peer_id, delivery_mode, filter, created_at, updated_at)
-    VALUES ('sub-on-demand', 'peer-on-demand', 'pull',
-            ${sql.json({ properties: ["fuel.price"] })}, now(), now())`;
+  // Every class has events, so what is missing from the outbox was kept out of it.
+  await syncEventPublication(sql, REVISIONED_CLASSES);
 }, 120_000);
 
 afterAll(async () => {
@@ -540,6 +541,23 @@ describe("on-demand read-through", () => {
     h.up.answerEmpty(true);
     expect((await byId(id)).statusCode).toBe(404);
     expect(h.up.calls).toHaveLength(5);
+  }, 60_000);
+
+  test("a fetched cell is published here, stamped, and told to nobody", async () => {
+    const guard = await guardPublications(sql);
+    const h = harness("guarded");
+    const tables = (changes: Awaited<ReturnType<typeof guard.watch>>) =>
+      [...new Set(changes.map((c) => c.table))].sort();
+    const all = ["feature", "observation_latest", "offer"];
+    const fetched = await guard.watch(() => h.features(TWO_CELLS));
+    expect(fetched.filter((c) => c.problem !== null)).toEqual([]);
+    expect(tables(fetched)).toEqual(all);
+    expect(
+      await sql`SELECT 1 FROM conditions.federation_outbox WHERE source_id = ${h.feed.id}`,
+    ).toEqual([]);
+    const other = harness("unguarded");
+    const caught = await guard.without("stamps", () => other.features(TWO_CELLS));
+    expect(tables(caught.filter((c) => c.problem !== null))).toEqual(all);
   }, 60_000);
 
   test("on-demand records expire and are swept, and never enter the outbox", async () => {

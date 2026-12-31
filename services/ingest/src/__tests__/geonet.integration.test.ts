@@ -5,7 +5,11 @@ import { geonetDraft } from "@openconditions/hazards";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources, writeSnapshot } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  guardPublications,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
@@ -595,4 +599,37 @@ it("runs reconciled original XML and selected detail through the normal parse ch
   } finally {
     await child.close();
   }
+});
+
+it("publishes what a poll changes and withdraws, and is caught when it does not", async () => {
+  const guard = await guardPublications(db.sql);
+  const step = async (clock: string, over: () => void) => {
+    over();
+    stampRevision(clock);
+    now = new Date(Date.parse(clock) + 30_000).toISOString();
+    expect((await poll()).error).toBeUndefined();
+  };
+  const seen = (changes: Awaited<ReturnType<typeof guard.watch>>) =>
+    changes.filter((c) => c.shows !== "nothing").map((c) => [c.table, c.problem]);
+  const changed = await guard.watch(() =>
+    step("2026-11-08T12:09:00Z", () => {
+      feature.properties.mmi = 4;
+    }),
+  );
+  expect(seen(changed)).toEqual([["situation", null]]);
+  const withdrawn = await guard.watch(() =>
+    step("2026-11-08T12:11:00Z", () => {
+      xml = xml.replace("<type>earthquake</type>", "<type>quarry blast</type>");
+      noDetail = true;
+    }),
+  );
+  expect((await kept()).tombstone_reason).toBe("withdrawn");
+  expect(seen(withdrawn)).toEqual([["situation", null]]);
+  const caught = await guard.without("stamps", () =>
+    step("2026-11-08T12:13:00Z", () => {
+      xml = xml.replace("<type>quarry blast</type>", "<type>earthquake</type>");
+      noDetail = false;
+    }),
+  );
+  expect(seen(caught)).toEqual([["situation", "the change is not stamped"]]);
 });

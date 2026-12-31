@@ -18,6 +18,14 @@ export {
   runsProfile,
 } from "./profile.js";
 
+export {
+  type GuardedChange,
+  type GuardedTable,
+  guardPublications,
+  type Omission,
+  type PublicationGuard,
+} from "./publication-guard.js";
+
 /** The shared server, as the global setup provides it to every suite. */
 export interface SharedPostgis {
   profile: PostgisProfile;
