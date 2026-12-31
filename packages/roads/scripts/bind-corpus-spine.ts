@@ -8,9 +8,8 @@
  * them, so a case replays offline against the shape the database would hold.
  */
 
-import { polylineLengthM } from "../src/bind/geo.js";
-import type { SpineSegment } from "../src/bind/types.js";
-import { parseOverpassWays, segmentsForWay } from "../src/index.js";
+import { polylineLengthM, type SpineSegment, segmentsForWay } from "@openconditions/road-network";
+import { parseOverpassWays } from "../src/index.js";
 
 const [w, s, e, n] = process.argv.slice(2, 6).map(Number);
 if ([w, s, e, n].some((v) => !Number.isFinite(v))) {

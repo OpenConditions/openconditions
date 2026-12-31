@@ -1,4 +1,4 @@
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";

@@ -31,7 +31,7 @@
     "@openconditions/ingest-framework": "workspace:*",
     "@openconditions/model": "workspace:*",
     "@openconditions/model-roads": "workspace:*",
-    "@openconditions/roads": "workspace:*",
+    "@openconditions/road-network": "workspace:*",
     "fast-xml-parser": "^5.12.1",
     "hyparquet": "1.35.3",
     "hyparquet-writer": "0.18.12"
@@ -39,6 +39,7 @@
   "devDependencies": {
     "@openconditions/conformance": "workspace:*",
     "@openconditions/model-registry": "workspace:*",
+    "@openconditions/roads": "workspace:*",
     "@types/geojson": "^7946.0.16",
     "@types/jsonld": "^1.5.15",
     "@typescript/native": "npm:typescript@^7.1.2",

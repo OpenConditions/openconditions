@@ -1,4 +1,4 @@
-import { type LngLat, polylineLengthM, type SpineSegment } from "@openconditions/roads";
+import { type LngLat, polylineLengthM, type SpineSegment } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
 import {
   MAX_CANDIDATES,

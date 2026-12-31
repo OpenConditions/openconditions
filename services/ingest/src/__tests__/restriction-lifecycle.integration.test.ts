@@ -1,7 +1,7 @@
 import { readSegmentConditionRows } from "@openconditions/core";
 import { captureLicensing, type LookupFn } from "@openconditions/ingest-framework";
 import { segmentConditionsToJson } from "@openconditions/publishers";
-import { RESOLVER_VERSION } from "@openconditions/roads";
+import { RESOLVER_VERSION } from "@openconditions/road-network";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createBindingMetricsReader } from "../pipeline/binding-metrics.js";

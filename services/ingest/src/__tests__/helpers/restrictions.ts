@@ -1,4 +1,4 @@
-import type { OsmWay, SpineSubgraph } from "@openconditions/roads";
+import type { OsmWay, SpineSubgraph } from "@openconditions/road-network";
 import type postgres from "postgres";
 
 /**

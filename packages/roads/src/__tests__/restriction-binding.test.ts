@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
+import { bindEvent, type SpineSubgraph, toBindInput } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import { finlandSource, ndwSource } from "../../__tests__/fixtures/restriction-sources.js";
-import { parseDatexSituations } from "../../datex.js";
-import { parseDigitraffic } from "../../digitraffic.js";
-import { bindEvent, toBindInput } from "../bind-event.js";
-import type { SpineSubgraph } from "../types.js";
+import { parseDatexSituations } from "../datex.js";
+import { parseDigitraffic } from "../digitraffic.js";
+import { finlandSource, ndwSource } from "./fixtures/restriction-sources.js";
 
 /**
  * Event binding for the Finnish restriction records, against a frozen OSM
@@ -17,14 +16,11 @@ import type { SpineSubgraph } from "../types.js";
  */
 
 const spine = JSON.parse(
-  readFileSync(new URL("./fixtures/finland-road40/spine.json", import.meta.url), "utf8"),
+  readFileSync(new URL("./fixtures/binding/finland-road40/spine.json", import.meta.url), "utf8"),
 ) as SpineSubgraph;
 
 const raw = JSON.parse(
-  readFileSync(
-    new URL("../../__tests__/fixtures/digitraffic/v2-restrictions.json", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("./fixtures/digitraffic/v2-restrictions.json", import.meta.url), "utf8"),
 );
 
 const events = parseDigitraffic(raw, finlandSource);
@@ -188,14 +184,11 @@ describe("disconnected linear geometry", () => {
  */
 describe("ndw restriction event binding on the frozen A76 spine", () => {
   const a76 = JSON.parse(
-    readFileSync(new URL("./fixtures/ndw-a76/spine.json", import.meta.url), "utf8"),
+    readFileSync(new URL("./fixtures/binding/ndw-a76/spine.json", import.meta.url), "utf8"),
   ) as SpineSubgraph;
 
   const ndwEvents = parseDatexSituations(
-    readFileSync(
-      new URL("../../__tests__/fixtures/ndw/restrictions-v3.xml", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("./fixtures/ndw/restrictions-v3.xml", import.meta.url), "utf8"),
     ndwSource,
   );
 

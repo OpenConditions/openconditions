@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type OsmWay, parseOsmiumGeojsonSeq } from "@openconditions/roads";
+import type { OsmWay } from "@openconditions/road-network";
+import { parseOsmiumGeojsonSeq } from "@openconditions/roads";
 import { loadHighwayClasses, osmiumHighwayFilter } from "./highway-classes.js";
 
 const DEFAULT_OSMIUM_TIMEOUT_MS = 20 * 60_000; // 20 min per invocation

@@ -5,9 +5,10 @@ import {
   type ParseOutput,
   type SlotReader,
 } from "@openconditions/ingest-framework/importer";
+import type { FlowOutput } from "@openconditions/road-network";
 import type { RoadReaderFeed } from "./feed-schema.js";
 import { feedToSourceDescriptor } from "./feeds.js";
-import type { FlowContext, FlowOutput, FlowSites } from "./flow-output.js";
+import type { FlowContext, FlowSites } from "./flow-output.js";
 import type { FlowParser } from "./flow-reading.js";
 import { createMeasuredDataParser } from "./measuredData.js";
 import { flowOutput } from "./sites/assemble.js";

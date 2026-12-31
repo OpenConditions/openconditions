@@ -7,9 +7,8 @@ import type {
   SkipCounts,
   StatusOutput,
 } from "@openconditions/ingest-framework";
-import { skippedRecords } from "@openconditions/ingest-framework";
-import type { FlowOutput } from "@openconditions/roads";
-import { enrichReadings } from "@openconditions/roads";
+import { resolveAttribution, skippedRecords } from "@openconditions/ingest-framework";
+import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
 import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
@@ -370,7 +369,13 @@ async function finishFlowPoll(
   let baselinesLoaded = true;
   try {
     const baselines = await loadBaselineMap(deps.sql, src.id);
-    if (baselines.size > 0) output = enrichReadings(src, output, baselines);
+    if (baselines.size > 0) {
+      const attribution = resolveAttribution(src.attribution, new Date(poll.attempt.at));
+      output = enrichReadings(output, baselines, {
+        source: { ...src, attribution },
+        format: src.format,
+      });
+    }
   } catch (err) {
     baselinesLoaded = false;
     coreLog.warn(`[ingest] ${src.id}: baseline-map load failed, skipping enrichment:`, err);

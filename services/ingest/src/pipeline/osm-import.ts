@@ -8,15 +8,14 @@ import {
   settingUrl,
   sharedCredentialValue,
 } from "@openconditions/ingest-framework";
-import { type OsmWay, parseOverpassWays } from "@openconditions/roads";
+import { OSM_WAY_VERSION, type OsmWay } from "@openconditions/road-network";
+import { parseOverpassWays } from "@openconditions/roads";
 import type postgres from "postgres";
 import { chunk } from "./chunk.js";
 import { loadHighwayClasses, overpassHighwayRegex } from "./highway-classes.js";
 import { pbfToWays } from "./osmium.js";
 
 type Sql = postgres.Sql;
-
-export const OSM_WAY_DIRECTION_VERSION = 1;
 
 /**
  * One configured region of the OSM highway import: a bounding box and the
@@ -45,8 +44,7 @@ export function osmRegionImportProvenance(
   env: NodeJS.ProcessEnv = process.env,
 ): Record<string, unknown> {
   return {
-    // Legacy imports lost reverse direction; graph readiness requires reacquisition.
-    way_direction_version: OSM_WAY_DIRECTION_VERSION,
+    way_version: OSM_WAY_VERSION,
     region_id: region.id,
     bbox: region.bbox,
     timezone: region.tz,

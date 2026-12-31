@@ -16,6 +16,7 @@ export default defineConfig({
     "@openconditions/core",
     "@openconditions/datex2",
     "@openconditions/ingest-framework",
+    "@openconditions/road-network",
     "zod",
   ],
 });

@@ -6,7 +6,7 @@ import {
   polylineLengthM,
   RESOLVER_VERSION,
   refScore,
-} from "@openconditions/roads";
+} from "@openconditions/road-network";
 import type postgres from "postgres";
 import { pathOffsetM } from "../path-offset.js";
 

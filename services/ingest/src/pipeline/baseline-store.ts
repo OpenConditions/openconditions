@@ -1,6 +1,6 @@
 import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
 import { type Attribution, type MergedSource, publicAttributionOf } from "@openconditions/model";
-import type { FlowBaseline } from "@openconditions/roads";
+import type { FlowBaseline } from "@openconditions/road-network";
 import type postgres from "postgres";
 
 type Sql = postgres.Sql;
@@ -11,7 +11,7 @@ type Sql = postgres.Sql;
  * from the OVERALL (dow_bucket = -1, tod_bucket = -1) row only, preferring
  * method native > derived > osm_maxspeed. The method is threaded so the
  * enrichment can name where the free-flow speed came from. A plain Map so
- * packages/roads stays DB-free.
+ * the enrichment stays free of the database.
  *
  * No per-(dow,tod)-bucket row is read, and deriveBaselines writes none: such
  * a row would be a *typical speed for that hour* (the segment profiles keep

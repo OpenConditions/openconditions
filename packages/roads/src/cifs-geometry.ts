@@ -1,5 +1,6 @@
 import type { Issue } from "@openconditions/model";
-import { polylineLengthM } from "./bind/geo.js";
+import { polylineLengthM } from "@openconditions/road-network";
+
 import { parseStrictNumber } from "./cifs-fields.js";
 import { usableGeometry } from "./situation/location.js";
 

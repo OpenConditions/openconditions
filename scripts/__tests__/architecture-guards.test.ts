@@ -219,6 +219,16 @@ describe("the importers' boundaries", () => {
     expect(await violations(roads, "packages/roads/src/importers/datex2.ts")).toBe(0);
   });
 
+  it("keep the road network free of readers and of the framework", async () => {
+    const path = "packages/road-network/src/bind/geo.ts";
+    for (const name of ["roads", "ingest-framework/importer", "openlr", "storage"]) {
+      expect(await violations(`import "@openconditions/${name}";`, path), name).toBe(1);
+    }
+    for (const name of ["core", "model", "model-roads"]) {
+      expect(await violations(`import "@openconditions/${name}";`, path), name).toBe(0);
+    }
+  });
+
   it("keep the framework's host side out of readers", async () => {
     const root = 'import { politeFetch } from "@openconditions/ingest-framework";';
     const importer = 'import { defineImporter } from "@openconditions/ingest-framework/importer";';

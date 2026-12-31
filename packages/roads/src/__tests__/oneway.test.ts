@@ -1,7 +1,7 @@
+import { segmentsForWay } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
 import { parseOverpassWays } from "../overpass.js";
 import { parseOsmiumGeojsonSeq } from "../pbf-geojson.js";
-import { segmentsForWay } from "../segment.js";
 
 const coords = [
   [5, 52],

@@ -1,8 +1,9 @@
 import { coreLog, sourceTimestamp } from "@openconditions/core";
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import type { Los } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import type { FlowContext, FlowSites } from "./flow-output.js";
-import type { FlowParse, FlowReading, Los } from "./flow-reading.js";
+import type { FlowParse, FlowReading } from "./flow-reading.js";
 import { parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 

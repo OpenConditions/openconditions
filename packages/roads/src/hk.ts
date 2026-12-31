@@ -1,6 +1,7 @@
 import { coreLog } from "@openconditions/core";
 import { getXmlChild, getXmlChildren, xmlText } from "@openconditions/datex2";
 import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import { localTimestamp } from "./flow.js";
 import type { FlowContext, FlowSite, FlowSites } from "./flow-output.js";
 import {
@@ -9,10 +10,7 @@ import {
   type FlowParse,
   type FlowReading,
   mean,
-  OCCUPANCY,
   plausibleSpeed,
-  SPEED,
-  VOLUME,
 } from "./flow-reading.js";
 import { readFlowXml } from "./flow-xml.js";
 import { num } from "./reader-fields.js";

@@ -1,7 +1,8 @@
 import { recordOf } from "@openconditions/core";
 import { isPublicRecord } from "@openconditions/ingest-framework";
 import { creditLicensingOf } from "@openconditions/model";
-import { enrichReadings, type RoadFeed } from "@openconditions/roads";
+import { enrichReadings } from "@openconditions/road-network";
+import type { RoadFeed } from "@openconditions/roads";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
@@ -109,13 +110,13 @@ async function enrichCurrent(map: Awaited<ReturnType<typeof loadBaselineMap>>, u
   );
   const [row] = await sql`SELECT template,reading FROM conditions.observation_latest`;
   const enriched = enrichReadings(
-    feed,
     {
       features: [],
       situations: [],
       observations: [recordOf(row!.template, row!.reading) as Record<string, unknown>],
     },
     map,
+    { source: feed, format: feed.format },
   );
   expect(enriched.observations).toHaveLength(1);
   expect(enriched.situations).toHaveLength(1);

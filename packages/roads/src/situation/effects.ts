@@ -7,7 +7,7 @@ import {
   WZDX_UNITS,
   WZDX_VEHICLE_IMPACTS,
 } from "@openconditions/model-roads";
-import { PHASE_RESTRICTIONS_PATH } from "../digitraffic-location.js";
+import { PHASE_RESTRICTIONS_PATH } from "@openconditions/road-network";
 import type { Restriction, RoadEvent } from "../model.js";
 import { vehicleClassesOf } from "../routing.js";
 import { localAccessExceptionOf } from "./local-access.js";

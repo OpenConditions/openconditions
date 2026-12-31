@@ -40,7 +40,6 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "bind:inspect": "tsx scripts/bind-inspect.ts",
     "bind:spine": "tsx scripts/bind-corpus-spine.ts"
   },
   "dependencies": {
@@ -50,6 +49,7 @@
     "@openconditions/model": "workspace:*",
     "@openconditions/model-roads": "workspace:*",
     "@openconditions/openlr": "workspace:*",
+    "@openconditions/road-network": "workspace:*",
     "saxes": "^6.0.0",
     "zod": "^4.6.7"
   },

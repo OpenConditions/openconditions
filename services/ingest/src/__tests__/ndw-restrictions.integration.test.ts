@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
-import type { SpineSubgraph } from "@openconditions/roads";
+import type { SpineSubgraph } from "@openconditions/road-network";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -70,7 +70,7 @@ const xml = readFileSync(
 const spine = JSON.parse(
   readFileSync(
     new URL(
-      "../../../../packages/roads/src/bind/__tests__/fixtures/ndw-a76/spine.json",
+      "../../../../packages/roads/src/__tests__/fixtures/binding/ndw-a76/spine.json",
       import.meta.url,
     ),
     "utf8",

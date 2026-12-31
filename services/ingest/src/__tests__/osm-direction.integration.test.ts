@@ -177,7 +177,7 @@ describe("OSM one-way direction through the stored spine", () => {
   it("requires a fresh import when a legacy graph is rebuilt under unchanged region configuration", async () => {
     await importTags(["-1"]);
     const legacy = { ...osmRegionImportProvenance(REGION) };
-    delete legacy["way_direction_version"];
+    delete legacy["way_version"];
     const oldHash = createHash("sha256").update(JSON.stringify(legacy)).digest("hex");
     await sql`UPDATE conditions.osm_road SET import_config_hash=${oldHash}, import_provenance=${sql.json(legacy as postgres.JSONValue)}`;
     await beginRoadGraphRebuild(sql);
@@ -202,7 +202,7 @@ describe("OSM one-way direction through the stored spine", () => {
     await beginRoadGraphRebuild(sql);
     await buildSegments(sql, () => NOW);
     await expect(activateRoadGraph(sql, { now: () => NOW, env })).rejects.toThrow(
-      /legacy direction imports: retired/,
+      /imports of another way version: retired/,
     );
     expect(await sql`SELECT status FROM conditions.road_graph_state`).toEqual([
       { status: "rebuilding" },

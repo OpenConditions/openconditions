@@ -1,6 +1,6 @@
+import type { OsmWay } from "@openconditions/road-network";
 import { parseMaxspeedKph } from "./maxspeed.js";
 import { parseOnewayTag } from "./oneway.js";
-import type { OsmWay } from "./overpass.js";
 
 interface GeojsonFeature {
   type?: string;

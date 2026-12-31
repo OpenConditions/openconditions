@@ -30,8 +30,10 @@
  * types, and such a status, are unknown values. A document of a DATEX model
  * version the parser was not written for has every site skipped.
  */
+
 import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
 import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
+import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import type { LineString } from "geojson";
 import { SaxesParser } from "saxes";
 import type { TimePosition } from "./feed-schema.js";
@@ -44,13 +46,10 @@ import {
   laneIndex,
   mean,
   measuredReading,
-  OCCUPANCY,
   plausibleSpeed,
-  SPEED,
   siteSpeed,
   siteVolume,
   unreadStatus,
-  VOLUME,
 } from "./flow-reading.js";
 import type { SourceDescriptor } from "./types.js";
 

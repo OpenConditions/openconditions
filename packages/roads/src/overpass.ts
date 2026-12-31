@@ -1,24 +1,6 @@
+import type { OsmWay } from "@openconditions/road-network";
 import { parseMaxspeedKph } from "./maxspeed.js";
 import { parseOnewayTag } from "./oneway.js";
-
-/**
- * A single OSM highway way as parsed from an Overpass `out geom` response.
- */
-export interface OsmWay {
-  wayId: number;
-  coords: [number, number][];
-  highway: string;
-  oneway: boolean;
-  /**
-   * Set when `tags.oneway === "-1"`: the way carries traffic against its
-   * node order. The segment builder emits `:b` with reversed geometry;
-   * raw coordinates remain in source node order.
-   */
-  onewayReversed?: boolean;
-  ref?: string;
-  name?: string;
-  maxspeedKph?: number;
-}
 
 interface OverpassGeometryNode {
   lat: number;

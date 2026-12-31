@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import type { FlowOutput } from "@openconditions/road-network";
 import { describe, expect, it } from "vitest";
-import type { FlowOutput, FlowSites } from "../flow-output.js";
+import type { FlowSites } from "../flow-output.js";
 import { parseHkDetectors } from "../hk.js";
 import { parseMivConfig } from "../miv.js";
 import { parsePredefinedLocations } from "../predefined-locations.js";

@@ -1,6 +1,6 @@
 import { routingEvidenceReasons } from "@openconditions/core";
 import { isInEffectAt } from "@openconditions/model";
-import { densify, polylineLengthM } from "@openconditions/roads";
+import { densify, polylineLengthM } from "@openconditions/road-network";
 import { closesRoad, type SegmentConditionJson } from "./segment-conditions.js";
 
 /**

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import { encodeOpenlrLine } from "@openconditions/openlr";
-import { polylineLengthM, type SpineSubgraph } from "@openconditions/roads";
+import { polylineLengthM, type SpineSubgraph } from "@openconditions/road-network";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -41,7 +41,7 @@ const ROADWORKS = "https://tie.digitraffic.fi/api/traffic-message/v2/roadworks";
 const spine = JSON.parse(
   readFileSync(
     new URL(
-      "../../../../packages/roads/src/bind/__tests__/fixtures/finland-road40/spine.json",
+      "../../../../packages/roads/src/__tests__/fixtures/binding/finland-road40/spine.json",
       import.meta.url,
     ),
     "utf8",

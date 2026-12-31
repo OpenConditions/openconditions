@@ -7,7 +7,8 @@ import {
   parseRestrictionInstant,
   toRestrictionInstant,
 } from "@openconditions/model-roads";
-import { type LngLat, polylineLengthM } from "./bind/geo.js";
+import { type LngLat, polylineLengthM } from "@openconditions/road-network";
+
 import {
   matchesTravelLine,
   orderWorkSections,

@@ -23,7 +23,7 @@ frozen OSM spine extract for its area, and what the resolver must produce.
    and ends. Write `expected.json`:
    `{ "status": "exact", "directionMode": "single", "segments": [{ "segmentId": "23456:f", "startFraction": 0.3, "endFraction": 1 }, ...], "why": "A46 eastbound between AS Grevenbroich and AK Neuss-West; ways confirmed on osm.org 2026-09-06; Autobahn roadworks id ..." }`
    Fractions are optional per segment (±0.05 tolerance when given).
-5. Run `pnpm --filter @openconditions/roads bind:inspect <case-id>` and read
+5. Run `pnpm --filter @openconditions/road-network bind:inspect <case-id>` and read
    the candidate table. If the resolver is wrong and you are right, keep your
    expectation.
 
