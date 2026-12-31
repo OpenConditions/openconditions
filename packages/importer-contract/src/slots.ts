@@ -114,6 +114,11 @@ export interface SlotDescriptor {
   id: string;
   /** The reader package that decodes it: the module under the domain's `importers/`. */
   family: string;
+  /**
+   * What runs the family: a file for Node unless it says `native`, an
+   * executable of the `importers/` workspace. Every slot of a family agrees.
+   */
+  target?: "native";
   kind: "situations" | "measurements" | "features";
   /** The products a feed of this format may carry. */
   products: readonly string[];

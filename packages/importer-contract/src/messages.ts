@@ -197,6 +197,18 @@ export const hostMessageSchema = z.discriminatedUnion("type", [
 
 export type HostMessage = z.infer<typeof hostMessageSchema>;
 
+/**
+ * What a native child gave up before it read its first byte. The host asks the
+ * kernel for what the kernel reports, so this alone proves nothing.
+ */
+const containmentSchema = z.strictObject({
+  noNewPrivileges: z.literal(true),
+  /** A filter that ends the process on any system call beyond the few it needs. */
+  seccomp: z.literal(true),
+  /** The Landlock version enforced as well; 0 on a kernel without it. */
+  landlock: count,
+});
+
 const readySchema = z.strictObject({
   type: z.literal("ready"),
   protocol: z.literal(PROTOCOL_VERSION),
@@ -204,6 +216,8 @@ const readySchema = z.strictObject({
   artifact: sha256Schema,
   capabilities: z.array(z.enum(CAPABILITIES)),
   slots: z.array(servedSlotSchema),
+  /** What a native child runs under; a host takes no such child without it. */
+  containment: containmentSchema.optional(),
 });
 
 export type Ready = z.infer<typeof readySchema>;

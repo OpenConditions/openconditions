@@ -9,130 +9,256 @@
     "artifacts": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "family": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
-          },
-          "target": {
-            "type": "string",
-            "enum": [
-              "node",
-              "native"
-            ]
-          },
-          "platform": {
-            "type": "string"
-          },
-          "file": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9.-]*$"
-          },
-          "digest": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "bytes": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "status",
-                "stream",
-                "reference",
-                "plan",
-                "state"
-              ]
-            }
-          },
-          "slots": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "slot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9.-]*$"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
-                },
-                "modes": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "full",
-                      "status",
-                      "cell",
-                      "stream",
-                      "reference"
-                    ]
-                  }
-                },
-                "decoders": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  }
-                },
-                "plan": {
-                  "type": "boolean"
+                  "enum": [
+                    "status",
+                    "stream",
+                    "reference",
+                    "plan",
+                    "state"
+                  ]
                 }
               },
-              "required": [
-                "slot",
-                "modes",
-                "decoders",
-                "plan"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "type": "string"
-                },
-                "digest": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "bytes": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+              "slots": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+                    },
+                    "modes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "status",
+                          "cell",
+                          "stream",
+                          "reference"
+                        ]
+                      }
+                    },
+                    "decoders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "plan": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "modes",
+                    "decoders",
+                    "plan"
+                  ],
+                  "additionalProperties": false
                 }
               },
-              "required": [
-                "path",
-                "digest",
-                "bytes"
-              ],
-              "additionalProperties": false
-            }
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "digest",
+                    "bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "target": {
+                "type": "string",
+                "const": "node"
+              }
+            },
+            "required": [
+              "family",
+              "file",
+              "digest",
+              "bytes",
+              "capabilities",
+              "slots",
+              "data",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+              },
+              "file": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9.-]*$"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "status",
+                    "stream",
+                    "reference",
+                    "plan",
+                    "state"
+                  ]
+                }
+              },
+              "slots": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*\\/[a-z0-9][a-z0-9-]*$"
+                    },
+                    "modes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "full",
+                          "status",
+                          "cell",
+                          "stream",
+                          "reference"
+                        ]
+                      }
+                    },
+                    "decoders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "plan": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "modes",
+                    "decoders",
+                    "plan"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "digest",
+                    "bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "target": {
+                "type": "string",
+                "const": "native"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "linux-arm64-static",
+                  "linux-x64-static"
+                ]
+              }
+            },
+            "required": [
+              "family",
+              "file",
+              "digest",
+              "bytes",
+              "capabilities",
+              "slots",
+              "data",
+              "target",
+              "platform"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "family",
-          "target",
-          "file",
-          "digest",
-          "bytes",
-          "capabilities",
-          "slots",
-          "data"
-        ],
-        "additionalProperties": false
+        ]
       }
     }
   },
