@@ -49,7 +49,12 @@
     "services/ingest": {
       "entry": [
         // Documented manual benchmark script (`docs/public-stream-reconnect.md`).
-        "src/__tests__/bench-public-stream.integration.ts"
+        "src/__tests__/bench-public-stream.integration.ts",
+        // Bundled by path into every importer (`tools/build-importers.ts`), and
+        // the readers the runner's tests build the same way.
+        "src/importers/child/seal.ts",
+        "src/importers/child/serve.ts",
+        "src/__tests__/importers/*.ts"
       ],
       "ignoreDependencies": [
         // Native module lazily imported by @openconditions/ingest-framework and
