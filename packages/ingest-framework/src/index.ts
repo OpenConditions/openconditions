@@ -24,6 +24,7 @@ export * from "./impersonate.js";
 export * from "./importer.js";
 export * from "./oauth-grant.js";
 export * from "./payload.js";
+export * from "./provider-account.js";
 export * from "./provider-policy.js";
 export * from "./public-license.js";
 export { PUN_BUDGET } from "./pun.js";

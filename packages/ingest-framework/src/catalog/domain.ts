@@ -1,6 +1,7 @@
 import {
   type AuxiliaryDescriptor,
   type SlotDescriptor,
+  slotFacts,
   slotKey,
 } from "@openconditions/importer-contract";
 import type { ZodRawShape } from "zod";
@@ -57,9 +58,23 @@ function slotIssues(slot: SlotDescriptor): string[] {
     if (role.accumulatesSince !== undefined && !data.includes(role.accumulatesSince)) {
       issues.push(`role ${name} accumulates since ${role.accumulatesSince}, which it lacks`);
     }
-    if (role.statesComplete && role.accumulatesSince !== undefined) {
-      issues.push(`role ${name} holds changes, so it never lists every state`);
+    if (role.states !== undefined && (!role.status || role.accumulatesSince !== undefined)) {
+      issues.push(`role ${name} holds no states or only changes, so it never lists every state`);
     }
+  }
+  const { completeness } = slotFacts(slot);
+  if (slot.kind !== "measurements") {
+    if (completeness.empty === "answer") issues.push("only measurements may answer with none");
+    if (slot.transient !== undefined) issues.push("only measurements restate transient readings");
+  }
+  if (slot.kind !== "features") {
+    if (["qualified", "kept"].includes(completeness.absence) || completeness.readings) {
+      issues.push("only features are qualified, kept or covered");
+    }
+    if (slot.claims || slot.coherent) issues.push("only features hold claims or cohere");
+  }
+  if ((slot.delivery === "generation") !== (slot.operations?.["file"] !== undefined)) {
+    issues.push("a generation needs the operation file, and nothing else has it");
   }
   if (slot.state !== undefined && !slot.state.reads.includes(slot.state.version)) {
     issues.push("a slot reads the state version it writes");

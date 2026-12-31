@@ -12,6 +12,7 @@ import {
 import { assertPermitted } from "../acquisition/permit.js";
 import { workGate } from "../authority/dispatch.js";
 import { type Admission, admitWork, closeSuperseded, WorkSuperseded } from "../authority/permit.js";
+import { storedAccounts } from "../authority/provider-account.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
@@ -21,6 +22,7 @@ import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/strea
 import { rawTierFor } from "../raw/tiers.js";
 import { acquisitionBudget } from "./acquisition-budget.js";
 import { bodyStreamFrom } from "./body-stream.js";
+import { cachePacing } from "./cache-pacing.js";
 import { endpointUrls } from "./facts.js";
 import { runGeonet } from "./geonet.js";
 import { runJma } from "./jma-run.js";
@@ -100,14 +102,20 @@ export {
 export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunResult> {
   // Before the formats with an acquisition of their own as well.
   assertPermitted(src);
-  if (src.format === "smhi-metobs" && src.disabled) {
+  const slot = slotOf(src);
+  // A failed qualification disables a feed: none of its requests may go out then.
+  if (src.disabled) {
     return {
       count: 0,
       durationMs: 0,
       outcome: "missing_configuration",
-      error: `SMHI qualification gate: ${src.disabled.reason}`,
+      error: `qualification gate: ${src.disabled.reason}`,
     };
   }
+  const accounts = deps.accounts ?? storedAccounts(deps.sql);
+  const pacing =
+    slot.pacing === "cache-lifetime" ? cachePacing(deps.roles ?? src, accounts(src.id)) : undefined;
+  await pacing?.restore();
   const attemptAt = deps.now();
   if (src.rawRetention === "none" && deps.roles !== undefined) {
     deps.roles.payloads = {};
@@ -115,7 +123,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     deps.roles.items = {};
     deps.roles.answers = {};
   }
-  const due = rolesDue(src, deps.roles, Date.parse(attemptAt));
+  const due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
   if (due.length === 0) return { count: 0, durationMs: 0, notDue: true };
   const admission = await admitPoll(src, deps, attemptAt);
   if ("refused" in admission) return { count: 0, durationMs: 0, refused: admission.refused };
@@ -149,6 +157,8 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       {
         ...deps,
         egress,
+        accounts,
+        ...(pacing ? { pacing } : {}),
         ...(roles ? { roles: roles.candidate } : {}),
         ...(budget
           ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
@@ -259,11 +269,9 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   if (accepted === undefined) return undefined;
   const slot = slotOf(src);
   const whole =
-    slot.atomicCandidate === true ||
-    slot.atomicMeasurements === true ||
-    src.format === "smhi-metobs";
+    slot.atomicCandidate === true || slot.atomicMeasurements === true || slot.coherent === true;
   if (whole) {
-    // These change their memory in place, and their pacing goes by its identity.
+    // These change their memory in place.
     const prior = deserialize(serialize(accepted)) as RoleState;
     let settled = false;
     const restore = () => {

@@ -12,6 +12,13 @@ export const INGEST_ROLES = ["primary", "heavy"] as const;
 export type IngestRole = (typeof INGEST_ROLES)[number];
 
 /**
+ * Who may ask publishers for something: the processes of a deployment and, one
+ * at a time beside them, an `operator`'s command.
+ */
+export const WORK_ROLES = [...INGEST_ROLES, "operator"] as const;
+export type WorkRole = (typeof WORK_ROLES)[number];
+
+/**
  * One row: how far the instance's configuration has moved. `revision` advances
  * with every committed change to what the instance may do, so a process learns
  * that something changed without a signal, and an edit made against an older
@@ -62,7 +69,7 @@ export const ingestRoleLease = conditionsSchema.table(
     candidateExpiresAt: tstz("candidate_expires_at"),
   },
   () => [
-    check("ingest_role_lease_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check("ingest_role_lease_role_check", sql.raw(enumCheckSql("role", WORK_ROLES))),
     check("ingest_role_lease_incarnation_check", sql`incarnation > 0`),
     check(
       "ingest_role_lease_candidate_check",
@@ -98,8 +105,34 @@ export const dispatchReservation = conditionsSchema.table(
   },
   (t) => [
     index("dispatch_reservation_source_id_clear_at_idx").on(t.sourceId, t.clearAt),
-    check("dispatch_reservation_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check("dispatch_reservation_role_check", sql.raw(enumCheckSql("role", WORK_ROLES))),
     check("dispatch_reservation_order_check", sql`${t.clearAt} >= ${t.reservedAt}`),
+  ],
+);
+
+/**
+ * What a publisher with a budget or a long memory was asked for: the requests
+ * and response bytes charged since `opened_at`, and until when it is left
+ * alone after a refusal. Written before a request is sent, so what a killed
+ * process may have spent stays spent. `key` names a host or a feed, never a
+ * credential.
+ */
+export const providerAccount = conditionsSchema.table(
+  "provider_account",
+  {
+    key: text("key").primaryKey(),
+    openedAt: tstz("opened_at").notNull(),
+    requests: integer("requests").notNull().default(0),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+    notBefore: tstz("not_before"),
+    /** Refusals in a row, which lengthen the next pause. */
+    failures: integer("failures").notNull().default(0),
+  },
+  () => [
+    check(
+      "provider_account_nonnegative_check",
+      sql`requests >= 0 AND bytes >= 0 AND failures >= 0`,
+    ),
   ],
 );
 

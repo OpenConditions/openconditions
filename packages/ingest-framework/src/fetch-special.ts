@@ -2,13 +2,15 @@ import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { fetchGeofa } from "./fetch-geofa.js";
 import { abortable, fetchOne } from "./fetch-transport.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
+import type { ProviderAccounts } from "./provider-account.js";
 import { SMN_INDEX, smnLinks } from "./smn-rss.js";
 
 /**
- * CMS verification has a finite lifetime even when an intermediary supplies
- * a successful response. Keep this policy local to the accepted CMS scope.
+ * For records that may be shown no longer than the answer they came in counts
+ * as fresh: an intermediary's successful response may be old already, so the
+ * answers' own `Age` and `Date` bound the feed's freshness window.
  */
-export function createCaltransCmsTracker(
+export function createHttpFreshness(
   feed: CatalogFeed,
   baseFetch: FetchFn,
   at: number,
@@ -26,7 +28,7 @@ export function createCaltransCmsTracker(
     if (!response.ok) return response;
     function rejectFreshness(reason: string): never {
       void response.body?.cancel().catch(() => {});
-      throw new Error(`Caltrans transport freshness: ${reason}`);
+      throw new Error(`HTTP freshness: ${reason}`);
     }
     const age = response.headers.get("age");
     const date = response.headers.get("date");
@@ -51,7 +53,7 @@ export function createCaltransCmsTracker(
   const stampExpiry = (result: FetchResult): void => {
     if (result.status !== "fetched" && result.status !== "partial") return;
     if (expires <= at + performance.now() - started)
-      throw new Error("Caltrans transport freshness: expired during acquisition");
+      throw new Error("HTTP freshness: expired during acquisition");
     result.publicationExpiresAt = new Date(expires).toISOString();
   };
   return { fetchFn, stampExpiry };
@@ -151,14 +153,15 @@ export async function fetchSmnRss(
 }
 
 /**
- * Fetches a GeoFA endpoint under its qualification policy with process-local
- * daily failure backoff keyed by feed and reviewed generation hash.
+ * Fetches a GeoFA endpoint under its qualification policy. A publication that
+ * failed is left alone for a day, across restarts too, unless the reviewed
+ * generation changes.
  */
 export async function fetchEndpointGeofa(
   feed: CatalogFeed,
   endpoint: FeedEndpoint,
   urls: string[],
-  state: FetchState,
+  accounts: ProviderAccounts,
   at: number,
   fetchFn: FetchFn,
   caller?: AbortSignal,
@@ -169,22 +172,19 @@ export async function fetchEndpointGeofa(
   const sha256 =
     endpoint.geofa.qualification?.sha256 ??
     (endpoint.geofa.nonWithdrawing ? "non-withdrawing" : undefined);
-  const retry = state.geofaRetry?.get(feed.id);
-  if (sha256 && retry?.sha256 === sha256 && at < retry.at)
-    throw new Error("GeoFA: daily failure backoff active");
+  const account = sha256 === undefined ? undefined : accounts(`${feed.id}#${sha256}`);
+  const { notBefore, failures } = (await account?.read()) ?? { notBefore: 0, failures: 0 };
+  if (at < notBefore) throw new Error("GeoFA: daily failure backoff active");
   let pages: Awaited<ReturnType<typeof fetchGeofa>>;
   try {
-    pages = await fetchGeofa(url, endpoint.geofa, fetchFn);
+    pages = await fetchGeofa(feed.id, url, endpoint.geofa, fetchFn);
     caller?.throwIfAborted();
   } catch (error) {
     caller?.throwIfAborted();
-    if (sha256) {
-      state.geofaRetry ??= new Map();
-      state.geofaRetry.set(feed.id, { sha256, at: at + 86400000 });
-    }
+    await account?.pause(at + 86400000, failures + 1);
     throw error;
   }
-  state.geofaRetry?.delete(feed.id);
+  if (failures > 0) await account?.pause(0, 0);
   return {
     status: "fetched",
     accept: () => {},

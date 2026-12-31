@@ -14,6 +14,7 @@ import type {
   KeptItems,
   LookupFn,
   OAuthGrants,
+  ProviderAccounts,
   SkipCounts,
 } from "@openconditions/ingest-framework";
 import {
@@ -33,10 +34,10 @@ import { feedErrorMessage } from "../feed-error.js";
 import type { Compiled } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import type { RawArchive } from "../raw/archive.js";
+import type { CachePacing } from "./cache-pacing.js";
 import type { ParseGate } from "./parse-gate.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
-import { smhiHttpPolicy } from "./smhi-http.js";
 import type { SmnWindow } from "./smn-messages.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
@@ -151,7 +152,7 @@ export interface RunDeps {
   model?: Partial<WriteModel>;
   /** Where credentials are read; defaults to `process.env`. */
   env?: Env;
-  /** Cancels PUN acquisition during scheduler shutdown. */
+  /** Cancels an acquisition of hours during scheduler shutdown. */
   signal?: AbortSignal;
   /** The process's OAuth2 grants, which a feed with `oauth2-authorization-code` auth reads. */
   grants?: OAuthGrants;
@@ -166,6 +167,10 @@ export interface RunDeps {
    * while no other large one is; without it, polls never wait for each other.
    */
   parseGate?: ParseGate;
+  /** The accounts of publishers whose budget or refusal outlives the process; default the database's. */
+  accounts?: ProviderAccounts;
+  /** Set by the poll itself for a slot paced by its publisher's cache headers. */
+  pacing?: CachePacing;
   /** What decodes the payloads; defaults to the process's own runner. */
   importers?: ImporterRunner;
 }
@@ -369,13 +374,16 @@ export function pollTickSec(cadenceSec: number): number {
  * a role counts as due half a tick early: the roles on the feed's own cadence
  * are due every tick, and a slower role on the tick its cadence ends.
  */
-export function rolesDue(src: CatalogFeed, roles: RoleState | undefined, now: number): string[] {
+export function rolesDue(
+  src: CatalogFeed,
+  roles: RoleState | undefined,
+  now: number,
+  pacing?: CachePacing,
+): string[] {
   if (!roles) return dataRoles(src);
   const due = dueRoles(src, roles.lastFetchedAt, now + pollTickSec(src.cadenceSec) * 500);
   const ready = due.filter(
-    (role) =>
-      src.format !== "smhi-metobs" ||
-      smhiHttpPolicy(roles).ready(src.endpoints[role]?.urls ?? [], Date.now()),
+    (role) => pacing?.ready(src.endpoints[role]?.urls ?? [], Date.now()) !== false,
   );
   return ready.length > 0 && src.rawRetention === "none" ? dataRoles(src) : ready;
 }

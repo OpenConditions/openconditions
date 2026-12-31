@@ -1,6 +1,6 @@
 {
-  "id": "4a2e480a-19c7-4fcb-908b-a2051bc2a4ab",
-  "prevId": "bfdb91f9-5af7-4c2a-826f-fd31bcabf3a2",
+  "id": "4dababb6-36c5-41a7-95d5-f6e05952483d",
+  "prevId": "6149e7af-efc2-41bb-b1f9-dcb361e29b4f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -116,7 +116,7 @@
       "checkConstraints": {
         "dispatch_reservation_role_check": {
           "name": "dispatch_reservation_role_check",
-          "value": "\"role\" IN ('primary', 'heavy')"
+          "value": "\"role\" IN ('primary', 'heavy', 'operator')"
         },
         "dispatch_reservation_order_check": {
           "name": "dispatch_reservation_order_check",
@@ -199,7 +199,7 @@
       "checkConstraints": {
         "ingest_role_lease_role_check": {
           "name": "ingest_role_lease_role_check",
-          "value": "\"role\" IN ('primary', 'heavy')"
+          "value": "\"role\" IN ('primary', 'heavy', 'operator')"
         },
         "ingest_role_lease_incarnation_check": {
           "name": "ingest_role_lease_incarnation_check",
@@ -257,6 +257,63 @@
         "instance_state_restricted_check": {
           "name": "instance_state_restricted_check",
           "value": "\"conditions\".\"instance_state\".\"restricted_revision\" <= \"conditions\".\"instance_state\".\"revision\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.provider_account": {
+      "name": "provider_account",
+      "schema": "conditions",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "opened_at": {
+          "name": "opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requests": {
+          "name": "requests",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "not_before": {
+          "name": "not_before",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "provider_account_nonnegative_check": {
+          "name": "provider_account_nonnegative_check",
+          "value": "requests >= 0 AND bytes >= 0 AND failures >= 0"
         }
       },
       "isRLSEnabled": false
@@ -7406,11 +7463,11 @@
       "checkConstraints": {
         "source_poll_attempt_purpose_check": {
           "name": "source_poll_attempt_purpose_check",
-          "value": "\"conditions\".\"source_poll_attempt\".\"purpose\" IN ('poll','cell','baseline','auxiliary')"
+          "value": "\"conditions\".\"source_poll_attempt\".\"purpose\" IN ('poll','cell','baseline','auxiliary','operator')"
         },
         "source_poll_attempt_role_check": {
           "name": "source_poll_attempt_role_check",
-          "value": "\"conditions\".\"source_poll_attempt\".\"role\" IN ('primary','heavy')"
+          "value": "\"role\" IN ('primary', 'heavy', 'operator')"
         }
       },
       "isRLSEnabled": false

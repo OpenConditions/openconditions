@@ -1,4 +1,5 @@
 import {
+  type ArgumentDescriptor,
   type DomainDescriptor,
   defineDomain,
   type FeedDefinition,
@@ -9,6 +10,12 @@ import {
   type ChargingFeedExtension,
   chargingFeedShape,
 } from "./feed-schema.js";
+
+/** Where a GeoFA facility names its charge points. */
+const GEOFA_EVSE_FIELDS = [
+  "internationalt_id",
+  ...[1, 2, 3, 4, 5].map((n) => `internationalt_id${n}`),
+];
 
 /** What a charging feed publishes: charging sites, their charge points' status and tariffs. */
 export const CHARGING_PRODUCTS = ["charging"] as const;
@@ -47,10 +54,21 @@ const prices = { required: false, offers: true } as const;
 /** The charge points' live states, polled more often than the rest. */
 const liveChanges = { required: false, status: true } as const;
 /** As {@link liveChanges}, every charge point with a live state in each answer. */
-const liveStatus = { ...liveChanges, statesComplete: true } as const;
+const liveStatus = { ...liveChanges, states: "whole" } as const;
 
 /** The records of a format that states no live value and no price. */
 const INVENTORY = { kinds: ["charging_site", "evse", "connector"], properties: [] };
+
+/**
+ * One municipality's file as the mirror's manifest lists it. The generation is
+ * the run that wrote it, so the files of two runs never pass for one set.
+ */
+const PUN_FILE = {
+  key: { type: "string", pattern: "pun/[0-9]{6}\\.json" },
+  size: { type: "integer", min: 1, max: 8 * 1024 * 1024 },
+  md5: { type: "string", pattern: "[0-9a-f]{32}" },
+  generation: { type: "instant" },
+} as const satisfies Readonly<Record<string, ArgumentDescriptor>>;
 
 const SLOTS: SlotDescriptor[] = [
   ...CHARGING_LAYOUT_FORMATS.map((id) => sites(id, "layouts")),
@@ -90,6 +108,13 @@ const SLOTS: SlotDescriptor[] = [
     produces: INVENTORY,
     // A page without a CRS is read by the request that delivered it.
     facts: { payloadEvidence: "required", endpointUrls: "required" },
+    completeness: { absence: "qualified" },
+    // One charge point stands at one facility, also where the counts of a
+    // facility are unresolved and it names no charge point as a component.
+    claims: {
+      scheme: "emi3",
+      extras: GEOFA_EVSE_FIELDS,
+    },
   }),
   // The static consolidation, the dynamic one's status per charge point, and
   // QualiCharge's tariffs.
@@ -139,7 +164,11 @@ const SLOTS: SlotDescriptor[] = [
   }),
   // Per grid cell, full objects. The cap its URL asks for says when an answer was cut.
   sites("ocm", "cells", MAIN, { modes: ["cell"], facts: { endpointUrls: "required" } }),
-  sites("pun", "pun", MAIN, { produces: INVENTORY }),
+  sites("pun", "pun", MAIN, {
+    produces: INVENTORY,
+    delivery: "generation",
+    operations: { file: { arguments: PUN_FILE } },
+  }),
 ];
 
 const LAYOUTS: ReadonlySet<string> = new Set(CHARGING_LAYOUT_FORMATS);

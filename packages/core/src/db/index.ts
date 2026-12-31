@@ -4,7 +4,10 @@ export {
   type IngestRole,
   ingestRoleLease,
   instanceState,
+  providerAccount,
   rawPurge,
+  WORK_ROLES,
+  type WorkRole,
 } from "./authority-schema.js";
 export { bindingQueue, recordBinding, recordSegment } from "./binding-schema.js";
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";

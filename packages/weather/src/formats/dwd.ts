@@ -89,7 +89,7 @@ export function dwdSites(body: Buffer): Map<string, Site> {
   return sites;
 }
 /** Daily station-table coverage can lag fresh now/ archives by one UTC day. */
-export function dwdMetadataEnd(until: string): string {
+function dwdMetadataEnd(until: string): string {
   return new Date(Date.parse(`${until}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
 }
 interface Sample {
@@ -116,6 +116,9 @@ export function parseDwd(
     }
   >();
   let rejected = 0;
+  // Every station of every table, current or not: the host holds what is stored to them.
+  const covered: NonNullable<ParseOutput["covered"]> = [];
+  const notFree: string[] = [];
   const archiveStations = new Set<string>();
   for (const role of DWD_ROLES) {
     const meta = payloads[`${role}_stations`];
@@ -125,6 +128,15 @@ export function parseDwd(
       throw new Error(`DWD missing required ${role} role`);
     const sites = dwdSites(metaBody);
     const fields = Object.entries(DWD_PRODUCTS[role].fields);
+    for (const { id, from, until, free } of sites.values()) {
+      if (!free) notFree.push(id);
+      covered.push({
+        recordId: id,
+        components: fields.map(([field]) => field),
+        from,
+        until: dwdMetadataEnd(until),
+      });
+    }
     // Metadata describes supported channels; a directory omission cannot withdraw them.
     for (const [id, site] of sites) {
       const day = ctx.fetchedAt.slice(0, 10);
@@ -278,6 +290,11 @@ export function parseDwd(
       ];
     }
   }
+  // One table that restricts a station restricts it for all.
+  const restricted = new Set(notFree);
+  out.covered = covered.map((entry) =>
+    restricted.has(entry.recordId) ? { ...entry, credited: true } : entry,
+  );
   out.rejected = rejected;
   return out;
 }

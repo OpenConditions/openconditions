@@ -20,9 +20,9 @@ describe("Iowa AVL", () => {
   test("registers healthy empty measurements without snapshot withdrawal", () => {
     expect(vehiclesDomain.slots["iowa-avl"]).toMatchObject({
       kind: "measurements",
-      mayBeEmpty: true,
+      completeness: { empty: "answer" },
     });
-    expect(vehiclesDomain.slots["iowa-avl"]?.restatesTransient).not.toBe(true);
+    expect(vehiclesDomain.slots["iowa-avl"]?.transient).toBeUndefined();
   });
   test("seals historical positions against production vocabulary with ping expiry and exact MPH conversion", () => {
     const out = parse();

@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core/server";
-import type { Facts, SlotDescriptor } from "@openconditions/importer-contract";
+import { type Facts, type SlotDescriptor, slotFacts } from "@openconditions/importer-contract";
 import type {
   CatalogFeed,
   Env,
@@ -17,6 +17,7 @@ import { domainOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
+import { planGeneration } from "../importers/plan.js";
 import {
   type AttemptStatusState,
   dataRoles,
@@ -29,7 +30,6 @@ import {
   type RunResult,
   unchangedScopes,
 } from "./run-types.js";
-import { smhiHttpPolicy } from "./smhi-http.js";
 import type { smnMessages } from "./smn-messages.js";
 import type { SourceStatusUpdate } from "./source-status.js";
 
@@ -95,6 +95,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     failFetch,
   } = input;
 
+  const updates = slotFacts(slot).update.roles;
   // Every due data role is fetched; a role not due this poll (or answering
   // 304) contributes the payloads of its latest fetch.
   const fresh: Record<string, readonly Buffer[]> = {};
@@ -261,10 +262,12 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         result = await fetchEndpoint(
           src,
           role,
-          src.format === "smhi-metobs"
-            ? smhiHttpPolicy(deps.roles).wrap(transport, httpDeadline)
-            : transport,
+          deps.pacing?.wrap(transport, httpDeadline) ?? transport,
           {
+            slot,
+            ...(deps.accounts ? { accounts: deps.accounts } : {}),
+            readIndex: (index, fetchedAt) =>
+              planGeneration(deps.importers ?? importers(), src, index, fetchedAt, deps.signal),
             state: deps.fetchState,
             resolvers: domainOf(src).resolvers,
             interpret: interpretWith(deps.importers ?? importers()),
@@ -274,7 +277,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,
             ...(since !== undefined ? { since } : {}),
-            changes: slot.roles[role]?.accumulatesSince !== undefined,
+            changes: updates[role] === "changes",
             ...(eachSource ? { eachSource } : {}),
             ...(eachSourceUrls ? { eachSourceUrls } : {}),
             ...(kept ? { kept } : {}),
@@ -562,8 +565,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     const acceptFetch = () => {
       for (const accept of accepts) accept();
     };
-    if (warnings.length > 0 && src.format === "smhi-metobs")
-      throw new Error(`SMHI incomplete acquisition: ${warnings.join("; ")}`);
+    if (warnings.length > 0 && slot.coherent)
+      throw new Error(`incomplete acquisition: ${warnings.join("; ")}`);
 
     return {
       status: "fetched",

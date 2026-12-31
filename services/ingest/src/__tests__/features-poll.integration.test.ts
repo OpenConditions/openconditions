@@ -176,7 +176,7 @@ const testDomain = defineStubDomain({
       products: ["fuel"],
       roles: {
         sites: { required: true },
-        status: { required: false, status: true, statesComplete: true },
+        status: { required: false, status: true, states: "whole" },
       },
       parse: parseLive,
       parseStatus: parseLiveStatus,
@@ -186,7 +186,7 @@ const testDomain = defineStubDomain({
       products: ["fuel"],
       roles: {
         sites: { required: true },
-        status: { required: false, status: true, statesComplete: true },
+        status: { required: false, status: true, states: "whole" },
         changes: { required: false, status: true, accumulatesSince: "status" },
       },
       parse: parseLive,

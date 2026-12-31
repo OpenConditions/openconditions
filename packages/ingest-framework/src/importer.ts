@@ -35,7 +35,6 @@ export * from "./layouts/overpass.js";
 export { getPath, type LayoutRow } from "./layouts/row.js";
 export * from "./licensing.js";
 export * from "./parse-output.js";
-export { checkPunShard, punManifest } from "./pun-manifest.js";
 export * from "./reader-feed.js";
 export * from "./records.js";
 export * from "./reproject.js";

@@ -131,10 +131,13 @@ export const receiptSchema = z.strictObject({
 
 export type Receipt = z.infer<typeof receiptSchema>;
 
+/** The most requests one step may ask for: the files of the longest index there is. */
+export const MAX_PLANNED = 10_000;
+
 /** The next requests, or the end of them. */
 export const planStepSchema = z.union([
   z.strictObject({ finish: z.literal(true) }),
-  z.strictObject({ operations: z.array(plannedOperationSchema).min(1).max(1024) }),
+  z.strictObject({ operations: z.array(plannedOperationSchema).min(1).max(MAX_PLANNED) }),
 ]);
 
 export type PlanStep = z.infer<typeof planStepSchema>;

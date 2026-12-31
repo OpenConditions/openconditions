@@ -13,7 +13,7 @@ The feed provides charge point IDs, coordinates, addresses, operators and one re
 
 Before [approving the feed](feeds.md#approve-feeds), check what else uses the same public IP. [Cruscotto Italia's limits](https://cruscotto-italia.dati.gov.it/api.html#condizioni) cover all clients behind that address. Allow for two municipal requests per second and eight concurrent data connections. Exceeding 3,000 requests in ten minutes triggers a 24-hour block. Repeated blocks can last up to four weeks. Verify the current terms when planning a deployment.
 
-OpenConditions serializes requests, including retries, at most once per second. It respects `Retry-After` across restarts. Clients can coordinate only if they use the same persistent writable directory. Account separately for unrelated traffic.
+OpenConditions serializes requests, including retries, at most once per second. It respects `Retry-After` across restarts. The database also counts what all passes that begin within a day may spend, 30,006 requests and 384 MiB, so a restart in the middle of a pass starts no new budget. Other clients can coordinate only if they use the same persistent writable directory. Account separately for unrelated traffic.
 
 - By default the worker uses `cruscotto-italia-client` under `OPENCONDITIONS_STATE_DIR`, or `~/.cache/openconditions/cruscotto-italia-client` when unset.
 - Set `PUN_COORDINATION_DIR` to select a shared directory. Mount the same storage in every participating container or host. The two [Compose workers](ingest.md#a-second-ingest-process) have separate `/data` volumes by default. Identical paths alone do not share the budget.

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-export const MAX_PUN_MANIFEST = 16 * 1024 * 1024;
-export const MAX_PUN_SHARD = 8 * 1024 * 1024;
+const MAX_PUN_MANIFEST = 16 * 1024 * 1024;
+const MAX_PUN_SHARD = 8 * 1024 * 1024;
 const MAX_TOTAL = 96 * 1024 * 1024;
 const manifestSchema = z.object({
   sources: z.object({

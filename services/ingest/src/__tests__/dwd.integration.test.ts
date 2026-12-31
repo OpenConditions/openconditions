@@ -373,7 +373,7 @@ test.each(["absent", "ended", "restricted"])(
     roles = createRoleState();
     now = "2026-11-07T23:07:00Z";
     const result = await tick();
-    expect(result.error).toMatch(/DWD incoherent retained observation/);
+    expect(result.error).toMatch(/incoherent retained observation/);
     expect(await publicAir()).toEqual(air);
     expect(await publicStations()).toEqual(stations);
     expect((await app.inject({ url: individualUrl })).json()).toEqual(individual.json());
@@ -384,7 +384,7 @@ test.each(["absent", "ended", "restricted"])(
     );
     // The failed generation's accepted listing validator must not replace "good".
     now = "2026-11-07T23:08:00Z";
-    expect((await tick()).error).toMatch(/DWD incoherent retained observation/);
+    expect((await tick()).error).toMatch(/incoherent retained observation/);
     expect(validators.at(-1)).toBe("good");
     if (mode === "restricted") {
       missingTu = false;

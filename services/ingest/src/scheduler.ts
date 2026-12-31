@@ -17,6 +17,7 @@ import { runJob } from "./authority/auxiliary.js";
 import type { WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
 import type { Retirements } from "./authority/retirements.js";
+import { factsOf } from "./domains.js";
 import { feedErrorMessage } from "./feed-error.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
@@ -414,7 +415,7 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
   const { owner } = ctx.deps.authority;
   if (feed.accessMode === "on_demand") return undefined;
   const env = ctx.env ?? process.env;
-  if (feed.format === "pun" && feed.disabled) return undefined;
+  if (feed.disabled) return undefined;
   const missing = missingCredentials(feed, env);
   if (missing.length > 0) {
     coreLog.warn(
@@ -438,7 +439,7 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
   };
   const cacheConfig = createHash("sha256").update(JSON.stringify(feed)).digest("hex");
   const cachePath =
-    feed.format === "dwd-cdc-10min"
+    factsOf(feed).retention.acquisition === "disk"
       ? join(env["OPENCONDITIONS_RAW_DIR"] || "./data/raw", "acquisition", `${feed.id}.cache`)
       : undefined;
   let loaded = false;
@@ -473,8 +474,8 @@ export function scheduleFeed(feed: PermittedFeed, ctx: FeedJobContext): Cron | u
         ...(ctx.runSource ? { runSource: ctx.runSource } : {}),
       });
     } finally {
-      // A poll that lost its authority leaves nothing behind, on disk neither.
-      const kept = !result?.superseded && !retired?.aborted;
+      // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
+      const kept = result !== undefined && !result.superseded && !retired?.aborted;
       if (cachePath && kept && deps.roles && deps.fetchState) {
         await saveAcquisitionCache(cachePath, cacheConfig, deps.roles, deps.fetchState).catch(
           (error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
@@ -552,7 +553,7 @@ export function startScheduler(
     const once = singleFlight(`[scheduler] ${name}`, run);
     return new Cron(expression, { catch: true }, () => (authority.assured ? once() : undefined));
   };
-  const punShutdown = new AbortController();
+  const shutdown = new AbortController();
   const openlrClient = createOpenlrClient();
   const raw = createRawArchive(sql, rawArchiveOptionsFromEnv());
   // One gate for all feeds: a large payload is parsed and written while no
@@ -582,11 +583,11 @@ export function startScheduler(
         authority,
         now: () => new Date().toISOString(),
         openlrClient,
-        // Keep raw capture out of JMA's dedicated acquisition path.
-        ...(feed.format === "jma-xml" ? {} : { raw }),
+        ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
         parseGate,
         grants,
-        ...(feed.format === "pun" ? { signal: punShutdown.signal } : {}),
+        // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
+        ...(factsOf(feed).delivery === "generation" ? { signal: shutdown.signal } : {}),
       },
       ...(inFlight ? { inFlight } : {}),
       ...(bindingDrain ? { bindingDrain } : {}),
@@ -605,7 +606,7 @@ export function startScheduler(
       cancel();
     }
     cancelCatchUps.length = 0;
-    punShutdown.abort(Error("PUN scheduler shutdown"));
+    shutdown.abort(Error("scheduler shutdown"));
     for (const job of jobs) {
       job.stop();
     }

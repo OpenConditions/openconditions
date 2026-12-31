@@ -220,7 +220,7 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     ]);
     data = [b];
     minute++;
-    expect((await go()).error).toMatch(/retained EVSE/);
+    expect((await go()).error).toMatch(/retained ownership/);
     expect(await read()).toEqual(original);
     // Both observed owners can replace the old assertion with suppressed components.
     data = [a, b];
@@ -240,7 +240,7 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     expect((await go()).outcome).toBe("changed");
     data = [b];
     minute++;
-    expect((await go()).error).toMatch(/retained EVSE/);
+    expect((await go()).error).toMatch(/retained ownership/);
     minute += 2880;
     expect((await go()).outcome).toBe("changed");
     expect(await read()).toHaveLength(1);
@@ -253,7 +253,7 @@ test("partial EVSE ownership reconciles retained raw claims atomically until exp
     expect(racing.filter((r) => r.outcome === "changed")).toHaveLength(1);
     expect(await read()).toHaveLength(1);
     minute++;
-    expect((await go(racing[0]!.refused ? [a] : [b])).error).toMatch(/retained EVSE/);
+    expect((await go(racing[0]!.refused ? [a] : [b])).error).toMatch(/retained ownership/);
     expect(await read()).toHaveLength(1);
   } finally {
     await app.close();

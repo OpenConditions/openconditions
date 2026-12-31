@@ -10,7 +10,7 @@ CREATE TABLE "conditions"."dispatch_reservation" (
 	"reserved_at" timestamp with time zone NOT NULL,
 	"clear_at" timestamp with time zone NOT NULL,
 	"settled_at" timestamp with time zone,
-	CONSTRAINT "dispatch_reservation_role_check" CHECK ("role" IN ('primary', 'heavy')),
+	CONSTRAINT "dispatch_reservation_role_check" CHECK ("role" IN ('primary', 'heavy', 'operator')),
 	CONSTRAINT "dispatch_reservation_order_check" CHECK ("conditions"."dispatch_reservation"."clear_at" >= "conditions"."dispatch_reservation"."reserved_at")
 );
 --> statement-breakpoint
@@ -25,7 +25,7 @@ CREATE TABLE "conditions"."ingest_role_lease" (
 	"released_at" timestamp with time zone,
 	"candidate" text,
 	"candidate_expires_at" timestamp with time zone,
-	CONSTRAINT "ingest_role_lease_role_check" CHECK ("role" IN ('primary', 'heavy')),
+	CONSTRAINT "ingest_role_lease_role_check" CHECK ("role" IN ('primary', 'heavy', 'operator')),
 	CONSTRAINT "ingest_role_lease_incarnation_check" CHECK (incarnation > 0),
 	CONSTRAINT "ingest_role_lease_candidate_check" CHECK ((candidate IS NULL) = (candidate_expires_at IS NULL))
 );
@@ -37,6 +37,16 @@ CREATE TABLE "conditions"."instance_state" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "instance_state_id_check" CHECK ("conditions"."instance_state"."id" = 1),
 	CONSTRAINT "instance_state_restricted_check" CHECK ("conditions"."instance_state"."restricted_revision" <= "conditions"."instance_state"."revision")
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."provider_account" (
+	"key" text PRIMARY KEY NOT NULL,
+	"opened_at" timestamp with time zone NOT NULL,
+	"requests" integer DEFAULT 0 NOT NULL,
+	"bytes" bigint DEFAULT 0 NOT NULL,
+	"not_before" timestamp with time zone,
+	"failures" integer DEFAULT 0 NOT NULL,
+	CONSTRAINT "provider_account_nonnegative_check" CHECK (requests >= 0 AND bytes >= 0 AND failures >= 0)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."raw_purge" (
@@ -1001,8 +1011,8 @@ CREATE TABLE "conditions"."source_poll_attempt" (
 	"partitions_total" integer,
 	"error" text,
 	"payload_hashes" text[],
-	CONSTRAINT "source_poll_attempt_purpose_check" CHECK ("conditions"."source_poll_attempt"."purpose" IN ('poll','cell','baseline','auxiliary')),
-	CONSTRAINT "source_poll_attempt_role_check" CHECK ("conditions"."source_poll_attempt"."role" IN ('primary','heavy'))
+	CONSTRAINT "source_poll_attempt_purpose_check" CHECK ("conditions"."source_poll_attempt"."purpose" IN ('poll','cell','baseline','auxiliary','operator')),
+	CONSTRAINT "source_poll_attempt_role_check" CHECK ("role" IN ('primary', 'heavy', 'operator'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."source_shrink" (

@@ -23,8 +23,8 @@ test("vehiclesDomain registers the Digitraffic maintenance tracking, which may a
     id: "digitraffic",
     kind: "measurements",
     products: ["maintenance"],
-    mayBeEmpty: true,
-    restatesTransient: true,
+    completeness: { empty: "answer" },
+    transient: "restated",
     roles: { main: { required: true } },
   });
 });

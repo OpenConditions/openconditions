@@ -4,7 +4,7 @@ import {
   appliedSchemaVersion,
   coreLog,
   expectedSchemaVersion,
-  type IngestRole,
+  type WorkRole,
 } from "@openconditions/core/server";
 import type postgres from "postgres";
 import type { AcquisitionPlan } from "../acquisition/plan.js";
@@ -64,7 +64,7 @@ export function handoverCompatibility({
 }
 
 export interface TakeoverOptions {
-  role: IngestRole;
+  role: WorkRole;
   /** {@link handoverCompatibility} of a process that may overlap the one it replaces. */
   compatibility?: string;
   /** How long such a process waits for the role. */
@@ -177,7 +177,7 @@ export async function takeRole(sql: postgres.Sql, options: TakeoverOptions): Pro
 /** Makes this process the one that waits for the role, or keeps it so. */
 async function stand(
   sql: postgres.Sql,
-  role: IngestRole,
+  role: WorkRole,
   holder: string,
   timing: LeaseTiming,
 ): Promise<boolean> {
@@ -190,6 +190,6 @@ async function stand(
   return rows.count === 1;
 }
 
-const stepDown = (sql: postgres.Sql, role: IngestRole, holder: string) =>
+const stepDown = (sql: postgres.Sql, role: WorkRole, holder: string) =>
   sql`UPDATE conditions.ingest_role_lease SET candidate = NULL, candidate_expires_at = NULL
        WHERE role = ${role} AND candidate = ${holder}`;

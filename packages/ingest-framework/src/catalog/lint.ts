@@ -1,3 +1,4 @@
+import { slotFacts } from "@openconditions/importer-contract";
 import { ATTRIBUTION_YEAR, unknownAttributionPlaceholders } from "../attribution.js";
 import { assertPublicUrl } from "../egress.js";
 import { providerMethodIssues } from "../provider-policy.js";
@@ -239,7 +240,7 @@ function onDemandIssues(feed: FeedDefinition, domain: IngestDomain): string[] {
   const format = Object.hasOwn(domain.slots, feed.format) ? domain.slots[feed.format] : undefined;
   if (format && (format.kind !== "features" || !format.produces)) {
     out.push(`format ${feed.format} must be a features format that declares produces`);
-  } else if (format && !format.modes.includes("cell")) {
+  } else if (format && slotFacts(format).footprint !== "cell") {
     out.push(`format ${feed.format} does not read the answer of one cell`);
   }
   const dataEndpoints = Object.values(feed.endpoints).filter((e) => e.decoder === undefined);

@@ -1,8 +1,11 @@
 import { coreLog } from "@openconditions/core/server";
-import type { SlotDescriptor, SnapshotInspection } from "@openconditions/importer-contract";
+import {
+  type SlotDescriptor,
+  type SnapshotInspection,
+  slotFacts,
+} from "@openconditions/importer-contract";
 import type {
   DecodedRecords,
-  FeedPayloads,
   RecordDraft,
   SkipCounts,
   StatusOutput,
@@ -11,6 +14,7 @@ import { resolveAttribution, skippedRecords } from "@openconditions/ingest-frame
 import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
 import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
 import { WorkSuperseded } from "../authority/permit.js";
+import { slotOf } from "../domains.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
 import {
@@ -189,13 +193,12 @@ export function finishPoll(
     /** What the reader left unread, by reason. */
     skipped: SkipCounts;
     snapshotInspection?: SnapshotInspection;
-    dwdStationPayloads?: FeedPayloads;
   },
 ): Promise<RunResult> {
   poll.deps.acquisitionCheck?.();
   const { skipped } = options;
   if (slot.kind === "features") {
-    return finishFeaturePoll(poll, parse, options.heldPayload, skipped, options.dwdStationPayloads);
+    return finishFeaturePoll(poll, slot, parse, options.heldPayload, skipped);
   }
   return slot.kind === "measurements"
     ? finishFlowPoll(
@@ -346,9 +349,9 @@ async function finishEventPoll(
  * The last stages of a flow feed's poll: apply the stored free-flow
  * baselines, stamp the catalogue's rights, write the measurement sites, their
  * readings and the derived congestion situations in one transaction with the
- * poll's status, then bind what changed. A format that `mayBeEmpty` closes
- * a poll without readings as a complete empty answer, its earlier readings
- * left to their own expiry. A format that `restatesTransient` ends, with a
+ * poll's status, then bind what changed. Where an empty answer is a complete
+ * one, a poll without readings closes as that, its earlier readings left to
+ * their own expiry. A format whose transient readings are `restated` ends, with a
  * complete poll that has readings, the transient series it no longer restates.
  * A poll that holds every feature of its source withdraws the stored ones it
  * lacks, unless the shrink tripwire calls their count suspect.
@@ -356,13 +359,13 @@ async function finishEventPoll(
 async function finishFlowPoll(
   poll: PollContext,
   parse: FlowOutput,
-  slot: Pick<SlotDescriptor, "mayBeEmpty" | "restatesTransient" | "atomicMeasurements">,
+  slot: SlotDescriptor,
   skipped: SkipCounts,
 ): Promise<RunResult> {
   if (slot.atomicMeasurements && skippedRecords(skipped) > 0) {
     return fail(poll, "error", "atomic measurements: malformed source records");
   }
-  const mayBeEmpty = slot.mayBeEmpty === true;
+  const { completeness, update } = slotFacts(slot);
   const { src, deps } = poll;
   let output = parse;
   // Best-effort: a baseline-load failure must never throw away a good fetch —
@@ -383,7 +386,7 @@ async function finishFlowPoll(
     baselinesLoaded = false;
     coreLog.warn(`[ingest] ${src.id}: baseline-map load failed, skipping enrichment:`, err);
   }
-  if (output.observations.length === 0 && mayBeEmpty) {
+  if (output.observations.length === 0 && completeness.empty === "answer") {
     await poll.recordStatus({
       freshnessWindowSec: src.freshnessWindowSec,
       outcome: "complete_empty",
@@ -427,7 +430,7 @@ async function finishFlowPoll(
       output: stamped,
       situationsComplete: baselinesLoaded,
       featuresComplete: output.featuresComplete === true,
-      restatesTransient: slot.restatesTransient === true && poll.statesComplete,
+      restatesTransient: update.transient === "restated" && poll.statesComplete,
       atomic: slot.atomicMeasurements === true,
       rejected: skippedRecords(skipped),
       ...publicationInput(poll, skipped),
@@ -472,16 +475,21 @@ async function finishFlowPoll(
  */
 async function finishFeaturePoll(
   poll: PollContext,
+  slot: SlotDescriptor,
   parse: DecodedRecords,
   heldPayload: boolean,
   skipped: SkipCounts,
-  dwdStationPayloads?: FeedPayloads,
 ): Promise<RunResult> {
   const { src, deps } = poll;
+  const { completeness } = slotFacts(slot);
+  const byReview = completeness.absence === "qualified";
+  // Withdrawing nothing is the operator's choice in the reviewed feed, and the decode's word.
   const nonWithdrawing =
-    src.format === "geofa" && src.endpoints["main"]?.geofa?.nonWithdrawing === true;
-  if (src.format === "geofa" && !parse.qualifiedFeatureSnapshot && !nonWithdrawing)
-    return fail(poll, "failed", "GeoFA: publication qualification required");
+    byReview &&
+    parse.featuresComplete === false &&
+    Object.values(src.endpoints).some(({ geofa }) => geofa?.nonWithdrawing === true);
+  if (byReview && !parse.qualifiedFeatureSnapshot && !nonWithdrawing)
+    return fail(poll, "failed", "publication qualification required");
   if (parse.featureSnapshotComplete && poll.warning !== undefined) {
     return fail(
       poll,
@@ -493,7 +501,7 @@ async function finishFeaturePoll(
     heldPayload &&
     parse.features.length === 0 &&
     !parse.featureSnapshotComplete &&
-    !(src.format === "geofa" && parse.qualifiedFeatureSnapshot) &&
+    !(byReview && parse.qualifiedFeatureSnapshot) &&
     parse.featuresComplete !== true
   ) {
     // Records read and refused point at a changed field; none refused, at a
@@ -510,7 +518,6 @@ async function finishFeaturePoll(
   }
   const shrunk =
     parse.featuresComplete === false ||
-    nonWithdrawing ||
     (parse.featuresComplete === true && parse.features.length === 0)
       ? undefined
       : await shrinkTripped(deps.sql, src.id, parse.features.length, deps.now());
@@ -520,7 +527,7 @@ async function finishFeaturePoll(
   const stamp = (drafts: readonly RecordDraft[]) => drafts.map((d) => stampOne(d));
   const output = {
     ...(parse.publication ? { publication: parse.publication } : {}),
-    featuresComplete: parse.featuresComplete,
+    featuresComplete: completeness.absence === "kept" ? false : parse.featuresComplete,
     features: stamp(parse.features),
     observations: stamp(parse.observations),
     offers: stamp(parse.offers),
@@ -531,13 +538,14 @@ async function finishFeaturePoll(
   try {
     published = await publishFeatures(deps.sql, src, {
       output,
-      ...(dwdStationPayloads ? { dwdStationPayloads } : {}),
+      ...(completeness.readings === "covered" ? { covered: { stated: parse.covered } } : {}),
+      ...(slot.claims ? { claims: slot.claims } : {}),
       rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
       ...publicationInput(poll, skipped),
       statesComplete: poll.statesComplete && parse.featuresComplete !== false,
       offersLeftOut: poll.offersLeftOut,
-      featuresComplete: nonWithdrawing ? false : parse.featuresComplete,
-      atomicCoherence: src.format === "smhi-metobs",
+      featuresComplete: output.featuresComplete,
+      atomicCoherence: slot.coherent === true,
       atomicCandidate: poll.atomicCandidate,
       observationRevisions: parse.observationRevisions,
       ...(poll.warning ? { warning: poll.warning } : {}),
@@ -602,7 +610,7 @@ export async function finishStatusPoll(
       statesComplete,
       atomicCandidate: poll.atomicCandidate,
       observationRevisions: output.observationRevisions,
-      atomicCoherence: src.format === "smhi-metobs",
+      atomicCoherence: slotOf(src).coherent === true,
       rejected: output.rejected + skippedRecords(skipped),
       ...publicationInput(poll, skipped),
       ...(poll.warning ? { warning: poll.warning } : {}),

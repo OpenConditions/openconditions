@@ -25,6 +25,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       // Its reports only mean something against the state of the ones before
       // them, which the worker holds: no single answer can be decoded.
       modes: [],
+      delivery: "session",
+      retention: { raw: "never" },
       roles: { index: { required: true } },
     },
     {
@@ -33,6 +35,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       kind: "situations",
       products: ["quakes"],
       modes: ["full"],
+      delivery: "session",
       roles: {
         recent: { required: true },
         detail: { required: true },
@@ -75,6 +78,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
     {
       id: "meteoalarm",
       family: "cap",
+      // One hub relays the warnings of every national service.
+      credits: "issuer",
       kind: "situations",
       products: ["alerts"],
       modes: ["full"],

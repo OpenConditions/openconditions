@@ -182,8 +182,6 @@ const HOST_CODE_IN_DOMAINS = ["packages/roads/src/catalog/", "packages/roads/src
  */
 export const HOSTS_WITH_READERS: ReadonlySet<string> = new Set([
   // Sources that fetch, order or keep state in ways of their own.
-  "services/ingest/src/pipeline/dwd-retained.ts",
-  "services/ingest/src/pipeline/geofa-ownership.ts",
   "services/ingest/src/pipeline/geonet.ts",
   "services/ingest/src/pipeline/jma-acquisition.ts",
   "services/ingest/src/pipeline/jma-admission.ts",

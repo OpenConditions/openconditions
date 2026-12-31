@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { slotFacts } from "@openconditions/importer-contract";
 import { makeAuthorizedFetch } from "./auth.js";
 import { type ChildFeed, catalogResolverFor, resolveWithSnapshot } from "./catalog/resolvers.js";
 import { feedEndpoint, resolveEndpointUrls } from "./catalog/templates.js";
@@ -7,7 +8,7 @@ import { endpointFetch } from "./endpoint-budget.js";
 import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
 import { fetchEndpointPagination, pagesInSequence } from "./fetch-pagination.js";
-import { createCaltransCmsTracker, fetchEndpointGeofa, fetchSmnRss } from "./fetch-special.js";
+import { createHttpFreshness, fetchEndpointGeofa, fetchSmnRss } from "./fetch-special.js";
 import {
   abortable,
   fetchAllBounded,
@@ -30,8 +31,9 @@ import {
   type ReceivedResponse,
 } from "./fetch-types.js";
 import { guardedImpersonatingFetch } from "./impersonate.js";
+import { memoryAccounts } from "./provider-account.js";
 import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
-import { acquirePun, PUN_ROOT, punElapsedMs, punHostFetch } from "./pun.js";
+import { acquirePun, onPunHost, punElapsedMs, punHostFetch } from "./pun.js";
 import { feedSecretValues, redactSecrets } from "./redact.js";
 import { unzipEntries } from "./zip.js";
 
@@ -51,6 +53,8 @@ export {
 const DEFAULT_MAX_ZIP_ENTRIES = 10_000;
 
 const sharedFetchState = createFetchState();
+/** What a caller without stored accounts shares within this process. */
+const fallbackAccounts = memoryAccounts();
 
 /** Shallow equality match of a resolved child against a catalog filter. */
 function matchesFilter(child: ChildFeed, filter?: Record<string, unknown>): boolean {
@@ -126,30 +130,31 @@ export async function fetchEndpoint(
   opts: FetchOptions = {},
 ): Promise<FetchResult> {
   opts.signal?.throwIfAborted();
-  if (
-    feed.format !== "pun" &&
-    Object.values(feed.endpoints).some((endpoint) =>
-      [endpoint.url, ...(endpoint.urls ?? [])].some((url) =>
-        url?.startsWith("https://cruscotto-italia.dati.gov.it/"),
-      ),
-    )
-  )
-    baseFetch = punHostFetch(baseFetch);
   const none = feed.rawRetention === "none";
   const state = opts.state ?? sharedFetchState;
-  if (feed.format === "pun") {
-    if (role !== "main" || feedEndpoint(feed, role).url !== `${PUN_ROOT}manifest.json`)
-      throw new Error("PUN requires the public mirror manifest");
-    return acquirePun(baseFetch, none ? undefined : state, {
-      signal: opts.signal,
-      onHeldOver: opts.onHeldOver,
-      elapsedMs: punElapsedMs(opts.env ?? process.env),
-    });
+  if (opts.slot !== undefined && slotFacts(opts.slot).delivery === "generation") {
+    if (opts.readIndex === undefined) {
+      throw new Error(`feed ${feed.id}: no importer to read the index of its files`);
+    }
+    return acquirePun(
+      baseFetch,
+      feedEndpoint(feed, role).url,
+      opts.readIndex,
+      none ? undefined : state,
+      {
+        signal: opts.signal,
+        onHeldOver: opts.onHeldOver,
+        accounts: opts.accounts,
+        elapsedMs: punElapsedMs(opts.env ?? process.env),
+      },
+    );
   }
+  if (Object.values(feed.endpoints).some(({ url, urls = [] }) => [url, ...urls].some(onPunHost)))
+    baseFetch = punHostFetch(baseFetch, opts.accounts ?? fallbackAccounts);
   const unzip = feedEndpoint(feed, role).unzip;
-  const cms =
-    feed.format === "caltrans-cms"
-      ? createCaltransCmsTracker(feed, baseFetch, opts.at ?? Date.now())
+  const aged =
+    opts.slot?.shownWhile === "http-fresh"
+      ? createHttpFreshness(feed, baseFetch, opts.at ?? Date.now())
       : undefined;
   if (none) {
     for (const key of state.conditional.keys()) {
@@ -160,13 +165,13 @@ export async function fetchEndpoint(
     fetchRole(
       feed,
       role,
-      cms ? cms.fetchFn : baseFetch,
+      aged ? aged.fetchFn : baseFetch,
       none ? { ...opts, kept: undefined } : opts,
     ),
     opts.signal,
   );
   if (none && (result.status === "fetched" || result.status === "partial")) delete result.kept;
-  cms?.stampExpiry(result);
+  aged?.stampExpiry(result);
   return unzip ? unzipped(result, unzip) : result;
 }
 
@@ -255,8 +260,9 @@ async function fetchRole(
         return fetchFn(input, { ...init, signal });
       }
     : fetchFn;
-  if (feed.format === "geofa") {
-    return fetchEndpointGeofa(feed, endpoint, endpointUrls(), state, at, providerFetch, caller);
+  if (endpoint.geofa !== undefined || opts.slot?.completeness?.absence === "qualified") {
+    const accounts = opts.accounts ?? fallbackAccounts;
+    return fetchEndpointGeofa(feed, endpoint, endpointUrls(), accounts, at, providerFetch, caller);
   }
 
   if (feed.catalog) {

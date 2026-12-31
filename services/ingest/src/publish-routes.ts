@@ -6,7 +6,7 @@ import {
   type Scope,
   type SegmentConditionRow,
 } from "@openconditions/core";
-import { type IngestRole, resolveInstanceId } from "@openconditions/core/server";
+import { INGEST_ROLES, type IngestRole, resolveInstanceId } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
@@ -353,7 +353,8 @@ interface AcquisitionNow {
   revision: number;
   /** The feeds whose approval stands. */
   approved: ReadonlySet<string>;
-  roles: ReadonlyMap<IngestRole, RoleHolder>;
+  /** The roles of processes; an operator's command follows no revision. */
+  roles: readonly (RoleHolder & { role: IngestRole })[];
   purges: readonly PendingPurge[];
 }
 
@@ -365,7 +366,11 @@ async function acquisitionNow(sql: Sql): Promise<AcquisitionNow> {
     pendingPurges(sql),
   ]);
   const approved = [...approvals].filter(([, a]) => a.review !== null).map(([id]) => id);
-  return { revision, approved: new Set(approved), roles, purges };
+  const processes = INGEST_ROLES.flatMap((role) => {
+    const holder = roles.get(role);
+    return holder === undefined ? [] : [{ ...holder, role }];
+  });
+  return { revision, approved: new Set(approved), roles: processes, purges };
 }
 
 /** Operator scope: how far each process has followed the instance, and what is still owed. */
@@ -381,7 +386,7 @@ interface InstanceStatus {
 function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceStatus {
   return {
     revision,
-    roles: [...roles.values()].map(({ role, live, adoptedRevision }) => ({
+    roles: roles.map(({ role, live, adoptedRevision }) => ({
       role,
       running: live,
       adoptedRevision,
@@ -497,7 +502,7 @@ export function registerFeedStatusRoute(
         app.log.error({ err }, "approvals and roles unavailable for /feeds/status");
       }
     }
-    const heavy = since?.roles.get("heavy");
+    const heavy = since?.roles.find(({ role }) => role === "heavy");
     // A review is long and this answer is polled: the selected feeds' and the ones asked for.
     const named = (req.query as { review?: unknown }).review;
     const asked = new Set(typeof named === "string" ? named.split(",").map((s) => s.trim()) : []);

@@ -1,4 +1,4 @@
-import { coreLog, type IngestRole } from "@openconditions/core/server";
+import { coreLog, type WorkRole } from "@openconditions/core/server";
 import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 
@@ -20,7 +20,7 @@ export type LeaseTiming = { readonly [K in keyof typeof LEASE_TIMING]: number };
 
 /** One process's hold of a role: what every statement that needs it names. */
 export interface RoleOwner {
-  role: IngestRole;
+  role: WorkRole;
   /** Advances with every takeover, so nothing of an earlier owner passes for this one's. */
   incarnation: number;
   holder: string;
@@ -44,10 +44,10 @@ export interface RoleHolder extends RoleOwner {
 export async function readRoleHolders(
   sql: Sql,
   timing: LeaseTiming = LEASE_TIMING,
-): Promise<Map<IngestRole, RoleHolder>> {
+): Promise<Map<WorkRole, RoleHolder>> {
   const rows = await sql<
     {
-      role: IngestRole;
+      role: WorkRole;
       incarnation: string;
       holder: string;
       compatibility: string;
@@ -94,7 +94,7 @@ export async function rolesKnown(sql: Sql): Promise<boolean> {
  */
 export async function claimRole(
   sql: Sql,
-  claim: { role: IngestRole; holder: string; compatibility: string },
+  claim: { role: WorkRole; holder: string; compatibility: string },
   timing: LeaseTiming = LEASE_TIMING,
 ): Promise<RoleOwner | undefined> {
   const { role, holder, compatibility } = claim;

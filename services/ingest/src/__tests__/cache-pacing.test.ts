@@ -1,9 +1,10 @@
+import { memoryAccounts } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
-import { SmhiHttpPolicy } from "../pipeline/smhi-http.js";
+import { CachePacing } from "../pipeline/cache-pacing.js";
 
 test("receipt-time cache deadlines account for Date, Age, response delay and 304", async () => {
   let now = Date.parse("2026-11-09T14:00:00Z");
-  const policy = new SmhiHttpPolicy(() => now);
+  const policy = new CachePacing(() => now);
   let calls = 0;
   const upstream = (async () => {
     calls++;
@@ -33,7 +34,7 @@ test.each(["1200", "Mon, 09 Nov 2026 14:20:00 GMT"])(
   "source-wide backoff honors Retry-After %s and blocks sibling fanout",
   async (retryAfter) => {
     let now = Date.parse("2026-11-09T14:00:00Z");
-    const policy = new SmhiHttpPolicy(() => now);
+    const policy = new CachePacing(() => now);
     let calls = 0;
     const upstream = (async () => {
       calls++;
@@ -51,7 +52,7 @@ test.each(["1200", "Mon, 09 Nov 2026 14:20:00 GMT"])(
 
 test("network failure backs off", async () => {
   const now = Date.parse("2026-11-09T14:00:00Z");
-  const policy = new SmhiHttpPolicy(() => now);
+  const policy = new CachePacing(() => now);
   await expect(
     policy.wrap((async () => {
       throw new Error("network");
@@ -64,7 +65,7 @@ test.each([200, 304])(
   "HTTP-stale %s remains a source candidate but grants no reusable lease",
   async (status) => {
     const now = Date.parse("2026-11-09T14:54:44Z");
-    const policy = new SmhiHttpPolicy(() => now);
+    const policy = new CachePacing(() => now);
     const request = policy.wrap(
       (async () =>
         new Response(status === 200 ? "captured" : null, {
@@ -86,7 +87,7 @@ test("concurrent fanout is serialized and cumulative deadline stops subsequent r
   let active = 0;
   let maximum = 0;
   let calls = 0;
-  const policy = new SmhiHttpPolicy(() => now);
+  const policy = new CachePacing(() => now);
   const request = policy.wrap(
     (async () => {
       calls++;
@@ -111,7 +112,7 @@ test("concurrent fanout is serialized and cumulative deadline stops subsequent r
 
 test("429 without Retry-After applies bounded exponential backoff", async () => {
   let now = 1000;
-  const policy = new SmhiHttpPolicy(() => now);
+  const policy = new CachePacing(() => now);
   const request = policy.wrap((async () => new Response("busy", { status: 429 })) as typeof fetch);
   await request("https://example.com/1");
   expect(policy.ready([], now + 599999)).toBe(false);
@@ -123,7 +124,7 @@ test("429 without Retry-After applies bounded exponential backoff", async () => 
 test("revalidation preserves conditional headers and caller cancellation", async () => {
   const abort = new AbortController();
   let options: RequestInit | undefined;
-  const request = new SmhiHttpPolicy().wrap((async (_url, init) => {
+  const request = new CachePacing().wrap((async (_url, init) => {
     options = init;
     init?.signal?.throwIfAborted();
     return new Response("body");
@@ -143,4 +144,25 @@ test("revalidation preserves conditional headers and caller cancellation", async
   expect(headers.get("if-none-match")).toBe('"published"');
   expect(headers.get("if-modified-since")).toBe("Mon, 09 Nov 2026 14:00:00 GMT");
   expect(options?.signal).toBe(abort.signal);
+});
+
+test("a new process keeps the hold and the growing backoff of the one before", async () => {
+  let now = Date.parse("2026-11-09T14:00:00Z");
+  const accounts = memoryAccounts();
+  const start = async () => {
+    const pacing = new CachePacing(() => now, accounts("se-smhi-weather"));
+    await pacing.restore();
+    return pacing;
+  };
+  const refuse = (async () => new Response("busy", { status: 429 })) as typeof fetch;
+  await (await start()).wrap(refuse)("https://example.com/1");
+  const second = await start();
+  expect(second.ready([], now + 599999)).toBe(false);
+  now += 600000;
+  await second.wrap(refuse)("https://example.com/1");
+  const third = await start();
+  expect(third.ready([], now + 1199999)).toBe(false);
+  now += 1200000;
+  await third.wrap((async () => new Response("ok")) as typeof fetch)("https://example.com/1");
+  expect(await accounts("se-smhi-weather").read()).toMatchObject({ notBefore: 0, failures: 0 });
 });

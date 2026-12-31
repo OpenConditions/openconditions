@@ -1,8 +1,8 @@
 import { seriesKeyOf } from "@openconditions/core";
 import { coreLog, resolveInstanceId } from "@openconditions/core/server";
+import type { ClaimFacts, OutputFacts, SlotDescriptor } from "@openconditions/importer-contract";
 import type {
   CatalogFeed,
-  FeedPayloads,
   ParseOutput,
   RecordDraft,
   SkipCounts,
@@ -32,16 +32,17 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authority/permit.js";
+import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
-import { checkDwdRetained } from "./dwd-retained.js";
+import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
+import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
 import {
   describeConflict,
   describeConflicts,
   type OwnershipConflict,
   setAsideOwnershipConflicts,
-} from "./geofa-ownership.js";
-import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
-import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
+} from "./ownership.js";
+import { checkRetainedReadings } from "./retained-readings.js";
 import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
@@ -102,48 +103,24 @@ export function routingRightsOf(
   };
 }
 
+/** The service a record names as its issuer, where its slot's records may name one. */
+function issuerOf(
+  draft: RecordDraft,
+  credits: SlotDescriptor["credits"],
+): { name: string; url?: string } | undefined {
+  // Every camera image may credit the operator it came from.
+  if (credits !== "issuer" && draft["property"] !== "camera.image") return undefined;
+  const { attribution } = draft["provenance"] as { attribution?: Record<string, unknown> };
+  const issuer = AttributionPublisher.safeParse(attribution?.["publisher"]);
+  return issuer.success ? issuer.data : undefined;
+}
+
 /**
  * Stamps the reviewed catalogue onto a draft's attribution at the ingestion
  * boundary: provider, licence, the catalogue child and parent policy it was
  * selected under, and the grants of its rights. A payload never states its
  * own rights; they come from the configuration.
  */
-/** MeteoAlarm requires the real national issuing service beside a single-country warning. */
-function warningPublisher(
-  draft: RecordDraft,
-  src: CatalogFeed,
-): { name: string; url?: string } | undefined {
-  if (src.format !== "meteoalarm") return undefined;
-  const cap = (draft["details"] as { cap?: { senderName?: unknown; web?: unknown } } | undefined)
-    ?.cap;
-  const names =
-    typeof cap?.senderName === "string"
-      ? [cap.senderName]
-      : Array.isArray(cap?.senderName)
-        ? cap.senderName.flatMap((entry) => (typeof entry?.text === "string" ? [entry.text] : []))
-        : [];
-  const actualNames = [...new Set(names.map((value) => value.trim()).filter(Boolean))];
-  const joined = AttributionPublisher.safeParse({ name: actualNames.join(" / ") });
-  const single = actualNames
-    .map((name) => AttributionPublisher.safeParse({ name }))
-    .find((value) => value.success);
-  // Keep an actual complete localized name, never truncate/invent an issuer.
-  // If none fits the portable receipt, the original CAP remains unchanged.
-  const publisher = joined.success ? joined.data : single?.success ? single.data : undefined;
-  if (!publisher) return undefined;
-  const web = typeof cap?.web === "string" ? cap.web : undefined;
-  const link =
-    web &&
-    URL.canParse(web) &&
-    ["https:", "http:"].includes(new URL(web).protocol) &&
-    !new URL(web).username &&
-    !new URL(web).password
-      ? web
-      : undefined;
-  const parsed = AttributionPublisher.safeParse({ ...publisher, ...(link ? { url: link } : {}) });
-  return parsed.success ? parsed.data : publisher;
-}
-
 export function stampAttribution(
   draft: RecordDraft,
   src: CatalogFeed,
@@ -185,6 +162,7 @@ export function attributionStamp(
   src: CatalogFeed,
   polledAt: Date = new Date(),
 ): (draft: RecordDraft) => RecordDraft {
+  const slot = slotOf(src);
   const policyIds =
     src.policyIds ?? (src.parentSourceId ? [src.parentSourceId, src.id] : undefined);
   const attributionOf = (publisher: { name: string; url?: string } | undefined, at: Date) => ({
@@ -222,13 +200,7 @@ export function attributionStamp(
     const provenance = draft["provenance"] as Record<string, unknown> | undefined;
     if (provenance === undefined) return draft;
     assertSlotFormat(src, provenance["sourceFormat"]);
-    const cameraCredit =
-      draft["property"] === "camera.image"
-        ? AttributionPublisher.safeParse(
-            (provenance["attribution"] as Record<string, unknown> | undefined)?.["publisher"],
-          )
-        : undefined;
-    const publisher = cameraCredit?.success ? cameraCredit.data : warningPublisher(draft, src);
+    const publisher = issuerOf(draft, slot.credits);
     const at = observedAt(draft) ?? polledAt;
     let feedAttribution = feedAttributions.get(at.getUTCFullYear());
     if (publisher === undefined && feedAttribution === undefined) {
@@ -620,7 +592,7 @@ async function assertCoherentReadings(
     ) LIMIT 1`;
   if (conflicts.length > 0)
     throw new Error(
-      "SMHI rights incoherence: retained readings require a coherent full restatement",
+      `${sourceId}: rights incoherence, retained readings require a coherent full restatement`,
     );
 }
 
@@ -648,9 +620,11 @@ export async function publishFeatures(
       | "publication"
       | "featuresComplete"
     >;
-    /** Current DWD metadata, checked against retained readings under the publication lock. */
-    dwdStationPayloads?: FeedPayloads;
-    /** SMHI requires all stored records and retained reading rights to agree before commit. */
+    /** The stations and channels the source's metadata covers: any other stored reading refuses the poll. */
+    covered?: { stated: OutputFacts["covered"] };
+    /** Which ids only one feature may hold, checked where the poll does not replace them all. */
+    claims?: ClaimFacts;
+    /** All stored records and retained reading rights have to agree before commit. */
     atomicCoherence?: boolean;
     /** Shown on the status beside the publication, e.g. a held payload standing in for a failed role. */
     warning?: string;
@@ -668,12 +642,13 @@ export async function publishFeatures(
     const publication = await openSourcePublication(tx, [src.id]);
     const { output } = input;
     const context = writeContext(input);
-    if (input.dwdStationPayloads) {
-      await checkDwdRetained(tx, src.id, input.dwdStationPayloads, output, input.now);
+    if (input.covered) {
+      const { observations } = output;
+      await checkRetainedReadings(tx, src.id, input.covered.stated, observations, input.now);
     }
     let features = output.features;
     let conflicts: OwnershipConflict[] = [];
-    if (src.id === "dk-geofa-charging" && input.featuresComplete === false) {
+    if (input.claims && input.featuresComplete === false) {
       // Read under the source's lock, so racing publications see each other's owners.
       const retained = await tx<{ record: Record<string, unknown> }[]>`
         SELECT record FROM conditions.feature WHERE source_id=${src.id}
@@ -682,6 +657,7 @@ export async function publishFeatures(
       ({ accepted: features, conflicts } = setAsideOwnershipConflicts(
         output.features,
         retained.map(({ record }) => record),
+        input.claims,
       ));
       if (conflicts.length > 0 && features.length === 0)
         throw new Error(`${describeConflicts(conflicts)}; preserving last-good publication`);
@@ -724,7 +700,7 @@ export async function publishFeatures(
           )
         )
           throw new Error(
-            "SMHI membership shrink requires coherent retirement of retained readings",
+            `${src.id}: membership shrink requires coherent retirement of retained readings`,
           );
       }
     }
@@ -782,8 +758,9 @@ export async function publishFeatures(
       );
       summary.counts.offer.withdrawn += kept.ended.length;
     }
-    if (src.id === "dk-geofa-charging" && summary.rejected.length > 0)
-      throw new Error("GeoFA: rejected publication; preserving last-good");
+    // A rejected feature would leave the ids it claims to whoever asks next.
+    if (input.claims && summary.rejected.length > 0)
+      throw new Error(`${src.id}: rejected publication; preserving last-good`);
     for (const conflict of conflicts)
       summary.rejected.push({
         class: "feature",
@@ -795,7 +772,7 @@ export async function publishFeatures(
     if (input.atomicCoherence) {
       if (summary.rejected.length > 0 || summary.observations.withheld !== undefined)
         throw new Error(
-          "SMHI publication rejected: storage did not accept the complete generation",
+          `${src.id}: publication rejected, storage did not accept the complete generation`,
         );
       await assertCoherentReadings(tx, src.id);
     }
@@ -851,7 +828,7 @@ export async function publishReadings(
     statesComplete?: boolean;
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
-    /** SMHI requires all stored records and retained reading rights to agree before commit. */
+    /** All stored records and retained reading rights have to agree before commit. */
     atomicCoherence?: boolean;
     /** Shown on the status beside the publication, e.g. a held payload standing in for a failed role. */
     warning?: string;
@@ -876,7 +853,7 @@ export async function publishReadings(
     if (input.atomicCoherence) {
       if (summary.rejected.length > 0 || summary.observations.withheld !== undefined)
         throw new Error(
-          "SMHI publication rejected: storage did not accept the complete generation",
+          `${src.id}: publication rejected, storage did not accept the complete generation`,
         );
       await assertCoherentReadings(tx, src.id);
     }

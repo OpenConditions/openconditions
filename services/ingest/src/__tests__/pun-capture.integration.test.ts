@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type FetchResult, punManifest } from "@openconditions/ingest-framework";
+import type { FetchResult } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources } from "@openconditions/storage";
@@ -39,7 +39,7 @@ it.skipIf(!directory)(
     );
     const cache = join(root, "capture");
     const first = readFileSync(join(cache, "manifest-before.json"));
-    const manifest = punManifest(first);
+    const manifest = JSON.parse(first.toString()).sources.pun as { files: { key: string }[] };
     const catalog = await loadIngestCatalog({});
     const feed = [...catalog.feeds, ...catalog.disabled].find(
       (f) => f.id === "it-agid-pun-charging",

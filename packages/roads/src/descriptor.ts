@@ -78,10 +78,12 @@ const SLOTS: SlotDescriptor[] = [
     reparseUnchanged: true,
     transactionalRoles: true,
     atomicCandidate: true,
-    mayBeEmpty: true,
   }),
   // The response's own age bounds how long its signs may be shown.
-  signs("caltrans-cms", "agencies", { facts: { publicationExpiresAt: "optional" } }),
+  signs("caltrans-cms", "agencies", {
+    facts: { publicationExpiresAt: "optional" },
+    shownWhile: "http-fresh",
+  }),
   situations("caltrans-lcs", "caltrans-lcs", {
     reparseUnchanged: true,
     transactionalRoles: true,

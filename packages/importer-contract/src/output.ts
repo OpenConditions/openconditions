@@ -134,6 +134,24 @@ export const outputFactsSchema = z.strictObject({
   offersNamedOnly: z.literal(true).optional(),
   /** A complete-snapshot source's record accounting. */
   records: snapshotAccountingSchema.optional(),
+  /**
+   * The stations and channels the source's metadata covers at the poll: what
+   * else is stored and still shown has lost its place or its terms. `credited`
+   * marks a station whose readings need a credit of their own, so one stored
+   * without it stands only where this answer states it again.
+   */
+  covered: z
+    .array(
+      z.strictObject({
+        recordId: z.string(),
+        components: z.array(z.string()),
+        from: z.iso.date(),
+        /** The last day covered. */
+        until: z.iso.date(),
+        credited: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
   /** Source records the decode could not use (a station with no usable position). */
   rejected: count.optional(),
   /** Of `rejected`, the status records the index does not place, where the format tells them apart. */

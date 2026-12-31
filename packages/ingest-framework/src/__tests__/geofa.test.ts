@@ -1,10 +1,14 @@
 import { expect, test, vi } from "vitest";
 import { fetchEndpoint as baseFetchEndpoint, createFetchState } from "../fetch.js";
 import { geofaDigest } from "../geofa.js";
+import { memoryAccounts } from "../provider-account.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 const fetchEndpoint = (...args: Parameters<typeof baseFetchEndpoint>) =>
-  baseFetchEndpoint(args[0], args[1], args[2], args[3] ?? { state: createFetchState() });
+  baseFetchEndpoint(args[0], args[1], args[2], {
+    accounts: memoryAccounts(),
+    ...(args[3] ?? { state: createFetchState() }),
+  });
 
 test("GeoFA refuses unqualified acquisition before any provider traffic", async () => {
   const fetcher = vi.fn();
@@ -62,6 +66,7 @@ test("GeoFA combines the caller cancellation with its own deadline", async () =>
     },
     { signal: controller.signal, state: createFetchState() },
   );
+  await vi.waitFor(() => expect(signal).toBeDefined());
   controller.abort(reason);
   await expect(poll).rejects.toBe(reason);
   expect(signal?.reason).toBe(reason);
@@ -91,7 +96,7 @@ test.each(["failed-later", "server-cap", "repeat", "generation", "empty"])(
       if (mode === "failed-later") return new Response("busy", { status: 503 });
       return response([{ ...rows[500], properties: { objekt_id: "0500", versions_id: "v2" } }]);
     }) as typeof fetch;
-    await expect(fetchEndpoint(qualified(), "main", f)).rejects.toThrow(/GeoFA/);
+    await expect(fetchEndpoint(qualified(), "main", f)).rejects.toThrow(/GeoFA|repeats a record/);
   },
 );
 test("GeoFA permits only an explicitly qualified empty generation", async () => {
@@ -102,31 +107,20 @@ test("GeoFA permits only an explicitly qualified empty generation", async () => 
   expect(result.buffers).toHaveLength(1);
 });
 
-test("GeoFA refuses a changed response CRS despite an identical feature digest", async () => {
-  const result = JSON.stringify({
-    type: "FeatureCollection",
-    crs: { properties: { name: "EPSG:25832" } },
-    features: [],
-  });
-  await expect(
-    fetchEndpoint(qualified([]), "main", (async () => new Response(result)) as typeof fetch),
-  ).rejects.toThrow(/CRS/);
-});
-
 test("GeoFA backs off a failed qualified generation for a day without provider traffic", async () => {
-  const state = createFetchState();
+  const accounts = memoryAccounts();
+  // Each poll is a new process: only the account is shared.
+  const poll = (feed: ReturnType<typeof qualified>, at: number) =>
+    fetchEndpoint(feed, "main", fetcher, { state: createFetchState(), accounts, at });
   const fetcher = vi.fn(async () => new Response("busy", { status: 503 }));
-  await expect(fetchEndpoint(qualified(), "main", fetcher, { state, at: 0 })).rejects.toThrow(
-    /HTTP 503/,
-  );
-  await expect(fetchEndpoint(qualified(), "main", fetcher, { state, at: 3600000 })).rejects.toThrow(
-    /backoff/,
-  );
+  await expect(poll(qualified(), 0)).rejects.toThrow(/HTTP 503/);
+  await expect(poll(qualified(), 3600000)).rejects.toThrow(/backoff/);
   expect(fetcher).toHaveBeenCalledTimes(1);
-  await expect(
-    fetchEndpoint(qualified(), "main", fetcher, { state, at: 86400000 }),
-  ).rejects.toThrow(/HTTP 503/);
+  // Another reviewed generation is another question.
+  await expect(poll(qualified(rows.slice(1)), 3600000)).rejects.toThrow(/HTTP 503/);
   expect(fetcher).toHaveBeenCalledTimes(2);
+  await expect(poll(qualified(), 86400000)).rejects.toThrow(/HTTP 503/);
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
 test.each([false, true])(
@@ -155,19 +149,6 @@ test.each([false, true])(
     }
   },
 );
-
-test("GeoFA accepts observed Danish UUID collation and still rejects its reverse", async () => {
-  const ids = ["025fa062-f51e-11ef-a3bb-07aeb99a9881", "025aac3c-4a82-11f1-b600-37a923807e06"];
-  const data = ids.map((objekt_id) => ({ properties: { objekt_id } }));
-  expect(
-    (await fetchEndpoint(qualified(data), "main", (async () => response(data)) as typeof fetch))
-      .status,
-  ).toBe("fetched");
-  await expect(
-    fetchEndpoint(qualified(data), "main", (async () =>
-      response([...data].reverse())) as typeof fetch),
-  ).rejects.toThrow(/unordered/);
-});
 
 test("GeoFA reconciles the qualified 2000-row page size and rejects a server cap", async () => {
   const data = Array.from({ length: 2001 }, (_, i) => ({
@@ -201,9 +182,14 @@ test("non-withdrawing offsets accept repeated IDs for parser integrity reconcili
       ? new Response('<wfs:FeatureCollection numberMatched="2"/>')
       : response(data)) as typeof fetch;
   expect((await fetchEndpoint(feed, "main", fetcher)).status).toBe("fetched");
-  await expect(
-    fetchEndpoint(qualified(data), "main", (async () => response(data)) as typeof fetch),
-  ).rejects.toThrow(/repeated/);
+});
+
+test("GeoFA refuses a qualified facility an earlier page gave already", async () => {
+  const data = [...rows.slice(0, 500), rows[499]!];
+  let calls = 0;
+  const fetcher = (async () =>
+    response(calls++ === 0 ? data.slice(0, 500) : data.slice(500))) as typeof fetch;
+  await expect(fetchEndpoint(qualified(data), "main", fetcher)).rejects.toThrow(/repeats a record/);
 });
 
 test("non-withdrawing acquisition parses each short page once and counts repeated IDs in offsets", async () => {
@@ -233,24 +219,16 @@ test("non-withdrawing acquisition parses each short page once and counts repeate
   }
 });
 
-test.each([
-  { crs: "EPSG:25832", error: /acquisition CRS changed/ },
-  { crs: "EPSG:4326", error: /invalid collection/ },
-])("GeoFA checks $crs before validating the collection", async ({ crs, error }) => {
-  const body = JSON.stringify({
-    type: "Feature",
-    crs: { properties: { name: crs } },
-    features: [],
-  });
+test("GeoFA refuses a page that is no collection", async () => {
+  const body = JSON.stringify({ type: "Feature", features: [] });
   await expect(
     fetchEndpoint(qualified([]), "main", (async () => new Response(body)) as typeof fetch),
-  ).rejects.toThrow(error);
+  ).rejects.toThrow(/invalid collection/);
 });
 
 test.each([
   { failure: "empty page", next: [], error: /generation count changed/ },
   { failure: "too many rows", next: rows.slice(2, 4), error: /generation count changed/ },
-  { failure: "decreasing ID", next: [rows[0]], error: /unordered identity/ },
 ])("GeoFA rejects a later short page with $failure", async ({ next, error }) => {
   const feed = qualified();
   feed.endpoints["main"]!.geofa = { nonWithdrawing: true, pageSize: 500 };

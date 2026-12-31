@@ -2,7 +2,9 @@ import type {
   FeedPayloads,
   ParseContext,
   ParseOutput,
+  RecordDraft,
 } from "@openconditions/ingest-framework/importer";
+import { AttributionPublisher } from "@openconditions/model";
 import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
 import { areaShapes } from "../cap/area-shapes.js";
@@ -232,11 +234,40 @@ export function parseMeteoAlarm(
     return expires !== undefined && at < horizon ? expires : utcInstant(new Date(horizon));
   };
 
-  return capOutput(alerts, feed, {
+  const out = capOutput(alerts, feed, {
     fetchedAt: ctx.fetchedAt,
     undecoded: { malformed: unreadable + unreadablePayloads },
     geometryOf,
     expiresAt,
     countryOf,
   });
+  for (const draft of out.situations) creditIssuer(draft);
+  return out;
+}
+
+/**
+ * Credits the national service that issued a warning beside the hub: all its
+ * names together, or one of them whole where they are too long for a credit.
+ * A name is never cut or made up; without one that fits, the CAP message alone
+ * says who sent it.
+ */
+function creditIssuer(draft: RecordDraft): void {
+  const { cap } = (draft["details"] ?? {}) as { cap?: { senderName?: unknown; web?: unknown } };
+  const written = cap?.senderName;
+  const names = (Array.isArray(written) ? written.map((entry) => entry?.text) : [written]).flatMap(
+    (name) => (typeof name === "string" && name.trim() !== "" ? [name.trim()] : []),
+  );
+  const distinct = [...new Set(names)];
+  const fits = (name: string) => AttributionPublisher.safeParse({ name }).success;
+  const name = [distinct.join(" / "), ...distinct].find(fits);
+  if (name === undefined) return;
+  const web = typeof cap?.web === "string" ? URL.parse(cap.web) : null;
+  const linked =
+    web !== null && ["https:", "http:"].includes(web.protocol) && !web.username && !web.password
+      ? { name, url: cap?.web }
+      : { name };
+  const provenance = draft["provenance"] as { attribution: Record<string, unknown> };
+  provenance.attribution["publisher"] = AttributionPublisher.safeParse(linked).success
+    ? linked
+    : { name };
 }

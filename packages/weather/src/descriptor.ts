@@ -62,6 +62,10 @@ export const weatherDomain: DomainDescriptor = defineDomain({
       products: WEATHER_PRODUCTS,
       produces: { kinds: ["weather_station", "sensor_channel"], properties: DWD_PROPERTIES },
       modes: ["full"],
+      // A directory listing is no census: a station it lacks has not ended, but
+      // what is stored of one needs metadata that still covers it.
+      completeness: { absence: "kept", readings: "covered" },
+      retention: { acquisition: "disk" },
       roles: Object.fromEntries(
         DWD_ROLES.flatMap((role) => [
           [`${role}_stations`, { required: true }],
@@ -73,6 +77,8 @@ export const weatherDomain: DomainDescriptor = defineDomain({
     {
       id: "smhi-metobs",
       family: "smhi",
+      coherent: true,
+      pacing: "cache-lifetime",
       kind: "features",
       products: WEATHER_PRODUCTS,
       produces: {

@@ -1,9 +1,18 @@
 import type { FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { digestPayload } from "./digest.js";
+import { PageCoverage } from "./fetch-coverage.js";
 import { collectionFeatures, geofaDigest, geofaFeatures } from "./geofa.js";
 
-/** A pinned, reviewed publication is required because WFS paging is not transaction safe. */
+/**
+ * Pages through the reviewed layer within its bounds and proves the pages whole:
+ * against the reviewed publication's count and digest, else against the count
+ * the service gives before and after, each record once. WFS paging is not
+ * transaction safe, so only the reviewed publication may withdraw anything. What
+ * the records say, their order and reference system included, is their reader's
+ * to judge.
+ */
 export async function fetchGeofa(
+  feedId: string,
   url: string,
   config: NonNullable<FeedEndpoint["geofa"]>,
   fetcher: FetchFn,
@@ -25,8 +34,11 @@ export async function fetchGeofa(
   const urls: string[] = [];
   const payloads = [];
   let bytes = 0;
-  let previous = "";
-  const order = new Intl.Collator("da");
+  // One that withdraws nothing may list a facility once for each of its versions.
+  const coverage = new PageCoverage(feedId, {
+    changes: config.nonWithdrawing === true,
+    idPath: "properties.objekt_id",
+  });
   try {
     // Hits bound traversal coverage, not transaction consistency. Only an independently
     // qualified digest may grant withdrawal authority.
@@ -81,21 +93,8 @@ export async function fetchGeofa(
       }
       const buffer = Buffer.concat(chunks);
       const doc = JSON.parse(buffer.toString("utf8"));
-      const crs = doc.crs?.properties?.name;
-      if (crs !== undefined && crs !== "urn:ogc:def:crs:OGC:1.3:CRS84" && crs !== "EPSG:4326")
-        throw new Error("GeoFA: acquisition CRS changed");
       const rows = collectionFeatures(doc);
-      for (const row of rows) {
-        const id = (row["properties"] as Record<string, unknown>)?.["objekt_id"];
-        if (
-          typeof id !== "string" ||
-          !id ||
-          order.compare(id, previous) < 0 ||
-          (id === previous && !config.nonWithdrawing)
-        )
-          throw new Error("GeoFA: repeated or unordered identity");
-        previous = id;
-      }
+      coverage.page(rows, undefined);
       buffers.push(buffer);
       urls.push(next.toString());
       payloads.push(digestPayload(next.toString(), buffer));

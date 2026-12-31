@@ -6,4 +6,5 @@ export * from "./json.js";
 export * from "./messages.js";
 export * from "./output.js";
 export * from "./protocol.js";
+export * from "./slot-facts.js";
 export * from "./slots.js";

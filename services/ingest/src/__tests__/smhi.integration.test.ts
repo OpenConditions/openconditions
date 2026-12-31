@@ -190,11 +190,11 @@ test("real worker/API publication, correction, acquisition rollback, membership 
   failure = "stale";
   invalidName = true;
   // HTTP-stale candidates reach native validation; invalid source content still rolls back.
-  expect((await poll()).error).toMatch(/SMHI.*reject/);
+  expect((await poll()).error).toMatch(/smhi.*reject/);
   expect(await stored()).toEqual(baseline);
   expect(roleSnapshot()).toEqual(previousRoles);
   failure = "";
-  expect((await poll()).error).toMatch(/SMHI.*reject/);
+  expect((await poll()).error).toMatch(/smhi.*reject/);
   expect(await stored()).toEqual(baseline);
   expect(roleSnapshot()).toEqual(previousRoles);
   invalidName = false;
@@ -231,7 +231,7 @@ test("real worker/API publication, correction, acquisition rollback, membership 
         now: clock,
         model: { registry, instanceId: "test.local" },
       }),
-    ).rejects.toThrow(/SMHI.*reject/);
+    ).rejects.toThrow(/smhi.*reject/);
     expect(await stored()).toEqual(baseline);
   }
   await endAttempts(db.sql, feed.id);
@@ -239,14 +239,14 @@ test("real worker/API publication, correction, acquisition rollback, membership 
   missing = true;
   feed.license = "ODbL-1.0";
   await syncSources(db.sql, [feed]);
-  expect((await poll()).error).toMatch(/SMHI.*rights/);
+  expect((await poll()).error).toMatch(/smhi.*rights/);
   expect(requested.slice(-16).every((r) => r.validator !== '"invalid-candidate"')).toBe(true);
   expect(await stored()).toEqual(baseline);
   expect(roleSnapshot()).toEqual(previousRoles);
   // A status-only transition must also refuse an inconsistent publication.
   roles.lastFetchedAt.sites = Date.parse(clock);
   const statusRoles = roleSnapshot();
-  expect((await poll()).error).toMatch(/SMHI.*rights/);
+  expect((await poll()).error).toMatch(/smhi.*rights/);
   expect(await stored()).toEqual(baseline);
   expect(roleSnapshot()).toEqual(statusRoles);
   expect(requested.slice(-8).every((r) => r.validator !== '"missing-candidate"')).toBe(true);

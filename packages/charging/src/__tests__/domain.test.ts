@@ -52,7 +52,7 @@ test("chargingDomain registers its formats with their roles and what they produc
   expect(chargingDomain.feedShape).toBe(chargingFeedShape);
   const main = { main: { required: true } };
   const changes = { required: false, status: true };
-  const live = { ...changes, statesComplete: true };
+  const live = { ...changes, states: "whole" };
   expect(
     Object.fromEntries(Object.entries(chargingDomain.slots).map(([id, f]) => [id, f.roles])),
   ).toEqual({

@@ -2,6 +2,7 @@ import type {
   ArgumentDescriptor,
   AuxiliaryDescriptor,
   OperationArguments,
+  OperationDescriptor,
 } from "@openconditions/importer-contract";
 import { instantSchema } from "@openconditions/importer-contract";
 import type { InterpretRegistry } from "@openconditions/ingest-framework";
@@ -24,7 +25,11 @@ function argumentFits(
 }
 
 /** Throws unless the arguments are the ones the operation declares, all and only. */
-function checkArguments(operation: AuxiliaryDescriptor, given: OperationArguments): void {
+export function checkArguments(
+  id: string,
+  operation: Partial<OperationDescriptor>,
+  given: OperationArguments,
+): void {
   const declared = operation.arguments ?? {};
   for (const name of new Set([...Object.keys(declared), ...Object.keys(given)])) {
     const argument = Object.hasOwn(declared, name) ? declared[name] : undefined;
@@ -32,7 +37,7 @@ function checkArguments(operation: AuxiliaryDescriptor, given: OperationArgument
     const fits =
       argument !== undefined &&
       (value === undefined ? argument.optional === true : argumentFits(argument, value));
-    if (!fits) throw new Error(`${operation.id}: the argument ${name} is not one it takes`);
+    if (!fits) throw new Error(`${id}: the argument ${name} is not one it takes`);
   }
 }
 
@@ -57,7 +62,7 @@ export async function runAuxiliary<T>(
 ): Promise<T[]> {
   const key = AUXILIARY.get(operation);
   if (key === undefined) throw new Error(`no domain registers the operation ${operation.id}`);
-  checkArguments(operation, args);
+  checkArguments(operation.id, operation, args);
   const [domain] = key.split("/");
   const artifact = await runner.artifact(`${domain}/${operation.family}`);
   if (!artifact.auxiliary?.includes(key)) {

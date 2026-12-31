@@ -279,6 +279,7 @@ async function checkFeed(
     try {
       const fetched = await fetchEndpoint(feed, role, fetchFor(feed.endpoints[role]?.timeoutSec), {
         state: createFetchState(),
+        slot: slotOf(feed),
         resolvers: domainOf(feed).resolvers,
         interpret: interpretWith(importers()),
         env,

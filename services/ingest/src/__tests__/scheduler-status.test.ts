@@ -29,13 +29,16 @@ describe("scheduleFeed", () => {
     vi.mocked(saveAcquisitionCache).mockReturnValueOnce(writing);
     const sql = {} as never;
     const inFlight = new InFlight();
-    const job = scheduleFeed(testFeed({ id: "test-dwd", format: "dwd-cdc-10min" }), {
-      sql,
-      statusStore: new FeedStatusStore(),
-      inFlight,
-      deps: { authority: stubAuthority(), sql, fetch, now: () => new Date().toISOString() },
-      runSource: async () => ({ count: 0, durationMs: 1 }),
-    });
+    const job = scheduleFeed(
+      testFeed({ id: "test-dwd", domain: "weather", format: "dwd-cdc-10min" }),
+      {
+        sql,
+        statusStore: new FeedStatusStore(),
+        inFlight,
+        deps: { authority: stubAuthority(), sql, fetch, now: () => new Date().toISOString() },
+        runSource: async () => ({ count: 0, durationMs: 1 }),
+      },
+    );
     try {
       const run = job!.trigger();
       await vi.waitFor(() => expect(saveAcquisitionCache).toHaveBeenCalledOnce());

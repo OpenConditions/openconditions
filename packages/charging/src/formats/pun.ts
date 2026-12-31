@@ -1,13 +1,14 @@
 import {
-  checkPunShard,
+  type AnsweredRequest,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
-  punManifest,
+  type PlanStep,
 } from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { type Lifecycle, siteDraft } from "../site.js";
+import { checkPunShard, punManifest } from "./pun-manifest.js";
 
 const rowSchema = z.object({
   id_evse: z.string().trim().min(1),
@@ -36,6 +37,21 @@ const shardSchema = z.object({
   _snapshot_date: z.iso.date(),
   punti: z.array(rowSchema),
 });
+
+/** Every file the mirror's manifest lists for the PUN, whatever its other products are doing. */
+export function planPun(
+  _feed: ChargingReaderFeed,
+  [manifest]: readonly AnsweredRequest[],
+): PlanStep {
+  if (manifest?.body === undefined) throw Error("PUN plan needs the manifest");
+  const { last_run: generation, files } = punManifest(manifest.body);
+  return {
+    operations: files.map(({ key, size, md5 }) => ({
+      operation: "file",
+      arguments: { key, size, md5, generation },
+    })),
+  };
+}
 
 /** Inventory only. A complete mirror pass establishes no national census or live states. */
 export function parsePun(feed: ChargingReaderFeed, payloads: FeedPayloads, ctx: ParseContext) {

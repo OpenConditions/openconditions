@@ -1,4 +1,9 @@
-import type { Facts, SlotDescriptor, SnapshotInspection } from "@openconditions/importer-contract";
+import {
+  type Facts,
+  type SlotDescriptor,
+  type SnapshotInspection,
+  slotFacts,
+} from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   type FeedPayloads,
@@ -89,7 +94,8 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
   const index = deps.roles?.statusIndex;
   // The whole lists of states, and whether this poll fetched each: a held one
   // was counted when it came, and says nothing new of what ended.
-  const lists = live.filter((role) => slot.roles[role]?.statesComplete === true);
+  const updates = slotFacts(slot).update.roles;
+  const lists = live.filter((role) => updates[role] === "whole-states");
   const listed = lists.every((role) => fetched.includes(role));
   // Only live states came: the snapshot the index was built from stands, so
   // its readings are written without decoding it again. A replaced reader
@@ -195,10 +201,6 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     }
     if (deps.roles) delete deps.roles.statusIndex;
     steps.lap("parse");
-    const dwdStationPayloads =
-      src.format === "dwd-cdc-10min"
-        ? await buffersOf(roles.filter((role) => role.endsWith("_stations")))
-        : undefined;
     const poll = buildPollContext(smnWindow);
     if (!listed) poll.statesComplete = false;
     const inspection: SnapshotInspection | undefined = decoded.inspection;
@@ -207,7 +209,6 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
       heldPayload: parseBytes > 0,
       skipped: decoded.skipped,
       ...(inspection ? { snapshotInspection: inspection } : {}),
-      ...(dwdStationPayloads ? { dwdStationPayloads } : {}),
     });
     // Without its whole lists, the decode may have built an index that lacks
     // what only they place or replace: the next poll decodes in full instead.

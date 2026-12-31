@@ -19,7 +19,7 @@ export const vehiclesDomain: DomainDescriptor = defineDomain({
       atomicMeasurements: true,
       kind: "measurements",
       products: ["maintenance"],
-      mayBeEmpty: true,
+      completeness: { empty: "answer" },
       modes: ["full"],
       roles: { main: { required: true } },
     },
@@ -29,9 +29,9 @@ export const vehiclesDomain: DomainDescriptor = defineDomain({
       kind: "measurements",
       products: ["maintenance"],
       // Off season and at night no vehicle may be out.
-      mayBeEmpty: true,
+      completeness: { empty: "answer" },
       // Each poll states every vehicle's latest position, so the place a vehicle left is no longer one.
-      restatesTransient: true,
+      transient: "restated",
       modes: ["full"],
       // The latest positions; the routes behind them, for trails, are optional.
       roles: { main: { required: true }, routes: { required: false } },

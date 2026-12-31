@@ -237,9 +237,9 @@ it("captures every configured and disabled feed's reviewed metadata without losi
 it("captures the actual national issuer of a MeteoAlarm warning without changing its grant", () => {
   const stamped = stampAttribution(
     {
-      provenance: { sourceFormat: "meteoalarm" },
-      details: {
-        cap: { senderName: [{ lang: "de", text: "Actual NMHS" }], web: "https://warning.test/" },
+      provenance: {
+        sourceFormat: "meteoalarm",
+        attribution: { publisher: { name: "Actual NMHS", url: "https://warning.test/" } },
       },
     },
     { ...source, domain: "hazards", format: "meteoalarm" },
@@ -261,8 +261,11 @@ it("stamps one poll's drafts with one attribution, unless a draft names its own 
   const first = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "a" } });
   const second = attributionOf({ provenance: { sourceFormat: "meteoalarm", recordId: "b" } });
   const issued = attributionOf({
-    provenance: { sourceFormat: "meteoalarm", recordId: "c" },
-    details: { cap: { senderName: "Actual NMHS" } },
+    provenance: {
+      sourceFormat: "meteoalarm",
+      recordId: "c",
+      attribution: { publisher: { name: "Actual NMHS" } },
+    },
   });
   expect(second).toBe(first);
   expect(first).toEqual(
@@ -279,29 +282,21 @@ it("stamps one poll's drafts with one attribution, unless a draft names its own 
   expect(issued).toMatchObject({ publisher: { name: "Actual NMHS" } });
 });
 
-it("does not emit an invalid publisher or truncate the CAP originator when localized names exceed the bound", () => {
-  const draft = {
-    provenance: { sourceFormat: "meteoalarm" },
-    details: {
-      cap: {
-        senderName: [
-          { lang: "en", text: "x".repeat(1001) },
-          { lang: "de", text: "Actual NMHS" },
-        ],
-        web: "https://warning.test/?api_key=secret",
-      },
-    },
-  };
-  const stamped = stampAttribution(draft, { ...source, domain: "hazards", format: "meteoalarm" });
-  const attr = Attribution.parse((stamped.provenance as { attribution: unknown }).attribution);
-  expect(attr.publisher).toEqual({ name: "Actual NMHS" });
-  const invalidOnly = stampAttribution(
-    { ...draft, details: { cap: { senderName: "x".repeat(1001) } } },
-    { ...source, domain: "hazards", format: "meteoalarm" },
-  );
-  expect(
-    Attribution.parse((invalidOnly.provenance as { attribution: unknown }).attribution).publisher,
-  ).toBeUndefined();
+it("takes no publisher that is not valid, nor one from a slot whose records name none", () => {
+  const publisherOf = (publisher: unknown, format: string, domain: string) =>
+    Attribution.parse(
+      (
+        stampAttribution(
+          { provenance: { sourceFormat: format, attribution: { publisher } } },
+          { ...source, domain, format },
+        ).provenance as { attribution: unknown }
+      ).attribution,
+    ).publisher;
+  expect(publisherOf({ name: "Actual NMHS" }, "meteoalarm", "hazards")).toEqual({
+    name: "Actual NMHS",
+  });
+  expect(publisherOf({ name: "x".repeat(1001) }, "meteoalarm", "hazards")).toBeUndefined();
+  expect(publisherOf({ name: "Someone else" }, "nws", "hazards")).toBeUndefined();
 });
 
 describe("National Highways acquisition terms", () => {

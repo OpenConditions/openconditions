@@ -1,11 +1,14 @@
+import type { SlotDescriptor } from "@openconditions/importer-contract";
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
 import type { PayloadDigest } from "./digest.js";
 import type { DispatchGate } from "./egress.js";
+import type { ReadIndex } from "./fetch-generation.js";
 import type { HeldPayload } from "./held.js";
 import type { ImpersonationOptions } from "./impersonate.js";
 import type { OAuthGrants } from "./oauth-grant.js";
+import type { ProviderAccounts } from "./provider-account.js";
 
 /** When a feed's recent requests started, and the turn the next one waits for. */
 export interface Pacer {
@@ -22,7 +25,7 @@ export interface Pacer {
  * Ordinary conditional fetches keep bodies only for multi-URL endpoints,
  * where a 304 may need to be combined with a changed sibling. A singleton
  * skips parsing on 304, saving tens of MB per large feed. SMN indexes and
- * linked alerts, and PUN shards, use separate caches with their own keys.
+ * linked alerts, and the files of a generation, use separate caches with their own keys.
  */
 export interface FetchState {
   conditional: Map<
@@ -38,14 +41,12 @@ export interface FetchState {
    * holds off until then.
    */
   refusedUntil: Map<string, number>;
-  /** One failed reviewed GeoFA generation per source; process-local daily backoff. */
-  geofaRetry?: Map<string, { sha256: string; at: number }>;
   /**
-   * The PUN shards passes that failed had verified, by URL, with the digest
-   * their manifest listed. Kept apart from `conditional`, which holds only
+   * The files that failed passes of a generation had verified, by URL, with the
+   * digest their index listed. Kept apart from `conditional`, which holds only
    * published generations; emptied once a generation is published.
    */
-  punProgress?: Map<
+  verifiedFiles?: Map<
     string,
     { md5: string; held: { etag?: string; lastModified?: string; body: HeldPayload } }
   >;
@@ -149,11 +150,17 @@ export interface FetchOptions {
   /** Cancels acquisition, including queue and body waits. */
   signal?: AbortSignal;
   /**
-   * Awaited before a PUN acquisition fails, with the responses it received and
+   * Awaited before the pass over a generation fails, with the responses it received and
    * keeps for a later poll. That poll reports none of them as its own, so this
    * is where the poll that received them records and archives them.
    */
   onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
+  /** The slot of the feed's format, whose facts decide how it is fetched. */
+  slot?: SlotDescriptor;
+  /** Has the installed importer read the index of a generation. */
+  readIndex?: ReadIndex;
+  /** The publishers' accounts that outlive the process; without them, a fetch counts for itself. */
+  accounts?: ProviderAccounts;
   /** The resolvers a catalogue parent may name: its domain's. */
   resolvers?: readonly CatalogResolver[];
   /** Has the installed importer read the registry of a catalogue parent. */

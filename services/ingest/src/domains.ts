@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { coreLog } from "@openconditions/core/server";
-import type { SlotDescriptor } from "@openconditions/importer-contract";
+import { type SlotDescriptor, type SlotFacts, slotFacts } from "@openconditions/importer-contract";
 import {
   type Catalog,
   type CatalogFeed,
@@ -87,3 +87,7 @@ export function slotOf(feed: Pick<CatalogFeed, "id" | "domain" | "format">): Slo
   if (!slot) throw new Error(`feed ${feed.id}: unknown ${feed.domain} format ${feed.format}`);
   return slot;
 }
+
+/** What a feed's slot covers, proves and costs. */
+export const factsOf = (feed: Pick<CatalogFeed, "id" | "domain" | "format">): SlotFacts =>
+  slotFacts(slotOf(feed));

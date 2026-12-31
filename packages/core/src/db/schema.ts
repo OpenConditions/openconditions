@@ -24,6 +24,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { WORK_ROLES } from "./authority-schema.js";
 import { bytea, conditionsSchema, geometry, sealedSecretCheck, xid8 } from "./columns.js";
 import { feature, REVISIONED_CLASSES } from "./record-schema.js";
 
@@ -146,7 +147,7 @@ export const sourcePollAttempt = conditionsSchema.table(
     attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
     /** Null while the poll is still running: its id is the fetch id its raw payloads are filed under. */
     finishedAt: timestamp("finished_at", { withTimezone: true }),
-    /** What the work is for: a scheduled `poll`, one `cell` of a read, a `baseline` or `auxiliary` job. */
+    /** What the work is for: a scheduled `poll`, one `cell` of a read, a `baseline` or `auxiliary` job, or an `operator`'s command. */
     purpose: text("purpose").notNull().default("poll"),
     /** What no two pieces of work may do at once: `source`, or the one cell. */
     scope: text("scope").notNull().default("source"),
@@ -186,9 +187,9 @@ export const sourcePollAttempt = conditionsSchema.table(
       .where(sql`${t.outcome} = 'running'`),
     check(
       "source_poll_attempt_purpose_check",
-      sql`${t.purpose} IN ('poll','cell','baseline','auxiliary')`,
+      sql`${t.purpose} IN ('poll','cell','baseline','auxiliary','operator')`,
     ),
-    check("source_poll_attempt_role_check", sql`${t.role} IN ('primary','heavy')`),
+    check("source_poll_attempt_role_check", sql.raw(enumCheckSql("role", WORK_ROLES))),
   ],
 );
 

@@ -1,4 +1,4 @@
-import type { IngestRole } from "@openconditions/core/server";
+import type { WorkRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -9,10 +9,11 @@ type Sql = postgres.Sql | postgres.TransactionSql;
 
 /**
  * What work is for: a scheduled `poll`, one `cell` a read asked for, a
- * publisher's own `baseline` the primary refreshes whoever polls the source, or an
- * `auxiliary` job of the service itself, of no reviewed source.
+ * publisher's own `baseline` the primary refreshes whoever polls the source, an
+ * `auxiliary` job of the service itself, of no reviewed source, or a command the
+ * `operator` runs beside the service.
  */
-type WorkPurpose = "poll" | "cell" | "baseline" | "auxiliary";
+type WorkPurpose = "poll" | "cell" | "baseline" | "auxiliary" | "operator";
 
 /** The part of a source's work a poll takes: all of it. */
 const SOURCE_SCOPE = "source";
@@ -28,9 +29,9 @@ export interface WorkPermit {
   sourceId: string;
   scope: string;
   purpose: WorkPurpose;
-  role: IngestRole;
+  role: WorkRole;
   incarnation: number;
-  /** Null for auxiliary work, which no review covers. */
+  /** Null for auxiliary work and an operator's command, which no review covers. */
   approvalEpoch: number | null;
   generation: number;
 }
@@ -64,7 +65,7 @@ export const permitHolds = (sql: Sql | postgres.ReservedSql, permit: WorkPermit)
 
 export interface WorkRequest {
   feed: CatalogFeed;
-  purpose: Exclude<WorkPurpose, "auxiliary">;
+  purpose: Exclude<WorkPurpose, "auxiliary" | "operator">;
   /** Default the whole source. */
   scope?: string;
   /** When the work began, as its attempt and its records say. */
@@ -139,11 +140,7 @@ export async function admitAuxiliaryIn(
 ): Promise<Admission> {
   await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
                                         hashtext(${`${job.name} ${SOURCE_SCOPE}`}))`;
-  const owned = await tx`
-    SELECT 1 FROM conditions.ingest_role_lease
-     WHERE role = ${owner.role} AND incarnation = ${owner.incarnation} AND holder = ${owner.holder}
-       AND released_at IS NULL AND expires_at > clock_timestamp()`;
-  if (owned.length === 0) return { refused: { reason: "not_owner" } };
+  if (!(await holdsRole(tx, owner))) return { refused: { reason: "not_owner" } };
   return open(tx, owner, {
     sourceId: job.name,
     scope: SOURCE_SCOPE,
@@ -154,6 +151,46 @@ export async function admitAuxiliaryIn(
     schedule: null,
     build: options.build ?? null,
     ended: options.ended ?? [],
+  });
+}
+
+const holdsRole = async (tx: postgres.TransactionSql, owner: RoleOwner): Promise<boolean> =>
+  (
+    await tx`
+      SELECT 1 FROM conditions.ingest_role_lease
+       WHERE role = ${owner.role} AND incarnation = ${owner.incarnation} AND holder = ${owner.holder}
+         AND released_at IS NULL AND expires_at > clock_timestamp()`
+  ).length > 0;
+
+/**
+ * Admits a command an operator runs on one feed, approved or not: running it is
+ * the operator's own decision, and it publishes nothing. It takes the source's
+ * whole scope, so it and the service's polls never ask the publisher at once,
+ * and a source whose display was denied is not asked at all.
+ */
+export async function admitOperatorIn(
+  tx: postgres.TransactionSql,
+  owner: RoleOwner,
+  { feed, at }: Pick<WorkRequest, "feed" | "at">,
+  options: { build?: string } = {},
+): Promise<Admission> {
+  await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
+                                        hashtext(${`${feed.id} ${SOURCE_SCOPE}`}))`;
+  if (!(await holdsRole(tx, owner))) return { refused: { reason: "not_owner" } };
+  const denied = await tx`
+    SELECT 1 FROM conditions.source
+     WHERE id = ${feed.id} AND effective_policy -> 'denied' ? 'display'`;
+  if (denied.length > 0) return { refused: { reason: "not_approved" } };
+  return open(tx, owner, {
+    sourceId: feed.id,
+    scope: SOURCE_SCOPE,
+    purpose: "operator",
+    at,
+    epoch: null,
+    generation: 0,
+    schedule: null,
+    build: options.build ?? null,
+    ended: [],
   });
 }
 

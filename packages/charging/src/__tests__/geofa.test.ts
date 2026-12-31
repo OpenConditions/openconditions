@@ -437,3 +437,41 @@ test("missing CRS evidence permits bounded pagination and rejects duplicate quer
     expect(() => parseRequest(duplicate)).toThrow(/CRS/);
   }
 });
+
+/** Pages as the host acquired them, with the evidence of their requests. */
+const parseAcquired = (pages: Buffer[]) => {
+  const feed = catalogFeed("dk-geofa-charging");
+  const url = feed.endpoints["main"]!.url!;
+  return chargingReaders["geofa"]!.parse(
+    feed,
+    { main: pages },
+    {
+      ...parseContext("2026-11-09T06:00:00Z"),
+      endpointUrls: { main: url },
+      payloadEvidence: { main: pages.map((page) => digestPayload(url, page)) },
+    },
+  );
+};
+const other = { internationalt_id: "DK*SPA*E3", internationalt_id1: "DK*SPA*E4" };
+
+test.each(["EPSG:25832", "urn:ogc:def:crs:EPSG::4326", "EPSG:3857"])(
+  "an acquired page may not answer in %s, which was not asked for",
+  (name) => {
+    expect(() => parseAcquired([collection([], name)])).toThrow(/acquisition CRS changed/);
+  },
+);
+
+test("acquired pages keep the Danish order of their ids, across pages too", () => {
+  const ids = ["025fa062-f51e-11ef-a3bb-07aeb99a9881", "025aac3c-4a82-11f1-b600-37a923807e06"];
+  const [first, second] = [
+    collection([row({ objekt_id: ids[0] })], "EPSG:4326"),
+    collection([row({ objekt_id: ids[1], ...other })], "EPSG:4326"),
+  ];
+  expect(parseAcquired([first!, second!]).features).toHaveLength(2);
+  expect(() => parseAcquired([second!, first!])).toThrow(/unordered/);
+});
+
+test("a publication that may withdraw nothing says so itself", () => {
+  const out = parseAcquired([collection([row()], "EPSG:4326")]);
+  expect(out).toMatchObject({ qualifiedFeatureSnapshot: false, featuresComplete: false });
+});

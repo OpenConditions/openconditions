@@ -62,7 +62,7 @@ export interface RoleDescriptor {
    */
   status?: boolean;
   /**
-   * A `status` role whose every answer lists all the states its publisher
+   * Set on a `status` role whose every answer lists all the states its publisher
    * holds now, so that the readings a `status` decode gives it are every
    * polled change-only reading of the source: one stored and not among them
    * has ended. That takes an index placing every point the full decode
@@ -70,7 +70,7 @@ export interface RoleDescriptor {
    * withheld, ends none. Unset, a poll of live states alone ends none. Never
    * set on a role of changes (`accumulatesSince`).
    */
-  statesComplete?: boolean;
+  states?: "whole";
   /**
    * An optional role the format's offers are read from. A poll that goes on
    * without it cannot state them: the stored offers still valid stay, with
@@ -135,6 +135,55 @@ export interface StateDescriptor {
  */
 export type Lane = "small" | "large" | "stream";
 
+/** What a slot's answers prove by what they lack. */
+export interface CompletenessFacts {
+  /**
+   * What becomes of a stored record a poll does not hold:
+   *
+   * - `ends`: it has ended, unless the decode says that its answer is not whole.
+   * - `stated`: it has ended only where the decode says that its answer is whole.
+   * - `qualified`: as `ends`, but only for the exact publication the operator
+   *   reviewed. A poll that is none publishes nothing, or, where the feed allows
+   *   it, withdraws nothing.
+   * - `kept`: nothing, whatever the decode says: the source never lists all it has.
+   */
+  absence: "ends" | "stated" | "qualified" | "kept";
+  /**
+   * What an answer without any reading is: a failure that keeps the last
+   * publication, or a complete one (a fleet with no vehicle out).
+   */
+  empty: "refused" | "answer";
+  /**
+   * `covered`: the decode states which stations and channels its metadata
+   * covers now, and a stored reading still shown that is not covered refuses the
+   * poll, since its place or its terms would no longer be known.
+   */
+  readings?: "covered";
+}
+
+/** What may be kept of what the host fetched, beyond what the feed's rights already decide. */
+export interface RetentionFacts {
+  /** `never`: its bodies stay out of the raw archive whatever the feed's rights allow. */
+  raw: "by-rights" | "never";
+  /**
+   * Where a feed's own held answers and validators live. On `disk` they outlive
+   * a restart, for a publisher whose many files a cold start would ask for again.
+   */
+  acquisition: "memory" | "disk";
+}
+
+/**
+ * An identity only one live feature of the source may hold. The host compares
+ * the claims of a poll with those of the records it keeps, under the source's
+ * lock, which a reader can never see.
+ */
+export interface ClaimFacts {
+  /** How two spellings of one id are told to be the same. */
+  scheme: "emi3";
+  /** The members of a feature's `extras` that hold the ids it claims. */
+  extras: readonly string[];
+}
+
 /** What a slot declares about itself as data: nothing here loads its reader. */
 export interface SlotDescriptor {
   /** The format, unique within its domain. */
@@ -162,27 +211,38 @@ export interface SlotDescriptor {
   sourceFormats?: readonly string[];
   /** Why no worker may acquire the format until its source is qualified. */
   acquisitionBlocked?: string;
+  /** Set where the modes and roles do not tell; see `Delivery`. */
+  delivery?: "generation" | "session";
+  completeness?: Partial<CompletenessFacts>;
+  /**
+   * `restated`: every poll restates each transient reading still in effect (the
+   * latest position of every vehicle out), so a transient series that a poll
+   * with readings does not restate has ended, such as the place a vehicle has
+   * since moved on from.
+   */
+  transient?: "restated";
+  retention?: Partial<RetentionFacts>;
+  /**
+   * All of a poll belongs together: it is accepted only if every due role
+   * answered, no record was rejected or withheld, no stored station or channel
+   * went missing and every stored reading still has the credit of its station.
+   */
+  coherent?: true;
+  /** The publisher's cache headers say when each answer may be asked for again; its refusals hold off the whole source. */
+  pacing?: "cache-lifetime";
+  /** Records may be shown no longer than the HTTP answer they came in counts as fresh. */
+  shownWhile?: "http-fresh";
+  /** Records may name the service that issued them, which is then credited beside the feed. */
+  credits?: "issuer";
+  claims?: ClaimFacts;
   /** Hold acquisition roles provisionally until publication succeeds. */
   transactionalRoles?: true;
-  /**
-   * A measurements format whose publisher may rightly answer with no reading
-   * (a fleet with no vehicle out): a poll that decodes to none is a complete
-   * empty answer, not a failure that keeps the last publication.
-   */
-  mayBeEmpty?: true;
   /** Reject the whole candidate if any canonical record fails; retain role state until publication. */
   atomicCandidate?: true;
   /** Revalidate source-clock freshness even when HTTP confirms held bytes unchanged. */
   reparseUnchanged?: true;
   /** Fail the whole measurement publication on any canonical rejection. */
   atomicMeasurements?: true;
-  /**
-   * A measurements format whose every poll restates each transient reading
-   * still in effect (the latest position of every vehicle out): a transient
-   * series of its source that a poll with readings does not restate has
-   * ended, such as the place a vehicle has since moved on from.
-   */
-  restatesTransient?: true;
   /** Retained responses must be decoded and their publisher clock validated even after HTTP 304. */
   sourceClock?: true;
   /** What the service asks the publisher for besides the feed's endpoints, which an operator reviews with them. */

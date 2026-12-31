@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { createFetchState, fetchEndpoint } from "../fetch.js";
+import { fetchEndpoint as baseFetchEndpoint, createFetchState } from "../fetch.js";
 import type { FetchOptions } from "../fetch-types.js";
-import { PUN_BUDGET, PUN_ROOT, punElapsedMs, punHostFetch } from "../pun.js";
+import { memoryAccounts, type ProviderAccounts } from "../provider-account.js";
+import { punHostFetch as baseHostFetch, PUN_BUDGET, PUN_ROOT, punElapsedMs } from "../pun.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
+import { generationSlot, readIndex } from "./helpers/generation.js";
 
 vi.mock("../pun-coordination.js", () => ({
   punCoordinationDirectory: () => "test-memory-coordination",
@@ -15,6 +17,10 @@ vi.mock("../pun-coordination.js", () => ({
     }) => Promise<unknown>,
   ) => work({ next: 0, reserveUntil: async () => {} }),
 }));
+const fetchEndpoint: typeof baseFetchEndpoint = (feed, role, fetcher, opts) =>
+  baseFetchEndpoint(feed, role, fetcher, { slot: generationSlot, readIndex, ...opts });
+const punHostFetch = (fetcher: typeof fetch, accounts: ProviderAccounts = memoryAccounts()) =>
+  baseHostFetch(fetcher, accounts);
 const shard = Buffer.from(
   JSON.stringify({
     _generated_at: "2026-11-06T07:04:56Z",
@@ -86,7 +92,7 @@ describe("PUN acquisition", () => {
           async (input) => new Response(String(input).endsWith("manifest.json") ? manifest() : bad),
         ),
       ),
-    ).rejects.toThrow("PUN size/digest mismatch: pun/092090.json");
+    ).rejects.toThrow("generation: size/digest mismatch: pun/092090.json");
   });
   it.each(["missing", "generation", "empty", "path"])(
     "refuses %s without accepting a partial bundle",
@@ -156,7 +162,7 @@ describe("PUN acquisition", () => {
       expect(validators).toEqual([null]);
       corrupt = true;
       await expect(fetchEndpoint(feed, "main", fn, { state, env })).rejects.toThrow(
-        "PUN size/digest mismatch: pun/092090.json",
+        "generation: size/digest mismatch: pun/092090.json",
       );
       expect(validators).toEqual([null, '"v1"']);
     });
@@ -290,8 +296,8 @@ describe("a pass after one that hit the deadline", () => {
       expect(state.conditional.size).toBe(0);
       result.accept();
       expect(state.conditional.size).toBe(3);
-      expect(state.conditional.get(`pun\0${PUN_ROOT}${files[0]!.key}`)?.etag).toBe('"v1"');
-      expect(state.punProgress?.size).toBe(0);
+      expect(state.conditional.get(`generation\0${PUN_ROOT}${files[0]!.key}`)?.etag).toBe('"v1"');
+      expect(state.verifiedFiles?.size).toBe(0);
     });
   });
 
@@ -313,7 +319,7 @@ describe("a pass after one that hit the deadline", () => {
         ),
       ).rejects.toThrow(/shutdown/);
       expect(onHeldOver).not.toHaveBeenCalled();
-      expect(state.punProgress?.size).toBe(0);
+      expect(state.verifiedFiles?.size).toBe(0);
     });
   });
 
@@ -345,7 +351,7 @@ describe("a pass after one that hit the deadline", () => {
   it("keeps no more than the listed generation over repeated failures", async () => {
     await clock(async () => {
       const state = createFetchState();
-      const kept = () => [...(state.punProgress ?? [])];
+      const kept = () => [...(state.verifiedFiles ?? [])];
       for (let day = 1; day <= 5; day++) {
         const body = Buffer.from(shard.toString().replaceAll("2026-11-06", `2026-11-0${day}`));
         const md5 = createHash("md5").update(body).digest("hex");
@@ -395,7 +401,7 @@ describe("a pass after one that hit the deadline", () => {
           if (path(input) === "manifest.json") return new Response(manifest(files));
           // An overlapping pass of an earlier generation adds its shard late.
           if (path(input) === files[0]!.key)
-            state.punProgress!.set(PUN_ROOT + files[1]!.key, {
+            state.verifiedFiles!.set(PUN_ROOT + files[1]!.key, {
               md5: "0".repeat(32),
               held: { body: { data: stale, bytes: stale.length, gzipped: false } },
             });
@@ -515,7 +521,7 @@ it("reuses a digest-matching accepted shard without spending another municipal r
 });
 it("none bypasses the shared PUN shard cache and leaves retained entries untouched", async () => {
   const state = createFetchState();
-  const key = `pun\0${PUN_ROOT}${entry.key}`;
+  const key = `generation\0${PUN_ROOT}${entry.key}`;
   state.conditional.set(key, {
     etag: '"saved"',
     body: { data: shard, bytes: shard.length, gzipped: false },
@@ -547,14 +553,14 @@ it("prunes obsolete PUN validators without rescanning the generation for each re
     key: `pun/${100000 + i}.json`,
   }));
   for (const file of files) {
-    state.conditional.set(`pun\0${PUN_ROOT}${file.key}`, {
+    state.conditional.set(`generation\0${PUN_ROOT}${file.key}`, {
       body: { data: shard, bytes: shard.length, gzipped: false },
       etag: file.key,
     });
   }
   state.conditional.set("other#main\0url", { etag: "unrelated" });
   const retained = new Map(state.conditional);
-  const obsolete = `pun\0${PUN_ROOT}${entry.key}`;
+  const obsolete = `generation\0${PUN_ROOT}${entry.key}`;
   state.conditional.set(obsolete, { etag: "obsolete" });
   const result = await clock(() =>
     fetchEndpoint(feed, "main", async () => new Response(manifest(files)), { state, env }),
@@ -580,12 +586,12 @@ it.each(["accept", "generation change", "abort"])(
   "stages a replacement validator until publication (%s)",
   async (mode) => {
     const state = createFetchState();
-    const key = `pun\0${PUN_ROOT}${entry.key}`;
+    const key = `generation\0${PUN_ROOT}${entry.key}`;
     state.conditional.set(key, {
       etag: '"old"',
       body: { data: Buffer.alloc(shard.length), bytes: shard.length, gzipped: false },
     });
-    const obsolete = `pun\0${PUN_ROOT}pun/111111.json`;
+    const obsolete = `generation\0${PUN_ROOT}pun/111111.json`;
     state.conditional.set(obsolete, { etag: "obsolete" });
     const before = new Map(state.conditional);
     const controller = new AbortController();
@@ -607,7 +613,7 @@ it.each(["accept", "generation change", "abort"])(
     );
     if (mode !== "accept") {
       await expect(request).rejects.toThrow(
-        mode === "abort" ? /poll interrupted/ : /generation changed/,
+        mode === "abort" ? /poll interrupted/ : /changed during acquisition/,
       );
       expect(state.conditional).toEqual(before);
       return;
@@ -622,7 +628,7 @@ it.each(["accept", "generation change", "abort"])(
 );
 it("rejects repeated manifest paths before starting any municipal requests", async () => {
   const fn = vi.fn(async () => new Response(manifest([entry, entry])));
-  await expect(clock(() => run(fn))).rejects.toThrow(/duplicate manifest paths/);
+  await expect(clock(() => run(fn))).rejects.toThrow(/listed twice/);
   expect(fn).toHaveBeenCalledTimes(1);
 });
 it("also defers out-of-budget cooldown for other mirror callers using the shared host budget", async () => {
@@ -637,5 +643,57 @@ it("also defers out-of-budget cooldown for other mirror callers using the shared
     expect(Date.now() - started).toBeLessThan(PUN_BUDGET.elapsedMs);
     expect(fn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(90000000);
+  });
+});
+
+describe("the mirror's account", () => {
+  const index = feed.endpoints["main"]!.url!;
+  const settled = (accounts: ProviderAccounts) => accounts("cruscotto-italia.dati.gov.it").read();
+
+  it("charges a request before it is sent and gives back what the answer did not take", async () => {
+    await clock(async () => {
+      const accounts = memoryAccounts();
+      let inFlight: Awaited<ReturnType<typeof settled>> | undefined;
+      await punHostFetch(async () => {
+        inFlight = await settled(accounts);
+        return new Response("ok");
+      }, accounts)(index);
+      expect(inFlight).toMatchObject({ requests: 1, bytes: 16 * 1024 * 1024 });
+      expect(await settled(accounts)).toMatchObject({ requests: 1, bytes: 2 });
+    });
+  });
+
+  it("keeps the whole charge of a request that never came to an end", async () => {
+    await clock(async () => {
+      const accounts = memoryAccounts();
+      const lost = punHostFetch(async () => Promise.reject(Error("killed")), accounts)(index);
+      await expect(lost).rejects.toThrow(/killed/);
+      expect(await settled(accounts)).toMatchObject({ requests: 1, bytes: 16 * 1024 * 1024 });
+    });
+  });
+
+  it("starts no new budget with a new pass, but does with a new day", async () => {
+    await clock(async () => {
+      const accounts = memoryAccounts();
+      const account = accounts("cruscotto-italia.dati.gov.it");
+      const spent = { ...PUN_BUDGET, bytes: Number.MAX_SAFE_INTEGER };
+      for (let i = 0; i < PUN_BUDGET.requests; i++) await account.charge(spent, 0);
+      const fn = vi.fn(async () => new Response("ok"));
+      await expect(punHostFetch(fn, accounts)(index)).rejects.toThrow(/request budget exceeded/);
+      expect(fn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(PUN_BUDGET.windowMs);
+      expect((await punHostFetch(fn, accounts)(index)).status).toBe(200);
+    });
+  });
+
+  it("holds a new process to the pause an earlier one was told", async () => {
+    await clock(async () => {
+      const accounts = memoryAccounts();
+      await accounts("cruscotto-italia.dati.gov.it").pause(Date.now() + 90_000_000, 1);
+      const fn = vi.fn(async () => new Response("ok"));
+      await expect(punHostFetch(fn, accounts)(index)).rejects.toThrow(/later poll/);
+      expect(fn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(90_000_001);
+    });
   });
 });

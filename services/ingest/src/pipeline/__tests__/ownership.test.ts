@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { describeConflicts, setAsideOwnershipConflicts } from "../geofa-ownership.js";
+import { slotOf } from "../../domains.js";
+import { describeConflicts, setAsideOwnershipConflicts as setAside } from "../ownership.js";
+
+const { claims } = slotOf({ id: "dk-geofa-charging", domain: "charging", format: "geofa" });
+const setAsideOwnershipConflicts = (
+  incoming: Parameters<typeof setAside>[0],
+  retained: Parameters<typeof setAside>[1],
+) => setAside(incoming, retained, claims!);
 
 const facility = (id: string, ...evses: string[]) => ({
   id,
@@ -22,7 +29,7 @@ test("only the facility claiming a retained EVSE is set aside, in any spelling o
     [facility("gone", "DK*3")],
   );
   expect(ids(accepted)).toEqual(["a", "c"]);
-  expect(conflicts).toEqual([{ id: "b", evseId: "DK3", owner: "gone" }]);
+  expect(conflicts).toEqual([{ id: "b", claimed: "EVSE DK3", owner: "gone" }]);
 });
 
 test.each([
@@ -35,7 +42,7 @@ test.each([
     [facility("gone", stored), facility("other", "DK*SPA*E456")],
   );
   expect(ids(accepted)).toEqual(["other"]);
-  expect(conflicts).toEqual([{ id: "new", evseId: "DKSPAE123", owner: "gone" }]);
+  expect(conflicts).toEqual([{ id: "new", claimed: "EVSE DKSPAE123", owner: "gone" }]);
 });
 
 test("the stored record of a facility set aside keeps its own EVSEs, whatever the poll's order", () => {
@@ -45,9 +52,9 @@ test("the stored record of a facility set aside keeps its own EVSEs, whatever th
     const { accepted, conflicts } = setAsideOwnershipConflicts(poll, retained);
     expect(accepted).toEqual([]);
     expect(conflicts).toEqual([
-      { id: "b", evseId: "DK1", owner: "gone" },
-      { id: "c", evseId: "DK2", owner: "b" },
-      { id: "d", evseId: "DK3", owner: "c" },
+      { id: "b", claimed: "EVSE DK1", owner: "gone" },
+      { id: "c", claimed: "EVSE DK2", owner: "b" },
+      { id: "d", claimed: "EVSE DK3", owner: "c" },
     ]);
   }
 });
@@ -67,7 +74,7 @@ test("a long chain of moves is settled without rescanning the poll", () => {
 test("the status text names five conflicts and counts the rest", () => {
   const conflicts = Array.from({ length: 7 }, (_, i) => ({
     id: `new${i}`,
-    evseId: `DK${i}`,
+    claimed: `EVSE DK${i}`,
     owner: `old${i}`,
   }));
   const text = describeConflicts(conflicts);

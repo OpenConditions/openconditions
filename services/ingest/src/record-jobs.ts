@@ -158,6 +158,7 @@ export function startRecordJobs(
   const { dir } = rawArchiveOptionsFromEnv(env);
   const { authority } = opts;
   const { role } = authority.owner;
+  if (role === "operator") throw new Error("a command runs no jobs of a process");
   const purge = singleFlight("[records] raw purge", async () => {
     const { removed, pending } = await purgeForbiddenRaw(maintenanceSql, { dir, role, now: now() });
     for (const [source, n] of removed) {
