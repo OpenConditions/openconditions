@@ -103,10 +103,14 @@ function start(artifact: InstalledArtifact, path: string, heapMb: number): Proce
  */
 async function assertContained(ready: Ready, pid: number | undefined): Promise<void> {
   if (ready.containment === undefined) throw new Error("does not say what contains it");
-  const status = await readFile(`/proc/${pid}/status`, "utf8");
-  const field = (name: string) => new RegExp(`^${name}:\\s*(\\d+)$`, "m").exec(status)?.[1];
-  // 2 is a filter; 1 would be the strict mode, which no reader could run under.
-  if (field("NoNewPrivs") !== "1" || field("Seccomp") !== "2") {
+  const [child, host] = await Promise.all(
+    [String(pid), "self"].map((of) => readFile(`/proc/${of}/status`, "utf8")),
+  );
+  const field = (status: string | undefined, name: string) =>
+    Number(new RegExp(`^${name}:\\s*(\\d+)$`, "m").exec(status ?? "")?.[1]);
+  // A container has a filter on everything in it already: the reader's is one more.
+  const own = field(child, "Seccomp_filters") > field(host, "Seccomp_filters");
+  if (field(child, "NoNewPrivs") !== 1 || !own) {
     throw new Error("runs without the containment it names");
   }
 }

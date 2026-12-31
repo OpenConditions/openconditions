@@ -255,7 +255,8 @@ describe.skipIf(native === undefined)("a native child", { timeout: 60_000 }, () 
     const { pid } = runner.children().stream[0]!;
     const status = readFileSync(`/proc/${pid}/status`, "utf8");
     expect(status).toMatch(/^NoNewPrivs:\s+1$/m);
-    expect(status).toMatch(/^Seccomp:\s+2$/m);
+    const filters = (of: string) => Number(/^Seccomp_filters:\s+(\d+)$/m.exec(of)![1]);
+    expect(filters(status)).toBe(filters(readFileSync("/proc/self/status", "utf8")) + 1);
     expect(status).toMatch(/^Threads:\s+1$/m);
     const limits = readFileSync(`/proc/${pid}/limits`, "utf8");
     const memory = laneLayout(1024).stream.heapMb * 1024 * 1024;
