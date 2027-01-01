@@ -143,6 +143,7 @@ export async function landControlsPage(
 }
 
 export interface Reclaimed {
+  /** Places in a grant: of one closed or begun anew, or of what lapsed a day ago. */
   members: number;
   records: number;
   events: number;
@@ -153,9 +154,23 @@ export interface Reclaimed {
 const EVENTS_KEPT_DAYS = 37;
 
 /**
+ * How long a record stays after its own deadline. Its publisher says nothing
+ * of it then, not even that it deleted it. One it renews after all is asked
+ * for again.
+ */
+const LAPSED_KEPT_SEC = 86_400;
+
+/** When a member's own deadline passes, by the later of its record and its last renewal. */
+const DEADLINE_OF = {
+  peer_record: "CASE WHEN m.renewed_version > t.version THEN m.expires_at ELSE t.expires_at END",
+  peer_reading:
+    "LEAST(t.valid_until, CASE WHEN m.renewed_version > t.version THEN m.expires_at ELSE t.expires_at END)",
+} as const;
+
+/**
  * Deletes, at most `batch` rows of a kind at a time, what no reader sees any
- * more: members of closed grants and of earlier baselines, records in no
- * grant, the events of a source whose rights are gone, and events past their
+ * more: members of closed grants and of earlier baselines, those whose
+ * records lapsed a day ago, records in no grant, the events of a source whose rights are gone, and events past their
  * keep. It runs beside landings and never waits long for one.
  */
 export async function reclaimReceived(
@@ -183,9 +198,30 @@ export async function reclaimReceived(
             ON g.ref = m.grant_ref AND g.state <> 'closed' AND g.baseline = m.baseline
          WHERE g.ref IS NULL LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
   );
+  const lapsedBefore = new Date(Date.parse(opts.now) - LAPSED_KEPT_SEC * 1000).toISOString();
   const sources = await sql<{ origin: string; source_id: string }[]>`
     SELECT DISTINCT origin, source_id FROM conditions.peer_grant`;
   for (const { origin, source_id: sourceId } of sources) {
+    for (const [table, from] of [
+      ["peer_record", "peer_record t ON t.class = m.class AND t.ref = m.item"],
+      [
+        "peer_reading",
+        `peer_series s ON m.class = 'observation' AND s.ref = m.item
+           JOIN conditions.peer_reading t ON t.series = s.ref`,
+      ],
+    ] as const) {
+      const owner = table === "peer_record" ? "t" : "s";
+      await inBatches("members", async (tx) => {
+        await lockReceived(tx, origin, sourceId);
+        return tx.unsafe(
+          `DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(
+             SELECT m.ctid FROM conditions.peer_member m JOIN conditions.${from}
+              WHERE ${owner}.origin = $1 AND ${owner}.source_id = $2
+                AND ${DEADLINE_OF[table]} < $3::timestamptz LIMIT ${batch}))`,
+          [origin, sourceId, lapsedBefore],
+        );
+      });
+    }
     for (const [table, classes] of [
       ["peer_record", "m.class = t.class"],
       ["peer_series", "m.class = 'observation'"],

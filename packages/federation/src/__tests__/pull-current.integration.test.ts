@@ -1,6 +1,7 @@
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
+import { reclaimReceived } from "../receive/index.js";
 import {
   A,
   B,
@@ -16,6 +17,7 @@ import {
   poll,
   publishCatalogue,
   publisherOf,
+  type Rec,
   receiverOf,
   registry,
   shown,
@@ -463,6 +465,48 @@ describe("time", () => {
     clock.advance(1);
     await exchange.check();
     expect((await shown(b, "situation", clock.now)).size).toBe(0);
+  });
+
+  it("deletes what lapsed a day ago, and has it sent again if it is renewed after all", async () => {
+    const until = (hours: number) =>
+      new Date(Date.parse(clock.now) + hours * 3_600_000).toISOString();
+    const drafts = (hours: number) => ({
+      situations: [
+        closure("lasting", START),
+        closure("short", START, { expiresAt: until(hours) }),
+        closure("renewed", START, { expiresAt: until(1) }),
+      ],
+    });
+    const reading = (i: number): Rec => {
+      const draft = speed(`s${i}`, 50, clock.now);
+      return { ...draft, freshness: { fetchedAt: clock.now, expiresAt: until(1) } };
+    };
+    const held = async () => {
+      const [row] = await b.sql<{ records: number; series: number; readings: number }[]>`
+        SELECT (SELECT count(*)::int FROM conditions.peer_record) AS records,
+               (SELECT count(*)::int FROM conditions.peer_series) AS series,
+               (SELECT count(*)::int FROM conditions.peer_reading) AS readings`;
+      return row;
+    };
+    await poll(a, EVENTS, clock.now, drafts(1));
+    await poll(a, FLOW, clock.now, { observations: [reading(0)] }, { complete: false });
+    await exchange.ask([closures(), speeds()]);
+    await exchange.round();
+    // Each reading is of a place of its own, as a detection is: nothing ever replaces it.
+    for (let hour = 1; hour <= 30; hour += 1) {
+      clock.advance(3600);
+      await poll(a, FLOW, clock.now, { observations: [reading(hour)] }, { complete: false });
+      await exchange.round();
+      await reclaimReceived(b.sql, { now: clock.now, batch: 2 });
+      if (hour === 20) expect(await held()).toEqual({ records: 3, series: 21, readings: 21 });
+    }
+    expect(await held()).toEqual({ records: 1, series: 26, readings: 26 });
+    await poll(a, EVENTS, clock.now, drafts(2));
+    await exchange.round();
+    await exchange.round();
+    clock.advance(60);
+    expect(await held()).toMatchObject({ records: 3 });
+    expect((await shown(b, "situation", clock.now)).size).toBe(3);
   });
 
   it("holds a parking state only while the source's own polls carry it", async () => {
