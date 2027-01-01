@@ -602,11 +602,13 @@ export function credentialsDocFor(catalog: CredentialCatalog, serviceId: string)
     }
     if (credentials.length === 0) continue;
     const names = credentials.map((v) => `\`${v.env}\``).join(", ");
-    const fields = Map.groupBy(credentials, ({ name }) => name.slice(0, name.lastIndexOf(".")));
-    const accounts = [...fields].map(
-      ([account, of]) =>
-        `\`${account}\`: ${of.map(({ name }) => `\`${name.slice(account.length + 1)}\``).join(", ")}`,
-    );
+    const fields = new Map<string, string[]>();
+    for (const { name } of credentials) {
+      const at = name.lastIndexOf(".");
+      const account = name.slice(0, at);
+      fields.set(account, [...(fields.get(account) ?? []), `\`${name.slice(at + 1)}\``]);
+    }
+    const accounts = [...fields].map(([account, of]) => `\`${account}\`: ${of.join(", ")}`);
     const setup = credentials.find((v) => v.field?.setup)?.field?.setup;
     const how = setup?.url ? `[${setup.urlLabel ?? "portal"}](${setup.url})` : (setup?.notes ?? "");
     const name = feed.disabled ? `${feed.name} (disabled)` : feed.name;
