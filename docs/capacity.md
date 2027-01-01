@@ -50,7 +50,7 @@ Each figure is a range with its source in parentheses.
 - **measured** comes from up to 300 of the feed's polls on your instance in the last seven days.
 - **unknown** means that neither can tell. A new feed has no measured downloads, writes or storage until it has been polled. The total then shows a lower bound.
 
-Database writes count the database's write-ahead log while a poll is stored. Other work at the same time is included, so the low end is closer to the feed's own share. Device writes stay unknown until you [measure them](#measure-your-own-hardware). Memory is the most that the readers of each size may use together.
+Database writes count the database's write-ahead log while a poll is stored. Other work at the same time is included, so the low end is closer to the feed's own share. Device writes stay unknown until you [measure them](#measure-your-own-hardware). The reader figures show how much heap readers of each size may use together. The ingest peak includes the parent, children and buffers in each Linux cgroup. The CPU figure includes work that ran in that group at the same time. Ingest reports CPU and peak memory as unknown when it cannot read the cgroup v2 counters.
 
 Most publishers offer one file for their whole area. Tell the instance which area you need, as west, south, east and north, and the preview names the feeds that fetch more than that. The area does not filter the download. The preview reports a feed as inside only when its declared bounds fit. The percentage counts current records that lie entirely inside the area. It stays unknown if any record lacks a location. Even 100% says nothing about where the next incident will be.
 
@@ -68,28 +68,48 @@ The service can see the free space of its own volumes. It cannot see how much ro
 instance preview --limit database=200GB --limit downloads=50GB
 ```
 
-| Limit             | Meaning                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------ |
-| `database`        | The size the database may grow to. Leave room on the disk for its log and temporary files. |
-| `reserve`         | The part of `database` kept free for control, withdrawals and repair. A tenth by default.  |
-| `database-writes` | Write-ahead log in a day.                                                                  |
-| `device-writes`   | Writes to the disk in a day. Needs `device-factor`.                                        |
-| `device-factor`   | Bytes the disk receives for each byte of log, as you measured it.                          |
-| `downloads`       | Downloads in a day.                                                                        |
+| Limit             | Meaning                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `database`        | The space available to the database, including working space and reserves.                |
+| `reserve`         | The part of `database` kept free for control, withdrawals and repair. A tenth by default. |
+| `maintenance`     | Room in `database` for checkpoints, vacuum and repair. Five percent by default.           |
+| `cpu-ms`          | Ingest CPU time in milliseconds per day, as a whole number.                               |
+| `peak-memory`     | Combined peak memory of the ingest roles.                                                 |
+| `peer-egress`     | Bytes sent to peers in a day. Active grants make this cost unknown.                       |
+| `database-writes` | Write-ahead log in a day.                                                                 |
+| `device-writes`   | Writes to the disk in a day. Needs `device-factor`.                                       |
+| `device-factor`   | Bytes the disk receives for each byte of log, as you measured it.                         |
+| `downloads`       | Downloads in a day.                                                                       |
 
-An apply that adds load is refused if even the low end of the range passes a limit. It is also refused if it adds a feed while the database is already inside its reserve. You can always remove feeds or outputs. `--limit <name>=none` removes a limit.
+An apply that adds load is refused if even the low end of the range passes a limit. Adding feeds or outputs also requires room for the current database, outstanding reservations, staging, temporary copies, write-ahead log, growth, maintenance and the safety reserve. For a day of speed history allow up to 49 hours of samples, since the oldest day stays until its last hour expires and another hour passes. A late rollup can keep it longer. At first, when database statistics are missing, the trial budgets 1 KiB per sample or hourly summary. You can always remove feeds or outputs. `--limit <name>=none` removes a limit.
 
 Some costs nobody can tell in advance. The preview lists them under `To accept, or to try with less first`, and an apply is refused until you accept them. This happens in three cases.
 
-- A new feed brings a lot of data and has never been stored here. Feeds of traffic measurements always count as such.
+- A new feed brings a lot of data and has never been stored here. This includes traffic measurements. Adding unmeasured outputs such as lane detail or history also needs acceptance, even for an approved feed.
 - One change adds ten or more new feeds whose writes and storage are unknown.
 - The high end of a total passes a limit you declared, and the change raises it.
 
 Start with fewer feeds or outputs and look at the costs after a day. If you accept the risk, add `--accept-uncertain-cost`, which the printed command already contains. If the list changes before you apply, run the preview again and check the new risks. The decision records what you accepted. Other unknown costs stay a warning.
 
+## Qualify a high-volume feed
+
+Declare a database limit before the first poll. Preview the feed with the outputs you want and check its terms and working space. For example, from a checkout you can preview the following selection without contacting its publisher.
+
+```bash
+instance preview --approve fi-fintraffic-flow --outputs fi-fintraffic-flow=speeds,history --limit database=200GB --costs
+```
+
+Applying the printed command authorizes ingest to contact the publisher. Acknowledging an unknown cost allows one trial at the next scheduled poll. The trial and subsequent high-volume polls each have a limit of 512 requests, 512 MiB of responses and 300 seconds. Tighter feed limits take precedence. Ingest checks the space before starting and as the work progresses. An hourly rollup more than a day behind holds high-volume polls.
+
+Run `instance costs`. Look for `qualified` after a complete publication fits the budgets. The trial reports bytes per inserted or updated record and the transfer and time for that poll. A restore may also need another base download, a quota reset and time to refill history. Measure those separately.
+
+- `required` means the current selection still needs its trial. Check the database limit and the reason in `/feeds/status`.
+- `running` means the trial is underway.
+- `failed` means the trial did not complete successfully or the last qualifying publication is more than seven days old. Check the reason, correct the problem, then use `instance pause <feed> --reason "<why>"` and `instance resume <feed> --reason "<why>"` to allow another trial. A restart alone cannot retry it.
+
 ## When space runs out
 
-**Without a `database` limit nothing stops the instance before the disk is full.** With one, ingest checks the room every 30 seconds and stops work in this order.
+Without a `database` limit, high-volume feeds wait and other polls lack database size protection. Ingest checks space every 30 seconds and again when reserving room for a job. Jobs on the same volume share their reservations across ingest roles. When room gets tight, work stops in this order.
 
 | Room left                  | What stops                                                                           |
 | -------------------------- | ------------------------------------------------------------------------------------ |
@@ -97,13 +117,13 @@ Start with fewer feeds or outputs and look at the costs after a day. If you acce
 | Less than the reserve      | Polls of readings, facilities and prices                                             |
 | Less than half the reserve | Polls of road events, warnings and other situations                                  |
 
-If ingest cannot read the free space of a place for 90 seconds, it treats that place as having less than two reserves and begins no large write there. Polls that were running carry on.
+A reservation needs a fresh reading. If ingest cannot read a volume for 90 seconds, it also treats that volume as having less than two reserves. A failed check during a write can hold the poll before publication.
 
-Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. If a large download turns out not to fit, ingest drops it and fetches it again once it does. An archive or rebuild that found no room runs as soon as there is some.
+Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. An archive or rebuild that could not start runs once it has room. After a failed trial, follow the [qualification steps](#qualify-a-high-volume-feed) to retry.
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
 
-**These checks cover free space, downloads and writes.** An apply compares the estimates with the limits you declared. While it runs, ingest enforces the size of the database and the space on its own volumes. It does not stop work when a day's downloads or writes pass their limit. It does not judge processor load, the memory of PostgreSQL, temporary files, or the room that the write-ahead log, a vacuum or a recovery needs. Leave room for those yourself.
+Daily budgets compare projected costs with declared limits. High-volume polls need enough room for other qualified feeds too. If you declare a CPU, memory, peer or device budget, the corresponding measurement must be available. Ingest cannot measure what peers transfer under active grants, so a peer budget then holds high-volume work. Keep separate allowances for PostgreSQL, other services and full recovery. Check actual disk and network counters on the host. A projection cannot enforce a daily limit on all activity.
 
 To make room, narrow outputs, deselect feeds or shorten [retention](configuration.md#storage-and-retention). PostgreSQL reuses the space of deleted rows and rarely gives it back to the disk, so the reported size may stay the same. Raise the limit if the disk has room. For alerts, see [storage pressure](monitoring.md#metrics).
 
