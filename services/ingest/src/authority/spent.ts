@@ -18,7 +18,8 @@ export interface Spent {
   storage?: {
     counters(): Promise<{ cpuMs?: number; peakMemoryBytes?: number }>;
     dispatch(): void;
-    hold(tx: postgres.TransactionSql): Promise<void>;
+    prepare(decodedBytes: number, overhead: number): Promise<void>;
+    hold(tx: postgres.TransactionSql, batchBytes?: number): Promise<void>;
     finish(
       tx: postgres.TransactionSql,
       terminal: AttemptTerminal,

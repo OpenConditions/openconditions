@@ -7,6 +7,7 @@ import type postgres from "postgres";
 import type { Approval } from "../acquisition/stored.js";
 import type { JobWork } from "../authority/auxiliary.js";
 import { WorkSuperseded } from "../authority/permit.js";
+import { NoRoom } from "../capacity/guard.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -145,7 +146,7 @@ export async function resolveOsmMaxspeed(
       updated += written.count;
     } catch (err) {
       if (err instanceof TargetEnded) continue;
-      if (err instanceof WorkSuperseded) throw err;
+      if (err instanceof WorkSuperseded || err instanceof NoRoom) throw err;
       coreLog.warn(`[ingest] osm-maxspeed: site ${t.subject_key} failed:`, err);
     }
   }

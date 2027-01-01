@@ -21,7 +21,7 @@ export function underRole(
   sql: postgres.Sql,
   authority: Pick<WorkAuthority, "owner" | "assured" | "store">,
   permit?: WorkPermit,
-  allocation?: Allocation,
+  allocation?: Pick<Allocation, "hold">,
 ): postgres.Sql {
   type Run = (tx: postgres.TransactionSql) => unknown;
   const begin = async (...args: [Run] | [string, Run]) => {

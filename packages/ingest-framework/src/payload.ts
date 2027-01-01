@@ -6,6 +6,10 @@ import { pipeline } from "node:stream/promises";
 import { createZstdCompress, constants as zlib, zstdDecompressSync } from "node:zlib";
 import type { PayloadDigest } from "./digest.js";
 
+// One outstanding slice per document. A stalled diagnostic sink must not stop the reader.
+const CAPTURE_SLICE = 64 * 1024;
+const CAPTURE_WAIT_MS = 5000;
+
 /**
  * Pass-through stream that hashes every decoded byte on its way to a streaming
  * parser, so a streamed payload gets the same digest a buffered one would.
@@ -15,6 +19,11 @@ export class DigestTee extends Transform {
   readonly #hash = createHash("sha256");
   #bytes = 0;
   readonly #writer: RawPayloadWriter | undefined;
+  #failed = false;
+
+  get captureFailed() {
+    return this.#failed;
+  }
 
   constructor(
     readonly url: string,
@@ -28,8 +37,39 @@ export class DigestTee extends Transform {
     const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
     this.#hash.update(buf);
     this.#bytes += buf.length;
-    this.#writer?.write(buf);
-    cb(null, buf);
+    if (!this.#writer || this.#failed) {
+      cb(null, buf);
+      return;
+    }
+    this.#capture(this.#writer, buf).then(
+      () => cb(null, buf),
+      () => {
+        this.#failed = true;
+        cb(null, buf);
+      },
+    );
+  }
+
+  async #capture(writer: RawPayloadWriter, buf: Buffer) {
+    for (let offset = 0; offset < buf.length && !this.destroyed; offset += CAPTURE_SLICE) {
+      // A stalled writer must not retain an entire large backing buffer.
+      const slice = buf.subarray(offset, offset + CAPTURE_SLICE);
+      const pending = writer.write(
+        slice.buffer.byteLength > CAPTURE_SLICE ? Buffer.from(slice) : slice,
+      );
+      if (!pending) continue;
+      let timeout: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          pending,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("raw capture stalled")), CAPTURE_WAIT_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
   }
 
   /** The digest; valid once the stream has ended. */
@@ -58,7 +98,8 @@ export interface StoredRawPayload {
 
 /** One raw payload being written: bytes go to a temp file, then land by hash. */
 export interface RawPayloadWriter {
-  write(chunk: Buffer): void;
+  /** Resolve when the writer can take another slice. Rejection discards the capture. */
+  write(chunk: Buffer): void | Promise<void>;
   commit(sha256: string): Promise<StoredRawPayload>;
   abort(): Promise<void>;
 }
@@ -97,7 +138,9 @@ export function fsRawPayloadSink(opts: { dir: string; zstdLevel?: number }): Raw
       done.catch(() => {});
       return {
         write(chunk) {
-          zstd.write(chunk);
+          return new Promise<void>((resolve, reject) => {
+            zstd.write(chunk, (err) => (err ? reject(err) : resolve()));
+          });
         },
         async commit(sha256) {
           if (!/^[0-9a-f]{64}$/.test(sha256)) throw new TypeError("sha256 must be 64 hex chars");

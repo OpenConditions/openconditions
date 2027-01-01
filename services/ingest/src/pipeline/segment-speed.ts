@@ -1,6 +1,7 @@
 import { CONTRIBUTOR_RECEIPT_VERSION, coreLog, withheldFrom } from "@openconditions/core";
 import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
 import {
   CLOCK_SKEW_SECONDS,
   READING_LIFETIME_MIN,
@@ -637,7 +638,7 @@ async function completeRefresh(
 export async function refreshSegmentSpeed(
   sql: Sql,
   now: () => string,
-  opts: { travelTimes?: boolean } = {},
+  opts: { travelTimes?: boolean; beforeBatch?: BeforeBatch } = {},
 ): Promise<RefreshSegmentSpeedResult> {
   try {
     const { written, measured, estimated, changed, travelTimes } = await deriving(
@@ -646,11 +647,15 @@ export async function refreshSegmentSpeed(
         // LOCK must precede the first snapshot-taking statement. A refresh
         // queued behind a binding swap must see the newly committed graph.
         await tx`LOCK TABLE conditions.sensor_segment IN ACCESS SHARE MODE`;
+        await opts.beforeBatch?.(tx);
         const at = now();
         const clock = () => at;
         const { written } = await writeSensorObservations(tx, clock);
+        await opts.beforeBatch?.(tx);
         const fused = await fuseSegmentSpeed(tx, clock);
+        await opts.beforeBatch?.(tx);
         const propagated = await propagateSegmentSpeed(tx);
+        await opts.beforeBatch?.(tx);
         let travelTimes = 0;
         let travelTimesReady = false;
         try {
@@ -676,6 +681,7 @@ export async function refreshSegmentSpeed(
         } catch (err) {
           coreLog.warn("[ingest] speed coverage unavailable:", err);
         }
+        await opts.beforeBatch?.(tx);
         await completeRefresh(tx, now(), travelTimesReady);
         return {
           written,

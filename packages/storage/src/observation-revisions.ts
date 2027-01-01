@@ -1,6 +1,6 @@
 import type { ObservationRevision } from "@openconditions/ingest-framework";
 import { contentHash, jcs } from "@openconditions/model";
-import { insertRows, type Sql, upsertClause, writeBatches } from "./bulk.js";
+import { insertRows, type Sql, serializeBatch, upsertClause, writeBatches } from "./bulk.js";
 import type { SourcePublication } from "./publication.js";
 import { updateSeries } from "./published-rows.js";
 import type { SnapshotDrafts, WriteContext } from "./write-records.js";
@@ -134,6 +134,8 @@ export async function applyObservationRevisions(
   const revisions = ctx.observationRevisions ?? [];
   for (const batch of writeBatches(revisions)) {
     const priors = await loadDistinctRevisions(tx, source, batch);
+    // Repeated keys and singletons use ordered writes instead of insertRows.
+    if (!priors) await serializeBatch(tx, batch);
     const accepted: ObservationRevision[] = [];
     for (const revision of batch) {
       const key = keyOf(revision);

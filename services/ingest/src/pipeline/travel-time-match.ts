@@ -1,6 +1,7 @@
 import type { SpineSegment } from "@openconditions/road-network";
 import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
 import {
   type Candidate,
   matchSite,
@@ -143,10 +144,15 @@ export interface BindTravelTimesResult {
 export async function bindTravelTimeRoutes(
   sql: postgres.Sql,
   now: () => string,
-  { budgetMs = 60_000, clock = Date.now }: { budgetMs?: number; clock?: () => number } = {},
+  {
+    budgetMs = 60_000,
+    clock = Date.now,
+    beforeBatch,
+  }: { budgetMs?: number; clock?: () => number; beforeBatch?: BeforeBatch } = {},
 ): Promise<BindTravelTimesResult> {
   const deadline = clock() + budgetMs;
   const bind = async (tx: postgres.TransactionSql) => {
+    await beforeBatch?.(tx);
     const boundAt = now();
     await tx`DECLARE travel_time_routes NO SCROLL CURSOR FOR
       WITH due AS (
@@ -202,6 +208,7 @@ export async function bindTravelTimeRoutes(
           bound_at: boundAt,
         };
       });
+      await beforeBatch?.(tx);
       bound += rows.length;
       await tx`INSERT INTO conditions.travel_time_binding ${tx(rows)}
         ON CONFLICT (feature_id) DO UPDATE SET

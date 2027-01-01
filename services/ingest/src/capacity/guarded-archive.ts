@@ -7,7 +7,7 @@ import type { Allocation } from "./reservations.js";
 const BLOCK = 4096;
 const diskBytes = (length: number) => BLOCK + 2 * length;
 
-/** Optional capture yields first. A streaming writer is synchronous, so claim its cap up front. */
+/** Optional capture yields first. Reserve the entire file before opening it. */
 export function guardedArchive(archive: RawArchive, guard: StorageGuard): RawArchive {
   const streams = new WeakMap<RawPayloadWriter, { allocation: Allocation; left: number }>();
   const claim = async (bytes: number) => {
@@ -45,7 +45,7 @@ export function guardedArchive(archive: RawArchive, guard: StorageGuard): RawArc
           if (stream.left < 0) return;
           stream.left -= chunk.length;
           if (guard.holds("capture") !== undefined) stream.left = -1;
-          if (stream.left >= 0) write(chunk);
+          if (stream.left >= 0) return write(chunk);
         };
         opened = true;
         return writer;
@@ -58,7 +58,11 @@ export function guardedArchive(archive: RawArchive, guard: StorageGuard): RawArc
       if (!stream) return;
       streams.delete(writer);
       try {
-        await archive.finish(meta, writer, stream.left < 0 ? undefined : digest);
+        await archive.finish(
+          meta,
+          writer,
+          stream.left < 0 || guard.holds("capture") ? undefined : digest,
+        );
       } finally {
         await stream.allocation.release();
       }

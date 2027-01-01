@@ -11,10 +11,19 @@ import { runJob } from "./authority/auxiliary.js";
 import type { WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
 import { underRole } from "./authority/role-sql.js";
+import type { Work } from "./authority/work.js";
 import { NoRoom, type StorageGuard } from "./capacity/guard.js";
 import { guardedArchive } from "./capacity/guarded-archive.js";
 import { heldPoll } from "./capacity/held-polls.js";
-import { MIB, workingSet } from "./capacity/sizing.js";
+import {
+  type BeforeBatch,
+  jobCheckpoint,
+  jobPlan,
+  type StorageJob,
+  scratchBytes,
+} from "./capacity/jobs.js";
+import type { Allocation } from "./capacity/reservations.js";
+import { MIB } from "./capacity/sizing.js";
 import type { CredentialSource } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
@@ -34,7 +43,7 @@ import {
 import { deriveBaselines } from "./pipeline/baseline-derive.js";
 import { drainBindingQueue as defaultDrainBindingQueue } from "./pipeline/bind-records.js";
 import { updateFintrafficNativeBaselines } from "./pipeline/fintraffic-native.js";
-import { overpassInterpreterUrls } from "./pipeline/osm-import.js";
+import { loadOsmRegions, overpassInterpreterUrls } from "./pipeline/osm-import.js";
 import { resolveOsmMaxspeed } from "./pipeline/osm-maxspeed.js";
 import { rebindOnBoot } from "./pipeline/rebind.js";
 import { createOpenlrClient, type runSource as defaultRunSource } from "./pipeline/run.js";
@@ -413,7 +422,8 @@ export function startScheduler(
   /** The jobs about to run since there is room for them, which the next look leaves alone. */
   const makingUp = new Set<FeedJob>();
   /** The large jobs of the role that found no room, each with what it needs. */
-  const withoutRoom = new Map<string, { needs: RoomNeed; job: Cron }>();
+  type Retry = Cron | (() => Promise<void>);
+  const withoutRoom = new Map<string, { needs: RoomNeed; job: Retry }>();
   // A feed of one poll a day would else wait for tomorrow's, and a weekly rebuild for
   // next week's. The feeds are spread as at a start.
   const stopWaiting = guard?.onLook(() => {
@@ -435,11 +445,13 @@ export function startScheduler(
       const [work, place = "database", bytes = 0] = needs;
       if (guard.holds(work) !== undefined || guard.lacks(place, bytes) !== undefined) continue;
       withoutRoom.delete(name);
-      if (!job.isStopped()) void job.trigger();
+      if (typeof job === "function") {
+        if (!stopped && authority.assured) void job();
+      } else if (!job.isStopped()) void job.trigger();
     }
   });
   /** Whether a large job of the role has the room it needs; one that has not runs once there is. */
-  const reserveJob = async (name: string, job: Cron, ...needs: RoomNeed) => {
+  const reserveJob = async (name: string, job: Retry, ...needs: RoomNeed) => {
     withoutRoom.delete(name);
     try {
       return await guard?.admit(...needs);
@@ -495,28 +507,58 @@ export function startScheduler(
   // Use the same interpreters as the on-demand OpenStreetMap feeds.
   const overpassUrls = () => overpassInterpreterUrls(plan.catalog.credentials);
 
+  // Reserve independently of the graph job. A separately scheduled profile,
+  // speed refresh or baseline run can overlap a poll on either role.
+  const derive = async (
+    kind: Exclude<StorageJob, "graph">,
+    job: Retry,
+    run: (beforeBatch?: BeforeBatch) => Promise<void>,
+  ) => {
+    const estimate = guard ? await jobPlan(maintenanceSql, kind) : undefined;
+    const claim = estimate
+      ? await reserveJob(kind, job, "rebuild", "database", estimate.total)
+      : undefined;
+    if (claim === false) return;
+    try {
+      await run(
+        claim && estimate ? jobCheckpoint(claim, authority, () => estimate.walBytes) : undefined,
+      );
+    } finally {
+      await claim?.release();
+    }
+  };
+
   // Fuses the latest site readings onto the segment spine. Expired and
   // orphaned records are swept by the record jobs.
   const travelTimes = travelTimeRoutingFromEnv();
-  const segmentSpeedJob = schedulerJob(SEGMENT_SPEED_CRON, "segment-speed refresh", async () => {
-    await refreshSegmentSpeed(roleSql, () => new Date().toISOString(), { travelTimes });
-  });
+  const segmentSpeedJob: Cron = schedulerJob(SEGMENT_SPEED_CRON, "segment-speed refresh", () =>
+    derive("speeds", segmentSpeedJob, async (beforeBatch) => {
+      await refreshSegmentSpeed(roleSql, () => new Date().toISOString(), {
+        travelTimes,
+        beforeBatch,
+      });
+    }),
+  );
   coreLog.info(`[scheduler] registered segment-speed refresh (${SEGMENT_SPEED_CRON})`);
   jobs.push(segmentSpeedJob);
 
   if (travelTimes) {
     // A job of its own: matching a national table for the first time takes
     // several runs, and the measured speeds must not wait for any of them.
-    const travelTimeJob = schedulerJob(TRAVEL_TIME_CRON, "travel-time matching", async () => {
-      const { bound, matched, more } = await bindTravelTimeRoutes(maintenanceSql, () =>
-        new Date().toISOString(),
-      );
-      if (bound > 0)
-        coreLog.info(
-          `[scheduler] travel-time matching: ${matched} of ${bound} routes matched` +
-            (more ? ", more to do" : ""),
+    const travelTimeJob: Cron = schedulerJob(TRAVEL_TIME_CRON, "travel-time matching", () =>
+      derive("routes", travelTimeJob, async (beforeBatch) => {
+        const { bound, matched, more } = await bindTravelTimeRoutes(
+          maintenanceSql,
+          () => new Date().toISOString(),
+          { beforeBatch },
         );
-    });
+        if (bound > 0)
+          coreLog.info(
+            `[scheduler] travel-time matching: ${matched} of ${bound} routes matched` +
+              (more ? ", more to do" : ""),
+          );
+      }),
+    );
     coreLog.info(
       `[scheduler] travel times supply routing speeds; registered their matching (${TRAVEL_TIME_CRON})`,
     );
@@ -545,50 +587,59 @@ export function startScheduler(
   });
   jobs.push(releaseJob);
 
-  const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
-    for (const feed of plan.baseline) {
-      if (feed.format !== "fintraffic-tms" || plan.unprovided?.has(feed.id)) continue;
+  const baselineJob: Cron = schedulerJob(BASELINE_CRON, "baseline derivation", () =>
+    derive("baselines", baselineJob, async (beforeBatch) => {
+      const checked =
+        (commit: Work["commit"]): Work["commit"] =>
+        (write) =>
+          commit(async (tx) => {
+            await beforeBatch?.(tx);
+            return write(tx);
+          });
+      for (const feed of plan.baseline) {
+        if (feed.format !== "fintraffic-tms" || plan.unprovided?.has(feed.id)) continue;
+        const readers = importers;
+        const native = await runJob(
+          { ...jobDeps, importers: readers },
+          { feed },
+          ({ fetch, commit }) =>
+            updateFintrafficNativeBaselines(maintenanceSql, feed, {
+              ...(readers ? { importers: readers } : {}),
+              fetch,
+              commit: checked(commit),
+              now: () => new Date(),
+              batchCap: 200,
+            }),
+        );
+        if (native)
+          coreLog.info(`[scheduler] fintraffic native baselines: ${native.updated} updated`);
+      }
+      const { upserted } = await deriveBaselines(maintenanceSql, { beforeBatch });
+      coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
+
+      // Fills sensors that still lack any baseline (native/derived always win —
+      // this only runs after both, so it never clobbers a better method). Off
+      // unless the operator turned it on: the plan then names the sources.
+      const { maxspeedSources, approvals } = plan;
+      if (maxspeedSources.length === 0) return;
       const readers = importers;
-      const native = await runJob(
+      const osm = await runJob(
         { ...jobDeps, importers: readers },
-        { feed },
-        ({ fetch, commit }) =>
-          updateFintrafficNativeBaselines(maintenanceSql, feed, {
+        { name: "@osm-maxspeed" },
+        ({ fetchFor, commit }) =>
+          resolveOsmMaxspeed(maintenanceSql, maxspeedSources, {
             ...(readers ? { importers: readers } : {}),
-            fetch,
-            commit,
-            now: () => new Date(),
+            approvals,
+            fetchFor,
+            commit: checked(commit),
+            now: () => new Date().toISOString(),
             batchCap: 200,
+            overpassUrl: overpassUrls(),
           }),
       );
-      if (native)
-        coreLog.info(`[scheduler] fintraffic native baselines: ${native.updated} updated`);
-    }
-    const { upserted } = await deriveBaselines(maintenanceSql);
-    coreLog.info(`[scheduler] baselines: upserted ${upserted}`);
-
-    // Fills sensors that still lack any baseline (native/derived always win —
-    // this only runs after both, so it never clobbers a better method). Off
-    // unless the operator turned it on: the plan then names the sources.
-    const { maxspeedSources, approvals } = plan;
-    if (maxspeedSources.length === 0) return;
-    const readers = importers;
-    const osm = await runJob(
-      { ...jobDeps, importers: readers },
-      { name: "@osm-maxspeed" },
-      ({ fetchFor, commit }) =>
-        resolveOsmMaxspeed(maintenanceSql, maxspeedSources, {
-          ...(readers ? { importers: readers } : {}),
-          approvals,
-          fetchFor,
-          commit,
-          now: () => new Date().toISOString(),
-          batchCap: 200,
-          overpassUrl: overpassUrls(),
-        }),
-    );
-    if (osm) coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
-  });
+      if (osm) coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
+    }),
+  );
   coreLog.info(`[scheduler] registered nightly baseline derivation (${BASELINE_CRON})`);
   jobs.push(baselineJob);
 
@@ -645,12 +696,16 @@ export function startScheduler(
     jobs.push(pruneJob);
   }
 
-  const deriveProfiles = async () => {
-    const { upserted } = await deriveSegmentProfiles(maintenanceSql, () =>
-      new Date().toISOString(),
-    );
-    coreLog.info(`[scheduler] segment profiles: upserted ${upserted}`);
-  };
+  const deriveProfiles: () => Promise<void> = singleFlight("[scheduler] segment profiles", () =>
+    derive("profiles", deriveProfiles, async (beforeBatch) => {
+      const { upserted } = await deriveSegmentProfiles(
+        maintenanceSql,
+        () => new Date().toISOString(),
+        { beforeBatch },
+      );
+      coreLog.info(`[scheduler] segment profiles: upserted ${upserted}`);
+    }),
+  );
   if (segmentProfileCron) {
     const segmentProfileJob = schedulerJob(
       segmentProfileCron,
@@ -671,41 +726,84 @@ export function startScheduler(
 
   if (segmentCron) {
     const segmentJob: Cron = schedulerJob(segmentCron, "segment rebuild", async () => {
-      const graphBytes = async () => {
-        const [row] = await maintenanceSql<
-          { bytes: string }[]
-        >`SELECT pg_total_relation_size('conditions.osm_road')
-          +pg_total_relation_size('conditions.road_segment') AS bytes`;
-        return workingSet(Math.max(16 * MIB, Number(row?.bytes))).total;
-      };
-      const claim = guard
-        ? await reserveJob("segment rebuild", segmentJob, "rebuild", "database", await graphBytes())
+      const name = "segment rebuild";
+      let peak = guard ? await jobPlan(maintenanceSql, "graph") : undefined;
+      const claim = peak
+        ? await reserveJob(name, segmentJob, "rebuild", "database", peak.total)
         : undefined;
       if (claim === false) return;
+      let scratch: Allocation | undefined;
+      let ready = false;
       try {
+        const regions = loadOsmRegions(process.env);
+        if (guard && regions.length) {
+          const temp = await reserveJob(
+            name,
+            segmentJob,
+            "scratch",
+            "scratch",
+            scratchBytes(regions),
+          );
+          if (temp === false) return;
+          scratch = temp;
+        }
+        const beforeBatch = claim
+          ? jobCheckpoint(claim, authority, () => peak?.walBytes ?? 0)
+          : undefined;
         const readers = importers;
         const counts = await runJob(
           { ...jobDeps, importers: readers },
           { name: "@road-graph" },
-          ({ fetch, gate, permit }) =>
-            runSegmentRebuild(underRole(maintenancePool, authority, permit, claim), {
-              ...(readers ? { importers: readers } : {}),
-              ...(claim ? { recheck: async () => claim.resize(await graphBytes()) } : {}),
-              fetch,
-              gate,
-              now: () => new Date().toISOString(),
-              overpassUrl: overpassUrls(),
-            }),
+          ({ fetch, gate, permit, signal }) =>
+            runSegmentRebuild(
+              underRole(
+                maintenancePool,
+                authority,
+                permit,
+                beforeBatch ? { hold: beforeBatch } : undefined,
+              ),
+              {
+                ...(readers ? { importers: readers } : {}),
+                scratch,
+                signal,
+                beforeBatch,
+                ...(claim
+                  ? {
+                      recheck: async (incoming?: number) => {
+                        const next = await jobPlan(maintenanceSql, "graph", incoming);
+                        if (!peak || next.total > peak.total) peak = next;
+                        await claim.resize(peak.total);
+                      },
+                    }
+                  : {}),
+                fetch,
+                gate,
+                now: () => new Date().toISOString(),
+                overpassUrl: overpassUrls(),
+              },
+            ),
         );
         if (!counts) return;
         coreLog.info(
           `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
             `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
         );
-        if (afterRebuild && counts.graphReady) await deriveProfiles();
+        ready = counts.graphReady;
+      } catch (error) {
+        if (error instanceof NoRoom && error.bytes) {
+          withoutRoom.set(name, {
+            needs:
+              error.place === "scratch"
+                ? ["scratch", "scratch", error.bytes]
+                : ["rebuild", "database", Math.max(peak?.total ?? 0, error.bytes)],
+            job: segmentJob,
+          });
+        }
+        throw error;
       } finally {
-        await claim?.release();
+        await Promise.all([scratch?.release(), claim?.release()]);
       }
+      if (afterRebuild && ready) await deriveProfiles();
     });
     coreLog.info(`[scheduler] registered weekly segment rebuild (${segmentCron})`);
     jobs.push(segmentJob);

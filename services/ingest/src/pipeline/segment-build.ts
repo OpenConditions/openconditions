@@ -1,8 +1,11 @@
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
+import { graphIds } from "./graph-batches.js";
 
 type Sql = postgres.Sql;
 
 export interface BuildSegmentsOptions {
+  beforeBatch?: BeforeBatch;
   /** Build only this region's segments. Omit to loop every distinct `osm_road.region` (the weekly job). */
   region?: string;
 }
@@ -20,13 +23,18 @@ export interface BuildSegmentsResult {
  * stable across rebuilds — required for a border way that gets rebuilt from
  * an overlapping region.
  */
-async function buildRegion(sql: Sql, region: string, now: () => string): Promise<number> {
+async function buildRegion(
+  sql: Sql,
+  region: string,
+  now: () => string,
+  beforeBatch?: BeforeBatch,
+): Promise<number> {
   return sql.begin(async (tx) => {
-    await tx`
-      DELETE FROM conditions.road_segment s USING conditions.osm_road r
-      WHERE r.way_id = s.way_id AND r.region = ${region}`;
-
-    const rows = await tx`
+    let built = 0;
+    const at = now();
+    for await (const ids of graphIds(tx, { region }, beforeBatch)) {
+      await tx`DELETE FROM conditions.road_segment WHERE way_id = ANY(${ids}::bigint[])`;
+      const rows = await tx`
       INSERT INTO conditions.road_segment
         (segment_id, way_id, dir, geom, highway, ref, length_m, min_zoom, free_flow_kph, computed_at)
       SELECT r.way_id || ':' || d.dir,
@@ -38,7 +46,7 @@ async function buildRegion(sql: Sql, region: string, now: () => string): Promise
                WHEN 'motorway_link' THEN 10 WHEN 'trunk_link' THEN 10 WHEN 'primary_link' THEN 10
                ELSE 11
              END,
-             r.maxspeed_kph, ${now()}
+             r.maxspeed_kph, ${at}
       FROM conditions.osm_road r
       CROSS JOIN LATERAL (
         SELECT unnest(CASE
@@ -46,7 +54,7 @@ async function buildRegion(sql: Sql, region: string, now: () => string): Promise
           WHEN r.oneway_reversed THEN ARRAY['b']
           ELSE ARRAY['f'] END) AS dir
       ) d
-      WHERE r.region = ${region}
+      WHERE r.region = ${region} AND r.way_id = ANY(${ids}::bigint[])
       ON CONFLICT (segment_id) DO UPDATE SET
         geom = excluded.geom,
         highway = excluded.highway,
@@ -54,10 +62,10 @@ async function buildRegion(sql: Sql, region: string, now: () => string): Promise
         length_m = excluded.length_m,
         min_zoom = excluded.min_zoom,
         free_flow_kph = excluded.free_flow_kph,
-        computed_at = excluded.computed_at
-      RETURNING segment_id`;
-
-    return rows.length;
+        computed_at = excluded.computed_at`;
+      built += rows.count;
+    }
+    return built;
   });
 }
 
@@ -85,14 +93,15 @@ export async function buildSegments(
 
   let built = 0;
   for (const region of regions) {
-    built += await buildRegion(sql, region, now);
+    built += await buildRegion(sql, region, now, opts?.beforeBatch);
   }
 
-  await sql.begin(
-    (tx) => tx`
-    DELETE FROM conditions.road_segment s
-    WHERE NOT EXISTS (SELECT 1 FROM conditions.osm_road r WHERE r.way_id = s.way_id)`,
-  );
+  await sql.begin(async (tx) => {
+    for await (const ids of graphIds(tx, "orphans", opts?.beforeBatch)) {
+      await tx`DELETE FROM conditions.road_segment s WHERE s.segment_id = ANY(${ids}::text[])
+        AND NOT EXISTS (SELECT 1 FROM conditions.osm_road r WHERE r.way_id = s.way_id)`;
+    }
+  });
 
   return { built };
 }

@@ -129,14 +129,16 @@ export function createRawArchive(
 
   return {
     async capture(meta, body, digest) {
+      let writer: RawPayloadWriter | undefined;
       try {
         if (await seenAgain(meta, digest.sha256)) return;
-        const w = await begin(meta);
-        if (w === undefined) return;
-        w.write(body);
-        await index(meta, digest, await w.commit(digest.sha256));
+        writer = await begin(meta);
+        if (writer === undefined) return;
+        await writer.write(body);
+        await index(meta, digest, await writer.commit(digest.sha256));
       } catch (err) {
         logFailure(meta, err);
+        await writer?.abort().catch(() => {});
       }
     },
     async writer(meta) {

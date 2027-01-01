@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { zstdDecompressSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { digestPayload } from "../digest.js";
 import { DigestTee, fsRawPayloadSink, readRawPayload } from "../payload.js";
 
@@ -22,6 +22,32 @@ describe("digestPayload", () => {
 });
 
 describe("DigestTee", () => {
+  it("abandons a stalled capture and finishes the required stream", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const stalled = vi.fn(() => new Promise<void>(() => {}));
+      const tee = new DigestTee("https://x", {
+        write: stalled,
+        commit: async () => {
+          throw new Error("partial capture");
+        },
+        abort: async () => {},
+      });
+      const seen: Buffer[] = [];
+      const reading = pipeline(Readable.from([BODY, BODY]), tee, async (source) => {
+        for await (const chunk of source) seen.push(chunk as Buffer);
+      });
+      await vi.advanceTimersByTimeAsync(5001);
+      await reading;
+      expect(stalled).toHaveBeenCalledOnce();
+      expect(tee.captureFailed).toBe(true);
+      expect(Buffer.concat(seen)).toEqual(Buffer.concat([BODY, BODY]));
+      expect(tee.digest()).toEqual(digestPayload("https://x", Buffer.concat([BODY, BODY])));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("passes bytes through and yields the buffered digest", async () => {
     const tee = new DigestTee("https://x");
     const seen: Buffer[] = [];
@@ -51,7 +77,7 @@ describe("fsRawPayloadSink", () => {
 
   it("reads back the decoded body of a blob it wrote, and only a key it could have written", async () => {
     const w = await fsRawPayloadSink({ dir }).begin(meta);
-    w.write(BODY);
+    await w.write(BODY);
     const { storageKey } = await w.commit(SHA);
     expect(await readRawPayload(dir, storageKey)).toEqual(BODY);
     await expect(readRawPayload(dir, "../etc/passwd")).rejects.toThrow(/storage key/);
@@ -78,11 +104,35 @@ describe("fsRawPayloadSink", () => {
     ).toEqual([]);
   });
 
+  it("waits for the compressor between slices and commits the full digest", async () => {
+    const writer = await fsRawPayloadSink({ dir }).begin(meta);
+    const body = Buffer.alloc(512 * 1024, 17);
+    const digest = digestPayload(meta.url, body);
+    let outstanding = 0;
+    let peak = 0;
+    const tee = new DigestTee(meta.url, {
+      ...writer,
+      async write(slice) {
+        outstanding += slice.length;
+        peak = Math.max(peak, outstanding);
+        await writer.write(slice);
+        outstanding -= slice.length;
+      },
+    });
+    await pipeline(Readable.from([body]), tee, async (source) => {
+      for await (const _ of source);
+    });
+    expect(peak).toBe(65536);
+    expect(tee.digest()).toEqual(digest);
+    const { storageKey } = await writer.commit(digest.sha256);
+    expect((await readRawPayload(dir, storageKey)).equals(body)).toBe(true);
+  });
+
   it("keeps one blob for an identical payload the same day", async () => {
     const sink = fsRawPayloadSink({ dir });
     for (const expected of [true, false]) {
       const writer = await sink.begin(meta);
-      writer.write(BODY);
+      await writer.write(BODY);
       expect((await writer.commit(SHA)).created).toBe(expected);
     }
     expect(await readdir(join(dir, "nl-ndw-situations", "2026-09-18"))).toEqual([`${SHA}.zst`]);
@@ -90,7 +140,7 @@ describe("fsRawPayloadSink", () => {
 
   it("leaves nothing behind on abort", async () => {
     const writer = await fsRawPayloadSink({ dir }).begin(meta);
-    writer.write(BODY);
+    await writer.write(BODY);
     await writer.abort();
     expect(await readdir(join(dir, "nl-ndw-situations"))).toEqual([]);
   });

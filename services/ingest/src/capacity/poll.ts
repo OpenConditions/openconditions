@@ -14,6 +14,7 @@ import { NoRoom, type StorageGuard } from "./guard.js";
 import { workOf } from "./held-polls.js";
 import { type Capacity, reserveOf } from "./limits.js";
 import { largestPoll, measuredSeries, otherWork, readPollCosts } from "./measured.js";
+import { batchExcess } from "./publication.js";
 import { recurringCosts, transferPeaks } from "./recurring.js";
 import type { Allocation } from "./reservations.js";
 import {
@@ -268,7 +269,16 @@ export async function pollSpace(
         )
           throw held("poll exhausted its acquisition allowance");
       },
-      async hold(tx) {
+      async prepare(decodedBytes, overhead) {
+        checkTime();
+        // An unexpectedly large decoded publication needs the same approval
+        // and trial as a large download. Row overhead and retirements only
+        // affect the database reservation, never a feed's qualification.
+        if (!large && decodedBytes >= LARGE_BYTES) await resize(decodedBytes, true);
+        peak = workingSet(Math.max(charged, decodedBytes + overhead), sample?.wal);
+        await db.resize(peak.total);
+      },
+      async hold(tx, batchBytes) {
         checkTime();
         if (
           large &&
@@ -277,7 +287,11 @@ export async function pollSpace(
         )
           throw held("poll exceeded its acquisition allowance");
         await db.hold(tx);
-        await checkSpace(tx, await currentLimits(tx), 0, work);
+        if (batchBytes !== undefined && batchBytes > peak.stageBytes)
+          throw held("a sealed batch exceeds the reserved staging space");
+        const extra =
+          batchBytes === undefined ? 0 : await batchExcess(tx, permit, batchBytes, peak.walBytes);
+        await checkSpace(tx, await currentLimits(tx), extra, work);
       },
       async finish(tx, terminal: AttemptTerminal, complete) {
         checkTime();

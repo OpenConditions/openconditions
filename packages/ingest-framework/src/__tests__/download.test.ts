@@ -19,6 +19,44 @@ function fakeFetch(map: Record<string, { status?: number; body?: string }>): typ
 }
 
 describe("downloadLargeArtifact", () => {
+  it("cleans up scratch when the job loses authority during sidecar verification", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "oc-scratch-test-"));
+    const job = new AbortController();
+    try {
+      await expect(
+        downloadLargeArtifact("http://x/a.pbf", {
+          tmpDir,
+          signal: job.signal,
+          fetchImpl: async (url, init) => {
+            if (!String(url).endsWith(".md5")) return new Response("abc");
+            job.abort(new Error("job retired"));
+            init?.signal?.throwIfAborted();
+            return new Response(null, { status: 404 });
+          },
+        }),
+      ).rejects.toThrow("job retired");
+      expect(await readdir(tmpDir)).toEqual([]);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+  it("stops a growing artifact before a denied scratch write and removes its directory", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "oc-scratch-test-"));
+    try {
+      await expect(
+        downloadLargeArtifact("http://x/a.pbf", {
+          tmpDir,
+          fetchImpl: fakeFetch({ "http://x/a.pbf": { body: "abcd" } }),
+          beforeWrite: async (bytes) => {
+            if (bytes > 3) throw new Error("scratch full");
+          },
+        }),
+      ).rejects.toThrow("scratch full");
+      expect(await readdir(tmpDir)).toEqual([]);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
   const failures = [
     { status: 404, cancel: () => new Promise<void>(() => {}) },
     { status: 503, cancel: () => Promise.reject(new Error("connection dropped")) },

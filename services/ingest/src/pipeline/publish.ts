@@ -23,6 +23,7 @@ import {
 import { productionRegistry } from "@openconditions/model-registry";
 import type { FlowOutput } from "@openconditions/road-network";
 import {
+  guardWriteBatches,
   LatestCache,
   type LatestCacheWrite,
   openSourcePublication,
@@ -38,6 +39,7 @@ import type postgres from "postgres";
 import { knownCommit } from "../authority/known-commit.js";
 import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
+import { reservePublication } from "../capacity/publication.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import type { Whole } from "./completeness.js";
@@ -290,7 +292,11 @@ async function openPublication(
   const publication = await openSourcePublication(tx, [sourceId]);
   const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
   spentBy(poll.permit).walFrom = row?.lsn ?? null;
-  await spentBy(poll.permit).storage?.hold(tx);
+  const storage = spentBy(poll.permit).storage;
+  if (storage) {
+    await storage.hold(tx);
+    guardWriteBatches(tx, (bytes) => storage.hold(tx, bytes));
+  }
   await session?.begin(tx);
   return publication;
 }
@@ -417,6 +423,7 @@ export async function publishSituations(
     unlocatableRecords?: readonly string[];
   },
 ): Promise<{ summary: WriteSummary; outcome: PublicationOutcome }> {
+  await reservePublication(sql, input.poll.permit, input);
   const situations = input.situations;
   const ids = situations.map((d) => String(d["id"]));
   const { session, whole } = input;
@@ -608,6 +615,7 @@ export async function publishFlows(
     completeSeries?: boolean;
   },
 ): Promise<Published> {
+  await reservePublication(sql, input.poll.permit, input.output);
   const cache = latestCache.begin(src.id);
   const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
@@ -755,6 +763,10 @@ export async function publishFeatures(
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
   },
 ): Promise<Published> {
+  await reservePublication(sql, input.poll.permit, {
+    ...input.output,
+    observationRevisions: input.observationRevisions,
+  });
   const cache = latestCache.begin(src.id);
   const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
@@ -938,6 +950,7 @@ export async function publishReadings(
     warning?: string;
   },
 ): Promise<Published> {
+  await reservePublication(sql, input.poll.permit, input);
   const cache = latestCache.begin(src.id);
   const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);

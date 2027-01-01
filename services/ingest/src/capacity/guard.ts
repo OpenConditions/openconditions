@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { stat, statfs } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { coreLog, createManagedScheduler } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { type Capacity, reserveOf } from "./limits.js";
-import { type Allocation, NoRoom, Reservations, type SharedStorage } from "./reservations.js";
+import {
+  type Allocation,
+  NoRoom,
+  PLACES,
+  Reservations,
+  type SharedStorage,
+} from "./reservations.js";
 import { MAX_FRONTIER_AGE_SEC, maintenanceOf } from "./sizing.js";
 import { databaseLoad } from "./telemetry.js";
 
@@ -23,18 +30,18 @@ import { databaseLoad } from "./telemetry.js";
 export const PRESSURES = ["none", "tight", "full", "critical"] as const;
 export type Pressure = (typeof PRESSURES)[number];
 
-/** The places the service writes to: its database, and the volumes of its raw files and its exports. */
-const PLACES = ["database", "raw", "archive"] as const;
 export type Place = (typeof PLACES)[number];
 
 /** Work that takes room, the most expendable first. */
-export type Work = "capture" | "export" | "rebuild" | "demand" | "readings" | "events" | "bulk";
+export type Work =
+  "capture" | "export" | "rebuild" | "scratch" | "demand" | "readings" | "events" | "bulk";
 
 /** From which pressure of a place on each work stops. */
 const STOPS: Readonly<Record<Work, Partial<Record<Place, Pressure>>>> = {
   capture: { database: "tight", raw: "tight" },
   export: { database: "tight", archive: "tight" },
   rebuild: { database: "tight" },
+  scratch: { scratch: "tight" },
   demand: { database: "tight" },
   readings: { database: "full" },
   bulk: { database: "full" },
@@ -116,9 +123,10 @@ export function roomReader(
       ? ((await tx<{ capacity: Capacity }[]>`SELECT capacity FROM conditions.instance_state`)[0]
           ?.capacity ?? limits())
       : limits();
-    const [raw, archive] = await Promise.all([
+    const [raw, archive, scratch] = await Promise.all([
       volumeRoom(dirs.raw),
       dirs.archive === undefined ? undefined : volumeRoom(dirs.archive),
+      volumeRoom(tmpdir()),
     ]);
     const { databaseBytes } = capacity;
     const database =
@@ -138,6 +146,7 @@ export function roomReader(
     return {
       ...(database === undefined ? {} : { database }),
       raw,
+      scratch,
       ...(archive === undefined ? {} : { archive }),
     };
   };
@@ -247,7 +256,7 @@ export class StorageGuard {
     }));
   }
 
-  /** A synchronous optional stream must reserve its whole allowance before opening. */
+  /** An optional stream must reserve its whole allowance before opening. */
   captureRoom(): number {
     const room = this.#rooms.get("raw");
     return room ? Math.max(0, Math.floor(room.free - BEGINS.tight * room.reserve)) : 0;
@@ -271,6 +280,8 @@ export class StorageGuard {
 
   /** Why work may not go on now; undefined when it may. */
   holds(work: Work): string | undefined {
+    if (work === "rebuild" && (!this.#rooms.has("database") || this.#isStale("database")))
+      return "held: a rebuild needs a database limit and current storage telemetry";
     if (work === "bulk") {
       const database = this.#rooms.get("database");
       if (!database || this.#isStale("database"))
@@ -328,7 +339,7 @@ export class StorageGuard {
           replacing,
         )
         .catch((err: unknown) => {
-          if (err instanceof NoRoom) throw err;
+          if (err instanceof NoRoom) throw new NoRoom(err.message, err.bytes, place);
           coreLog.warn("[storage] reservation failed:", err);
           throw new NoRoom(`held: nobody could look at the room of the ${place}`, size);
         });

@@ -1,5 +1,5 @@
 import { templateHash, templateOf } from "@openconditions/core";
-import { type Sql, writeBatches } from "./bulk.js";
+import { type Sql, serializeBatch, writeBatches } from "./bulk.js";
 import type { Latest, Rec, SeriesTurnover } from "./observation-rows.js";
 
 export interface Sample {
@@ -79,7 +79,12 @@ async function pinBatch(tx: Sql, samples: Sample[], turnover?: SeriesTurnover): 
        )
        SELECT i, id::text,0 AS bytes FROM held UNION ALL
        SELECT i, id::text,bytes FROM incoming JOIN added USING (series_id, template_hash, receipt_id)`,
-    [JSON.stringify(batch.map(({ rows: _rows, ...version }, i) => ({ i, ...version })))],
+    [
+      await serializeBatch(
+        tx,
+        batch.map(({ rows: _rows, ...version }, i) => ({ i, ...version })),
+      ),
+    ],
   );
   if (ids.length !== batch.length) throw new Error("Missing observation descriptor");
   for (const { i, id, bytes } of ids) {

@@ -4,6 +4,7 @@ import {
   insertInto,
   type PublishedTable,
   type Sql,
+  serializeBatch,
   updateIn,
   upsertClause,
   type Written,
@@ -196,7 +197,13 @@ export async function moveDeadlines(
           WHERE r.${key} = n.key AND r.source_id = $2
             AND (r.expires_at IS DISTINCT FROM n.expires_at
               OR r.${json} #>> '{freshness,expiresAt}' IS DISTINCT FROM n.expires_text)`,
-        [JSON.stringify(batch.map((d) => ({ key: d.key, expires_at: d.expiresAt }))), sourceId],
+        [
+          await serializeBatch(
+            publication.tx,
+            batch.map((d) => ({ key: d.key, expires_at: d.expiresAt })),
+          ),
+          sourceId,
+        ],
       );
       count += moved.count;
     }

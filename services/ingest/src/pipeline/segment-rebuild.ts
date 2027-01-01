@@ -1,14 +1,19 @@
 import { coreLog } from "@openconditions/core/server";
 import { type DispatchGate, downloadLargeArtifact } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { NoRoom } from "../capacity/guard.js";
+import { scratchBytes, scratchWriter } from "../capacity/jobs.js";
+import type { Allocation } from "../capacity/reservations.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { activateRoadGraph, beginRoadGraphRebuild } from "./graph-state.js";
 import {
   autoOsmSource,
+  type ImportOsmRoadsDeps,
   importOsmRoads,
   loadOsmRegions,
   overpassSource,
   pbfExtractSource,
+  withStagedRoads,
 } from "./osm-import.js";
 import { rebindAll } from "./rebind.js";
 import { buildSegments } from "./segment-build.js";
@@ -38,7 +43,10 @@ interface SegmentRebuildSteps {
 export interface RunSegmentRebuildDeps {
   importers?: ImporterRunner;
   /** Recheck a growing graph before each subsequent write stage. */
-  recheck?: () => Promise<void>;
+  recheck?: (incoming?: number) => Promise<void>;
+  scratch?: Allocation;
+  signal?: AbortSignal;
+  beforeBatch?: (tx: postgres.TransactionSql) => Promise<void>;
   fetch: typeof fetch;
   /** What the extract downloads have to pass, which open a transport of their own. */
   gate?: DispatchGate;
@@ -76,48 +84,57 @@ export async function runSegmentRebuild(
 ): Promise<RunSegmentRebuildResult> {
   // Reject malformed configuration before invalidating a previously usable graph.
   const regions = loadOsmRegions(process.env);
-  try {
+  const signal = deps.signal ?? new AbortController().signal;
+  const beforeWrite = deps.scratch ? scratchWriter(deps.scratch, signal) : undefined;
+  const input: ImportOsmRoadsDeps = {
+    source: autoOsmSource(
+      overpassSource(deps.fetch, deps.overpassUrl, deps.importers),
+      pbfExtractSource({
+        importers: deps.importers,
+        signal,
+        beforeWrite,
+        download: async (url) => {
+          await deps.scratch?.resize(scratchBytes(regions));
+          return downloadLargeArtifact(url, { dispatch: deps.gate, signal, beforeWrite });
+        },
+        logger: { info: (m) => coreLog.info(m) },
+      }),
+    ),
+    now: deps.now,
+    regions,
+    beforeBatch: deps.beforeBatch,
+  };
+  let invalidated = false;
+  async function replace(roads: ImportOsmRoadsDeps) {
+    signal.throwIfAborted();
     await beginRoadGraphRebuild(sql);
-  } catch (err) {
-    coreLog.error("[ingest] segment-rebuild: could not invalidate active graph:", err);
-    return { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
+    invalidated = true;
+    if (regions.length === 0) throw new Error("SEGMENT_REGIONS is empty");
+    return deps.steps?.importOsmRoads ? deps.steps.importOsmRoads(sql) : importOsmRoads(sql, roads);
   }
-  if (regions.length === 0) {
-    coreLog.warn(
-      "[ingest] segment-rebuild: SEGMENT_REGIONS is empty; graph coverage is not configured",
-    );
-    return { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
-  }
-  const importStep =
-    deps.steps?.importOsmRoads ??
-    ((s: Sql) =>
-      importOsmRoads(s, {
-        // Per-region source selection: regions with `pbfUrls` use the PBF-extract
-        // source (deterministic, complete), the rest use Overpass. No fallback.
-        source: autoOsmSource(
-          overpassSource(deps.fetch, deps.overpassUrl, deps.importers),
-          pbfExtractSource({
-            ...(deps.importers ? { importers: deps.importers } : {}),
-            download: (url) => downloadLargeArtifact(url, deps.gate ? { dispatch: deps.gate } : {}),
-            logger: { info: (m) => coreLog.info(m) },
-          }),
-        ),
-        now: deps.now,
-        regions,
-      }));
-  const buildStep = deps.steps?.buildSegments ?? ((s: Sql) => buildSegments(s, deps.now));
+  const buildStep =
+    deps.steps?.buildSegments ??
+    ((s: Sql) => buildSegments(s, deps.now, { beforeBatch: deps.beforeBatch }));
   const encodeStep = deps.steps?.encodeSegmentOpenlr ?? ((s: Sql) => encodeSegmentOpenlr(s));
-  const matchStep = deps.steps?.matchSensors ?? ((s: Sql) => matchSensors(s, deps.now));
+  const matchStep =
+    deps.steps?.matchSensors ??
+    ((s: Sql) => matchSensors(s, deps.now, { beforeBatch: deps.beforeBatch }));
   const rebindStep = deps.steps?.rebindAll ?? ((s: Sql) => rebindAll(s, { now: deps.now }));
 
   let imported = 0;
   let importComplete = false;
   try {
-    const result = await importStep(sql);
+    const result =
+      beforeWrite && deps.recheck
+        ? await withStagedRoads(input, beforeWrite, deps.recheck, replace)
+        : await replace(input);
     imported = result.imported;
     importComplete = !result.failedRegions || result.failedRegions.length === 0;
   } catch (err) {
+    if (err instanceof NoRoom || signal.aborted) throw err;
     coreLog.error("[ingest] segment-rebuild: osm-import failed:", err);
+    if (!invalidated || !regions.length)
+      return { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
   }
 
   await deps.recheck?.();
@@ -131,6 +148,7 @@ export async function runSegmentRebuild(
     built = result.built;
     buildComplete = true;
   } catch (err) {
+    if (err instanceof NoRoom || signal.aborted) throw err;
     coreLog.error("[ingest] segment-rebuild: segment-build failed:", err);
   }
 
@@ -140,6 +158,7 @@ export async function runSegmentRebuild(
     const result = await encodeStep(sql);
     encoded = result.encoded;
   } catch (err) {
+    if (err instanceof NoRoom || signal.aborted) throw err;
     coreLog.error("[ingest] segment-rebuild: openlr-encode failed:", err);
   }
 
@@ -152,6 +171,7 @@ export async function runSegmentRebuild(
     await activateRoadGraph(sql, { now: deps.now });
     graphReady = true;
   } catch (err) {
+    if (err instanceof NoRoom || signal.aborted) throw err;
     coreLog.error("[ingest] segment-rebuild: sensor-match failed:", err);
   }
 
@@ -162,6 +182,7 @@ export async function runSegmentRebuild(
     const result = await rebindStep(sql);
     rebound = result.rebound;
   } catch (err) {
+    if (err instanceof NoRoom || signal.aborted) throw err;
     coreLog.error("[ingest] segment-rebuild: rebind failed:", err);
   }
 

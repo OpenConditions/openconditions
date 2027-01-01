@@ -139,7 +139,7 @@ describe("a purge of raw files", () => {
     const archive = createRawArchive(sql, { dir: primary });
     const body = Buffer.from("before");
     const writer = (await archive.writer(meta))!;
-    writer.write(body);
+    await writer.write(body);
     await sql`UPDATE conditions.source_poll_attempt SET outcome = 'running'`;
     await erase();
     await liftRecord(sql, ERASED.id);
@@ -291,7 +291,7 @@ describe("a purge of raw files", () => {
     const archive = createRawArchive(sql, { dir: primary });
     const body = Buffer.from("streamed");
     const writer = await archive.writer(meta);
-    writer!.write(body);
+    await writer!.write(body);
     await deny();
     expect(pendingRoles((await purge(primary, "primary")).pending)).toEqual(["heavy"]);
     await archive.finish(meta, writer!, digestPayload(url, body));

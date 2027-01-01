@@ -49,6 +49,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "observation_rollup_daily",
   "observation_rollup_hourly",
   "observation_rollup_progress",
+  "observation_turnover",
   "offer",
   "offer_revision",
   "on_demand_fetch",

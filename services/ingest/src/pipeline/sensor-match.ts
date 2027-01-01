@@ -1,6 +1,7 @@
 import type { SpineSegment } from "@openconditions/road-network";
 import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
 import {
   MAX_CANDIDATES,
   matchSite,
@@ -11,6 +12,7 @@ import {
 export interface MatchSensorsOptions {
   /** Maximum separation in metres anywhere along the measured extent. */
   maxOffsetM?: number;
+  beforeBatch?: BeforeBatch;
 }
 
 export interface MatchSensorsResult {
@@ -60,6 +62,7 @@ async function stageMatches(
   tx: postgres.TransactionSql,
   radius: number,
   now: string,
+  beforeBatch?: BeforeBatch,
 ): Promise<number> {
   await tx`CREATE TEMP TABLE sensor_matches (LIKE conditions.sensor_segment INCLUDING INDEXES) ON COMMIT DROP`;
   await tx`DELETE FROM conditions.sensor_match_failure`;
@@ -121,6 +124,7 @@ async function stageMatches(
           matched_at: now,
         });
     }
+    await beforeBatch?.(tx);
     if (failures.length) await tx`INSERT INTO conditions.sensor_match_failure ${tx(failures)}`;
     if (rows.length) await tx`INSERT INTO sensor_matches ${tx(rows)}`;
   }
@@ -139,7 +143,7 @@ export async function matchSensors(
   if (!Number.isFinite(radius) || radius < 0) throw new RangeError("Invalid sensor offset");
   return deriving(sql, async (tx) => {
     await tx`LOCK TABLE conditions.sensor_segment IN SHARE ROW EXCLUSIVE MODE`;
-    const matched = await stageMatches(tx, radius, now());
+    const matched = await stageMatches(tx, radius, now(), opts?.beforeBatch);
     // Let in-flight rollups finish before swapping the bindings. Otherwise a
     // refresh using the old snapshot could put the retired speeds back.
     // A speed refresh can hold its read lock longer than the maintenance
@@ -147,6 +151,7 @@ export async function matchSensors(
     await tx`SET LOCAL lock_timeout = '2min'`;
     await tx`LOCK TABLE conditions.sensor_segment IN ACCESS EXCLUSIVE MODE`;
     await tx`SET LOCAL lock_timeout TO DEFAULT`;
+    await opts?.beforeBatch?.(tx);
     // A vanished subject may no longer have a source to look up. In that case
     // invalidate all sensor contributions on the affected segment.
     await tx`WITH retired AS (

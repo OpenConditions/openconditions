@@ -11,6 +11,8 @@ import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.j
 import { envInt } from "./env-number.js";
 
 const GB = 1024 * 1024 * 1024;
+export const artifactByteLimit = (env = process.env) =>
+  envInt(env, "OPENCONDITIONS_DOWNLOAD_MAX_BYTES", 8 * GB);
 
 /**
  * The URL's last path segment when it's a plain filename (letters, digits,
@@ -37,6 +39,9 @@ export interface DownloadArtifactDeps {
   fetchImpl?: typeof fetch;
   /** What every request, redirect hops included, has to pass before it is sent. */
   dispatch?: DispatchGate;
+  signal?: AbortSignal;
+  /** Reserve space for the next chunk before any of it reaches the file. */
+  beforeWrite?: (bytes: number) => Promise<void>;
   /** Max streamed bytes. Default `OPENCONDITIONS_DOWNLOAD_MAX_BYTES` or 8GB. */
   maxBytes?: number;
   /** Overall download timeout (ms). Default `OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS` or 30 min. */
@@ -69,7 +74,7 @@ export async function downloadLargeArtifact(
   deps: DownloadArtifactDeps = {},
 ): Promise<DownloadedArtifact> {
   const env = deps.env ?? process.env;
-  const maxBytes = deps.maxBytes ?? envInt(env, "OPENCONDITIONS_DOWNLOAD_MAX_BYTES", 8 * GB);
+  const maxBytes = deps.maxBytes ?? artifactByteLimit(env);
   const timeoutMs =
     deps.timeoutMs ?? envInt(env, "OPENCONDITIONS_DOWNLOAD_TIMEOUT_MS", 30 * 60_000);
   // The guard's own deadline is a feed fetch's minute: an artifact gets its own.
@@ -88,29 +93,39 @@ export async function downloadLargeArtifact(
   const path = join(dir, safeBasename(url));
 
   const controller = new AbortController();
+  const signal = deps.signal
+    ? AbortSignal.any([controller.signal, deps.signal])
+    : controller.signal;
   const timer = setTimeout(
     () => controller.abort(new Error(`download timed out after ${timeoutMs}ms`)),
     timeoutMs,
   );
   const hash = createHash("md5");
   try {
-    const res = await fetchImpl(url, { signal: controller.signal });
+    const res = await fetchImpl(url, { signal });
     if (!res.ok) {
       void res.body?.cancel().catch(() => {});
       throw new Error(`download failed for ${url}: HTTP ${res.status}`);
     }
     if (!res.body) throw new Error(`download for ${url} returned no body`);
+    let received = 0;
     const hasher = new Transform({
       transform(chunk, _enc, cb) {
+        received += chunk.length;
+        if (received > maxBytes) {
+          cb(new Error(`download exceeded ${maxBytes} bytes`));
+          return;
+        }
         hash.update(chunk);
-        cb(null, chunk);
+        if (deps.beforeWrite) deps.beforeWrite(chunk.length).then(() => cb(null, chunk), cb);
+        else cb(null, chunk);
       },
     });
     await pipeline(
       Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
       hasher,
       createWriteStream(path),
-      { signal: controller.signal },
+      { signal },
     );
   } catch (err) {
     await rm(dir, { recursive: true, force: true });
@@ -120,15 +135,16 @@ export async function downloadLargeArtifact(
   }
 
   const md5 = hash.digest("hex");
-  const bytes = (await stat(path)).size;
-
   try {
-    await verifyMd5Sidecar(url, md5, fetchImpl);
+    const bytes = (await stat(path)).size;
+    signal.throwIfAborted();
+    await verifyMd5Sidecar(url, md5, fetchImpl, signal);
+    signal.throwIfAborted();
+    return { path, dir, bytes, md5 };
   } catch (err) {
     await rm(dir, { recursive: true, force: true });
     throw err;
   }
-  return { path, dir, bytes, md5 };
 }
 
 /**
@@ -141,10 +157,11 @@ async function verifyMd5Sidecar(
   url: string,
   actualMd5: string,
   fetchImpl: typeof fetch,
+  signal: AbortSignal,
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetchImpl(`${url}.md5`);
+    res = await fetchImpl(`${url}.md5`, { signal });
   } catch {
     return; // sidecar unreachable — nothing to verify against
   }

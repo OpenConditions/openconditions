@@ -1,6 +1,7 @@
 import { CONTRIBUTOR_RECEIPT_VERSION, noneWithheld } from "@openconditions/core";
 import { deriving, histogramPercentileKph } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { BeforeBatch } from "../capacity/jobs.js";
 
 type Sql = postgres.Sql;
 
@@ -43,7 +44,12 @@ const BASELINE_BATCH_SITES = 1000;
  */
 export async function deriveBaselines(
   sql: Sql,
-  opts: { windowDays?: number; minSamples?: number; batchSites?: number } = {},
+  opts: {
+    windowDays?: number;
+    minSamples?: number;
+    batchSites?: number;
+    beforeBatch?: BeforeBatch;
+  } = {},
 ): Promise<{ upserted: number }> {
   const windowDays = opts.windowDays ?? BASELINE_WINDOW_DAYS;
   const minSamples = opts.minSamples ?? 30;
@@ -62,9 +68,9 @@ export async function deriveBaselines(
     const keys = sites.slice(i, i + batchSites).map((s) => s.subject_key);
     // Keep an explicit series_id filter so a batch can probe the primary key
     // instead of scanning the entire rollup for its join.
-    const rows = await deriving(
-      sql,
-      (tx) => tx<{ subject_key: string }[]>`
+    const rows = await deriving(sql, async (tx) => {
+      await opts.beforeBatch?.(tx);
+      return tx<{ subject_key: string }[]>`
       WITH series AS MATERIALIZED (
         SELECT series_id, subject_key, source_id AS source, location_changed_at,
                md5((template->'location')::text) AS location_hash
@@ -152,8 +158,8 @@ export async function deriveBaselines(
         contributor_receipt_ids = EXCLUDED.contributor_receipt_ids,
         lineage_complete = EXCLUDED.lineage_complete,
         permission_licenses = EXCLUDED.permission_licenses, contributing = EXCLUDED.contributing
-      RETURNING subject_key`,
-    );
+      RETURNING subject_key`;
+    });
     upserted += rows.length;
   }
   return { upserted };

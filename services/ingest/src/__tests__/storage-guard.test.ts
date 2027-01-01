@@ -1,6 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { digestPayload } from "@openconditions/ingest-framework";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NoRoom,
@@ -12,13 +14,16 @@ import {
 } from "../capacity/guard.js";
 import { guardedArchive } from "../capacity/guarded-archive.js";
 import { heldPoll } from "../capacity/held-polls.js";
+import { scratchWriter } from "../capacity/jobs.js";
 import { FeedJob } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
 import type { RunResult } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
+import { throughTee } from "../pipeline/teed-body.js";
 import type { RawArchive } from "../raw/archive.js";
+import { archivingTee } from "../raw/stream-tee.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
@@ -69,6 +74,41 @@ describe("the pressure of a place", () => {
 });
 
 describe("what stops for want of room", () => {
+  it("rechecks a growing scratch file before the next window and stops even within a window on cancellation", async () => {
+    const mib = 2 ** 20;
+    rooms = { scratch: { free: 64 * mib, reserve: 16 * mib } };
+    const claim = await guard.admit("scratch", "scratch", 16 * mib);
+    const abort = new AbortController();
+    const write = scratchWriter(claim!, abort.signal);
+    try {
+      await write(16 * mib);
+      rooms.scratch = { free: 30 * mib, reserve: 16 * mib };
+      await expect(write(1)).rejects.toThrow(NoRoom);
+      await expect(write(1)).rejects.toThrow(NoRoom);
+      rooms.scratch = { free: 64 * mib, reserve: 16 * mib };
+      await write(1);
+      abort.abort(new Error("job retired"));
+      await expect(write(1)).rejects.toThrow("job retired");
+    } finally {
+      await claim!.release();
+    }
+    await guard.look();
+    expect(guard.places()[0]?.free).toBe(64 * mib);
+  });
+
+  it("charges scratch to its actual device and keeps the control reserve available", async () => {
+    const shared = { volume: "tmp", free: 300, reserve: 100 };
+    rooms = { database: { free: 300, reserve: 100 }, scratch: shared, raw: shared };
+    const scratch = await guard.admit("scratch", "scratch", 150);
+    await expect(guard.admit("capture", "raw", 100)).rejects.toThrow(NoRoom);
+    const event = await guard.admit("events", "database", 240);
+    await event!.release();
+    await scratch!.release();
+    await expect(guard.admit("capture", "raw", 100)).resolves.toBeDefined();
+    rooms.scratch = { volume: "other", free: 110, reserve: 100 };
+    await expect(guard.admit("scratch", "scratch", 1)).rejects.toThrow(NoRoom);
+  });
+
   it("holds the first allocation through refresh and only settles its own once", async () => {
     const mib = 2 ** 20;
     rooms = { database: { free: 300 * mib, reserve: 100 * mib } };
@@ -203,6 +243,66 @@ it("aborts every request of a fan-out if a streaming storage recheck fails", asy
 });
 
 describe("a raw file", () => {
+  it("bounds each simultaneous capture and drops a failed sink without losing the digest", async () => {
+    rooms = { raw: { free: 8 * GB, reserve: GB } };
+    await guard.look();
+    const body = Buffer.alloc(512 * 1024, 17);
+    const indexed: string[] = [];
+    let backing = 0,
+      queued = 0,
+      peak = 0;
+    const guarded = guardedArchive(
+      {
+        capture: async () => {},
+        writer: async (meta) => ({
+          async write(chunk) {
+            backing = Math.max(backing, chunk.buffer.byteLength);
+            queued += chunk.length;
+            peak = Math.max(peak, queued);
+            await new Promise<void>((done) => setImmediate(done));
+            queued -= chunk.length;
+            if (meta.tier === "reference") throw new Error("capture withdrawn");
+          },
+          async commit() {
+            indexed.push(meta.tier);
+            return { created: true, storageKey: "key", bytesStored: 1 };
+          },
+          async abort() {},
+        }),
+        async finish(_meta, writer, digest) {
+          if (digest) await writer.commit(digest.sha256);
+          else await writer.abort();
+        },
+      },
+      guard,
+    );
+    await Promise.all(
+      (["reference", "observation"] as const).map(async (tier) => {
+        const tee = await archivingTee(guarded, {
+          sourceId: "nl-ndw-flow",
+          tier,
+          fetchedAt: new Date(),
+          fetchId: 1,
+        })(tier);
+        const result = await throughTee(
+          tee,
+          async () => Readable.from([body]),
+          async (chunks) => {
+            let bytes = 0;
+            for await (const chunk of chunks) bytes += chunk.length;
+            return bytes;
+          },
+        );
+        expect(result).toEqual({ result: body.length, payload: digestPayload(tier, body) });
+      }),
+    );
+    expect(peak).toBeLessThanOrEqual(2 * 65536);
+    expect(backing).toBeLessThanOrEqual(65536);
+    expect(queued).toBe(0);
+    expect(indexed).toEqual(["observation"]);
+    await guard.look();
+    expect(guard.captureRoom()).toBe(6 * GB);
+  });
   it("shares the archive volume while capturing and releases even a failed write", async () => {
     const volume = { free: 300_000, reserve: 100_000, volume: "same-device" };
     rooms = { raw: volume, archive: volume };
@@ -351,6 +451,7 @@ describe("the room that is read", () => {
       const undeclared = await read();
       expect(undeclared.database).toBeUndefined();
       expect(undeclared.raw?.free).toBeGreaterThan(0);
+      expect(undeclared.scratch?.volume).toBe(undeclared.raw?.volume);
       expect(undeclared).not.toHaveProperty("archive");
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const away = (async () => {

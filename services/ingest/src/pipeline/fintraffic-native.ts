@@ -15,6 +15,7 @@ import type postgres from "postgres";
 import { assertPermitted } from "../acquisition/permit.js";
 import type { JobWork } from "../authority/auxiliary.js";
 import { WorkSuperseded } from "../authority/permit.js";
+import { NoRoom } from "../capacity/guard.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -184,7 +185,7 @@ export async function updateFintrafficNativeBaselines(
         });
       }
     } catch (err) {
-      if (err instanceof WorkSuperseded) throw err;
+      if (err instanceof WorkSuperseded || err instanceof NoRoom) throw err;
       coreLog.warn(`[ingest] fintraffic native: station ${stationId} failed:`, err);
     }
   }

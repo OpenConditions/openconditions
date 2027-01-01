@@ -400,3 +400,29 @@ it("uses thirty moving reports for p85 even when shorter intervals change the re
   await seedSpeedHour(sql, "src", site, [101, 101, 101, 101, 101, 0], last);
   expect(await baseline()).toEqual([]);
 });
+
+it("rolls back earlier profile retirements when a later batch loses its room", async () => {
+  await sql`INSERT INTO conditions.segment_profile
+    (segment_id,from_fraction,to_fraction,dow,tod_hour,speed_kph,sample_count,computed_at)
+    SELECT 'absent-'||i,0,1,1,1,50,20,now() FROM generate_series(1,513) AS t(i)`;
+  let batches = 0;
+  await expect(
+    deriveSegmentProfiles(sql, () => NOW, {
+      beforeBatch: async (tx) => {
+        if (++batches === 2) {
+          const [row] =
+            await tx`SELECT count(*)::int AS n FROM conditions.segment_profile WHERE segment_id LIKE 'absent-%'`;
+          expect(row!.n).toBeLessThan(513);
+          throw new Error("storage withdrawn");
+        }
+      },
+    }),
+  ).rejects.toThrow("storage withdrawn");
+  expect(
+    await sql`SELECT 1 FROM conditions.segment_profile WHERE segment_id LIKE 'absent-%'`,
+  ).toHaveLength(513);
+  await deriveSegmentProfiles(sql, () => NOW);
+  expect(
+    await sql`SELECT 1 FROM conditions.segment_profile WHERE segment_id LIKE 'absent-%'`,
+  ).toHaveLength(0);
+});

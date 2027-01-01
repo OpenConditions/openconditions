@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { coreLog } from "@openconditions/core/server";
 import {
   downloadLargeArtifact,
@@ -10,11 +12,12 @@ import {
 import { OSM_WAY_VERSION, type OsmWay } from "@openconditions/road-network";
 import { OSM_OVERPASS_WAYS } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
+import { NoRoom } from "../capacity/guard.js";
 import { deploymentSetting } from "../credentials/deployment.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
-import { chunk } from "./chunk.js";
+import { graphIds } from "./graph-batches.js";
 import { loadHighwayClasses, overpassHighwayRegex } from "./highway-classes.js";
 import { pbfToWays } from "./osmium.js";
 
@@ -201,6 +204,8 @@ export function overpassSource(
 }
 
 export interface PbfExtractSourceDeps {
+  beforeWrite?: (bytes: number) => Promise<void>;
+  signal?: AbortSignal;
   importers?: ImporterRunner;
   /** Test seam: download an artifact to a temp file. Production uses `downloadLargeArtifact`. */
   download?: (url: string) => Promise<{ path: string; dir: string }>;
@@ -241,6 +246,8 @@ export function pbfExtractSource(deps: PbfExtractSourceDeps = {}): OsmWaySource 
               ? await extract(dl.path, region.bbox, dl.dir)
               : await pbfToWays(dl.path, region.bbox, dl.dir, {
                   highwayClasses: region.highwayClasses,
+                  beforeWrite: deps.beforeWrite,
+                  signal: deps.signal,
                   ...(deps.importers ? { importers: deps.importers } : {}),
                 });
           deps.logger?.info?.(
@@ -268,6 +275,8 @@ export function autoOsmSource(overpass: OsmWaySource, pbf: OsmWaySource): OsmWay
 
 export interface ImportOsmRoadsDeps {
   source: OsmWaySource;
+  prepared?: ReadonlyMap<string, PreparedRegion>;
+  beforeBatch?: (tx: postgres.TransactionSql) => Promise<void>;
   now: () => string;
   regions: OsmRegion[];
   /**
@@ -321,6 +330,72 @@ function osmRoadRowOf(way: OsmWay, region: OsmRegion, importedAt: string): OsmRo
   };
 }
 
+interface PreparedRegion {
+  count: number;
+  batches: AsyncIterable<OsmRoadRow[]> | Iterable<OsmRoadRow[]>;
+}
+
+async function prepareRegion(deps: ImportOsmRoadsDeps, region: OsmRegion): Promise<PreparedRegion> {
+  // Dedupe before counting coverage or splitting a border way across statements.
+  const ways = new Map<number, OsmWay>();
+  for (const way of await deps.source.fetchRegion(region)) ways.set(way.wayId, way);
+  const at = deps.now();
+  function* batches() {
+    let batch: OsmRoadRow[] = [];
+    for (const way of ways.values()) {
+      batch.push(osmRoadRowOf(way, region, at));
+      if (batch.length === CHUNK_SIZE) {
+        yield batch;
+        batch = [];
+      }
+    }
+    if (batch.length) yield batch;
+  }
+  return { count: ways.size, batches: batches() };
+}
+
+/** Keep only one decoded region in memory while pricing the whole replacement.
+ * No network request or capacity increase runs inside a graph transaction. */
+export async function withStagedRoads<T>(
+  deps: ImportOsmRoadsDeps,
+  beforeWrite: (bytes: number) => Promise<void>,
+  admit: (incoming: number) => Promise<void>,
+  run: (staged: ImportOsmRoadsDeps) => Promise<T>,
+  root = tmpdir(),
+): Promise<T> {
+  const dir = await mkdtemp(join(root, "oc-roads-"));
+  const prepared = new Map<string, PreparedRegion>();
+  let incoming = 0,
+    next = 0;
+  try {
+    for (const region of deps.regions) {
+      const { count, batches } = await prepareRegion(deps, region);
+      const paths: string[] = [];
+      for await (const batch of batches) {
+        const data = JSON.stringify(batch);
+        const bytes = Buffer.byteLength(data);
+        // Price the actual provenance and coordinates, both directed copies
+        // of a two-way road and each row's index/metadata allowance.
+        incoming += bytes;
+        for (const row of batch)
+          incoming += 1024 + (row.oneway ? 1 : 2) * (1024 + Buffer.byteLength(row.geometry_json));
+        await beforeWrite(bytes + 4096);
+        const path = join(dir, String(next++));
+        await writeFile(path, data, { flag: "wx" });
+        paths.push(path);
+      }
+      async function* read() {
+        for (const path of paths) yield JSON.parse(await readFile(path, "utf8")) as OsmRoadRow[];
+      }
+      prepared.set(region.id, { count, batches: read() });
+    }
+    await admit(incoming);
+    return await run({ ...deps, prepared });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Bulk-imports each region's OSM highway ways into `conditions.osm_road`: for
  * every region, fetch via `deps.source`, then swap that region's rows in one
@@ -346,13 +421,8 @@ export async function importOsmRoads(
   const failedRegions: string[] = [];
   for (const region of deps.regions) {
     try {
-      // A border way may occur in multiple extracts. Count it once for coverage
-      // and never send the same conflict key twice in one INSERT. Last input wins.
-      const ways = new Map<number, OsmWay>();
-      for (const way of await deps.source.fetchRegion(region)) ways.set(way.wayId, way);
-      const importedAt = deps.now();
-      const rows = Array.from(ways.values(), (way) => osmRoadRowOf(way, region, importedAt));
-
+      const { count, batches } =
+        deps.prepared?.get(region.id) ?? (await prepareRegion(deps, region));
       await sql.begin(async (tx) => {
         // Undercoverage guard: throwing here rolls back the transaction BEFORE
         // the DELETE, so the previous spine is preserved intact. The per-region
@@ -362,16 +432,20 @@ export async function importOsmRoads(
           const [prev] = await tx<{ count: number }[]>`
             SELECT count(*)::int AS count FROM conditions.osm_road WHERE region = ${region.id}`;
           const oldCount = prev?.count ?? 0;
-          if (oldCount > 0 && rows.length < swapThreshold * oldCount) {
+          if (oldCount > 0 && count < swapThreshold * oldCount) {
             throw new Error(
-              `region ${region.id}: refusing swap — new ${rows.length} ways < ` +
+              `region ${region.id}: refusing swap — new ${count} ways < ` +
                 `${swapThreshold} × previous ${oldCount} (undercoverage guard; ` +
                 `set force to override for a genuine road-network change)`,
             );
           }
         }
-        await tx`DELETE FROM conditions.osm_road WHERE region = ${region.id}`;
-        for (const batch of chunk(rows, CHUNK_SIZE)) {
+        for await (const ids of graphIds(tx, { region: region.id }, deps.beforeBatch)) {
+          await tx`DELETE FROM conditions.osm_road WHERE region = ${region.id}
+                   AND way_id = ANY(${ids}::bigint[])`;
+        }
+        for await (const batch of batches) {
+          await deps.beforeBatch?.(tx);
           await tx`
             INSERT INTO conditions.osm_road
               (way_id, geom, highway, oneway, oneway_reversed, ref, name, maxspeed_kph, region,
@@ -399,9 +473,10 @@ export async function importOsmRoads(
               imported_at = excluded.imported_at`;
         }
       });
-      imported += rows.length;
+      imported += count;
       succeededRegions.push(region.id);
     } catch (err) {
+      if (err instanceof NoRoom) throw err;
       failedRegions.push(region.id);
       coreLog.warn(`[ingest] osm-import: region ${region.id} failed:`, err);
     }
