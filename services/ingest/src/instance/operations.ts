@@ -25,6 +25,7 @@ import {
   configurationFileSchema,
   InvalidChange,
 } from "./configuration.js";
+import { readStandings } from "./consumers.js";
 import { type Actor, type Decision, findDecision, recordDecision } from "./decisions.js";
 import { exportOf } from "./export.js";
 import { type Intake, takeBundle } from "./intake.js";
@@ -124,7 +125,8 @@ export class InstanceOperations {
     change: Change,
     accepted?: ReadonlySet<string>,
   ): Promise<{ basis: Basis; prepared: Prepared; preview: Preview }> {
-    const basis = await readBasis(this.ctx);
+    const read = await readBasis(this.ctx);
+    const basis = { ...read, standings: await standingsFor(this.ctx.sql, read, change) };
     const target = await this.#target(basis, change);
     const offers = new Map(
       listedReleases(basis.trust).map(({ sequence, digest }) => [sequence, { digest, bytes: 0 }]),
@@ -336,6 +338,10 @@ export class InstanceOperations {
     });
   }
 }
+
+/** What a decision on `change` has to know of the feeds it touches. */
+const standingsFor = (sql: InstanceContext["sql"], basis: Basis, change: Change) =>
+  readStandings(sql, changed(basis.configuration, change), Object.keys(change.feeds ?? {}));
 
 /** A change as it may come from outside: anything unknown in it refuses it whole. */
 function parsed(change: Change): Change {

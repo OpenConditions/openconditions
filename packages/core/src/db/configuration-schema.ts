@@ -18,7 +18,8 @@ import { conditionsSchema, tstz } from "./columns.js";
  * The feeds the operator selected, each with what was set for it here. A row
  * asks for a feed; only its `source_approval` permits it. `cadence` lengthens
  * the interval of single endpoint roles, in seconds, and `options` lowers what
- * the catalogue allows: neither can ask a publisher for more than it does.
+ * the catalogue allows and narrows what is kept: neither can ask a publisher for
+ * more than it does.
  */
 export const feedSetting = conditionsSchema.table(
   "feed_setting",

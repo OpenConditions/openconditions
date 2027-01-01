@@ -31,6 +31,7 @@ import {
   handoverTimeoutMs,
   takeRole,
 } from "./authority/takeover.js";
+import { narrowingKey, removeUnselected } from "./capacity/selection-cleanup.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
@@ -258,8 +259,24 @@ async function boot() {
       });
     // What the start's own changes left to do, or an earlier process did not finish.
     cleanUp();
+    let narrowing = "[]";
+    /** Takes out what the selection leaves out, when that changed since it was last done. */
+    const removeWhatIsLeftOut = ({ plan }: RoleView) => {
+      const key = narrowingKey(plan);
+      if (!primary || key === narrowing) return;
+      narrowing = key;
+      const stopped = new AbortController();
+      const done = removeUnselected(maintenanceSql, plan, {
+        registry: model,
+        instanceId,
+        now: () => new Date().toISOString(),
+        signal: stopped.signal,
+      });
+      background.unshift({ stop: () => stopped.abort(), done });
+    };
     const adopted = (next: RoleView) => {
       view = next;
+      removeWhatIsLeftOut(next);
       useArtifacts(releaseArtifacts(next.release));
       const digests = next.release.manifest.artifacts.map(({ digest }) => digest);
       void instance.cache.keep(new Set(digests)).catch(() => {});

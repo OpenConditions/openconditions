@@ -112,6 +112,7 @@ export interface NextState {
  * - `approved`: its publisher may be contacted;
  * - `paused`: approved, and its operator paused it;
  * - `withdrawn`: approved, and the publisher took the importer back that reads it;
+ * - `unused`: approved, and what is selected of it serves nothing it is collected for;
  * - `review_required`: selected, and its review is missing, outdated or spent;
  * - `not_selected`: the catalogue holds it and the operator did not ask for it;
  * - `disabled`: the catalogue keeps it switched off;

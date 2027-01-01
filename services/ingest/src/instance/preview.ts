@@ -8,7 +8,7 @@ import {
 } from "@openconditions/importer-contract";
 import { type CatalogFeed, missingCredentials } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
-import { scheduleOf } from "../acquisition/execution.js";
+import { executionDigest, scheduleOf } from "../acquisition/execution.js";
 import {
   type AcquisitionPlan,
   demandOf,
@@ -25,13 +25,14 @@ import {
 import { type ReviewChange, type ReviewDescription, reviewChanges } from "../acquisition/review.js";
 import { type RequestedFeed, reviewableFeeds, type Selection } from "../acquisition/selection.js";
 import { type Approval, policiesOf, type StoredState } from "../acquisition/stored.js";
-import { domainOf, slotOf } from "../domains.js";
+import { domainOf, factsOf, slotOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { SLOTS } from "../importers/registry.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
 import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from "./basis.js";
 import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
+import { type FeedStanding, outputsGranted, servesNothing } from "./consumers.js";
 
 /** What a change does to one feed. */
 type FeedAction =
@@ -48,7 +49,24 @@ type FeedAction =
   /** Its interval changes; a poll under way finishes at the one it began with. */
   | "reschedule"
   /** It is read another way from now on: a poll under way ends without effect. */
-  | "replace";
+  | "replace"
+  /** It is read as before, and another part of it is kept. */
+  | "select";
+
+/** What a change does to what is kept of a feed. */
+export interface OutputsPreview {
+  kept: string[];
+  /** There from its next poll on; nothing of it can be filled in for the time before. */
+  adds: string[];
+  /** Taken out of the API, the history, later exports and what peers hold, once it is applied. */
+  removes: string[];
+  /** What of its work here ends with that. */
+  ends: string[];
+  /** What the grants peers hold now come to: a wider one hands more on without being asked again. */
+  peers: { audience: string; gains: string[]; loses: string[] }[];
+  /** What is stored of what it removes, as far as it was counted. */
+  stored?: { readings: number; situations: number };
+}
 
 export interface FeedPreview {
   id: string;
@@ -67,6 +85,10 @@ export interface FeedPreview {
   missingCredentials?: string[];
   /** The seconds between polls, before and after, and how long its data then lapses in between. */
   interval?: { was?: number; now: number; gapSec?: number };
+  /** What is kept of it, where the change selects that. */
+  outputs?: OutputsPreview;
+  /** Why it is not asked although it is approved: what is selected of it serves nothing. */
+  unused?: string;
   /** The state its reader keeps, where the change touches who reads it. */
   state_version?: { kept: number; reads: number[]; writes: number };
 }
@@ -179,14 +201,20 @@ export function prepare(
   const { stored, installed } = basis;
   const accepted = options.accepted ?? acceptedFeeds(ctx, basis, change, target);
   const offers = offersOf(ctx, basis, change, target, accepted);
-  const selection = selectUnder(ctx, "primary", target, configuration, basis, offers);
+  const unused = unusedFeeds(ctx, basis, configuration, target);
+  const selection = selectUnder(ctx, "primary", target, configuration, basis, {
+    accepted: offers,
+    ...(unused ? { unused: ({ id }) => unused.has(id) } : {}),
+  });
   const next = nextState(selection, stored);
   const plan = planAcquisition(selection, next.approvals, standingPolicies(stored, next));
   const before = decisionsBefore(ctx, basis);
 
   const feeds = [...new Set([...configuration.feeds.keys(), ...stored.approvals.keys()])]
     .sort()
-    .flatMap((id) => feedPreview(ctx, basis, id, { before, plan, next, target, selection }) ?? []);
+    .flatMap(
+      (id) => feedPreview(ctx, basis, id, { before, plan, next, target, selection, unused }) ?? [],
+    );
   const release =
     installed?.release.digest === target.release.digest
       ? undefined
@@ -214,6 +242,38 @@ export function prepare(
     plan,
     accepted,
   };
+}
+
+/**
+ * The feeds that serve nothing they are collected for, with why; undefined where
+ * the basis holds nothing to tell it by, and what was decided before stands.
+ */
+function unusedFeeds(
+  ctx: Pick<InstanceContext, "env">,
+  { standings, stored, configuration: before }: Basis,
+  { feeds }: Configuration,
+  { catalog }: ReleaseView,
+): ReadonlyMap<string, string> | undefined {
+  if (standings === undefined) return undefined;
+  return new Map(
+    catalog.feeds.flatMap((feed): [string, string][] => {
+      const settings = feeds.get(feed.id);
+      if (settings === undefined) return [];
+      const standing = standings.get(feed.id);
+      const why = servesNothing(feed, settings, standing, ctx.env);
+      if (why !== undefined) return [[feed.id, why]];
+      // Not asked, it loses the sites that told: what they said stands until another selection.
+      const was = before.feeds.get(feed.id);
+      const forgotten =
+        stored.approvals.get(feed.id)?.blocked === "unused" &&
+        standing?.places === undefined &&
+        was !== undefined &&
+        servesNothing(feed, was, undefined, ctx.env) === undefined &&
+        servesNothing(feed, settings, { places: "points", grants: [] }, ctx.env) !== undefined &&
+        (standing?.grants.length ?? 0) === 0;
+      return forgotten ? [[feed.id, "it measured at points when it was last read"]] : [];
+    }),
+  );
 }
 
 /** What is decided on, without what is merely said along with it and may differ between two looks. */
@@ -326,6 +386,7 @@ interface Comparison {
   next: NextState;
   target: ReleaseView;
   selection: Selection;
+  unused: ReadonlyMap<string, string> | undefined;
 }
 
 const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | undefined =>
@@ -333,14 +394,16 @@ const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | un
 
 function feedPreview(
   ctx: Pick<InstanceContext, "env">,
-  { stored, kept, installed }: Basis,
+  { stored, kept, installed, standings }: Basis,
   id: string,
-  { before, plan, next, target, selection }: Comparison,
+  { before, plan, next, target, selection, unused }: Comparison,
 ): FeedPreview | undefined {
   const was = stored.approvals.get(id);
   const now = next.approvals.get(id) ?? was;
   const decision = plan.decisions.get(id);
   const approved = isApproved(decision, now);
+  const feed = feedOf(plan, id);
+  const prior = feedOf(before, id);
   const actions: FeedAction[] = [];
   if (approved && was?.review == null) actions.push("approve");
   else if (approved && was !== undefined && was.epoch !== now?.epoch) actions.push("approve");
@@ -350,12 +413,12 @@ function feedPreview(
     if (now?.blocked && !was.blocked) actions.push("pause");
     if (!now?.blocked && was.blocked) actions.push("resume");
     if (now?.delegated !== was.delegated) actions.push("assign");
-    if (now?.execution !== was.execution) actions.push("replace");
-    else if (now?.schedule !== was.schedule) actions.push("reschedule");
+    if (now?.execution !== was.execution) {
+      actions.push(feed && prior && sameReading(feed, prior) ? "select" : "replace");
+    } else if (now?.schedule !== was.schedule) actions.push("reschedule");
   }
   if (actions.length === 0) return undefined;
 
-  const feed = feedOf(plan, id);
   const missing = feed && approved ? missingCredentials(feed, ctx.env) : [];
   const shown = actions.some((action) => ["approve", "wait"].includes(action));
   const slot = feed && slotKey(feed.domain, feed.format);
@@ -374,11 +437,51 @@ function feedPreview(
       : {}),
     ...(decision?.held ? { held: decision.held } : {}),
     ...(missing.length > 0 ? { missingCredentials: missing } : {}),
-    ...(feed && approved ? intervalOf(feed, feedOf(before, id), was !== undefined) : {}),
+    ...(feed && approved ? intervalOf(feed, prior, was !== undefined) : {}),
+    ...(feed ? outputsOf(feed, was?.review == null ? undefined : prior, standings?.get(id)) : {}),
+    ...(now?.blocked === "unused" ? { unused: unused?.get(id) ?? "it serves nothing" } : {}),
     ...(reads
       ? { state_version: { kept: held.version, reads: [...state.reads], writes: state.version } }
       : {}),
   };
+}
+
+/** Whether two states of a feed differ in what is kept of it alone. */
+function sameReading(a: CatalogFeed, b: CatalogFeed): boolean {
+  const whole = ({ outputs: _, ...feed }: CatalogFeed): CatalogFeed => feed;
+  return executionDigest(whole(a)) === executionDigest(whole(b));
+}
+
+/** What is selected of a feed, where that changes or is less than everything from the start. */
+function outputsOf(
+  feed: CatalogFeed,
+  prior: CatalogFeed | undefined,
+  standing: FeedStanding | undefined,
+): Pick<FeedPreview, "outputs"> {
+  const offered = Object.keys(factsOf(feed).outputs);
+  const kept = [...(feed.outputs ?? offered)];
+  if (prior === undefined) {
+    const removes: string[] = [];
+    return kept.length === offered.length
+      ? {}
+      : { outputs: { kept, adds: [], removes, ends: [], peers: [] } };
+  }
+  const had = prior.outputs ?? offered;
+  const adds = kept.filter((name) => !had.includes(name));
+  const removes = had.filter((name) => !kept.includes(name));
+  if (adds.length + removes.length === 0) return {};
+  const ends = [
+    ...(removes.includes("speeds") ? ["it supplies no more speeds to routing"] : []),
+    ...(removes.includes("history")
+      ? ["its free-flow speeds stay as last derived, and the weekly speed profiles lose its share"]
+      : []),
+  ];
+  const peers = (standing?.grants ?? []).flatMap((grant) => {
+    const gains = outputsGranted(feed, adds, grant);
+    const loses = outputsGranted(feed, removes, grant);
+    return gains.length + loses.length > 0 ? [{ audience: grant.audience, gains, loses }] : [];
+  });
+  return { outputs: { kept, adds, removes, ends, peers } };
 }
 
 /** The interval where it changes, and the time a reading then lapses before the next poll. */
@@ -499,7 +602,11 @@ function restrictionsOf(
     if (before.feeds.has(id) && !configuration.feeds.has(id)) {
       found.push({ id, what: "it is deselected" });
     } else if (!blocked && next.approvals.get(id)?.blocked) {
-      found.push({ id, what: `it is ${next.approvals.get(id)?.blocked}` });
+      const why = next.approvals.get(id)?.blocked;
+      found.push({
+        id,
+        what: why === "unused" ? "it serves nothing it is collected for" : `it is ${why}`,
+      });
     }
   }
   return found.sort((a, b) => (a.id < b.id ? -1 : 1));

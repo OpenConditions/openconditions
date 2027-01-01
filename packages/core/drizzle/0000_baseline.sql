@@ -39,6 +39,7 @@ CREATE TABLE "conditions"."instance_state" (
 	"release" text,
 	"previous_release" text,
 	"release_pinned" boolean DEFAULT false NOT NULL,
+	"capacity" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "instance_state_id_check" CHECK ("conditions"."instance_state"."id" = 1),
 	CONSTRAINT "instance_state_restricted_check" CHECK ("conditions"."instance_state"."restricted_revision" <= "conditions"."instance_state"."revision")
@@ -1246,6 +1247,9 @@ CREATE TABLE "conditions"."source_poll_attempt" (
 	"deleted" integer,
 	"rejected" integer,
 	"duration_ms" integer,
+	"requests" integer,
+	"received_bytes" bigint,
+	"wal_bytes" bigint,
 	"partitions_succeeded" integer,
 	"partitions_failed" integer,
 	"partitions_total" integer,
@@ -1425,7 +1429,7 @@ CREATE TABLE "conditions"."source_approval" (
 	"schedule" text,
 	"blocked" text,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn')),
+	CONSTRAINT "source_approval_blocked_check" CHECK ("blocked" IN ('paused', 'withdrawn', 'unused')),
 	CONSTRAINT "source_approval_epoch_check" CHECK (epoch >= 0),
 	CONSTRAINT "source_approval_delegated_check" CHECK (review IS NOT NULL OR NOT delegated),
 	CONSTRAINT "source_approval_execution_check" CHECK (review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL))

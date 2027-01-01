@@ -39,8 +39,9 @@ export type WorkRole = (typeof WORK_ROLES)[number];
  * away: output assembled since an earlier one may hold what no longer goes out.
  * `release` is the importer release every process runs, and `previous_release`
  * the one it replaced, kept so that it can be gone back to. A pinned release
- * is not replaced by the one a newer image carries. Without the row, nothing
- * was ever committed.
+ * is not replaced by the one a newer image carries. `capacity` is what the
+ * operator declared the instance may take up. Without the row, nothing was ever
+ * committed.
  */
 export const instanceState = conditionsSchema.table(
   "instance_state",
@@ -51,6 +52,7 @@ export const instanceState = conditionsSchema.table(
     release: text("release"),
     previousRelease: text("previous_release"),
     releasePinned: boolean("release_pinned").notNull().default(false),
+    capacity: jsonb("capacity").notNull().default({}),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
   (t) => [

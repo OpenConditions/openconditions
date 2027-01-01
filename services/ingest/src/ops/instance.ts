@@ -12,9 +12,15 @@ import { DATA_USES, type DataUse } from "@openconditions/ingest-framework";
 import { parse as parseJsonc } from "jsonc-parser";
 import postgres from "postgres";
 import { DenialRefused, denySources } from "../acquisition/deny.js";
+import type { Capacity } from "../capacity/limits.js";
 import { closeImporters } from "../importers/installed.js";
 import { readBasis } from "../instance/basis.js";
-import type { Change, ConfigurationFile, FeedChange } from "../instance/configuration.js";
+import {
+  type Change,
+  type ConfigurationFile,
+  FEED_USES,
+  type FeedChange,
+} from "../instance/configuration.js";
 import { openInstance } from "../instance/context.js";
 import type { Actor, Decision } from "../instance/decisions.js";
 import type { Intake } from "../instance/intake.js";
@@ -31,6 +37,16 @@ import {
 
 /** Denied without `--use`: everything but keeping raw files, whose denial deletes them. */
 const DEFAULT_USES: readonly DataUse[] = DATA_USES.filter((use) => use !== "retain");
+
+/** The limits a command line may declare, by the name it uses. */
+const LIMITS = {
+  database: "databaseBytes",
+  reserve: "reserveBytes",
+  "database-writes": "databaseWritesPerDay",
+  "device-writes": "deviceWritesPerDay",
+  "device-factor": "deviceWriteFactor",
+  downloads: "downloadPerDay",
+} as const satisfies Record<string, keyof Capacity>;
 
 const USAGE = `usage: instance status
        instance check
@@ -54,6 +70,12 @@ A change is any of:
   --cadence <feed>.<endpoint>=<seconds>   ask less often; "default" goes back
   --per-minute <feed>=<n>                 send fewer requests a minute
   --no-raw <feed>         keep no raw files of it
+  --outputs <feed>=<name>,...   keep only these parts of it; "all" keeps everything
+  --uses <feed>=<use>,...       collect it for display, routing or both; "all" for either
+  --limit <name>=<amount>       declare what the instance may take up, such as
+                          database=200GB, or "none"; one of
+                          ${Object.keys(LIMITS).join(", ")}
+  --area <w>,<s>,<e>,<n>  what the instance is for; "none" takes it back
   --define <file>         define a feed of your own: {"domain", "region", "definition"}
   --undefine <feed>       remove one
   --release <which>       install "staged", "image", "previous", a sequence or a digest
@@ -88,6 +110,10 @@ const OPTIONS = {
   cadence: list,
   "per-minute": list,
   "no-raw": list,
+  outputs: list,
+  uses: list,
+  limit: list,
+  area: one,
   define: list,
   undefine: list,
   release: one,
@@ -121,6 +147,10 @@ const CHANGE_OPTIONS = [
   "cadence",
   "per-minute",
   "no-raw",
+  "outputs",
+  "uses",
+  "limit",
+  "area",
   "define",
   "undefine",
   "release",
@@ -167,6 +197,45 @@ function expand(names: readonly string[], offered: readonly string[]): string[] 
   });
 }
 
+const UNITS: Readonly<Record<string, number>> = {
+  "": 1,
+  KB: 1e3,
+  MB: 1e6,
+  GB: 1e9,
+  TB: 1e12,
+  KIB: 2 ** 10,
+  MIB: 2 ** 20,
+  GIB: 2 ** 30,
+  TIB: 2 ** 40,
+};
+
+/** `200GB`, `1.5TiB` or plain bytes. */
+function amountOf(option: string, value: string): number {
+  const match = /^(\d+(?:\.\d+)?)\s*([a-z]*)$/i.exec(value);
+  const unit = UNITS[match?.[2]?.toUpperCase() ?? "?"];
+  if (match === null || unit === undefined) {
+    throw new UsageError(`--${option}: "${value}" is no amount such as 200GB`);
+  }
+  return Math.round(Number(match[1]) * unit);
+}
+
+function capacityFrom(values: Values): NonNullable<Change["capacity"]> {
+  const limits = (values.limit ?? []).map((given) => {
+    const [name, value] = assigned("limit", given);
+    const key = LIMITS[name as keyof typeof LIMITS];
+    if (key === undefined) {
+      throw new UsageError(`--limit: "${name}" is none of ${Object.keys(LIMITS).join(", ")}`);
+    }
+    if (value === "none") return [key, null];
+    return [key, key === "deviceWriteFactor" ? Number(value) : amountOf("limit", value)];
+  });
+  const area =
+    values.area === undefined
+      ? []
+      : [["area", values.area === "none" ? null : values.area.split(",").map(Number)]];
+  return Object.fromEntries([...limits, ...area]);
+}
+
 /** The change a command line describes, and the options that say the same without a pattern. */
 async function changeFrom(
   values: Values,
@@ -208,13 +277,34 @@ async function changeFrom(
   }
   const limited = (id: string, part: NonNullable<FeedChange["options"]>) => {
     const standing = basis.configuration.feeds.get(id)?.options;
-    set(id, { options: { ...standing, ...feeds[id]?.options, ...part } });
+    const options = { ...standing, ...feeds[id]?.options, ...part };
+    // What is set to nothing goes back to what the catalogue says.
+    const given = Object.entries(options).filter(([, value]) => value !== undefined);
+    set(id, { options: Object.fromEntries(given) });
   };
+  const names = (value: string) => (value === "all" ? undefined : value.split(","));
   for (const given of values["per-minute"] ?? []) {
     const [id, value] = assigned("per-minute", given);
     limited(id, { perMinute: wholeNumber("per-minute", value) });
   }
   for (const id of values["no-raw"] ?? []) limited(id, { keepRaw: false });
+  for (const given of values.outputs ?? []) {
+    const [pattern, value] = assigned("outputs", given);
+    for (const id of expand([pattern], offered)) limited(id, { outputs: names(value) });
+  }
+  for (const given of values.uses ?? []) {
+    const [pattern, value] = assigned("uses", given);
+    const uses = names(value)?.map((name) => {
+      const known = FEED_USES.find((use) => use === name);
+      if (known === undefined)
+        throw new UsageError(
+          `--uses: a feed is collected for ${FEED_USES.join(" or ")}, not "${name}"`,
+        );
+      return known;
+    });
+    for (const id of expand([pattern], offered)) limited(id, { uses });
+  }
+  const capacity = { ...base.capacity, ...capacityFrom(values) };
   for (const id of values.deselect ?? []) feeds[id] = null;
 
   const local: NonNullable<Change["local"]> = { ...base.local };
@@ -237,6 +327,7 @@ async function changeFrom(
     ...(Object.keys(release).length > 0 ? { release } : {}),
     ...(Object.keys(feeds).length > 0 ? { feeds } : {}),
     ...(Object.keys(local).length > 0 ? { local } : {}),
+    ...(Object.keys(capacity).length > 0 ? { capacity } : {}),
   };
   if (Object.keys(change).length === 0) throw new UsageError("name a change");
   const explicit: Values = { ...values, approve, retained, ...(digest ? { release: digest } : {}) };

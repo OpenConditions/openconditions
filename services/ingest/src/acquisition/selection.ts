@@ -8,7 +8,12 @@ import {
   resolveSettingValue,
 } from "@openconditions/ingest-framework";
 import { slotOf } from "../domains.js";
-import { type Configuration, settingIssue, withSettings } from "../instance/configuration.js";
+import {
+  type Configuration,
+  outputsKept,
+  settingIssue,
+  withSettings,
+} from "../instance/configuration.js";
 import { readBy } from "./execution.js";
 import {
   descriptionDigest,
@@ -95,10 +100,14 @@ export function reviewableFeeds(
       const fingerprint = fingerprintOf(instanceId, feed.id, descriptionDigest(description));
       const settings = configuration.feeds.get(feed.id);
       // Settings a later definition no longer admits are left out, and said to be.
+      // What is not selected stays left out even then.
+      const outputs = outputsKept(feed, settings?.options.outputs);
       const set =
         settings && settingIssue(feed, settings) === undefined
           ? withSettings(feed, settings)
-          : feed;
+          : outputs
+            ? { ...feed, outputs }
+            : feed;
       const importer = importers?.get(`${feed.domain}/${slotOf(feed).family}`);
       const read = importer === undefined ? set : readBy(set, importer);
       return [feed.id, { feed: read, description, fingerprint }];
@@ -150,6 +159,8 @@ export interface SelectionSource extends FeedContext {
   accepted?: ReadonlyMap<string, RequestedFeed>;
   /** Whether the publisher took back what a feed is read by. */
   withdrawn?: (feed: CatalogFeed) => boolean;
+  /** Whether what is selected of a feed serves nothing it is collected for. */
+  unused?: (feed: CatalogFeed) => boolean;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -159,7 +170,7 @@ export interface SelectionSource extends FeedContext {
  * a change that accepts a review offers another.
  */
 export function selectionOf(source: SelectionSource): Selection {
-  const { role, configuration, stored, accepted, withdrawn, env = process.env } = source;
+  const { role, configuration, stored, accepted, withdrawn, unused, env = process.env } = source;
   const reviewable = reviewableFeeds(source.catalog, { ...source, env });
   const requested = new Map<string, RequestedFeed>();
   const workerFeeds = new Set<string>();
@@ -172,6 +183,7 @@ export function selectionOf(source: SelectionSource): Selection {
     if (settings.role === "heavy" && feed?.accessMode !== "on_demand") workerFeeds.add(id);
     if (feed && withdrawn?.(feed)) blocked.set(id, "withdrawn");
     else if (settings.paused) blocked.set(id, "paused");
+    else if (feed && unused?.(feed)) blocked.set(id, "unused");
   }
   const { catalog } = source;
   return {

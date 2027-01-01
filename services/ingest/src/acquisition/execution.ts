@@ -60,8 +60,8 @@ const digests = new WeakMap<CatalogFeed, { requests: string; execution: string }
  * ({@link scheduleKey}): a poll under way finishes under the interval it began
  * with, and nothing it stores depends on the next one. What is derived from the
  * licence and terms is left out: the source's policy decides that. With the
- * definition goes the importer that decodes it, and for a format whose reader is
- * told the interval, the interval as well.
+ * definition goes the importer that decodes it, what is kept of its answers,
+ * and for a format whose reader is told the interval, the interval as well.
  */
 function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
   const known = digests.get(feed);
@@ -70,7 +70,7 @@ function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
   const told = slotOf(feed).facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
   const digest = {
     requests: sha256(definition),
-    execution: `${EXECUTION_VERSION}.${sha256({ ...definition, importer: importerOf(feed), told })}`,
+    execution: `${EXECUTION_VERSION}.${sha256({ ...definition, importer: importerOf(feed), told, outputs: feed.outputs })}`,
   };
   digests.set(feed, digest);
   return digest;

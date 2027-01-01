@@ -1,6 +1,7 @@
 import {
   type CompletenessFacts,
   decodersOf,
+  type OutputDescriptor,
   type RetentionFacts,
   type RoleDescriptor,
   type SlotDescriptor,
@@ -54,6 +55,8 @@ export interface SlotFacts {
   /** What one acquisition has to fetch, however small the area someone wants. */
   footprint: "source" | "cell";
   detail: readonly Detail[];
+  /** The outputs an operator selects from; everything is kept while nothing is selected. */
+  outputs: Readonly<Record<string, OutputDescriptor>>;
   completeness: CompletenessFacts;
   update: {
     /** By data role; a reference role updates nothing by itself. */
@@ -125,6 +128,7 @@ export function slotFacts(slot: SlotDescriptor): SlotFacts {
     delivery,
     footprint: delivery === "cells" ? "cell" : "source",
     detail: detailOf(slot),
+    outputs: slot.outputs ?? {},
     completeness: {
       absence: slot.kind === "measurements" ? "stated" : "ends",
       empty: "refused",
@@ -139,4 +143,49 @@ export function slotFacts(slot: SlotDescriptor): SlotFacts {
   };
   held.set(slot, facts);
   return facts;
+}
+
+/** Why `selected` is no selection of these outputs; undefined when it is one. */
+export function outputIssue(
+  outputs: SlotFacts["outputs"],
+  selected: readonly string[],
+): string | undefined {
+  const offered = Object.keys(outputs);
+  if (offered.length === 0) return "its data is one whole: there is nothing to select";
+  const strange = selected.find((name) => !offered.includes(name));
+  if (strange !== undefined) return `it offers ${offered.join(", ")}, and no ${strange}`;
+  if (selected.length === 0) return "nothing of it is selected: pause or deselect the feed instead";
+  for (const name of selected) {
+    const { needs } = outputs[name] as OutputDescriptor;
+    if (needs !== undefined && !needs.some((other) => selected.includes(other))) {
+      return `its ${name} are nothing without its ${needs.join(" or ")}`;
+    }
+  }
+  return undefined;
+}
+
+/** What a selection leaves out of a slot's answer. */
+export interface LeftOut {
+  properties: ReadonlySet<string>;
+  components: boolean;
+  situations: boolean;
+  history: boolean;
+}
+
+/** What goes with the outputs that are not among `selected`; undefined where that is nothing. */
+export function leftOut(
+  outputs: SlotFacts["outputs"],
+  selected: readonly string[] | undefined,
+): LeftOut | undefined {
+  if (selected === undefined) return undefined;
+  const missing = Object.entries(outputs).flatMap(([name, output]) =>
+    selected.includes(name) ? [] : [output],
+  );
+  if (missing.length === 0) return undefined;
+  return {
+    properties: new Set(missing.flatMap(({ properties }) => properties ?? [])),
+    components: missing.some(({ components }) => components === true),
+    situations: missing.some(({ situations }) => situations === true),
+    history: missing.some(({ history }) => history === true),
+  };
 }

@@ -1,7 +1,13 @@
 import type postgres from "postgres";
 import type { HeldUse } from "../acquisition/plan.js";
 import type { ReviewDescription } from "../acquisition/review.js";
-import type { Blocker, FeedPreview, Preview, ReleasePreview } from "../instance/preview.js";
+import type {
+  Blocker,
+  FeedPreview,
+  OutputsPreview,
+  Preview,
+  ReleasePreview,
+} from "../instance/preview.js";
 import type { InstanceStatus } from "../instance/status.js";
 
 /** What the instance commands say to a terminal. */
@@ -112,6 +118,7 @@ const HEADLINES: Record<FeedPreview["actions"][number], string> = {
   assign: "move to the other process",
   reschedule: "change its interval",
   replace: "read it another way",
+  select: "keep another part of it",
 };
 
 /** One feed of a preview with everything its operator decides on. */
@@ -131,6 +138,8 @@ function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
             (interval.gapSec ? `; its data lapses ${interval.gapSec} s before the next poll` : ""),
         )
       : []),
+    ...line("not asked", feed.unused),
+    ...(feed.outputs ? outputLines(feed.outputs) : []),
     ...(state
       ? line(
           "state",
@@ -142,6 +151,28 @@ function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
       ? line("credentials", `${feed.missingCredentials.join(", ")} (not set here)`)
       : []),
     ...(held ? heldLines(held, material) : []),
+  ];
+}
+
+/** What is kept of a feed, and what becomes of the rest. */
+function outputLines({ kept, adds, removes, ends, peers, stored }: OutputsPreview): string[] {
+  return [
+    ...line("keeps", kept.join(", ")),
+    ...line("adds", adds.length > 0 ? `${adds.join(", ")}, from its next poll on` : undefined),
+    ...line(
+      "removes",
+      removes.length > 0
+        ? `${removes.join(", ")}: out of the API, history, later exports and peers` +
+            (stored ? ` (${stored.readings} readings, ${stored.situations} situations)` : "")
+        : undefined,
+    ),
+    ...ends.flatMap((what) => line("ends", what)),
+    ...peers.flatMap(({ audience, gains, loses }) => [
+      ...(gains.length > 0
+        ? line("hands on", `${gains.join(", ")} to ${audience}, under the grant it has`)
+        : []),
+      ...(loses.length > 0 ? line("withdraws", `${loses.join(", ")} from ${audience}`) : []),
+    ]),
   ];
 }
 

@@ -6,6 +6,7 @@ import {
 } from "@openconditions/ingest-framework/importer";
 import { FINTRAFFIC_SENSOR_CONSTANTS_URL, ROADS_AUXILIARY } from "./auxiliary.js";
 import { type RoadFeed, roadsFeedShape } from "./feed-schema.js";
+import { FLOW_REPORTS } from "./flow-reports.js";
 
 export * from "./auxiliary.js";
 
@@ -35,6 +36,44 @@ function situations(
 }
 
 /**
+ * What can be selected of a flow format: the speeds with the levels of service
+ * that stand for them, which routing reads, the counts, the detail per lane and
+ * vehicle class, the congestion drawn from the levels, and the speeds' history.
+ */
+function flowOutputs(format: string): Pick<SlotDescriptor, "outputs" | "places"> {
+  const { properties, channels, places } = FLOW_REPORTS[format] ?? { properties: [] };
+  const reported = (...codes: string[]) => codes.filter((code) => properties.includes(code));
+  const volumes = reported("traffic.volume", "traffic.occupancy");
+  const classes = reported("traffic.vehicle_class_speed");
+  return {
+    ...(places === undefined ? {} : { places }),
+    outputs: {
+      speeds: {
+        title: "speeds and levels of service of each site",
+        properties: ["traffic.speed", "traffic.los"],
+      },
+      ...(volumes.length > 0
+        ? { volumes: { title: "vehicle counts and occupancy", properties: volumes } }
+        : {}),
+      ...(channels === true || classes.length > 0
+        ? {
+            channels: {
+              title: "readings of each lane and vehicle class",
+              ...(classes.length > 0 ? { properties: classes } : {}),
+              components: true as const,
+              needs: volumes.length > 0 ? ["speeds", "volumes"] : ["speeds"],
+            },
+          }
+        : {}),
+      overlays: { title: "congestion shown on the map", situations: true },
+      ...(properties.includes("traffic.speed")
+        ? { history: { title: "what the speeds were", history: true as const, needs: ["speeds"] } }
+        : {}),
+    },
+  };
+}
+
+/**
  * A measurement format. `sites` names the decoders of its site table or
  * station registry, and is required when the parser cannot place a reading
  * without it (the payload names sites by id only); a format whose payload
@@ -55,6 +94,7 @@ function measurements(
     roles: { main: { required: true }, ...(sites ? { sites } : {}) },
     // A reading without a time of its own is dated to its poll.
     facts: { cadenceSec: "required" },
+    ...flowOutputs(id),
     ...over,
   };
 }
@@ -147,6 +187,12 @@ const SLOTS: SlotDescriptor[] = [
       lane: "stream",
       // Its readings carry their own minute.
       facts: {},
+      outputs: {
+        traveltimes: {
+          title: "journey times along routes",
+          properties: ["traffic.travel_time"],
+        },
+      },
     },
   ),
   signs("cars-signs", "us-511"),

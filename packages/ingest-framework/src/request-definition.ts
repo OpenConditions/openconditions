@@ -2,8 +2,8 @@ import type { CatalogFeed } from "./catalog/types.js";
 
 /**
  * What a feed's definition says of its requests and of what answers them:
- * everything but where its file lies, who looks after it, when it is asked and
- * what its data may be used for. Where this is unchanged, an answer had before
+ * everything but where its file lies, who looks after it, when it is asked, what
+ * its data may be used for and what of it is kept. Where this is unchanged, an answer had before
  * still stands, and so do the validators that came with it.
  */
 export function requestDefinition(feed: CatalogFeed): Record<string, unknown> {
@@ -16,6 +16,7 @@ export function requestDefinition(feed: CatalogFeed): Record<string, unknown> {
     evidence: _evidence,
     permissions: _permissions,
     restricted: _restricted,
+    outputs: _outputs,
     endpoints,
     ...rest
   } = feed;

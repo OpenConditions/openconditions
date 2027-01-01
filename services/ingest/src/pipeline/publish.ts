@@ -502,6 +502,8 @@ export async function publishFlows(
     featuresComplete?: boolean;
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
+    /** Whether the readings are kept as history; default true. */
+    keepsHistory?: boolean;
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
@@ -523,6 +525,7 @@ export async function publishFlows(
           feature: input.featuresComplete ?? false,
         },
         restatesTransient: input.restatesTransient === true,
+        ...(input.keepsHistory === false ? { keepsHistory: false } : {}),
         latestCache: cache,
       },
     );

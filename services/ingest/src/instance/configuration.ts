@@ -1,9 +1,15 @@
 import { INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
-import { sha256Schema } from "@openconditions/importer-contract";
+import { outputIssue, sha256Schema } from "@openconditions/importer-contract";
 import { type CatalogFeed, type LocalFeed, localFeedId } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { z } from "zod";
-import { INGEST_DOMAINS } from "../domains.js";
+import {
+  type Capacity,
+  capacityChangeSchema,
+  capacitySchema,
+  changedCapacity,
+} from "../capacity/limits.js";
+import { factsOf, INGEST_DOMAINS } from "../domains.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -18,11 +24,27 @@ const FEED_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** A day's feed can be made to come once a month; longer than that is switching it off. */
 const MAX_CADENCE_SEC = 31 * 86_400;
 
+/** What a feed can be collected for, besides the peers that were granted it. */
+export const FEED_USES = ["display", "routing"] as const;
+export type FeedUse = (typeof FEED_USES)[number];
+
 const feedOptionsSchema = z.strictObject({
   /** Fewer requests a minute than the catalogue allows. */
   perMinute: z.int().positive().optional(),
   /** Keep no raw file of the feed, although the catalogue would. */
   keepRaw: z.literal(false).optional(),
+  /** The outputs kept of its slot's answers; unset, every one. */
+  outputs: z
+    .array(z.string().max(40))
+    .max(20)
+    .transform((names) => [...new Set(names)].sort())
+    .optional(),
+  /** What it is collected for; unset, whatever it can serve. One that serves none of it is not asked. */
+  uses: z
+    .array(z.enum(FEED_USES))
+    .min(1)
+    .transform((uses) => FEED_USES.filter((use) => uses.includes(use)))
+    .optional(),
 });
 
 type FeedOptions = z.infer<typeof feedOptionsSchema>;
@@ -52,6 +74,8 @@ export interface Configuration {
   pinned: boolean;
   feeds: ReadonlyMap<string, FeedSettings>;
   local: ReadonlyMap<string, LocalFeed>;
+  /** What the instance may take up, as its operator declared it. */
+  capacity: Capacity;
 }
 
 const cadence = z.int().positive().max(MAX_CADENCE_SEC);
@@ -98,6 +122,8 @@ export const changeSchema = z.strictObject({
   feeds: z.record(z.string().regex(FEED_ID), feedChangeSchema.nullable()).optional(),
   /** Defines feeds of the instance's own; null removes one. */
   local: z.record(z.string().regex(FEED_ID), localFeedSchema.nullable()).optional(),
+  /** Declares what the instance may take up; null takes a limit back. */
+  capacity: capacityChangeSchema.optional(),
 });
 
 export type Change = z.infer<typeof changeSchema>;
@@ -119,6 +145,7 @@ export const configurationFileSchema = z.strictObject({
     feedChangeSchema.omit({ retained: true, approve: true }),
   ),
   local: z.array(localFeedSchema).optional(),
+  capacity: capacitySchema.optional(),
 });
 
 export type ConfigurationFile = z.infer<typeof configurationFileSchema>;
@@ -150,6 +177,10 @@ export function changeTo(current: Configuration, file: ConfigurationFile): Chang
       ...[...current.local.keys()].filter((id) => !local.has(id)).map((id) => [id, null]),
       ...local,
     ]),
+    capacity: {
+      ...Object.fromEntries(Object.keys(current.capacity).map((limit) => [limit, null])),
+      ...file.capacity,
+    },
   };
 }
 
@@ -197,6 +228,7 @@ export function changed(current: Configuration, change: Change): Configuration {
     pinned: pinned ?? current.pinned,
     feeds,
     local,
+    capacity: changedCapacity(current.capacity, change.capacity),
   };
 }
 
@@ -215,7 +247,21 @@ export function settingIssue(feed: CatalogFeed, { cadence, options }: FeedSettin
   if (options.perMinute !== undefined && limit !== undefined && options.perMinute > limit) {
     return `its publisher allows ${limit} requests a minute, not ${options.perMinute}`;
   }
-  return undefined;
+  return options.outputs && outputIssue(factsOf(feed).outputs, options.outputs);
+}
+
+/**
+ * The outputs kept of a feed, in its slot's order; undefined for all of them. One
+ * its slot offers no more is left out of the selection, which never widens by it.
+ */
+export function outputsKept(
+  feed: Pick<CatalogFeed, "id" | "domain" | "format">,
+  selected: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (selected === undefined) return undefined;
+  const offered = Object.keys(factsOf(feed).outputs);
+  const kept = offered.filter((name) => selected.includes(name));
+  return kept.length === offered.length ? undefined : kept;
 }
 
 /** A feed as it is read here: the catalogue's definition with what the operator set for it. */
@@ -228,6 +274,7 @@ export function withSettings(feed: CatalogFeed, settings: FeedSettings): Catalog
     ]),
   );
   const data = Object.values(endpoints).filter(({ decoder }) => decoder === undefined);
+  const outputs = outputsKept(feed, options.outputs);
   return {
     ...feed,
     endpoints,
@@ -236,13 +283,19 @@ export function withSettings(feed: CatalogFeed, settings: FeedSettings): Catalog
       ? {}
       : { requestLimits: { ...feed.requestLimits, perMinute: options.perMinute } }),
     ...(options.keepRaw === false ? { rawRetention: "none" as const } : {}),
+    ...(outputs === undefined ? {} : { outputs }),
   };
 }
 
 export async function readConfiguration(sql: Sql): Promise<Configuration> {
   const [state] = await sql<
-    { release: string | null; previous_release: string | null; release_pinned: boolean }[]
-  >`SELECT release, previous_release, release_pinned FROM conditions.instance_state`;
+    {
+      release: string | null;
+      previous_release: string | null;
+      release_pinned: boolean;
+      capacity: Capacity;
+    }[]
+  >`SELECT release, previous_release, release_pinned, capacity FROM conditions.instance_state`;
   const feeds = await sql<
     {
       source_id: string;
@@ -262,6 +315,7 @@ export async function readConfiguration(sql: Sql): Promise<Configuration> {
     pinned: state?.release_pinned ?? false,
     feeds: new Map(feeds.map(({ source_id, ...settings }) => [source_id, settings])),
     local: new Map(local.map(({ source_id, ...feed }) => [source_id, feed])),
+    capacity: state?.capacity ?? {},
   };
 }
 
@@ -298,5 +352,6 @@ export async function writeConfiguration(
   }
   await tx`
     UPDATE conditions.instance_state SET release = ${next.release},
-      previous_release = ${next.previousRelease}, release_pinned = ${next.pinned}`;
+      previous_release = ${next.previousRelease}, release_pinned = ${next.pinned},
+      capacity = ${tx.json(next.capacity as never)}`;
 }

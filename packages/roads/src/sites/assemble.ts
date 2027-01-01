@@ -15,6 +15,7 @@ import type { LineString, MultiLineString, Point } from "geojson";
 import type { TimePosition } from "../feed-schema.js";
 import type { FlowContext } from "../flow-output.js";
 import { type ChannelSpec, type FlowReading, saysSomething } from "../flow-reading.js";
+import { FLOW_REPORTS } from "../flow-reports.js";
 import { directionFromText } from "../situation/location.js";
 import type { SourceDescriptor } from "../types.js";
 
@@ -23,33 +24,28 @@ type Draft = Record<string, unknown>;
 interface FlowFormat {
   /** Where site geometry comes from: the payload itself, or a site table or station registry. */
   geometryOrigin: "source" | "site_table";
-  /** The properties the format's sites report. */
-  properties: readonly string[];
   /** Direction strings are TMC directions (the site is located by Alert-C codes). */
   alertC?: true;
 }
 
-/** Every flow format and what its sites can report. */
+/** Where the sites of every flow format lie. */
 const FLOW_FORMATS: Readonly<Record<string, FlowFormat>> = {
-  "datex2-measured": {
-    geometryOrigin: "site_table",
-    properties: [SPEED, VOLUME, OCCUPANCY, LOS],
-  },
-  "datex2-elaborated": { geometryOrigin: "site_table", properties: [SPEED, VOLUME, LOS] },
-  "digitraffic-traffic-measurement": { geometryOrigin: "source", properties: [SPEED, LOS] },
-  "fintraffic-tms": { geometryOrigin: "site_table", properties: [SPEED, VOLUME] },
-  webtris: { geometryOrigin: "site_table", properties: [SPEED, VOLUME] },
-  "nyc-dot": { geometryOrigin: "source", properties: [SPEED] },
-  ohgo: { geometryOrigin: "source", properties: [SPEED] },
-  "trafikverket-flow": { geometryOrigin: "source", properties: [SPEED, VOLUME] },
-  "lta-speedbands": { geometryOrigin: "source", properties: [SPEED] },
-  "geojson-flow": { geometryOrigin: "source", properties: [SPEED, LOS] },
-  "bcn-trams": { geometryOrigin: "site_table", properties: [LOS] },
-  bonn: { geometryOrigin: "source", properties: [SPEED, LOS] },
-  informo: { geometryOrigin: "source", properties: [VOLUME, OCCUPANCY, LOS] },
-  fdt: { geometryOrigin: "source", properties: [SPEED, VOLUME], alertC: true },
-  "hk-td": { geometryOrigin: "site_table", properties: [SPEED, VOLUME, OCCUPANCY] },
-  miv: { geometryOrigin: "site_table", properties: [SPEED, VOLUME, OCCUPANCY, CLASS_SPEED] },
+  "datex2-measured": { geometryOrigin: "site_table" },
+  "datex2-elaborated": { geometryOrigin: "site_table" },
+  "digitraffic-traffic-measurement": { geometryOrigin: "source" },
+  "fintraffic-tms": { geometryOrigin: "site_table" },
+  webtris: { geometryOrigin: "site_table" },
+  "nyc-dot": { geometryOrigin: "source" },
+  ohgo: { geometryOrigin: "source" },
+  "trafikverket-flow": { geometryOrigin: "source" },
+  "lta-speedbands": { geometryOrigin: "source" },
+  "geojson-flow": { geometryOrigin: "source" },
+  "bcn-trams": { geometryOrigin: "site_table" },
+  bonn: { geometryOrigin: "source" },
+  informo: { geometryOrigin: "source" },
+  fdt: { geometryOrigin: "source", alertC: true },
+  "hk-td": { geometryOrigin: "site_table" },
+  miv: { geometryOrigin: "site_table" },
 };
 
 const UNITS: Record<string, string> = { [SPEED]: "km/h", [VOLUME]: "1/h", [OCCUPANCY]: "%" };
@@ -161,7 +157,9 @@ export function flowOutput(
 ): FlowOutput {
   const { source, format: formatCode, ctx } = opts;
   const format = FLOW_FORMATS[formatCode];
-  if (format === undefined) throw new TypeError(`flow format ${formatCode} is not registered`);
+  const properties = FLOW_REPORTS[formatCode]?.properties;
+  if (format === undefined || properties === undefined)
+    throw new TypeError(`flow format ${formatCode} is not registered`);
   const polled = pollInstant(ctx);
   const fetchedAt = new Date(Date.parse(ctx.now)).toISOString();
 
@@ -232,7 +230,7 @@ export function flowOutput(
           ? { equipment: first.equipment }
           : {}),
         ...(first.laneCount !== undefined ? { laneCount: first.laneCount } : {}),
-        measuredProperties: format.properties,
+        measuredProperties: properties,
       },
     });
   }

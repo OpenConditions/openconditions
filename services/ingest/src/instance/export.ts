@@ -49,5 +49,6 @@ export function exportOf(
           })),
         }
       : {}),
+    ...(Object.keys(configuration.capacity).length > 0 ? { capacity: configuration.capacity } : {}),
   };
 }

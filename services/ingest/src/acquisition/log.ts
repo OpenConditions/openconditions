@@ -33,10 +33,14 @@ export function logAcquisition(
       `[ingest] ${names(pending)}: selected but not approved. Read the current terms with instance preview --approve <feed id>`,
     );
   }
-  for (const state of ["paused", "withdrawn"] as const) {
+  const reasons = {
+    paused: "paused",
+    withdrawn: "their importer was withdrawn by its publisher",
+    unused: "what is selected of them serves nothing they are collected for",
+  } as const;
+  for (const [state, why] of Object.entries(reasons) as [keyof typeof reasons, string][]) {
     const still = selected(state);
     if (still.length > 0) {
-      const why = state === "paused" ? "paused" : "their importer was withdrawn by its publisher";
       log.warn(`[ingest] ${names(still)}: approved, and not polled: ${why}`);
     }
   }

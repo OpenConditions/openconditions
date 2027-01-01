@@ -162,8 +162,13 @@ export async function commitPrepared(
 }
 
 const sameConfiguration = (a: Configuration, b: Configuration): boolean => {
-  const text = ({ feeds, local, pinned }: Configuration) =>
-    JSON.stringify([pinned, [...feeds].sort(byId), [...local].sort(byId)]);
+  const text = ({ feeds, local, pinned, capacity }: Configuration) =>
+    JSON.stringify([
+      pinned,
+      Object.entries(capacity).sort(byId),
+      [...feeds].sort(byId),
+      [...local].sort(byId),
+    ]);
   return text(a) === text(b);
 };
 const byId = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);

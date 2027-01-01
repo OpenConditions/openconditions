@@ -1,5 +1,5 @@
 {
-  "id": "a4453591-e962-4c03-bec0-81530634a0c8",
+  "id": "178c4429-25e5-49aa-9ab8-495c6856859e",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -267,6 +267,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         },
         "updated_at": {
           "name": "updated_at",
@@ -9334,6 +9341,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "requests": {
+          "name": "requests",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_bytes": {
+          "name": "received_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wal_bytes": {
+          "name": "wal_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "partitions_succeeded": {
           "name": "partitions_succeeded",
           "type": "integer",
@@ -10482,7 +10507,7 @@
       "checkConstraints": {
         "source_approval_blocked_check": {
           "name": "source_approval_blocked_check",
-          "value": "\"blocked\" IN ('paused', 'withdrawn')"
+          "value": "\"blocked\" IN ('paused', 'withdrawn', 'unused')"
         },
         "source_approval_epoch_check": {
           "name": "source_approval_epoch_check",

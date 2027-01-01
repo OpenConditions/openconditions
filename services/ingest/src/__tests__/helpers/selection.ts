@@ -46,6 +46,7 @@ export function selecting(catalog: Catalog, instanceId: string, given: Selecting
     configuration: {
       release: null,
       previousRelease: null,
+      capacity: {},
       pinned: false,
       local: new Map(),
       feeds: new Map(

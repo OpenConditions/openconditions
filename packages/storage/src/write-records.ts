@@ -72,6 +72,8 @@ export interface WriteContext extends PollRef {
    * restate has ended.
    */
   restatesTransient?: boolean;
+  /** False when the operator keeps no history of the source: its readings only move their latest rows. */
+  keepsHistory?: false;
   /** The most records of one class a poll may hold (default `MAX_ROWS_PER_SOURCE`). */
   maxRowsPerClass?: number;
   /**

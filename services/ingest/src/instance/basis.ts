@@ -20,6 +20,7 @@ import {
 } from "../releases/store.js";
 import type { VerifiedMetadata } from "../releases/trust.js";
 import { type Configuration, readConfiguration } from "./configuration.js";
+import type { FeedStanding } from "./consumers.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -68,6 +69,11 @@ export interface Basis {
   withdrawals: ReadonlyMap<string, string>;
   trust: readonly VerifiedMetadata[];
   kept: readonly KeptState[];
+  /**
+   * What is stored and granted of the feeds a change decides the use of; read
+   * for the decision, and absent where none is made.
+   */
+  standings?: ReadonlyMap<string, FeedStanding>;
   roles: ReadonlyMap<IngestRole, ProcessHolder>;
 }
 
@@ -165,8 +171,13 @@ export function selectUnder(
   view: ReleaseView,
   configuration: Configuration,
   basis: Pick<Basis, "stored" | "withdrawals">,
-  accepted?: ReadonlyMap<string, RequestedFeed>,
+  options: {
+    accepted?: ReadonlyMap<string, RequestedFeed>;
+    /** Decides anew which feeds serve nothing; absent, what was committed of it stands. */
+    unused?: (feed: CatalogFeed) => boolean;
+  } = {},
 ) {
+  const { accepted, unused } = options;
   return selectionOf({
     role,
     instanceId: ctx.instanceId,
@@ -176,6 +187,7 @@ export function selectUnder(
     importers: familyImporters(view.release.manifest),
     stored: basis.stored,
     withdrawn: withdrawnFrom(view.release, basis.withdrawals),
+    unused: unused ?? (({ id }) => basis.stored.approvals.get(id)?.blocked === "unused"),
     ...(accepted ? { accepted } : {}),
   });
 }

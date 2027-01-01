@@ -9,6 +9,7 @@ import {
 } from "./basis.js";
 import { commitPrepared, commitRestrictions } from "./commit.js";
 import type { Change } from "./configuration.js";
+import { readStandings } from "./consumers.js";
 import { type Decision, recordDecision } from "./decisions.js";
 import { type Prepared, prepare } from "./preview.js";
 
@@ -30,6 +31,12 @@ function imageIsDue({ configuration, installed, held }: Basis, image: VouchedRel
   );
 }
 
+/** The basis with what tells which feeds serve nothing, under the configuration as it stands. */
+async function readDecisionBasis(ctx: InstanceContext): Promise<Basis> {
+  const basis = await readBasis(ctx);
+  return { ...basis, standings: await readStandings(ctx.sql, basis.configuration) };
+}
+
 /**
  * The primary's start: installs the release of its image where that is due,
  * by the same preview and rules as an operator's update, and brings the
@@ -40,7 +47,7 @@ function imageIsDue({ configuration, installed, held }: Basis, image: VouchedRel
  */
 export async function settleInstance(ctx: InstanceContext): Promise<Decision | undefined> {
   const image: VouchedRelease = { ...ctx.image, voucher: { origin: "image" } };
-  const basis = await readBasis(ctx);
+  const basis = await readDecisionBasis(ctx);
   const { sequence } = image.manifest;
   const first = basis.configuration.release === null;
   const who = { actor: `image:${sequence}`, reason: first ? "first installation" : "start" };
@@ -76,7 +83,7 @@ export async function commitChange(
 ): Promise<Decision | undefined> {
   const { restricts, release } = prepared.preview;
   const restricted = await commitRestrictions(ctx.sql, basis, prepared);
-  const after = restricted === undefined ? basis : await readBasis(ctx);
+  const after = restricted === undefined ? basis : await readDecisionBasis(ctx);
   const last =
     restricted === undefined
       ? prepared
