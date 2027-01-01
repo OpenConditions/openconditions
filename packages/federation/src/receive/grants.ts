@@ -59,6 +59,8 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
+  /** A change behind the previous scan still needs covering. */
+  overlap?: true;
 }
 
 export interface HeldGrant {

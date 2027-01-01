@@ -366,7 +366,7 @@ export class PeerPull {
           (g) =>
             this.#controlRetry + CONTROL_TIMEOUT_MS >
               (this.#lastChecked.get(g.ref) ?? this.#clock()) + MAX_QUIET_SEC * 1000 ||
-            (g.state === "current" && !canLand(grantClock(g), this.#controlRetry)),
+            (g.state === "current" && !canLand(g, this.#controlRetry)),
         );
         if (retry >= MAX_QUIET_SEC) this.#suspendedUntil = this.#controlRetry;
         if (suspended.length) {
@@ -635,13 +635,13 @@ export class PeerPull {
     ctx: PageContext,
     grant: HeldGrant | undefined,
     result?: CheckResult,
-  ): Promise<boolean> {
-    if (grant === undefined) return false;
+  ): Promise<void> {
+    if (grant === undefined) return;
     const now = this.#clock();
     if (grant.state === "closed") {
       this.#cancelData(grant.ref);
       this.#due.set(grant.ref, now + MAX_QUIET_SEC * 1000);
-      return false;
+      return;
     }
     const clock = grantClock(grant);
     if (grant.state === "pending" && result?.evidence) {
@@ -652,18 +652,17 @@ export class PeerPull {
     const changing =
       result?.status === "changed" || grant.walk !== null || Object.keys(grant.missing).length > 0;
     const fits = changing
-      ? canLand(clock, Math.max(now, this.#mayTake("walk", grant)))
+      ? canLand(grant, Math.max(now, this.#mayTake("walk", grant)))
       : next.keepsDeadline;
     if (!fits && grant.state === "current") {
       if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
       else this.#due.set(grant.ref, 0);
-      return false;
+      return;
     }
     this.#due.set(
       grant.ref,
       Math.min(next.at + this.#random() * JITTER_MS, now + MAX_QUIET_SEC * 1000),
     );
-    return true;
   }
 
   #cancelData(ref: number) {
@@ -735,7 +734,7 @@ export class PeerPull {
         if (
           step === "walk" &&
           grant?.state === "current" &&
-          !canLand(grantClock(grant), Math.max(this.#clock(), mayTake))
+          !canLand(grant, Math.max(this.#clock(), mayTake))
         ) {
           if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
           return true;
@@ -829,8 +828,10 @@ export class PeerPull {
     if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
     const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
-    if (!(await this.#schedule(ctx, done))) return false;
-    return Object.keys(done?.missing ?? {}).length > 0 || done?.walk != null;
+    // Resolve known changes and missing positions before scheduling another quiet check.
+    if (done?.walk != null || Object.keys(done?.missing ?? {}).length > 0) return true;
+    await this.#schedule(ctx, done);
+    return false;
   }
 
   async #events(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {

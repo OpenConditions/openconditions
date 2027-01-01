@@ -12,18 +12,13 @@ import type postgres from "postgres";
 import { closeGrants } from "./authority.js";
 import { type HeldGrant, lockGrant } from "./grants.js";
 
+type DatedGrant = Pick<
+  HeldGrant,
+  "polled_at" | "cadence_sec" | "deadline_at" | "confirmation_until" | "boundary_at" | "expires_at"
+>;
+
 /** Earliest limit that applies to this selection, including a shorter poll confirmation. */
-export function grantClock(
-  g: Pick<
-    HeldGrant,
-    | "polled_at"
-    | "cadence_sec"
-    | "deadline_at"
-    | "confirmation_until"
-    | "boundary_at"
-    | "expires_at"
-  >,
-): GrantClock {
+export function grantClock(g: DatedGrant): GrantClock {
   return {
     polledAt: g.polled_at?.getTime() ?? null,
     cadenceSec: g.cadence_sec,
@@ -47,6 +42,8 @@ export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, 
       held.epoch !== grant.epoch ||
       held.baseline !== grant.baseline ||
       held.base !== grant.base ||
+      held.walk?.id !== grant.walk?.id ||
+      held.walk?.page !== grant.walk?.page ||
       held.polled_at?.getTime() !== grant.polled_at?.getTime() ||
       held.cadence_sec !== grant.cadence_sec ||
       grantClock(held).deadline !== grantClock(grant).deadline
@@ -104,12 +101,19 @@ export const worstDelaySec = (slotSec: number, o: Overheads = OVERHEADS): number
   // outstanding page and the changed page itself.
   slotSec + Math.max(slotSec, 3 + CONTROL_TIMEOUT_MS / 1000 + o.roundTripSec) + fixedDelay(o);
 
-/** Can a page already known to be due still land if it starts at this instant? */
-export function canLand(clock: GrantClock, at: number, o: Overheads = OVERHEADS) {
-  return (
-    clock.deadline === null ||
-    at + 1000 * (o.skewSec + o.serviceSec + o.roundTripSec) < clock.deadline
-  );
+/**
+ * A change behind the last scan must still be covered, even after restart.
+ * Its shorter evidence remains binding for readers and at final admission.
+ * Only the attempt to repair it may run until the grant itself expires.
+ */
+export function canLand(
+  grant: DatedGrant & { walk: { overlap?: true } | null },
+  at: number,
+  o: Overheads = OVERHEADS,
+) {
+  const deadline =
+    grant.walk?.overlap === true ? grant.expires_at.getTime() : grantClock(grant).deadline;
+  return deadline === null || at + 1000 * (o.skewSec + o.serviceSec + o.roundTripSec) < deadline;
 }
 
 export interface GrantClock {

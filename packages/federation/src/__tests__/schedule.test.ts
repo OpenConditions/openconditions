@@ -90,7 +90,8 @@ it.each([151, 179, 180])(
 it.each(["deadline_at", "confirmation_until", "expires_at"] as const)(
   "uses the first effective limit even when only %s changes",
   (field) => {
-    const clock = grantClock({
+    const grant = {
+      walk: null,
       polled_at: new Date(NOW),
       cadence_sec: 120,
       boundary_at: null,
@@ -98,9 +99,26 @@ it.each(["deadline_at", "confirmation_until", "expires_at"] as const)(
       expires_at: new Date(sec(900)),
       confirmation_until: new Date(sec(900)),
       [field]: new Date(sec(145)),
-    });
-    expect(nextCheck(clock, NOW).keepsDeadline).toBe(false);
-    expect(canLand(clock, sec(109))).toBe(true);
-    expect(canLand(clock, sec(110))).toBe(false);
+    };
+    expect(nextCheck(grantClock(grant), NOW).keepsDeadline).toBe(false);
+    expect(canLand(grant, sec(109))).toBe(true);
+    expect(canLand(grant, sec(110))).toBe(false);
   },
 );
+
+it("allows only the covering walk to repair a past limit without extending display or grant expiry", () => {
+  const grant = {
+    polled_at: new Date(NOW),
+    cadence_sec: 120,
+    boundary_at: null,
+    deadline_at: new Date(sec(900)),
+    expires_at: new Date(sec(600)),
+    confirmation_until: new Date(sec(119)),
+    walk: { overlap: true as const },
+  };
+  expect(canLand(grant, sec(130))).toBe(true);
+  expect(canLand({ ...grant, walk: null }, sec(130))).toBe(false);
+  expect(canLand(grant, sec(565))).toBe(false);
+  expect(grantClock(grant).deadline).toBe(sec(119));
+  expect(nextCheck(grantClock(grant), sec(130)).keepsDeadline).toBe(false);
+});
