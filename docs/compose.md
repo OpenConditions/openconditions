@@ -38,8 +38,10 @@ Look for `status: ok` without `"importers": "halted"`, which means that [no impo
 
 ```bash
 instance() { docker compose exec ingest node dist/instance.js "$@"; }
-instance preview --approve fi-digitraffic-events
+instance preview --approve fi-digitraffic-events --limit database=40GB
 ```
+
+**Set a database limit before you collect anything large.** Ingest cannot see the disk under your database. Without a limit it keeps writing until the disk is full, and PostgreSQL then stops. Replace `40GB` with what the database may occupy. Leave room on the same disk for the write-ahead log, 4 GB by default, and for everything else that writes there. [Declare limits](capacity.md#declare-limits) explains the other limits.
 
 Check the terms and requests it shows. To accept them, run the `instance apply` command it prints with your reason. The feed is polled without a restart. [Check its first poll](feeds.md#check-the-result). A healthy API can still have no records. The database keeps the approval across restarts and updates. [Review again](feeds.md#when-a-feed-needs-another-review) when `instance status` asks for it.
 
@@ -156,13 +158,15 @@ ingest_db() {
   docker compose exec -T --user postgres -e PGUSER=openconditions_ingest -e PGDATABASE=openconditions postgis "$@"
 }
 work=$(ingest_db mktemp -d)
-ingest_db sh -c 'cat > "$1/backup.sql"' sh "$work" < backup/backup.sql
+sed 's/ --file=openconditions.dump//' backup/backup.sql | ingest_db sh -c 'cat > "$1/backup.sql"' sh "$work"
 ingest_db sh -c 'cat > "$1/counts.sql"' sh "$work" < backup/counts.sql
-ingest_db sh -c 'cd "$1" && psql -XqAt -f backup.sql' sh "$work" > backup/openconditions.counts
-ingest_db cat "$work/openconditions.dump" > backup/openconditions.dump
-ingest_db rm "$work/backup.sql" "$work/counts.sql" "$work/openconditions.dump"
+ingest_db sh -c 'cd "$1" && psql -XqAt -o openconditions.counts -f backup.sql' sh "$work" > backup/openconditions.dump
+ingest_db cat "$work/openconditions.counts" > backup/openconditions.counts
+ingest_db rm "$work/backup.sql" "$work/counts.sql" "$work/openconditions.counts"
 ingest_db rmdir "$work"
 ```
+
+The dump goes straight to the host and takes no room in the container. It can still be large, so check the free space under `backup` first, or make `backup` a directory on another disk.
 
 Check the counts and record the PostGIS schema as described in the guide. Move the backup off the host. If a command failed, discard partial files and check for a leftover temporary directory in the container.
 

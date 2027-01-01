@@ -111,7 +111,7 @@ A trial also waits for a poll that can confirm current conditions. For a feed wi
 
 A failed or expired trial does not reset the download estimate. Files that the feed still requests in the same way, with the same account, keep their highest measured size.
 
-- `required` means the current selection still needs its trial. Check the database limit and the reason in `/feeds/status`.
+- `required` means the current selection still needs its trial. Check the database limit and the reason in `instance status`.
 - `running` means the trial is underway.
 - `failed` means the trial did not complete successfully or the last qualifying publication is more than seven days old. Check the reason, correct the problem, then use `instance pause <feed> --reason "<why>"`, check the version with `instance feeds <feed>` and run `instance resume <feed>=<version> --reason "<why>"` to allow another trial. A restart alone cannot retry it.
 
@@ -131,7 +131,7 @@ Set a `database` limit for scheduled road graph rebuilds, speed refreshes, route
 
 Check the free space on the volume that holds the ingest process's temporary directory. A road graph rebuild stages the replacement regions there before changing the active graph. For PBF extracts, leave room above the reserve for the download limit (`OPENCONDITIONS_DOWNLOAD_MAX_BYTES`, 8 GiB by default), another 16 MiB and any files already staged. Ingest checks the volume again as files grow. If the staged replacement fails the space check, the current graph stays active.
 
-Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. An archive or rebuild that could not start runs once it has room. After a failed trial, follow the [qualification steps](#qualify-a-high-volume-feed) to retry.
+Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status`. `instance status` adds [what it waits for](#what-a-held-feed-waits-for). Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. An archive or rebuild that could not start runs once it has room. After a failed trial, follow the [qualification steps](#qualify-a-high-volume-feed) to retry.
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
 
@@ -144,6 +144,68 @@ For [signed pulls](federation-protocol.md#5-reading-a-source), check the `Federa
 The total resets at midnight UTC. Checks, refusals and erasure controls still go through and count toward the total. After a restore, a configured limit pauses data delivery until the next UTC day. The count excludes headers, connection traffic, static archive downloads and traffic added by a proxy. Use host counters for your full network bill.
 
 To make room, narrow outputs, deselect feeds or shorten [retention](configuration.md#storage-and-retention). PostgreSQL reuses the space of deleted rows and rarely gives it back to the disk, so the reported size may stay the same. Raise the limit if the disk has room. For alerts, see [storage pressure](monitoring.md#metrics).
+
+### What a held feed waits for
+
+`instance status` prints a `held` line under each approved feed whose last poll could not run. The administration API gives the same reason as a code.
+
+| Code          | What it waits for and what to do                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `no_limit`    | A high-volume feed needs a database limit. [Declare one](#declare-limits).                                                                 |
+| `no_room`     | Too little room is left. Free storage or raise the limit. It goes on by itself once there is enough.                                       |
+| `unmeasured`  | The room could not be measured. Check the database and the volumes.                                                                        |
+| `rollups`     | The hourly summaries are more than a day behind. Check that ingest runs without errors.                                                    |
+| `budget`      | The selection passes a daily budget, or a figure for it is missing. Compare `instance costs` with your limits.                             |
+| `allowance`   | One poll took more requests, data or time than it may.                                                                                     |
+| `trial`       | Its first measured poll did not succeed or has expired. [Correct the reason, then pause and resume the feed](#qualify-a-high-volume-feed). |
+| `interval`    | The publisher asks for a longer interval. Nothing to do.                                                                                   |
+| `interrupted` | The poll was interrupted. The next one starts over.                                                                                        |
+
+### If the disk is already full
+
+On a full disk PostgreSQL first refuses writes and new connections, and stops once it cannot write its log. Ingest ends soon after. Until the database can write again, nothing can be changed, not even to deny a feed. The steps are for the bundled database under Compose, from the project directory.
+
+1. Stop everything, so that nothing restarts in a loop or serves old data.
+
+   ```bash
+   docker compose stop
+   ```
+
+2. Free a few gigabytes on the disk that holds the database. Start with what has nothing to do with OpenConditions, such as unused container images (`docker image prune`) and old logs, or enlarge the disk. **Never delete files in the database's own volume.** Files under `pg_wal` look like logs, and the database cannot start without them.
+
+   ```bash
+   docker system df
+   df -h
+   ```
+
+3. Start only the database. It repairs itself from its log and reports healthy.
+
+   ```bash
+   docker compose up --detach --wait postgis
+   ```
+
+   It can report healthy and still lack room. Run `docker compose logs --since 1m postgis`. If it says `No space left on device`, stop it again and free more.
+
+4. Keep ingest stopped and reduce the load before it writes again. Look at the size of the database, then set a limit below what the disk can give it. Narrow or deselect the large feeds in the same change. `instance costs` shows which those are.
+
+   ```bash
+   docker compose exec --user postgres postgis psql -X -d openconditions \
+     -c 'SELECT pg_size_pretty(pg_database_size(current_database()))'
+   instance() { docker compose run --rm --no-deps ingest node dist/instance.js "$@"; }
+   instance costs
+   instance preview --limit database=40GB --deselect nl-ndw-flow
+   ```
+
+   Apply it with the command it prints.
+
+5. Start the services and check them.
+
+   ```bash
+   docker compose up --detach --wait
+   instance status
+   ```
+
+Ingest then deletes what has expired or was deselected. PostgreSQL uses that room again for new data. The database file stays as large as it was, except that past days of speed history give their room back to the disk. Feeds that don't fit under the limit are `held`. If the limit leaves no room at all, raise it or deselect more.
 
 ## Start from a preset
 

@@ -64,11 +64,16 @@ docker compose exec -T ingest rm /tmp/setup /tmp/recovery-key
 
 The command creates a new file and refuses to overwrite an existing one. It records the revision only after it has flushed the file, read it back and verified the digest and contents. If the receipt is unconfirmed, keep the file and check `instance setup status`. Use a new path for another attempt. The receipt covers the local file. Keep a verified copy off the host.
 
-Check the copy before you rely on it. The command opens it with the key, compares it with this deployment and changes nothing. It lists what the file holds and what a restored instance would need again, such as logins and credentials that the deployment provides.
+Check the copy before you rely on it. The command opens it with the key, compares it with this deployment and changes nothing. It lists what the file holds and what a restored instance would need again, such as logins and credentials that the deployment provides. With Compose, both files have to go into the container again for it. Replace the date with that of your copy.
 
 ```bash
-instance setup verify <file> --recovery-key <file>
+docker compose exec -T ingest sh -c 'umask 077; cat > /tmp/recovery-key' < recovery-key
+docker compose exec -T ingest sh -c 'umask 077; cat > /tmp/setup' < setup-2026-12-31
+instance setup verify /tmp/setup --recovery-key /tmp/recovery-key
+docker compose exec -T ingest rm /tmp/setup /tmp/recovery-key
 ```
+
+Expect a line with the instance ID and revision. If the file does not fit this deployment, the command says `It cannot be restored here` with the reasons and exits with 1.
 
 Export again when `instance setup status` shows a different revision. Also export after changes to trust, peer settings, blocks or erasures. These can leave the revision unchanged. Keep a separate, protected log of [restrictions](feeds.md#change-or-stop-a-feed) and when they took effect so you can [repeat them after a restore](#restore-the-setup).
 

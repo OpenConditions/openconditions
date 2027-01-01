@@ -32,7 +32,7 @@ For an offline server, fetch the same file on a connected machine. The address l
 In an empty directory on the connected machine, run
 
 ```bash
-curl --fail --max-time 600 --max-filesize 587202560 \
+curl --fail --location --proto-redir =https --max-time 600 --max-filesize 587202560 \
   --output openconditions-importers.bundle \
   https://openconditions.org/importers/openconditions-importers.bundle
 ```
@@ -46,7 +46,7 @@ docker compose exec -T ingest sh -c 'cat > /tmp/importers.bundle' < openconditio
 
 Check the publisher, expiry and withdrawals in the result. A withdrawal can arrive without a replacement. Run `instance status --json` and check `trust.offered` and `staged` before choosing a release. Both check and import verify the signatures and the release contents before staging. Neither command installs a release or approves a feed. An image without a trust root refuses outside releases.
 
-If the command reports that the release needs a capability or has not been tested with your version of Core, it leaves the release unstaged. Use a release qualified for this image or [upgrade the service](backup-restore-upgrade.md#upgrading). Ingest still applies any signed withdrawals it received.
+If the command reports that the release needs a capability or was not tested with your version of Core, it leaves the release unstaged. Use a release qualified for this image or [upgrade the service](backup-restore-upgrade.md#upgrading). Ingest still applies any signed withdrawals it received.
 
 If the command prints `Withdrawal committed at revision`, the affected feeds have already stopped. The command can still exit with code 1 if it cannot stage the replacement. Run `instance status --json` and compare the digest under `staged` with the release you expected. If it is missing or different, check the bundle or available storage as directed, then repeat the check or import. The withdrawal stays in force.
 

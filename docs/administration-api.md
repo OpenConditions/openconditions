@@ -105,21 +105,21 @@ If your server keeps anything made of the instance's data, read `GET /status` ev
 
 All paths start with `/admin/v1`.
 
-| Task                                                        | Request                                                                                |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| See the instance and what stands still                      | `GET /status`                                                                          |
-| List feeds, read one with its terms                         | `GET /feeds`, `GET /feeds/{id}`                                                        |
-| Review and apply a change                                   | `POST /preview`, `POST /apply`, `GET /decisions/{digest}`                              |
-| Find out what became of a request                           | `GET /attempts/{name}`                                                                 |
-| Get [importers](importer-releases.md)                       | `POST /check`, `POST /import`                                                          |
-| Go back to the release before                               | `GET /rollback`, then preview and apply what it returns                                |
-| Stop a feed, or let it go on                                | `POST /pause`, `POST /resume`                                                          |
-| [Deny a feed](feeds.md#change-or-stop-a-feed) at once       | `POST /deny`                                                                           |
-| Enter or revoke [credentials](credentials.md)               | `GET /credentials`, `PUT /credentials/{account}`, `POST /credentials/{account}/revoke` |
-| [Log in](credentials.md#log-in-to-an-account) to an account | `POST /logins/{account}`, then `/complete` or `/import` below it                       |
-| Repair, list decisions, keep the choices                    | `POST /repair`, `GET /decisions`, `GET /configuration`                                 |
+| Task                                                            | Request                                                                                |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| See the instance and what stands still                          | `GET /status`                                                                          |
+| List feeds, read one with its terms                             | `GET /feeds`, `GET /feeds/{id}`                                                        |
+| Review and apply a change                                       | `POST /preview`, `POST /apply`, `GET /decisions/{digest}`                              |
+| Find out what became of a request                               | `GET /attempts/{name}`                                                                 |
+| Get [importers](importer-releases.md)                           | `POST /check`, `POST /import`                                                          |
+| Go back to the release before                                   | `GET /rollback`, then preview and apply what it returns                                |
+| Stop a feed, or let it go on                                    | `POST /pause`, `POST /resume`                                                          |
+| [Deny a feed](feeds.md#withdraw-a-feed-in-an-emergency) at once | `POST /deny`                                                                           |
+| Enter or revoke [credentials](credentials.md)                   | `GET /credentials`, `PUT /credentials/{account}`, `POST /credentials/{account}/revoke` |
+| [Log in](credentials.md#log-in-to-an-account) to an account     | `POST /logins/{account}`, then `/complete` or `/import` below it                       |
+| Repair, list decisions, keep the choices                        | `POST /repair`, `GET /decisions`, `GET /configuration`                                 |
 
-In the status, three facts about a feed are easy to confuse. `adoption` says whether the process that should work for it has taken it up. `running` is a request under way at this moment, and there is none between polls. `data` says how current what it brought is.
+In the status, three facts about a feed are easy to confuse. `adoption` says whether the process that should work for it has taken it up. `running` is a request under way at this moment, and there is none between polls. `data` says how current what it brought is. If the last poll was held, `data.held` has a `reason` code and a `message`. [What a held feed waits for](capacity.md#what-a-held-feed-waits-for) explains each code. Show a general text for a code you don't know.
 
 `GET /feeds/{id}` lists under `choices` what you can set for a feed, such as the outputs you can leave out and the shortest interval of each endpoint. `settings` holds what is set now. Messages are in English. To word them yourself, use the `code`, `why` or `reason` beside them.
 

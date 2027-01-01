@@ -34,6 +34,8 @@ instance() { docker exec "${INGEST:?Set the ingest container name}" node dist/in
 instance() { node services/ingest/dist/instance.js "$@"; }
 ```
 
+`exec` needs a running container. If ingest is stopped or keeps restarting, [define the function for a one-off container](#when-ingest-is-not-running) instead.
+
 Preview the feeds you want. Name several at once by repeating the option.
 
 ```bash
@@ -73,7 +75,30 @@ For a [high-volume feed](capacity.md#qualify-a-high-volume-feed) with live statu
 
 Run `instance pause <feed> --reason "<why>"` to stop a feed and keep its approval. To resume, check the pause with `instance feeds <feed>`. Copy the displayed version into `instance resume <feed>=<version> --reason "<why>"`. If the version has changed, check the latest decision before trying again.
 
-To withdraw a feed in an emergency, run `instance deny <feed> --reason "<why>"`. It stops polling, withholds the feed's records from the public API, exports and federation, and works even if ingest is down. If it cannot confirm the denial, stop ingest, the public API and federation until it can.
+### Withdraw a feed in an emergency
+
+Deny the feed. That stops polling and withholds its records from the public API, exports and federation.
+
+```bash
+instance deny fi-digitraffic-events --reason "the publisher withdrew its permission"
+```
+
+Expect a line that starts with `Denied`, with the feed's ID at its end.
+
+If the command fails, stop ingest, the public API and federation so that nothing more goes out. Then use a one-off container to deny the feed before you start them again.
+
+### When ingest is not running
+
+Every `instance` command works on the database and needs no running service. In the same shell, define the function so that it starts a container of its own for each command.
+
+```bash
+# Docker Compose, from the project directory
+instance() { docker compose run --rm --no-deps ingest node dist/instance.js "$@"; }
+```
+
+The database has to run. For the bundled one, start it alone with `docker compose up --detach --wait postgis`. The commands in these guides then work as written, `deny` and `credentials revoke` included. This form also works next to a running ingest. In a script without a terminal, add `-T` after `--rm`.
+
+For OpenMapX, use the [command in its guide](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/guides/openconditions.md#if-the-service-is-not-running). In a source checkout, the function above needs no change.
 
 ### When a feed needs another review
 

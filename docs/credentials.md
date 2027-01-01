@@ -51,7 +51,7 @@ If a credential leaked, take it away first and then revoke it at the provider.
 instance credentials revoke sg-lta --reason "key was published"
 ```
 
-Check that the answer names the right account. An account of which nothing is held here and that no approved feed uses is refused, so a mistyped name does not pass for a revocation. The command works while ingest is down. Requests under way with the old values store nothing, and no further ones start. The approvals stay, and the feeds go on once you enter a new set.
+Check that the answer names the right account. An account of which nothing is held here and that no approved feed uses is refused, so a mistyped name does not pass for a revocation. If ingest is down, [run the command in a one-off container](feeds.md#when-ingest-is-not-running). Requests under way with the old values store nothing, and no further ones start. The approvals stay, and the feeds go on once you enter a new set.
 
 ## Provision credentials with the deployment
 
@@ -97,14 +97,14 @@ docker compose exec -T ingest node dist/instance.js login import eumetsat --reas
 
 `instance status` prints the reason next to the feed, and [`/feeds/status`](feeds.md#check-the-result) lists the names under `missingCredentials`.
 
-| Reason                                     | What to do                                                                                                          |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| Missing credentials                        | Enter the set again with every required field.                                                                      |
-| Entered here and in the deployment         | [Remove one of them](#provision-credentials-with-the-deployment).                                                   |
-| A file is empty or cannot be read          | Check the path inside the container and that UID 1001 can read it.                                                  |
-| Revoked                                    | Enter new values.                                                                                                   |
-| Not sealed by this instance's secrets key  | Check the [secrets key](identity.md#if-a-service-refuses-the-key). If it was replaced, enter the credentials again. |
-| Entered for another use                    | The release now sends the value in a more exposed way, for example in the address. Enter it again if you agree.     |
-| No login, a refused one or one that lapsed | [Log in again](#log-in-to-an-account).                                                                              |
+| Reason                                     | What to do                                                                                                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Missing credentials                        | Enter the set again with every required field.                                                                                                                                 |
+| Entered here and in the deployment         | [Remove one of them](#provision-credentials-with-the-deployment).                                                                                                              |
+| A file is empty or cannot be read          | Check the path inside the container and that UID 1001 can read it.                                                                                                             |
+| Revoked                                    | Enter new values.                                                                                                                                                              |
+| Not sealed by this instance's secrets key  | Check the [secrets key](identity.md#if-a-service-refuses-the-key). If it is lost, [replace it](identity.md#if-the-key-is-lost-or-compromised) and enter the credentials again. |
+| Entered for another use                    | The release now sends the value in a more exposed way, for example in the address. Enter it again if you agree.                                                                |
+| No login, a refused one or one that lapsed | [Log in again](#log-in-to-an-account).                                                                                                                                         |
 
 A definition of [your own feed](configuration.md#catalogue-overrides) must name its credentials and never contain one. The instance refuses a definition with a literal key or password.
