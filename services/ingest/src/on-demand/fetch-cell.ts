@@ -387,7 +387,6 @@ async function readCell(
   const ttlSec = feed.onDemand?.ttlSec;
   if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
   const payloads: Record<string, readonly Buffer[]> = {};
-  let bodiesAcquired = true;
   for (const role of dataRoles(feed)) {
     const endpoint = feed.endpoints[role];
     const result = await fetchEndpoint(
@@ -410,7 +409,6 @@ async function readCell(
       const { failed, total } = result.partitions;
       throw new Error(`${role}: ${failed}/${total} requests failed`);
     }
-    bodiesAcquired &&= result.bodyFreshness === "acquired";
     payloads[role] = result.buffers;
     payloadHashes.push(...result.payloads.map((p) => p.sha256));
   }
@@ -447,7 +445,6 @@ async function readCell(
         now: at,
         complete: false,
         fetchId: permit.attemptId,
-        ...(bodiesAcquired ? { captureEvidence: "acquired" as const } : {}),
         ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
       });
       logRejections(feed.id, summary);

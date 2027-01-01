@@ -77,7 +77,14 @@ describe("durable source operational status", () => {
       freshnessWindowSec: 600,
       outcome: "changed",
       networkValidated: true,
-      publication: { activeEvents: 4, inserted: 3, updated: 1, deleted: 2, rejected: 1 },
+      publication: {
+        activeEvents: 4,
+        rowCount: 4,
+        inserted: 3,
+        updated: 1,
+        deleted: 2,
+        rejected: 1,
+      },
       durationMs: 80,
     });
     await recordPoll(sql, "status-stock", {
@@ -107,7 +114,14 @@ describe("durable source operational status", () => {
       freshnessWindowSec: 600,
       outcome: "complete_empty",
       networkValidated: true,
-      publication: { activeEvents: 0, inserted: 0, updated: 0, deleted: 4, rejected: 0 },
+      publication: {
+        activeEvents: 0,
+        rowCount: 0,
+        inserted: 0,
+        updated: 0,
+        deleted: 4,
+        rejected: 0,
+      },
       durationMs: 33,
     });
     status = (await readSourceOperationalStatus(sql)).get("status-stock");
@@ -133,7 +147,14 @@ describe("durable source operational status", () => {
       freshnessWindowSec: 300,
       outcome: "changed",
       networkValidated: true,
-      publication: { activeEvents: 9, inserted: 9, updated: 0, deleted: 0, rejected: 0 },
+      publication: {
+        activeEvents: 9,
+        rowCount: 9,
+        inserted: 9,
+        updated: 0,
+        deleted: 0,
+        rejected: 0,
+      },
       durationMs: 50,
     });
 
@@ -210,7 +231,14 @@ describe("durable source operational status", () => {
           freshnessWindowSec: 600,
           outcome: "changed",
           networkValidated: true,
-          publication: { activeEvents: 1, inserted: 1, updated: 0, deleted: 0, rejected: 0 },
+          publication: {
+            activeEvents: 1,
+            rowCount: 1,
+            inserted: 1,
+            updated: 0,
+            deleted: 0,
+            rejected: 0,
+          },
           attemptId: permit.attemptId,
         });
         await guardEffects(tx, permit, terminal);
@@ -257,7 +285,10 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
 
     // Simulates the 304/unchanged early-return path in runSource: a success
     // with no row-count recomputation.
-    await recordPoll(sql, "upsert-src", { freshnessWindowSec: 120, outcome: "success" });
+    await recordPoll(sql, "upsert-src", {
+      freshnessWindowSec: 120,
+      outcome: "validated_unchanged",
+    });
 
     row = await sql<{ last_error: string | null; last_success_at: Date | null }[]>`
       SELECT last_error, last_success_at FROM conditions.source_status WHERE source = 'upsert-src'`;
@@ -265,15 +296,23 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
     expect(row[0]!.last_success_at).not.toBeNull();
   }, 30_000);
 
-  it("keeps the prior last_row_count when a success omits rowCount (304 case)", async () => {
+  it("keeps the prior last_row_count when an unchanged answer counts nothing", async () => {
     await recordPoll(sql, "upsert-rowcount", {
       freshnessWindowSec: 60,
-      outcome: "success",
-      rowCount: 42,
+      outcome: "changed",
+      networkValidated: true,
+      publication: {
+        activeEvents: 42,
+        rowCount: 42,
+        inserted: 42,
+        updated: 0,
+        deleted: 0,
+        rejected: 0,
+      },
     });
     await recordPoll(sql, "upsert-rowcount", {
       freshnessWindowSec: 60,
-      outcome: "success",
+      outcome: "validated_unchanged",
     });
 
     const row = await sql<{ last_row_count: number | null }[]>`

@@ -120,7 +120,6 @@ export async function writeSeries(
   const latest = await loadLatest(tx, lookups);
   lap("readings/lookup");
   const bySeries = new Map<string, Rec[]>();
-  const legacyAcquisitions: ReceiptAcquisition[] = [];
   const expiryMoved = new Map<number, string | null>();
   let handled = 0;
   for (const [k, { drafts: series }] of looked) {
@@ -173,17 +172,6 @@ export async function writeSeries(
         polled && held !== undefined && !renewed && startOf(draft) < held.effective_from.getTime();
       if ((!polled && identical) || restated || superseded) {
         counts.unchanged++;
-        if (
-          ctx.captureEvidence === "acquired" &&
-          held !== undefined &&
-          held.contributor_receipt_id === null &&
-          !superseded
-        ) {
-          legacyAcquisitions.push({
-            row: { series_id: held.series_id, content_hash: held.content_hash },
-            provenance: draft["provenance"] as Rec,
-          });
-        }
         // A reading fetched again keeps its row; only the expiry its source now states moves.
         if (
           held !== undefined &&
@@ -218,15 +206,6 @@ export async function writeSeries(
     }
   }
   lap("readings/compare");
-
-  await captureContributorReceipts(tx, legacyAcquisitions, ctx.now, receipts);
-  if (legacyAcquisitions.length > 0)
-    await tx.unsafe(
-      `UPDATE conditions.observation_latest l SET contributor_receipt_id=r.contributor_receipt_id
-       FROM jsonb_to_recordset($1::text::jsonb) AS r(series_id bigint,content_hash text,contributor_receipt_id text)
-       WHERE l.series_id=r.series_id AND l.contributor_receipt_id IS NULL AND l.reading->>'contentHash'=r.content_hash`,
-      [JSON.stringify(legacyAcquisitions.map((a) => a.row))],
-    );
 
   await moveDeadlines(
     publication,

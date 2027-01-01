@@ -475,7 +475,6 @@ export async function fetchEndpointPagination(
     status: "fetched",
     accept: () => {},
     ...pages,
-    bodyFreshness: "acquired",
     validatedAtNetwork: true,
     partitions: { succeeded: baseUrls.length, failed: 0, total: baseUrls.length },
   };

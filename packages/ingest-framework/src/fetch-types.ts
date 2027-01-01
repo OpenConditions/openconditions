@@ -115,8 +115,6 @@ interface FetchedPayloads {
   messages?: BulletinMessage[];
   /** Transport-derived upper bound for Caltrans publication, never source revision authority. */
   publicationExpiresAt?: string;
-  /** Every parsed body (including walk dependencies) was acquired in this call; held/304 copies are not acquisition evidence. */
-  bodyFreshness: "acquired" | "held";
   /** The payloads to parse. */
   buffers: Buffer[];
   /** The URL each buffer came from, same order. Never logged: it may carry a credential. */

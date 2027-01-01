@@ -249,8 +249,6 @@ export function attributionStamp(
 
 /** One poll's identity, as its status and its records name it. */
 export interface PollIdentity {
-  /** All data inputs were freshly acquired; held-cache replay omits this. */
-  captureEvidence?: "acquired";
   /** When the poll started. */
   at: string;
   /** The poll attempt row, closed by the publication; also the raw payloads' fetch id. */
@@ -979,7 +977,6 @@ function writeContext(input: { poll: PollIdentity; now: string; model: WriteMode
     now: input.now,
     complete: true,
     fetchId: input.poll.id,
-    ...(input.poll.captureEvidence ? { captureEvidence: input.poll.captureEvidence } : {}),
     ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
   };
 }

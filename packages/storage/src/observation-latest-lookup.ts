@@ -154,8 +154,7 @@ export async function cachedUnchanged(
       WHERE l.series_id IS NULL
          OR l.reading->>'contentHash' IS DISTINCT FROM c.content_hash
          OR (c.template_hash IS NOT NULL AND l.template_hash IS DISTINCT FROM c.template_hash)
-         OR floor(extract(epoch FROM l.expires_at) * 1000)::bigint IS DISTINCT FROM c.expires_at
-         OR ($2::boolean AND l.contributor_receipt_id IS NULL)`,
+         OR floor(extract(epoch FROM l.expires_at) * 1000)::bigint IS DISTINCT FROM c.expires_at`,
     [
       JSON.stringify(
         candidates.map(({ entry }, i) => ({
@@ -166,7 +165,6 @@ export async function cachedUnchanged(
           expires_at: entry.expiresAt,
         })),
       ),
-      ctx.captureEvidence === "acquired",
     ],
   );
   const failed = new Set(stale.map((r) => r.i));

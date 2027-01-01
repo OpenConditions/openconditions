@@ -426,7 +426,8 @@ function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
   };
 }
 
-function legacyStatus(status: SourceOperationalStatus): FeedRunStatus {
+/** What the database knows of a feed's last runs, in the fields its memory reports them in. */
+function runStatusOf(status: SourceOperationalStatus): FeedRunStatus {
   return {
     ...(status.lastAttemptAt ? { lastRunAt: status.lastAttemptAt } : {}),
     ...(status.lastNetworkSuccessAt ? { lastSuccessAt: status.lastNetworkSuccessAt } : {}),
@@ -578,7 +579,7 @@ export function registerFeedStatusRoute(
         ...configured(feed),
         parentSourceId: feed.parentSourceId,
         ...(persisted
-          ? { ...legacyStatus(persisted), ...persisted }
+          ? { ...runStatusOf(persisted), ...persisted }
           : (statusStore.get(feed.id) ?? {})),
         ...(binding ? { binding } : {}),
         ...(speedCoverage ? { speedCoverage } : {}),

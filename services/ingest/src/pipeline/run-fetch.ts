@@ -64,7 +64,6 @@ interface FetchedRoles {
   keptRoles?: RoleState;
   /** Keeps what the poll fetched as the base of the next one, as read by the reader of that digest. */
   acceptFetch: (decodedBy: string) => void;
-  captureEvidence: boolean;
   warning?: string;
   /** Whether the poll can end readings that it no longer reports. */
   statesComplete: boolean;
@@ -118,7 +117,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     (dataRoles(src).length > 1 || slot.reparseUnchanged === true)
       ? deps.roles
       : undefined;
-  const acquiredRoles = new Set<string>();
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
@@ -445,7 +443,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         if (result.publicationExpiresAt !== undefined)
           facts.publicationExpiresAt = result.publicationExpiresAt;
         accepts.push(result.accept);
-        if (result.bodyFreshness === "acquired") acquiredRoles.add(role);
       }
       if (result.status === "fetched" || result.status === "partial") {
         fresh[role] = result.buffers;
@@ -577,8 +574,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
-    const captureEvidence =
-      warnings.length === 0 && dataRoles(src).every((role) => acquiredRoles.has(role));
     const acceptFetch = (decodedBy: string) => {
       for (const accept of accepts) accept(decodedBy);
     };
@@ -591,7 +586,6 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       fresh,
       ...(keptRoles ? { keptRoles } : {}),
       acceptFetch,
-      captureEvidence,
       ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
       statesComplete,
       offersLeftOut,

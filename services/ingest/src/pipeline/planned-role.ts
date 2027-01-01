@@ -62,7 +62,6 @@ export function plannedRole(importers: ImporterRunner, facts: Facts): PlannedRol
       return {
         status: "fetched",
         validatedAtNetwork: true,
-        bodyFreshness: port.answers.every(({ changed }) => changed) ? "acquired" : "held",
         messages,
         buffers: messages.map(({ body }) => body),
         urls: port.answers.filter(ofWindow).map(({ request }) => request.url),

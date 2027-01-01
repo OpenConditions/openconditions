@@ -110,8 +110,7 @@ END
 $$;
 --> statement-breakpoint
 -- The stored observation a latest row holds: its series template with the
--- reading's own fields, provenance merged (`recordOf` in code). It decodes
--- both the original reading format and the compact local-id format.
+-- reading's own fields, provenance merged and its ids made whole (`recordOf` in code).
 CREATE FUNCTION "conditions".observation_record(template jsonb, reading jsonb)
 RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
   SELECT (template - 'namespace' - 'provenance') || (reading - 'provenance' - '_ocFusionRecordIds')
@@ -121,13 +120,11 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
                (template -> 'provenance') || COALESCE(reading -> 'provenance', '{}'::jsonb),
                reading -> '_ocFusionRecordIds', reading ->> 'id')
            ELSE (template -> 'provenance') || COALESCE(reading -> 'provenance', '{}'::jsonb) END)
-      || CASE WHEN reading ->> 'id' ~ '^[0-9a-f]{64}$' THEN
-           jsonb_build_object(
-             'id', 'oc:observation:' || (template ->> 'namespace') || ':' || (reading ->> 'id'),
-             'canonicalId', encode(sha256(convert_to(
-               '[' || to_json(template ->> 'namespace')::text || ','
-                   || to_json(reading ->> 'id')::text || ']', 'UTF8')), 'hex'))
-         ELSE '{}'::jsonb END
+      || jsonb_build_object(
+           'id', 'oc:observation:' || (template ->> 'namespace') || ':' || (reading ->> 'id'),
+           'canonicalId', encode(sha256(convert_to(
+             '[' || to_json(template ->> 'namespace')::text || ','
+                 || to_json(reading ->> 'id')::text || ']', 'UTF8')), 'hex'))
 $$;
 --> statement-breakpoint
 CREATE FUNCTION "conditions".federation_is_own(rec jsonb, access_mode text) RETURNS boolean AS $$

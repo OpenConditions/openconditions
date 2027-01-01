@@ -145,11 +145,7 @@ export async function writeSiteReadings(
   source: string,
   readings: readonly SiteReading[],
   now: string,
-  {
-    catalogued = true,
-    domain,
-    captureEvidence,
-  }: { catalogued?: boolean; domain?: string; captureEvidence?: "acquired" } = {},
+  { catalogued = true, domain }: { catalogued?: boolean; domain?: string } = {},
 ): Promise<void> {
   if (catalogued) await seedFlowSource(sql, source, domain);
   await ensureObservationPartitions(sql, {
@@ -173,7 +169,6 @@ export async function writeSiteReadings(
       instanceId: "test.local",
       now,
       complete: { situation: true },
-      ...(captureEvidence ? { captureEvidence } : {}),
     },
   );
   if (summary.rejected.length > 0) {

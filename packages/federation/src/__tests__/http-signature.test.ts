@@ -514,7 +514,7 @@ describe("InMemoryNonceStore", () => {
     vi.useFakeTimers();
     const store: NonceStore = new InMemoryNonceStore();
     expect(await store.seen("peer-a", "n1")).toBe(false);
-    await store.remember("peer-a", "n1", NONCE_TTL_SEC);
+    await store.reserve("peer-a", "n1", NONCE_TTL_SEC);
     expect(await store.seen("peer-a", "n1")).toBe(true);
     vi.advanceTimersByTime((NONCE_TTL_SEC + 1) * 1000);
     expect(await store.seen("peer-a", "n1")).toBe(false);
@@ -522,7 +522,7 @@ describe("InMemoryNonceStore", () => {
 
   it("keys nonces per peer", async () => {
     const store = new InMemoryNonceStore();
-    await store.remember("peer-a", "n1", NONCE_TTL_SEC);
+    await store.reserve("peer-a", "n1", NONCE_TTL_SEC);
     expect(await store.seen("peer-b", "n1")).toBe(false);
     expect(await store.seen("peer-a", "n1")).toBe(true);
   });

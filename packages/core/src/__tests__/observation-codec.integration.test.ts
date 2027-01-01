@@ -64,26 +64,10 @@ describe("SQL latest observation reconstruction", () => {
       db.sql`SELECT conditions.observation_record(${db.sql.json(template as never)}, ${db.sql.json(reading as never)})`,
     ).rejects.toMatchObject({ code: "22023" });
   });
-  it.each(["compact", "legacy", "custom"])("preserves the complete %s record", async (shape) => {
-    const own =
-      shape === "compact"
-        ? reading
-        : {
-            ...reading,
-            id: shape === "custom" ? "oc:observation:publisher.test:custom:record" : expected.id,
-            canonicalId,
-          };
-    const want = shape === "custom" ? { ...expected, id: own.id } : expected;
+  it("preserves the complete record", async () => {
     const [row] =
-      await db.sql`SELECT conditions.observation_record(${db.sql.json(template)}, ${db.sql.json(own)}) AS record`;
-    expect(row!.record).toEqual(want);
-    expect(recordOf(template, own)).toEqual(want);
-  });
-
-  it("lets a legacy reading override shared fields during a rolling upgrade", async () => {
-    const own = { ...reading, id: expected.id, canonicalId, revision: 2, aggregation: "max" };
-    const [row] =
-      await db.sql`SELECT conditions.observation_record(${db.sql.json(template)}, ${db.sql.json(own)}) AS record`;
-    expect(row!.record).toEqual({ ...expected, revision: 2, aggregation: "max" });
+      await db.sql`SELECT conditions.observation_record(${db.sql.json(template)}, ${db.sql.json(reading)}) AS record`;
+    expect(row!.record).toEqual(expected);
+    expect(recordOf(template, reading)).toEqual(expected);
   });
 });

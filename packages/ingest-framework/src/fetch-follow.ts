@@ -82,7 +82,6 @@ export async function fetchEndpointFollow(
     buffers,
     urls: targets,
     payloads,
-    bodyFreshness: "acquired",
     validatedAtNetwork: true,
     partitions: { succeeded: pageUrls.length, failed: 0, total: pageUrls.length },
   };

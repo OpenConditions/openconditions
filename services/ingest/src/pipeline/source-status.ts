@@ -20,8 +20,8 @@ export type SourcePollOutcome =
 
 interface PublicationFacts {
   activeEvents: number;
-  /** Legacy retained-row stock (events + measurements); keeps last_row_count semantics. */
-  rowCount?: number;
+  /** Every record the source publishes now, its sites as well as its events. */
+  rowCount: number;
   inserted: number;
   updated: number;
   deleted: number;
@@ -30,10 +30,10 @@ interface PublicationFacts {
 
 export interface SourceStatusUpdate {
   freshnessWindowSec: number;
-  outcome: SourcePollOutcome | "success" | "error";
+  outcome: SourcePollOutcome | "error";
   attemptAt?: string;
   networkValidated?: boolean;
-  /** False when transport validation cannot renew publisher freshness. Legacy polls default to true. */
+  /** False when the transport answered but the publisher's own clock did not move on; default true. */
   publicationFresh?: boolean;
   publication?: PublicationFacts;
   skipped?: SkipCounts;
@@ -49,8 +49,6 @@ export interface SourceStatusUpdate {
    * last accepted poll confirmed among these stand again. Absent, none does.
    */
   confirms?: readonly ConfirmedScope[];
-  /** Compatibility input used by callers predating explicit publication facts. */
-  rowCount?: number;
 }
 
 export interface SourceOperationalStatus {
@@ -75,12 +73,6 @@ export interface SourceOperationalStatus {
 
 export type SourceStatusReader = () => Promise<Map<string, SourceOperationalStatus>>;
 
-function normalizedOutcome(update: SourceStatusUpdate): SourcePollOutcome {
-  if (update.outcome === "success") return update.publication ? "changed" : "validated_unchanged";
-  if (update.outcome === "error") return "failed";
-  return update.outcome;
-}
-
 const iso = (value: Date | string | null): string | undefined =>
   value == null ? undefined : new Date(value).toISOString();
 
@@ -98,15 +90,10 @@ export async function upsertSourceStatus(
   update: SourceStatusUpdate,
 ): Promise<AttemptTerminal> {
   const attemptedAt = update.attemptAt ?? new Date().toISOString();
-  const outcome = normalizedOutcome(update);
-  const networkValidated =
-    update.networkValidated ?? (update.outcome === "success" || outcome === "validated_unchanged");
+  const outcome = update.outcome === "error" ? "failed" : update.outcome;
+  const networkValidated = update.networkValidated ?? outcome === "validated_unchanged";
   const fresh = networkValidated && update.publicationFresh !== false;
-  const publication =
-    update.publication ??
-    (update.rowCount != null
-      ? { activeEvents: update.rowCount, inserted: 0, updated: 0, deleted: 0, rejected: 0 }
-      : undefined);
+  const { publication } = update;
   const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const skipped =
@@ -130,7 +117,7 @@ export async function upsertSourceStatus(
       ${accepted?.attemptId ?? null},
       CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
       ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
-      ${accepted?.freshnessWindowSec ?? null}, ${publication?.rowCount ?? publication?.activeEvents ?? null},
+      ${accepted?.freshnessWindowSec ?? null}, ${publication?.rowCount ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
       ${publication?.rejected ?? null}, ${skipped}, ${durationMs}, ${outcome === "failed" ? 1 : 0},

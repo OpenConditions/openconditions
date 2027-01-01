@@ -350,7 +350,6 @@ async function fetchRole(
     return {
       status: "fetched",
       accept: () => {},
-      bodyFreshness: "acquired",
       buffers: [buffer],
       urls: [url],
       payloads: [payload],
@@ -390,7 +389,6 @@ async function fetchRole(
     return {
       status: "fetched",
       accept: () => {},
-      bodyFreshness: "acquired",
       buffers: results.map((r) => r.buffer),
       urls,
       payloads: results.map((r) => r.payload),
@@ -470,7 +468,6 @@ async function fetchRole(
   return {
     status: "fetched",
     accept,
-    bodyFreshness: results.every((r) => r.changed) ? "acquired" : "held",
     buffers: results.map((r) => r.buffer),
     urls,
     payloads: results.map((r) => r.payload),

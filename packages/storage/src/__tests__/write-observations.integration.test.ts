@@ -1345,50 +1345,6 @@ describe("transient readings", () => {
     }
     expect(await pixels()).toEqual({ latest: 20_001, history: 20_001 });
   }, 120_000);
-
-  it("attach receipts to a large restated poll a statement of at most 1,000 series at a time", async () => {
-    const drafts = Array.from({ length: 2_500 }, (_, i) =>
-      firePixel(-100 + (i % 50) * 0.01, 30 + Math.floor(i / 50) * 0.01, "2026-10-01T09:30:00Z"),
-    );
-    const seed = await writeSnapshot(sql, FIRMS, { observations: drafts }, ctx);
-    expect(seed.rejected).toEqual([]);
-    expect(seed.observations.latest).toBe(2_500);
-    const receipts =
-      () => sql`SELECT series_id, contributor_receipt_id FROM conditions.observation_latest
-      WHERE source_id = ${FIRMS} ORDER BY series_id`;
-    const original = await receipts();
-    const cleared = await sql`UPDATE conditions.observation_latest SET contributor_receipt_id = NULL
-      WHERE source_id = ${FIRMS} AND contributor_receipt_id IS NOT NULL`;
-    expect(cleared.count).toBe(2_500);
-    const sent: number[] = [];
-    const traced = postgres(dbUrl, {
-      max: 1,
-      onnotice: () => {},
-      debug: (_, query, params) => {
-        if (
-          /UPDATE\s+conditions\.observation_latest\b[^;]*\bSET\s+contributor_receipt_id\s*=/i.test(
-            query,
-          )
-        ) {
-          sent.push(JSON.parse(params[0]).length);
-        }
-      },
-    });
-    try {
-      const summary = await writeSnapshot(
-        traced,
-        FIRMS,
-        { observations: drafts },
-        { ...ctx, captureEvidence: "acquired" },
-      );
-      expect(summary.rejected).toEqual([]);
-      expect(summary.observations).toMatchObject({ latest: 0, history: 0, unchanged: 2_500 });
-      expect(sent).toEqual([1_000, 1_000, 500]);
-      expect(await receipts()).toEqual(original);
-    } finally {
-      await traced.end();
-    }
-  }, 120_000);
 });
 
 it("preserves large templates and alternating reading metadata without changing history", async () => {

@@ -130,28 +130,18 @@ const suppression = {
 };
 const suppress = () => write([], { observationRevisions: [suppression], atomicCandidate: true });
 
-it.each([true, false])(
-  "rehashes suppressed readings in their original layout (compact = %s)",
-  async (compact) => {
-    await write([los("10", "queuing", time("50"))]);
-    if (!compact) {
-      await db.sql`UPDATE conditions.observation_latest SET
-      reading = conditions.observation_record(template, reading)`;
-    }
-    const before = (await latest()).record;
-    expect((await suppress()).observations.ended).toBe(1);
-    const { record, expires_at } = await latest();
-    expect(expires_at).toEqual(new Date(ctx.now));
-    expect(record["validUntil"]).toBe(ctx.now);
-    expect(record["contentHash"]).toBe(contentHash(record));
-    expect(record["contentHash"]).not.toBe(before["contentHash"]);
-    const [layout] =
-      await db.sql`SELECT reading ? 'property' AS legacy FROM conditions.observation_latest`;
-    expect(layout).toEqual({ legacy: !compact });
-    expect((await suppress()).observations.ended).toBe(0);
-    expect((await latest()).record).toEqual(record);
-  },
-);
+it("rehashes suppressed readings", async () => {
+  await write([los("10", "queuing", time("50"))]);
+  const before = (await latest()).record;
+  expect((await suppress()).observations.ended).toBe(1);
+  const { record, expires_at } = await latest();
+  expect(expires_at).toEqual(new Date(ctx.now));
+  expect(record["validUntil"]).toBe(ctx.now);
+  expect(record["contentHash"]).toBe(contentHash(record));
+  expect(record["contentHash"]).not.toBe(before["contentHash"]);
+  expect((await suppress()).observations.ended).toBe(0);
+  expect((await latest()).record).toEqual(record);
+});
 
 it("keeps suppression authority even with no live series to end", async () => {
   const summary = await suppress();

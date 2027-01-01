@@ -77,7 +77,6 @@ describe("PUN acquisition", () => {
     ]);
     expect(result.status).toBe("fetched");
     if (result.status !== "fetched") throw Error(result.status);
-    expect(result.bodyFreshness).toBe("acquired");
     expect(result.buffers).toEqual([Buffer.from(manifest()), shard, Buffer.from(manifest())]);
     expect(result.payloads.map((p) => p.url)).toEqual(urls);
     expect(result.responses ?? result.buffers).toEqual(result.buffers);
@@ -287,7 +286,6 @@ describe("a pass after one that hit the deadline", () => {
       expect(onHeldOver).not.toHaveBeenCalled();
       expect(asked).toEqual(["manifest.json", files[2]!.key, "manifest.json"]);
       if (result.status !== "fetched") throw Error(result.status);
-      expect(result.bodyFreshness).toBe("held");
       expect(result.buffers).toHaveLength(5);
       expect(result.payloads.map((p) => p.url.slice(PUN_ROOT.length))).toEqual(asked);
       expect(result.responses).toEqual([
@@ -346,7 +344,6 @@ describe("a pass after one that hit the deadline", () => {
       );
       expect(asked).toEqual(["manifest.json", ...next.map((f) => f.key), "manifest.json"]);
       if (result.status !== "fetched") throw Error(result.status);
-      expect(result.bodyFreshness).toBe("acquired");
     });
   });
 
@@ -509,7 +506,6 @@ it("reuses a digest-matching accepted shard without spending another municipal r
     expect(shards).toBe(1);
     if (next.status !== "fetched") throw Error(next.status);
     expect(next.validatedAtNetwork).toBe(true);
-    expect(next.bodyFreshness).toBe("held");
     expect(next.buffers).toEqual([Buffer.from(manifest()), shard, Buffer.from(manifest())]);
     const index = "https://cruscotto-italia.dati.gov.it/data/manifest.json";
     expect(next.urls).toEqual([

@@ -99,7 +99,7 @@ describe("observation ids", () => {
     expect(new Set(readings.map(observationLocalId)).size).toBe(3);
   });
 
-  it("accepts a legacy # identity only on previously sealed observations", () => {
+  it("keeps a station whose id has a # apart from a component, sealed or not", () => {
     const base = {
       ...draftBase("observation", "station"),
       class: "observation",
@@ -121,11 +121,10 @@ describe("observation ids", () => {
       expect(registry.validateDraft(draft).ok).toBe(true);
       expect(registry.validate(stored(draft)).ok).toBe(true);
     }
-    const legacy = { ...station, id: component.id };
-    expect(registry.validateDraft(legacy).ok).toBe(false);
-    expect(registry.observationDraftValidator()(legacy).ok).toBe(false);
-    expect(registry.validate(stored(legacy)).ok).toBe(true);
-    expect(registry.validate(stored({ ...legacy, id: `${component.id}x` })).ok).toBe(false);
+    const mistaken = { ...station, id: component.id };
+    expect(registry.validateDraft(mistaken).ok).toBe(false);
+    expect(registry.observationDraftValidator()(mistaken).ok).toBe(false);
+    expect(registry.validate(stored(mistaken)).ok).toBe(false);
   });
 
   it("keeps forecasts for one target time apart by issue time", () => {

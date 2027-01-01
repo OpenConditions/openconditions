@@ -1,10 +1,9 @@
-import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Sql } from "../bulk.js";
 import { LatestCache } from "../latest-cache.js";
-import { openSourcePublication, publishSources } from "../publication.js";
+import { openSourcePublication } from "../publication.js";
 import { type WriteContext, writeSnapshotIn } from "../write-records.js";
 import { FETCHED_AT, featureDraft, observationDraft } from "./drafts.js";
 import { useStorageDatabase } from "./storage-database.integration.js";
@@ -305,21 +304,6 @@ describe("a latest cache in front of the readings write", () => {
     ]);
   });
 
-  it("attaches a receipt to a row that lost it when the poll was freshly acquired", async () => {
-    const acquired = { captureEvidence: "acquired" as const };
-    await sameAsUncached([
-      { drafts: statuses(T0), ctx: acquired },
-      { drafts: statuses(T1), ctx: acquired },
-      {
-        drafts: statuses(T2),
-        ctx: acquired,
-        meanwhile: () => sql`
-          UPDATE conditions.observation_latest SET contributor_receipt_id = NULL
-           WHERE subject_key LIKE '%:s1'`,
-      },
-    ]);
-  });
-
   it("weighs a poll stating a series twice, or an older state, as before", async () => {
     await sameAsUncached([
       { drafts: statuses(T1) },
@@ -363,37 +347,4 @@ describe("a latest cache in front of the readings write", () => {
     expect(cache.sizeOf(OTHER)).toBe(0);
     expect(logged).toEqual([expect.stringMatching(/be-test-flow: 3 series/)]);
   });
-});
-
-it("preserves a legacy reading's complete record when its series ends after upgrade", async () => {
-  const observations = statuses(T0);
-  await publishSources(sql, [SOURCE], (publication) =>
-    writeSnapshotIn(publication, SOURCE, { observations }, ctx),
-  );
-  await sql`
-    WITH original AS (
-      SELECT series_id, conditions.observation_record(template, reading) AS record
-      FROM conditions.observation_latest WHERE feature_id = 'oc:feature:nl-ndw-flow:s3'
-    )
-    UPDATE conditions.observation_latest l SET
-      template = l.template - ARRAY['revision', 'temporality', 'aggregation'],
-      template_hash = 'legacy-template',
-      reading = l.reading || jsonb_build_object('id', o.record->'id', 'canonicalId', o.record->'canonicalId',
-        'revision', o.record->'revision', 'temporality', o.record->'temporality', 'aggregation', o.record->'aggregation')
-    FROM original o WHERE l.series_id = o.series_id`;
-  const [before] = await sql`SELECT conditions.observation_record(template, reading) AS record
-    FROM conditions.observation_latest WHERE feature_id = 'oc:feature:nl-ndw-flow:s3'`;
-  const result = await publishSources(sql, [SOURCE], (publication) =>
-    writeSnapshotIn(
-      publication,
-      SOURCE,
-      { observations: observations.slice(0, 2) },
-      { ...ctx, now: T2, statesComplete: true },
-    ),
-  );
-  expect(result.observations.ended).toBe(1);
-  const [after] = await sql`SELECT conditions.observation_record(template, reading) AS record
-    FROM conditions.observation_latest WHERE feature_id = 'oc:feature:nl-ndw-flow:s3'`;
-  const expected = { ...before!.record, validUntil: T2, recordedAt: T2 };
-  expect(after!.record).toEqual({ ...expected, contentHash: contentHash(expected) });
 });

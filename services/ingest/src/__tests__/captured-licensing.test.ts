@@ -393,7 +393,6 @@ describe("National Highways acquisition terms", () => {
     expect(refreshed.status).toBe("fetched");
     if (refreshed.status !== "fetched") throw new Error("expected reacquired payload");
     expect(refreshed.buffers).toEqual(first.buffers);
-    expect(refreshed.bodyFreshness).toBe("acquired");
     expect(conditionalHeaders).toEqual([null, '"same-payload"', null]);
     const retained = stampAttribution(
       situationDraft("nh-record", { provenance: { sourceFormat: feed.format } }, feed.id),

@@ -2,7 +2,6 @@ import {
   type AcquisitionDescriptor,
   type Facts,
   type SlotDescriptor,
-  slotFacts,
   slotKey,
 } from "@openconditions/importer-contract";
 import { AcquisitionPort, type CatalogFeed } from "@openconditions/ingest-framework";
@@ -192,8 +191,6 @@ export async function runSession(
       return await failed("parse", err);
     }
     steps.lap("parse");
-    const restated = slotFacts(slot).completeness.absence !== "kept";
-    const acquiredAll = !restated && port.answers.every(({ changed }) => changed);
     return await finishPoll(
       {
         src,
@@ -207,7 +204,6 @@ export async function runSession(
           id: attempt.id,
           permit: attempt.permit,
           payloadHashes: evidence.payloadHashes,
-          ...(acquiredAll ? { captureEvidence: "acquired" as const } : {}),
         },
         statesComplete: true,
         offersLeftOut: false,

@@ -94,7 +94,6 @@ export async function fetchEndpointGeofa(
     status: "fetched",
     accept: () => {},
     ...pages,
-    bodyFreshness: "acquired",
     validatedAtNetwork: true,
     partitions: { succeeded: 1, failed: 0, total: 1 },
   };

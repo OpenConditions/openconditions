@@ -105,7 +105,7 @@ export async function applyObservationRevisions(
        WHERE source_id=${source} AND feature_id=${featureId} AND property=${property}
          AND (expires_at IS NULL OR expires_at > ${ctx.now}::timestamptz)
        ORDER BY series_id FOR UPDATE`;
-    // Hash the complete record, but retain each row's compact or legacy layout.
+    // The hash is of the complete record, not of the part the row holds.
     await updateSeries(
       publication,
       source,

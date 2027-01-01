@@ -394,7 +394,6 @@ async function runAttempt(
   };
 
   const buildPollContext = (opts: {
-    captureEvidence: boolean;
     acceptFetch?: () => void;
     warning?: string;
     statesComplete: boolean;
@@ -412,7 +411,6 @@ async function runAttempt(
       id: attemptId,
       permit: attempt.permit,
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
-      ...(opts.captureEvidence ? { captureEvidence: "acquired" as const } : {}),
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
@@ -461,7 +459,7 @@ async function runAttempt(
         return failStream(err);
       }
       return await finishPoll(
-        buildPollContext({ captureEvidence: true, statesComplete: true, offersLeftOut: false }),
+        buildPollContext({ statesComplete: true, offersLeftOut: false }),
         slot,
         decoded.output,
         { heldPayload: true, skipped: decoded.skipped },
@@ -510,7 +508,6 @@ async function runAttempt(
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     buildPollContext: (decodedBy, window) =>
       buildPollContext({
-        captureEvidence: fetched.captureEvidence,
         acceptFetch: () => fetched.acceptFetch(decodedBy),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         statesComplete: fetched.statesComplete,

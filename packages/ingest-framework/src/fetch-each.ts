@@ -162,7 +162,6 @@ async function fetchEach(
     throw new Error(`all ${urls.length} item requests failed`);
   }
   return {
-    bodyFreshness: "acquired",
     buffers: done.map((s) => s.buffer),
     urls: done.map((s) => s.url),
     payloads: done.map((s) => s.payload),
@@ -209,7 +208,6 @@ async function fetchKeeping(
   const buffers: Buffer[] = [];
   const answered: string[] = [];
   let standIns = 0;
-  let bodyFreshness: "acquired" | "held" = "acquired";
   for (const { url, version } of urls) {
     const answer = answers.get(url);
     if (answer) {
@@ -226,7 +224,6 @@ async function fetchKeeping(
     }
     const prior = kept?.get(url);
     if (prior) {
-      bodyFreshness = "held";
       next.set(url, prior);
       buffers.push(await heldBuffer(prior.body));
       answered.push(url);
@@ -235,7 +232,6 @@ async function fetchKeeping(
   }
   const fetched = slots.filter((s) => s !== undefined);
   return {
-    bodyFreshness,
     buffers,
     urls: answered,
     payloads: fetched.map((s) => s.payload),
@@ -314,7 +310,6 @@ async function fetchWalk(
   const payloads: PayloadDigest[] = [];
   const responses: Buffer[] = [];
   let failures = 0;
-  let bodyFreshness: "acquired" | "held" = "acquired";
   let total = 0;
   for (const [level, pattern] of links.entries()) {
     const last = level === links.length - 1;
@@ -334,7 +329,6 @@ async function fetchWalk(
       const message = `[ingest] listing matched no link (${redact(redactUrl(listing.url))})`;
       if (prior && copy && listedLinks(pattern, [copy]).length > 0) {
         coreLog.warn(`${message}: its kept copy stands in`);
-        bodyFreshness = "held";
         read.push(copy);
         next.set(listing.url, prior);
         continue;
@@ -366,7 +360,6 @@ async function fetchWalk(
       tolerant,
       !last,
     );
-    if (found.bodyFreshness === "held") bodyFreshness = "held";
     for (const [url, item] of found.kept) next.set(url, item);
     payloads.push(...found.payloads);
     responses.push(...(found.responses ?? []));
@@ -379,7 +372,6 @@ async function fetchWalk(
     });
   }
   return {
-    bodyFreshness,
     buffers: listings.map((l) => l.buffer),
     urls: listings.map((l) => l.url),
     payloads,

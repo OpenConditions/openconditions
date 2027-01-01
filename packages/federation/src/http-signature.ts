@@ -62,34 +62,14 @@ export function federationFailureHeaders(reason: FederationFailureReason): Recor
 export interface NonceStore {
   /** Whether `nonce` was already used by `peerId` within the TTL. */
   seen(peerId: string, nonce: string): Promise<boolean>;
-  /** Records `nonce` for `peerId` for `ttlSec` seconds. */
-  remember(peerId: string, nonce: string, ttlSec: number): Promise<void>;
   /**
-   * Atomic check-and-insert: reserves `nonce` for `peerId`, returning true iff
-   * it was NOT already reserved (i.e. this caller won the nonce). The check and
-   * the insert MUST be a single indivisible operation — two concurrent
-   * reservations of the same nonce must yield exactly one true. A Redis-backed
-   * store implements this as `SET key val NX PX ttl`. Optional for backward
-   * compatibility; {@link verifyMessage} falls back to seen()+remember() (which
-   * is NOT atomic) when absent.
+   * Atomic check-and-insert: reserves `nonce` for `peerId` for `ttlSec` seconds,
+   * returning true iff it was NOT already reserved (i.e. this caller won the
+   * nonce). The check and the insert MUST be a single indivisible operation: two
+   * concurrent reservations of the same nonce must yield exactly one true. A
+   * Redis-backed store implements this as `SET key val NX PX ttl`.
    */
-  reserve?(peerId: string, nonce: string, ttlSec: number): Promise<boolean>;
-}
-
-/**
- * Atomically claims `nonce`, using the store's atomic {@link NonceStore.reserve}
- * when available and otherwise a best-effort (non-atomic) seen()+remember().
- */
-async function reserveNonce(
-  store: NonceStore,
-  peerId: string,
-  nonce: string,
-  ttlSec: number,
-): Promise<boolean> {
-  if (store.reserve) return store.reserve(peerId, nonce, ttlSec);
-  if (await store.seen(peerId, nonce)) return false;
-  await store.remember(peerId, nonce, ttlSec);
-  return true;
+  reserve(peerId: string, nonce: string, ttlSec: number): Promise<boolean>;
 }
 
 /**
@@ -116,11 +96,6 @@ export class InMemoryNonceStore implements NonceStore {
       return false;
     }
     return true;
-  }
-
-  async remember(peerId: string, nonce: string, ttlSec: number): Promise<void> {
-    this.sweep();
-    this.entries.set(InMemoryNonceStore.key(peerId, nonce), Date.now() + ttlSec * 1000);
   }
 
   /**
@@ -596,7 +571,7 @@ export async function verifyMessage(p: VerifyParams): Promise<VerifyResult> {
 
   // Atomically claim the nonce only AFTER the signature verifies, so invalid
   // traffic cannot burn a nonce, while closing the check-then-insert race.
-  if (!(await reserveNonce(p.nonceStore, keyId, nonce, NONCE_TTL_SEC))) {
+  if (!(await p.nonceStore.reserve(keyId, nonce, NONCE_TTL_SEC))) {
     return fail("replayed");
   }
   return { ok: true, keyId };

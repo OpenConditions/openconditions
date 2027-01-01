@@ -156,9 +156,7 @@ async function seedRoads() {
 
 async function seedSpeeds() {
   const geometry = { type: "Point" as const, coordinates: [5.1, 52] as [number, number] };
-  await writeSiteReadings(sql, FLOW, [{ site: "a", geometry, at: live, speed: 40 }], live, {
-    captureEvidence: "acquired",
-  });
+  await writeSiteReadings(sql, FLOW, [{ site: "a", geometry, at: live, speed: 40 }], live, {});
   await seedSpeedHour(sql, FLOW, "a", Array(30).fill(90), new Date(Date.parse(live) - 3_600_000));
   await bindSite(sql, siteKey(FLOW, "a"), "1:f", live, 0, 1);
   await writeRoutes(

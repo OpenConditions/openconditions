@@ -48,7 +48,6 @@ const planned: PlannedRole = (context) =>
     return {
       status: "fetched",
       validatedAtNetwork: true,
-      bodyFreshness: all.every(({ changed }) => changed) ? "acquired" : "held",
       buffers: children.map(({ buffer }) => buffer),
       urls: [...links],
       payloads: all.map(({ payload }) => payload),
@@ -100,7 +99,6 @@ it("revalidates unversioned children even on index 304 and stages validators unt
   expect(calls.map((c) => c.url)).toEqual([indexUrl, childUrl, indexUrl, childUrl]);
   expect(calls.slice(2).every((c) => c.conditional === "v1")).toBe(true);
   if (next.status !== "fetched") throw new Error(next.status);
-  expect(next.bodyFreshness).toBe("held");
   expect(next.buffers[0]!.toString()).toBe("CAP bytes");
   fail = true;
   await expect(fetchEndpoint(feed, "alerts", fetch, { state, at: at + 360000 })).rejects.toThrow(

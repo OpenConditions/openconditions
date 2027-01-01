@@ -262,22 +262,7 @@ export function observationSchema(
       )
         return;
       const parts = parseRecordId(o.id);
-      // A stored or federated record may still carry an ID issued before the
-      // delimiter was disambiguated. Never seal a new draft with that ID.
-      if (
-        parts !== null &&
-        parts.localId !== observationLocalId(o as Keyable) &&
-        !(
-          stage === "stored" &&
-          o.subject.kind === "feature" &&
-          o.subject.featureId.includes("#") &&
-          parts.localId ===
-            localIdForSubject(
-              o as Keyable,
-              legacyFeatureKey(o.subject.featureId, o.subject.componentKey),
-            )
-        )
-      ) {
+      if (parts !== null && parts.localId !== observationLocalId(o as Keyable)) {
         ctx.addIssue({
           code: "custom",
           path: ["id"],
@@ -303,20 +288,15 @@ function locationKeyOf(location: KeyableLocation): string | null {
   return null;
 }
 
-function legacyFeatureKey(featureId: string, componentKey?: string): string {
-  return componentKey === undefined
-    ? `feature:${featureId}`
-    : `feature:${featureId}#${componentKey}`;
-}
-
 /**
- * The first # separates a component in the original encoding. When the
- * feature ID itself contains #, prefix its UTF-8 length in a distinct key
- * space so even a component containing more delimiters stays unambiguous.
+ * The first # separates a component. A feature ID that contains one itself is
+ * prefixed with its UTF-8 length, in a key space of its own, so even a component
+ * containing more delimiters stays unambiguous.
  */
 export function featureSubjectKey(featureId: string, componentKey?: string): string {
-  if (!featureId.includes("#")) return legacyFeatureKey(featureId, componentKey);
-  const key = `feature-v2:${Buffer.byteLength(featureId)}:${featureId}`;
+  const key = featureId.includes("#")
+    ? `feature-v2:${Buffer.byteLength(featureId)}:${featureId}`
+    : `feature:${featureId}`;
   return componentKey === undefined ? key : `${key}#${componentKey}`;
 }
 

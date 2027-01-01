@@ -15,7 +15,6 @@ import {
   siteKey,
   writeSiteReadings,
 } from "./helpers/flow-series.js";
-import { succeededAt } from "./helpers/source-status.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -369,41 +368,6 @@ it("keeps exact native children separate even when their canonical parent is the
     { native_sources: ["child-a"], sources: ["parent-a"] },
     { native_sources: ["child-b"], sources: ["parent-a"] },
   ]);
-});
-
-it("captures a first legacy receipt only when the writer receives explicit fresh acquisition evidence", async () => {
-  await acquire([{ site: "a", speed: 40, at: NOW }]);
-  await sql`UPDATE conditions.observation_latest SET contributor_receipt_id=NULL`;
-  await changedCatalogue();
-  await succeededAt(sql, "child-a", LATER);
-  await writeSensorObservations(sql, () => LATER);
-  const [unknown] =
-    await sql`SELECT field_contributors,field_lineage_complete FROM conditions.segment_observation WHERE segment_id='21:f'`;
-  expect(unknown!.field_contributors.speed).toBeUndefined();
-  expect(unknown!.field_lineage_complete.speed).toBe(false);
-  await writeSiteReadings(
-    sql,
-    "child-a",
-    [
-      {
-        site: "a",
-        speed: 40,
-        freeFlowKph: 100,
-        at: NOW,
-        geometry: { type: "Point", coordinates: [5.1, 52.1] },
-        attribution: await captureFlowAttribution(sql, "child-a"),
-      },
-    ],
-    LATER,
-    { captureEvidence: "acquired" },
-  );
-  await writeSensorObservations(sql, () => LATER);
-  const [known] =
-    await sql`SELECT field_contributors,field_lineage_complete FROM conditions.segment_observation WHERE segment_id='21:f'`;
-  expect(known!.field_contributors.speed).toContainEqual(
-    expect.objectContaining({ name: "New publisher" }),
-  );
-  expect(known!.field_lineage_complete.speed).toBe(true);
 });
 
 it("retains known worst-LOS tie receipts and confidence when another selected LOS input is historically unknown", async () => {

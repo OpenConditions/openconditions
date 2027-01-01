@@ -56,7 +56,6 @@ it.skipIf(!directory)(
     let providerCalls = 0;
     sealed = {
       status: "fetched",
-      bodyFreshness: "acquired",
       validatedAtNetwork: true,
       partitions: { succeeded: manifest.files.length, failed: 0, total: manifest.files.length },
       buffers: bodies,

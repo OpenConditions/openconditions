@@ -138,7 +138,6 @@ export async function writeRoutes(
       instanceId: "test.local",
       now,
       complete: { feature: true },
-      captureEvidence: "acquired",
     },
   );
   if (summary.rejected.length > 0)

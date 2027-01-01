@@ -12,12 +12,6 @@ out=$(mktemp -d)
 echo "$out"
 
 OC_TEST_POSTGIS_PROFILE=pg18 \
-OC_RUN_LATEST_WRITE_BENCHMARK=1 \
-OC_LATEST_WRITE_BENCHMARK_RECEIPT="$out/latest-writes-pg18.json" \
-pnpm exec vitest run --project integration \
-  packages/storage/src/__tests__/latest-write-wal.integration.test.ts
-
-OC_TEST_POSTGIS_PROFILE=pg18 \
 OC_RUN_PAGE_WRITE_BENCHMARK=1 \
 OC_PAGE_WRITE_BUFFERS_MB=96 \
 OC_PAGE_WRITE_RECEIPT="$out/latest-page-writes-pg18.json" \
@@ -53,8 +47,6 @@ Both page-write tests run reference, candidate, candidate, reference with autova
 To vary dimensions, set positive integers for `OC_PAGE_WRITE_ROWS`, `OC_PAGE_WRITE_CYCLES` or `OC_PAGE_WRITE_AUTOVACUUM_NAPTIME_SEC` (default 60 seconds). For fusion use `OC_FUSED_BENCH_NATIVE_ROWS`, `OC_FUSED_BENCH_CYCLES` and an even `OC_FUSED_BENCH_SITES`.
 
 ## Compare a running installation
-
-Keep the compatible SQL decoders `conditions.observation_record` and `conditions.observation_fusion_provenance` during [upgrades and rollback](backup-restore-upgrade.md). Older rows convert on their next changed reading. Avoid a bulk rewrite and exclude the initial template replacement from steady-state measurements.
 
 For PostgreSQL 18, configure `psql` for the target database. Run this [read-only snapshot](../scripts/snapshot-observation-writes.sql) at both ends of each window, saving each result separately.
 

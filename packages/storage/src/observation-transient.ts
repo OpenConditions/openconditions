@@ -1,6 +1,6 @@
 import { historyRowOf, seriesKeyOf } from "@openconditions/core";
 import { historyEligible } from "@openconditions/model";
-import { insertRows, writeBatches } from "./bulk.js";
+import { insertRows } from "./bulk.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
 import {
   captureContributorReceipts,
@@ -106,28 +106,6 @@ export async function writeTransient(
       returning: "series_id, subject_key, property, qualifier_key, source_id",
     },
   );
-  // A series that already held its reading takes the receipt. A day of
-  // detections, rows whole and in one statement, outgrows a string.
-  for (const batch of ctx.captureEvidence === "acquired" ? writeBatches(seriesRows) : []) {
-    await tx.unsafe(
-      `UPDATE conditions.observation_latest l SET contributor_receipt_id=r.contributor_receipt_id
-       FROM jsonb_to_recordset($1::text::jsonb) AS r(subject_key text,property text,qualifier_key text,source_id text,content_hash text,contributor_receipt_id text)
-       WHERE l.subject_key=r.subject_key AND l.property=r.property AND l.qualifier_key=r.qualifier_key AND l.source_id=r.source_id
-         AND l.contributor_receipt_id IS NULL AND l.reading->>'contentHash'=r.content_hash`,
-      [
-        JSON.stringify(
-          batch.map((row) => ({
-            subject_key: row["subject_key"],
-            property: row["property"],
-            qualifier_key: row["qualifier_key"],
-            source_id: row["source_id"],
-            content_hash: (row["reading"] as Rec)["contentHash"],
-            contributor_receipt_id: row["contributor_receipt_id"],
-          })),
-        ),
-      ],
-    );
-  }
   counts.latest += written.length;
   counts.kept += written.length;
   counts.unchanged += seriesRows.length - written.length;

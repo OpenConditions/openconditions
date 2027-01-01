@@ -87,7 +87,6 @@ export async function fetchGeneration(
     const urls = answers.map(({ request }) => request.url);
     return {
       status: "fetched",
-      bodyFreshness: fresh.length === answers.length ? "acquired" : "held",
       validatedAtNetwork: true,
       partitions: { succeeded: files.length, failed: 0, total: files.length },
       buffers: answers.map(bodyOf),

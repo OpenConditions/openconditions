@@ -522,7 +522,6 @@ export async function fetchFanout(
     throw new Error(`all ${urls.length} sub-feeds failed (${failures} failures)`);
   }
   return {
-    bodyFreshness: "acquired",
     buffers: out,
     urls: answered,
     payloads,

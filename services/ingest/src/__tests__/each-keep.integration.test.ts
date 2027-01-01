@@ -12,7 +12,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createRoleState } from "../pipeline/run.js";
 import { permittedFeed } from "./helpers/catalog.js";
 import { itemStation, liveItemIds, tickFor } from "./helpers/fuel-poll.js";
-import { clearPriceReceipts } from "./helpers/price-receipts.js";
 import { defineStubDomain } from "./helpers/stub-importers.js";
 
 const FORMAT = "station-items";
@@ -302,7 +301,6 @@ describe("each keep and held payload age", () => {
       const down = new Set<string>();
       const h = offices("walk-kept", down, true);
       expect((await h.tick(0)).error).toBeUndefined();
-      const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
       vi.spyOn(console, "warn").mockImplementation(() => {});
       down.add(`${root}CWUL/`);
@@ -312,7 +310,6 @@ describe("each keep and held payload age", () => {
       expect(result.outcome).not.toBe("partial");
       expect(h.requested).toContain(`${root}CWUL/`);
       expect(await h.liveFeatures()).toEqual(["a", "b"]);
-      await expectLegacy();
     }, 60_000);
   });
 
@@ -339,14 +336,12 @@ describe("each keep and held payload age", () => {
 
     expect((await h.tick(0)).error).toBeUndefined();
     expect(details()).toHaveLength(2);
-    const expectLegacy = await clearPriceReceipts(sql, h.feed.id);
 
     h.requested.length = 0;
     const second = await h.tick(40_000);
     expect(second.error).toBeUndefined();
     expect(h.requested).toEqual(["https://example.test/each-keep/sites.json"]);
     expect(await h.liveFeatures()).toEqual(["a", "b"]);
-    await expectLegacy();
 
     ids = ["b"];
     h.requested.length = 0;
@@ -364,14 +359,7 @@ describe("each keep and held payload age", () => {
     // A fresh new item alongside a still-kept one is acquired independently.
     ids = ["b", "c"];
     expect((await h.tick(85_000)).error).toBeUndefined();
-    const [newItem] =
-      await sql`SELECT contributor_receipt_id FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND feature_id=${`oc:feature:${h.feed.id}:c`}`;
-    expect(newItem!.contributor_receipt_id).not.toBeNull();
-    // Once both roles and both item bodies are actually acquired, legacy b can receive its first receipt.
-    expect((await h.tick(145_000)).error).toBeUndefined();
-    const [acquired] =
-      await sql`SELECT count(*)::int AS known FROM conditions.observation_latest WHERE source_id=${h.feed.id} AND contributor_receipt_id IS NOT NULL`;
-    expect(acquired!.known).toBe(2);
+    expect(await h.liveFeatures()).toEqual(["b", "c"]);
   }, 60_000);
 
   describe("maxPayloadAgeSec", () => {
