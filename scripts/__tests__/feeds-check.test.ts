@@ -150,7 +150,8 @@ describe("feeds:check", () => {
       await runFeedsCheck(["--report", report, "--result", result], {
         feedsDir: dir,
         fetch: stubFetch,
-        env: { LU_KEYED_EVENTS_API_KEY: "fixture-key" },
+        env: {},
+        credentialsFor: () => ({ "lu-keyed-events.api_key": "fixture-key" }),
       }),
     ).toBe(0);
     expect(JSON.parse(readFileSync(result, "utf8"))).toMatchObject({
@@ -183,7 +184,8 @@ describe("feeds:check", () => {
     const code = await runFeedsCheck(["--keyless"], {
       feedsDir: dir,
       fetch: fetchFn,
-      env: { ACCOUNT_API_KEY: "NEVER_USE_THIS_KEY" },
+      env: {},
+      credentialsFor: () => ({ "account.api_key": "NEVER_USE_THIS_KEY" }),
     });
     expect(console.error).not.toHaveBeenCalled();
     expect(code).toBe(0);
@@ -293,7 +295,8 @@ describe("feeds:check", () => {
       await runFeedsCheck(["--keyless", "--result", result], {
         feedsDir: dir,
         fetch: fetchFn,
-        env: { LU_KEYED_EVENTS_API_KEY: "do-not-use-or-report-this-value" },
+        env: {},
+        credentialsFor: () => ({ "lu-keyed-events.api_key": "do-not-use-or-report-this-value" }),
       }),
     ).toBe(0);
     expect(requests).toHaveLength(1);
@@ -416,7 +419,7 @@ describe("feeds:check", () => {
       ["lu-keyed-events", "skipped"],
     ]);
     expect(results[0]?.records).toBe(1);
-    expect(results[1]?.message).toBe("missing configuration: LU_KEYED_EVENTS_API_KEY");
+    expect(results[1]?.message).toBe("missing configuration: lu-keyed-events.api_key");
     expect(await runFeedsCheck([file], { feedsDir: dir, fetch: stubFetch, env: {} })).toBe(0);
   });
 

@@ -70,11 +70,14 @@ export function deploymentSetting(
  */
 export function deploymentValues(env: CredentialEnv, feed: CatalogFeed): CredentialValues {
   const names = feedCredentialNames(feed);
-  return Object.fromEntries(
-    [...new Set(names.map(({ account }) => account))].flatMap((account) => {
-      const { values, problems } = deploymentSet(env, account);
-      if (problems.length > 0) throw new Error(problems.join("; "));
-      return Object.entries(values).map(([field, value]) => [`${account}.${field}`, value]);
-    }),
-  );
+  const secrets = [...new Set(names.map(({ account }) => account))].flatMap((account) => {
+    const { values, problems } = deploymentSet(env, account);
+    if (problems.length > 0) throw new Error(problems.join("; "));
+    return Object.entries(values).map(([field, value]) => [`${account}.${field}`, value]);
+  });
+  const settings = names.flatMap(({ name, setting }) => {
+    const value = setting ? deploymentSetting(env, name) : undefined;
+    return value === undefined ? [] : [[name, value]];
+  });
+  return Object.fromEntries([...secrets, ...settings]);
 }
