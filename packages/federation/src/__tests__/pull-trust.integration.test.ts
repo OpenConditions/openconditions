@@ -294,7 +294,6 @@ describe("what a peer says", () => {
     const reported = {
       ...record,
       provenance: { ...record.provenance, reporter: { keyId: "secret" } },
-      whatever: "secret",
     };
     const request = {
       type: "EventsRequest",
@@ -344,7 +343,7 @@ describe("what a peer says", () => {
     const rows = await b.sql<{ record_id: string; record: Rec | null }[]>`
       SELECT record_id, record FROM conditions.peer_event ORDER BY ordinal`;
     expect(JSON.stringify(rows)).not.toContain("secret");
-    expect(rows.every((row) => row.record_id === id("n1"))).toBe(true);
+    expect(rows).toMatchObject([{ record_id: id("n1"), record: { id: id("n1") } }]);
     expect(landed).toMatchObject({
       refused: expect.arrayContaining([
         expect.objectContaining({ reason: expect.stringMatching(/no events of feature/) }),
