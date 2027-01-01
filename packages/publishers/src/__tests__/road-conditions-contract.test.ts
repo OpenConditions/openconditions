@@ -111,6 +111,7 @@ describe("OpenConditions → OpenMapX road-condition wire contract v2", () => {
       exclude_locations: [],
       exclude_polygons: [],
       speed_caps: [],
+      omitted_closures: [],
     });
   });
 });
