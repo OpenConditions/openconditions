@@ -1,6 +1,11 @@
 import type { CompletenessFacts, SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, it } from "vitest";
-import { completeFlowSeries, NOTHING_WHOLE, wholeOf } from "../pipeline/completeness.js";
+import {
+  completeFlowSeries,
+  NOTHING_WHOLE,
+  shrinkRatioOf,
+  wholeOf,
+} from "../pipeline/completeness.js";
 
 const slot = (absence?: CompletenessFacts["absence"]): SlotDescriptor => ({
   id: "x",
@@ -128,4 +133,20 @@ it("uses a reporting site's inventory only when every required answer arrived in
   expect(completeFlowSeries({}, { ...full, incomplete: "missing reference" })).toBe(false);
   const partial = { ...feed, snapshot: { completeness: "partial", csv: true } } as typeof feed;
   expect(completeFlowSeries({}, { ...full, feed: partial })).toBe(false);
+});
+
+describe("the drop that is held back", () => {
+  const table: SlotDescriptor = { ...slot(), completeness: { end: "unmarked" } };
+
+  it("is one to nothing, or to half where a cut answer reads as a shorter one", () => {
+    expect(shrinkRatioOf(slot(), {})).toBe(0);
+    expect(shrinkRatioOf(table, {})).toBe(0.5);
+  });
+
+  it("is what the operator sets where that holds back more", () => {
+    const set = (ratio: string) => ({ OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO: ratio });
+    expect(shrinkRatioOf(slot(), set("0.1"))).toBe(0.1);
+    expect(shrinkRatioOf(table, set("0.1"))).toBe(0.5);
+    expect(shrinkRatioOf(table, set("0.8"))).toBe(0.8);
+  });
 });

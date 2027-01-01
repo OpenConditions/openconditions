@@ -101,7 +101,10 @@ export const camerasDomain: DomainDescriptor = defineDomain({
   products: CAMERAS_PRODUCTS,
   feedShape: camerasFeedShape,
   slots: [
-    ...CAMERAS_LAYOUT_FORMATS.map((id) => cameras(id, "layouts")),
+    ...CAMERAS_LAYOUT_FORMATS.map((id) =>
+      // A table cut at the end of a row reads as a shorter one.
+      cameras(id, "layouts", id === "csv" ? { completeness: { end: "unmarked" } } : undefined),
+    ),
     // Per grid cell, webcams tagged on any object, a whole ski area among them.
     cameras("overpass", "cells", { modes: ["cell"], cellReach: 25 }),
     // The station list, each station's details, and every preset's latest

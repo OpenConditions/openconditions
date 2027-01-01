@@ -64,7 +64,7 @@ export const weatherDomain: DomainDescriptor = defineDomain({
       modes: ["full"],
       // A directory listing is no census: a station it lacks has not ended, but
       // what is stored of one needs metadata that still covers it.
-      completeness: { absence: "kept", readings: "covered" },
+      completeness: { absence: "kept", readings: "covered", end: "unmarked" },
       retention: { acquisition: "disk" },
       roles: Object.fromEntries(
         DWD_ROLES.flatMap((role) => [

@@ -143,6 +143,16 @@ function shrinkTripwireRatioFromEnv(env: NodeJS.ProcessEnv = process.env): numbe
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
+/** As {@link shrinkTripwireRatioFromEnv}, and at least this of a format that does not show a cut. */
+const UNMARKED_SHRINK_RATIO = 0.5;
+
+/** The share of what a slot published before that its next answer has to exceed. */
+export function shrinkRatioOf(slot: SlotDescriptor, env?: NodeJS.ProcessEnv): number {
+  const ratio = shrinkTripwireRatioFromEnv(env);
+  const unmarked = slotFacts(slot).completeness.end === "unmarked";
+  return unmarked ? Math.max(ratio, UNMARKED_SHRINK_RATIO) : ratio;
+}
+
 /**
  * The fewest records whose replacement at once says anything. Places stay where
  * they are, so two are enough. Events begin and end by themselves, and only many
@@ -197,7 +207,7 @@ export async function heldBack(
 ): Promise<string | undefined> {
   const { src, deps } = poll;
   const fresh = drafts.length;
-  const ratio = shrinkTripwireRatioFromEnv();
+  const ratio = shrinkRatioOf(slot);
   const { count: previous, revision } = await lastPublication(deps.sql, src.id);
   const stable = keepsIds(slot, src);
   let change:

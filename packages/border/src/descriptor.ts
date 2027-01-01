@@ -32,7 +32,8 @@ export const borderDomain: DomainDescriptor = defineDomain({
   feedShape: borderFeedShape,
   slots: [
     waits("cbp-bwt", ["border.wait", "facility.open_status"]),
-    waits("cbsa-bwt"),
+    // A table cut at the end of a row reads as a shorter one.
+    { ...waits("cbsa-bwt"), completeness: { end: "unmarked" } },
     waits("granica-html"),
   ],
 });

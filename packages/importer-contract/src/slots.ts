@@ -276,6 +276,14 @@ export interface CompletenessFacts {
    */
   empty: "refused" | "answer";
   /**
+   * Whether an answer cut short shows: `marked` where it then does not parse
+   * (JSON, XML, an archive), `unmarked` for a table or a text, which cut at the
+   * end of a row reads as a shorter one. Of the latter a drop to half of what was
+   * published or less is held back until further polls state the same, as a drop
+   * to nothing is of any format.
+   */
+  end: "marked" | "unmarked";
+  /**
    * `covered`: the decode states which stations and channels its metadata
    * covers now, and a stored reading still shown that is not covered refuses the
    * poll, since its place or its terms would no longer be known.

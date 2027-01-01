@@ -56,7 +56,10 @@ const LIVE_SITES: SlotDescriptor["roles"] = {
 };
 
 const SLOTS: SlotDescriptor[] = [
-  ...PARKING_LAYOUT_FORMATS.map((id) => sites(id, "layouts")),
+  ...PARKING_LAYOUT_FORMATS.map((id) =>
+    // A table cut at the end of a row reads as a shorter one.
+    sites(id, "layouts", MAIN, id === "csv" ? { completeness: { end: "unmarked" } } : undefined),
+  ),
   // The site list, the upstream sources that type and credit its sites, and the single bays.
   sites("parkapi-v3", "operators", {
     main: { required: true },

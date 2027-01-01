@@ -63,8 +63,13 @@ const liveStatus = { ...liveChanges, states: "whole" } as const;
 /** The records of a format that states no live value and no price. */
 const INVENTORY = { kinds: ["charging_site", "evse", "connector"], properties: [] };
 
+/** A table, which cut at the end of a row reads as a shorter one. */
+const TABLE = { completeness: { end: "unmarked" } } as const;
+
 const SLOTS: SlotDescriptor[] = [
-  ...CHARGING_LAYOUT_FORMATS.map((id) => sites(id, "layouts")),
+  ...CHARGING_LAYOUT_FORMATS.map((id) =>
+    sites(id, "layouts", MAIN, id === "csv" ? TABLE : undefined),
+  ),
   // The locations, their EVSEs' live states by uid where the locations are
   // polled slower, the states changed since the last answer where the
   // publisher lists those, the tariffs, and OCPDB's tariff associations and
@@ -96,7 +101,7 @@ const SLOTS: SlotDescriptor[] = [
     status: { ...liveStatus, required: true },
   }),
   sites("overpass", "cells", MAIN, { modes: ["cell"], cellReach: OSM_SITE_REACH_KM }),
-  sites("bnetza", "registers"),
+  sites("bnetza", "registers", MAIN, TABLE),
   sites("geofa", "geofa", MAIN, {
     produces: INVENTORY,
     // A page without a CRS is read by the request that delivered it.
@@ -115,7 +120,7 @@ const SLOTS: SlotDescriptor[] = [
     "irve",
     "irve",
     { main: { required: true }, status: liveStatus, tariffs: prices },
-    { lane: "large" },
+    { lane: "large", ...TABLE },
   ),
   // The stations, and the electric networks list that names their networks.
   sites("afdc", "registers", { main: { required: true }, networks: optional }),
@@ -131,7 +136,7 @@ const SLOTS: SlotDescriptor[] = [
     status: { ...liveStatus, offers: true },
   }),
   // One row per charge point, prices included and no live state.
-  sites("circuit-electrique", "registers"),
+  sites("circuit-electrique", "registers", MAIN, TABLE),
   // New Caledonia's register: the stations, and the charge points declared for them.
   sites("dimenc", "registers", { main: { required: true }, points: { required: true } }),
   sites("cynap", "registers"),

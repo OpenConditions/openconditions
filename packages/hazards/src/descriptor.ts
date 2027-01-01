@@ -137,6 +137,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       id: "firms",
       family: "fires",
       kind: "measurements",
+      completeness: { end: "unmarked" },
       products: ["fires"],
       modes: ["full"],
       roles: { main: { required: true } },
@@ -145,6 +146,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       id: "slstr-frp",
       family: "fires",
       kind: "measurements",
+      completeness: { end: "unmarked" },
       products: ["fires"],
       modes: ["full"],
       // The listing of the granules with a fire, and each granule's fire list.

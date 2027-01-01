@@ -135,6 +135,7 @@ export function slotFacts(slot: SlotDescriptor): SlotFacts {
       absence: slot.kind === "measurements" ? "stated" : "ends",
       ids: "stable",
       empty: "refused",
+      end: "marked",
       ...slot.completeness,
     },
     update: {

@@ -174,7 +174,12 @@ const SLOTS: SlotDescriptor[] = [
   measurements("fdt", "sensors"),
   measurements("hk-td", "sensors", { required: true, decoders: ["hk-detector-csv"] }),
   measurements("geojson-flow", "layouts"),
-  measurements("bcn-trams", "sensors", { required: true, decoders: ["bcn-trams-csv"] }),
+  measurements(
+    "bcn-trams",
+    "sensors",
+    { required: true, decoders: ["bcn-trams-csv"] },
+    { completeness: { end: "unmarked" } },
+  ),
   measurements("digitraffic-traffic-measurement", "sensors"),
   measurements(
     "datex2-travel-times",
