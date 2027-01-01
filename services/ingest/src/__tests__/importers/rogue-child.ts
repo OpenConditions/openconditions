@@ -84,10 +84,15 @@ async function reach(): Promise<Record<string, unknown>> {
   };
 }
 
+/** What it does once the host asks it to settle; a well-behaved child says that it has. */
+let settle = (invocation: string): void => void write(control({ type: "settled", invocation }));
+
 function answer(invoke: Invoke): void {
   if (invoke.operation === "auxiliary") throw new Error("the rogue only decodes");
-  const { invocation, feed } = invoke;
-  const need = control({ type: "need", invocation, digests: [] });
+  const { invocation, feed, inputs } = invoke;
+  const digests = inputs.flatMap((input) => (input.delivery === "held" ? [input.digest] : []));
+  const need = control({ type: "need", invocation, digests });
+  const settled = control({ type: "settled", invocation });
   const batch = control(records(invocation, 0));
   const header = Buffer.alloc(5);
   switch (feed["region"]) {
@@ -115,6 +120,39 @@ function answer(invoke: Invoke): void {
       return;
     case "trailing":
       write(need, control(done(invocation, 0, 0)), chunk("late"));
+      return;
+    case "early-result":
+      // It has not been sent the body it asks for.
+      write(need, control(done(invocation, 0, 0)));
+      return;
+    case "unasked-settled":
+      write(need, control(done(invocation, 0, 0)), settled);
+      return;
+    case "split-result":
+      // The second result comes in a write of its own, before it settles.
+      settle = () => void setTimeout(() => write(control(done(invocation, 1, 0)), settled), 15);
+      write(need, control(done(invocation, 0, 0)));
+      return;
+    case "trailing-header":
+      settle = () => void write(settled, header.subarray(0, 4));
+      write(need, control(done(invocation, 0, 0)));
+      return;
+    case "never-settles":
+      settle = () => {};
+      write(need, control(done(invocation, 0, 0)));
+      return;
+    case "late-bytes":
+      settle = () => {
+        write(settled);
+        setTimeout(() => write(header.subarray(0, 4)), 15);
+      };
+      write(need, control(done(invocation, 0, 0)));
+      return;
+    case "refuses-early":
+      write(
+        need,
+        control({ type: "failed", invocation, seq: 0, stage: "decode", message: "seen enough" }),
+      );
       return;
     case "wrong-invocation":
       write(need, control(records("another", 0)));
@@ -146,6 +184,7 @@ process.stdin.on("data", (data: Buffer) => {
     if (kind !== CONTROL_FRAME) continue;
     const message: HostMessage = hostMessage(decodeJson(payload));
     if (message.type === "invoke") answer(message);
+    if (message.type === "settle") settle(message.invocation);
     if (message.type !== "hello") continue;
     const own = readFileSync(fileURLToPath(import.meta.url));
     write(

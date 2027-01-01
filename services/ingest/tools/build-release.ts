@@ -13,6 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  auxiliaryAgreement,
   CAPABILITIES,
   PROTOCOL_VERSION,
   parseRelease,
@@ -24,7 +25,7 @@ import {
 import { MODEL_VERSION } from "@openconditions/model";
 import { version as esbuildVersion } from "esbuild";
 import { INGEST_DOMAINS } from "../src/domains.js";
-import { SLOTS } from "../src/importers/registry.js";
+import { AUXILIARY, SLOTS } from "../src/importers/registry.js";
 import { HOST_SUPPORT, RELEASE_MANIFEST } from "../src/releases/release.js";
 import { buildImporters } from "./build-importers.js";
 
@@ -124,6 +125,11 @@ export async function buildRelease(
         if (slot === undefined) throw new Error(`no domain describes the slot ${key}`);
         return [key, slotAgreement(slot)];
       }),
+    ),
+    auxiliary: Object.fromEntries(
+      [...AUXILIARY]
+        .map(([operation, key]) => [key, auxiliaryAgreement(operation)] as const)
+        .sort(([a], [b]) => (a < b ? -1 : 1)),
     ),
     provenance: await provenance(),
   };

@@ -17,6 +17,7 @@ import { importers as sharedImporters } from "../importers/installed.js";
 import { type Acquired, acquire } from "../importers/plan.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { advanceCheckpoint, assertCurrent, type Checkpoint, readCheckpoint } from "./checkpoint.js";
+import { endpointUrls } from "./facts.js";
 import { PollSteps } from "./poll-steps.js";
 import { finishPoll } from "./run-finish.js";
 import {
@@ -45,13 +46,13 @@ export interface SessionPublication {
   commit(tx: postgres.TransactionSql): Promise<void>;
 }
 
-/** One poll of a feed whose reader plans its requests and builds on a state. */
+/** One poll of a feed whose reader plans its requests, and builds on a state if it keeps one. */
 export interface SessionPoll {
   src: CatalogFeed;
   acquisition: AcquisitionDescriptor;
   deps: RunDeps;
   attempt: PollAttempt;
-  /** The state it starts from; undefined at the first. */
+  /** The state it starts from; undefined at the first, and where its reader keeps none. */
   held: Checkpoint | undefined;
   /** The publisher's ids of the records in force, where the slot asks for them. */
   retained: readonly string[];
@@ -93,7 +94,8 @@ const MAX_RETAINED = 65_536;
  * records are then finished like those of any poll, and the state is replaced
  * in their transaction: only the very one the poll started from, and only
  * together with them. Whatever fails on the way leaves the state as it was, and
- * the next poll starts from it again.
+ * the next poll starts from it again. A reader without a state is given the
+ * answers alone, and only its records are stored.
  */
 export async function runSession(
   src: CatalogFeed,
@@ -125,7 +127,7 @@ export async function runSession(
   let facts: Facts;
   let acquired: Acquired;
   try {
-    const held = await readCheckpoint(deps.sql, src.id);
+    const held = slot.state && (await readCheckpoint(deps.sql, src.id));
     if (held && Date.parse(attempt.at) < Date.parse(held.asOf)) {
       throw new Error(`${src.id}: a poll of ${attempt.at} cannot follow one of ${held.asOf}`);
     }
@@ -136,7 +138,12 @@ export async function runSession(
       throw new Error(`${slotKey(src.domain, slot.id)}: nothing here pays for its requests`);
     }
     port = checks?.port?.(poll, signal) ?? ownPort(poll, signal);
-    facts = { fetchedAt: attempt.at, ...(slot.facts?.retained ? { retained: [...retained] } : {}) };
+    facts = {
+      fetchedAt: attempt.at,
+      cadenceSec: src.cadenceSec,
+      endpointUrls: endpointUrls(src, deps.credentials ?? NO_CREDENTIALS),
+      ...(slot.facts?.retained ? { retained: [...retained] } : {}),
+    };
     try {
       const state = held ? { state: held } : {};
       acquired = await acquire(importers, { feed: src, facts, port, signal, ...state });
@@ -166,29 +173,31 @@ export async function runSession(
       });
       signal.throwIfAborted();
       const { state } = decoded;
-      if (state === undefined) throw new Error(`${src.id}: its reader proposed no state`);
+      if (slot.state !== undefined && state === undefined)
+        throw new Error(`${src.id}: its reader proposed no state`);
       const ended = decoded.output.ended ?? [];
       checkEnded(src, slot, ended, acquired);
-      const checked = checks?.check(poll, { ...decoded, state }, acquired, port);
+      const checked = state && checks?.check(poll, { ...decoded, state }, acquired, port);
       session = {
         partial: checked?.partial,
         networkValidated: evidence.networkValidated,
         ended,
-        accounted: checks !== undefined,
+        accounted: checked !== undefined,
         async begin(tx) {
-          await assertCurrent(tx, src.id, held);
+          if (slot.state !== undefined) await assertCurrent(tx, src.id, held);
           signal.throwIfAborted();
           await checked?.confirm?.(tx);
         },
         async commit(tx) {
-          await advanceCheckpoint(tx, src.id, {
-            base: held,
-            ...state,
-            asOf: attempt.at,
-            coverage: checked?.coverage ?? {},
-            importer: acquired.importer.digest,
-            documents: slot.state?.documents,
-          });
+          if (state !== undefined)
+            await advanceCheckpoint(tx, src.id, {
+              base: held,
+              ...state,
+              asOf: attempt.at,
+              coverage: checked?.coverage ?? {},
+              importer: acquired.importer.digest,
+              documents: slot.state?.documents,
+            });
           signal.throwIfAborted();
         },
       };
@@ -214,7 +223,7 @@ export async function runSession(
         states: { confirmed: evidence.networkValidated, standIn: false },
         offersLeftOut: false,
         // A record left out would be missing from every later poll too: the state counts it as told.
-        atomicCandidate: true,
+        atomicCandidate: slot.state !== undefined || slot.atomicCandidate === true,
         session,
       },
       slot,
@@ -275,16 +284,19 @@ async function recordsInForce(
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** An empty answer is no statement: what ends a record names it. */
+/**
+ * An empty answer is no statement: what ends a record names it in this very
+ * poll. What the state has ended, ended when the state was accepted.
+ */
 function checkEnded(
   src: CatalogFeed,
   slot: SlotDescriptor,
   ended: readonly string[],
   { operations }: Acquired,
 ): void {
-  const origins = [...Object.keys(slot.operations ?? {}), "state"];
+  const answers = Object.keys(slot.operations ?? {});
   for (const id of ended) {
-    if (!operations.occurs(id, literal(id), origins)) {
+    if (!operations.occurs(id, literal(id), answers)) {
       throw new Error(`${src.id}: ${id} is ended without an answer that names it`);
     }
   }

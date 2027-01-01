@@ -1,4 +1,4 @@
-import { coreLog, toIsoTimestamp, validityBound } from "@openconditions/core";
+import { toIsoTimestamp, validityBound } from "@openconditions/core";
 import { type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
@@ -314,21 +314,14 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
  * as an unknown value. A malformed body yields [].
  *
  * The planned dataset paginates by `nextPageDetails.nextPageToken`, which the
- * fetch layer's offset pagination cannot express. Rather than truncating
- * silently, a response that reports more records logs a warning.
+ * fetch layer's offset pagination cannot express. A response that reports more
+ * records makes the poll partial (`statedMore`).
  */
 export function parseVicDisruptions(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
   const payload = parseJson(input);
   const body = obj(payload);
   if (!body) return [];
   const now = new Date().toISOString();
-
-  const nextPage = obj(body.nextPageDetails);
-  if (nextPage?.hasMoreRecords === true) {
-    coreLog.warn(
-      `[vic-disruptions] ${src.id}: the response reports more records than one page returns; token pagination is not wired, so coverage is truncated`,
-    );
-  }
 
   if (Array.isArray(body.disruptions)) {
     return dedupeRoadEvents(parsePlanned(body.disruptions, src, now));

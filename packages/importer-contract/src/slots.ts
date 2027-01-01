@@ -177,6 +177,9 @@ export interface AcquisitionDescriptor {
 /**
  * The messages of a rolling bulletin the host keeps between polls and has
  * decoded with the new ones, since the bulletin names no predecessor itself.
+ * Each states its id as a word of its own and its clocks as instants with their
+ * offsets, by which the host holds the reader to them. One still in force is
+ * taken back only where another message names it, or one it builds on.
  */
 export interface MessageWindowDescriptor {
   /** The endpoint role whose messages these are. */
@@ -218,6 +221,12 @@ export interface StateDescriptor {
   version: number;
   /** The versions it reads, its own included. */
   reads: readonly number[];
+  /**
+   * The service holds each proposed state against the one before it and against
+   * the answers, so it has to read them too: it takes the versions in `reads`
+   * and runs no reader that writes another.
+   */
+  checked?: true;
   maxBytes: number;
   /**
    * The member under which a state written as JSON keeps documents whole, as
@@ -241,13 +250,26 @@ export interface CompletenessFacts {
    * What becomes of a stored record a poll does not hold:
    *
    * - `ends`: it has ended, unless the decode says that its answer is not whole.
-   * - `stated`: it has ended only where the decode says that its answer is whole.
+   * - `stated`: it has ended only where the decode says explicitly, of that very
+   *   class of records, that its answer is whole. Silence says nothing.
    * - `qualified`: as `ends`, but only for the exact publication the operator
    *   reviewed. A poll that is none publishes nothing, or, where the feed allows
    *   it, withdraws nothing.
    * - `kept`: nothing, whatever the decode says: the source never lists all it has.
+   *
+   * None of them holds where the host has a doubt of its own that the answers
+   * came whole: then nothing ends by being absent.
    */
   absence: "ends" | "stated" | "qualified" | "kept";
+  /**
+   * Whether an id stands for the same thing from one answer to the next:
+   *
+   * - `stable`: an answer that puts others in the place of more than half of them
+   *   at once is held back until further polls state the same, as a shrink is.
+   * - `renewed`: the publisher gives the same thing another id as it goes, such as
+   *   a warning with each update, so nothing is told by that.
+   */
+  ids: "stable" | "renewed";
   /**
    * What an answer without any reading is: a failure that keeps the last
    * publication, or a complete one (a fleet with no vehicle out).
@@ -346,6 +368,14 @@ export interface SlotDescriptor {
   delivery?: "generation";
   completeness?: Partial<CompletenessFacts>;
   /**
+   * How far beyond its cell a place of a cell's answer may lie; absent, no
+   * further. `circle` is anywhere in the circle the request names (`{radiusKm}`).
+   * A number is so many kilometres from the cell's edge, for an object that only
+   * reaches into the cell and stands at its centre, or a service that answers
+   * with the nearest ones. The host keeps nothing from beyond.
+   */
+  cellReach?: "circle" | number;
+  /**
    * `restated`: every poll restates each transient reading still in effect (the
    * latest position of every vehicle out), so a transient series that a poll
    * with readings does not restate has ended, such as the place a vehicle has
@@ -398,9 +428,19 @@ export function plannedBy(
   return acquisition?.byEndpoint && !planned ? undefined : acquisition;
 }
 
-/** The URLs a plan may ask for that no endpoint of its feed names, as the descriptor writes them. */
-export const plannedUrls = (slot: SlotDescriptor): string[] =>
-  Object.values(slot.operations ?? {}).flatMap(({ url }) => (url === undefined ? [] : [url]));
+/**
+ * {@link plannedBy} where the plan is the whole poll: it asks for everything,
+ * and the reader decodes the answers themselves, over its state if it keeps one.
+ * The plan of a bulletin fills one role of an ordinary poll, and a generation
+ * follows its index.
+ */
+export const sessionOf = (
+  slot: SlotDescriptor,
+  feed: Parameters<typeof plannedBy>[1],
+): AcquisitionDescriptor | undefined =>
+  slot.messageWindow === undefined && slot.delivery !== "generation"
+    ? plannedBy(slot, feed)
+    : undefined;
 
 /** The decoders of a slot's reference roles. */
 export const decodersOf = (slot: SlotDescriptor): string[] => [

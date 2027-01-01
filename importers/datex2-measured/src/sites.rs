@@ -2,13 +2,12 @@
 //! document names its sites from: v1 and v2 `measurementSiteRecord`, v3
 //! `measurementSite`. A line of positions places a site before a pair of end
 //! points, and either before a display point. A site without any is left out.
-//!
-//! Sites read before the first breach of a broken document are kept.
 
 use std::collections::HashMap;
 
 use crate::js::{number, trim};
 use crate::names::Name;
+use crate::publication::Guard;
 use crate::table::{
     self, Channel, Geometry, Key, Position, Property, Road, Site, Table, carriageway, lat_lon_list,
 };
@@ -110,9 +109,13 @@ impl Record {
     }
 }
 
+/// The type of the publication a site table is.
+const PUBLICATION: &str = "MeasurementSiteTablePublication";
+
 #[derive(Default)]
 pub struct SiteTable {
-    pub table: Table,
+    table: Table,
+    guard: Guard,
     record: Option<Record>,
     end: Option<End>,
     leaf: Option<Leaf>,
@@ -121,6 +124,12 @@ pub struct SiteTable {
 }
 
 impl SiteTable {
+    /// The table of a document that was whole and well-formed; why it is none otherwise.
+    pub fn into_table(self) -> Result<Table, String> {
+        self.guard.finish(PUBLICATION)?;
+        Ok(self.table)
+    }
+
     fn take(&mut self, leaf: Leaf) {
         self.leaf = Some(leaf);
         self.text.clear();
@@ -263,7 +272,9 @@ fn lane_number(text: &str) -> Option<f64> {
 impl Handler for SiteTable {
     fn open(&mut self, path: &[Name], attributes: &Attributes) {
         let Some(&own) = path.last() else { return };
-        if matches!(own, Name::MeasurementSiteRecord | Name::MeasurementSite) {
+        let is_record = matches!(own, Name::MeasurementSiteRecord | Name::MeasurementSite);
+        self.guard.open(path, attributes, PUBLICATION, is_record);
+        if is_record {
             let mut record = Record {
                 id: attributes.get("id").map(Into::into),
                 ..Default::default()
@@ -316,6 +327,7 @@ impl Handler for SiteTable {
     }
 
     fn close(&mut self, path: &[Name]) {
+        self.guard.close(path);
         let Some(&own) = path.last() else { return };
         if own == Name::MeasurementSpecificCharacteristics {
             // The outer element carries the index; the inner one of the same name closes first.
@@ -347,6 +359,58 @@ impl Handler for SiteTable {
                 self.leaf = None;
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oc_importer_protocol::json::{self, Json};
+
+    use super::*;
+    use crate::xml::Scanner;
+
+    /// The sites of a document; none where it is no reference.
+    fn sites(document: &[u8], size: usize) -> Option<Vec<String>> {
+        let mut scanner = Scanner::new(SiteTable::default());
+        document.chunks(size).for_each(|part| scanner.write(part));
+        scanner.close().ok()?;
+        let table = scanner.handler.into_table().ok()?;
+        let named = ["a", "b", "c"].into_iter();
+        let found = named
+            .filter(|id| table.get(id).is_some())
+            .map(str::to_owned);
+        (!table.is_empty()).then(|| found.collect())
+    }
+
+    #[test]
+    fn takes_and_refuses_the_references_the_other_reader_does() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/roads/src/__tests__/fixtures/datex-references/cases.json"
+        );
+        let cases = json::parse(&std::fs::read(path).expect("the cases")).expect("JSON");
+        let Json::List(cases) = cases else {
+            panic!("a list of cases");
+        };
+        assert!(cases.len() > 20, "the cases are gone");
+        for case in &cases {
+            let Json::Object(case) = case else {
+                panic!("a case is an object");
+            };
+            let about = case.text("about").expect("what it is");
+            let document = case.text("document").expect("a document").as_bytes();
+            let expected = match case.get("sites") {
+                Some(Json::List(ids)) => Some(ids.iter().map(|id| match id {
+                    Json::Text(id) => id.clone(),
+                    _ => panic!("an id is text"),
+                })),
+                _ => None,
+            };
+            let expected = expected.map(Iterator::collect::<Vec<_>>);
+            for size in [document.len().max(1), 1, 7] {
+                assert_eq!(sites(document, size), expected, "{about}");
+            }
         }
     }
 }

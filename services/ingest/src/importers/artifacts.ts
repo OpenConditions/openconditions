@@ -4,8 +4,10 @@ import {
   type ImporterArtifact,
   NATIVE_PLATFORMS,
   type NativePlatform,
+  type ReleaseManifest,
   sha256Schema,
 } from "@openconditions/importer-contract";
+import { auxiliaryMismatch } from "./registry.js";
 
 /** An artifact as its release lists it, where its file is and, where it is of one, which release. */
 export type InstalledArtifact = ImporterArtifact & { path: string; release?: string };
@@ -70,16 +72,22 @@ export function artifactFor(
   return own;
 }
 
-/** The artifacts of a release, each located when it is first asked for. */
+/**
+ * The artifacts of a release, each located when it is first asked for. One with
+ * an auxiliary operation this service describes otherwise is none of them: what
+ * such an operation reads belongs to no feed whose own check would refuse it.
+ */
 export function releaseArtifacts(release: {
   digest: string;
-  manifest: { artifacts: readonly ImporterArtifact[] };
+  manifest: Pick<ReleaseManifest, "sequence" | "artifacts" | "auxiliary">;
   locate(artifact: ImporterArtifact): Promise<InstalledArtifact>;
 }): ArtifactSource {
   const located = new Map<string, Promise<InstalledArtifact>>();
   return {
     current: async (family) => {
       const artifact = artifactFor(release.manifest.artifacts, family);
+      const mismatch = auxiliaryMismatch(release.manifest, artifact.auxiliary ?? []);
+      if (mismatch !== undefined) throw new Error(mismatch);
       const known = located.get(artifact.digest);
       if (known !== undefined) return known;
       // One that failed is looked for again: what it lacked may have been repaired.

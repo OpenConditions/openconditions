@@ -1,6 +1,6 @@
 //! A streaming XML scanner with the well-formedness rules of the `saxes`
 //! parser the other DATEX readers use: the first breach ends the document,
-//! after every event that came before it. Prefixes are not resolved. A
+//! after every event that came before it. Prefixes are left to the handler. A
 //! document type is refused, so no entity can be declared.
 //!
 //! It keeps the text of one token at a time, wherever the chunks fall.
@@ -36,14 +36,19 @@ struct Attribute {
     resolved: bool,
 }
 
-/// The attributes of one element, by their names as written.
+/// One element's own name and its attributes, all by their names as written.
 pub struct Attributes<'a> {
+    element: &'a str,
     token: &'a str,
     resolved: &'a str,
     list: &'a [Attribute],
 }
 
 impl<'a> Attributes<'a> {
+    pub fn element(&self) -> &'a str {
+        self.element
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
         let (token, resolved) = (self.token, self.resolved);
         self.list.iter().map(move |a| {
@@ -641,6 +646,7 @@ impl<H: Handler> Scanner<H> {
         self.starts.push(self.written.len());
         self.written.push_str(written);
         let attributes = Attributes {
+            element: written,
             token,
             resolved: &self.resolved,
             list: &self.attributes,

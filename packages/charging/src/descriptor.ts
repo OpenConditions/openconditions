@@ -2,6 +2,7 @@ import {
   type DomainDescriptor,
   defineDomain,
   type FeedDefinition,
+  OSM_SITE_REACH_KM,
   type SlotDescriptor,
 } from "@openconditions/ingest-framework/importer";
 import { CHARGING_AUXILIARY } from "./auxiliary.js";
@@ -94,7 +95,7 @@ const SLOTS: SlotDescriptor[] = [
     main: { required: true },
     status: { ...liveStatus, required: true },
   }),
-  sites("overpass", "cells", MAIN, { modes: ["cell"] }),
+  sites("overpass", "cells", MAIN, { modes: ["cell"], cellReach: OSM_SITE_REACH_KM }),
   sites("bnetza", "registers"),
   sites("geofa", "geofa", MAIN, {
     produces: INVENTORY,

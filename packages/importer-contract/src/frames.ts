@@ -76,9 +76,14 @@ export class FrameDecoder {
     return frames;
   }
 
+  /** Whether the bytes so far end inside a frame. */
+  get midFrame(): boolean {
+    return this.#frame !== undefined || this.#headerBytes > 0;
+  }
+
   /** The stream ended: throws when it did so inside a frame. */
   end(): void {
-    if (this.#frame !== undefined || this.#headerBytes > 0) {
+    if (this.midFrame) {
       throw new ProtocolError("truncated_frame", "the stream ended inside a frame");
     }
   }

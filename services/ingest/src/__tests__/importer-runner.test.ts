@@ -334,19 +334,94 @@ describe("a child that fails", { timeout: 60_000 }, () => {
     expect(runner.children().small).toEqual([]);
   });
 
-  it.each(["two-results", "trailing"])(
-    "that goes on after its answer (%s) is not used again",
-    async (breach) => {
-      const runner = runnerOf({ "fuel/registers": rogue });
-      const request = {
-        feed: { ...fuel(), region: breach },
+  it.each([
+    ["two-results", /after the invocation ended/],
+    ["trailing", /after the invocation ended/],
+    ["split-result", /after the invocation ended/],
+    ["trailing-header", /no invocation asked for/],
+    ["unasked-settled", /settled before it was asked to/],
+    ["never-settles", /timed out/],
+  ])("that goes on after its result (%s) gives none", async (breach, message) => {
+    const runner = runnerOf({ "fuel/registers": rogue }, { timeoutMs: 1500 });
+    await expect(
+      decode(runner, { feed: { ...fuel(), region: breach }, mode: "full", facts }),
+    ).rejects.toMatchObject({ stage: "decode", message: expect.stringMatching(message) });
+    expect(runner.children().small).toEqual([]);
+  });
+
+  it("that says anything between two invocations is not used for the next", async () => {
+    const runner = runnerOf({ "fuel/registers": rogue });
+    await decode(runner, { feed: { ...fuel(), region: "late-bytes" }, mode: "full", facts });
+    await vi.waitFor(() => expect(runner.children().small).toEqual([]));
+  });
+
+  /** A body of which one part comes and the rest does as `after` says. */
+  async function* broken(after: () => Promise<unknown>): AsyncGenerator<Buffer> {
+    yield Buffer.from("<part");
+    await after();
+  }
+  const streamOf = (
+    region: string,
+    body: AsyncIterable<Buffer>,
+  ): Parameters<ImporterRunner["run"]> => [
+    rogue,
+    {
+      lane: "stream",
+      bytes: 1,
+      invoke: {
+        type: "invoke",
+        slot: "fuel/minetur",
+        operation: "decode",
+        mode: "stream",
+        roles: ["main"],
+        feed: { id: "x", region },
+        facts,
+        inputs: [{ role: "main", use: "payload", encoding: "identity", delivery: "stream" }],
+        limits: limitsOf({}),
+      },
+      bodies: [body],
+      classes: new Set(["features"]),
+    },
+  ];
+
+  it("that gives its result before its input has come whole gives none", async () => {
+    const runner = runnerOf({ "fuel/registers": rogue });
+    let fail = (_: Error) => {};
+    const body = broken(() => new Promise((_, reject) => (fail = reject)));
+    const run = runner.run(...streamOf("early-result", body));
+    await expect(run).rejects.toThrow(/a result before input 0 was sent whole/);
+    fail(new Error("the publisher broke off"));
+    // The body that was held when the result came had not been sent either.
+    await expect(
+      decode(runner, {
+        feed: { ...fuel(), region: "early-result" },
         mode: "full",
         facts,
-      } as const;
-      await decode(runner, request).catch(() => undefined);
-      await vi.waitFor(() => expect(runner.children().small).toEqual([]));
-    },
-  );
+        payloads: plainPayloads({ main: [Buffer.alloc(64 * 1024 * 1024)] }),
+      }),
+    ).rejects.toThrow(/a result before input 0 was sent whole/);
+  });
+
+  it("that refuses a body still on its way is sent no more of it, and is used again", async () => {
+    const runner = runnerOf({ "fuel/registers": rogue });
+    let released = false;
+    const stalled = async function* () {
+      try {
+        for (let i = 0; i < 4; i++) yield Buffer.alloc(1024 * 1024);
+        yield* broken(() => new Promise((resolve) => setTimeout(resolve, 400)));
+      } finally {
+        released = true;
+      }
+    };
+    const refused = runner.run(...streamOf("refuses-early", stalled()));
+    await expect(refused).rejects.toMatchObject({ stage: "decode", message: "seen enough" });
+    const [child] = runner.children().stream;
+    await expect(runner.run(...streamOf("refuses-early", stalled()))).rejects.toMatchObject({
+      message: "seen enough",
+    });
+    expect(runner.children().stream).toEqual([child]);
+    await vi.waitFor(() => expect(released).toBe(true));
+  });
 
   it("may read its own file and reach nothing else", async () => {
     const runner = runnerOf({ "fuel/registers": rogue });
@@ -816,7 +891,11 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     for (const { path, file } of artifacts) writeFileSync(join(into, file), readFileSync(path));
     return releaseArtifacts({
       digest: createHash("sha256").update(into).digest("hex"),
-      manifest: { artifacts: artifacts.map(({ path: _, ...artifact }) => artifact) },
+      manifest: {
+        sequence: 1,
+        auxiliary: {},
+        artifacts: artifacts.map(({ path: _, ...artifact }) => artifact),
+      },
       locate: async (artifact) => ({ ...artifact, path: join(into, artifact.file) }),
     });
   };
@@ -897,7 +976,11 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     locate.mockRejectedValueOnce(new Error("no space left"));
     const { path: _, ...listed } = probe;
     const digest = "a".repeat(64);
-    const source = releaseArtifacts({ digest, manifest: { artifacts: [listed] }, locate });
+    const source = releaseArtifacts({
+      digest,
+      manifest: { sequence: 1, auxiliary: {}, artifacts: [listed] },
+      locate,
+    });
     await expect(source.current("fuel/registers")).rejects.toThrow("no space left");
     expect(await source.current("fuel/registers")).toEqual({ ...probe, release: digest });
     expect(await source.current("fuel/registers")).toEqual({ ...probe, release: digest });

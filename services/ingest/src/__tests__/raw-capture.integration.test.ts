@@ -192,7 +192,7 @@ describe("raw payload capture", () => {
         },
       },
     );
-    expect(result.error).toContain("payload without a type");
+    expect(result.error).toContain("a payload of no namespace is none of");
     expect(written).toBeGreaterThan(0);
     expect(written).toBeLessThan(invalid.length);
     expect((await payloads()).map((p) => p.tier)).toEqual(["reference"]);

@@ -330,8 +330,15 @@ describe("what a page sequence proves (OCPDB)", () => {
       },
     });
 
+  /** The same of a publisher that reports no total. */
+  const silentFeed = (url = base) =>
+    pagedFeed(
+      { pagination: { mode: "link", recordsPath: "items", nextPath: "next_path", idPath: "id" } },
+      url,
+    );
+
   /** Pages of ids, each with the total it reports and the query of the page after it. */
-  function server(pages: { ids: string[]; total: number; next?: string }[]) {
+  function server(pages: { ids: string[]; total?: number; next?: string }[]) {
     const calls: string[] = [];
     const fn = (async (input: string | URL | Request) => {
       calls.push(String(input));
@@ -491,9 +498,91 @@ describe("what a page sequence proves (OCPDB)", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("takes a publisher's own repetition inside one page as its records", async () => {
-    const { fn } = server([{ ids: ["a", "a"], total: 2 }]);
-    expect((await fetched(pagedFeed(), fn)).status).toBe("fetched");
+  it("does not take a repetition inside one page for the record that is missing", async () => {
+    // Four are reported, and the fourth is the third again.
+    const { fn } = server([{ ids: ["a", "b", "c", "c"], total: 4 }]);
+    expect(await fetched(pagedFeed(), fn)).toMatchObject({
+      status: "fetched",
+      incomplete: "1 of its 4 records came twice, so others may be missing",
+    });
+    const short = server([{ ids: ["a", "b", "b"], total: 4 }]);
+    await expect(fetched(pagedFeed(), short.fn)).rejects.toThrow(/2 of the 4 records/);
+    // Where nothing is reported, a repetition says nothing of what is missing.
+    const silent = server([{ ids: ["a", "a"] }]);
+    expect(await fetched(silentFeed(), silent.fn)).not.toHaveProperty("incomplete");
+  });
+
+  it("tells records by everything that makes their id one in the list", async () => {
+    const answer = (ids: object[]) =>
+      (async () => Response.json({ items: ids, total_count: 2 })) as unknown as typeof fetch;
+    const parties = [
+      { country_code: "GB", party_id: "AAA", id: "1" },
+      { country_code: "GB", party_id: "BBB", id: "1" },
+    ];
+    const scoped = pagedFeed({
+      pagination: {
+        mode: "link",
+        recordsPath: "items",
+        nextPath: "next_path",
+        totalPath: "total_count",
+        idPath: ["country_code", "party_id", "id"],
+      },
+    });
+    expect(await fetched(scoped, answer(parties))).not.toHaveProperty("incomplete");
+    expect(await fetched(pagedFeed(), answer(parties))).toMatchObject({
+      incomplete: expect.stringMatching(/came twice/),
+    });
+    expect(await fetched(scoped, answer([parties[0]!, { id: "2" }]))).toMatchObject({
+      incomplete: "1 records came without the id to tell them by",
+    });
+  });
+
+  it.each([
+    ["an offset that is no number", "offset=bad", /its offset no whole number/],
+    ["a negative offset", "offset=-2", /its offset no whole number/],
+    ["an offset with a fraction", "offset=2.5", /its offset no whole number/],
+    ["an offset past what came, with no limit to explain it", "offset=200", /skips records/],
+    ["a page far off", "page=99", /skips pages/],
+    ["a page that is no number", "page=next", /its page no whole number/],
+    ["a limit that is no number", "limit=all&offset=1", /its limit no whole number/],
+  ])("follows no link with %s", async (_what, place, why) => {
+    const url = "https://ocpi.test/ocpi/2.2/evses?region=x";
+    const calls: string[] = [];
+    const fn = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return Response.json({
+        items: [{ id: "a" }],
+        next_path: `/ocpi/2.2/evses?region=x&${place}`,
+      });
+    }) as unknown as typeof fetch;
+    await expect(fetched(silentFeed(url), fn)).rejects.toThrow(why);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("follows pages by number, from the first one on", async () => {
+    const url = "https://ocpi.test/ocpi/2.2/evses?region=x";
+    const pages = [["a"], ["b"], ["c"]];
+    let at = 0;
+    const fn = (async () => {
+      const ids = pages[at++]!;
+      const next = at < pages.length ? `/ocpi/2.2/evses?region=x&page=${at + 1}` : undefined;
+      return Response.json({ items: ids.map((id) => ({ id })), next_path: next });
+    }) as unknown as typeof fetch;
+    const res = await fetched(silentFeed(url), fn);
+    expect(res.status === "fetched" && res.buffers).toHaveLength(3);
+    expect(res).not.toHaveProperty("incomplete");
+  });
+
+  it("does not know what a page shorter than its limit left out, unless a total says", async () => {
+    const pages = (total?: number) =>
+      server([
+        { ids: ["a"], ...(total === undefined ? {} : { total }), next: NEXT },
+        { ids: ["c"], ...(total === undefined ? {} : { total }) },
+      ]);
+    expect(await fetched(silentFeed(), pages().fn)).toMatchObject({
+      incomplete: "its pages pass over 1 places and it reports no total",
+    });
+    expect(await fetched(pagedFeed(), pages(2).fn)).not.toHaveProperty("incomplete");
   });
 });
 

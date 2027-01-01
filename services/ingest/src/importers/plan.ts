@@ -1,17 +1,18 @@
 import {
   type Facts,
   type InvocationInput,
-  plannedBy,
   type ReadAnswer,
   slotKey,
 } from "@openconditions/importer-contract";
 import { type CatalogFeed, readerFeed } from "@openconditions/ingest-framework";
+import { requestsOf } from "../acquisition/requests.js";
 import { domainOf, slotOf } from "../domains.js";
 import type { InstalledArtifact } from "./artifacts.js";
 import { ImporterError } from "./child-process.js";
 import { assertReads, factsFor, type HeldState, limitsOf, sha256, stateInput } from "./decode.js";
 import {
   type Answered,
+  assertSaid,
   Operations,
   type PlannedAnswer,
   type PlannedRequest,
@@ -62,8 +63,9 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
   const slot = slotOf(feed);
   const domain = domainOf(feed);
   const key = slotKey(domain.id, slot.id);
-  const acquisition = plannedBy(slot, feed);
-  if (acquisition === undefined) throw new Error(`feed ${feed.id} is not acquired by a plan`);
+  const { plan } = requestsOf(feed);
+  if (plan === undefined) throw new Error(`feed ${feed.id} is not acquired by a plan`);
+  const acquisition = plan.limits;
   const refusal = domain.refuseFeed?.(feed);
   if (refusal !== undefined) throw new Error(refusal);
   const facts = factsFor(slot, request.facts, "full");
@@ -72,7 +74,7 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
     throw new Error(`the importer ${importer.family} has no plan for ${key}`);
   }
   if (state !== undefined) assertReads(importer, key, state);
-  const operations = new Operations(slot, feed, {
+  const operations = new Operations(plan, {
     at: facts.fetchedAt,
     ...(facts.retained ? { retained: facts.retained } : {}),
     ...(state ? { state: state.data } : {}),
@@ -157,7 +159,7 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
   throw new Error(`${acquisition.name}: the plan does not end within ${acquisition.rounds} rounds`);
 }
 
-/** Notes what the reader said of each answer of its round. */
+/** Notes what the reader said of each answer of its round, which the answer has to say itself. */
 function judge(
   round: readonly Answered[],
   read: readonly ReadAnswer[] | undefined,
@@ -169,6 +171,7 @@ function judge(
     if (answer === undefined || answer.read !== undefined) {
       throw new Error(`the plan speaks of answer ${said.receipt}, which its round did not give it`);
     }
+    assertSaid(said, answer.body);
     answer.read = said;
   }
 }

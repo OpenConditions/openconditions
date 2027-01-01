@@ -691,6 +691,11 @@
               "minimum": 0,
               "maximum": 9007199254740991
             },
+            "repeated": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
             "completeEmpty": {
               "type": "boolean"
             }
@@ -949,6 +954,25 @@
         "seq",
         "stage",
         "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "settled"
+        },
+        "invocation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type",
+        "invocation"
       ],
       "additionalProperties": false
     }

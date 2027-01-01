@@ -5,6 +5,7 @@ import {
   type ChildMessage,
   childMessage,
   type Done,
+  type InvocationInput,
   type InvocationLimits,
 } from "./messages.js";
 import { MAX_SHARED_MEMBERS, ProtocolError, WEIGHT } from "./protocol.js";
@@ -18,8 +19,8 @@ export interface OpaqueArtifact {
 
 export interface ExchangeOptions {
   invocation: string;
-  /** The digests of the held inputs, which the child may ask for. */
-  held: ReadonlySet<string>;
+  /** The inputs the child was told of: it may ask for the held ones and is sent every stream. */
+  inputs: readonly InvocationInput[];
   classes: ReadonlySet<ResultClass>;
   limits: InvocationLimits;
   /** The credit the child starts with. */
@@ -28,28 +29,43 @@ export interface ExchangeOptions {
 
 /** What the host does about a child's message. */
 export type ExchangeEvent =
-  | { type: "need"; digests: string[] }
+  /** The inputs to send now, by their places and in this order. */
+  | { type: "need"; inputs: number[] }
   /** The child took in so many bytes: the host may send as many more. */
   | { type: "credit"; bytes: number }
   | { type: "records"; class: ResultClass; records: Record<string, unknown>[] }
+  /** The child's one terminal message. It is no result before the child has `settled`. */
   | { type: "done"; done: Done }
   | { type: "failed"; failed: Extract<ChildMessage, { type: "failed" }> }
+  /** The invocation is over on both sides, and the child free for the next one. */
+  | { type: "settled" }
   | { type: "none" };
 
 const NONE: ExchangeEvent = { type: "none" };
 
 /**
- * Holds one invocation's answer to the protocol: the frames a child sends
- * arrive through it in order, and the first that breaks a rule throws a
- * {@link ProtocolError}. Nothing it passed on is a result until `done`.
+ * One invocation as its host holds the child to it. Every frame the child sends
+ * passes through it in order, the host tells it what it sent itself, and the
+ * first step out of turn throws a {@link ProtocolError}. Nothing it passed on
+ * is a result until the invocation is `settled`.
+ *
+ * - `asked`: the child may say what it `need`s, once.
+ * - `fed`: the host sends the inputs in the order of the `need`, each to its
+ *   `end`. Records and artifacts may come meanwhile.
+ * - `ended`: the terminal message came: `done` only once every input was sent
+ *   whole, `failed` at any time. The host sends nothing more but `settle`.
+ * - `settling`: the host has sent `settle`. The child drops what it was still
+ *   being sent and answers `settled`, its last frame of the invocation.
+ * - `settled`.
  */
 export class Exchange {
   readonly artifacts = new Map<ArtifactName, OpaqueArtifact>();
   readonly #opts: ExchangeOptions;
+  #phase: "asked" | "fed" | "ended" | "settling" | "settled" = "asked";
+  /** The inputs still to be sent whole, the next one first. */
+  #due: number[] = [];
   #seq = 0;
   #credit: number;
-  #needed = false;
-  #terminal = false;
   /** What was taken in so far, as the limit counts it. */
   #weight = 0;
   readonly #names = new Set<string>();
@@ -66,7 +82,22 @@ export class Exchange {
 
   /** Whether the child has sent its one terminal message. */
   get finished(): boolean {
-    return this.#terminal;
+    return this.#phase !== "asked" && this.#phase !== "fed";
+  }
+
+  /** The host has sent the `end` of an input, every byte of its body before it. */
+  delivered(input: number): void {
+    if (this.#due.shift() !== input) {
+      throw new ProtocolError("out_of_order", `the end of input ${input} out of its turn`);
+    }
+  }
+
+  /** The host has sent `settle`, and sends nothing more of this invocation. */
+  settle(): void {
+    if (this.#phase !== "ended") {
+      throw new ProtocolError("unexpected_message", "a settle before the invocation ended");
+    }
+    this.#phase = "settling";
   }
 
   /** Lets the child send `bytes` more. */
@@ -116,7 +147,7 @@ export class Exchange {
     if (message.type === "ready") {
       throw new ProtocolError("unexpected_message", "a second handshake");
     }
-    this.#open(message.type);
+    if (message.type !== "settled") this.#open(message.type);
     if (message.invocation !== this.#opts.invocation) {
       throw new ProtocolError(
         "wrong_invocation",
@@ -124,6 +155,12 @@ export class Exchange {
       );
     }
     switch (message.type) {
+      case "settled":
+        if (this.#phase !== "settling") {
+          throw new ProtocolError("unexpected_message", "settled before it was asked to");
+        }
+        this.#phase = "settled";
+        return { type: "settled" };
       case "need":
         return this.#need(message.digests);
       case "credit":
@@ -138,24 +175,24 @@ export class Exchange {
         return NONE;
       case "done":
         this.#next(message.seq);
-        this.#settle(message);
+        this.#finish(message);
         return { type: "done", done: message };
       case "failed":
         this.#next(message.seq);
-        this.#terminal = true;
+        this.#phase = "ended";
         return { type: "failed", failed: message };
     }
   }
 
   /** The child's stream ended. */
   end(): void {
-    if (!this.#terminal) {
-      throw new ProtocolError("missing_terminal", "the child ended without a result");
+    if (this.#phase !== "settled") {
+      throw new ProtocolError("missing_terminal", "the child ended before the invocation did");
     }
   }
 
   #open(what: string): void {
-    if (this.#terminal) {
+    if (this.finished) {
       throw new ProtocolError("after_terminal", `${what} after the invocation ended`);
     }
   }
@@ -175,16 +212,22 @@ export class Exchange {
   }
 
   #need(digests: string[]): ExchangeEvent {
-    if (this.#needed) throw new ProtocolError("unexpected_message", "a second need");
-    this.#needed = true;
+    if (this.#phase !== "asked") throw new ProtocolError("unexpected_message", "a second need");
+    this.#phase = "fed";
     if (new Set(digests).size !== digests.length) {
       throw new ProtocolError("invalid_message", "a need names one digest twice");
     }
-    const unknown = digests.find((digest) => !this.#opts.held.has(digest));
-    if (unknown !== undefined) {
-      throw new ProtocolError("invalid_message", `a need of ${unknown}, which is no held input`);
-    }
-    return { type: "need", digests };
+    const { inputs } = this.#opts;
+    const wanted = digests.map((digest) => {
+      const at = inputs.findIndex((input) => input.delivery === "held" && input.digest === digest);
+      if (at < 0) {
+        throw new ProtocolError("invalid_message", `a need of ${digest}, which is no held input`);
+      }
+      return at;
+    });
+    const streams = inputs.flatMap(({ delivery }, at) => (delivery === "stream" ? [at] : []));
+    this.#due = [...wanted, ...streams];
+    return { type: "need", inputs: [...this.#due] };
   }
 
   #batch(message: Extract<ChildMessage, { type: "records" }>): ExchangeEvent {
@@ -241,8 +284,16 @@ export class Exchange {
     this.#hash = undefined;
   }
 
-  #settle(done: Done): void {
-    if (!this.#needed) throw new ProtocolError("unexpected_message", "a result before its need");
+  #finish(done: Done): void {
+    if (this.#phase === "asked") {
+      throw new ProtocolError("unexpected_message", "a result before its need");
+    }
+    if (this.#due.length > 0) {
+      throw new ProtocolError(
+        "incomplete_input",
+        `a result before input ${this.#due[0]} was sent whole`,
+      );
+    }
     if (this.#chunkBytes > 0) {
       throw new ProtocolError("unexpected_message", "a result inside an artifact");
     }
@@ -261,6 +312,6 @@ export class Exchange {
         "a proposed state without its bytes, or the reverse",
       );
     }
-    this.#terminal = true;
+    this.#phase = "ended";
   }
 }

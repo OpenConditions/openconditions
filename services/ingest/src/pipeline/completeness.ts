@@ -1,0 +1,219 @@
+import { coreLog } from "@openconditions/core/server";
+import {
+  type CompletenessFacts,
+  type OutputFacts,
+  type SlotDescriptor,
+  slotFacts,
+} from "@openconditions/importer-contract";
+import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
+import { noteShrink } from "@openconditions/storage";
+import type { PollContext } from "./run-types.js";
+import { getLastRowCount } from "./source-status.js";
+
+/**
+ * What a poll may conclude from what its answer lacks, decided here alone. A
+ * stored record ends by its absence only where the format's absence policy
+ * allows it, the decode says what that policy asks it to say, and nothing casts
+ * doubt on the answers it was made of. An explicit end, an expiry or an erasure
+ * is no conclusion from absence and passes none of this.
+ */
+
+/** The classes of a poll's records that hold all there is. */
+export interface Whole {
+  situations: boolean;
+  features: boolean;
+  offers: boolean;
+  /** Every change-only state the source publishes: one that is not among them has ended. */
+  states: boolean;
+}
+
+export const NOTHING_WHOLE: Whole = {
+  situations: false,
+  features: false,
+  offers: false,
+  states: false,
+};
+
+/** What of a decode says how much of its source it holds. */
+type Statements = Pick<
+  OutputFacts,
+  | "featuresComplete"
+  | "situationsComplete"
+  | "publication"
+  | "qualification"
+  | "truncated"
+  | "offersNamedOnly"
+>;
+
+/** What the acquisition proves, beside what the decode says. */
+interface Acquired {
+  /** Why the answers may not hold every record there is; absent, nothing says so. */
+  incomplete?: string | undefined;
+  /** Every role that states readings answered. */
+  statesComplete: boolean;
+  /** The feed's own policy, and whether its snapshot is whole. */
+  feed: Pick<CatalogFeed, "snapshot" | "endpoints">;
+}
+
+/** Whether a class is whole by a policy and what the decode says of that class. */
+function claimed(policy: CompletenessFacts["absence"], stated: boolean | undefined): boolean {
+  switch (policy) {
+    case "kept":
+      return false;
+    case "stated":
+      return stated === true;
+    case "ends":
+    case "qualified":
+      return stated !== false;
+  }
+}
+
+/** One class said twice: whole only if neither says that it is not. */
+const both = (a: boolean | undefined, b: boolean | undefined): boolean | undefined =>
+  a === false || b === false ? false : (a ?? b);
+
+/** Whether the decode's answer is the very publication an operator reviewed, and the feed names one. */
+export const isReviewed = (
+  feed: Pick<CatalogFeed, "endpoints">,
+  { qualification }: Pick<Statements, "qualification">,
+): boolean =>
+  qualification === "reviewed" &&
+  Object.values(feed.endpoints).some(({ geofa }) => geofa?.qualification !== undefined);
+
+/** Why nothing may be concluded from what the answers of a poll lack, if that is so. */
+function doubtOf(
+  { snapshot }: Pick<CatalogFeed, "snapshot">,
+  { truncated }: Pick<Statements, "truncated">,
+  incomplete: string | undefined,
+): string | undefined {
+  if (incomplete !== undefined) return incomplete;
+  if (truncated === true) return "the publisher cut its answer";
+  return snapshot?.completeness === "partial" ? "the feed never lists all it has" : undefined;
+}
+
+/** The classes a poll's decode holds whole. */
+export function wholeOf(slot: SlotDescriptor, said: Statements, acquired: Acquired): Whole {
+  const { absence } = slotFacts(slot).completeness;
+  const { feed, incomplete, statesComplete } = acquired;
+  if (doubtOf(feed, said, incomplete) !== undefined) return NOTHING_WHOLE;
+  if (absence === "qualified" && !isReviewed(feed, said)) return NOTHING_WHOLE;
+  const { publication } = said;
+  const features = both(said.featuresComplete, publication?.featuresComplete);
+  // Silence about what belongs to the sites claims no more than is said of the sites.
+  const beside = (stated = features === false ? false : undefined) => claimed(absence, stated);
+  return {
+    situations: claimed(absence, said.situationsComplete),
+    features: claimed(absence, features),
+    offers: beside(publication?.offersComplete),
+    states: statesComplete && beside(publication?.statesComplete),
+  };
+}
+
+/**
+ * Ratio (0-1) of a feed's previous `source_status.last_row_count` that
+ * its fresh count must exceed, or the write is skipped as a suspected
+ * partial-failure wipe rather than applied, until consecutive complete polls
+ * have kept stating the shrink for long enough (see {@link heldBack}).
+ * Default 0: conservative, only guards the unambiguous drop-to-zero case (a
+ * fresh count of exactly 0 while the previous cycle had rows) — a feed whose
+ * count merely shrinks while staying above zero is written as-is, since a
+ * smaller-but-nonempty count is often a legitimate falling event count, not a
+ * partial parse. Raise it (e.g. "0.1") via env to also guard partial drops.
+ * A `""` value (Compose's `${VAR:-}` unset-injection) is treated as absent,
+ * matching the repo's other env-tunable readers (see guardOptionsFromEnv).
+ * Read fresh on every call (same per-call env-read path as
+ * `guardOptionsFromEnv`), not cached at module load, so the env var takes
+ * effect without a process restart.
+ */
+function shrinkTripwireRatioFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env["OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO"];
+  if (raw == null || raw === "") return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * The fewest records whose replacement at once says anything. Places stay where
+ * they are, so two are enough. Events begin and end by themselves, and only many
+ * at once are more likely the same ones under other ids.
+ */
+const LEAST_REPLACED = { feature: 2, situation: 20 } as const;
+
+/** How many stored records a snapshot would end, and begin in their place. */
+interface Turnover {
+  held: number;
+  /** Of the held ones, those the snapshot states again. */
+  stated: number;
+  begun: number;
+}
+
+async function turnoverOf(
+  { deps: { sql, now }, src }: PollContext,
+  cls: keyof typeof LEAST_REPLACED,
+  drafts: readonly RecordDraft[],
+): Promise<Turnover> {
+  const ids = [...new Set(drafts.map((draft) => String(draft["id"])))];
+  const [row] = await sql<{ held: number; stated: number }[]>`
+    SELECT count(*)::int AS held, count(*) FILTER (WHERE id = ANY(${ids}::text[]))::int AS stated
+      FROM conditions.${sql(cls)}
+     WHERE source_id = ${src.id} AND tombstoned_at IS NULL
+       AND (expires_at IS NULL OR expires_at > ${now()}::timestamptz)`;
+  const { held = 0, stated = 0 } = row ?? {};
+  return { held, stated, begun: ids.length - stated };
+}
+
+/** Whether a source's ids stand for the same things from one answer to the next. */
+const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsIds">): boolean =>
+  slotFacts(slot).completeness.ids === "stable" && feed.renewsIds !== true;
+
+/**
+ * Why a snapshot that is whole is held back all the same, or undefined where it
+ * may take effect: it lists hardly anything of what the source had, or it puts
+ * other ids in the place of more than half of what is stored, which a count
+ * cannot see: another publication in the place of the reviewed one, or the same
+ * things renumbered. Either is published once consecutive complete polls have
+ * kept stating it for long enough ({@link noteShrink}). Explicit ends, and the
+ * end of a few records among many, are never held back.
+ */
+export async function heldBack(
+  poll: PollContext,
+  slot: SlotDescriptor,
+  cls: keyof typeof LEAST_REPLACED,
+  what: string,
+  drafts: readonly RecordDraft[],
+  /** False where the decode accounts for every record it read, so their number proves nothing. */
+  { counted = true }: { counted?: boolean } = {},
+): Promise<string | undefined> {
+  const { src, deps } = poll;
+  const fresh = drafts.length;
+  const ratio = shrinkTripwireRatioFromEnv();
+  const previous = await getLastRowCount(deps.sql, src.id);
+  let change: { stated: number; held: number; text: string } | undefined;
+  if (counted && previous != null && previous > 0 && fresh <= previous * ratio) {
+    const text = `${what} feed shrank from ${previous} to ${fresh} ${cls}s (tripwire ratio ${ratio}`;
+    change = { stated: fresh, held: previous, text };
+  } else if (keepsIds(slot, src)) {
+    const { held, stated, begun } = await turnoverOf(poll, cls, drafts);
+    const replaced = Math.min(held - stated, begun);
+    if (replaced >= LEAST_REPLACED[cls] && 2 * replaced > held) {
+      const text = `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others (turnover of ids`;
+      change = { stated, held, text };
+    }
+  }
+  if (change === undefined) return undefined;
+  const { stated, held, text } = change;
+  const shrink = await poll.attempt.commit((tx) =>
+    noteShrink(tx, src.id, "records", { stated, held, now: deps.now() }),
+  );
+  if (!shrink.confirmed) {
+    return (
+      `${text}, ${shrink.polls} poll(s) in a row) — skipping the write to avoid a ` +
+      "suspected partial-failure wipe"
+    );
+  }
+  coreLog.warn(
+    `[ingest] ${src.id}: ${shrink.polls} complete polls since ${shrink.since} state ` +
+      `${stated} of ${held} records; publishing the change`,
+  );
+  return undefined;
+}

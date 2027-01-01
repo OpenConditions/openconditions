@@ -51,7 +51,9 @@ it("keeps no site table for others that a poll fetched before its approval ended
           await db.sql`UPDATE conditions.source_approval SET review = NULL, epoch = epoch + 1
                         WHERE source_id = ${feed.id}`;
         }
-        return Response.json({ type: "FeatureCollection", features: [] });
+        const geometry = { type: "Point", coordinates: [24.94, 60.17, 0] };
+        const station = { type: "Feature", id: 1, geometry, properties: { id: 1, name: "vt1" } };
+        return Response.json({ type: "FeatureCollection", features: [station] });
       }) as typeof fetch,
     });
     if (feed === denied) expect(result).toMatchObject({ superseded: true });

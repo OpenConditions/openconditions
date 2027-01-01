@@ -83,10 +83,56 @@ function slotIssues(slot: SlotDescriptor): string[] {
   if (slot.state?.documents !== undefined && !/^\w+$/.test(slot.state.documents)) {
     issues.push("the documents of a state lie under a plain member name");
   }
+  if (slot.cellReach !== undefined && !slot.modes.includes("cell")) {
+    issues.push("it reaches beyond a cell, and reads none");
+  }
   if (slot.messageWindow !== undefined && !data.includes(slot.messageWindow.role)) {
     issues.push(`its message window is of role ${slot.messageWindow.role}, which it lacks`);
   }
-  return [...issues, ...operationIssues(slot)];
+  return [...issues, ...operationIssues(slot), ...planIssues(slot)];
+}
+
+/** What a poll that is its reader's plan has no use for: each speaks of roles the host would fetch itself. */
+const ROLES_ALONE = [
+  "sourceClock",
+  "coherent",
+  "transactionalRoles",
+  "pacing",
+  "shownWhile",
+] as const satisfies readonly (keyof SlotDescriptor)[];
+/** The facts such a poll has. */
+const PLANNED_FACTS: ReadonlySet<string> = new Set(["cadenceSec", "endpointUrls", "retained"]);
+
+/** The contradictions between a slot's plan and the rest of it. */
+function planIssues(slot: SlotDescriptor): string[] {
+  const { acquisition, messageWindow, state, operations = {}, facts = {} } = slot;
+  const planned =
+    acquisition !== undefined && messageWindow === undefined && slot.delivery !== "generation";
+  const issues: string[] = [];
+  if (state !== undefined && (!planned || acquisition.byEndpoint)) {
+    issues.push("a state is built on by a plan that is the whole poll of every feed");
+  }
+  if (messageWindow !== undefined && !Object.hasOwn(operations, messageWindow.operation)) {
+    issues.push(`its message window is of operation ${messageWindow.operation}, which it lacks`);
+  }
+  if (!planned) {
+    if (facts.retained) issues.push("the records still in force are a fact for a plan alone");
+    return issues;
+  }
+  if (slot.modes.join() !== "full") issues.push("a plan acquires for a full decode alone");
+  for (const [name, role] of Object.entries(slot.roles)) {
+    if (role.decoders) issues.push(`no reference data is fetched beside a plan, as for ${name}`);
+  }
+  for (const field of ROLES_ALONE) {
+    if (slot[field] !== undefined) issues.push(`a plan asks for no roles that ${field} speaks of`);
+  }
+  for (const fact of Object.keys(facts)) {
+    if (!PLANNED_FACTS.has(fact)) issues.push(`a planned poll has no fact ${fact}`);
+  }
+  const asked = Object.values(operations).flatMap(({ role }) => role ?? []);
+  const idle = Object.keys(slot.roles).find((role) => asked.length > 0 && !asked.includes(role));
+  if (idle !== undefined) issues.push(`no operation asks for role ${idle}`);
+  return issues;
 }
 
 const PLACEHOLDER = /\{(\w+)\}/g;

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { SourceDescriptor } from "../types.js";
 import { parseVicDisruptions } from "../vic-disruptions.js";
 
@@ -101,18 +101,6 @@ describe("parseVicDisruptions — planned v1", () => {
     const events = parseVicDisruptions(load("planned"), PLANNED);
     expect(events.map((e) => e.id)).not.toContain("au-vic-transportvic-planned-events:PLN-NOGEO");
     expect(events).toHaveLength(2);
-  });
-
-  it("warns rather than truncating silently when the feed reports more pages", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const body = JSON.parse(load("planned")) as { nextPageDetails: { hasMoreRecords: boolean } };
-      body.nextPageDetails.hasMoreRecords = true;
-      parseVicDisruptions(JSON.stringify(body), PLANNED);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("truncated"));
-    } finally {
-      warn.mockRestore();
-    }
   });
 });
 

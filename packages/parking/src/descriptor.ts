@@ -2,6 +2,7 @@ import {
   type DomainDescriptor,
   defineDomain,
   type FeedDefinition,
+  OSM_SITE_REACH_KM,
   type SlotDescriptor,
 } from "@openconditions/ingest-framework/importer";
 import {
@@ -64,7 +65,7 @@ const SLOTS: SlotDescriptor[] = [
   }),
   sites("datex2", "datex2", LIVE_SITES),
   sites("datex2-light", "datex2"),
-  sites("overpass", "cells", MAIN, { modes: ["cell"] }),
+  sites("overpass", "cells", MAIN, { modes: ["cell"], cellReach: OSM_SITE_REACH_KM }),
   sites("db-bahnpark", "operators"),
   // The specifications, joined to the garage, P+R and carpool area datasets.
   sites("rdw", "operators", { specs: { required: true }, areas: { required: true } }),

@@ -1147,6 +1147,25 @@
         "bytes"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "settle"
+        },
+        "invocation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type",
+        "invocation"
+      ],
+      "additionalProperties": false
     }
   ]
 }

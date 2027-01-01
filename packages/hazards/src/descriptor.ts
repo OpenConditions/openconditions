@@ -40,7 +40,13 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       operations: JMA_OPERATIONS,
       acquisition: JMA_ACQUISITION,
       // Each report only means something against the ones before it.
-      state: { version: 1, reads: [1], maxBytes: JMA_STATE_BYTES, documents: "nativeXml" },
+      state: {
+        version: 1,
+        reads: [1],
+        checked: true,
+        maxBytes: JMA_STATE_BYTES,
+        documents: "nativeXml",
+      },
       limits: {
         inputBytes: 48_000_000,
         decodedBytes: 48_000_000,
@@ -68,7 +74,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       facts: { retained: "required" },
       operations: GEONET_OPERATIONS,
       acquisition: GEONET_ACQUISITION,
-      state: { version: 1, reads: [1], maxBytes: 16_000_000 },
+      state: { version: 1, reads: [1], checked: true, maxBytes: 16_000_000 },
       completeness: { absence: "kept" },
     },
     {
@@ -99,6 +105,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       operations: SMN_OPERATIONS,
       acquisition: SMN_ACQUISITION,
       messageWindow: SMN_MESSAGES,
+      // An update of a warning is a warning with an id of its own.
+      completeness: { ids: "renewed" },
     },
     {
       id: "nws",
@@ -108,6 +116,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       modes: ["full"],
       // The active alerts, and the shapes of the zones the zone-only ones name.
       roles: { alerts: { required: true }, zones: { required: false } },
+      // An update of a warning is a warning with an id of its own.
+      completeness: { ids: "renewed" },
     },
     {
       id: "meteoalarm",
@@ -120,6 +130,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       // The countries' warnings, and MeteoAlarm's shapes for the regions they
       // name by EMMA id (other codes reach them through the vendored aliases).
       roles: { alerts: { required: true }, geocodes: { required: false } },
+      // An update of a warning is a warning with an id of its own.
+      completeness: { ids: "renewed" },
     },
     {
       id: "firms",
@@ -162,6 +174,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       products: ["smoke"],
       modes: ["full"],
       roles: { main: { required: true } },
+      // Every analysis of the day numbers its plumes anew.
+      completeness: { ids: "renewed" },
     },
     {
       id: "usgs",

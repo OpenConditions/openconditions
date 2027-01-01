@@ -3,6 +3,7 @@ import {
   type Facts,
   plannedBy,
   type SlotDescriptor,
+  sessionOf,
   slotFacts,
   slotKey,
 } from "@openconditions/importer-contract";
@@ -132,6 +133,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     deps.roles.unaccepted = {};
     deps.roles.urls = {};
     deps.roles.items = {};
+    deps.roles.incomplete = {};
     deps.roles.answers = {};
   }
   const due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
@@ -227,6 +229,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
     unaccepted: { ...accepted.unaccepted },
     items: { ...accepted.items },
     failing: { ...accepted.failing },
+    incomplete: { ...accepted.incomplete },
     answers: Object.fromEntries(
       Object.entries(accepted.answers).map(([role, answers]) => [role, { ...answers }]),
     ),
@@ -286,6 +289,7 @@ async function acquire(
   const slot = slotOf(src);
   const key = slotKey(src.domain, slot.id);
   const acquisition = plannedBy(slot, src);
+  const session = sessionOf(slot, src);
   if (deps.raw && slotFacts(slot).retention.raw === "never") {
     throw new Error(
       `${key}: raw archive capture is unsupported pending upstream-rights qualification`,
@@ -294,9 +298,9 @@ async function acquire(
   if (acquisition?.sharedBudget || (acquisition && slot.messageWindow)) {
     await assertMayKeep(deps.sql, src.id);
   }
-  if (slot.state === undefined) return runAttempt(src, deps, attempt, due);
-  if (acquisition === undefined) throw new Error(`${key}: a state needs a plan to build on it`);
-  return runSession(src, acquisition, deps, attempt, TRUSTED_CHECKS[key]);
+  return session === undefined
+    ? runAttempt(src, deps, attempt, due)
+    : runSession(src, session, deps, attempt, TRUSTED_CHECKS[key]);
 }
 
 /** Refuses a poll that builds on bodies of earlier ones while its source may keep none. */
@@ -409,6 +413,7 @@ async function runAttempt(
   const buildPollContext = (opts: {
     acceptFetch?: () => void;
     warning?: string;
+    incomplete?: string;
     statesComplete: boolean;
     states: StatesHeard;
     offersLeftOut: boolean;
@@ -428,6 +433,7 @@ async function runAttempt(
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
+    ...(opts.incomplete ? { incomplete: opts.incomplete } : {}),
     statesComplete: opts.statesComplete,
     states: opts.states,
     offersLeftOut: opts.offersLeftOut,
@@ -532,6 +538,7 @@ async function runAttempt(
       buildPollContext({
         acceptFetch: () => fetched.acceptFetch(readerOf(src, decodedBy)),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
+        ...(fetched.incomplete ? { incomplete: fetched.incomplete } : {}),
         statesComplete: fetched.statesComplete,
         states: fetched.states,
         offersLeftOut: fetched.offersLeftOut,

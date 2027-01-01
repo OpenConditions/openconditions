@@ -476,22 +476,35 @@ describe("a publication under a permit that ended", () => {
     [
       "situations",
       (poll: publish.PollIdentity) =>
-        publish.publishSituations(sql, source, { ...input(poll), situations: [] }),
+        publish.publishSituations(sql, source, { ...input(poll), whole: true, situations: [] }),
     ],
     [
       "flows",
       (poll: publish.PollIdentity) =>
-        publish.publishFlows(sql, source, { ...input(poll), output: none }),
+        publish.publishFlows(sql, source, {
+          ...input(poll),
+          situationsComplete: true,
+          featuresComplete: false,
+          output: none,
+        }),
     ],
     [
       "features",
       (poll: publish.PollIdentity) =>
-        publish.publishFeatures(sql, source, { ...input(poll), output: none }),
+        publish.publishFeatures(sql, source, {
+          ...input(poll),
+          whole: { features: true, offers: true, states: false },
+          output: none,
+        }),
     ],
     [
       "readings",
       (poll: publish.PollIdentity) =>
-        publish.publishReadings(sql, source, { ...input(poll), observations: [] }),
+        publish.publishReadings(sql, source, {
+          ...input(poll),
+          statesComplete: false,
+          observations: [],
+        }),
     ],
   ])("commits nothing of %s", async (_what, publication) => {
     const poll = await pollOf(sql, source, at(0));

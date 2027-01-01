@@ -38,6 +38,7 @@ import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authorit
 import { spentBy } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
+import type { Whole } from "./completeness.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
 import {
   checkDecision,
@@ -364,9 +365,9 @@ export class UnlocatableRetainedError extends Error {}
 /**
  * Writes one poll's situations of an event feed and closes its attempt, in
  * one transaction under the source's lock, so the records, their revisions,
- * their binding work and the source status commit together. The snapshot is
- * complete unless `situationsComplete` is false: a stored situation it no longer
- * holds is withdrawn only for a complete poll, except that a
+ * their binding work and the source status commit together. A stored situation
+ * the poll no longer holds is withdrawn only where it holds them all (`whole`, as
+ * `completeness.ts` decides), except that a
  * situation still published but unplaceable this poll (`unlocatable`) is never
  * ended or stripped of an unplaceable record's effects by it — such a poll
  * fails as a whole instead, keeping the last good publication. A draft that
@@ -381,7 +382,10 @@ export async function publishSituations(
     /** The messages a rolling bulletin's poll was decoded from, and what was decided on them. */
     window?: MessageWindow;
     bulletin?: ParseOutput["bulletin"];
-    situationsComplete?: boolean;
+    /** Whether a stored situation that is not among these has ended. */
+    whole: boolean;
+    /** Shown on the status beside the publication, such as why it ends nothing. */
+    warning?: string;
     sourcePublishedAt?: string;
     atomicCandidate?: boolean;
     clocks?: ParseOutput["clocks"];
@@ -392,8 +396,7 @@ export async function publishSituations(
 ): Promise<{ summary: WriteSummary; outcome: PublicationOutcome }> {
   const situations = input.situations;
   const ids = situations.map((d) => String(d["id"]));
-  const { session } = input;
-  const whole = input.situationsComplete !== false;
+  const { session, whole } = input;
   let outcome: PublicationOutcome =
     input.bulletin || session?.partial
       ? "partial"
@@ -454,7 +457,8 @@ export async function publishSituations(
     if (window && bulletin) {
       if (summary.rejected.length > 0)
         throw new Error("bulletin: a rejected record refuses all of its messages");
-      const held = await suppressedRecords(tx, src.id, bulletin, ids);
+      const of = { stated: ids, now: input.now };
+      const held = await suppressedRecords(tx, src.id, window, bulletin, of);
       await tombstoneRecords(publication, src.id, "situation", held, "withdrawn", context, summary);
       summary.counts.situation.withdrawn += held.length;
       await storeWindow(tx, src.id, window.messages, input.now);
@@ -485,6 +489,7 @@ export async function publishSituations(
           }
         : {}),
       ...(session?.partial ? { error: session.partial } : {}),
+      ...(input.warning ? { error: input.warning } : {}),
       publication: {
         activeEvents: live,
         rowCount: live,
@@ -554,10 +559,12 @@ export async function publishFlows(
   input: PublicationInput & {
     output: FlowOutput;
     atomic?: boolean;
-    /** Whether the poll could derive congestion at all; default true. */
-    situationsComplete?: boolean;
-    /** The poll holds every feature of the source; default false. */
-    featuresComplete?: boolean;
+    /** Whether the poll could derive all congestion there is: what it did not derive has cleared. */
+    situationsComplete: boolean;
+    /** The poll holds every feature of the source. */
+    featuresComplete: boolean;
+    /** Shown on the status beside the publication, such as why it ends nothing. */
+    warning?: string;
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
     /** Whether the readings are kept as history; default true. */
@@ -579,8 +586,8 @@ export async function publishFlows(
       {
         ...writeContext(input),
         complete: {
-          situation: input.situationsComplete ?? true,
-          feature: input.featuresComplete ?? false,
+          situation: input.situationsComplete,
+          feature: input.featuresComplete,
         },
         restatesTransient: input.restatesTransient === true,
         ...(input.keepsHistory === false ? { keepsHistory: false } : {}),
@@ -637,7 +644,7 @@ export async function publishFlows(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = "changed";
-    const terminal = await recordPublication(tx, src, input, counts, outcome);
+    const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
     await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
   });
@@ -668,27 +675,24 @@ async function assertCoherentReadings(
 /**
  * Writes one poll of a features feed and closes its attempt, in one
  * transaction under the source's lock: its features, their readings and its
- * offers. The poll is a complete snapshot of features and offers, so a stored
- * one it no longer holds is withdrawn; readings are never withdrawn, a series
- * outliving a missing reading, but when every role's states are in it
- * (`statesComplete`) a polled change-only series it does not state ends. The
+ * offers. A stored feature or offer it no longer holds is withdrawn where it holds
+ * them all (`whole`, as `completeness.ts` decides); readings are never withdrawn, a series
+ * outliving a missing reading, but where it holds every state
+ * a polled change-only series it does not state ends. The
  * row count is the source's live features. A poll that went on without the role
  * its offers are read from (`offersLeftOut`) withdraws none for being absent:
  * see `keepStoredOffers`.
  */
 export async function publishFeatures(
   sql: Sql,
-  src: Pick<CatalogFeed, "id" | "freshnessWindowSec" | "snapshot">,
+  src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
   input: PublicationInput & {
     output: Pick<
       ParseOutput,
-      | "features"
-      | "observations"
-      | "offers"
-      | "offersNamedOnly"
-      | "publication"
-      | "featuresComplete"
+      "features" | "observations" | "offers" | "offersNamedOnly" | "publication"
     >;
+    /** The classes the poll holds whole: a stored record of one that is not in it has ended. */
+    whole: Omit<Whole, "situations">;
     /** The stations and channels the source's metadata covers: any other stored reading refuses the poll. */
     covered?: { stated: OutputFacts["covered"] };
     /** Which ids only one feature may hold, checked where the poll does not replace them all. */
@@ -697,11 +701,8 @@ export async function publishFeatures(
     atomicCoherence?: boolean;
     /** Shown on the status beside the publication, e.g. a held payload standing in for a failed role. */
     warning?: string;
-    /** Every role's states are in the output: a polled series it does not state has ended. */
-    statesComplete?: boolean;
     /** The role the offers are read from is not in the output: the stored ones stand while valid. */
     offersLeftOut?: boolean;
-    featuresComplete?: boolean;
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
   },
@@ -709,7 +710,7 @@ export async function publishFeatures(
   const cache = latestCache.begin(src.id);
   const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
-    const { output } = input;
+    const { output, whole } = input;
     const context = writeContext(input);
     if (input.covered) {
       const { observations } = output;
@@ -717,7 +718,7 @@ export async function publishFeatures(
     }
     let features = output.features;
     let conflicts: OwnershipConflict[] = [];
-    if (input.claims && input.featuresComplete === false) {
+    if (input.claims && !whole.features) {
       // Read under the source's lock, so racing publications see each other's owners.
       const retained = await tx<{ record: Record<string, unknown> }[]>`
         SELECT record FROM conditions.feature WHERE source_id=${src.id}
@@ -773,18 +774,13 @@ export async function publishFeatures(
           );
       }
     }
-    const featuresComplete =
-      src.snapshot?.completeness !== "partial" &&
-      input.featuresComplete !== false &&
-      output.featuresComplete !== false &&
-      (output.publication?.featuresComplete ?? true);
     const kept = input.offersLeftOut
       ? await keepStoredOffers(
           tx,
           src.id,
           context,
           { features, offers: output.offers, offersNamedOnly: output.offersNamedOnly },
-          featuresComplete,
+          whole.features,
         )
       : undefined;
     if (output.offersNamedOnly && kept === undefined)
@@ -801,17 +797,8 @@ export async function publishFeatures(
         ...context,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
-        complete: {
-          feature: featuresComplete,
-          offer:
-            kept === undefined &&
-            src.snapshot?.completeness !== "partial" &&
-            (output.publication?.offersComplete ?? true),
-        },
-        statesComplete:
-          src.snapshot?.completeness !== "partial" &&
-          input.statesComplete === true &&
-          (output.publication?.statesComplete ?? true),
+        complete: { feature: whole.features, offer: kept === undefined && whole.offers },
+        statesComplete: whole.states,
         latestCache: cache,
       },
     );
@@ -890,11 +877,11 @@ export async function publishFeatures(
  */
 export async function publishReadings(
   sql: Sql,
-  src: Pick<CatalogFeed, "id" | "freshnessWindowSec" | "snapshot">,
+  src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
   input: PublicationInput & {
     observations: readonly RecordDraft[];
     /** Every state of the source is in the readings: a polled series they do not state has ended. */
-    statesComplete?: boolean;
+    statesComplete: boolean;
     atomicCandidate?: boolean;
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
     /** All stored records and retained reading rights have to agree before commit. */
@@ -913,7 +900,7 @@ export async function publishReadings(
       {
         ...writeContext(input),
         complete: false,
-        statesComplete: src.snapshot?.completeness !== "partial" && input.statesComplete === true,
+        statesComplete: input.statesComplete,
         latestCache: cache,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,

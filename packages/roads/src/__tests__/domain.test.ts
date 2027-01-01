@@ -11,7 +11,7 @@ import { ROAD_PRODUCTS, roadsDomain } from "../descriptor.js";
 import { parseFintrafficStations } from "../stations-fintraffic.js";
 import { roadsReaders } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
-import { parseDatexSiteTable } from "./oracle/site-table.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 const fixture = (path: string) => readFileSync(join(import.meta.dirname, "fixtures", path));
 

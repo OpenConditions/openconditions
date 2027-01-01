@@ -1,5 +1,11 @@
 import type { RecordSkipReason } from "../skips.js";
 
+/**
+ * How far from a cell a site tagged on a way or a relation may stand: the query
+ * finds what reaches into the cell, and the answer gives its centre.
+ */
+export const OSM_SITE_REACH_KM = 5;
+
 /** One element of an Overpass `out center` JSON answer, with a position. */
 export interface OverpassElement {
   type: "node" | "way" | "relation";

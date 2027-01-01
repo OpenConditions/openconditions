@@ -6,6 +6,10 @@ import {
   RELEASE_FORMAT,
   RELEASE_LIMITS,
   type ReleaseManifest,
+  SLOT_MAY_DIFFER_IN,
+  type SlotDescriptor,
+  STATE_MAY_DIFFER_IN,
+  type StateDescriptor,
   slotAgreement,
   UnsupportedRelease,
 } from "../index.js";
@@ -34,6 +38,7 @@ const manifest = (over: object = {}) => ({
   artifacts: [artifact()],
   files: [{ path: "feeds/charging/fr.jsonc", use: "catalogue", digest: digest("b"), bytes: 20 }],
   slots: { "charging/irve": { kind: "features" } },
+  auxiliary: {},
   retirements: [],
   provenance: {
     repository: "https://github.com/OpenConditions/openconditions",
@@ -93,7 +98,8 @@ describe("a release manifest", () => {
     const readers = ["a", "b"].map((name) =>
       artifact({ ...operation, family: `roads/${name}`, file: `${name}.mjs` }),
     );
-    expect(() => read(manifest({ artifacts: readers }))).toThrow("roads/osm-ways belongs to both");
+    const described = { artifacts: readers, auxiliary: { "roads/osm-ways": {} } };
+    expect(() => read(manifest(described))).toThrow("roads/osm-ways belongs to both");
   });
 
   it("holds each file to the place of its use", () => {
@@ -121,10 +127,30 @@ describe("a release manifest", () => {
   it("describes what each reader needs and the state it keeps", () => {
     expect(() => read(manifest({ slots: {} }))).toThrow("charging/irve is not described");
     expect(() => read(manifest({ capabilities: [] }))).toThrow("needs status unsaid");
+    const served = (over: object) => ({
+      artifacts: [
+        artifact({
+          slots: [{ slot: "charging/irve", modes: ["full"], decoders: [], plan: false, ...over }],
+        }),
+      ],
+    });
     const state = { version: 2, reads: [1] };
-    const slots = [{ slot: "charging/irve", modes: ["full"], decoders: [], plan: false, state }];
-    expect(() => read(manifest({ artifacts: [artifact({ slots })] }))).toThrow(
+    const described = (over: object) => ({ slots: { "charging/irve": over } });
+    expect(() => read(manifest({ ...served({ state }), ...described({ state: {} }) }))).toThrow(
       "does not read the state it writes",
+    );
+    const sound = { state: { version: 2, reads: [1, 2] } };
+    expect(() => read(manifest(served(sound)))).toThrow("keeps a state that is not described");
+    expect(() => read(manifest(described({ state: {} })))).toThrow("keeps a state that is not");
+    expect(() => read(manifest(served({ plan: true })))).toThrow("plans requests that are not");
+    const whole = {
+      ...served({ ...sound, plan: true }),
+      ...described({ state: {}, acquisition: {} }),
+    };
+    expect(read(manifest(whole)).sequence).toBe(7);
+    const auxiliary = ["charging/registry"];
+    expect(() => read(manifest({ artifacts: [artifact({ auxiliary })] }))).toThrow(
+      "charging/registry is not described",
     );
   });
 
@@ -139,24 +165,94 @@ describe("a release manifest", () => {
   });
 });
 
-it("agrees with a reader on what it is given, not on what the host makes of it", () => {
-  const slot = {
+describe("what a host and a reader agree on", () => {
+  /** A slot with every field there is: a new one does not typecheck until it is here. */
+  const SLOT: Required<SlotDescriptor> = {
     id: "irve",
     family: "irve",
+    target: "native",
     kind: "features",
     products: ["charging"],
+    produces: { kinds: ["charging_site"], properties: [] },
+    outputs: { sites: { title: "Sites", components: true } },
+    places: "points",
     modes: ["full"],
     roles: { main: { required: true } },
-  } as const;
-  expect(slotAgreement(slot)).toEqual(slotAgreement({ ...slot, products: ["fuel"] }));
-  expect(slotAgreement(slot)).not.toEqual(
-    slotAgreement({ ...slot, facts: { cadenceSec: "required" } }),
-  );
-  // Whom its records may credit, and where its state keeps what the host empties.
-  expect(slotAgreement({ ...slot, credits: "issuer" })).toMatchObject({ credits: "issuer" });
-  const state = { version: 2, reads: [1, 2], maxBytes: 1024 };
-  expect(slotAgreement({ ...slot, state })).toEqual(slotAgreement(slot));
-  expect(slotAgreement({ ...slot, state: { ...state, documents: "bodies" } })).toMatchObject({
+    facts: { cadenceSec: "required" },
+    operations: { index: { role: "main", arguments: {}, most: 1 } },
+    acquisition: {
+      name: "IRVE",
+      rounds: 1,
+      requests: 1,
+      answerBytes: 1,
+      totalBytes: 1,
+      timeoutSec: 1,
+    },
+    state: { version: 1, reads: [1], maxBytes: 1024 },
+    messageWindow: {
+      role: "main",
+      operation: "index",
+      keepSec: 1,
+      aheadSec: 1,
+      messages: 1,
+      bytes: 1,
+    },
+    limits: { decodedBytes: 1000 },
+    lane: "small",
+    sourceFormats: ["other"],
+    delivery: "generation",
+    completeness: { absence: "stated" },
+    cellReach: "circle",
+    transient: "restated",
+    retention: { raw: "never" },
+    coherent: true,
+    pacing: "cache-lifetime",
+    shownWhile: "http-fresh",
+    credits: "issuer",
+    claims: { scheme: "emi3", extras: ["id"] },
+    transactionalRoles: true,
+    atomicCandidate: true,
+    reparseUnchanged: true,
+    atomicMeasurements: true,
+    sourceClock: true,
+    ordersReports: true,
+    alsoRequests: ["https://example.org/"],
+  };
+  const STATE: Required<StateDescriptor> = {
+    version: 1,
+    reads: [1],
+    checked: true,
+    maxBytes: 1024,
     documents: "bodies",
+  };
+  const other = (value: unknown): unknown =>
+    typeof value === "number" ? value + 1 : Array.isArray(value) ? [] : undefined;
+
+  it.each(Object.keys(SLOT) as (keyof SlotDescriptor)[])(
+    "holds them to the same %s, or says why not",
+    (field) => {
+      const { [field]: _, ...rest } = SLOT;
+      const agreed = slotAgreement(rest as SlotDescriptor);
+      if (Object.hasOwn(SLOT_MAY_DIFFER_IN, field)) expect(agreed).toEqual(slotAgreement(SLOT));
+      else expect(agreed).not.toEqual(slotAgreement(SLOT));
+    },
+  );
+
+  it.each(Object.keys(STATE) as (keyof StateDescriptor)[])(
+    "holds them to the same %s of a state, or says why not",
+    (field) => {
+      const of = (state: StateDescriptor) => slotAgreement({ ...SLOT, state });
+      const changed = of({ ...STATE, [field]: other(STATE[field]) } as StateDescriptor);
+      if (Object.hasOwn(STATE_MAY_DIFFER_IN, field)) expect(changed).toEqual(of(STATE));
+      else expect(changed).not.toEqual(of(STATE));
+    },
+  );
+
+  it("tells a state that is kept from none, whatever its versions", () => {
+    const { state: _, ...stateless } = SLOT;
+    expect(slotAgreement(stateless as SlotDescriptor)).not.toHaveProperty("state");
+    expect(
+      slotAgreement({ ...SLOT, state: { version: 1, reads: [1], maxBytes: 1 } }),
+    ).toHaveProperty("state");
   });
 });

@@ -111,6 +111,7 @@ async function publish(observations: RecordDraft[], at: string, rejected = 0) {
   try {
     return await publishReadings(sql, source, {
       observations,
+      statesComplete: false,
       rejected,
       poll: { ...poll, payloadHashes: ["fixture-hash"] },
       now: at,
@@ -246,6 +247,7 @@ describe("publishReadings", () => {
       await expect(
         publishReadings(sql, source, {
           observations: [reading(50, T2)],
+          statesComplete: false,
           rejected: 0,
           poll,
           now: T2,

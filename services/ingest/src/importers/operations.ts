@@ -1,18 +1,15 @@
 import {
-  type AcquisitionDescriptor,
   type ArgumentDescriptor,
-  type OperationDescriptor,
+  instantMs,
   type PlannedOperation,
-  plannedBy,
   type ReadAnswer,
   type Receipt,
-  type SlotDescriptor,
 } from "@openconditions/importer-contract";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import type { RequestPlan, RequestTemplate } from "../acquisition/requests.js";
 
 /** One request a plan asked for, checked and built. */
 export interface PlannedRequest extends PlannedOperation {
-  descriptor: OperationDescriptor;
+  descriptor: RequestTemplate;
   url: string;
 }
 
@@ -48,14 +45,14 @@ interface Seen {
 }
 
 /**
- * What one poll's plan asked for and was answered. A request is built only
- * from a declared operation whose every argument has its type, lies in its
+ * What one poll's plan asked for and was answered. A request is built only from
+ * the compiled description of what the feed asks for, which its operator
+ * reviewed: a declared operation whose every argument has its type, lies in its
  * bounds and was given to the reader; and only as often as declared.
  */
 export class Operations {
-  readonly #acquisition: AcquisitionDescriptor;
-  readonly #operations: Readonly<Record<string, OperationDescriptor>>;
-  readonly #feed: Pick<CatalogFeed, "endpoints">;
+  readonly #acquisition: RequestPlan["limits"];
+  readonly #operations: RequestPlan["operations"];
   readonly #at: number;
   readonly #retained: ReadonlySet<string>;
   readonly #bodies = new Map<string, Uint8Array[]>();
@@ -63,16 +60,9 @@ export class Operations {
   readonly #asked = new Map<string, number>();
   readonly #covered: [number, number][] = [];
 
-  constructor(
-    slot: SlotDescriptor,
-    feed: Pick<CatalogFeed, "endpoints">,
-    { at, retained, state }: PlanOrigins,
-  ) {
-    const acquisition = plannedBy(slot, feed);
-    if (acquisition === undefined) throw new Error(`${slot.id}: the feed has no planned requests`);
-    this.#acquisition = acquisition;
-    this.#operations = slot.operations ?? {};
-    this.#feed = feed;
+  constructor({ operations, limits }: RequestPlan, { at, retained, state }: PlanOrigins) {
+    this.#acquisition = limits;
+    this.#operations = operations;
     this.#at = Date.parse(at);
     this.#retained = new Set(retained);
     if (state !== undefined) this.#bodies.set("state", [state]);
@@ -153,7 +143,7 @@ export class Operations {
       throw new Error(`${name}: ${operation} budget exhausted (${descriptor.most} a poll)`);
     }
     this.#asked.set(operation, total);
-    return { operation, arguments: checked, descriptor, url: this.#url(descriptor, checked) };
+    return { operation, arguments: checked, descriptor, url: addressOf(descriptor, checked) };
   }
 
   #argument(what: string, declared: ArgumentDescriptor, value: string | number): string | number {
@@ -195,25 +185,21 @@ export class Operations {
     seen.scanned = bodies.length;
     return seen.words;
   }
+}
 
-  #url(
-    { role, url, query = {} }: OperationDescriptor,
-    args: Readonly<Record<string, string | number>>,
-  ): string {
-    const template = role === undefined ? url : this.#feed.endpoints[role]?.url;
-    if (template === undefined) {
-      throw new Error(`${this.#acquisition.name}: the feed names no URL for ${role}`);
-    }
-    const built = new URL(
-      template.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(args[name]))),
-    );
-    for (const [param, value] of Object.entries(query)) {
-      const [, name] = /^\{(\w+)\}$/.exec(value) ?? [];
-      if (name === undefined) built.searchParams.set(param, value);
-      else if (args[name] !== undefined) built.searchParams.set(param, String(args[name]));
-    }
-    return built.href;
+function addressOf(
+  { url, query = {} }: RequestTemplate,
+  args: Readonly<Record<string, string | number>>,
+): string {
+  const built = new URL(
+    url.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(args[name]))),
+  );
+  for (const [param, value] of Object.entries(query)) {
+    const [, name] = /^\{(\w+)\}$/.exec(value) ?? [];
+    if (name === undefined) built.searchParams.set(param, value);
+    else if (args[name] !== undefined) built.searchParams.set(param, String(args[name]));
   }
+  return built.href;
 }
 
 /** The receipts of answers, each body handed on in the order the inputs take it. */
@@ -232,4 +218,26 @@ export function receiptsOf(
       fetchedAt,
     };
   });
+}
+
+/** The words of an answer: what stands between white space, markup, quotes and commas. */
+export const wordsOf = (body: Buffer): ReadonlySet<string> =>
+  new Set(body.toString("utf8").split(/[\s<>"',]+/));
+
+/** Throws unless an answer itself has the id and the clocks a reader says it has. */
+export function assertSaid(
+  { id, publishedAt, expiresAt }: ReadAnswer,
+  body: Buffer = Buffer.alloc(0),
+): void {
+  const clocks = [publishedAt, expiresAt].filter((at) => at !== undefined);
+  if (id === undefined && clocks.length === 0) return;
+  const words = wordsOf(body);
+  if (id !== undefined && !words.has(id)) {
+    throw new Error(`the plan files an answer as ${id}, which it does not say`);
+  }
+  const stated = new Set([...words].map(instantMs));
+  const stray = clocks.find((at) => !stated.has(instantMs(at)));
+  if (stray !== undefined) {
+    throw new Error(`the plan gives an answer the clock ${stray}, which it does not say`);
+  }
 }

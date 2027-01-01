@@ -36,6 +36,9 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
         ? "overpass-fuel.json"
         : undefined;
   if (name === undefined) return new Response("unknown upstream", { status: 404 });
+  // The recorded answer is about one cell; OpenStreetMap has nothing in any other.
+  if (host === "overpass-api.de" && !String(init?.body).includes("(52.5,13.4,52.6,13.5)"))
+    return Response.json({ elements: [] });
   return new Response(readFileSync(join(FIXTURES, name)), {
     headers: { "content-type": "application/json" },
   });
@@ -135,7 +138,7 @@ describe("on-demand fuel read-through", () => {
       partial: true,
       sources: [
         { id: "de-tankerkoenig-fuel", complete: false, reason: "limited", action: "wait" },
-        { id: "osm-fuel", complete: true },
+        { id: "osm-fuel", complete: true, empty: true },
       ],
     });
   });

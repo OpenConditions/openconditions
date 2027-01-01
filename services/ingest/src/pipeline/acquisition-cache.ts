@@ -29,10 +29,12 @@ export async function loadAcquisitionCache(path: string, config: string) {
     }
     const value = deserialize(bytes);
     if (
-      value.version !== 1 ||
+      value.version !== 2 ||
       value.config !== config ||
       !(value.conditional instanceof Map) ||
-      !value.roles?.items
+      !value.roles?.items ||
+      !value.roles.incomplete ||
+      !value.roles.unaccepted
     )
       return undefined;
     const state = createFetchState();
@@ -50,7 +52,7 @@ export async function saveAcquisitionCache(
   state: FetchState,
 ) {
   const bytes = serialize({
-    version: 1,
+    version: 2,
     config,
     roles,
     conditional: state.conditional,

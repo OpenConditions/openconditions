@@ -11,7 +11,7 @@ import {
   parseRecord,
 } from "./helpers/datex-records.js";
 import { parseDatexMeasuredData } from "./oracle/measured-data.js";
-import { parseDatexSiteTable } from "./oracle/site-table.js";
+import { parseDatexSiteTable } from "./reference-documents.js";
 
 /**
  * What the DATEX II situation and measured-data parsers leave unread is

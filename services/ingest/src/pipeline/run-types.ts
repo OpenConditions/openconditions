@@ -208,6 +208,11 @@ export interface RoleState {
   /** The roles whose last fetch failed and fell back to a held payload, so an outage warns once. */
   failing: Record<string, true>;
   /**
+   * Why a role's latest payloads may not hold every record there is, by role;
+   * a role that is not among them came whole. It stands as long as they do.
+   */
+  incomplete: Record<string, string>;
+  /**
    * Each URL's latest answer of a tolerant `urls` role, by role and URL, and
    * when it came: the stand-in for that URL while it fails.
    */
@@ -231,6 +236,8 @@ export interface RoleState {
 export interface RoleAnswer {
   payloads: readonly HeldPayload[];
   urls: readonly string[];
+  /** Evidence of missing records belongs to these bytes, even after a failed replacement. */
+  incomplete: string | undefined;
 }
 
 interface UnacceptedAnswer {
@@ -245,13 +252,15 @@ export function acceptedAnswer(roles: RoleState, role: string): RoleAnswer | und
   const waiting = roles.unaccepted[role];
   if (waiting !== undefined) return waiting.before;
   const payloads = roles.payloads[role];
-  return payloads && { payloads, urls: roles.urls[role] ?? [] };
+  return payloads && { payloads, urls: roles.urls[role] ?? [], incomplete: roles.incomplete[role] };
 }
 
 /** Puts a role back to what it was last accepted with. */
 export function returnToAccepted(roles: RoleState, role: string): void {
   const before = acceptedAnswer(roles, role);
   delete roles.unaccepted[role];
+  if (before?.incomplete === undefined) delete roles.incomplete[role];
+  else roles.incomplete[role] = before.incomplete;
   if (before === undefined) {
     delete roles.payloads[role];
     delete roles.urls[role];
@@ -267,6 +276,7 @@ export function acceptedRoles(roles: RoleState): RoleState {
     ...roles,
     payloads: { ...roles.payloads },
     urls: { ...roles.urls },
+    incomplete: { ...roles.incomplete },
     unaccepted: { ...roles.unaccepted },
   };
   for (const role of Object.keys(roles.unaccepted)) returnToAccepted(accepted, role);
@@ -310,6 +320,11 @@ export interface PollContext {
   acceptFetch?: () => void;
   /** A data role failed and its held payload stood in; shown on the attempt's status. */
   warning?: string;
+  /**
+   * Why the payloads may not hold every record there is: then nothing ends by
+   * being absent from them (`completeness.ts`).
+   */
+  incomplete?: string;
   /** Every data role's states are in the parse: none was left out. */
   statesComplete: boolean;
   /** What the poll heard of what is current ({@link statingRoles}): what it confirms goes by this alone. */
@@ -329,6 +344,7 @@ export function createRoleState(): RoleState {
     urls: {},
     items: {},
     failing: {},
+    incomplete: {},
     answers: {},
   };
 }

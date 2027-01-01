@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { InstalledArtifact } from "../importers/artifacts.js";
 import { ImporterError } from "../importers/child-process.js";
 import { decode, type HeldState } from "../importers/decode.js";
+import { assertSaid } from "../importers/operations.js";
 import { acquire } from "../importers/plan.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { buildLedger, ledgerFacts, ledgerFeed, ledgerPort } from "./helpers/ledger.js";
@@ -65,6 +66,21 @@ describe("a plan", { timeout: 30_000 }, () => {
     await expect(plan("gap")).rejects.toThrow(
       "GeoNet: the plan ends with window answered up to 2026-12-30T22:00:00.000Z alone",
     );
+  });
+
+  it("may say of an answer only what the answer says", async () => {
+    await expect(plan("misquote")).rejects.toThrow("which it does not say");
+    const body = Buffer.from(
+      "<alert><identifier>a.1</identifier><sent>2026-12-31T05:00:00-03:00</sent></alert>",
+    );
+    const said = (over: object) => () => assertSaid({ receipt: 0, ...over }, body);
+    expect(said({})).not.toThrow();
+    expect(said({ id: "a.1", publishedAt: "2026-12-31T08:00:00.000Z" })).not.toThrow();
+    expect(said({ id: "a.10" })).toThrow("files an answer as a.10");
+    expect(said({ id: "a" })).toThrow("files an answer as a,");
+    expect(said({ publishedAt: "2026-12-31T05:00:00Z" })).toThrow("the clock 2026-12-31T05");
+    expect(said({ expiresAt: "2026-12-31T09:00:00Z" })).toThrow("the clock 2026-12-31T09");
+    expect(() => assertSaid({ receipt: 0, id: "a" }, undefined)).toThrow("does not say");
   });
 
   it("that never ends is ended, by its requests or its rounds", async () => {

@@ -1,7 +1,10 @@
-import { ProtocolError, WEIGHT } from "./protocol.js";
+import { MAX_JSON_DEPTH, ProtocolError, WEIGHT } from "./protocol.js";
 
 /** An integer of 16 digits or more, or one in exponent form: perhaps beyond 2^53. */
 const LARGE_NUMBER = /[[:,]-?(?:\d{16,}|\d(?:\.\d+)?e\+\d+)[\],}]/;
+
+/** Half of a surrogate pair, which is written as an escape since UTF-8 has no form for it. */
+const LONE_SURROGATE = /\\ud[89a-f]/;
 
 const unsafe = (value: number) =>
   !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
@@ -27,7 +30,8 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
  * A value as UTF-8 JSON. An integer beyond 2^53 is written as its decimal
  * string. A number that is not finite becomes null, which no numeric field
  * accepts: the host's validation then rejects the record that holds it, not
- * its whole batch.
+ * its whole batch. Half a surrogate pair, as text cut between two units ends
+ * with, becomes U+FFFD.
  */
 export function encodeJson(value: unknown): Buffer {
   return Buffer.from(jsonText(value), "utf8");
@@ -36,16 +40,25 @@ export function encodeJson(value: unknown): Buffer {
 /** As {@link encodeJson}, before the encoding. */
 export function jsonText(value: unknown): string {
   const text = JSON.stringify(value);
-  if (!LARGE_NUMBER.test(text)) return text;
-  return JSON.stringify(value, (_key, held: unknown) =>
-    typeof held === "number" && Number.isFinite(held) && unsafe(held) ? String(BigInt(held)) : held,
-  );
+  if (!LARGE_NUMBER.test(text) && !LONE_SURROGATE.test(text)) return text;
+  return JSON.stringify(value, (_key, held: unknown) => {
+    if (typeof held === "string") return held.toWellFormed();
+    if (typeof held === "number") {
+      return Number.isFinite(held) && unsafe(held) ? String(BigInt(held)) : held;
+    }
+    if (typeof held !== "object" || held === null || Array.isArray(held)) return held;
+    if (Object.keys(held).every((name) => name.isWellFormed())) return held;
+    return Object.fromEntries(
+      Object.entries(held).map(([name, member]) => [name.toWellFormed(), member]),
+    );
+  });
 }
 
 /**
  * The value of a UTF-8 JSON payload. Refuses invalid UTF-8, a member named
- * twice, and an integer beyond 2^53, which would silently lose digits. Notes the
- * member names it meets in `names`.
+ * twice, an integer beyond 2^53, which would silently lose digits, text no
+ * UTF-8 can carry, and values nested deeper than {@link MAX_JSON_DEPTH}.
+ * Records each member name in `names`.
  */
 export function decodeJson(payload: Uint8Array, names?: Set<string>): unknown {
   let text: string;
@@ -63,20 +76,45 @@ export function decodeJson(payload: Uint8Array, names?: Set<string>): unknown {
   // Text that reads back as itself names no member twice, since parsing keeps
   // only one of them. Anything else, such as a writer's own number format, is
   // read member by member.
-  if (holdsUnsafe(value, names) || JSON.stringify(value) !== text) scan(text);
+  const suspect = inspect(value, 0, text.includes("\\u"), names);
+  if (suspect || JSON.stringify(value) !== text) scan(text);
   return value;
 }
 
-/** Whether a parsed value has a number its text may have written with other digits. */
-function holdsUnsafe(value: unknown, names: Set<string> | undefined): boolean {
+/**
+ * Whether a parsed value has a number its text may have written with other
+ * digits. Refuses one that nests too deep or, where the text has `escapes`, has
+ * half a surrogate pair.
+ */
+function inspect(
+  value: unknown,
+  depth: number,
+  escapes: boolean,
+  names: Set<string> | undefined,
+): boolean {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new ProtocolError("invalid_json", "the payload nests too deep");
+  }
+  const carried = (text: string) => {
+    if (escapes && !text.isWellFormed()) {
+      throw new ProtocolError("invalid_json", "the payload holds half a surrogate pair");
+    }
+  };
+  if (typeof value === "string") carried(value);
   if (typeof value === "number") return unsafe(value);
   if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value)) return value.some((item) => holdsUnsafe(item, names));
-  for (const name in value) {
-    names?.add(name);
-    if (holdsUnsafe((value as Record<string, unknown>)[name], names)) return true;
+  let suspect = false;
+  if (Array.isArray(value)) {
+    for (const item of value) suspect = inspect(item, depth + 1, escapes, names) || suspect;
+    return suspect;
   }
-  return false;
+  for (const name in value) {
+    carried(name);
+    names?.add(name);
+    const member = (value as Record<string, unknown>)[name];
+    suspect = inspect(member, depth + 1, escapes, names) || suspect;
+  }
+  return suspect;
 }
 
 /** Reads valid JSON text for what parsing does not report. */

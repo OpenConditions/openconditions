@@ -205,6 +205,10 @@ pub struct Table {
 }
 
 impl Table {
+    pub fn is_empty(&self) -> bool {
+        self.sites.is_empty()
+    }
+
     pub fn get(&self, id: &str) -> Option<usize> {
         self.places.get(id).copied()
     }

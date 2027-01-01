@@ -117,6 +117,11 @@ interface FetchedPayloads {
   publicationExpiresAt?: string;
   /** The payloads to parse. */
   buffers: Buffer[];
+  /**
+   * Why the answers may not hold every record there is, where something says so
+   * or nothing proves that they do: what they lack may still exist.
+   */
+  incomplete?: string;
   /** The URL each buffer came from, same order. Never logged: it may carry a credential. */
   urls: string[];
   /** One digest per response this call received: the raw-payload identity of each. */
@@ -135,6 +140,8 @@ interface FetchedPayloads {
    * credential.
    */
   failedUrls?: string[];
+  /** Those of `failedUrls` the publisher says do not exist, such as the folder of a day without a message yet. */
+  absentUrls?: string[];
 }
 
 /** What a tolerant set of requests yields: the answers, and how many of how many failed. */

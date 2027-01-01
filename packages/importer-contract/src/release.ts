@@ -3,7 +3,7 @@ import { importerArtifactSchema } from "./artifact.js";
 import { instantSchema, sha256Schema } from "./facts.js";
 import { CAPABILITIES } from "./messages.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
-import type { SlotDescriptor } from "./slots.js";
+import type { AuxiliaryDescriptor, SlotDescriptor, StateDescriptor } from "./slots.js";
 
 /** How a release is written down. Another way of reading one is another format. */
 export const RELEASE_FORMAT = "openconditions-importers/1";
@@ -42,6 +42,11 @@ const DIRECTORY_OF: Readonly<Record<(typeof RELEASE_FILE_USES)[number], string>>
 };
 
 const slotKeySchema = z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/);
+
+/** What a host and a reader have to have alike of one descriptor. */
+const agreementSchema = z.record(z.string(), z.json());
+
+export type Agreement = z.infer<typeof agreementSchema>;
 
 export const releaseFileSchema = z.strictObject({
   path: releasePathSchema,
@@ -109,7 +114,9 @@ export const releaseManifestSchema = z
     artifacts: z.array(importerArtifactSchema).min(1),
     files: z.array(releaseFileSchema),
     /** What each slot agrees on with the host, as its descriptor says; see {@link slotAgreement}. */
-    slots: z.record(slotKeySchema, z.record(z.string(), z.json())),
+    slots: z.record(slotKeySchema, agreementSchema),
+    /** The same of each auxiliary operation; see {@link auxiliaryAgreement}. */
+    auxiliary: z.record(slotKeySchema, agreementSchema),
     retirements: z.array(retirementSchema),
     provenance: provenanceSchema,
   })
@@ -176,8 +183,20 @@ function releaseIssues(release: Omit<ReleaseManifest, "format" | "protocol">): s
     for (const key of repeated(artifact.slots.map(({ slot }) => slot))) {
       issues.push(`${artifact.family} lists ${key} twice`);
     }
-    for (const { slot, state } of artifact.slots) {
-      if (!Object.hasOwn(release.slots, slot)) issues.push(`the slot ${slot} is not described`);
+    for (const key of artifact.auxiliary ?? []) {
+      if (!Object.hasOwn(release.auxiliary, key)) issues.push(`${key} is not described`);
+    }
+    for (const { slot, state, plan } of artifact.slots) {
+      const described = Object.hasOwn(release.slots, slot) ? release.slots[slot] : undefined;
+      if (described === undefined) issues.push(`the slot ${slot} is not described`);
+      else {
+        if ((state !== undefined) !== Object.hasOwn(described, "state")) {
+          issues.push(`${slot} keeps a state that is not described, or the reverse`);
+        }
+        if (plan !== Object.hasOwn(described, "acquisition")) {
+          issues.push(`${slot} plans requests that are not described, or the reverse`);
+        }
+      }
       if (state && !state.reads.includes(state.version)) {
         issues.push(`${slot} does not read the state it writes`);
       }
@@ -256,41 +275,51 @@ export const withdrawalsSchema = z.strictObject({
 
 export type Withdrawal = z.infer<typeof withdrawalsSchema>["withdrawn"][number];
 
+type Reasons<T> = Readonly<Partial<Record<keyof Required<T>, string>>>;
+
 /**
- * What of a descriptor the host and a slot's reader both go by. The versions of
- * a slot's state are not among it: each reader says itself which it reads and writes.
+ * What a reader may have been built against another value of, each with why.
+ * Everything else a slot states binds both sides, a field added later
+ * included: what a record's absence means, what is kept, what is published only
+ * as a whole, and what the limits are.
  */
-const AGREED = [
-  "family",
-  "target",
-  "kind",
-  "modes",
-  "roles",
-  "facts",
-  "operations",
-  "acquisition",
-  "messageWindow",
-  "credits",
-  "sourceFormats",
-  "sourceClock",
-  "reparseUnchanged",
-  "ordersReports",
-  "delivery",
-  "completeness",
-  "transient",
-  "claims",
-] as const satisfies readonly (keyof SlotDescriptor)[];
+export const SLOT_MAY_DIFFER_IN = {
+  id: "the agreement is listed under it",
+  products: "which feeds may carry a format is the catalogue's to say",
+  lane: "where a decode runs is the host's affair",
+} as const satisfies Reasons<SlotDescriptor>;
+
+/** As {@link SLOT_MAY_DIFFER_IN}, of the state a slot keeps. */
+export const STATE_MAY_DIFFER_IN = {
+  version: "the reader says itself which version it writes, and the host whether it takes it",
+  reads: "the reader says itself which versions it reads",
+} as const satisfies Reasons<StateDescriptor>;
+
+/** As {@link SLOT_MAY_DIFFER_IN}, of an auxiliary operation. */
+export const AUXILIARY_MAY_DIFFER_IN = {
+  id: "the agreement is listed under it",
+  item: "the host holds every item to its own description, and refuses the answer over one",
+} as const satisfies Reasons<AuxiliaryDescriptor>;
+
+const without = (value: object, left: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => !Object.hasOwn(left, key)));
+
+/** As it is written in a manifest: no member that is undefined. */
+const written = (value: object): Agreement => JSON.parse(JSON.stringify(value)) as Agreement;
 
 /**
  * The part of a slot's descriptor its reader was built against: what it is
- * given, may ask for and has to answer. A host describes a slot itself, and
- * runs no reader that was built against another description.
+ * given, may ask for and has to answer, and what becomes of the answer. A host
+ * describes a slot itself, and runs no reader that was built against another
+ * description.
  */
-export function slotAgreement(slot: SlotDescriptor): ReleaseManifest["slots"][string] {
-  const entries = AGREED.flatMap((key) => (slot[key] === undefined ? [] : [[key, slot[key]]]));
-  // The one member of a state the host itself looks for: it empties the documents under it.
-  const { documents } = slot.state ?? {};
-  return JSON.parse(
-    JSON.stringify({ ...Object.fromEntries(entries), documents }),
-  ) as ReleaseManifest["slots"][string];
+export function slotAgreement({ state, ...slot }: SlotDescriptor): Agreement {
+  return written({
+    ...without(slot, SLOT_MAY_DIFFER_IN),
+    ...(state ? { state: without(state, STATE_MAY_DIFFER_IN) } : {}),
+  });
 }
+
+/** The same of an auxiliary operation. */
+export const auxiliaryAgreement = (operation: AuxiliaryDescriptor): Agreement =>
+  written(without(operation, AUXILIARY_MAY_DIFFER_IN));

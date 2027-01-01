@@ -168,3 +168,33 @@ test("every published record retains exact metadata, credit and two-day expiry",
   const expired = await app.inject(`/features?source=${feed.id}`);
   expect(expired.json().records).toEqual([]);
 });
+
+test("the same cameras under other ids are held back until polls have kept stating them", async () => {
+  now = "2026-11-10T12:00:00Z";
+  expect((await poll(fixture())).error).toBeUndefined();
+  const before = await rows();
+  expect(before).toHaveLength(4);
+  const renumbered = fixture();
+  for (const feature of renumbered.features) {
+    const { properties } = feature;
+    const id = String(Number(properties.IDEcamera) + 90_000);
+    properties.URL_FLUX_DONNEE = properties.URL_FLUX_DONNEE.replace(properties.IDEcamera, id);
+    properties.IDEcamera = id;
+  }
+  const ids = renumbered.features
+    .map(
+      (f: { properties: { IDEcamera: string } }) =>
+        `oc:feature:${feed.id}:${f.properties.IDEcamera}`,
+    )
+    .sort();
+  for (const at of ["2026-11-10T12:05:00Z", "2026-11-10T12:10:00Z"]) {
+    now = at;
+    expect((await poll(renumbered)).error).toMatch(
+      /states 0 of the 4 stored features and 4 others \(turnover of ids/,
+    );
+    expect(await rows()).toEqual(before);
+  }
+  now = "2026-11-10T12:20:00Z";
+  expect((await poll(renumbered)).error).toBeUndefined();
+  expect((await rows()).map((row) => row["id"])).toEqual(ids);
+});

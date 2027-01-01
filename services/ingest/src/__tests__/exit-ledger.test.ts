@@ -111,6 +111,8 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/binding-metrics.ts":
     "counts of bindings, for the operator's metrics",
   "services/ingest/src/pipeline/checkpoint.ts": "the state a source's own polls resume from",
+  "services/ingest/src/pipeline/completeness.ts":
+    "how many of the source's own stored records a snapshot states again",
   "services/ingest/src/pipeline/fintraffic-native.ts":
     "when a station's free-flow speed was last asked for",
   "services/ingest/src/pipeline/graph-state.ts": "which records the graph's readiness waits for",

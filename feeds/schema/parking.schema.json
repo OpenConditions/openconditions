@@ -242,8 +242,20 @@
                           "const": true
                         },
                         "idPath": {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          ]
                         },
                         "totalPath": {
                           "type": "string",
@@ -280,8 +292,20 @@
                           "minLength": 1
                         },
                         "idPath": {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -921,6 +945,22 @@
               "totalCountPath": {
                 "type": "string",
                 "minLength": 1
+              },
+              "idPath": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                ]
               }
             },
             "required": [
@@ -932,6 +972,10 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "renewsIds": {
+            "type": "boolean",
+            "const": true
           },
           "accessMode": {
             "type": "string",

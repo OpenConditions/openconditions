@@ -235,7 +235,8 @@ describe("poll of a feed with a per-item role", () => {
     expect(result.outcome).toBe("changed");
     expect((await h.lastAttempt()).error).toMatch(/detail: 1\/3 items failed/);
     expect(asked(h.requested)).toEqual(["detail:a", "detail:b", "detail:c"]);
-    expect(await h.liveFeatures()).toEqual(["a", "b"]);
+    // The item that failed may be there all the same, so nothing ends by its absence.
+    expect(await h.liveFeatures()).toEqual(["a", "b", "c"]);
 
     h.requested.length = 0;
     await h.tick(360_000);

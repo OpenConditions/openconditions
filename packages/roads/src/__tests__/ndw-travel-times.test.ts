@@ -107,7 +107,7 @@ describe("the route table", () => {
   it("refuses a table that broke off instead of dropping the routes behind the break", () => {
     expect(() => parseTravelTimeRoutes(ROUTES.slice(0, ROUTES.length / 2))).toThrow();
     expect(() => parseTravelTimeRoutes("<html><body>Bad gateway</body></html>")).toThrow(
-      /no measurementSiteTable/,
+      /has no MeasurementSiteTablePublication/,
     );
     expect(() => parseTravelTimeRoutes(`<!DOCTYPE x [<!ENTITY a "b">]>${ROUTES}`)).toThrow();
   });
@@ -433,7 +433,7 @@ describe("travel times", () => {
   ])("refuses a document with %s, though it states every route", (_what, change) => {
     const xml = change(READINGS);
     expect(xml).not.toBe(READINGS);
-    expect(() => parse(xml)).toThrow(/travel times:/);
+    expect(() => parse(xml)).toThrow(/travel times:|a publication without a type/);
   });
 
   it("refuses a document that says nothing usable about most routes", () => {

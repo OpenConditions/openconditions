@@ -5,6 +5,7 @@ import { fuelDomain } from "@openconditions/fuel/descriptor";
 import { hazardsDomain } from "@openconditions/hazards/descriptor";
 import {
   type AuxiliaryDescriptor,
+  auxiliaryAgreement,
   decodersOf,
   type ReleaseManifest,
   type SlotDescriptor,
@@ -34,27 +35,55 @@ export const DOMAINS: readonly DomainDescriptor[] = [
 /** Every slot of those domains by its key, such as `charging/irve`. */
 export const SLOTS: ReadonlyMap<string, SlotDescriptor> = slotRegistry(DOMAINS);
 
-/**
- * Why a release's readers of a slot are not what this service takes them for:
- * they were built against another description of it, such as of what it means that a
- * record is absent. Undefined where both have the same.
- */
-export function slotMismatch(
-  { sequence, slots }: Pick<ReleaseManifest, "sequence" | "slots">,
-  slot: string,
-): string | undefined {
-  const described = jcs(slots[slot] ?? {});
-  return described === jcs(slotAgreement(SLOTS.get(slot) as SlotDescriptor))
-    ? undefined
-    : `release ${sequence} was built against another description of ${slot} than this service has`;
-}
-
 /** Every auxiliary operation of those domains, with its key, such as `roads/osm-extract-ways`. */
 export const AUXILIARY: ReadonlyMap<AuxiliaryDescriptor, string> = new Map(
   DOMAINS.flatMap(({ id, auxiliary = {} }) =>
     Object.values(auxiliary).map((operation) => [operation, slotKey(id, operation.id)] as const),
   ),
 );
+
+const AUXILIARY_BY_KEY = new Map([...AUXILIARY].map(([operation, key]) => [key, operation]));
+
+/** What a release says of itself that its readers are judged by. */
+type Described = Pick<ReleaseManifest, "sequence" | "slots" | "auxiliary" | "artifacts">;
+
+const builtAgainstAnother = (sequence: number, key: string) =>
+  `release ${sequence} was built against another description of ${key} than this service has`;
+
+/**
+ * Why a release's readers of a slot are not what this service takes them for:
+ * they were built against another description of it, such as of what it means that a
+ * record is absent, or write a state this service could not check. Undefined
+ * where it can run them.
+ */
+export function slotMismatch(
+  { sequence, slots, artifacts }: Pick<Described, "sequence" | "slots" | "artifacts">,
+  key: string,
+): string | undefined {
+  const slot = SLOTS.get(key) as SlotDescriptor;
+  if (jcs(slots[key] ?? {}) !== jcs(slotAgreement(slot))) return builtAgainstAnother(sequence, key);
+  if (!slot.state?.checked) return undefined;
+  const written = artifacts.flatMap((artifact) =>
+    artifact.slots.flatMap((served) => (served.slot === key ? (served.state?.version ?? []) : [])),
+  );
+  const unread = written.find((version) => !slot.state?.reads.includes(version));
+  return unread === undefined
+    ? undefined
+    : `release ${sequence} writes the state of ${key} in version ${unread}, which this service cannot check`;
+}
+
+/** As {@link slotMismatch}, of the auxiliary operations a reader package has. */
+export function auxiliaryMismatch(
+  { sequence, auxiliary }: Pick<Described, "sequence" | "auxiliary">,
+  served: readonly string[],
+): string | undefined {
+  const other = served.find((key) => {
+    const operation = AUXILIARY_BY_KEY.get(key);
+    const own = operation === undefined ? {} : auxiliaryAgreement(operation);
+    return jcs(auxiliary[key] ?? {}) !== jcs(own);
+  });
+  return other === undefined ? undefined : builtAgainstAnother(sequence, other);
+}
 
 /**
  * A reader package: the slots it must decode, each with its modes and

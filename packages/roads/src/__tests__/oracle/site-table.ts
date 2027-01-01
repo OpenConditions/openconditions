@@ -26,9 +26,10 @@
 import { flattenString, parseLatLonList, stripXmlNamespace } from "@openconditions/datex2";
 import { OCCUPANCY, SPEED, VOLUME } from "@openconditions/road-network";
 import type { LineString, Point } from "geojson";
-import type { FlowChannel, FlowSite, FlowSites } from "../../flow-output.js";
+import type { XmlAttributes } from "../../datex-document.js";
+import type { FlowChannel, FlowSite } from "../../flow-output.js";
 import { datexLaneNumber, datexVehicleClass } from "../../flow-reading.js";
-import { createSiteXmlReader, readSites, type SiteTableParser } from "../../site-xml.js";
+import { createSiteXmlReader, type SiteTableParser } from "../../site-xml.js";
 
 const carriageways = new Map<string, NonNullable<FlowSite["road"]>["carriageway"]>([
   ["mainCarriageway", "main"],
@@ -155,16 +156,18 @@ function geometryForRecord(r: RecordState): SiteGeometry | null {
 /**
  * Creates a streaming DATEX site-table parser. The returned object accepts
  * decoded XML in arbitrary chunks (which may split mid-element) and, on
- * `close()`, returns an id→Geometry map. Malformed input is tolerated: a SAX
- * error stops further accumulation and `close()` returns whatever resolved
- * before the error rather than throwing.
+ * `close()`, returns an id→Geometry map. It throws there when the document broke
+ * off, is not well-formed or is no site table of DATEX II.
  *
  * The scanner tracks only the local names on a small stack and the lat/lon
  * fields of the record currently open, so peak memory is the output Map plus a
  * constant-ish per-record overhead — never a DOM.
  */
 export function createSiteTableParser(): SiteTableParser {
-  const { parser, map, reader } = createSiteXmlReader();
+  const { parser, map, guard, reader } = createSiteXmlReader({
+    type: "MeasurementSiteTablePublication",
+    records: new Set(["measurementSiteRecord", "measurementSite"]),
+  });
   const channelCache = new Map<string, FlowChannel>();
 
   // Stack of stripped local element names, used to know where text belongs.
@@ -261,6 +264,7 @@ export function createSiteTableParser(): SiteTableParser {
   };
 
   parser.on("opentag", (tag) => {
+    guard.open(tag.name, tag.attributes as XmlAttributes);
     const local = stripXmlNamespace(tag.name);
     stack.push(local);
 
@@ -348,6 +352,7 @@ export function createSiteTableParser(): SiteTableParser {
   });
 
   parser.on("closetag", (tag) => {
+    guard.close();
     const local = stripXmlNamespace(tag.name);
 
     if (textTarget !== null && local !== "measurementSpecificCharacteristics") {
@@ -395,18 +400,4 @@ export function createSiteTableParser(): SiteTableParser {
   });
 
   return reader;
-}
-
-/**
- * Parse a DATEX II MeasurementSiteTablePublication into the sites keyed by
- * `measurementSiteRecord id` (v1/v2) or `measurementSite id` (v3). The id joins
- * a MeasuredDataPublication's `measurementSiteReference id`.
- *
- * This is a thin convenience over {@link createSiteTableParser} for unit tests
- * and small in-memory inputs — it shares the exact extraction logic, just
- * feeding the whole document in one write. Production callers handling the large
- * NDW table should stream chunks through `createSiteTableParser` instead.
- */
-export function parseDatexSiteTable(input: string | Buffer): FlowSites {
-  return readSites(input, createSiteTableParser());
 }

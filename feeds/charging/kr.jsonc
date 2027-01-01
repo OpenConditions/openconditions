@@ -40,6 +40,7 @@
             "recordsPath": "items.item",
             "xmlLists": true,
             "totalPath": "totalCount",
+            "idPath": ["statId", "chgerId"],
           },
           "cadenceSec": 86400,
         },

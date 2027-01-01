@@ -5,7 +5,13 @@ import { estimateCapacity } from "../capacity/estimate.js";
 import { laneLayout } from "../importers/lanes.js";
 import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
 import { createRoleState, dataRoles, pollTickSec } from "../pipeline/run.js";
-import { rolesDue, statingRoles } from "../pipeline/run-types.js";
+import {
+  acceptedAnswer,
+  acceptedRoles,
+  returnToAccepted,
+  rolesDue,
+  statingRoles,
+} from "../pipeline/run-types.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 
 /** No setting of an operator has an endpoint asked sooner than its publisher allows. */
@@ -18,6 +24,25 @@ const several = bulk.filter(
   (feed) => new Set(dataRoles(feed).map((role) => feed.endpoints[role]?.cadenceSec)).size > 1,
 );
 const T0 = Date.parse("2027-01-01T00:00:00Z");
+
+it("keeps the completeness of the accepted answer across a failed replacement and a restart", () => {
+  const roles = createRoleState();
+  roles.payloads = { base: [], status: [] };
+  roles.incomplete = { base: "an earlier page was missing" };
+  for (const role of ["base", "status"]) {
+    roles.unaccepted[role] = {
+      before: acceptedAnswer(roles, role),
+      failures: 1,
+      accept: () => {},
+    };
+  }
+  roles.incomplete = { status: "the failed replacement was partial" };
+  const saved = acceptedRoles(roles);
+  expect(saved.incomplete).toEqual({ base: "an earlier page was missing" });
+  expect(roles.incomplete).toEqual({ status: "the failed replacement was partial" });
+  for (const role of ["base", "status"]) returnToAccepted(roles, role);
+  expect(roles.incomplete).toEqual(saved.incomplete);
+});
 
 /** The seconds between two requests for each role, at the least, over two of its longest intervals. */
 function intervals(feed: CatalogFeed): Map<string, number> {

@@ -2,8 +2,16 @@
   "protocol": 1,
   "exchange": {
     "invocation": "7f0c",
-    "held": [
-      "715bb46b7bd4dc6e7869e28d0ba43d32418e081f6eacc9ac3c0f65aa4492f6ec"
+    "inputs": [
+      {
+        "role": "main",
+        "use": "payload",
+        "encoding": "identity",
+        "delivery": "held",
+        "digest": "715bb46b7bd4dc6e7869e28d0ba43d32418e081f6eacc9ac3c0f65aa4492f6ec",
+        "bytes": 15,
+        "url": "https://example.org/locations"
+      }
     ],
     "classes": [
       "features",
@@ -19,6 +27,10 @@
       "records": 1000,
       "artifactBytes": 1000
     }
+  },
+  "probe": {
+    "slot": "probe/sizes",
+    "decoder": "bytes"
   },
   "cases": [
     {
@@ -197,6 +209,34 @@
       "file": "json-invalid-utf8.bin"
     },
     {
+      "name": "json-half-pair",
+      "layer": "host",
+      "about": "text with half a surrogate pair, which no UTF-8 can carry",
+      "error": "invalid_json",
+      "file": "json-half-pair.bin"
+    },
+    {
+      "name": "json-whole-pair",
+      "layer": "host",
+      "about": "a surrogate pair written as two escapes",
+      "error": null,
+      "file": "json-whole-pair.bin"
+    },
+    {
+      "name": "json-deep",
+      "layer": "host",
+      "about": "a feed whose values nest as deep as a message may",
+      "error": null,
+      "file": "json-deep.bin"
+    },
+    {
+      "name": "json-too-deep",
+      "layer": "host",
+      "about": "a feed whose values nest a step deeper than a message may",
+      "error": "invalid_json",
+      "file": "json-too-deep.bin"
+    },
+    {
       "name": "json-spaced",
       "layer": "host",
       "about": "white space, an exponent and a reordered object are the writer's to choose",
@@ -291,6 +331,65 @@
       "about": "bytes after the result",
       "error": "after_terminal",
       "file": "child-trailing-chunk.bin"
+    },
+    {
+      "name": "child-trailing-credit",
+      "layer": "child",
+      "about": "credit for an input after the result that rests on it",
+      "error": "after_terminal",
+      "file": "child-trailing-credit.bin"
+    },
+    {
+      "name": "child-result-before-input",
+      "layer": "child",
+      "about": "a result before the host has sent the input it asked for",
+      "inputs": "never",
+      "error": "incomplete_input",
+      "file": "child-result-before-input.bin"
+    },
+    {
+      "name": "child-refusal-before-input",
+      "layer": "child",
+      "about": "a refusal needs no more of the input than it saw",
+      "inputs": "never",
+      "error": null,
+      "file": "child-refusal-before-input.bin"
+    },
+    {
+      "name": "child-result-before-need",
+      "layer": "child",
+      "about": "a result without a word on what the child holds",
+      "error": "unexpected_message",
+      "file": "child-result-before-need.bin"
+    },
+    {
+      "name": "child-unsettled",
+      "layer": "child",
+      "about": "the child ends after its result without settling the invocation",
+      "error": "missing_terminal",
+      "file": "child-unsettled.bin"
+    },
+    {
+      "name": "child-settled-unasked",
+      "layer": "child",
+      "about": "a child that settles what the host has not asked it to",
+      "settle": "never",
+      "error": "unexpected_message",
+      "file": "child-settled-unasked.bin"
+    },
+    {
+      "name": "child-after-settled",
+      "layer": "child",
+      "about": "a second result after the invocation was settled",
+      "error": "after_terminal",
+      "file": "child-after-settled.bin"
+    },
+    {
+      "name": "child-settled-and-a-header",
+      "layer": "child",
+      "about": "four bytes of a frame after the invocation was settled",
+      "error": "truncated_frame",
+      "file": "child-settled-and-a-header.bin"
     },
     {
       "name": "child-wrong-invocation",
@@ -390,7 +489,7 @@
       "layer": "child",
       "about": "records that hold nothing, and all that is allowed for them",
       "exchange": {
-        "outputBytes": 37934
+        "outputBytes": 38084
       },
       "error": null,
       "file": "child-weight-empty-records.bin"
@@ -400,7 +499,7 @@
       "layer": "child",
       "about": "records that hold nothing, one byte heavier than allowed",
       "exchange": {
-        "outputBytes": 37933
+        "outputBytes": 38083
       },
       "error": "limit_exceeded",
       "file": "child-overweight-empty-records.bin"
@@ -410,7 +509,7 @@
       "layer": "child",
       "about": "a member name of its own for each record, and all that is allowed for them",
       "exchange": {
-        "outputBytes": 19203
+        "outputBytes": 19353
       },
       "error": null,
       "file": "child-weight-own-names.bin"
@@ -420,7 +519,7 @@
       "layer": "child",
       "about": "a member name of its own for each record, one byte heavier than allowed",
       "exchange": {
-        "outputBytes": 19202
+        "outputBytes": 19352
       },
       "error": "limit_exceeded",
       "file": "child-overweight-own-names.bin"
@@ -430,7 +529,7 @@
       "layer": "child",
       "about": "members put back on many records, and all that is allowed for them",
       "exchange": {
-        "outputBytes": 363515
+        "outputBytes": 363665
       },
       "error": null,
       "file": "child-weight-shared-members.bin"
@@ -440,7 +539,7 @@
       "layer": "child",
       "about": "members put back on many records, one byte heavier than allowed",
       "exchange": {
-        "outputBytes": 363514
+        "outputBytes": 363664
       },
       "error": "limit_exceeded",
       "file": "child-overweight-shared-members.bin"
@@ -461,6 +560,172 @@
       },
       "error": "limit_exceeded",
       "file": "child-oversized-artifact.bin"
+    },
+    {
+      "name": "serve-cold-and-warm",
+      "about": "one invocation after another, the second by a child that still has the table",
+      "outcomes": [
+        {
+          "bytes": 40
+        },
+        {
+          "bytes": 40
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-cold-and-warm.bin"
+    },
+    {
+      "name": "serve-limits-met",
+      "about": "inputs that take what the invocation allows and not a byte less, cold and warm",
+      "outcomes": [
+        {
+          "bytes": 40
+        },
+        {
+          "bytes": 40
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-limits-met.bin"
+    },
+    {
+      "name": "serve-decoded-together",
+      "about": "inputs that decode to a byte more than all of them may, cold and then warm",
+      "outcomes": [
+        {
+          "failed": "input"
+        },
+        {
+          "bytes": 40
+        },
+        {
+          "failed": "input"
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-decoded-together.bin"
+    },
+    {
+      "name": "serve-sent-together",
+      "about": "inputs that come to a byte more than all of them may be sent, cold and then warm",
+      "outcomes": [
+        {
+          "failed": "input"
+        },
+        {
+          "failed": "input"
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-sent-together.bin"
+    },
+    {
+      "name": "serve-stated-too-large",
+      "about": "held inputs whose stated sizes exceed the limits, refused before any is asked for",
+      "outcomes": [
+        {
+          "failed": "input"
+        },
+        {
+          "failed": "input"
+        },
+        {
+          "failed": "input"
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-stated-too-large.bin"
+    },
+    {
+      "name": "serve-stated-too-small",
+      "about": "a body that decodes to more than it was stated with counts as what it is",
+      "outcomes": [
+        {
+          "bytes": 40
+        },
+        {
+          "failed": "input"
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-stated-too-small.bin"
+    },
+    {
+      "name": "serve-refused-halfway",
+      "about": "a body the child refuses, which the host stops sending, and the next invocation",
+      "outcomes": [
+        {
+          "failed": "input"
+        },
+        {
+          "bytes": 40
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-refused-halfway.bin"
+    },
+    {
+      "name": "serve-other-bytes",
+      "about": "a body that is not the one the invocation names",
+      "outcomes": [
+        {
+          "failed": "input"
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-other-bytes.bin"
+    },
+    {
+      "name": "serve-truncated-body",
+      "about": "a compressed body that breaks off",
+      "outcomes": [
+        {
+          "failed": "input"
+        }
+      ],
+      "error": null,
+      "layer": "serve",
+      "file": "serve-truncated-body.bin"
+    },
+    {
+      "name": "serve-end-of-another",
+      "about": "the end of an input that was not the one being sent",
+      "error": "out_of_order",
+      "layer": "serve",
+      "file": "serve-end-of-another.bin"
+    },
+    {
+      "name": "serve-unsettled",
+      "about": "an invocation before the last one was settled",
+      "outcomes": [
+        {
+          "bytes": 40
+        }
+      ],
+      "error": "unexpected_message",
+      "layer": "serve",
+      "file": "serve-unsettled.bin"
+    },
+    {
+      "name": "serve-chunk-between",
+      "about": "a chunk that belongs to no invocation",
+      "outcomes": [
+        {
+          "bytes": 40
+        }
+      ],
+      "error": "unexpected_message",
+      "layer": "serve",
+      "file": "serve-chunk-between.bin"
     }
   ]
 }

@@ -7,6 +7,7 @@ import {
   type ExchangeEvent,
   FrameDecoder,
   hostMessage,
+  type InvocationInput,
   type InvocationLimits,
   type ProtocolError,
   type ResultClass,
@@ -14,10 +15,12 @@ import {
 
 interface Case {
   name: string;
-  layer: "frames" | "host" | "child";
+  layer: "frames" | "host" | "child" | "serve";
   about: string;
   file: string;
   error: string | null;
+  inputs?: "never";
+  settle?: "never";
   exchange?: Partial<InvocationLimits> & { windowBytes?: number; classes?: ResultClass[] };
 }
 
@@ -25,7 +28,7 @@ const directory = new URL("../../vectors/", import.meta.url);
 const index = JSON.parse(readFileSync(new URL("index.json", directory), "utf8")) as {
   exchange: {
     invocation: string;
-    held: string[];
+    inputs: InvocationInput[];
     classes: ResultClass[];
     windowBytes: number;
     limits: InvocationLimits;
@@ -34,18 +37,27 @@ const index = JSON.parse(readFileSync(new URL("index.json", directory), "utf8"))
 };
 
 /** What the other side makes of a case's bytes, fed `size` bytes at a time. */
-function read({ layer, exchange: own = {} }: Case, bytes: Buffer, size: number) {
+function read(vector: Case, bytes: Buffer, size: number) {
+  const { layer, exchange: own = {}, inputs, settle } = vector;
   const decoder = new FrameDecoder();
   const { exchange: base } = index;
   const { windowBytes, classes, ...limits } = own;
   const exchange = new Exchange({
     invocation: base.invocation,
-    held: new Set(base.held),
+    inputs: base.inputs,
     classes: new Set(classes ?? base.classes),
     windowBytes: windowBytes ?? base.windowBytes,
     limits: { ...base.limits, ...limits },
   });
   const events: ExchangeEvent[] = [];
+  /** What the host does about a message: it sends what was asked for, and settles what ended. */
+  const answer = (event: ExchangeEvent) => {
+    events.push(event);
+    if (event.type === "need" && inputs !== "never") {
+      for (const input of event.inputs) exchange.delivered(input);
+    }
+    if ((event.type === "done" || event.type === "failed") && settle !== "never") exchange.settle();
+  };
   for (let at = 0; at < bytes.length; at += size) {
     for (const { kind, payload } of decoder.push(bytes.subarray(at, at + size))) {
       if (layer === "frames") continue;
@@ -54,7 +66,7 @@ function read({ layer, exchange: own = {} }: Case, bytes: Buffer, size: number) 
         continue;
       }
       if (layer === "host") hostMessage(decodeJson(payload));
-      else events.push(exchange.accept(payload));
+      else answer(exchange.accept(payload));
     }
   }
   decoder.end();
@@ -63,7 +75,9 @@ function read({ layer, exchange: own = {} }: Case, bytes: Buffer, size: number) 
 }
 
 describe("the protocol vectors", () => {
-  it.each(index.cases.map((c) => [c.name, c] as const))("%s", (_name, vector) => {
+  // What a host sends to a reader is read by one: see the tests of the ingest service.
+  const cases = index.cases.filter(({ layer }) => layer !== "serve");
+  it.each(cases.map((c) => [c.name, c] as const))("%s", (_name, vector) => {
     const bytes = readFileSync(new URL(vector.file, directory));
     // Whole, and split everywhere a pipe may split it.
     for (const size of [bytes.length, 1, 7]) {

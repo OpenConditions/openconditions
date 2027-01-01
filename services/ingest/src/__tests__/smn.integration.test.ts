@@ -231,6 +231,50 @@ it("holds a decision to the window it was made on", async () => {
   expect(check([], 0)).toThrow("leaves out messages");
 });
 
+it("takes back what is in force only where another message names it", async () => {
+  const { suppressedRecords } = await import("../pipeline/message-window.js");
+  const source = { ...feed, id: "ar-smn-taken-alerts" };
+  await syncSources(db.sql, [source]);
+  const at = "2026-11-07T15:48:00Z";
+  const index = `<rss version="2.0"><channel><lastBuildDate>Sat, 07 Nov 2026 15:48:00 GMT</lastBuildDate><copyright>Licencia CC BY 4.0</copyright><item><link>${url}</link></item></channel></rss>`;
+  const fetch = async (input: string | URL | Request) =>
+    new Response(String(input).endsWith("AR.php") ? index : cap);
+  expect((await pollSmn(source, fetch, () => at)).error).toBeUndefined();
+
+  const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
+  /** The message before the one in force, which is an update of it. */
+  const [, before] = /<references>[^,]+,([^,]+),/.exec(cap)!;
+  const naming = (identifier: string, reference = "") => ({
+    identifier,
+    body: Buffer.from(
+      `<alert><identifier>${identifier}</identifier><x>a,${reference},b</x></alert>`,
+    ),
+  });
+  const take = (others: ReturnType<typeof naming>[], now = at) => {
+    const window = [{ identifier: id, body: Buffer.from(cap) }, ...others];
+    const known = new Map(window.map((m) => [digestOf(String(m.body)), m]));
+    return db.sql.begin((tx) =>
+      suppressedRecords(
+        tx,
+        source.id,
+        { known },
+        { suppress: [digestOf(cap)] },
+        { stated: [], now },
+      ),
+    );
+  };
+  const refused = "which no other message names";
+  await expect(take([])).rejects.toThrow(refused);
+  await expect(take([naming("unrelated")])).rejects.toThrow(refused);
+  // Other bytes of the same message are no word on it, nor is the one it updates.
+  await expect(take([naming(id)])).rejects.toThrow(refused);
+  await expect(take([naming(before!)])).rejects.toThrow(refused);
+  await expect(take([naming("cancel", id)])).resolves.toHaveLength(1);
+  // What builds on a message another one has made uncertain is uncertain with it.
+  await expect(take([naming(before!), naming("cancel", before)])).resolves.toHaveLength(1);
+  await expect(take([], "2026-11-09T00:00:00Z")).resolves.toHaveLength(1);
+});
+
 it("keeps no message and asks for nothing once its source may keep no files", async () => {
   const source = { ...feed, id: "ar-smn-kept-alerts" };
   await syncSources(db.sql, [source]);

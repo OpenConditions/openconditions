@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "lib": ["ES2023", "ES2024.String"],
     "rootDir": "src",
     "outDir": "dist"
   },

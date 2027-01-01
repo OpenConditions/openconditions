@@ -15,7 +15,7 @@ import {
  * - `cells`: one grid cell at a time, when a read asks for it.
  * - `generation`: an index and every file it lists, the index asked again at
  *   the end: one consistent set or nothing.
- * - `session`: its reader's plan, over the state of the polls before.
+ * - `session`: its reader's plan, over the state of the polls before where it keeps one.
  */
 export type Delivery = "roles" | "stream" | "cells" | "generation" | "session";
 
@@ -70,7 +70,9 @@ export interface SlotFacts {
 
 function deliveryOf(slot: SlotDescriptor): Delivery {
   if (slot.delivery !== undefined) return slot.delivery;
-  if (slot.state !== undefined) return "session";
+  const { acquisition } = slot;
+  if (acquisition !== undefined && !acquisition.byEndpoint && slot.messageWindow === undefined)
+    return "session";
   if (slot.modes.includes("cell")) return "cells";
   return slot.modes.includes("stream") ? "stream" : "roles";
 }
@@ -131,6 +133,7 @@ export function slotFacts(slot: SlotDescriptor): SlotFacts {
     outputs: slot.outputs ?? {},
     completeness: {
       absence: slot.kind === "measurements" ? "stated" : "ends",
+      ids: "stable",
       empty: "refused",
       ...slot.completeness,
     },

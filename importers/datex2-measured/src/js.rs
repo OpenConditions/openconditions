@@ -1,6 +1,8 @@
 //! Numbers, white space and instants as ECMAScript reads and writes them. The
 //! records of a feed must not depend on which reader made them.
 
+use oc_importer_protocol::instant::instant_ms;
+
 /// White space as `trim` and `\s` know it.
 pub fn is_space(c: char) -> bool {
     matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
@@ -77,106 +79,9 @@ const MS_PER_DAY: i64 = 86_400_000;
 /// The last instant a `Date` holds, in milliseconds either side of 1970.
 const LAST_MS: f64 = 8.64e15;
 
-/// The day of a proleptic Gregorian date, counted from 1 January 1970.
-fn day_of(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year.rem_euclid(400);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
-}
-
-/// Digits taken one field after another.
-struct Fields<'a>(&'a [u8]);
-
-impl Fields<'_> {
-    fn digits(&mut self, count: usize) -> Option<i64> {
-        let (field, rest) = self.0.split_at_checked(count)?;
-        if !field.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        self.0 = rest;
-        Some(
-            field
-                .iter()
-                .fold(0, |n, digit| n * 10 + i64::from(digit - b'0')),
-        )
-    }
-
-    fn eat(&mut self, byte: u8) -> bool {
-        match self.0.split_first() {
-            Some((first, rest)) if first.eq_ignore_ascii_case(&byte) => {
-                self.0 = rest;
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
-/// The milliseconds since 1970 of a date and time that names its zone: `Z`,
-/// `±hh:mm` or `±hhmm`. None for a time without one, or that is none.
+/// The instant a publisher's text names, white space around it taken off.
 pub fn zoned_instant(text: &str) -> Option<f64> {
-    let mut f = Fields(trim(text).as_bytes());
-    let year = if f.eat(b'+') {
-        f.digits(6)?
-    } else if f.eat(b'-') {
-        -Some(f.digits(6)?).filter(|year| *year != 0)?
-    } else {
-        f.digits(4)?
-    };
-    let month = if f.eat(b'-') { f.digits(2)? } else { 1 };
-    let day = if f.eat(b'-') { f.digits(2)? } else { 1 };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !f.eat(b'T') {
-        return None;
-    }
-    let hour = f.digits(2)?;
-    let minute = if f.eat(b':') {
-        f.digits(2)?
-    } else {
-        return None;
-    };
-    let second = if f.eat(b':') { f.digits(2)? } else { 0 };
-    let mut ms = 0;
-    if f.0.first() == Some(&b'.') {
-        let count = f.0[1..].iter().take_while(|b| b.is_ascii_digit()).count();
-        if count == 0 {
-            return None;
-        }
-        for place in 0..3 {
-            let digit = f.0[1..=count].get(place).map_or(0, |b| i64::from(b - b'0'));
-            ms = ms * 10 + digit;
-        }
-        f.0 = &f.0[1 + count..];
-    }
-    let midnight = hour == 24 && minute == 0 && second == 0 && ms == 0;
-    if minute > 59 || second > 59 || (hour > 23 && !midnight) {
-        return None;
-    }
-    let offset = if f.eat(b'Z') {
-        0
-    } else {
-        let sign = match f.0.first()? {
-            b'+' => 1,
-            b'-' => -1,
-            _ => return None,
-        };
-        f.0 = &f.0[1..];
-        let hours = f.digits(2)?;
-        f.eat(b':');
-        let minutes = f.digits(2)?;
-        if hours > 23 || minutes > 59 {
-            return None;
-        }
-        sign * (hours * 60 + minutes)
-    };
-    if !f.0.is_empty() {
-        return None;
-    }
-    let minutes = hour * 60 + minute - offset;
-    let at = day_of(year, month, day) * MS_PER_DAY + minutes * 60_000 + second * 1000 + ms;
-    let at = at as f64;
-    (at.abs() <= LAST_MS).then_some(at)
+    instant_ms(trim(text)).map(|ms| ms as f64)
 }
 
 /// `new Date(ms).toISOString()`; none where that throws.
@@ -238,16 +143,10 @@ mod tests {
     #[test]
     fn writes_the_instants_it_reads() {
         for (text, written) in [
-            ("2026-12-30T07:23:00Z", "2026-12-30T07:23:00.000Z"),
-            ("2026-12-30t07:23z", "2026-12-30T07:23:00.000Z"),
+            (" 2026-12-30T07:23:00Z\n", "2026-12-30T07:23:00.000Z"),
             ("2026-12-30T07:23:00.1239+01:00", "2026-12-30T06:23:00.123Z"),
-            ("2026-12-30T07:23:00-0130", "2026-12-30T08:53:00.000Z"),
-            ("2026-02-30T24:00:00Z", "2026-03-03T00:00:00.000Z"),
-            ("2024-02-29T00:00:00Z", "2024-02-29T00:00:00.000Z"),
             ("0000-01-01T00:00:00Z", "0000-01-01T00:00:00.000Z"),
-            ("-000001-12-31T00:00:00Z", "-000001-12-31T00:00:00.000Z"),
-            ("+275760-09-13T00:00:00Z", "+275760-09-13T00:00:00.000Z"),
-            ("2026T07:23:00Z", "2026-01-01T07:23:00.000Z"),
+            ("2024-02-29T23:59:59.999Z", "2024-02-29T23:59:59.999Z"),
         ] {
             assert_eq!(
                 zoned_instant(text).and_then(iso).as_deref(),
@@ -255,21 +154,10 @@ mod tests {
                 "{text}"
             );
         }
-        for text in [
-            "",
-            "2026-12-30T07:23:00",
-            "2026-12-30 07:23:00Z",
-            "2026-12-30T24:01:00Z",
-            "2026-13-30T07:23:00Z",
-            "2026-12-32T07:23:00Z",
-            "2026-12-30T07:23:60Z",
-            "2026-12-30T07:23:00.Z",
-            "2026-12-30T07:23:00+24:00",
-            "2026-12-30T07:23:00ZZ",
-            "-000000-12-30T07:23:00Z",
-            "+275760-09-13T00:00:01Z",
-        ] {
-            assert_eq!(zoned_instant(text), None, "{text}");
-        }
+        assert_eq!(iso(f64::NAN), None);
+        assert_eq!(
+            iso(-62_198_755_200_000.0).as_deref(),
+            Some("-000001-01-01T00:00:00.000Z")
+        );
     }
 }

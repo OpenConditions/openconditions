@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parsePredefinedLocations } from "../predefined-locations.js";
+import { parsePredefinedLocations } from "./reference-documents.js";
 
 describe("parsePredefinedLocations", () => {
   const xml = readFileSync(join(import.meta.dirname, "fixtures/autobahn-bab/verortung.xml"));

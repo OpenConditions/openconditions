@@ -1,6 +1,6 @@
 import type { FeedEndpoint, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
-import { continuationIssue, PageCoverage } from "./fetch-coverage.js";
+import { continuationOf, PageCoverage } from "./fetch-coverage.js";
 import { askedSince, fetchOne } from "./fetch-transport.js";
 import type { FetchResult, FetchState } from "./fetch-types.js";
 import { epochOf, utcInstant } from "./instants.js";
@@ -9,7 +9,7 @@ import { nextLinkTarget } from "./link-header.js";
 import { redactUrl } from "./redact.js";
 
 /** Default ceiling on pages a single paginated feed fetches per cycle. */
-const DEFAULT_MAX_PAGES = 100;
+export const DEFAULT_MAX_PAGES = 100;
 
 /** How far before the latest time received a walk by time asks on from. */
 const SINCE_OVERLAP_MS = 60_000;
@@ -25,6 +25,14 @@ type CountedPagination = Exclude<Pagination, LinkPagination | SincePagination>;
 /** Whether each page is asked for by what the one before it says, so a refused page loses them all. */
 export const pagesInSequence = (pagination: Pagination | undefined): boolean =>
   pagination?.mode === "link" || pagination?.mode === "since";
+
+/** What a paged role gave: its pages, and why its lists may lack a record, if they may. */
+interface Pages {
+  buffers: Buffer[];
+  urls: string[];
+  payloads: PayloadDigest[];
+  incomplete?: string;
+}
 
 const arcgisCycles = new WeakMap<
   FetchState,
@@ -82,8 +90,8 @@ function withOffset(baseUrl: string, param: string, offset: number): string {
  * `runSource` concatenates the results). A failed page fetch
  * throws — all-or-nothing, like the static multi-URL path — so a partial set
  * never reaches the atomic swap and prunes rows for the pages that didn't load.
- * So do pages that contradict each other or the total they report
- * ({@link PageCoverage}).
+ * So do pages that contradict each other or the total they report. A list that
+ * may lack a record is given with the reason ({@link PageCoverage}).
  */
 async function fetchPaginated(
   baseUrls: string[],
@@ -93,7 +101,7 @@ async function fetchPaginated(
   fetchFn: FetchFn,
   redact: (s: string) => string,
   changes: boolean,
-): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
+): Promise<Pages> {
   if (
     pg.arcgis &&
     (pg.pageSize > 500 ||
@@ -107,6 +115,7 @@ async function fetchPaginated(
   const out: Buffer[] = [];
   const urls: string[] = [];
   const payloads: PayloadDigest[] = [];
+  const doubts: string[] = [];
   for (const baseUrl of baseUrls) {
     let reachedEnd = false;
     let offset = 0;
@@ -185,10 +194,13 @@ async function fetchPaginated(
     if (!reachedEnd) {
       throw new Error(`pagination: ${feedId} reached maxPages=${maxPages} without a terminal page`);
     }
-    coverage.finish();
+    doubts.push(...[coverage.finish()].filter((doubt) => doubt !== undefined));
   }
-  return { buffers: out, urls, payloads };
+  return { buffers: out, urls, payloads, ...incompleteOf(doubts) };
 }
+
+const incompleteOf = (doubts: readonly string[]): Pick<Pages, "incomplete"> =>
+  doubts.length > 0 ? { incomplete: doubts.join("; ") } : {};
 
 /** The total a page states at `path` of its body. */
 function totalAt(doc: unknown, path: string): number {
@@ -216,7 +228,7 @@ function totalOf(value: unknown): number {
  * the pages reported (`X-Total-Count`, or the number at `totalPath`): see
  * {@link PageCoverage}. A total that grew while paging is met by the records on
  * the later pages; one that fell is not. A link is followed only where it
- * continues the list the feed asked for ({@link continuationIssue}); any other,
+ * continues the list the feed asked for ({@link continuationOf}); any other,
  * one already fetched, or a next page still named after `maxPages` fails the
  * fetch, all-or-nothing like the offset paging.
  */
@@ -228,12 +240,13 @@ async function fetchLinked(
   fetchFn: FetchFn,
   redact: (s: string) => string,
   changes: boolean,
-): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
+): Promise<Pages> {
   const recordsPath = pg.recordsPath ?? "data";
   const maxPages = pg.maxPages ?? DEFAULT_MAX_PAGES;
   const out: Buffer[] = [];
   const urls: string[] = [];
   const payloads: PayloadDigest[] = [];
+  const doubts: string[] = [];
   const shown = (url: string) => redact(redactUrl(url));
   for (const baseUrl of baseUrls) {
     const base = new URL(baseUrl);
@@ -288,18 +301,19 @@ async function fetchLinked(
         throw new Error(`pagination: next page link is not a URL after ${shown(url)}`);
       }
       // The feed's credentials travel with every page: only to its own origin.
-      const issue = continuationIssue(base, new URL(url), next, records.length);
-      if (issue !== undefined) {
-        throw new Error(`pagination: next page link ${issue} after ${shown(url)}`);
+      const continuation = continuationOf(base, new URL(url), next, records.length);
+      if ("issue" in continuation) {
+        throw new Error(`pagination: next page link ${continuation.issue} after ${shown(url)}`);
       }
+      coverage.passes(continuation.passes);
       if (fetched.has(next.toString())) {
         throw new Error(`pagination: next page link repeats ${shown(next.toString())}`);
       }
       url = next.toString();
     }
-    coverage.finish();
+    doubts.push(...[coverage.finish()].filter((doubt) => doubt !== undefined));
   }
-  return { buffers: out, urls, payloads };
+  return { buffers: out, urls, payloads, ...incompleteOf(doubts) };
 }
 
 /**
@@ -334,7 +348,7 @@ async function fetchSince(
   init: RequestInit | undefined,
   fetchFn: FetchFn,
   redact: (s: string) => string,
-): Promise<{ buffers: Buffer[]; urls: string[]; payloads: PayloadDigest[] }> {
+): Promise<Pages> {
   const recordsPath = pg.recordsPath ?? "data";
   const maxPages = pg.maxPages ?? DEFAULT_MAX_PAGES;
   const out: Buffer[] = [];
