@@ -144,6 +144,11 @@ export class TwoInstances {
     return this.#decided.handedOver.has(source) ? "denied" : "received";
   }
 
+  /** Whether a record is of something its source still reports. */
+  reported(source: SourceName, record: string): boolean {
+    return this.#world.names(source).some((name) => record.includes(name));
+  }
+
   /**
    * Where in the receiver's tables anything that was erased is still named. A
    * reading of an erased site is a record of its own, and stands for as long as

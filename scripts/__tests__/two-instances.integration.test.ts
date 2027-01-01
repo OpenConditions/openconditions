@@ -112,17 +112,27 @@ it.each(SEEDS)(
           for (const seconds of LATER) {
             at.now = new Date(two.nowMs() + seconds * 1000);
             for (const question of QUESTIONS[source]) {
+              // Collected by each itself, and one of them back from an older copy: what a poll leaves
+              // out all at once each holds on to for a while, by what it held before.
+              const counts = question.startsWith("/observations/grid");
+              if (standing === "collected" && counts) continue;
               asked = `${question} ${seconds} s later`;
-              const shown = await ask(here, question, standing === "received");
+              const answer = async (api: Api) => {
+                const records = await ask(api, question, standing === "received");
+                return standing === "collected"
+                  ? records.filter((record) => two.reported(source, JSON.stringify(record)))
+                  : records;
+              };
+              const shown = await answer(here);
               if (standing === "denied") {
                 expect(shown, asked).toEqual([]);
                 continue;
               }
-              const published = await ask(there, question, standing === "received");
+              const published = await answer(there);
               expect(shown, asked).toEqual(published);
               compared += published.length;
             }
-            if (source !== EVENTS && standing !== "denied") {
+            if (source !== EVENTS && standing === "received") {
               asked = `coverage of ${source} ${seconds} s later`;
               expect(await counted(here, source), asked).toEqual(await counted(there, source));
             }

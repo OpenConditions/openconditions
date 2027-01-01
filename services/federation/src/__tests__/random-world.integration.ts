@@ -217,6 +217,12 @@ export class World {
     return { class: cls, id: `oc:${cls}:${source}:${local}` };
   }
 
+  /** The names of all a source reports now. */
+  names(source: SourceName): string[] {
+    const held = source === EVENTS ? this.situations : source === FLOW ? this.sites : this.parks;
+    return [...held.keys()];
+  }
+
   /** What a poll of a source says now. */
   drafts(
     source: SourceName,
