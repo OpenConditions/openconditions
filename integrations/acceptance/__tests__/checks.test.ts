@@ -62,9 +62,7 @@ function installedCompose(): Record<string, unknown> {
   });
   const osm = {
     OPENMAPX_OSM_QUERY_ENGINE: "regol-server",
-    OVERPASS_URL: "http://openmapx-regol-server:8080",
-    OVERPASS_URLS:
-      "http://openmapx-regol-server:8080,http://openmapx-overpass:80,https://overpass-api.de,https://overpass.kumi.systems",
+    OVERPASS_URLS: "http://openmapx-regol-server:8080,http://openmapx-overpass:80",
   };
   const endpoints = {
     "road-conditions-feed": [
@@ -523,6 +521,22 @@ describe("runChecks", () => {
     ];
     expect(await resultOf(8, { trafficJobs }, "reinstall")).toMatchObject({ ok: true });
   });
+
+  it.each(["", "https://overpass-api.de,https://overpass.kumi.systems"])(
+    "refuses missing or public interpreter grants on a managed host (%s)",
+    async (urls) => {
+      const compose = installedCompose();
+      const services = compose.services as Record<string, { environment: Record<string, string> }>;
+      for (const id of ["openconditions-ingest", "openconditions-ingest-heavy"]) {
+        services[id]!.environment.OVERPASS_URLS = urls;
+        services[id]!.environment.OPENMAPX_OSM_QUERY_ENGINE = "none";
+      }
+      expect(await resultOf(9, { compose }, "reinstall")).toMatchObject({
+        ok: false,
+        detail: expect.stringContaining("invalid OSM query grant"),
+      });
+    },
+  );
 
   it("fails when a built-in service joins a community network", async () => {
     const compose = installedCompose();

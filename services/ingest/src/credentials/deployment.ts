@@ -3,6 +3,7 @@ import {
   type CatalogFeed,
   type CredentialValues,
   feedCredentialNames,
+  managedInterpreters,
 } from "@openconditions/ingest-framework";
 import { SECRET_VARIABLES, SETTING_VARIABLES } from "./provisioned.js";
 
@@ -56,12 +57,12 @@ export function deploymentSetting(
   name: string,
   fallback?: string,
 ): string | undefined {
-  const set = (of: string) => {
-    const variable = SETTING_VARIABLES[of];
-    return variable === undefined ? undefined : read(env, variable).value;
-  };
-  // An installation with one interpreter of its own names that one alone.
-  return set(name) ?? (name === "overpass.urls" ? set("overpass.url") : undefined) ?? fallback;
+  if (name === "overpass.urls") {
+    const grant = managedInterpreters(env);
+    if (grant !== undefined) return grant.join(",") || "http://127.0.0.1:1";
+  }
+  const variable = SETTING_VARIABLES[name];
+  return variable === undefined ? fallback : (read(env, variable).value ?? fallback);
 }
 
 /**

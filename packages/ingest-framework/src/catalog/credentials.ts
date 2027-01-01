@@ -152,8 +152,6 @@ export function credentialRefs(
     for (const text of texts) for (const ref of placeholders(text)) add(ref);
     if (endpoint.expand) add(endpoint.expand);
   }
-  // The list also reads the single-URL setting on older installations.
-  if (found.has("@overpass.urls")) add("@overpass.url", true);
   return [...found].map(([ref, { optional }]) => ({ ref, optional }));
 }
 

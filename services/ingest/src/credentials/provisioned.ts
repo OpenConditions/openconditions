@@ -87,6 +87,5 @@ export const SECRET_VARIABLES: Readonly<Record<string, string>> = {
 /** The same for instance settings, which are no secrets. */
 export const SETTING_VARIABLES: Readonly<Record<string, string>> = {
   "eumetsat.client_id": "EUMETSAT_CLIENT_ID",
-  "overpass.url": "OVERPASS_URL",
   "overpass.urls": "OVERPASS_URLS",
 };

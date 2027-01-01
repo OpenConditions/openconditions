@@ -150,8 +150,8 @@ export function overpassInterpreterUrls(
   shared: SharedCredentials,
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  const { urls, url } = shared.groups["overpass"] ?? {};
-  const bases = deploymentSetting(env, "overpass.urls", urls?.default ?? url?.default);
+  const { urls } = shared.groups["overpass"] ?? {};
+  const bases = deploymentSetting(env, "overpass.urls", urls?.default);
   if (bases === undefined) throw new Error("the feed catalogue declares no @overpass.urls setting");
   return bases
     .split(",")

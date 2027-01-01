@@ -183,15 +183,19 @@ describe("guardedFetch", () => {
   ])("admits only a direct interpreter request for the matching %s grant", async (engine, base) => {
     const url = `${base}/api/interpreter`;
     const lookup = fakeLookup([{ address: "172.18.0.13", family: 4 }]);
-    const opts = guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URL: base });
+    const opts = guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URLS: base });
     const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
     const request = guardedFetch(fetch, opts, {}, lookup);
     expect(await (await request(url, { method: "POST" })).text()).toBe("osm");
+    expect(
+      guardOptionsFromEnv({ OPENMAPX_OSM_QUERY_ENGINE: engine, OVERPASS_URL: base })
+        .osmQueryInterpreters,
+    ).toBeUndefined();
     await expect(request(url)).rejects.toThrow(/private IP/);
     await expect(request(`${base}/other`, { method: "POST" })).rejects.toThrow(/private IP/);
     for (const marker of [undefined, "none", engine === "overpass" ? "regol-server" : "overpass"]) {
       const ungranted = guardOptionsFromEnv({
-        OVERPASS_URL: base,
+        OVERPASS_URLS: base,
         OPENMAPX_OSM_QUERY_ENGINE: marker,
       });
       await expect(
@@ -211,9 +215,7 @@ describe("guardedFetch", () => {
   it("admits only listed local interpreters on a managed install", async () => {
     const env = {
       OPENMAPX_OSM_QUERY_ENGINE: "overpass",
-      OVERPASS_URL: "http://openmapx-overpass:80",
-      OVERPASS_URLS:
-        "http://openmapx-overpass:80,http://openmapx-regol-server:8080,https://overpass-api.de",
+      OVERPASS_URLS: "http://openmapx-overpass:80,http://openmapx-regol-server:8080",
     };
     const lookup = fakeLookup([{ address: "172.18.0.13", family: 4 }]);
     const fetch = (async () => new Response("osm")) as typeof globalThis.fetch;
@@ -226,9 +228,9 @@ describe("guardedFetch", () => {
       )(`${url}/api/interpreter`, { method: "POST" });
     const regol = "http://openmapx-regol-server:8080";
     expect(await (await post(regol)).text()).toBe("osm");
-    await expect(post(regol, { ...env, OVERPASS_URLS: env.OVERPASS_URL })).rejects.toThrow(
-      /private IP/,
-    );
+    await expect(
+      post(regol, { ...env, OVERPASS_URLS: "http://openmapx-overpass:80" }),
+    ).rejects.toThrow(/private IP/);
     await expect(post(regol, { OVERPASS_URLS: env.OVERPASS_URLS })).rejects.toThrow(/private IP/);
     await expect(post("https://overpass-api.de")).rejects.toThrow(/private IP/);
     await expect(

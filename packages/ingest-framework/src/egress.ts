@@ -533,21 +533,24 @@ export function maxFeedBytes(env: NodeJS.ProcessEnv = process.env): number {
   return envInt(env, "OPENCONDITIONS_MAX_FEED_BYTES", DEFAULT_MAX_FEED_BYTES);
 }
 
-/** Reads the guard caps from the environment (defaults ~512 MB / 60 s / 5 hops). */
-export function guardOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): FetchGuardOptions {
+/** Undefined on standalone installs. An empty grant must never select a public default. */
+export function managedInterpreters(env: NodeJS.ProcessEnv): string[] | undefined {
   // Only the two built-in aliases can receive the direct POST exception.
   const engine = env["OPENMAPX_OSM_QUERY_ENGINE"];
+  if (engine === undefined) return undefined;
   const overpass = "http://openmapx-overpass:80";
   const regol = "http://openmapx-regol-server:8080";
   const primary = engine === "overpass" ? overpass : engine === "regol-server" ? regol : undefined;
-  const list = env["OVERPASS_URLS"]?.trim();
-  const bases = list ? list.split(",").map((base) => base.trim()) : [env["OVERPASS_URL"] ?? ""];
-  const interpreters = new Set<string>();
-  if (primary && bases[0] === primary) {
-    for (const base of bases)
-      if (base === overpass || base === regol)
-        interpreters.add(new URL("/api/interpreter", base).href);
-  }
+  const bases = env["OVERPASS_URLS"]?.split(",").map((base) => base.trim()) ?? [];
+  if (!primary || bases[0] !== primary || new Set(bases).size !== bases.length) return [];
+  return bases.every((base) => base === overpass || base === regol) ? bases : [];
+}
+
+/** Reads the guard caps from the environment (defaults ~512 MB / 60 s / 5 hops). */
+export function guardOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): FetchGuardOptions {
+  const interpreters = new Set(
+    managedInterpreters(env)?.map((base) => new URL("/api/interpreter", base).href),
+  );
   return {
     ...(interpreters.size ? { osmQueryInterpreters: interpreters } : {}),
     maxBytes: maxFeedBytes(env),

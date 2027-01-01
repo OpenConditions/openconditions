@@ -383,7 +383,7 @@ describe("service manifests on OpenMapX's config model", () => {
       // variables. OpenMapX sets them on the ingest services only, and sets the
       // marker itself, so elsewhere they stay unset.
       read.delete("OPENMAPX_OSM_QUERY_ENGINE");
-      if (dir !== "ingest") for (const name of ["OVERPASS_URL", "OVERPASS_URLS"]) read.delete(name);
+      if (dir !== "ingest") read.delete("OVERPASS_URLS");
       // The bootstrap command's connections: OpenMapX prepares the database itself.
       for (const name of STANDALONE_BOOTSTRAP_CONNECTIONS) read.delete(name);
       // Pool sizes for a standalone deployment's own role. Under OpenMapX the

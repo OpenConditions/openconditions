@@ -563,8 +563,7 @@ export function configSchemaPropertiesFor(catalog: CredentialCatalog): Record<st
         type: "string",
         title: field?.title ?? `${feed.name} (${env})`,
         ...(field?.description ? { description: field.description } : {}),
-        // An older host may inject only OVERPASS_URL. A nonempty list default would override it.
-        ...(setting ? { default: env === "OVERPASS_URLS" ? "" : field?.default } : {}),
+        ...(setting ? { default: field?.default } : {}),
         "x-openmapx-secret": !setting,
         ...(field?.setup ? { "x-openmapx-setup": field.setup } : {}),
       };

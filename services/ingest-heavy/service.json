@@ -993,15 +993,8 @@
       "OVERPASS_URLS": {
         "type": "string",
         "title": "Overpass URLs",
-        "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Otherwise, leave blank to use OVERPASS_URL or try overpass-api.de then overpass.kumi.systems.",
-        "default": "",
-        "x-openmapx-secret": false
-      },
-      "OVERPASS_URL": {
-        "type": "string",
-        "title": "Overpass URL (legacy)",
-        "description": "Single interpreter used when OVERPASS_URLS is unset. OpenMapX sets this to the first granted URL.",
-        "default": "",
+        "description": "Comma-separated base or interpreter URLs in fallback order. OpenMapX supplies the list on managed installs. Standalone installs use overpass-api.de then overpass.kumi.systems by default.",
+        "default": "https://overpass-api.de,https://overpass.kumi.systems",
         "x-openmapx-secret": false
       },
       "DE_DB_BAHNPARK_PARKING_CLIENT_ID": {

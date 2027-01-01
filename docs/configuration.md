@@ -78,9 +78,9 @@ A later image or importer release can lower what its definition allows or disabl
 
 Provider credentials need no environment variable. [Enter them in the instance](credentials.md), and both ingest processes use them without a restart. If you would rather keep them in your own secret store, each account in the image's catalogue also has [fixed variables](feed-credentials.md). An account supplied both ways is refused until one is gone.
 
-For OpenStreetMap feeds, road imports and speed lookups, set `OVERPASS_URLS` to a comma-separated list of base or interpreter URLs in fallback order. Standalone ingest falls back to `OVERPASS_URL`, then to the catalogue defaults `https://overpass-api.de` and `https://overpass.kumi.systems`. A connection failure, timeout, HTTP 429 or 5xx can send the same query to the next server. Check that each may receive the requested area or sensor location.
+For OpenStreetMap feeds, road imports and speed lookups, set `OVERPASS_URLS` to a comma-separated list of base or interpreter URLs in fallback order. Standalone ingest defaults to `https://overpass-api.de` and `https://overpass.kumi.systems`. A connection failure, timeout, HTTP 429 or 5xx can send the same query to the next server. Check that each may receive the requested area or sensor location.
 
-OpenMapX supplies the list when it manages the OSM engines. Public servers are included only when **Allow public Overpass API** is on. Reapply both ingest services after changing the selection. With no permitted destination, the query fails locally. Granted local interpreters accept direct POSTs without a private-host exception. Redirects from those requests are refused.
+OpenMapX supplies only the built-in OSM engines enabled on the host. It does not grant access to public servers. Reapply both ingest services after changing the selection. With no permitted destination, the query fails locally. Granted local interpreters accept direct POSTs without a private-host exception. Redirects from those requests are refused.
 
 ## HTTP access
 

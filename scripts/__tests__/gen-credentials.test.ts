@@ -92,9 +92,10 @@ describe("gen-credentials", () => {
     setEnvironment(p, { PORT: "4100", MINE: "${MINE:-x}" });
     expect(applyOrCheck(loadedRepoCatalog, p, true).drift).toEqual([]);
     const svc = JSON.parse(readFileSync(p.serviceJson, "utf8"));
-    expect(svc.configSchema.properties.OVERPASS_URL).toMatchObject({
+    expect(svc.configSchema.properties).not.toHaveProperty("OVERPASS_URL");
+    expect(svc.configSchema.properties.OVERPASS_URLS).toMatchObject({
       type: "string",
-      default: "",
+      default: "https://overpass-api.de,https://overpass.kumi.systems",
       "x-openmapx-secret": false,
     });
     // The environment is hand-written: the generator leaves it as it is.
@@ -106,16 +107,16 @@ describe("gen-credentials", () => {
     const p = paths();
     applyOrCheck(loadedRepoCatalog, p, true);
     const svc = JSON.parse(readFileSync(p.serviceJson, "utf8"));
-    svc.configSchema.properties.OVERPASS_URL.default = "https://stale.test";
+    svc.configSchema.properties.OVERPASS_URLS.default = "https://stale.test";
     writeFileSync(p.serviceJson, `${JSON.stringify(svc, null, 2)}\n`);
     expect(applyOrCheck(loadedRepoCatalog, p, false).drift).toEqual([p.serviceJson]);
   });
 
   it("an environment entry naming a config field is an error: OpenMapX would override it", () => {
     const p = paths();
-    setEnvironment(p, { PORT: "4100", OVERPASS_URL: "${OVERPASS_URL:-https://overpass-api.de}" });
+    setEnvironment(p, { PORT: "4100", OVERPASS_URLS: "${OVERPASS_URLS:-https://overpass-api.de}" });
     expect(() => applyOrCheck(loadedRepoCatalog, p, false)).toThrow(
-      /container\.environment OVERPASS_URL is a config field/,
+      /container\.environment OVERPASS_URLS is a config field/,
     );
   });
 
@@ -158,16 +159,17 @@ describe("gen-credentials", () => {
   it("the settings table names the OpenMapX env form of each setting", () => {
     const p = paths();
     applyOrCheck(loadedRepoCatalog, p, true);
-    expect(readFileSync(p.doc, "utf8")).toContain("`SERVICE_OPENCONDITIONS_INGEST_OVERPASS_URL`");
+    expect(readFileSync(p.doc, "utf8")).toContain("`SERVICE_OPENCONDITIONS_INGEST_OVERPASS_URLS`");
   });
 
   it("the repo's service.json passes no setting through its environment", () => {
     const svc = JSON.parse(
       readFileSync(new URL("../../services/ingest/service.json", import.meta.url), "utf8"),
     );
-    expect(svc.container.environment).not.toHaveProperty("OVERPASS_URL");
-    expect(svc.configSchema.properties.OVERPASS_URL).toMatchObject({
-      default: "",
+    expect(svc.container.environment).not.toHaveProperty("OVERPASS_URLS");
+    expect(svc.configSchema.properties).not.toHaveProperty("OVERPASS_URL");
+    expect(svc.configSchema.properties.OVERPASS_URLS).toMatchObject({
+      default: "https://overpass-api.de,https://overpass.kumi.systems",
       "x-openmapx-secret": false,
     });
   });
