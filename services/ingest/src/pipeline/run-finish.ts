@@ -511,7 +511,7 @@ async function finishFlowPoll(
   if (turnover && turnover.bytes > 0)
     coreLog.info(`[ingest] ${src.id} series turnover ${JSON.stringify(turnover)}`);
   if (pastRollup > 0) {
-    coreLog.warn(`[ingest] ${src.id}: refused ${pastRollup} reading(s) after their rollup closed`);
+    coreLog.warn(`[ingest] ${src.id}: ${pastRollup} reading(s) came too late for the history`);
   }
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;

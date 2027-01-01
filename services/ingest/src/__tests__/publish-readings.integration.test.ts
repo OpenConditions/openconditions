@@ -143,6 +143,16 @@ async function status() {
 const counts = { activeEvents: 1, rowCount: 1, inserted: 0, updated: 1, deleted: 0, rejected: 2 };
 
 describe("publishReadings", () => {
+  it("accepts an answer whose every reading is of an hour already summarised", async () => {
+    await seedFeatures("s1");
+    await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
+      VALUES ('hourly', ${new Date(Date.parse(T2) + 3_600_000).toISOString()})
+      ON CONFLICT (period) DO UPDATE SET finalized_before = excluded.finalized_before`;
+    const { summary } = await publish([reading(70, T2)], T2);
+    expect(summary.observations).toMatchObject({ latest: 1, history: 0, pastRollup: 1 });
+    expect(await status()).toMatchObject({ last_outcome: "changed", last_error: null });
+  });
+
   it("publishes observations atomically with success status and the live feature count without metadata scans", async () => {
     await seedFeatures("s1", "withdrawn");
     await seedFeatures("s1");

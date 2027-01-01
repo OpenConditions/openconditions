@@ -367,7 +367,7 @@ async function openPublication(
 const acceptsReadings = (input: PublicationInput, summary: WriteSummary): boolean =>
   summary.observations.withheld === undefined && input.changesCovered !== false;
 
-/** The records a write refused, a reading too late for its closed hour like any other. */
+/** The records a write refused, and the readings too late for the history of their closed hour. */
 const refusedIn = ({ rejected, observations }: WriteSummary): number =>
   rejected.length + observations.pastRollup;
 
@@ -410,9 +410,11 @@ async function closePublication(
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
-  // An answer of which not one record could be stored confirms nothing. Changes
-  // may all be of the few places whose states cannot be.
-  if (taken === 0 && refused > 0 && input.changesCovered === undefined) {
+  // An answer of which not one record could be stored confirms nothing. A reading
+  // too late for its history may still be its series' latest, and changes may all
+  // be of the few places whose states cannot be stored.
+  const stored = taken > 0 || (cls === "observation" && summary.observations.latest > 0);
+  if (!stored && refused > 0 && input.changesCovered === undefined) {
     const why = summary.rejected.find((r) => r.class === cls)?.issues[0]?.message;
     throw new Error(
       `every ${cls} of the answer was refused (${refused})${why === undefined ? "" : `: ${why}`}`,
