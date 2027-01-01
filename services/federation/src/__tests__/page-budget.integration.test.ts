@@ -148,7 +148,7 @@ it("leaves a peer alone for an hour at most, whatever it asks for", async () => 
   expect(await b.pull(A).round(known())).toBe(3_600_000);
 });
 
-it("lands erasures while a current response is stalled", async () => {
+it("retries a lost check and lands erasures while a current response is stalled", async () => {
   const pull = b.pull(A);
   await pull.round(known());
   expect(await holdsErased()).toBe(true);
@@ -162,7 +162,9 @@ it("lands erasures while a current response is stalled", async () => {
   };
   const stalled = pause();
   const release = pause();
+  let checks = 0;
   net.tamper = async ({ path }) => {
+    if (path === "/peer/checks" && ++checks === 1) throw new Error("first answer lost");
     if (path === "/peer/current") {
       stalled.resolve();
       await release.promise;
@@ -180,6 +182,11 @@ it("lands erasures while a current response is stalled", async () => {
     await erase();
     ahead += CHECK_SEC;
     await pull.controlRound(known());
+    expect(checks).toBe(1);
+    expect(await holdsErased()).toBe(true);
+    ahead += 2;
+    await pull.controlRound(known());
+    expect(checks).toBe(2);
     expect(await holdsErased()).toBe(false);
   } finally {
     release.resolve();
@@ -198,6 +205,10 @@ it("retires stored peer grants when exchange is disabled, without another reques
   expect(await a.sql`SELECT id FROM conditions.federation_grant WHERE closed_at IS NULL`).toEqual(
     [],
   );
+  expect(await a.sql`SELECT id FROM conditions.federation_grant`).toHaveLength(WANTED);
+  ahead += 61 * 86400;
+  await disableExchange(a.sql, clock.now());
+  expect(await a.sql`SELECT id FROM conditions.federation_grant`).toHaveLength(0);
   expect(asked).toHaveLength(sent);
 });
 

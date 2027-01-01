@@ -16,6 +16,7 @@ export {
   type OfferTerms,
   type PeerOffer,
   type PublisherContext,
+  pruneClosedGrants,
   readProducts,
   requestGrants,
 } from "./grants.js";

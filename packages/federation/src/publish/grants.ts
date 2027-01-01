@@ -724,6 +724,15 @@ export async function answerUnder<T>(
   };
 }
 
+/** Retire at most one batch after the last date a former peer can still request controls. */
+export async function pruneClosedGrants(sql: postgres.Sql, now: string): Promise<void> {
+  await sql`
+    DELETE FROM conditions.federation_grant WHERE id IN (
+      SELECT id FROM conditions.federation_grant
+       WHERE closed_at < ${new Date(Date.parse(now) - ENDED_GRANT_TOLD_SEC * 1000)}
+       ORDER BY closed_at LIMIT ${MAX_SELECTIONS} FOR UPDATE SKIP LOCKED)`;
+}
+
 /** One bounded maintenance turn. A later turn continues after the last open grant examined. */
 export async function closeLapsedGrants(
   ctx: PublisherContext,
@@ -753,11 +762,7 @@ export async function closeLapsedGrants(
          AND generation = ${row.generation} AND expires_at = ${row.expires_at}`;
     closed += done.count;
   }
-  await ctx.sql`
-    DELETE FROM conditions.federation_grant WHERE id IN (
-      SELECT id FROM conditions.federation_grant
-       WHERE closed_at < ${new Date(Date.parse(now) - ENDED_GRANT_TOLD_SEC * 1000)}
-       ORDER BY closed_at LIMIT ${MAX_SELECTIONS} FOR UPDATE SKIP LOCKED)`;
+  await pruneClosedGrants(ctx.sql, now);
   const last = rows.length === MAX_SELECTIONS ? rows.at(-1) : undefined;
   if (last) cursor.after = { audience: last.audience, id: last.id };
   else delete cursor.after;
