@@ -1237,21 +1237,24 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
 
   it("parses a slower endpoint's latest payload when it is not due and when it answers 304", async () => {
     const id = "roles-two-endpoints";
-    const MAIN = `https://${id}.test/events`;
-    const SLOW = `https://${id}.test/closures`;
+    const MAIN = `https://${id}.test/incidents`;
+    const SLOW = `https://${id}.test/perimeters`;
     const feed: CatalogFeed = {
-      ...eventsFeed(id, 60),
+      ...repoFeed("us-nifc-fires"),
+      id,
       endpoints: {
-        main: { url: MAIN, cadenceSec: 60 },
-        closures: { url: SLOW, cadenceSec: 300 },
+        incidents: { url: MAIN, cadenceSec: 60 },
+        perimeters: { url: SLOW, cadenceSec: 300 },
       },
       cadenceSec: 60,
     };
+    const body = (name: string) =>
+      JSON.stringify({ type: "FeatureCollection", name, features: [] });
     const roles = createRoleState();
     const fetched: string[] = [];
     /** The `If-None-Match` each request of the slow endpoint carried. */
     const slowValidators: (string | null)[] = [];
-    const slowBody = Buffer.from(eventsBody("slow v1"));
+    const slowBody = Buffer.from(body("slow v1"));
     let mainRevision = 0;
     const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       const href = String(url);
@@ -1262,7 +1265,7 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
           ? new Response(null, { status: 304 })
           : new Response(new Uint8Array(slowBody), { headers: { etag: "slow-1" } });
       }
-      return new Response(eventsBody(`main v${++mainRevision}`));
+      return new Response(body(`main v${++mainRevision}`));
     }) as typeof globalThis.fetch;
     const parse = vi.spyOn(importers(), "run");
     const tick = async (offsetMs: number) => {
@@ -1277,32 +1280,35 @@ describe("scheduled polls — due endpoints and their latest payloads", () => {
       expect(parse).toHaveBeenCalledOnce();
       return result;
     };
-    const parsedClosures = () =>
+    const parsedPerimeters = () =>
       parse.mock.calls
         .at(-1)![1]
         .invoke.inputs.flatMap(({ role }, i) =>
-          role === "closures" ? [String(parse.mock.calls.at(-1)![1].bodies[i])] : [],
+          role === "perimeters" ? [String(parse.mock.calls.at(-1)![1].bodies[i])] : [],
         );
 
     try {
       // First poll: every data endpoint is due.
       expect((await tick(0)).error).toBeUndefined();
       expect(fetched).toEqual([MAIN, SLOW]);
-      expect(parsedClosures()).toEqual([slowBody.toString("utf8")]);
+      expect(parsedPerimeters()).toEqual([slowBody.toString("utf8")]);
 
       // A minute on, only the minute endpoint is due; the slow one's last payload is parsed.
       fetched.length = 0;
       expect((await tick(60_000)).error).toBeUndefined();
       expect(fetched).toEqual([MAIN]);
-      expect(parsedClosures()).toEqual([slowBody.toString("utf8")]);
+      expect(parsedPerimeters()).toEqual([slowBody.toString("utf8")]);
 
       // Five minutes on, the slow endpoint is due again and answers 304.
       fetched.length = 0;
       expect((await tick(300_000)).error).toBeUndefined();
       expect(fetched).toEqual([MAIN, SLOW]);
       expect(slowValidators).toEqual([null, "slow-1"]);
-      expect(parsedClosures()).toEqual([slowBody.toString("utf8")]);
-      expect(roles.lastFetchedAt).toEqual({ main: T0 + 300_000, closures: T0 + 300_000 });
+      expect(parsedPerimeters()).toEqual([slowBody.toString("utf8")]);
+      expect(roles.lastFetchedAt).toEqual({
+        incidents: T0 + 300_000,
+        perimeters: T0 + 300_000,
+      });
     } finally {
       parse.mockRestore();
     }
