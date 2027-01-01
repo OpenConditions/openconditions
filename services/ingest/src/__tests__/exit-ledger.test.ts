@@ -53,7 +53,6 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/federation/src/receive/grants.ts": "what a peer sent, as it is stored here",
   "packages/federation/src/receive/items.ts": "what a peer sent, as it is stored here",
   "packages/federation/src/receive/landing.ts": "what a peer sent, as it is stored here",
-  "packages/federation/src/receive/push.ts": "what a peer sent, as it is stored here",
   "packages/storage/src/canonical-holding.ts": "which features are one, no record",
   "packages/storage/src/canonical-view.ts":
     "which features are one; a reader builds the canonical record of the members it may serve",
@@ -95,7 +94,6 @@ const FILES: Readonly<Record<string, string>> = {
     "the situation a vote names, of which the answer says nothing",
   "services/federation/src/archive.ts":
     "the archive's files, built without what is withheld and withdrawn with a use",
-  "services/federation/src/journal-streams.ts": "positions in the journal, no record",
   "services/federation/src/main.ts": "which peers anything is held of, no record",
   "services/federation/src/ops/admin.ts":
     "the operator's choice of origins and blocked peers, no record",
