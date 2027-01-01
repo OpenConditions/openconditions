@@ -185,7 +185,7 @@ export interface Reclaimed {
 const EVENTS_KEPT_DAYS = 37;
 
 /** Cap the number of short transactions per kind even on a fast database. */
-const MAX_HISTORY_BATCHES = 32;
+const MAX_BATCHES = 32;
 
 /**
  * How long a record stays after its own deadline. Its publisher says nothing
@@ -208,7 +208,7 @@ export async function reclaimReceived(
     now: string;
     batch?: number;
     origin?: string;
-    /** Background upkeep may start further history batches within this time. */
+    /** Background upkeep may start further batches of each kind within this time. */
     historyBudgetMs?: number;
   },
 ): Promise<Reclaimed> {
@@ -217,7 +217,12 @@ export async function reclaimReceived(
   const lapsedBefore = new Date(Date.parse(opts.now) - LAPSED_KEPT_SEC * 1000).toISOString();
   // Find only sources with reclaimable rows. Recheck under the source lock:
   // a walk or renewal may have made this membership current in the meantime.
-  const candidates = (db: postgres.Sql | Tx, origin: string | null, source: string | null) => db`
+  const candidates = (
+    db: postgres.Sql | Tx,
+    origin: string | null,
+    source: string | null,
+    limit: number,
+  ) => db`
     SELECT g.origin, g.source_id, m.ctid AS place
       FROM conditions.peer_member m
       JOIN conditions.peer_grant g ON g.ref = m.grant_ref
@@ -228,43 +233,36 @@ export async function reclaimReceived(
        AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding')
          OR CASE WHEN m.shared_version IS NOT NULL THEN m.expires_at
                  ELSE LEAST(d.valid_until, r.expires_at, d.expires_at) END < ${lapsedBefore}::timestamptz)
-     LIMIT ${batch - total.members}`;
-  const sources = await sql<{ origin: string; source_id: string }[]>`
-    SELECT DISTINCT origin, source_id FROM (${candidates(sql, opts.origin ?? null, null)}) c`;
-  for (const { origin, source_id: sourceId } of sources) {
-    if (total.members >= batch) break;
-    await sql.begin(async (tx) => {
-      await lockReceived(tx, origin, sourceId);
-      const rows = await tx<{ class: RecordClass; item: string }[]>`
+     LIMIT ${limit}`;
+  const removeMembers = async () => {
+    let members = 0;
+    const sources = await sql<{ origin: string; source_id: string }[]>`
+    SELECT DISTINCT origin, source_id FROM (${candidates(sql, opts.origin ?? null, null, batch)}) c`;
+    for (const { origin, source_id: sourceId } of sources) {
+      if (members >= batch) break;
+      await sql.begin(async (tx) => {
+        await lockReceived(tx, origin, sourceId);
+        const rows = await tx<{ class: RecordClass; item: string }[]>`
         DELETE FROM conditions.peer_member WHERE ctid IN (
-          SELECT place FROM (${candidates(tx, origin, sourceId)}) c)
+          SELECT place FROM (${candidates(tx, origin, sourceId, batch - members)}) c)
         RETURNING class, item::text AS item`;
-      const left = new Map<RecordClass, number[]>();
-      for (const row of rows) {
-        const items = left.get(row.class) ?? [];
-        items.push(Number(row.item));
-        left.set(row.class, items);
-      }
-      total.records += await dropOrphans(tx, left);
-      total.members += rows.length;
-    });
-  }
+        const left = new Map<RecordClass, number[]>();
+        for (const row of rows) {
+          const items = left.get(row.class) ?? [];
+          items.push(Number(row.item));
+          left.set(row.class, items);
+        }
+        total.records += await dropOrphans(tx, left);
+        members += rows.length;
+      });
+    }
+    return { count: members };
+  };
   const eventsBefore = new Date(Date.parse(opts.now) - EVENTS_KEPT_DAYS * 86_400_000).toISOString();
   const closedBefore = new Date(Date.parse(opts.now) - ENDED_GRANT_TOLD_SEC * 1000).toISOString();
-  // Each statement commits separately. Give every kind one turn even if
-  // another uses the time allowance, and never rescan an exhausted kind.
-  const until = performance.now() + (opts.historyBudgetMs ?? 0);
-  const drain = async (remove: () => Promise<{ count: number }>) => {
-    let count = 0;
-    for (let turn = 0; turn < MAX_HISTORY_BATCHES; turn++) {
-      const removed = await remove();
-      count += removed.count;
-      if (removed.count < batch || performance.now() >= until) break;
-    }
-    return count;
-  };
-  total.events = await drain(
-    () => sql`
+  const tasks = {
+    members: removeMembers,
+    events: () => sql`
     DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
       SELECT e.ctid FROM conditions.peer_event e
         JOIN conditions.peer_grant g ON g.ref = e.grant_ref
@@ -274,19 +272,15 @@ export async function reclaimReceived(
            OR (g.state = 'closed' AND (g.reason = ANY(${[...PURGED_REASONS]}::text[])
              OR g.closed_at < ${closedBefore})))
        LIMIT ${batch} FOR UPDATE OF e SKIP LOCKED))`,
-  );
-  total.marks = await drain(
-    () => sql`
+    marks: () => sql`
     DELETE FROM conditions.peer_mark WHERE ctid = ANY(ARRAY(
       SELECT m.ctid FROM conditions.peer_mark m JOIN conditions.peer_grant g ON g.ref = m.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
          AND (g.state = 'closed' OR m.mark_revision <> g.mark_revision OR m.version <= g.base_version)
        LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
-  );
-  // A projection may have only gaps. Keep them with their cursor across
-  // an ordinary release, and drain them at the same pace as events.
-  total.gaps = await drain(
-    () => sql`
+    // A projection may have only gaps. Keep them with their cursor across
+    // an ordinary release, and drain them at the same pace as events.
+    gaps: () => sql`
     DELETE FROM conditions.peer_event_gap WHERE ctid = ANY(ARRAY(
       SELECT e.ctid FROM conditions.peer_event_gap e JOIN conditions.peer_grant g ON g.ref = e.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
@@ -294,7 +288,20 @@ export async function reclaimReceived(
            OR (g.state = 'closed' AND (g.reason = ANY(${[...PURGED_REASONS]}::text[])
              OR g.closed_at < ${closedBefore})))
        LIMIT ${batch} FOR UPDATE OF e SKIP LOCKED))`,
-  );
+  };
+  // Give every kind one turn, then alternate full batches while time remains.
+  // Never budget a larger transaction or revisit a kind that ran out of work.
+  const until = performance.now() + (opts.historyBudgetMs ?? 0);
+  const pending = new Set(Object.keys(tasks) as (keyof typeof tasks)[]);
+  for (let turn = 0; pending.size && turn < MAX_BATCHES; turn++) {
+    for (const kind of pending) {
+      if (turn > 0 && performance.now() >= until) break;
+      const { count } = await tasks[kind]();
+      total[kind] += count;
+      if (count < batch) pending.delete(kind);
+    }
+    if (performance.now() >= until) break;
+  }
   // Keep the erasure cursor until the last control page, even if an earlier
   // page erased every body. Never cascade an unbounded set of children.
   const grants = await sql`

@@ -520,6 +520,11 @@ describe("a walk", () => {
       records: 100,
     });
     expect(await sameAs("situation", EVENTS)).toBe(1);
+    expect(
+      await reclaimReceived(b.sql, { now: clock.now, batch: 1000, historyBudgetMs: 30_000 }),
+    ).toMatchObject({ members: 4801, records: 4801 });
+    expect(await count(b, "peer_member")).toBe(1);
+    expect(await sameAs("situation", EVENTS)).toBe(1);
   });
 
   it("hides a scope that became empty at once", async () => {
