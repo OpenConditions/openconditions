@@ -112,7 +112,9 @@ export async function runSegmentRebuild(
     if (regions.length === 0) throw new Error("SEGMENT_REGIONS is empty");
     return deps.steps?.importOsmRoads ? deps.steps.importOsmRoads(sql) : importOsmRoads(sql, roads);
   }
-  const buildStep = deps.steps?.buildSegments ?? ((s: Sql) => buildSegments(s, deps.now));
+  const buildStep =
+    deps.steps?.buildSegments ??
+    ((s: Sql) => buildSegments(s, deps.now, { beforeBatch: deps.beforeBatch }));
   const encodeStep = deps.steps?.encodeSegmentOpenlr ?? ((s: Sql) => encodeSegmentOpenlr(s));
   const matchStep =
     deps.steps?.matchSensors ??

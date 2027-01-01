@@ -17,6 +17,7 @@ import { deploymentSetting } from "../credentials/deployment.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { graphIds } from "./graph-batches.js";
 import { loadHighwayClasses, overpassHighwayRegex } from "./highway-classes.js";
 import { pbfToWays } from "./osmium.js";
 
@@ -439,7 +440,10 @@ export async function importOsmRoads(
             );
           }
         }
-        await tx`DELETE FROM conditions.osm_road WHERE region = ${region.id}`;
+        for await (const ids of graphIds(tx, { region: region.id }, deps.beforeBatch)) {
+          await tx`DELETE FROM conditions.osm_road WHERE region = ${region.id}
+                   AND way_id = ANY(${ids}::bigint[])`;
+        }
         for await (const batch of batches) {
           await deps.beforeBatch?.(tx);
           await tx`

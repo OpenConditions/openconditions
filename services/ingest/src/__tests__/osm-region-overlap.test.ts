@@ -5,6 +5,7 @@ import type { OsmWay } from "@openconditions/road-network";
 import { expect, test } from "vitest";
 import { NoRoom, StorageGuard } from "../capacity/guard.js";
 import { importOsmRoads, withStagedRoads } from "../pipeline/osm-import.js";
+import { buildSegments } from "../pipeline/segment-build.js";
 
 const way = (wayId: number): OsmWay => ({
   wayId,
@@ -18,8 +19,14 @@ const way = (wayId: number): OsmWay => ({
 async function swap(ways: OsmWay[], previous: number) {
   const inserted: unknown[] = [];
   let deleted = false;
+  let fetched = false;
   const tx = Object.assign(
     async (sql: TemplateStringsArray) => {
+      if (sql[0]?.includes("FETCH")) {
+        if (fetched || !previous) return [];
+        fetched = true;
+        return [{ id: "1" }];
+      }
       if (sql[0]?.includes("DELETE FROM")) deleted = true;
       return [{ count: previous }];
     },
@@ -44,6 +51,32 @@ test("a region sends one row per way to its upsert, using the last extract's att
   const { result, inserted } = await swap([way(1), { ...way(1), name: "updated" }], 1);
   expect(result.imported).toBe(1);
   expect(inserted).toEqual([expect.objectContaining({ way_id: 1, name: "updated" })]);
+});
+
+test("rechecks the segment build inside a region before a second batch can write", async () => {
+  const writes: string[] = [];
+  let fetches = 0,
+    checks = 0;
+  const tx = async (sql: TemplateStringsArray) => {
+    const query = sql.join(" ");
+    if (query.includes("FETCH")) return ++fetches > 2 ? [] : [{ id: String(fetches) }];
+    if (query.includes("DELETE FROM")) writes.push("delete");
+    if (query.includes("INSERT INTO")) writes.push("insert");
+    return Object.assign([], { count: 1 });
+  };
+  await expect(
+    buildSegments(
+      { begin: (work: (sql: typeof tx) => Promise<void>) => work(tx) } as never,
+      () => new Date(0).toISOString(),
+      {
+        region: "border",
+        beforeBatch: async () => {
+          if (++checks === 2) throw new NoRoom("storage withdrawn");
+        },
+      },
+    ),
+  ).rejects.toThrow(NoRoom);
+  expect(writes).toEqual(["delete", "insert"]);
 });
 test("duplicate ways in separate batches cannot hide undercoverage", async () => {
   const ways = Array.from({ length: 1000 }, (_, i) => way(i + 1));
