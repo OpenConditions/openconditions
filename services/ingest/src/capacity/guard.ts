@@ -247,7 +247,7 @@ export class StorageGuard {
     }));
   }
 
-  /** A synchronous optional stream must reserve its whole allowance before opening. */
+  /** An optional stream must reserve its whole allowance before opening. */
   captureRoom(): number {
     const room = this.#rooms.get("raw");
     return room ? Math.max(0, Math.floor(room.free - BEGINS.tight * room.reserve)) : 0;

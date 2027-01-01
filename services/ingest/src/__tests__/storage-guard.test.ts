@@ -1,6 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { digestPayload } from "@openconditions/ingest-framework";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NoRoom,
@@ -18,7 +20,9 @@ import { FeedStatusStore } from "../feed-status.js";
 import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
 import type { RunResult } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
+import { throughTee } from "../pipeline/teed-body.js";
 import type { RawArchive } from "../raw/archive.js";
+import { archivingTee } from "../raw/stream-tee.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
@@ -203,6 +207,63 @@ it("aborts every request of a fan-out if a streaming storage recheck fails", asy
 });
 
 describe("a raw file", () => {
+  it("bounds each simultaneous capture and drops a failed sink without losing the digest", async () => {
+    rooms = { raw: { free: 8 * GB, reserve: GB } };
+    await guard.look();
+    const body = Buffer.alloc(512 * 1024, 17);
+    const indexed: string[] = [];
+    let queued = 0,
+      peak = 0;
+    const guarded = guardedArchive(
+      {
+        capture: async () => {},
+        writer: async (meta) => ({
+          async write(chunk) {
+            queued += chunk.length;
+            peak = Math.max(peak, queued);
+            await new Promise<void>((done) => setImmediate(done));
+            queued -= chunk.length;
+            if (meta.tier === "reference") throw new Error("capture withdrawn");
+          },
+          async commit() {
+            indexed.push(meta.tier);
+            return { created: true, storageKey: "key", bytesStored: 1 };
+          },
+          async abort() {},
+        }),
+        async finish(_meta, writer, digest) {
+          if (digest) await writer.commit(digest.sha256);
+          else await writer.abort();
+        },
+      },
+      guard,
+    );
+    await Promise.all(
+      (["reference", "observation"] as const).map(async (tier) => {
+        const tee = await archivingTee(guarded, {
+          sourceId: "nl-ndw-flow",
+          tier,
+          fetchedAt: new Date(),
+          fetchId: 1,
+        })(tier);
+        const result = await throughTee(
+          tee,
+          async () => Readable.from([body]),
+          async (chunks) => {
+            let bytes = 0;
+            for await (const chunk of chunks) bytes += chunk.length;
+            return bytes;
+          },
+        );
+        expect(result).toEqual({ result: body.length, payload: digestPayload(tier, body) });
+      }),
+    );
+    expect(peak).toBeLessThanOrEqual(2 * 65536);
+    expect(queued).toBe(0);
+    expect(indexed).toEqual(["observation"]);
+    await guard.look();
+    expect(guard.captureRoom()).toBe(6 * GB);
+  });
   it("shares the archive volume while capturing and releases even a failed write", async () => {
     const volume = { free: 300_000, reserve: 100_000, volume: "same-device" };
     rooms = { raw: volume, archive: volume };

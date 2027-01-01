@@ -32,7 +32,8 @@ export function archivingTee(
     return {
       tee,
       finish: async (ok) => {
-        if (writer) await archive.finish(full, writer, ok ? tee.digest() : undefined);
+        if (writer)
+          await archive.finish(full, writer, ok && !tee.captureFailed ? tee.digest() : undefined);
       },
     };
   };

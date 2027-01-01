@@ -185,8 +185,8 @@ describe("raw payload capture", () => {
           return {
             ...writer,
             write(chunk) {
-              writer.write(chunk);
               written += chunk.length;
+              return writer.write(chunk);
             },
           };
         },
