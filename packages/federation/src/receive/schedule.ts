@@ -89,17 +89,20 @@ export const OVERHEADS: Overheads = {
   waitingPages: 0,
 };
 
-const fixedDelay = (o: Overheads) =>
-  SETTLE_SEC + o.skewSec + o.jitterSec + o.serviceSec + o.roundTripSec * (2 + o.waitingPages);
+const landingDelay = (o: Overheads) =>
+  o.skewSec + o.serviceSec + o.roundTripSec * (2 + o.waitingPages);
+
+// A lost answer times out, waits two seconds and a timer tick, then the
+// successful check may need to interrupt one outstanding page.
+const retryDelay = (o: Overheads) => CONTROL_TIMEOUT_MS / 1000 + 3 + o.roundTripSec;
+const fixedDelay = (o: Overheads) => SETTLE_SEC + o.jitterSec + landingDelay(o);
 
 /**
  * The longest a poll's word takes to reach a reader when its first check just
  * missed it and the answer to the second was lost.
  */
 export const worstDelaySec = (slotSec: number, o: Overheads = OVERHEADS): number =>
-  // The retry slot also has to fit a two-second retry, a timer tick, one
-  // outstanding page and the changed page itself.
-  slotSec + Math.max(slotSec, 3 + CONTROL_TIMEOUT_MS / 1000 + o.roundTripSec) + fixedDelay(o);
+  slotSec + Math.max(slotSec, o.roundTripSec + retryDelay(o)) + fixedDelay(o);
 
 /**
  * A change behind the last scan must still be covered, even after restart.
@@ -128,6 +131,8 @@ export interface GrantClock {
 
 export interface NextCheck {
   at: number;
+  /** Maximum spread still leaving the retry strictly inside the deadline. */
+  jitterSec: number;
   /** How long until the check after that, while the poll waited for does not show. */
   slotSec: number;
   /** Whether a lost answer still leaves the records standing until they are renewed. */
@@ -144,24 +149,29 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
   if (clock.cadenceSec <= 0 || clock.polledAt === null) {
     return {
       at: soonest(now + UNPOLLED_SEC * 1000, clock.boundary),
+      jitterSec: o.jitterSec,
       slotSec: UNPOLLED_SEC,
       keepsDeadline: clock.deadline === null || clock.deadline > now,
     };
   }
-  const expected = clock.polledAt + (clock.cadenceSec + SETTLE_SEC) * 1000;
-  const margin =
-    clock.deadline === null
-      ? null
-      : (clock.deadline - Math.max(now, clock.polledAt + clock.cadenceSec * 1000)) / 1000;
+  const poll = clock.polledAt + clock.cadenceSec * 1000;
+  const expected = poll + SETTLE_SEC * 1000;
+  const margin = ((clock.deadline ?? Infinity) - poll) / 1000;
   const relaxed = Math.min(MAX_QUIET_SEC, Math.max(15, clock.cadenceSec / 4));
-  const slotSec =
-    margin === null
-      ? relaxed
-      : Math.min(relaxed, Math.max(MIN_SLOT_SEC, Math.ceil((margin - fixedDelay(o)) / 2) - 1));
+  const slotSec = Math.min(
+    relaxed,
+    Math.max(MIN_SLOT_SEC, Math.ceil((margin - fixedDelay(o)) / 2) - 1),
+  );
+  const at = soonest(expected > now ? expected : now + slotSec * 1000, clock.boundary);
+  // Admission must fit a full poll cycle. Once the first check has missed,
+  // its elapsed time is already in 'at'. Reserve only the loss and landing
+  // after the next request, shortening its jitter if necessary.
+  const left = ((clock.deadline ?? Infinity) - at) / 1000 - retryDelay(o) - landingDelay(o);
   return {
-    at: soonest(expected > now ? expected : now + slotSec * 1000, clock.boundary),
+    at,
+    jitterSec: Math.min(o.jitterSec, Math.max(0, Math.ceil(left) - 1)),
     slotSec,
-    keepsDeadline: margin === null || worstDelaySec(slotSec, o) < margin,
+    keepsDeadline: worstDelaySec(slotSec, o) < margin && left > 0,
   };
 }
 

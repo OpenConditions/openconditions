@@ -23,7 +23,7 @@ describe("the latency model of a source polled every 120 s whose records stand 1
     ["a check every 30 s", 30, OVERHEADS, -42],
     ["a check every 10 s", 10, OVERHEADS, -2],
     ["a check every 10 s behind a whole transfer", 10, { ...OVERHEADS, waitingPages: 456 }, -914],
-    ["a check every 10 s over a slow line", 10, { ...OVERHEADS, roundTripSec: 4 }, -6],
+    ["a check every 10 s over a slow line", 10, { ...OVERHEADS, roundTripSec: 4 }, -9],
   ])("leaves %s", (_what, slot, overheads, left) => {
     expect(margin - worstDelaySec(slot, overheads)).toBeCloseTo(left, 6);
   });
@@ -34,8 +34,15 @@ describe("the latency model of a source polled every 120 s whose records stand 1
     expect(first.at).toBe(sec(123));
     expect(first).toMatchObject({ keepsDeadline: true });
     expect(first.slotSec).toBe(8);
-    // The poll does not show: the next check comes a slot later.
-    expect(nextCheck(clock, sec(130)).at).toBeCloseTo(sec(130 + first.slotSec), 0);
+    // The poll commits just after the check. Even its latest response
+    // (two seconds of jitter and a two-second round trip) leaves one retry.
+    for (const elapsed of [123, 125, 127]) {
+      const retry = nextCheck(clock, sec(elapsed));
+      expect(retry).toMatchObject({ at: sec(elapsed + 8), keepsDeadline: true });
+      // Lost answer, retry wait, timer tick, check, preemption, page, service and skew.
+      expect(retry.at + retry.jitterSec * 1000 + 44_000).toBeLessThan(sec(180));
+    }
+    expect(nextCheck(clock, sec(128)).keepsDeadline).toBe(false);
   });
 
   it("says when a deadline cannot be kept, and still never asks more than every 8 s", () => {

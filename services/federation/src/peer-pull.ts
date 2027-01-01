@@ -90,9 +90,6 @@ const REFUSED_RETRY_MS = 10 * 60_000;
 /** The same for one not held for a reason of this instance's own, or of which nothing is published yet. */
 const UNHELD_RETRY_MS = 60_000;
 
-/** Checks and waits are spread by up to this much, so many receivers do not ask at once. */
-const JITTER_MS = 2000;
-
 export interface PullDeps {
   sql: postgres.Sql;
   controlSql?: postgres.Sql;
@@ -663,7 +660,7 @@ export class PeerPull {
     }
     this.#due.set(
       grant.ref,
-      Math.min(next.at + this.#random() * JITTER_MS, now + MAX_QUIET_SEC * 1000),
+      Math.min(next.at + this.#random() * next.jitterSec * 1000, now + MAX_QUIET_SEC * 1000),
     );
   }
 

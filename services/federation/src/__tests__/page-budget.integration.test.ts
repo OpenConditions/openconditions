@@ -3,6 +3,7 @@
  * pages wait for the budget, and nothing else waits with them.
  */
 
+import { listSituations, type QueryRunner } from "@openconditions/core";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
@@ -31,7 +32,8 @@ const WANTED = 11;
 const CHECK_SEC = 130;
 
 let ahead = 0;
-const clock = { now: () => new Date(Date.now() + ahead * 1000).toISOString() };
+let startAt: number | undefined;
+const clock = { now: () => new Date((startAt ?? Date.now()) + ahead * 1000).toISOString() };
 let net: Network;
 let a: Service;
 let b: Service;
@@ -41,6 +43,7 @@ let asked: { path: string; status: number }[];
 beforeEach(async () => {
   net = new Network();
   ahead = 0;
+  startAt = undefined;
   asked = [];
   const [pa, pb] = await Promise.all([prepare(A), prepare(B)]);
   const policyForTier = () => ({ inbox: 100, read: 100, walk: WALKS, control: 60 });
@@ -287,6 +290,72 @@ it("releases a selection that cannot survive a single lost check", async () => {
     await b.sql`SELECT ref FROM conditions.peer_grant WHERE state='closed' AND reason='released'`,
   ).toHaveLength(WALKS);
   expect(b.log.some((line) => line.includes("cannot survive one lost answer"))).toBe(true);
+});
+
+it("keeps a warning through ten just-missed polls and a lost reply, then lets it lapse", async () => {
+  const started = Date.now();
+  startAt = started;
+  const pull = b.pull(A, [{ selection: { source: EVENTS, coverage: { situation: "current" } } }]);
+  const reader: QueryRunner = {
+    execute: async <T>(query: string, params: unknown[] = []) =>
+      (await b.sql.unsafe(query, params as never[])) as unknown as T,
+  };
+  const warning = situationDraft("warning");
+  const publish = async (index: number) => {
+    // The upstream poll is on time. Publication finishes just after our check.
+    const at = new Date(started + index * 120_000).toISOString();
+    const expiresAt = new Date(Date.parse(at) + 180_000).toISOString();
+    await poll(a, EVENTS, at, {
+      situations: [{ ...warning, freshness: { fetchedAt: at, expiresAt } }],
+    });
+    return expiresAt;
+  };
+  const visible = async (until?: string) => {
+    const rows = await b.sql`SELECT expires_at FROM conditions.peer_situations(${clock.now()})`;
+    expect(rows).toEqual(until ? [{ expires_at: new Date(until) }] : []);
+    const { records } = await listSituations(reader, {
+      scope: "public",
+      at: new Date(clock.now()),
+      limit: 10,
+    });
+    expect(records.map((r) => r["id"])).toEqual(until ? [warning.id] : []);
+    if (until) expect(records[0]?.["freshness"]).toMatchObject({ expiresAt: until });
+  };
+  let until = await publish(0);
+  let wait = await pull.round(known());
+  expect(wait).toBe(123_000);
+  await visible(until);
+  for (let i = 1; i < 10; i++) {
+    pull.deps.random = () => (i % 3) / 2;
+    ahead += wait / 1000;
+    const retry = await pull.round(known());
+    await visible(until);
+    expect(retry).toBeGreaterThanOrEqual(8000);
+    expect(retry).toBeLessThanOrEqual(10_000);
+    ahead++;
+    const next = await publish(i);
+    ahead += retry / 1000 - 1;
+    if (i === 5) {
+      net.tamper = async ({ path }) => {
+        if (path === "/peer/checks") throw new Error("reply lost");
+        return undefined;
+      };
+      const afterLoss = await pull.round(known());
+      expect(afterLoss).toBe(2000);
+      await visible(until);
+      ahead += afterLoss / 1000;
+      net.tamper = undefined;
+    }
+    wait = await pull.round(known());
+    until = next;
+    await visible(until);
+  }
+  ahead = (Date.parse(until) - started) / 1000 - 1;
+  await visible(until);
+  ahead++;
+  await visible();
+  await pull.round(known());
+  expect(await walked()).toBe(0);
 });
 
 it("suspends coverage when the peer paces controls past the quiet limit", async () => {
