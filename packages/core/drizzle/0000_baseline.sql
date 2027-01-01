@@ -1421,6 +1421,7 @@ CREATE TABLE "conditions"."source_status" (
 	"accepted_offers_at" timestamp with time zone,
 	"accepted_records_at" timestamp with time zone,
 	"accepted_readings_cadence_sec" integer,
+	"accepted_readings_freshness_window_sec" integer,
 	"accepted_offers_cadence_sec" integer,
 	"accepted_records_cadence_sec" integer,
 	"accepted_cadence_sec" integer,
@@ -1544,6 +1545,7 @@ CREATE TABLE "conditions"."source" (
 	"effective_since" timestamp with time zone DEFAULT now() NOT NULL,
 	"withheld" text[] GENERATED ALWAYS AS (array_remove(ARRAY[CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' THEN 'read' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'share' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,retain}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'copy' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,derive}' = 'no' THEN 'derive' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{permissions,derive}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'share_derived' END, CASE WHEN "effective_policy" #>> '{permissions,retain}' = 'no' THEN 'keep' END]::text[], NULL)) STORED NOT NULL,
 	"copy_withheld_since" timestamp with time zone,
+	"pending_removal" jsonb,
 	"fusion_withheld" text[],
 	"fusion_tier" text,
 	"fusion_licenses" text,
@@ -1727,9 +1729,12 @@ CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld
 CREATE VIEW "conditions"."source_evidence" AS (
     SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
            COALESCE(s.accepted_readings_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(1800, 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
+             + make_interval(secs => GREATEST(1800,
+                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
            COALESCE(s.accepted_offers_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,
+             + make_interval(secs => GREATEST(3600,
+                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,
            COALESCE(s.accepted_records_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until
+             + make_interval(secs => GREATEST(3600,
+                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until
       FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL);

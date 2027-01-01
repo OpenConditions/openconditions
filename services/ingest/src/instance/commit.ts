@@ -17,6 +17,7 @@ import {
   writeApprovals,
 } from "../acquisition/stored.js";
 import { knownCommit } from "../authority/known-commit.js";
+import { queueRemoval } from "../capacity/selection-cleanup.js";
 import { dependenciesOf } from "../releases/dependencies.js";
 import { storedTrust, storeRelease } from "../releases/store.js";
 import { decisionExpiry, readTrustRoot, verifiedOffers } from "../releases/trust.js";
@@ -229,6 +230,15 @@ export async function commitPrepared(
     const policies = movedPolicies(stored, next);
     await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);
     await writeApprovals(tx, approvals);
+    const previous = new Map(prepared.before?.catalog.feeds.map((feed) => [feed.id, feed.outputs]));
+    let removing = false;
+    for (const [id, approval] of approvals) {
+      const feed = selection.reviewable.get(id)?.feed;
+      if (approval.review === null || !feed?.outputs) continue;
+      const had = stored.approvals.get(id)?.review ? previous.get(id) : undefined;
+      if (had?.every((output) => feed.outputs?.includes(output))) continue;
+      if (await queueRemoval(tx, feed)) removing = true;
+    }
     const configured = { ...configuration, release: release.digest };
     await writeConfiguration(tx, before, {
       ...configured,
@@ -246,7 +256,8 @@ export async function commitPrepared(
     }
     const advanced = await advanceInstanceRevision(tx, {
       expected: revision.revision,
-      restricts: policies.some(([, step]) => step.tightened),
+      // An archive started before removal cannot become a new export afterwards.
+      restricts: removing || policies.some(([, step]) => step.tightened),
     });
     const decision = await recordDecision(
       tx,

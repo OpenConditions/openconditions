@@ -341,7 +341,7 @@ it("keeps a retained part on the cadence that confirmed it when another part slo
       { cadenceSec, slowestCadenceSec: cadenceSec },
     );
   const at = "2026-09-11T10:00:00.000Z";
-  await confirm(at, 120, { readings: at, records: at });
+  await confirm(at, 120, {});
   const evidence = async () =>
     (
       await sql`SELECT readings_until,records_until,offers_until FROM conditions.source_evidence WHERE source=${source}`
@@ -364,10 +364,14 @@ it("does not renew the entire part on a partial or rejected publication", async 
       attemptAt: at,
       freshnessWindowSec: 900,
       outcome: "validated_unchanged",
-      answered: { records: at },
+      answered: {},
     },
     { cadenceSec: 120, slowestCadenceSec: 120 },
   );
+  const [before] =
+    await sql`SELECT records_until, records_until = polled_at + interval '1 hour' AS fresh
+    FROM conditions.source_evidence WHERE source=${source}`;
+  expect(before?.fresh).toBe(true);
   for (const outcome of ["partial", "changed"] as const) {
     const later = "2026-09-11T10:05:00.000Z";
     await recordPoll(
@@ -378,7 +382,7 @@ it("does not renew the entire part on a partial or rejected publication", async 
         freshnessWindowSec: 900,
         outcome,
         networkValidated: true,
-        answered: { records: later },
+        answered: {},
         publication: {
           activeEvents: 1,
           rowCount: 1,
@@ -392,6 +396,6 @@ it("does not renew the entire part on a partial or rejected publication", async 
     );
     const [accepted] =
       await sql`SELECT records_until FROM conditions.source_evidence WHERE source=${source}`;
-    expect(accepted?.records_until).toEqual(new Date("2026-09-11T11:00:00.000Z"));
+    expect(accepted?.records_until).toEqual(before!.records_until);
   }
 });

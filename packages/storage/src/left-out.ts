@@ -35,11 +35,11 @@ export interface RemovedCounts {
   readings: number;
   situations: number;
   features: number;
-  /** Series that lost their history and stay. */
+  /** Samples and summaries deleted from series that stay. */
   histories: number;
 }
 
-/** Rows one transaction takes: a poll of the source waits for no more than that. */
+/** Rows one transaction takes before yielding the source lock. */
 const BATCH = 1000;
 
 /** What sealing added to a stored record, which a draft does not state. */
@@ -62,16 +62,17 @@ function draftOf(record: Rec): Rec {
  * its readings with their history, the situations derived from them, the
  * components of its sites, and the history of the readings that stay. What stays
  * keeps its identity, its clocks and its own history. In batches, each one
- * publication, so a peer learns of every one and a poll never waits for all of
- * it; begun again it finds what is left. It ends early, having said so by what it
- * counted, once the selection is another one.
+ * publication, so a peer learns of every one. A superseded decision ends
+ * the run without claiming completion, even after a full batch. A later run
+ * finds what is left.
  */
 export async function removeLeftOut(
   sql: postgres.Sql,
   sourceId: string,
   left: LeftOutRecords,
   opts: RemoveLeftOutOptions,
-): Promise<RemovedCounts> {
+): Promise<{ complete: boolean; removed: RemovedCounts }> {
+  let complete = true;
   const removed: RemovedCounts = { readings: 0, situations: 0, features: 0, histories: 0 };
   /** Runs `step` on batches until one comes back short. */
   const inBatches = async (
@@ -79,15 +80,20 @@ export async function removeLeftOut(
   ): Promise<number> => {
     let after = "";
     let total = 0;
-    for (;;) {
+    while (complete) {
       const keys = (await sql.begin(async (tx) => {
         const publication = await openSourcePublication(tx, [sourceId]);
-        return (await opts.stands(tx)) ? step(publication, after) : [];
-      })) as readonly string[];
+        return (await opts.stands(tx)) ? step(publication, after) : null;
+      })) as readonly string[] | null;
+      if (keys === null) {
+        complete = false;
+        break;
+      }
       total += keys.length;
-      if (keys.length < BATCH) return total;
+      if (keys.length < BATCH) break;
       after = keys.at(-1) as string;
     }
+    return total;
   };
 
   if (left.properties.size > 0 || left.components) {
@@ -146,11 +152,14 @@ export async function removeLeftOut(
          ORDER BY series_id LIMIT ${BATCH}`;
       const ids = rows.map(({ id }) => id);
       await removeDerived(tx, ids, { readings: false });
-      if ((await deleteSeriesHistory(tx, ids)) > 0) removed.histories += ids.length;
+      removed.histories += await deleteSeriesHistory(tx, ids);
+      await tx`
+        UPDATE conditions.observation_latest SET retention_days = NULL
+         WHERE series_id = ANY(${ids}::bigint[]) AND retention_days IS NOT NULL`;
       return ids;
     });
   }
-  return removed;
+  return { complete, removed };
 }
 
 /** Deletes one batch of the readings left out, with their history, and has the fused rows follow. */

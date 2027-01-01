@@ -155,7 +155,9 @@ function outputLines({ kept, adds, removes, ends, peers, stored }: OutputsPrevie
       "removes",
       removes.length > 0
         ? `${removes.join(", ")}: out of the API, history, later exports and peers` +
-            (stored ? ` (${stored.readings} readings, ${stored.situations} situations)` : "")
+            (stored
+              ? ` (${stored.readings} latest readings, ${stored.situations} derived situations)`
+              : "")
         : undefined,
     ),
     ...ends.flatMap((what) => line("ends", what)),

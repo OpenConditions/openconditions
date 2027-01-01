@@ -1,6 +1,6 @@
 import type { RevisionedClass } from "./db/record-schema.js";
 import { EVIDENCE, NOT_ERASED, withEvidence } from "./db/records.js";
-import { carriedClause } from "./live-rows.js";
+import { carriedClause, selectionSettled } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { ownOriginClause } from "./received.js";
 
@@ -18,7 +18,8 @@ export async function readOwnRecord(
 ): Promise<Record<string, unknown> | undefined> {
   const [row] = await db.execute<Record<string, unknown>[]>(
     `SELECT record${EVIDENCE[cls]} FROM conditions.${cls} t
-      WHERE t.id = $1 AND ${NOT_ERASED} AND ${carriedClause(cls, "t", "$2")} AND ${ownOriginClause("t")}`,
+      WHERE t.id = $1 AND ${NOT_ERASED} AND ${carriedClause(cls, "t", "$2")} AND ${ownOriginClause("t")}
+        AND ${selectionSettled("t")}`,
     [id, at.toISOString()],
   );
   return row === undefined ? undefined : withEvidence(row);

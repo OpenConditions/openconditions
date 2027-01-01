@@ -151,12 +151,19 @@ describe("a use withdrawn by the catalogue", () => {
     const { revision, restrictedRevision } = await readInstanceRevision(sql);
     expect(restrictedRevision).toBe(revision);
 
-    // The change that goes through spends nothing more and ends the one copy peers hold.
+    // The journal closes the copy once. Peers learn of the denial through their grants.
     await start(keep, narrow);
     expect((await readApprovals(sql)).get(FEED)).toMatchObject({ epoch: 1, review: null });
     await reconcileFederation(sql);
-    expect((await shared(cursor)).operations).toEqual(["delete"]);
-    expect((await shared()).operations).toEqual(["delete"]);
+    expect(
+      await sql`SELECT operation FROM conditions.federation_outbox
+      WHERE source_id = ${FEED} AND operation = 'delete'`,
+    ).toHaveLength(1);
+    // Even the delete would reveal a restricted identifier on the public outbox.
+    const next = await shared(cursor);
+    expect(next.operations).toEqual([]);
+    expect(next.cursor).not.toEqual(cursor);
+    expect((await shared()).operations).toEqual([]);
   });
 
   it("does not come back with an older catalogue, nor with an ordinary review", async () => {

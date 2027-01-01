@@ -527,7 +527,8 @@ BEGIN
       AND sp.expires_at > statement_timestamp()
       AND conditions.flow_public_licenses(sp.permission_licenses)
       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-        WHERE scope_source.id = ANY(sp.contributing) AND scope_source.withheld @> '{share_derived}')
+        WHERE scope_source.id = ANY(sp.contributing)
+          AND (scope_source.pending_removal IS NOT NULL OR scope_source.withheld @> '{share_derived}'))
     WHERE s.min_zoom <= z AND s.geom && ST_Transform(bounds, 4326)
   ) t WHERE t.geom IS NOT NULL;
   RETURN COALESCE(mvt, ''::bytea);

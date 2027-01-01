@@ -93,7 +93,8 @@ async function journalPage(
  * since made the two agree again, those records are brought to the flag.
  * Toward the flag:
  *  - withheld, a delete is journalled for each record a peer may
- *    hold, so subscribers end their copies;
+ *    hold. The public outbox hides these identifiers while copies are withheld.
+ *    Subscribers learn of the denial through their grants;
  *  - open again, a create is journalled for each live record of the
  *    classes that have events.
  * Either way the source takes a version no earlier one can be compared with

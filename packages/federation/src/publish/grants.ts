@@ -182,7 +182,8 @@ async function loadPublishedSources(
            COALESCE((SELECT restricted_revision FROM conditions.instance_state), 0)::text AS restricted_revision,
            ARRAY(SELECT DISTINCT record_class FROM conditions.event_publication
                   WHERE source_id IN ('*', q.id)) AS journalled,
-           p.events_since, p.pending, p.withheld AS reflected, e.polled_at,
+           p.events_since, (p.pending OR s.pending_removal IS NOT NULL) AS pending,
+           p.withheld AS reflected, e.polled_at,
            e.cadence_sec AS polled_every_sec, e.readings_until, e.offers_until, e.records_until,
            EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored
       FROM unnest(${ids as string[]}::text[]) AS q(id)

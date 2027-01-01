@@ -1,9 +1,23 @@
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type PublisherContext, readCurrentPage, requestGrants } from "@openconditions/federation";
+import { productionRegistry } from "@openconditions/model-registry";
+import Fastify from "fastify";
+import { parquetReadObjects } from "hyparquet";
+import type postgres from "postgres";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { registerApiRoutes } from "../api/routes.js";
+import { removeUnselected, startSelectionCleanup } from "../capacity/selection-cleanup.js";
 import { StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
+import { previewLines } from "../ops/instance-text.js";
+import { buildDailyArchive } from "../pipeline/archive-build.js";
+import { admitWork, testAuthority } from "./helpers/authority.js";
+import { writeSiteReadings } from "./helpers/flow-series.js";
 import {
   IRVE,
   readers,
@@ -62,7 +76,10 @@ describe("selecting what is kept of a feed", () => {
           kept: ["speeds"],
           adds: [],
           removes: ["volumes", "overlays", "history"],
-          ends: [expect.stringContaining("free-flow speeds stay as last derived")],
+          ends: [
+            expect.stringContaining("derived free-flow speeds"),
+            expect.stringContaining("unknown"),
+          ],
           peers: [{ audience: "peer.example.org", gains: [], loses: ["volumes", "overlays"] }],
         },
       },
@@ -114,6 +131,204 @@ describe("selecting what is kept of a feed", () => {
       ...file,
       feeds: { [TMS]: { ...file.feeds[TMS] } },
     });
+  }, 60_000);
+});
+
+describe("removing previously selected outputs", () => {
+  const registry = productionRegistry();
+  const now = () => new Date().toISOString();
+  const deps = { registry, instanceId: "test.example.org", now };
+  const current = async () => (await readRoleView(t.ctx, "primary")).plan;
+  const select = (options: object) => t.apply({ feeds: { [TMS]: { options } } });
+  const narrow = { outputs: ["volumes"] };
+  const count = async (table: string) => {
+    const [row] = await t.sql`SELECT count(*)::int AS n FROM conditions.${t.sql(table)}`;
+    return row!.n;
+  };
+  const seed = async (n: number) => {
+    t = await instance();
+    await t.approve(TMS);
+    const at = now();
+    await writeSiteReadings(
+      t.sql,
+      TMS,
+      Array.from({ length: n }, (_, i) => ({
+        site: `site${i}`,
+        speed: 73,
+        at,
+        geometry: { type: "Point", coordinates: [24, 61] },
+      })),
+      at,
+    );
+    expect(await count("observation_latest")).toBe(n);
+    expect(await count("observation")).toBe(n);
+  };
+
+  it("resumes after the raw setting changes between batches of a removal", async () => {
+    await seed(1001);
+    await select(narrow);
+    const first = await current();
+    // Make the next real decision immediately after the first batch commits.
+    let changed = false;
+    const racing = new Proxy(t.sql, {
+      get(sql, key) {
+        if (key !== "begin") return Reflect.get(sql, key);
+        return async (run: (tx: postgres.TransactionSql) => Promise<unknown>) => {
+          const result = await sql.begin(run);
+          if (!changed) {
+            changed = true;
+            await select({ ...narrow, keepRaw: false });
+          }
+          return result;
+        };
+      },
+    });
+    expect(await removeUnselected(racing, first, deps)).toBe("superseded");
+    expect(await count("observation_latest")).toBe(1);
+    expect(await count("observation")).toBe(1);
+    const next = await current();
+    expect(next.approvals.get(TMS)?.execution).not.toBe(first.approvals.get(TMS)?.execution);
+    await startSelectionCleanup(t.sql, next, deps).done;
+    expect(await count("observation_latest")).toBe(0);
+    expect(await count("observation")).toBe(0);
+  }, 120_000);
+
+  it("does not mistake zero removed latest readings for no lost history", async () => {
+    await seed(1);
+    const historyOnly = { outputs: ["speeds", "volumes", "overlays"] };
+    const lines = previewLines(await preview(historyOnly)).join("\n");
+    expect(lines).toContain("0 latest readings");
+    expect(lines).toContain("raw samples, summaries and derived products removed is unknown");
+    await select(historyOnly);
+    await select({});
+    await startSelectionCleanup(t.sql, await current(), deps).done;
+    expect(await count("observation_latest")).toBe(1);
+    expect(await count("observation")).toBe(0);
+  }, 60_000);
+
+  it("resumes after reapproval, interruption and widening, once only", async () => {
+    await seed(1);
+    await select(narrow);
+    const first = await current();
+    await t.apply({ feeds: { [TMS]: null } });
+    expect(await removeUnselected(t.sql, first, deps)).toBe("superseded");
+    expect(await removeUnselected(t.sql, await current(), deps)).toBe("superseded");
+    expect(await count("observation_latest")).toBe(1);
+    // Restoring the same execution does not authorize the old worker.
+    await t.approve(TMS);
+    await select(narrow);
+    const restored = await current();
+    expect(restored.approvals.get(TMS)?.execution).toBe(first.approvals.get(TMS)?.execution);
+    expect(restored.approvals.get(TMS)?.epoch).not.toBe(first.approvals.get(TMS)?.epoch);
+    expect(await removeUnselected(t.sql, first, deps)).toBe("superseded");
+    await select({});
+    const wider = await current();
+    const stopped = AbortSignal.abort();
+    expect(await removeUnselected(t.sql, wider, { ...deps, signal: stopped })).toBe("superseded");
+    expect(await count("observation_latest")).toBe(1);
+    await startSelectionCleanup(t.sql, wider, deps).done;
+    expect(await count("observation_latest")).toBe(0);
+    expect(await count("observation")).toBe(0);
+    const at = now();
+    await writeSiteReadings(
+      t.sql,
+      TMS,
+      [
+        {
+          site: "new",
+          speed: 52,
+          at,
+          geometry: { type: "Point", coordinates: [24, 61] },
+        },
+      ],
+      at,
+    );
+    await startSelectionCleanup(t.sql, await current(), deps).done;
+    expect(await count("observation_latest")).toBe(1);
+    expect(await count("observation")).toBe(1);
+  }, 120_000);
+
+  it("keeps a pending removal out of the API, new archives, grants and widened polls", async () => {
+    await seed(1);
+    const app = Fastify();
+    registerApiRoutes(app, t.sql, { registry, now: () => new Date() });
+    const latest = async () =>
+      (await app.inject({ method: "GET", url: `/observations/latest?source=${TMS}` })).json()
+        .records;
+    const outputDir = await mkdtemp(join(tmpdir(), "oc-narrowing-"));
+    onTestFinished(() => rm(outputDir, { recursive: true, force: true }));
+    const archive = async (days: number) => {
+      const result = await buildDailyArchive(t.sql, {
+        outputDir,
+        keepNights: 3,
+        now: () => new Date(Date.now() + days * 86_400_000),
+      });
+      return result!.observation.path;
+    };
+    const archived = async (file: string) => {
+      const bytes = await readFile(file);
+      return parquetReadObjects({
+        file: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      });
+    };
+    const peer = "peer.example.org";
+    const ctx: PublisherContext = {
+      sql: t.sql,
+      key: t.ctx.secretsKey,
+      origin: deps.instanceId,
+      now,
+      offerTo: () => ({}),
+    };
+    try {
+      const answer = await requestGrants(ctx, peer, [
+        { source: TMS, coverage: { observation: "current" }, properties: ["traffic.speed"] },
+      ]);
+      const first = answer.results[0]!;
+      if (!("granted" in first)) throw new Error(JSON.stringify(first));
+      const { grant, generation, epoch } = first.granted;
+      const read = () =>
+        readCurrentPage(ctx, peer, {
+          type: "CurrentRequest",
+          protocol: answer.protocol,
+          origin: ctx.origin,
+          audience: peer,
+          grant,
+          generation,
+          epoch,
+          walk: crypto.randomUUID(),
+          page: 1,
+        });
+      const peerItems = async () => {
+        const response = await read();
+        if (!response.ok) throw new Error(JSON.stringify(response.refusal));
+        return response.value.page.intervals.flatMap(({ items }) => items);
+      };
+      expect(await latest()).toHaveLength(1);
+      const earlier = await archive(0);
+      expect(await archived(earlier)).toHaveLength(1);
+      expect(await peerItems()).toHaveLength(1);
+      await select(narrow);
+      // A second narrowing also removes volumes but cannot restore the earlier speeds.
+      await select({ outputs: ["speeds", "history", "overlays"] });
+      await select({});
+      const wider = await current();
+      expect(await latest()).toEqual([]);
+      expect(await archived(await archive(1))).toEqual([]);
+      expect(await read()).toMatchObject({ ok: false, refusal: { status: "pending" } });
+      const authority = await testAuthority(t.sql);
+      const admit = () =>
+        admitWork(authority, { feed: wider.bulk[0]!, purpose: "poll", at: now() });
+      expect(await admit()).toMatchObject({ refused: { reason: "busy" } });
+      await startSelectionCleanup(t.sql, wider, deps).done;
+      expect(await count("observation_latest")).toBe(0);
+      expect(await peerItems()).toEqual([]);
+      expect(await latest()).toEqual([]);
+      expect(await archived(await archive(2))).toEqual([]);
+      expect(await archived(earlier)).toHaveLength(1);
+      expect(await admit()).toHaveProperty("permit");
+    } finally {
+      await app.close();
+    }
   }, 60_000);
 });
 

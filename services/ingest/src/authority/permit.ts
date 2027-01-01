@@ -160,17 +160,26 @@ export function admitWorkIn(
     schedule: scheduleOf(feed),
     async grounds() {
       const [state] = await tx<
-        { approved: boolean; current: boolean; epoch: number; generation: number }[]
+        {
+          approved: boolean;
+          current: boolean;
+          removing: boolean;
+          epoch: number;
+          generation: number;
+        }[]
       >`
         SELECT p.review IS NOT NULL AND p.blocked IS NULL
                AND (${purpose === "baseline"} OR p.delegated = (${owner.role} = 'heavy'))
                AND conditions.source_is_own(p.source_id) AS approved,
                COALESCE(p.execution = ${executionDigest(feed)}
                         AND p.schedule = ${scheduleKey(feed)}, false) AS current,
+               EXISTS (SELECT 1 FROM conditions.source s
+                        WHERE s.id = p.source_id AND s.pending_removal IS NOT NULL) AS removing,
                p.epoch, p.generation
           FROM conditions.source_approval p WHERE p.source_id = ${feed.id}`;
       if (!state?.approved) return { reason: "not_approved" };
       if (!state.current) return { reason: "outdated" };
+      if (state.removing) return { reason: "busy" };
       return { epoch: state.epoch, generation: state.generation };
     },
   });
@@ -240,7 +249,7 @@ export function admitOperatorIn(
 
 /** What the work may be done on: what it is admitted under, or why it is not. */
 type Grounds =
-  { epoch: number | null; generation: number } | { reason: "not_approved" | "outdated" };
+  { epoch: number | null; generation: number } | { reason: "not_approved" | "outdated" | "busy" };
 
 interface OpenWork {
   sourceId: string;

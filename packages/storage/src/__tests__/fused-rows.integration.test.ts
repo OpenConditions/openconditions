@@ -246,6 +246,23 @@ describe("a refresh that finds nothing new", () => {
 });
 
 describe("a contributor's source going stale, or fresh again", () => {
+  test("a later catalogue answer cannot carry the stale winning price", async () => {
+    await sql`UPDATE conditions.source_status
+      SET accepted_readings_at = '2026-09-22T11:40:00Z', accepted_readings_cadence_sec = 300,
+          accepted_readings_freshness_window_sec = 900, accepted_freshness_window_sec = 3600
+      WHERE source = ${RESTRICTED}`;
+    try {
+      expect(await flips("2026-09-22T11:50:00Z", NOW)).toBe(1);
+      expect(amountOf(await fullE5())).toBe((priceOf("e5")["result"] as Rec)["amount"]);
+    } finally {
+      await sql`UPDATE conditions.source_status
+        SET accepted_readings_at = NULL, accepted_readings_cadence_sec = NULL,
+            accepted_readings_freshness_window_sec = NULL, accepted_freshness_window_sec = 900
+        WHERE source = ${RESTRICTED}`;
+      await refresh();
+    }
+  });
+
   test("finds no flip among continuously fresh sources without reading any poll history", async () => {
     const reader = postgres(db.url, { max: 1 });
     try {

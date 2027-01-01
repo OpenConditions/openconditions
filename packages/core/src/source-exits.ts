@@ -138,18 +138,22 @@ export const recordWithheldFrom = (source: string, origin: string, exit: RecordE
 /**
  * The SQL condition under which `id` (an expression) names no source withheld
  * from `exit`. A source the catalogue does not know, the crowd's for one, is
- * withheld from nothing.
+ * withheld from nothing. Current readers also wait for a committed removal
+ * to finish. Internal derivations, including re-fusion during removal, still
+ * need the retained rows.
  */
-export const noneWithheld = (id: string, exit: SourceExit): string =>
+export const noneWithheld = (id: string, exit: SourceExit, current = false): string =>
   `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                WHERE scope_source.id = ${id} AND ${withheldFrom("scope_source", exit)})`;
+                WHERE scope_source.id = ${id}
+                  AND (${current ? "scope_source.pending_removal IS NOT NULL OR " : ""}${withheldFrom("scope_source", exit)}))`;
 
 /** {@link noneWithheld} of every source in `ids`, an expression for an array of them. */
 export const noneOfWithheld = (ids: string, exit: SourceExit): string =>
-  noneWithheld(`ANY(${ids})`, exit);
+  noneWithheld(`ANY(${ids})`, exit, true);
 
 /** The SQL condition under which the row aliased `t` of a class table, or of its received relation, may take `exit`. */
 export const recordMayTake = (t: string, exit: RecordExit): string =>
   `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
                 WHERE scope_source.id = ${t}.source_id
-                  AND ${recordWithheldFrom("scope_source", `${t}.origin`, exit)})`;
+                  AND (scope_source.pending_removal IS NOT NULL
+                       OR ${recordWithheldFrom("scope_source", `${t}.origin`, exit)}))`;

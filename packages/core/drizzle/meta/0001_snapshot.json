@@ -1,6 +1,6 @@
 {
-  "id": "578fe67d-7db6-4979-821e-71640640d560",
-  "prevId": "6f895ad7-f211-4c2b-b5bd-2909c50e8422",
+  "id": "c7218c66-34ad-4bf4-a31e-07c60109b4d0",
+  "prevId": "be5e44ac-43cf-46bb-8367-0c82bd3dba33",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -10650,6 +10650,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "accepted_readings_freshness_window_sec": {
+          "name": "accepted_readings_freshness_window_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "accepted_offers_cadence_sec": {
           "name": "accepted_offers_cadence_sec",
           "type": "integer",
@@ -11404,6 +11410,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "pending_removal": {
+          "name": "pending_removal",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "fusion_withheld": {
           "name": "fusion_withheld",
           "type": "text[]",
@@ -11672,7 +11684,7 @@
           "notNull": false
         }
       },
-      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800, 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
+      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800,\n                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
       "materialized": false,
       "isExisting": false
     }

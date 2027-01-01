@@ -9,7 +9,7 @@ import { createTestDatabase, type TestDatabase } from "@openconditions/test-data
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { readMeasured } from "../capacity/measured.js";
-import { removeUnselected } from "../capacity/selection-cleanup.js";
+import { queueRemoval, removeUnselected } from "../capacity/selection-cleanup.js";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { refreshSegmentSpeed } from "../pipeline/segment-speed.js";
@@ -101,11 +101,8 @@ afterEach(async () => {
 
 /** What the primary goes by once `feed` is committed as it is given. */
 async function committed(sql: TestDatabase["sql"], feed: ReturnType<typeof flowFeed>) {
-  const plan = testPlan([feed]);
-  return {
-    catalog: { ...plan.catalog, feeds: [feed] },
-    approvals: await readApprovals(sql),
-  };
+  await sql.begin((tx) => queueRemoval(tx, feed));
+  return { approvals: await readApprovals(sql) };
 }
 
 const count = async (sql: TestDatabase["sql"], table: string, where = "true") =>
@@ -233,6 +230,7 @@ describe("narrowing what is kept", () => {
     expect(await count(sql, "observation_latest")).toBe(4);
     expect(await count(sql, "observation_rollup_hourly")).toBeGreaterThan(0);
     expect(await count(sql, "feature_component")).toBe(0);
+    expect(await count(sql, "feature_revision", "snapshot ? 'components'")).toBeGreaterThan(0);
     expect(await count(sql, "feature", "record ? 'components' AND tombstoned_at IS NULL")).toBe(0);
     expect(await count(sql, "situation", "tombstoned_at IS NULL")).toBe(0);
     // A peer that had read the lanes compares everything anew.
@@ -254,6 +252,11 @@ describe("narrowing what is kept", () => {
   it("drops the history alone where that is what is left out", async () => {
     const { sql, poll } = await polled();
     await rollupObservations(sql, { registry, period: "hourly", now: new Date() });
+    await matchSensors(sql, () => at(51));
+    await deriveBaselines(sql, { minSamples: 3 });
+    await deriveSegmentProfiles(sql, () => at(51), { minSamples: 3 });
+    expect(await count(sql, "segment_profile")).toBeGreaterThan(0);
+    expect(await count(sql, "sensor_baseline", "method = 'derived'")).toBeGreaterThan(0);
     const kept = ["speeds", "volumes", "channels", "overlays"];
     const feed = flowFeed(kept);
     await approveFeed(sql, feed);
@@ -262,6 +265,10 @@ describe("narrowing what is kept", () => {
     expect(await count(sql, "observation")).toBe(0);
     expect(await count(sql, "observation_rollup_hourly")).toBe(0);
     expect(await count(sql, "observation_latest")).toBe(17);
+    expect(await count(sql, "observation_latest", "retention_days IS NOT NULL")).toBe(0);
+    expect(await count(sql, "segment_profile")).toBe(0);
+    expect(await count(sql, "sensor_baseline", "method = 'derived'")).toBe(0);
+    expect(await count(sql, "sensor_baseline", "method = 'native'")).toBe(2);
     await poll(at(80), sites(8), kept);
     expect(await count(sql, "observation")).toBe(0);
     expect(await count(sql, "observation_latest")).toBe(17);

@@ -1,6 +1,7 @@
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "../contributor-receipts.js";
+import { selectionSettled } from "../live-rows.js";
 import { recordFromHistory, type SeriesKey } from "../observation-codec.js";
 import type { QueryRunner } from "../query-runner.js";
 import type { RevisionedClass } from "./record-schema.js";
@@ -106,8 +107,9 @@ export async function* scanRecords(
   let after = "";
   for (;;) {
     const rows = await sql.unsafe<Rec[]>(
-      `SELECT id, record${EVIDENCE[cls]} FROM conditions.${cls}
-        WHERE tombstoned_at IS NULL AND id > $1 ORDER BY id LIMIT $2`,
+      `SELECT id, record${EVIDENCE[cls]} FROM conditions.${cls} r
+        WHERE tombstoned_at IS NULL AND id > $1 AND ${selectionSettled("r")}
+        ORDER BY id LIMIT $2`,
       [after, pageSize],
     );
     if (rows.length === 0) return;
@@ -131,7 +133,12 @@ export async function* scanLatestObservations(
       SELECT l.series_id::text AS series_id,
              conditions.observation_record(template, reading) AS record
         FROM conditions.observation_latest l
-       WHERE l.series_id > ${after}::bigint ORDER BY l.series_id LIMIT ${pageSize}`;
+       WHERE l.series_id > ${after}::bigint
+         AND NOT EXISTS (SELECT 1 FROM conditions.source s
+                          WHERE s.pending_removal IS NOT NULL
+                            AND (s.id = l.source_id OR s.id = ANY(l.fused_sources)
+                                 OR s.id = l.fused_location_source))
+       ORDER BY l.series_id LIMIT ${pageSize}`;
     if (rows.length === 0) return;
     yield rows.map((r) => r.record);
     if (rows.length < pageSize) return;
