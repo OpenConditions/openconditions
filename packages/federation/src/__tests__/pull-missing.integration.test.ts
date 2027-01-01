@@ -84,20 +84,28 @@ async function renewedAfterLapse(count: number, bytes: number): Promise<void> {
 describe("records renewed that the subscriber never had", () => {
   it("are all fetched, however many pages that takes, and nothing is said to be unchanged before", async () => {
     await renewedAfterLapse(150, 9_000);
-    const counts: number[] = [];
+    let bodyPages = 0;
+    let unchanged = false;
     for (let i = 0; i < 20; i += 1) {
       const { answer } = await exchange.check();
       const { missing, shown } = await state();
       if (answer.results[0]?.status === "unchanged") {
         expect({ shown, missing }).toEqual({ shown: 150, missing: 0 });
+        unchanged = true;
         break;
       }
-      counts.push(shown);
-      await exchange.walk(EVENTS);
+      const { pages } = await exchange.walk(EVENTS);
+      for (const page of pages) {
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          MESSAGE_MAX_BYTES.CurrentPage,
+        );
+        if (page.bodies?.length) bodyPages++;
+      }
       expect((await state()).shown + (await state()).missing).toBe(150);
     }
-    // No page carries them all.
-    expect(counts.length).toBeGreaterThan(2);
+    // A single walk can answer on several pages.
+    expect(bodyPages).toBeGreaterThan(1);
+    expect(unchanged).toBe(true);
     expect(await state()).toEqual({ shown: 150, missing: 0, refused: 0 });
   });
 

@@ -204,7 +204,12 @@ describe("raw payload capture", () => {
     const failing = new Proxy(sql, {
       apply(target, self, args) {
         const strings = args[0] as readonly string[] | undefined;
-        if (Array.isArray(strings) && strings.join("").includes("last_row_count FROM")) {
+        if (
+          Array.isArray(strings) &&
+          /SELECT\s+last_row_count\b[^;]*?\bFROM\s+conditions\.source_status\b/i.test(
+            strings.join(""),
+          )
+        ) {
           return Promise.reject(new Error("connection terminated"));
         }
         return Reflect.apply(target, self, args);
