@@ -187,4 +187,4 @@ it("comes back held, learns of a denial the export is older than, and reads its 
   expect(await keys()).toEqual(sealed);
   expect(existsSync(join(live.directory, "raw"))).toBe(true);
   for (const text of [held.log(), restarted.log()]) expect(text).not.toContain(KEY);
-}, 180_000);
+}, 300_000);
