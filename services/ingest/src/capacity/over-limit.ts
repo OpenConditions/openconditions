@@ -42,12 +42,16 @@ export function trialOver(over: OverLimit): string {
   if (needs === undefined) return unchecked(over);
   const of = (n: number) => amount(limit, n);
   const daily = limit === "databaseBytes" || limit === "peakMemoryBytes" ? "" : " a day";
+  // A process that raised its peak keeps it, whatever is paused.
+  const remedy =
+    limit === "peakMemoryBytes"
+      ? "keep fewer outputs or move the feed to the heavy process"
+      : limit === "databaseBytes"
+        ? "keep fewer outputs or pause another feed"
+        : "ask for it less often, keep fewer outputs or pause another feed";
   return (
     `its trial measured ${of(own)} of ${NAMES[limit]}${daily}. With everything else that makes ${of(needs)}, ` +
-    `${of(needs - allowed)} more than the limit of ${of(allowed)}. Raise the limit by that much, ` +
-    (limit === "databaseBytes" || limit === "peakMemoryBytes"
-      ? "keep fewer outputs or pause another feed"
-      : "ask for it less often, keep fewer outputs or pause another feed")
+    `${of(needs - allowed)} more than the limit of ${of(allowed)}. Raise the limit by that much, ${remedy}`
   );
 }
 

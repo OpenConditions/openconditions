@@ -75,6 +75,7 @@ export interface TrialSample {
   outputs: number;
   durationMs: number;
   cpuMs?: number;
+  /** The peak it raised its process to; absent where that stood as high before. */
   peakMemoryBytes?: number;
 }
 

@@ -5,13 +5,24 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
 import { counters } from "../capacity/telemetry.js";
 import { catalogueSources } from "../sources.js";
 import { testPlan } from "./helpers/catalog.js";
 import { FLOW, flowFeed, flowPoller, type Site } from "./helpers/flow-poll.js";
 import { testStorage } from "./helpers/storage.js";
+
+/** What the cgroup counts, where a test says so; otherwise what it really does. */
+const cgroup = vi.hoisted(() => ({ reads: [] as { us: number; peakMemoryBytes: number }[] }));
+vi.mock("../capacity/telemetry.js", async (original) => {
+  const real = await original<typeof import("../capacity/telemetry.js")>();
+  return {
+    ...real,
+    counters: async () =>
+      cgroup.reads.length > 1 ? cgroup.reads.shift() : (cgroup.reads[0] ?? real.counters()),
+  };
+});
 
 let db: TestDatabase;
 const sites: Site[] = [{ id: "s", line: [[5, 52]], lanes: [{ key: "l1", speed: 64, count: 2 }] }];
@@ -26,7 +37,10 @@ beforeEach(async () => {
   await syncSources(sql, catalogueSources({ ...testPlan([]).catalog, feeds: [flowFeed()] }));
   await sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
 });
-afterEach(() => db.close());
+afterEach(() => {
+  cgroup.reads = [];
+  return db.close();
+});
 /** As with real feeds, every document holds a lane the reader cannot place. */
 async function start() {
   const { sql } = db;
@@ -122,6 +136,67 @@ it("rolls back what does not fit a limit and asks for nothing more until it does
   expect((await facts())?.qualification?.state).toBe("qualified");
   expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
+
+describe("a trial beside a memory limit", () => {
+  const limit = (capacity: object = { peakMemoryBytes: 4e9 }) =>
+    db.sql`UPDATE conditions.instance_state SET capacity=${db.sql.json({ databaseBytes: 1e11, ...capacity })}`;
+  /** One poll of a process whose peak stands at `before`, and at `after` once it is done. */
+  const at5 = async (n: number, before: number, after = before) => {
+    const poll = await start();
+    // Read before it is admitted, as it begins, and at its end.
+    cgroup.reads = [before, before, after].map((peak, i) => ({
+      us: 1e6 + i,
+      peakMemoryBytes: peak,
+    }));
+    return poll(at(n), sites);
+  };
+
+  it("does not answer for a peak that something else left before it", async () => {
+    await limit();
+    expect((await at5(0, 5e9)).outcome).toBe("changed");
+    const { state, sample } = (await facts())!.qualification!;
+    expect(state).toBe("qualified");
+    expect(sample).not.toHaveProperty("peakMemoryBytes");
+    expect((await at5(3, 5e8)).outcome).toBe("changed");
+  }, 30000);
+
+  it("stops at a peak it raised itself, and keeps that", async () => {
+    await limit();
+    expect((await at5(0, 1e9, 5e9)).error).toContain("its trial measured 5.0 GB of peak memory");
+    expect((await facts())!.qualification).toMatchObject({
+      state: "over_limit",
+      sample: { peakMemoryBytes: 5e9 },
+      overLimit: { needs: 5e9, own: 5e9 },
+    });
+    expect((await at5(3, 5e8)).error).toContain("its trial measured");
+    await limit({ peakMemoryBytes: 6e9 });
+    expect((await at5(6, 5e8)).outcome).toBe("changed");
+  }, 30000);
+
+  it("adds what the other process takes now to the peak it raised, and nothing of before a restart", async () => {
+    const { sql } = db;
+    await limit();
+    const peak = (role: string, days: number, bytes: number) => sql`
+      INSERT INTO conditions.source_poll_attempt (source, attempted_at, outcome, network_validated, role, poll_work)
+      VALUES (${FLOW}, now() - make_interval(days => ${days}), 'changed', true, ${role}, ${sql.json({ peakMemoryBytes: bytes })})`;
+    await peak("heavy", 3, 9e9);
+    await peak("primary", 2, 9e9);
+    await peak("heavy", 0, 2e9);
+    expect((await at5(0, 1e9, 1.5e9)).outcome).toBe("changed");
+    await sql`DELETE FROM conditions.storage_qualification`;
+    expect((await at5(3, 1e9, 3e9)).error).toMatch(
+      /everything else that makes 5.0 GB.*or move the feed to the heavy process$/,
+    );
+  }, 30000);
+
+  it("counts the CPU time of its own poll, not what the process used before", async () => {
+    await limit({ cpuMsPerDay: 86_400_000 });
+    const poll = await start();
+    cgroup.reads = [9e9, 9e9, 9e9 + 5000].map((us) => ({ us, peakMemoryBytes: 1 }));
+    expect((await poll(at(0), sites)).outcome).toBe("changed");
+    expect((await facts())!.qualification!.sample!.cpuMs).toBe(5);
+  }, 30000);
+});
 
 describe("a trial of readings that come too late for their history", () => {
   const history = ["speeds", "history"];

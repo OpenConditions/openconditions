@@ -35,6 +35,10 @@ export const limitsDays = (limits: Capacity) =>
   limits.cpuMsPerDay !== undefined ||
   limits.peakMemoryBytes !== undefined;
 
+/** What the other processes took of memory at most, beside one of `role`. */
+export const peaksBeside = (peaks: DayUse["peaks"], role: string): number =>
+  [...peaks].reduce((sum, [other, peak]) => sum + (other === role ? 0 : peak), 0);
+
 export async function readDayUse(sql: Sql): Promise<DayUse> {
   const rows = await sql<
     {
@@ -141,8 +145,7 @@ export function waitsForDay(
     judge("cpuMsPerDay", limits.cpuMsPerDay, (use) => use.cpuMs);
   if (over || limits.peakMemoryBytes === undefined || mine?.raisedTo === undefined) return over;
   // A cgroup's peak stays until it restarts. Only who raised it past the limit waits for that.
-  const beside = [...peaks].reduce((sum, [role, peak]) => sum + (role === mine.role ? 0 : peak), 0);
-  const needs = beside + mine.raisedTo;
+  const needs = peaksBeside(peaks, mine.role) + mine.raisedTo;
   return needs > limits.peakMemoryBytes
     ? { limit: "peakMemoryBytes", allowed: limits.peakMemoryBytes, needs, own: mine.raisedTo }
     : undefined;

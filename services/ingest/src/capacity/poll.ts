@@ -11,7 +11,7 @@ import { isLarge, LARGE_BYTES, laneLayout } from "../importers/lanes.js";
 import type { Weight } from "../importers/work-turn.js";
 import { confirmingRoles } from "../pipeline/confirmation.js";
 import { dataRoles, liveRoles } from "../pipeline/run-types.js";
-import { type DayUse, limitsDays, readDayUse, waitsForDay } from "./day.js";
+import { type DayUse, limitsDays, peaksBeside, readDayUse, waitsForDay } from "./day.js";
 import { storedBytes } from "./estimate.js";
 import { NoRoom, type StorageGuard } from "./guard.js";
 import { workOf } from "./held-polls.js";
@@ -140,11 +140,8 @@ async function overLimit(
   role: string,
 ): Promise<OverLimit | undefined> {
   if (limitsDays(limits) && workOf(feed) !== "events") {
-    const others = await tx<
-      { id: string; role: string; cadence: number | null; schedule: string | null }[]
-    >`
-      SELECT p.source_id AS id, CASE WHEN p.delegated THEN 'heavy' ELSE 'primary' END AS role,
-             s.cadence_sec AS cadence, p.schedule
+    const others = await tx<{ id: string; cadence: number | null; schedule: string | null }[]>`
+      SELECT p.source_id AS id, s.cadence_sec AS cadence, p.schedule
         FROM conditions.source_approval p LEFT JOIN conditions.source s ON s.id = p.source_id
        WHERE p.blocked IS NULL AND p.review IS NOT NULL AND p.source_id <> ${feed.id}
          AND NOT EXISTS (SELECT 1 FROM conditions.storage_qualification q
@@ -155,23 +152,22 @@ async function overLimit(
     );
     const beside = await otherWork(tx);
     const all = { download: beside.download, wal: beside.wal, cpuMs: 0 };
-    const peaks = new Map<string, number>();
-    const add = (costs: ReturnType<typeof recurringCosts>, runs: number, of: string) => {
+    const add = (costs: ReturnType<typeof recurringCosts>, runs: number) => {
       all.download += costs.downloads?.expected ?? 0;
       all.wal += (costs.walMean ?? 0) * runs;
       all.cpuMs += (costs.cpuMsMean ?? 0) * runs;
-      peaks.set(of, Math.max(peaks.get(of) ?? 0, costs.peakMemoryBytes ?? 0));
     };
     for (const other of others) {
       const costs = history.get(other.id);
       const cadence = other.cadence ?? costs?.cadenceSec;
       if (!costs?.polls || !cadence) continue;
-      add(recurringCosts(cadence, costs, undefined, other.schedule), 86400 / cadence, other.role);
+      add(recurringCosts(cadence, costs, undefined, other.schedule), 86400 / cadence);
     }
     const runs = 86400 / feed.cadenceSec;
     const own = recurringCosts(feed.cadenceSec, undefined, sample, scheduleKey(feed));
-    add(own, runs, role);
+    add(own, runs);
     const factor = limits.deviceWriteFactor;
+    const raised = sample.peakMemoryBytes;
     const judged: [OverLimit["limit"], number | undefined, number | undefined][] = [
       ["downloadPerDay", all.download, own.downloads?.expected],
       ["databaseWritesPerDay", all.wal, sample.wal * runs],
@@ -181,8 +177,12 @@ async function overLimit(
         factor === undefined ? undefined : sample.wal * runs * factor,
       ],
       ["cpuMsPerDay", all.cpuMs, sample.cpuMs === undefined ? undefined : sample.cpuMs * runs],
-      ["peakMemoryBytes", [...peaks.values()].reduce((a, b) => a + b, 0), sample.peakMemoryBytes],
     ];
+    // It answers for a peak it raised. Whether that can be read at all is asked before each poll.
+    if (raised !== undefined && limits.peakMemoryBytes !== undefined) {
+      const beside = peaksBeside((await readDayUse(tx)).peaks, role);
+      judged.push(["peakMemoryBytes", beside + raised, raised]);
+    }
     for (const [limit, needs, mine] of judged) {
       const allowed = (limits as Partial<Record<string, number>>)[limit];
       if (allowed === undefined) continue;
@@ -446,9 +446,8 @@ export async function pollSpace(
           outputs,
           durationMs: Math.ceil(performance.now() - started),
           ...(after.cpuMs === undefined ? {} : { cpuMs: after.cpuMs }),
-          ...(after.peakMemoryBytes === undefined
-            ? {}
-            : { peakMemoryBytes: after.peakMemoryBytes }),
+          // One that stood before it is not this feed's, and stays until the container restarts.
+          ...(after.raisedMemory ? { peakMemoryBytes: after.peakMemoryBytes } : {}),
         };
         // Serialize trials, so that two at once cannot both take the last of a limit.
         await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'),hashtext('qualification'))`;
