@@ -41,7 +41,7 @@ export function grantClock(g: DatedGrant): GrantClock {
 /** A decision about the old walk or its evidence cannot close a grant repaired in the meantime. */
 export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, now: string) {
   return sql.begin(async (tx) => {
-    const held = await lockGrant(tx, grant.ref);
+    const held = await lockGrant(tx, grant.ref, now);
     if (
       held?.state !== "current" ||
       held.grant_id !== grant.grant_id ||
@@ -122,17 +122,32 @@ export function withinOverlapBudget(grant: WalkingGrant, at: number): boolean {
   return since === undefined || at < since + seconds * 1000;
 }
 
-/** A repair can recover evidence already lapsed before the scan. Live
- * limits, grant expiry and the local age bound still apply to that repair. */
+const landedAt = (at: number, o: Overheads) => at + 1000 * (o.serviceSec + o.roundTripSec);
+
+/**
+ * Whether a selection already shown may read what changed. The answer brings a
+ * proof of its own, so no deadline of the last one holds it back, lapsed or
+ * about to: each record still ends at its own until the page that renews it
+ * lands. The grant's end and the age of an overlap bound the repair.
+ */
+export function canRepair(grant: WalkingGrant, at: number, o: Overheads = OVERHEADS): boolean {
+  const finished = landedAt(at, o);
+  return (
+    withinOverlapBudget(grant, finished) && finished + 1000 * o.skewSec < grant.expires_at.getTime()
+  );
+}
+
+/** Before a selection is first shown, a repair can recover evidence already
+ * lapsed before the scan. Live limits, grant expiry and the local age bound
+ * still apply to that repair. */
 export function canLand(grant: WalkingGrant, at: number, o: Overheads = OVERHEADS) {
-  const finished = at + 1000 * (o.serviceSec + o.roundTripSec);
-  if (!withinOverlapBudget(grant, finished)) return false;
+  if (!canRepair(grant, at, o)) return false;
   const since = grant.walk?.overlapSince;
   const limit = (date: Date | null) =>
     date === null || (since !== undefined && date.getTime() <= since) ? Infinity : date.getTime();
   return (
-    finished + 1000 * o.skewSec <
-    Math.min(grant.expires_at.getTime(), limit(grant.deadline_at), limit(grant.confirmation_until))
+    landedAt(at, o) + 1000 * o.skewSec <
+    Math.min(limit(grant.deadline_at), limit(grant.confirmation_until))
   );
 }
 
@@ -158,6 +173,22 @@ export interface NextCheck {
   keepsDeadline: boolean;
 }
 
+/**
+ * The next poll, what the deadline leaves after it, and how often a check may
+ * then miss it. The poll starts on the source's cadence: the previous request's
+ * duration neither delays that tick nor extends a record's serving window.
+ */
+function cycleOf(started: number, cadenceSec: number, deadline: number | null, o: Overheads) {
+  const poll = started + cadenceSec * 1000;
+  const margin = ((deadline ?? Infinity) - poll) / 1000;
+  const relaxed = Math.min(MAX_QUIET_SEC, Math.max(15, cadenceSec / 4));
+  const slotSec = Math.min(
+    relaxed,
+    Math.max(MIN_SLOT_SEC, Math.ceil((margin - fixedDelay(o)) / 2) - 1),
+  );
+  return { poll, margin, slotSec };
+}
+
 /** When to check a grant next, seen from `now` (epoch milliseconds). */
 export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEADS): NextCheck {
   const soonest = (...times: (number | null)[]) =>
@@ -173,16 +204,13 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
       keepsDeadline: clock.deadline === null || clock.deadline > now,
     };
   }
-  // The next poll starts on the source's cadence. The previous request's
-  // duration neither delays that tick nor extends a record's serving window.
-  const poll = (clock.pollStartedAt ?? clock.polledAt) + clock.cadenceSec * 1000;
-  const expected = poll + SETTLE_SEC * 1000;
-  const margin = ((clock.deadline ?? Infinity) - poll) / 1000;
-  const relaxed = Math.min(MAX_QUIET_SEC, Math.max(15, clock.cadenceSec / 4));
-  const slotSec = Math.min(
-    relaxed,
-    Math.max(MIN_SLOT_SEC, Math.ceil((margin - fixedDelay(o)) / 2) - 1),
+  const { poll, margin, slotSec } = cycleOf(
+    clock.pollStartedAt ?? clock.polledAt,
+    clock.cadenceSec,
+    clock.deadline,
+    o,
   );
+  const expected = poll + SETTLE_SEC * 1000;
   const at = soonest(expected > now ? expected : now + slotSec * 1000, clock.boundary);
   // Admission must fit a full poll cycle. Once the first check has missed,
   // its elapsed time is already in 'at'. Reserve only the loss and landing
@@ -194,6 +222,22 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
     slotSec,
     keepsDeadline: worstDelaySec(slotSec, o) < margin && left > 0,
   };
+}
+
+/**
+ * Whether a selection already shown can go on as it is. The limits it has as a
+ * whole must leave time for their renewal. A record whose renewal is late ends
+ * at its own deadline and takes nothing else with it. It counts only if the
+ * source renews it too close to that deadline for a reader here, which no later
+ * poll improves. One that ends before the next poll ends at its publisher too.
+ */
+export function canServe(grant: DatedGrant, now: number, o: Overheads = OVERHEADS): boolean {
+  const whole = grantClock({ ...grant, deadline_at: null });
+  if (!nextCheck(whole, now, o).keepsDeadline) return false;
+  const started = whole.pollStartedAt ?? whole.polledAt;
+  if (grant.deadline_at === null || started === null || whole.cadenceSec <= 0) return true;
+  const { margin, slotSec } = cycleOf(started, whole.cadenceSec, grant.deadline_at.getTime(), o);
+  return margin <= 0 || worstDelaySec(slotSec, o) < margin;
 }
 
 /** How long to leave a peer alone after its `failures`th failure in a row, before jitter. */

@@ -218,7 +218,7 @@ describe("two services", () => {
     }
   });
 
-  it("withdraw expired coverage after an hour away and recover the intervening events", async () => {
+  it("lose expired coverage in an hour away, and recover it and the intervening events at once", async () => {
     const pull = await b.settle(A);
     ahead += 1800;
     await poll(a, EVENTS, clock.now(), {
@@ -226,9 +226,12 @@ describe("two services", () => {
     });
     ahead += 1800;
     await poll(a, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
-    await b.settle(A, pull);
     expect(await situations(b)).toEqual([]);
-    expect(b.log.join()).toContain(`${EVENTS} of ${A} was released`);
+    await b.settle(A, pull);
+    expect(await situations(b)).toEqual(["lasting"]);
+    // Nobody polled the other source meanwhile, so nothing proves it.
+    expect(b.log.join()).not.toContain(`${EVENTS} of ${A} was released`);
+    expect(b.log.join()).toContain(`${FLOW} of ${A} was released`);
 
     // Let the refusal retry interval elapse, then supply current evidence.
     ahead += 601;

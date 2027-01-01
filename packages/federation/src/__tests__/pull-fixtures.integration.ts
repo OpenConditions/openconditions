@@ -456,7 +456,10 @@ export class Exchange {
   }
 
   async grants(closed = false): Promise<HeldGrant[]> {
-    return heldGrants(this.receiver.sql, this.publisher.origin, { closed });
+    return heldGrants(this.receiver.sql, this.publisher.origin, {
+      closed,
+      now: this.receiver.now(),
+    });
   }
 
   async grant(sourceId: string): Promise<HeldGrant> {

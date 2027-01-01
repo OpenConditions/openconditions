@@ -12,7 +12,7 @@ import {
   switchAuthority,
 } from "@openconditions/federation";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
 import type { PeerPull } from "../peer-pull.js";
 import { situationDraft } from "./ndw-fixtures.js";
@@ -460,8 +460,157 @@ it("keeps a warning through ten just-missed polls and a lost reply, then lets it
   await visible(until);
   ahead++;
   await visible();
+  // The silent source is still checked, and its next poll alone brings the warning back.
+  net.seen.length = 0;
+  wait = await pull.round(known());
+  await visible();
+  until = await publish(ahead / 120);
+  ahead += wait / 1000;
   await pull.round(known());
-  expect(await walked()).toBe(0);
+  await visible(until);
+  expect(net.take(B, A, "/peer/grants")).toEqual([]);
+});
+
+describe("a reader that missed a renewal", () => {
+  const wanted = [{ selection: { source: EVENTS, coverage: { situation: "events" as const } } }];
+  type Draft = ReturnType<typeof situationDraft>;
+  const at = (sec: number) => new Date(startAt! + sec * 1000).toISOString();
+  /** One warning that needs each poll within a minute, among records that do not. */
+  const publish = (sec: number, others: Draft[], until = sec + 180) =>
+    poll(a, EVENTS, at(sec), {
+      situations: [
+        { ...situationDraft("warning"), freshness: { fetchedAt: at(sec), expiresAt: at(until) } },
+        ...others,
+      ],
+    });
+  /** What is shown, each until when. */
+  const shown = async () => {
+    const rows = await b.sql<{ name: string; expires_at: Date }[]>`
+      SELECT split_part(id, ':', 4) AS name, expires_at
+        FROM conditions.peer_situations(${clock.now()})`;
+    return Object.fromEntries(rows.map((row) => [row.name, row.expires_at.toISOString()]));
+  };
+  const grants = () => b.sql`SELECT state, reason, generation, baseline FROM conditions.peer_grant`;
+  const count = (path: string) => asked.filter((e) => e.path === path).length;
+  const history = async (name: string) =>
+    (
+      await b.sql`SELECT operation FROM conditions.peer_events(${clock.now()})
+        WHERE record_id = ${situationDraft(name).id} ORDER BY version, ordinal`
+    ).map((row) => row["operation"]);
+
+  beforeEach(() => {
+    startAt = Date.now();
+  });
+
+  it.each([146, 181])("takes up the next one after a restart at %i", async (restart) => {
+    await publish(0, [situationDraft("lasting"), situationDraft("closed")]);
+    await b.settle(A, b.pull(A, wanted));
+    const before = await grants();
+    await publish(120, [situationDraft("lasting", { headline: "changed" })]);
+    ahead = restart;
+    expect(await shown()).toEqual({
+      closed: at(3600),
+      lasting: at(3600),
+      ...(restart < 180 ? { warning: at(180) } : {}),
+    });
+    asked.length = 0;
+    expect(await b.pull(A, wanted).round(known())).toBe((243 - restart) * 1000);
+    expect(await shown()).toEqual({ lasting: at(3720), warning: at(300) });
+    expect(await history("closed")).toEqual(["create", "delete"]);
+    expect([count("/peer/grants"), count("/peer/current")]).toEqual([1, 1]);
+    expect(await grants()).toEqual(before);
+  });
+
+  it("is not held to a warning a push ended before the restart", async () => {
+    await publish(0, [situationDraft("lasting")]);
+    await b.settle(A, b.pull(A, wanted));
+    await poll(a, EVENTS, at(120), { situations: [situationDraft("lasting")] });
+    const [ended] = await a.sql`
+      SELECT o.operation, o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch",
+             o.record_class AS "recordClass", o.record_id AS "recordId",
+             o.position::int AS position, o.version::int AS version, o.tombstone_reason AS reason
+        FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
+       WHERE o.operation = 'delete' AND o.record_id = ${situationDraft("warning").id}`;
+    ahead = 125;
+    const url = "/peer/inbox";
+    const request = await signed(a.key, "POST", url, { orderedItems: [ended] }, `https://${B}`);
+    expect((await b.app.inject({ method: "POST", url, ...request })).statusCode).toBe(200);
+    ahead = 146;
+    expect(await shown()).toEqual({ lasting: at(3600) });
+    await b.pull(A, wanted).round(known());
+    expect(await shown()).toEqual({ lasting: at(3720) });
+    expect(await history("warning")).toEqual(["create", "delete"]);
+  });
+
+  it("keeps the other records while the source is late, and checks until it answers", async () => {
+    const lasting = situationDraft("lasting");
+    await publish(0, [lasting]);
+    const pull = b.pull(A, wanted);
+    ahead += (await pull.round(known())) / 1000;
+    expect(ahead).toBe(123);
+    asked.length = 0;
+    const turns: number[] = [];
+    // The poll due at 120 comes at 205.
+    while (ahead < 205) {
+      turns.push(ahead);
+      const wait = (await pull.round(known())) / 1000;
+      expect(await shown(), `${ahead} s`).toEqual({
+        lasting: at(3600),
+        ...(ahead < 180 ? { warning: at(180) } : {}),
+      });
+      ahead += wait;
+    }
+    expect(turns).toEqual([123, 131, 139, 147, 155, 163, 171, 179, 187]);
+    expect(asked.map((e) => e.path)).toEqual(turns.map(() => "/peer/checks"));
+    await publish(205, [lasting]);
+    await pull.round(known());
+    expect(await shown()).toEqual({ lasting: at(3805), warning: at(385) });
+    expect(count("/peer/grants")).toBe(0);
+  });
+
+  it("goes on with a longer repair after a lost page and another restart", async () => {
+    const many = (round: number) =>
+      Array.from({ length: 15 }, (_, i) =>
+        situationDraft(`busy${i}`, { headline: `${round} ${"x".repeat(65_000)}` }),
+      );
+    await publish(0, many(0));
+    await b.settle(A, b.pull(A, wanted));
+    await publish(120, many(1));
+    ahead = 146;
+    const pages: number[] = [];
+    net.tamper = async ({ path, body }) => {
+      if (path !== "/peer/current") return undefined;
+      pages.push(JSON.parse(body).page);
+      if (pages.length === 2) throw new Error("connection lost");
+      return undefined;
+    };
+    await b.pull(A, wanted).round(known());
+    expect(await walked()).toBe(1);
+    ahead = 160;
+    await b.settle(A, b.pull(A, wanted));
+    expect(pages).toEqual([1, 2, 2]);
+    expect(Object.keys(await shown())).toHaveLength(16);
+    expect(await shown()).toMatchObject({ busy14: at(3720), warning: at(300) });
+  });
+
+  it("gives up once even a poll on time would renew too late", async () => {
+    await publish(0, [situationDraft("lasting")]);
+    await b.settle(A, b.pull(A, wanted));
+    await publish(120, [situationDraft("lasting")], 265);
+    ahead = 146;
+    const pull = b.pull(A, wanted);
+    expect(await pull.round(known())).toBe(300_000);
+    expect(await grants()).toMatchObject([{ state: "closed", reason: "released" }]);
+    expect(await shown()).toEqual({});
+    expect(b.log.some((line) => line.includes("cannot survive one lost answer"))).toBe(true);
+    asked.length = 0;
+    ahead += 599;
+    await pull.round(known());
+    expect(count("/peer/grants")).toBe(0);
+    ahead += 1;
+    await pull.round(known());
+    expect(count("/peer/grants")).toBe(1);
+  });
 });
 
 it("suspends coverage when the peer paces controls past the quiet limit", async () => {

@@ -468,6 +468,24 @@ it("extends no deadline and claims no progress: the next walk states the same ag
   expect(walked.base_version).toBeGreaterThanOrEqual(walked.received_version);
 });
 
+it("waits for the next renewal of what it still holds, not of a record that ended or lapsed", async () => {
+  const until = (sec: number) => new Date(Date.parse(START) + sec * 1000).toISOString();
+  await poll(a, EVENTS, clock.now, {
+    situations: Object.entries({ ended: 180, lapsing: 240, last: 600 }).map(([name, sec]) =>
+      closure(name, clock.now, { expiresAt: until(sec) }),
+    ),
+  });
+  await exchange.walk(EVENTS);
+  const renewal = async () => (await exchange.grant(EVENTS)).deadline_at?.toISOString();
+  expect(await renewal()).toBe(until(180));
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await end("ended", "cancelled");
+  expect(await push(await pushed(base))).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(await renewal()).toBe(until(240));
+  clock.advance(240);
+  expect(await renewal()).toBe(until(600));
+});
+
 it("takes nothing older once it knows of an end, in whatever order the two arrive", async () => {
   await exchange.walk(EVENTS);
   const base = (await exchange.grant(EVENTS)).base_version!;

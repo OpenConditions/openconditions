@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { ChecksAnswer, CurrentPage } from "@openconditions/federation";
+import { ChecksAnswer, CurrentPage, heldGrants } from "@openconditions/federation";
 import { expect, it } from "vitest";
 import {
   introduce,
@@ -221,10 +221,9 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
           .flatMap((group) => group.at),
       ).toHaveLength(2);
     }
-    expect(
-      await b.sql`
-      SELECT state, deadline_at FROM conditions.peer_grant WHERE source_id = ${SOURCE}`,
-    ).toEqual([{ state: "current", deadline_at: new Date(at(dispatch(i) + 180)) }]);
+    expect(await heldGrants(b.sql, A, { now: clock.now() })).toMatchObject([
+      { state: "current", deadline_at: new Date(at(dispatch(i) + 180)) },
+    ]);
     await visible(i);
     if (i === 0) {
       elapsed = 89.999;
@@ -233,10 +232,12 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
       await visible(i);
     }
   }
-  // With no further publication, even an unchanged check cannot extend a warning.
-  elapsed = due;
-  await pull.round(peer);
-  await visible(9);
+  // With no further publication, no unchanged check extends a warning or ends it early.
+  while (due < dispatch(9) + 180) {
+    elapsed = due;
+    due += (await pull.round(peer)) / 1000;
+    await visible(9);
+  }
   elapsed = dispatch(9) + 179.999;
   await visible(9);
   elapsed = dispatch(9) + 180;

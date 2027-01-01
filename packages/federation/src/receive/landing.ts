@@ -43,7 +43,14 @@ import {
   type TakenEvent,
   type TakenItem,
 } from "./items.js";
-import { canLand, grantClock, nextCheck, withinOverlapBudget } from "./schedule.js";
+import {
+  canLand,
+  canRepair,
+  canServe,
+  grantClock,
+  nextCheck,
+  withinOverlapBudget,
+} from "./schedule.js";
 
 /**
  * Landing a page of what holds now. The records, the positions that ended and
@@ -556,25 +563,21 @@ async function finishWalk(
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
-           deadline_at = (
-             SELECT m.expires_at
-               FROM conditions.peer_member m
-              WHERE m.grant_ref=peer_grant.ref AND m.baseline=peer_grant.baseline
-                AND m.shared_version IS NOT NULL AND m.expires_at IS NOT NULL
-                AND (m.ends_at IS NULL OR m.expires_at < m.ends_at)
-              ORDER BY m.expires_at LIMIT 1),
            received_version = ${state.received},
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, state.evidence, true);
-  const transferring =
-    held.source_id === CROWD_SOURCE_ID ? [] : await transferringGrants(tx, held.source_id);
-  const completed =
-    transferring.find((g) => g.ref === held.ref) ??
-    (state.ctx.scheduled ? await lockGrant(tx, held.ref) : undefined);
   const now = state.ctx.now();
   const at = Date.parse(now);
-  const feasible = (grant: HeldGrant) => nextCheck(grantClock(grant), at).keepsDeadline;
+  const transferring =
+    held.source_id === CROWD_SOURCE_ID ? [] : await transferringGrants(tx, held.source_id, now);
+  const completed =
+    transferring.find((g) => g.ref === held.ref) ??
+    (state.ctx.scheduled ? await lockGrant(tx, held.ref, now) : undefined);
+  // What is shown already may lose one overdue record. What is not must first keep them all.
+  const serving = held.state === "current" && !transferring.length;
+  const fits = (grant: HeldGrant) => (serving ? canServe(grant, at) : canBegin(grant, at));
+  const lands = serving ? canRepair : canLand;
   // An active reader covers the previous change as its base advances. A
   // handover still owes the original quiet cut, even through a restart.
   const progress = !transferring.length && page.startVersion > (held.base_version ?? -1);
@@ -590,16 +593,12 @@ async function finishWalk(
       : null;
   // An existing reader may need one overlap to recover a proof that
   // already lapsed. Further changes cannot keep deferring admission.
-  const repair =
-    held.state === "current" &&
-    overlap !== null &&
-    !transferring.length &&
-    state.walk.overlapSince === undefined;
+  const repair = serving && overlap !== null && state.walk.overlapSince === undefined;
   if (
     completed &&
     (!withinOverlapBudget(held, at) ||
-      (overlap !== null && !canLand({ ...completed, walk: overlap }, at)) ||
-      (!repair && !feasible(completed)))
+      (overlap !== null && !lands({ ...completed, walk: overlap }, at)) ||
+      (!repair && !fits(completed)))
   ) {
     await closeGrants(tx, [held.ref], "released", now);
     return true;
@@ -609,19 +608,28 @@ async function finishWalk(
     await tx`UPDATE conditions.peer_grant SET walk = ${tx.json(overlap as never)} WHERE ref = ${held.ref}`;
     return false;
   }
-  if (
-    transferring.length &&
-    transferring.every(
-      (g) =>
-        !needsCurrentWalk(g) &&
-        g.readable &&
-        feasible(g) &&
-        (g.keep_events || !eventClassesOf(g.selection).length),
-    )
-  ) {
-    await settleAuthority(tx, held.source_id, now);
-  }
+  await settleTransfer(tx, held.source_id, transferring, now);
   return false;
+}
+
+/** Whether a selection can be shown from now on and lose no record to one lost answer. */
+const canBegin = (grant: HeldGrant, at: number) => nextCheck(grantClock(grant), at).keepsDeadline;
+
+/** Shows the chosen origin once all that is read for it, under any name of the source, can be kept. */
+async function settleTransfer(
+  tx: Tx,
+  sourceId: string,
+  grants: readonly (HeldGrant & { readable: boolean })[],
+  now: string,
+): Promise<void> {
+  const ready = grants.every(
+    (g) =>
+      !needsCurrentWalk(g) &&
+      g.readable &&
+      canBegin(g, Date.parse(now)) &&
+      (g.keep_events || !eventClassesOf(g.selection).length),
+  );
+  if (grants.length > 0 && ready) await settleAuthority(tx, sourceId, now);
 }
 
 /** Has the grant hold the items, writing no row that says so already. */

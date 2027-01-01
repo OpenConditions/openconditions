@@ -87,6 +87,7 @@ export interface HeldGrant {
   base: string | null;
   base_version: number | null;
   boundary_at: Date | null;
+  /** The first deadline another poll has to renew, among the records held as it was read. */
   deadline_at: Date | null;
   confirmation_until: Date | null;
   walk: WalkState | null;
@@ -113,58 +114,70 @@ export interface HeldGrant {
   closed_at: Date | null;
 }
 
-const COLUMNS = [
-  "ref::float8 AS ref",
-  "origin, source_id, selection, selection_hash, grant_id::text AS grant_id, generation",
-  "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
-  "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk",
-  "received_version::float8 AS received_version, missing, refused",
-  "polled_at, poll_started_at, cadence_sec, expires_at",
-  `CASE WHEN source_id <> 'crowd' THEN LEAST(
+/** `now` is the placeholder of the instant up to which a passed deadline no longer counts. */
+const columns = (now: `$${number}`) =>
+  [
+    "ref::float8 AS ref",
+    "origin, source_id, selection, selection_hash, grant_id::text AS grant_id, generation",
+    "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
+    "baseline, base, base_version::float8 AS base_version, boundary_at, walk",
+    // Read anew each time: a push, an erasure or a sibling's page changes it without a walk.
+    `(SELECT m.expires_at FROM conditions.peer_member m
+     WHERE m.grant_ref = g.ref AND m.baseline = g.baseline AND g.state = 'current'
+       AND m.shared_version IS NOT NULL AND m.expires_at IS NOT NULL
+       AND m.expires_at > COALESCE(${now}::timestamptz, '-infinity')
+       AND (m.ends_at IS NULL OR m.expires_at < m.ends_at)
+     ORDER BY m.expires_at LIMIT 1) AS deadline_at`,
+    "received_version::float8 AS received_version, missing, refused",
+    "polled_at, poll_started_at, cadence_sec, expires_at",
+    `CASE WHEN source_id <> 'crowd' THEN LEAST(
       CASE WHEN selection->'coverage' ? 'observation' THEN readings_until END,
       CASE WHEN selection->'coverage' ? 'offer' THEN offers_until END,
       CASE WHEN selection->'coverage' ?| ARRAY['feature','situation'] THEN records_until END)
     END AS confirmation_until`,
-  "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
-  "history_revision::float8 AS history_revision, dependency_revision::float8 AS dependency_revision",
-  "event_version::float8 AS event_version, event_ordinal",
-  "control_version::float8 AS control_version, control_ordinal, controls_pending",
-  "control_revision::float8 AS control_revision, walked_at, answered_at, closed_at",
-].join(", ");
+    "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
+    "history_revision::float8 AS history_revision, dependency_revision::float8 AS dependency_revision",
+    "event_version::float8 AS event_version, event_ordinal",
+    "control_version::float8 AS control_version, control_ordinal, controls_pending",
+    "control_revision::float8 AS control_revision, walked_at, answered_at, closed_at",
+  ].join(", ");
 
-/** The grants held of a peer; with `closed`, also those that ended and may still be told of erasures. */
+/**
+ * The grants held of a peer; with `closed`, also those that ended and may still
+ * be told of erasures. Deadlines that passed by `now` are left out; without it none is.
+ */
 export async function heldGrants(
   sql: postgres.Sql | Tx,
   origin: string,
-  opts: { closed?: boolean } = {},
+  opts: { closed?: boolean; now?: string } = {},
 ): Promise<HeldGrant[]> {
   return sql.unsafe<HeldGrant[]>(
-    `SELECT ${COLUMNS} FROM conditions.peer_grant
-      WHERE origin = $1 ${opts.closed === true ? "" : "AND state <> 'closed'"} ORDER BY ref`,
-    [origin],
+    `SELECT ${columns("$2")} FROM conditions.peer_grant g
+      WHERE g.origin = $1 ${opts.closed === true ? "" : "AND g.state <> 'closed'"} ORDER BY g.ref`,
+    [origin, opts.now ?? null],
   );
 }
 
 /** Recheck every sibling at handover. The choice is already locked across its local aliases. */
-export async function transferringGrants(tx: Tx, sourceId: string) {
+export async function transferringGrants(tx: Tx, sourceId: string, now: string) {
   return tx.unsafe<(HeldGrant & { readable: boolean })[]>(
-    `SELECT ${COLUMNS}, conditions.peer_source_allows(g.source_id, 'read') AS readable
+    `SELECT ${columns("$2")}, conditions.peer_source_allows(g.source_id, 'read') AS readable
      FROM conditions.peer_grant g
       WHERE EXISTS (SELECT FROM conditions.source_authority a
        JOIN conditions.source_authority s USING (logical_id)
        WHERE a.source_id=$1 AND a.origin IS NOT NULL AND a.shown_generation<a.generation
          AND s.source_id=g.source_id AND s.origin=g.origin AND s.generation=g.authority_generation
          AND g.selection_hash=ANY(s.required_selections))
-      ORDER BY ref`,
-    [sourceId],
+      ORDER BY g.ref`,
+    [sourceId, now],
   );
 }
 
-/** Takes a grant's lock and reads it as it is now. */
-export async function lockGrant(tx: Tx, ref: number): Promise<HeldGrant | undefined> {
+/** Takes a grant's lock and reads it as it is now, its deadline as {@link heldGrants} does. */
+export async function lockGrant(tx: Tx, ref: number, now?: string): Promise<HeldGrant | undefined> {
   const [row] = await tx.unsafe<HeldGrant[]>(
-    `SELECT ${COLUMNS} FROM conditions.peer_grant WHERE ref = $1 FOR UPDATE`,
-    [ref],
+    `SELECT ${columns("$2")} FROM conditions.peer_grant g WHERE g.ref = $1 FOR UPDATE`,
+    [ref, now ?? null],
   );
   return row;
 }
@@ -241,7 +254,7 @@ export async function voidBaseline(
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'pending', reason = ${reason}, refused = ${refused}, baseline = baseline + 1, base = NULL,
-           base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
+           base_version = NULL, base_at = NULL, boundary_at = NULL, walk = NULL,
            polled_at = NULL, poll_started_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
      WHERE ref = ANY(${typeof ref === "number" ? [ref] : ref}::bigint[]) AND state <> 'closed'`;

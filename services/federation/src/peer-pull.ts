@@ -23,7 +23,8 @@ import {
   CONTROL_TIMEOUT_MS,
   ControlsPage,
   CurrentPage,
-  canLand,
+  canRepair,
+  canServe,
   checksRequest,
   completeChecks,
   controlsRequest,
@@ -381,8 +382,7 @@ export class PeerPull {
         const suspended = held.filter(
           (g) =>
             this.#controlRetry + CONTROL_TIMEOUT_MS >
-              (this.#lastChecked.get(g.ref) ?? this.#clock()) + MAX_QUIET_SEC * 1000 ||
-            (g.state === "current" && !canLand(g, this.#controlRetry)),
+            (this.#lastChecked.get(g.ref) ?? this.#clock()) + MAX_QUIET_SEC * 1000,
         );
         if (retry >= MAX_QUIET_SEC) this.#suspendedUntil = this.#controlRetry;
         if (suspended.length) {
@@ -427,7 +427,7 @@ export class PeerPull {
     const started = performance.now();
     // Bounded by progress as well as by time: each turn does something that was left to do.
     while (performance.now() - started < ROUND_MS) {
-      const held = await heldGrants(sql, peer.instanceId, { closed: true });
+      const held = await heldGrants(sql, peer.instanceId, { closed: true, now: this.deps.now() });
       if (this.#checking) break;
       const now = this.#clock();
       if (now < this.#suspendedUntil) break;
@@ -599,7 +599,10 @@ export class PeerPull {
       if (todo.walk || todo.events || todo.grant) this.#wake = true;
     }
     const held = new Map(
-      (await heldGrants(ctx.sql, peer.instanceId, { closed: true })).map((g) => [g.ref, g]),
+      (await heldGrants(ctx.sql, peer.instanceId, { closed: true, now: ctx.now() })).map((g) => [
+        g.ref,
+        g,
+      ]),
     );
     for (const grant of grants) {
       this.#lastChecked.set(grant.ref, this.#clock());
@@ -678,8 +681,8 @@ export class PeerPull {
     const next = nextCheck(clock, now);
     const changing = result?.status === "changed" || needsCurrentWalk(grant);
     const fits = changing
-      ? canLand(grant, Math.max(now, this.#mayTake("walk", grant)))
-      : next.keepsDeadline;
+      ? canRepair(grant, Math.max(now, this.#mayTake("walk", grant)))
+      : canServe(grant, now);
     if (!fits && grant.state === "current") {
       if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
       else this.#due.set(grant.ref, 0);
@@ -779,7 +782,7 @@ export class PeerPull {
         if (
           step === "walk" &&
           grant?.state === "current" &&
-          !canLand(grant, Math.max(this.#clock(), mayTake))
+          !canRepair(grant, Math.max(this.#clock(), mayTake))
         ) {
           if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
           return true;
@@ -878,7 +881,7 @@ export class PeerPull {
     }
     if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
-    const held = await heldGrants(ctx.sql, peer.instanceId);
+    const held = await heldGrants(ctx.sql, peer.instanceId, { now: ctx.now() });
     // A push can overtake a sibling whose walk already finished this round.
     // Check it now, preserving any outstanding page, backoff or control work.
     for (const sibling of held) {

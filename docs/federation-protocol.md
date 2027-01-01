@@ -438,9 +438,13 @@ End a grant on your side without waiting for the publisher when you no longer wa
 
 Batch the checks due for each peer. Check a few seconds after the source's next poll is due and repeat until the poll shows. The reference subscriber schedules ordinary checks 8 seconds to five minutes apart. It retries a lost check after two seconds, then four, then eight. Checks and erasures can proceed during a slow data request. A changed answer wakes the data reader so it can update current records before fetching more history.
 
-Allow time for clock skew, a lost answer and the page that carries the change. Use the earliest deadline of the grant, the selected products and the records that need renewal, including records requested by position. If a situation or offer reaches `validity.end` or a reading reaches `validUntil` by the time its freshness expires, let it end without requiring the whole selection to renew by then. Check again when a walk finishes or a check shortens a deadline. The reference subscriber releases a selection it can't keep current and waits ten minutes before asking for it again.
+Allow time for clock skew, a lost answer and the page that carries the change. Use the earliest deadline of the grant, the selected products and the records that need renewal, including records requested by position. If a situation or offer reaches `validity.end` or a reading reaches `validUntil` by the time its freshness expires, let it end without requiring the whole selection to renew by then. Check again when a walk finishes or a check shortens a deadline.
 
-A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour. A delay on pages leaves checks and erasures running. If a delay on controls would take a grant past the five-minute limit or leave too little time to renew its records, the subscriber suspends that grant. It needs a fresh grant and a complete read to resume.
+If a source is late or you were away, each record still ends at its own deadline. Don't extend it before a complete read covers it. Keep the rest of the selection and keep checking. When a check says `changed`, read the changes even if earlier deadlines have passed. Take the earliest deadline from the records you still hold, so a record that was deleted or has lapsed doesn't delay the others.
+
+The reference subscriber releases a selection it can't keep current. It does so when even a poll on time would renew a record too late to survive one lost answer, or when the source hasn't confirmed the whole selection and that limit is about to pass. It waits ten minutes before asking for the selection again.
+
+A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour. A delay on pages leaves checks and erasures running. If a delay on controls would take a grant past the five-minute limit, the subscriber suspends that grant. It needs a fresh grant and a complete read to resume.
 
 ## 6. The public journal
 

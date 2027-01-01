@@ -4,6 +4,8 @@ import { Evidence } from "../contract/messages.js";
 import {
   backoffSec,
   canLand,
+  canRepair,
+  canServe,
   grantClock,
   nextCheck,
   OVERHEADS,
@@ -187,4 +189,72 @@ it("bounds an overlapping walk of an unpolled source even with a long grant", ()
   };
   expect(canLand(grant, sec(294))).toBe(true);
   expect(canLand(grant, sec(295))).toBe(false);
+});
+
+describe("a selection already shown", () => {
+  /** Polled at 0 every 120 s. Its first record needs the poll at 120 by 180, the source itself by 3600. */
+  const shown = {
+    walk: null,
+    polled_at: new Date(NOW),
+    poll_started_at: null,
+    cadence_sec: 120,
+    boundary_at: null,
+    deadline_at: new Date(sec(180)) as Date | null,
+    confirmation_until: new Date(sec(3600)),
+    expires_at: new Date(sec(86_400)),
+  };
+
+  it.each([123, 131, 146, 179, 181, 3700])(
+    "reads what changed at %i, whatever became of the last proof",
+    (elapsed) => {
+      expect(canRepair(shown, sec(elapsed))).toBe(true);
+    },
+  );
+
+  it("reads nothing past its grant or the age of an overlap", () => {
+    const expiring = { ...shown, expires_at: new Date(sec(181)) };
+    expect(canRepair(expiring, sec(145))).toBe(true);
+    expect(canRepair(expiring, sec(146))).toBe(false);
+    const overlapping = { ...shown, walk: { overlapSince: NOW } };
+    expect(canRepair(overlapping, sec(114))).toBe(true);
+    expect(canRepair(overlapping, sec(115))).toBe(false);
+  });
+
+  it.each([123, 131, 139, 179])("goes on at %i while one renewal is late", (elapsed) => {
+    expect(canServe(shown, sec(elapsed))).toBe(true);
+  });
+
+  it("is not held to a record its publisher ends before it polls again", () => {
+    expect(canServe({ ...shown, deadline_at: new Date(sec(110)) }, sec(7))).toBe(true);
+    expect(canServe({ ...shown, deadline_at: null }, sec(7))).toBe(true);
+  });
+
+  it("ends where even a poll on time would come too late for one of its records", () => {
+    for (const elapsed of [7, 123, 140]) {
+      expect(canServe({ ...shown, deadline_at: new Date(sec(145)) }, sec(elapsed))).toBe(false);
+      expect(canServe({ ...shown, deadline_at: new Date(sec(179)) }, sec(elapsed))).toBe(false);
+    }
+  });
+
+  it.each(["confirmation_until", "expires_at"] as const)(
+    "ends before its own %s when nothing renewed that in time",
+    (limit) => {
+      const late = { ...shown, deadline_at: null, [limit]: new Date(sec(750)) };
+      expect(canServe(late, sec(600))).toBe(true);
+      expect(canServe(late, sec(700))).toBe(false);
+      expect(canServe(late, sec(750))).toBe(false);
+    },
+  );
+
+  it("of a source nobody polls lasts as long as its grant", () => {
+    const crowd = {
+      ...shown,
+      polled_at: null,
+      cadence_sec: 0,
+      confirmation_until: null,
+      expires_at: new Date(sec(600)),
+    };
+    expect(canServe(crowd, sec(599))).toBe(true);
+    expect(canServe(crowd, sec(600))).toBe(false);
+  });
 });
