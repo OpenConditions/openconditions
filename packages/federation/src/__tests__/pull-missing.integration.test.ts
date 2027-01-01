@@ -286,6 +286,18 @@ it("says a deadline of its own for each of thousands of records, within the byte
   const [row] = await b.sql<{ last: Date }[]>`
     SELECT max(expires_at) AS last FROM conditions.peer_member`;
   expect(row?.last.toISOString()).toBe("2026-10-01T23:36:39.000Z");
+  // Only the earliest deadline changes. A sparse walk must find the next
+  // one, even across a page boundary and without loading the other bodies.
+  const first = closure("r0", START, {
+    lon: 4,
+    expiresAt: new Date(Date.parse(START) + 60_000_000).toISOString(),
+  });
+  await poll(a, EVENTS, clock.advance(60), { situations: [first] }, { complete: false });
+  const sparse = await exchange.walk(EVENTS);
+  expect(sparse.written).toBe(0);
+  expect((await exchange.grant(EVENTS)).deadline_at?.getTime()).toBe(
+    Date.parse(START) + 40_001_000,
+  );
 }, 120_000);
 
 describe("a record no page can carry", () => {

@@ -491,8 +491,8 @@ describe("a walk", () => {
           FROM conditions.peer_record CROSS JOIN generate_series(1,5001) n
         RETURNING ref
       )
-      INSERT INTO conditions.peer_member(grant_ref,item,position,body_version,baseline,class)
-      SELECT grant_ref,extra.ref,position + row_number() OVER (),body_version,baseline,class
+      INSERT INTO conditions.peer_member(grant_ref,item,position,body_version,shared_version,baseline,class)
+      SELECT grant_ref,extra.ref,position + row_number() OVER (),body_version,shared_version,baseline,class
         FROM conditions.peer_member CROSS JOIN extra`;
     const { held, request, answer } = await exchange.fetchPage(EVENTS);
     if (!answer.ok) throw new Error("refused");

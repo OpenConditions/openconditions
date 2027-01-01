@@ -199,7 +199,7 @@ async function landEntry(
     if ((await notEnded(tx, held.ref, cls, [admitted.item])).length === 0) return "unused";
     if ((await erasedAmong(tx, held, [admitted.item], now, erasing)).size > 0) return "unused";
     const stored = await storeItems(tx, cls, from, [admitted.item]);
-    await joinMembers(tx, held, cls, [admitted.item], stored.refs);
+    await joinMembers(tx, held, cls, stored);
     await tx`
       UPDATE conditions.peer_grant SET received_version = GREATEST(received_version, ${version})
        WHERE ref = ${held.ref}`;

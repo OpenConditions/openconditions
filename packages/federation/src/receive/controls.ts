@@ -226,9 +226,8 @@ export async function reclaimReceived(
      WHERE (${origin}::text IS NULL OR g.origin = ${origin})
        AND (${source}::text IS NULL OR g.source_id = ${source})
        AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding')
-         OR LEAST(d.valid_until,
-              CASE WHEN m.renewed_version > COALESCE(r.version, d.version)
-                THEN m.expires_at ELSE COALESCE(r.expires_at, d.expires_at) END) < ${lapsedBefore}::timestamptz)
+         OR CASE WHEN m.shared_version IS NOT NULL THEN m.expires_at
+                 ELSE LEAST(d.valid_until, r.expires_at, d.expires_at) END < ${lapsedBefore}::timestamptz)
      LIMIT ${batch - total.members}`;
   const sources = await sql<{ origin: string; source_id: string }[]>`
     SELECT DISTINCT origin, source_id FROM (${candidates(sql, opts.origin ?? null, null)}) c`;

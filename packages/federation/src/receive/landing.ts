@@ -34,6 +34,7 @@ import {
   admitItem,
   ConflictingBody,
   type ItemSource,
+  type StoredItems,
   storeItems,
   type TakenEvent,
   type TakenItem,
@@ -356,7 +357,7 @@ export async function landCurrentPage(
       if (kept.length === 0) return kept;
       const stored = await storeItems(tx, cls, from, kept);
       counts.written += stored.written;
-      await joinMembers(tx, held, cls, kept, stored.refs);
+      await joinMembers(tx, held, cls, stored);
       for (const item of kept) received = Math.max(received, item.version);
       return kept;
     };
@@ -543,15 +544,11 @@ async function finishWalk(
        SET state = 'current', reason = NULL, walk = ${overlap === null ? null : tx.json(overlap as never)}, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = (
-             SELECT min(LEAST(d.valid_until, CASE WHEN m.renewed_version > m.body_version
-                 THEN m.expires_at ELSE COALESCE(d.expires_at, r.expires_at) END))
+             SELECT m.expires_at
                FROM conditions.peer_member m
-               LEFT JOIN conditions.peer_reading d ON m.class='observation' AND d.series=m.item
-                 AND d.version=m.body_version AND d.epoch=peer_grant.epoch
-               LEFT JOIN conditions.peer_record r ON m.class<>'observation' AND r.ref=m.item
-                 AND r.version=m.body_version AND r.epoch=peer_grant.epoch
               WHERE m.grant_ref=peer_grant.ref AND m.baseline=peer_grant.baseline
-                AND (d.series IS NOT NULL OR r.ref IS NOT NULL)),
+                AND m.shared_version IS NOT NULL AND m.expires_at IS NOT NULL
+              ORDER BY m.expires_at LIMIT 1),
            received_version = ${state.received},
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
@@ -590,16 +587,25 @@ export async function joinMembers(
   tx: Tx,
   held: HeldGrant,
   cls: RecordClass,
-  items: readonly TakenItem[],
-  refs: readonly number[],
+  { members }: StoredItems,
 ): Promise<void> {
-  const rows = items.map((item, i) => ({
-    item: refs[i],
-    position: item.at,
-    version: item.version,
-  }));
-  const params = [JSON.stringify(rows), held.ref, cls, held.baseline] as never[];
-  const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint, version bigint)`;
+  const params = [JSON.stringify(members), held.ref, cls, held.baseline] as never[];
+  const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint, version bigint,
+    expires_at timestamptz, valid_until timestamptz, previous bigint, previous_expiry timestamptz, compatible boolean)`;
+  // Only siblings that held the previous body at this exact position can
+  // follow it. Their own proofs never lengthen on another grant's authority.
+  if (members.some((m) => m.previous !== null && m.previous < m.version)) {
+    await tx.unsafe(
+      `UPDATE conditions.peer_member m
+          SET shared_version = CASE WHEN n.compatible AND m.position = n.position THEN n.version END,
+              expires_at = CASE WHEN m.renewed_version >= n.version THEN m.expires_at
+                                ELSE LEAST(m.expires_at, n.expires_at) END
+         FROM ${wanted}
+        WHERE m.class = $3 AND m.item = n.item AND m.shared_version = n.previous
+          AND n.previous < n.version AND m.grant_ref <> $2`,
+      params.slice(0, 3),
+    );
+  }
   // A position is one row's of the publisher's: whatever else stood there is gone.
   await tx.unsafe(
     `DELETE FROM conditions.peer_member m USING ${wanted}
@@ -608,15 +614,24 @@ export async function joinMembers(
     params,
   );
   await tx.unsafe(
-    `INSERT INTO conditions.peer_member AS held (grant_ref, class, item, position, baseline, body_version)
-     SELECT $2, $3, n.item, n.position, $4, n.version FROM ${wanted}
+    `INSERT INTO conditions.peer_member AS held
+       (grant_ref, class, item, position, baseline, body_version, shared_version, expires_at)
+     SELECT $2, $3, n.item, n.position, $4, n.version,
+            CASE WHEN n.previous IS NULL OR n.version >= n.previous THEN n.version
+                 WHEN n.compatible AND EXISTS (
+                   SELECT 1 FROM conditions.peer_member m
+                    WHERE m.class = $3 AND m.item = n.item AND m.position = n.position
+                      AND m.shared_version = n.previous) THEN n.previous END,
+            LEAST(n.valid_until, n.expires_at, CASE WHEN n.previous > n.version THEN n.previous_expiry END)
+       FROM ${wanted}
       WHERE NOT EXISTS (
         SELECT 1 FROM conditions.peer_member m
          WHERE m.grant_ref = $2 AND m.class = $3 AND m.item = n.item AND m.baseline = $4
            AND m.position = n.position AND m.body_version = n.version)
      ON CONFLICT (grant_ref, class, item) DO UPDATE
        SET position = excluded.position, baseline = excluded.baseline,
-           body_version = excluded.body_version, renewed_version = NULL, expires_at = NULL
+           body_version = excluded.body_version, shared_version = excluded.shared_version,
+           renewed_version = NULL, expires_at = excluded.expires_at
        WHERE held.baseline <> excluded.baseline OR held.body_version <= excluded.body_version`,
     params,
   );
@@ -638,11 +653,6 @@ async function leaveAt(
     RETURNING item::text AS item`;
   return gone.map((row) => Number(row.item));
 }
-
-const bodyVersion = (cls: RecordClass) =>
-  cls === "observation"
-    ? "(SELECT d.version FROM conditions.peer_reading d WHERE d.series = m.item)"
-    : "(SELECT r.version FROM conditions.peer_record r WHERE r.ref = m.item)";
 
 /**
  * A whole interval replaces its membership. Changes can only contradict
@@ -688,13 +698,18 @@ async function renew(
   const positions = renewals.flatMap(({ expiresAt, at }) =>
     at.map((position) => ({ position, expires_at: expiresAt })),
   );
+  const reading = cls === "observation";
   const rows = await tx<{ position: number }[]>`
     UPDATE conditions.peer_member m
-       SET expires_at = r.expires_at, renewed_version = ${version}
+       SET expires_at = LEAST(r.expires_at, ${reading ? tx`b.valid_until` : null}::timestamptz,
+                             CASE WHEN b.version > ${version} THEN b.expires_at END),
+           renewed_version = ${version}
       FROM jsonb_to_recordset(${JSON.stringify(positions)}::text::jsonb)
-        AS r(position bigint, expires_at timestamptz)
+        AS r(position bigint, expires_at timestamptz),
+        ${reading ? tx`conditions.peer_reading` : tx`conditions.peer_record`} b
      WHERE m.grant_ref = ${held.ref} AND m.class = ${cls} AND m.baseline = ${held.baseline}
-       AND m.position = r.position AND m.body_version = ${tx.unsafe(bodyVersion(cls))}
+       AND m.position = r.position AND m.item = ${reading ? tx`b.series` : tx`b.ref`}
+       AND m.shared_version = b.version AND b.epoch = ${held.epoch}
        AND m.body_version <= ${version}
     RETURNING m.position::float8 AS position`;
   const found = new Set(rows.map((row) => row.position));

@@ -289,6 +289,7 @@ interface StoredBody {
   epoch: string;
   version: number;
   digest: string;
+  expiry: string | null;
   template_hash?: string;
 }
 
@@ -311,6 +312,7 @@ async function storedBodies(
       ? await tx.unsafe<StoredBody[]>(
           `SELECT concat_ws(E'\\x01', s.subject_key, s.property, s.qualifier_key) AS key,
                   s.ref::float8 AS ref, d.epoch::text AS epoch, d.version::float8 AS version, d.digest,
+                  CASE WHEN d.expires_at IS NOT NULL THEN d.reading #>> '{freshness,expiresAt}' END AS expiry,
                   s.template_hash
              FROM jsonb_to_recordset($1::text::jsonb) AS q(subject_key text, property text, qualifier_key text)
              JOIN conditions.peer_series s
@@ -327,7 +329,8 @@ async function storedBodies(
         )
       : await tx.unsafe<StoredBody[]>(
           `SELECT record_id AS key, ref::float8 AS ref, epoch::text AS epoch,
-                  version::float8 AS version, digest
+                  version::float8 AS version, digest,
+                  CASE WHEN expires_at IS NOT NULL THEN record #>> '{freshness,expiresAt}' END AS expiry
              FROM conditions.peer_record
             WHERE origin = $1 AND source_id = $2 AND projection = $3 AND class = $4
               AND record_id = ANY($5::text[])`,
@@ -340,10 +343,31 @@ async function storedBodies(
 export class ConflictingBody extends Error {}
 
 export interface StoredItems {
-  /** The `ref` of each item's row, in the order given. */
-  refs: number[];
+  /** Versions before and after the write, under the same source lock. */
+  members: {
+    item: number;
+    position: number;
+    version: number;
+    expires_at: unknown;
+    valid_until: unknown;
+    previous: number | null;
+    previous_expiry: string | null;
+    compatible: boolean;
+  }[];
   /** Rows whose record or reading was written. */
   written: number;
+}
+
+/** A changed expiry is the only part a key renewal can replace. Compare
+ * the entire admitted record, including the exact observation descriptor,
+ * after putting the stored spelling of that one field back. */
+function sameBody(item: TakenItem, row: StoredBody): boolean {
+  if (row.digest === item.digest) return true;
+  if (row.expiry === item.row["expires_at"]) return false;
+  const freshness = { ...(item.record["freshness"] as Rec) };
+  if (row.expiry === null) delete freshness["expiresAt"];
+  else freshness["expiresAt"] = row.expiry;
+  return sha256Hex(jcs({ ...item.record, freshness })) === row.digest;
 }
 
 /**
@@ -358,7 +382,7 @@ export async function storeItems(
   from: ItemSource,
   items: readonly TakenItem[],
 ): Promise<StoredItems> {
-  const result: StoredItems = { refs: [], written: 0 };
+  const result: StoredItems = { members: [], written: 0 };
   for (const batch of batches(items)) {
     const held = await storedBodies(tx, cls, from, batch);
     const fresh = batch.filter((item) => !held.has(item.key));
@@ -390,7 +414,17 @@ export async function storeItems(
     for (const item of batch) {
       const ref = refs.get(item.key);
       if (ref === undefined) throw new Error(`${item.id} was not stored`);
-      result.refs.push(ref);
+      const row = held.get(item.key);
+      result.members.push({
+        item: ref,
+        position: item.at,
+        version: item.version,
+        expires_at: item.row["expires_at"],
+        valid_until: item.row["valid_until"] ?? null,
+        previous: row?.epoch === from.epoch ? row.version : null,
+        previous_expiry: row?.expiry ?? null,
+        compatible: row?.epoch === from.epoch && sameBody(item, row),
+      });
     }
   }
   return result;

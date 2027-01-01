@@ -214,8 +214,8 @@ async function receiveFromPeer(
         FROM grants
       RETURNING ref
     )
-    INSERT INTO conditions.peer_member (grant_ref, item, position, baseline, body_version, class)
-    SELECT grants.ref, records.ref, 1, 1, 1, 'situation' FROM grants, records`;
+    INSERT INTO conditions.peer_member (grant_ref, item, position, baseline, body_version, shared_version, class)
+    SELECT grants.ref, records.ref, 1, 1, 1, 1, 'situation' FROM grants, records`;
   const shown = await sql`
     SELECT 1 FROM conditions.peer_situations(${now}::timestamptz) WHERE id = ${record.id}`;
   if (shown.length !== 1) throw new Error(`${record.id} is not shown`);

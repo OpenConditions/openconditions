@@ -738,6 +738,75 @@ describe("the grant", () => {
     expect(await count(b, "peer_record")).toBe(1);
   });
 
+  it.each(
+    [CLOSURES, SPEEDS].flatMap((selection) =>
+      ["renewal", "whole"].flatMap((first) =>
+        ["display", "alerts"].map((keep) => ({ selection, source: selection.source, first, keep })),
+      ),
+    ),
+  )(
+    "keeps the $keep deadline for $source after $first lands first",
+    async ({ selection, first, keep }) => {
+      const readings = selection.source === FLOW;
+      const publish = async (expiresAt: string) => {
+        const freshness = { fetchedAt: START, expiresAt };
+        await poll(
+          a,
+          selection.source,
+          clock.now,
+          readings
+            ? { observations: [{ ...speed("one", 30, START), freshness }] }
+            : { situations: [closure("one", START, { expiresAt })] },
+        );
+      };
+      const until = async (use: string) => {
+        const rows = readings
+          ? await b.sql`SELECT expires_at FROM conditions.peer_readings(${clock.now},${use})`
+          : await b.sql`SELECT expires_at FROM conditions.peer_records(${clock.now},${use})`;
+        return rows.map((row) => row["expires_at"].toISOString());
+      };
+      const old = "2026-10-01T10:03:00.000Z";
+      const extended = "2026-10-01T10:05:00.000Z";
+      await publish(old);
+      await exchange.ask([selection]);
+      await exchange.walk(selection.source);
+      clock.advance(120);
+      await publish(extended);
+      const alerts: Selection = { ...selection, uses: ["alerts"] };
+      const other = new Exchange(exchange.publisher, exchange.receiver);
+      other.grant = async () =>
+        (await exchange.grants()).find((g) => g.selection.uses?.includes("alerts"))!;
+      const renew = async () => {
+        const { pages } = await exchange.walk(selection.source);
+        expect(pages[0]?.intervals[0]?.renewals).toHaveLength(1);
+        expect(await until("display")).toEqual([extended]);
+      };
+      if (first === "renewal") await renew();
+      await exchange.ask([selection, alerts]);
+      await other.walk(selection.source);
+      expect(await until("display")).toEqual([first === "renewal" ? extended : old]);
+      expect(await until("alerts")).toEqual([extended]);
+      if (first === "whole") await renew();
+      expect((await exchange.check()).due).toEqual([]);
+      expect((await exchange.grants()).map((g) => g.deadline_at?.toISOString())).toEqual([
+        extended,
+        extended,
+      ]);
+      const physical = readings ? "peer_reading" : "peer_record";
+      expect(await count(b, physical)).toBe(1);
+      expect(await count(b, "peer_member")).toBe(2);
+      await exchange.ask([keep === "display" ? selection : alerts]);
+      await reclaimReceived(b.sql, { now: clock.now });
+      clock.advance(61);
+      expect(await count(b, physical)).toBe(1);
+      expect(await count(b, "peer_member")).toBe(1);
+      expect(await until(keep)).toEqual([extended]);
+      expect(await until(keep === "display" ? "alerts" : "display")).toEqual([]);
+      clock.now = extended;
+      expect(await until(keep)).toEqual([]);
+    },
+  );
+
   it.each([HISTORY, SPEEDS])(
     "never gives the display grant a moved $source body from the alerts grant",
     async (selection) => {

@@ -267,9 +267,8 @@ export const peerGrant = conditionsSchema.table(
  * What stands in each grant: a record or reading stored once, however many
  * grants of the peer it is in. `item` is the `ref` of the `peer_record` or
  * `peer_series` row, `position` the publisher's place for it, which its ends,
- * renewals and erasures name. A deadline the publisher moved without changing
- * the record is kept here, with the version it is from, so a renewal never
- * rewrites a body.
+ * renewals and erasures name. Each membership carries its own deadline,
+ * including a reading's validity limit. Renewals never rewrite a body.
  */
 export const peerMember = conditionsSchema.table(
   "peer_member",
@@ -277,8 +276,10 @@ export const peerMember = conditionsSchema.table(
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
     item: bigint("item", { mode: "number" }).notNull(),
     position: bigint("position", { mode: "number" }).notNull(),
-    /** The exact body this grant received. Another grant can replace the shared body. */
+    /** The version received by this grant, for ordering pushes and interval differences. */
     bodyVersion: bigint("body_version", { mode: "number" }).notNull(),
+    /** The matching physical version, null after another grant replaces the body. */
+    sharedVersion: bigint("shared_version", { mode: "number" }),
     renewedVersion: bigint("renewed_version", { mode: "number" }),
     expiresAt: tstz("expires_at"),
     baseline: integer("baseline").notNull(),
@@ -288,6 +289,9 @@ export const peerMember = conditionsSchema.table(
     primaryKey({ name: "peer_member_pkey", columns: [t.grantRef, t.class, t.item] }),
     uniqueIndex("peer_member_grant_ref_class_position_key").on(t.grantRef, t.class, t.position),
     index("peer_member_class_item_idx").on(t.class, t.item),
+    index("peer_member_deadline_idx")
+      .on(t.grantRef, t.baseline, t.expiresAt)
+      .where(sql`${t.sharedVersion} IS NOT NULL AND ${t.expiresAt} IS NOT NULL`),
     check("peer_member_class_check", sql.raw(enumCheckSql("class", RECORD_CLASSES))),
   ],
 );

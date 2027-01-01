@@ -723,14 +723,14 @@ LANGUAGE sql STABLE AS $$
     FROM "conditions".peer_record r
    CROSS JOIN LATERAL (
      SELECT max(LEAST(
-              CASE WHEN m.renewed_version > r.version THEN m.expires_at ELSE r.expires_at END,
+              m.expires_at,
               CASE WHEN r.record_origin <> 'crowd'
                 THEN CASE WHEN r.class = 'offer' THEN g.offers_until ELSE g.records_until END END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use, purpose) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
-      WHERE m.class = r.class AND m.item = r.ref AND m.body_version = r.version
+      WHERE m.class = r.class AND m.item = r.ref AND m.shared_version = r.version
         AND g.epoch = r.epoch AND g.origin = r.origin AND g.source_id = r.source_id) held
    WHERE held.until > at
      AND (r.record_origin <> 'derived' OR "conditions".peer_source_allows(r.source_id,
@@ -755,13 +755,13 @@ LANGUAGE sql STABLE AS $$
     JOIN "conditions".peer_reading d ON d.series = s.ref
    CROSS JOIN LATERAL (
      SELECT max(LEAST(d.valid_until,
-              CASE WHEN m.renewed_version > d.version THEN m.expires_at ELSE d.expires_at END,
+              m.expires_at,
               CASE WHEN s.source_id <> 'crowd' THEN g.readings_until END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use, purpose) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
-      WHERE m.class = 'observation' AND m.item = s.ref AND m.body_version = d.version
+      WHERE m.class = 'observation' AND m.item = s.ref AND m.shared_version = d.version
         AND g.epoch = d.epoch AND g.origin = s.origin AND g.source_id = s.source_id) held
    WHERE held.until > at
 $$;
