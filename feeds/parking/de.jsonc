@@ -10,10 +10,11 @@
       "format": "parkapi-v3",
       // Every car site of every source MobiData BW bundles, live occupancy
       // inline, in one unpaginated answer (about 25 MB). Beside Baden-Württemberg
-      // it carries national sources: Toll Collect's lorry parks on every
-      // motorway, live, which is why the feed covers Germany. `/sources` types
-      // and credits each site's upstream source; some name their own licence
-      // (Karlsruhe CC BY 4.0, Herrenberg CC0), all redistributable.
+      // it carries national sources, which is why the feed covers Germany.
+      // `/sources` types and credits each site's upstream source. One that
+      // names no licence comes under the collection's. Some name their own
+      // (Karlsruhe CC BY 4.0, Herrenberg CC0), and not every one may be passed
+      // on: Toll Collect's lorry parks are under its own terms and left out.
       "endpoints": {
         "main": {
           "url": "https://api.mobidata-bw.de/park-api/api/public/v3/parking-sites?purpose=CAR",
@@ -43,7 +44,7 @@
       "terms": {
         "url": "https://mobidata-bw.de/dataset/gebuendelte-parkdaten-bw",
         "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: DL-DE-BY-2.0 (dataset level). \"\"license_id\": \"http://dcat-ap.de/def/licenses/dl-by-de/2.0\", \"license_title\": \"Datenlizenz Deutschland Namensnennung 2.0\"\"",
+        "note": "Licence review 2026-10-29: DL-DE-BY-2.0 (dataset level). \"\"license_id\": \"http://dcat-ap.de/def/licenses/dl-by-de/2.0\", \"license_title\": \"Datenlizenz Deutschland Namensnennung 2.0\"\". Sources read 2027-01-01 at /park-api/api/public/v3/sources: of 71, toll_collect alone names terms of its own, \"Nutzungsbedingungen der Toll Collect GmbH\", and the national access point gives \"other contractual arrangement\" for both its offers, static and dynamic (https://mobilithek.info/offers/961295989721686016, https://mobilithek.info/offers/961256297668182016). Its sites are left out as unlicensed.",
       },
     },
     {

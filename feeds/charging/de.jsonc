@@ -137,7 +137,7 @@
       "terms": {
         "url": "https://mobidata-bw.de/dataset/e-ladesaulen",
         "reviewedAt": "2026-10-06",
-        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (BNetzA and EnBW CC BY 4.0 with contributor, Mobilithek DATEX feeds CC0). The opendata_swiss source is excluded: SFOE data needs permission for commercial use.",
+        "note": "DL-DE-BY-2.0 for the bundle; per-source licences in /api/public/v1/sources (read 2027-01-01: Bundesnetzagentur, EnBW and Eco-Movement CC BY 4.0, eight Mobilithek DATEX feeds CC0, the others none of their own). The opendata_swiss source is excluded: SFOE data needs permission for commercial use.",
       },
       "homepage": "https://mobidata-bw.de/dataset/e-ladesaulen",
       "privacyUrl": "https://mobidata-bw.de/pages/datenschutz",
