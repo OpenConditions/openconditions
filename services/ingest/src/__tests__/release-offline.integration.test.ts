@@ -154,10 +154,15 @@ it("packages one still-offered archive with the complete current root chain for 
   const complete = await readBundleFile(path("carried"));
   expect(complete.metadata).toEqual(latest.metadata);
   expect(complete.content).toEqual(old.content);
-  expect(await t.operations.import(path("carried"), WHO)).toMatchObject({
+  const request = "offline-0123456789";
+  const intake = await t.operations.import(path("carried"), { ...WHO, request });
+  expect(intake).toMatchObject({
     release: { digest: release.digest },
     withdrawn: [newer.digest],
   });
+  expect(intake.stagingFailure).toBeUndefined();
+  expect((await t.operations.status()).staged?.digest).toBe(release.digest);
+  expect((await t.operations.requested(request))?.result).toEqual({ blocked: [], intake });
   expect((await pack(latest, second)).stderr).toContain("no longer offers");
   expect((await pack(old, old)).stderr).toContain("not signed by a key that stands");
   expect((await pack(latest, { ...old, content: new Map() })).stderr).toContain("archive lacks");

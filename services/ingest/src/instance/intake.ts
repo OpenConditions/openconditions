@@ -196,7 +196,7 @@ export async function takeBundle(
       if (!same || (!same.staged && installed?.release !== release.digest)) {
         await storeRelease(tx, ctx.secretsKey, release, voucher, true);
       }
-      if (opened) await finishIntake(tx, opened, staged);
+      if (opened) await writeIntakeReceipt(tx, opened, staged);
       else await recordIntake(tx, who, revision, staged);
       return staged;
     });
@@ -210,7 +210,7 @@ export async function takeBundle(
     else if (!opened) throw err;
     else result.stagingFailure = staging ? "storage" : "invalid_content";
     // A failure to update the receipt cannot turn the withdrawal into a refusal.
-    if (opened) await finishIntake(ctx.sql, opened, result).catch(() => undefined);
+    if (opened) await writeIntakeReceipt(ctx.sql, opened, result).catch(() => undefined);
     else if (who.request) {
       await knownCommit(ctx.sql, async (tx) => {
         const { revision } = await lockInstanceRevision(tx);
@@ -221,12 +221,12 @@ export async function takeBundle(
   }
 }
 
-async function finishIntake(
+function writeIntakeReceipt(
   sql: Parameters<typeof recordDecision>[0],
   opened: Decision,
   intake: Intake,
 ) {
-  await recordDecision(sql, { ...opened, result: { blocked: intake.blocked, intake } }, opened);
+  return recordDecision(sql, { ...opened, result: { blocked: intake.blocked, intake } }, opened);
 }
 
 /** A named check or upload also needs a receipt when nothing was withdrawn. */
@@ -279,7 +279,7 @@ async function takeDecision(
       return { intake: summary };
     }
     const advanced = await advanceInstanceRevision(tx);
-    const opened = await recordDecision(tx, {
+    const withdrawal = await recordDecision(tx, {
       actor: `publisher:${decision.publisher}`,
       reason: who.reason,
       request: who.request,
@@ -297,9 +297,14 @@ async function takeDecision(
       ...summary,
       withdrawn,
       blocked,
-      decision: { id: opened.id, revision: advanced },
+      decision: { id: withdrawal.id, revision: advanced },
     };
-    await finishIntake(tx, opened, staging ? { ...intake, stagingFailure: "unknown" } : intake);
+    // Staging may replace only the exact receipt committed with the withdrawal.
+    const opened = await writeIntakeReceipt(
+      tx,
+      withdrawal,
+      staging ? { ...intake, stagingFailure: "unknown" } : intake,
+    );
     return { intake, opened };
   });
 }

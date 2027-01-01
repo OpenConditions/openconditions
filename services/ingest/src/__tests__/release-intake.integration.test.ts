@@ -146,7 +146,10 @@ it("records a storage failure separately and never returns a database diagnostic
     blocked: [IRVE],
   });
   expect(JSON.stringify(result)).not.toContain("private diagnostic");
-  expect(await t.operations.requested(who.request)).toMatchObject({ result: { intake: result } });
+  expect((await t.operations.requested(who.request))?.result).toEqual({
+    blocked: [IRVE],
+    intake: result,
+  });
 });
 
 it("keeps a withdrawal and unsupported host reason together for lookup", async () => {
@@ -172,5 +175,8 @@ it("keeps a withdrawal and unsupported host reason together for lookup", async (
     decision: { revision: 3 },
     blocked: [IRVE],
   });
-  expect(await t.operations.requested(who.request)).toMatchObject({ result: { intake: result } });
+  expect((await t.operations.requested(who.request))?.result).toEqual({
+    blocked: [IRVE],
+    intake: result,
+  });
 });
