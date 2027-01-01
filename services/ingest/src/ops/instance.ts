@@ -25,7 +25,7 @@ import {
   retaining,
 } from "../instance/configuration.js";
 import { openInstance } from "../instance/context.js";
-import type { Actor, Decision } from "../instance/decisions.js";
+import { type Actor, changedNothing, type Decision } from "../instance/decisions.js";
 import type { Intake } from "../instance/intake.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { PRESET_NAMES } from "../instance/presets.js";
@@ -468,23 +468,39 @@ function verdictLines(decision: Decision): string[] {
   const result = decision.result as {
     blockers?: { message: string; remedy: string }[];
     waiting?: string[];
-    restricted?: { id: string; what: string }[];
+    unreadable?: string;
+  };
+  const { feeds = [] } = decision.review as {
+    feeds?: { id: string; actions: string[]; held?: object }[];
   };
   const verdict = {
     committed: `Committed at revision ${decision.revision}.`,
     restricted: `Only what it takes away is in force, at revision ${decision.revision}.`,
     refused: "Refused; nothing changed.",
   }[decision.outcome];
+  if (changedNothing(decision)) return ["Nothing changed: it was so already."];
   return [
     verdict,
     ...(result.blockers ?? []).flatMap(({ message, remedy }) => [
       `  - ${message}`,
       `    ${remedy}`,
     ]),
+    ...(result.unreadable
+      ? [`The installed release still cannot be read: ${result.unreadable}.`]
+      : []),
     ...(result.waiting?.length
       ? [
           `The ${result.waiting.join(" and ")} process does not run: it tries its part when it starts.`,
         ]
+      : []),
+    ...(decision.outcome === "committed"
+      ? feeds
+          .filter(({ actions }) => actions.includes("wait"))
+          .map(({ id, held }) =>
+            held
+              ? `${id} is not approved: uses of it are held back. See instance feeds ${id}, and review it with --retained ${id} if your evidence covers what is stored.`
+              : `${id} is not approved: it waits for a review.`,
+          )
       : []),
     ...(decision.outcome === "committed"
       ? ["The processes at work take it up within seconds; see instance status."]
@@ -608,7 +624,8 @@ async function dispatch(call: Invocation): Promise<number> {
     deps.out(values.json ? JSON.stringify(value, null, 2) : lines().join("\n").trimEnd());
   const decided = (decision: Decision, more: readonly string[] = []) => {
     say(decision, () => [...verdictLines(decision), ...more]);
-    return decision.outcome === "committed" ? 0 : 1;
+    const { unreadable } = decision.result as { unreadable?: string };
+    return decision.outcome === "committed" && unreadable === undefined ? 0 : 1;
   };
   const named = (ids: readonly string[]) => {
     if (ids.length === 0) throw new UsageError("name the feeds");

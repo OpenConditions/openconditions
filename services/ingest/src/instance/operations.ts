@@ -70,6 +70,7 @@ import {
 import { readStandings, weighedFeeds } from "./consumers.js";
 import {
   type Actor,
+  changedNothing,
   checkRequest,
   claimRequest,
   type Decision,
@@ -308,7 +309,8 @@ export class InstanceOperations {
     if (wellFormed(input) !== input) throw new InvalidChange("expected valid Unicode");
     const binding = this.requestFingerprint(jcs(input));
     const earlier = await findDecision(sql, digest);
-    if (earlier && isInForce(earlier)) {
+    // One that changed nothing moved no revision either: the same may be asked again, by anybody.
+    if (earlier && isInForce(earlier) && !changedNothing(earlier)) {
       if (pendingActivation(earlier)) throw new RequestConflict();
       await checkRequest(sql, digest, binding);
       return earlier;
@@ -353,8 +355,9 @@ export class InstanceOperations {
     }
     const { decision } = activated;
     if (decision === undefined) {
+      const { binding: _, ...nothing } = record;
       return recordDecision(sql, {
-        ...record,
+        ...nothing,
         outcome: "committed",
         result: { unchanged: true },
       });

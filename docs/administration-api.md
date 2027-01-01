@@ -94,7 +94,7 @@ Someone else can decide in between. Send along what the person saw, so that thei
 - To enter credentials or end a login, send the account's `version` and `identity` from `GET /credentials` as `seen`.
 - To have a paused feed go on, send its `version` from `GET /feeds`.
 
-If it changed, you get HTTP 409 with `stale` and nothing happens. Show the current state and ask again. Pausing, denying and revoking need none of this. They only take away and always take effect.
+If it changed, you get HTTP 409 with `stale` and nothing happens. Show the current state and ask again. Pausing, denying and revoking need none of this. They only take away and always take effect. If a feed was paused already, pausing it again answers `committed` with `result.unchanged`.
 
 If your server keeps anything made of the instance's data, read `GET /status` every few seconds. Its `restricted` is another number after each denial, revocation and withdrawal. Drop what you kept then. Erasing a single record does not change it, so keep nothing longer than a few minutes.
 

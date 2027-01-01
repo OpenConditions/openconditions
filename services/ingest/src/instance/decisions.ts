@@ -150,6 +150,10 @@ export async function readDecisions(sql: Sql, limit = 20): Promise<Decision[]> {
 /** Whether anything of a decision is in force: it is never made again then. */
 export const isInForce = ({ outcome }: Decision): boolean => outcome !== "refused";
 
+/** Whether a decision was made on a change that leaves everything as it is. */
+export const changedNothing = ({ result }: Decision): boolean =>
+  (result as { unchanged?: boolean }).unchanged === true;
+
 /** The decision an attempt came to, by the name its caller gave it; undefined while there is none. */
 export async function findRequest(sql: Sql, request: string): Promise<Decision | undefined> {
   const [row] = await sql<DecisionRow[]>`

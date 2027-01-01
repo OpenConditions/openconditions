@@ -83,9 +83,10 @@ export const instanceDecision = conditionsSchema.table(
   },
   (t) => [
     index("instance_decision_at_idx").on(t.at),
+    // One that changed nothing is in force from no revision, and may be made again.
     uniqueIndex("instance_decision_committed_key")
       .on(t.preview)
-      .where(sql`${t.outcome} = 'committed'`),
+      .where(sql`${t.outcome} = 'committed' AND ${t.revision} IS NOT NULL`),
     uniqueIndex("instance_decision_request_key").on(t.request).where(sql`${t.request} IS NOT NULL`),
     check("instance_decision_outcome_check", sql.raw(enumCheckSql("outcome", DECISION_OUTCOMES))),
   ],

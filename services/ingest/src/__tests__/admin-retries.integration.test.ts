@@ -95,6 +95,23 @@ it.each([true, false])("binds the whole apply even by preview alone (named %s)",
     await conflict(post("apply", { ...body, ...altered }));
 });
 
+it("lets anybody pause what is paused already, as often as they like", async () => {
+  await t.approve(IRVE);
+  const pause = (n: number) =>
+    post("pause", { ids: [IRVE], reason: `because ${n}`, request: `pause-000000000${n}` });
+  expect((await pause(1)).json()).toMatchObject({ outcome: "committed", result: {} });
+  for (const n of [2, 3, 4]) {
+    const again = await pause(n);
+    expect([again.statusCode, again.json().result]).toEqual([200, { unchanged: true }]);
+    expect(again.json()).not.toHaveProperty("revision");
+    // A reply that was lost is found under its own name all the same.
+    expect((await lookup(`pause-000000000${n}`)).json()).toMatchObject({
+      state: "decided",
+      decision: { reason: `because ${n}` },
+    });
+  }
+});
+
 it("binds an unnamed apply alongside its decision, even if the response is lost", async () => {
   const change = { feeds: { [IRVE]: {} } };
   const { revision, digest } = await t.operations.preview(change);
