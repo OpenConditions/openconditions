@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
 import { HOST_PAIR } from "../releases/host.js";
-import type { Release } from "../releases/release.js";
+import { type Release, sha256 } from "../releases/release.js";
 import { liveService } from "./helpers/live-service.js";
 
 /** A separate build with the same readers and an explicit retest of the installed pin. */
@@ -72,17 +72,18 @@ it("keeps the previous release across a rolling patch until both binaries can re
     expect(await selected(), first.log()).toBe(live.image.digest);
     expect(first.log()).toContain("the heavy process cannot take it up");
     await stop(first);
+    await stop(worker);
+    const upgraded = live.launch("heavy", {}, patch);
+    await upgraded.ready();
+    // Now both use the same Core patch. Only their execution revisions differ.
     const incompatible = live.launch("primary", {}, await nextImage(directory, live.image, "x2"));
     await incompatible.ready();
     expect(await selected(), incompatible.log()).toBe(live.image.digest);
     expect(incompatible.log()).toContain("the heavy process cannot take it up");
     await stop(incompatible);
-    await stop(worker);
-    const upgraded = live.launch("heavy", {}, patch);
-    await upgraded.ready();
     const next = live.launch("primary", {}, patch);
     await next.ready();
-    expect(await selected(), next.log()).not.toBe(live.image.digest);
+    expect(await selected(), next.log()).toBe(sha256(await readFile(join(patch, "release.json"))));
     await expect
       .poll(
         async () =>
