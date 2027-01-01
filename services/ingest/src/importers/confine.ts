@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { coreLog } from "@openconditions/core/server";
@@ -31,6 +33,16 @@ const launchersSchema = z.array(
   }),
 );
 
+/** What a file is listed by where it is taken as it is now. */
+export async function launcherAt(
+  path: string,
+  platform: NativePlatform,
+): Promise<InstalledLauncher> {
+  const bytes = await readFile(path);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  return { platform, file: `confine.${platform}`, digest, bytes: bytes.length, path };
+}
+
 /**
  * The launcher for this host: it gives up signalling any other process, and
  * becomes Node. It is the image's own, beside the bundle, whatever release the
@@ -38,16 +50,15 @@ const launchersSchema = z.array(
  * Linux has one at all.
  */
 async function findLauncher(): Promise<InstalledLauncher | undefined> {
-  const own = ({ platform }: Launcher) => platform === HOST_PLATFORM;
   if (HOST_PLATFORM === undefined) return undefined;
+  const from = (path: string) => fileURLToPath(new URL(path, import.meta.url));
   if (import.meta.url.endsWith(".ts")) {
-    const tool = new URL("../../tools/build-importers.ts", import.meta.url).href;
-    const { builtLaunchers }: typeof import("../../tools/build-importers.js") = await import(tool);
-    return (await builtLaunchers()).find(own);
+    const built = from(`../../../../importers/dist/${HOST_PLATFORM}/confine`);
+    return existsSync(built) ? launcherAt(built, HOST_PLATFORM) : undefined;
   }
-  const at = (file: string) => fileURLToPath(new URL(`./launchers/${file}`, import.meta.url));
-  const listed = launchersSchema.parse(JSON.parse(await readFile(at(LAUNCHERS), "utf8"))).find(own);
-  return listed && { ...listed, path: at(listed.file) };
+  const list: unknown = JSON.parse(await readFile(from(`./launchers/${LAUNCHERS}`), "utf8"));
+  const listed = launchersSchema.parse(list).find(({ platform }) => platform === HOST_PLATFORM);
+  return listed && { ...listed, path: from(`./launchers/${listed.file}`) };
 }
 
 let found: Promise<InstalledLauncher | undefined> | undefined;

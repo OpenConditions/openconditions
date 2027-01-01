@@ -20,7 +20,7 @@ import {
   nativeUnavailable,
 } from "../src/importers/artifacts.js";
 import { ImporterChild } from "../src/importers/child-process.js";
-import { type InstalledLauncher, LAUNCHERS } from "../src/importers/confine.js";
+import { type InstalledLauncher, LAUNCHERS, launcherAt } from "../src/importers/confine.js";
 import { type FamilyDescriptor, families } from "../src/importers/registry.js";
 
 /**
@@ -376,14 +376,12 @@ export async function builtLaunchers(): Promise<InstalledLauncher[]> {
   for (const platform of NATIVE_PLATFORMS) {
     const path = join(NATIVE, platform, "confine");
     if (!existsSync(path)) continue;
-    const bytes = await readFile(path);
     try {
-      checkExecutable(bytes, platform);
+      checkExecutable(await readFile(path), platform);
     } catch (err) {
       throw new Error(`${relative(ROOT, path)} ${(err as Error).message}`);
     }
-    const file = `confine.${platform}`;
-    built.push({ platform, file, digest: sha256(bytes), bytes: bytes.length, path });
+    built.push(await launcherAt(path, platform));
   }
   return built;
 }
