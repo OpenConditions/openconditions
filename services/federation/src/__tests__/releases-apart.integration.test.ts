@@ -157,3 +157,31 @@ it("still refuses another record at a version it holds, if only in what this rel
   expect(warnings().join()).toContain("different records at the same publication version");
   expect(await shown()).toHaveLength(2);
 });
+
+it("takes what it left out once it knows what its peer runs now", async () => {
+  await publish(plain, awaited());
+  const pull = await b.settle(A);
+  // Of an unknown field nobody can say what it changes, before its schema is known to be newer.
+  expect(await shown()).toEqual([["plain", null]]);
+  await publish(plain, awaited());
+  await later(pull);
+  expect(await shown()).toEqual([["plain", null]]);
+
+  // The hourly look at the peer's actor document.
+  await storePeerVersions(b.sql, A, schemaVersions(newer), clock.now());
+  await publish(plain, awaited());
+  await later(pull);
+  expect(await shown()).toEqual([
+    ["awaited", null],
+    ["plain", null],
+  ]);
+  // Once, and not with every round after that.
+  const wholeReads = () =>
+    net.seen.filter(
+      ({ path, body }) => path === "/peer/current" && body.includes('"baseVersion":null'),
+    );
+  net.seen.length = 0;
+  await publish(plain, awaited());
+  await later(pull);
+  expect(wholeReads()).toEqual([]);
+});

@@ -695,12 +695,13 @@ async function readWhole(tx: Tx, grant: HeldGrant, now: string): Promise<void> {
 
 /**
  * Has each grant that leaves records out read whole once more, what it holds
- * shown meanwhile: a newly started service may run what the last one did not.
+ * shown meanwhile: a newly started service may run what the last one did not,
+ * and of a peer whose versions are known now less is left out than before.
  */
 export async function readLeftOut(sql: postgres.Sql, origin: string, now: string): Promise<void> {
   await sql`
     UPDATE conditions.peer_grant SET walk = ${sql.json(newWalk(null, now) as never)}
-     WHERE origin = ${origin} AND state = 'current' AND refused > 0`;
+     WHERE origin = ${origin} AND state <> 'closed' AND refused > 0`;
 }
 
 /**

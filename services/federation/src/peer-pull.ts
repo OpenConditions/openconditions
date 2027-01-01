@@ -224,6 +224,8 @@ export class PeerPull {
   /** A retry of one selection must not reopen a different one released locally. */
   #renewAt = 0;
   #started = false;
+  /** What the peer runs, as what was left out of its records was last held against it. */
+  #versions: string | undefined;
   readonly #retryAt = new Map<string, number>();
   readonly #backoff = new Map<string, { at: number; failures: number; delivery?: DeliveryDelay }>();
   readonly #urgent = new Set<number>();
@@ -404,7 +406,11 @@ export class PeerPull {
       scheduled: true,
       ...(implausible === undefined ? {} : { implausible }),
     };
-    if (!this.#started) await readLeftOut(sql, peer.instanceId, now());
+    const versions = [...peerVersions].sort().join();
+    if (this.#versions !== versions) {
+      await readLeftOut(sql, peer.instanceId, now());
+      this.#versions = versions;
+    }
     const started = performance.now();
     // Bounded by progress as well as by time: each turn does something that was left to do.
     while (performance.now() - started < ROUND_MS) {
