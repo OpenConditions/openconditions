@@ -113,6 +113,7 @@ export const FEDERATION_GRANTS = [
     "binding_queue",
   ].flatMap((table) => ["SELECT", "INSERT", "UPDATE", "DELETE"].map((p) => `table ${table} ${p}`)),
   ...[
+    "federation_egress",
     "federation_instance_key",
     "federation_peer_capabilities",
     "federation_peer_health",
@@ -123,6 +124,12 @@ export const FEDERATION_GRANTS = [
     "source_publication",
   ].flatMap((table) => ["SELECT", "INSERT", "UPDATE"].map((p) => `table ${table} ${p}`)),
   // What was worked out of an erased record goes with it, and ingest is told to free its files.
+  "column archive_withdrawal.namespace INSERT",
+  "column archive_withdrawal.target INSERT",
+  "function request_raw_purges(erased text[]) EXECUTE",
+  ...["source_id", "role", "active", "include_cache"].map(
+    (column) => `column raw_purge.${column} SELECT`,
+  ),
   ...[
     "archive_file",
     "observation_descriptor",
