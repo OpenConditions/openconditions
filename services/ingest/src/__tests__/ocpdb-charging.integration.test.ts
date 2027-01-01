@@ -74,7 +74,7 @@ function harness() {
       now: () => new Date(at).toISOString(),
       model: { registry, instanceId: "test.local" },
     });
-  return { answers, poll };
+  return { answers, poll, roles };
 }
 
 const count = async (table: "feature" | "offer") =>
@@ -87,19 +87,23 @@ const count = async (table: "feature" | "offer") =>
 const lastError = async () => (await lastAttempt(db.sql, feed.id)).error;
 
 it("withdraws no location that a repeated one took the place of, and says why", async () => {
-  const { answers, poll } = harness();
+  const { answers, poll, roles } = harness();
   expect((await poll(START)).error).toBeUndefined();
   expect([await count("feature"), await count("offer")]).toEqual([3, 3]);
 
+  const { statusIndex, payloads, lastFetchedAt } = roles;
   const [first, , third] = answers["locations"] as Item[];
   answers["locations"] = [first, first, third];
   const result = await poll(START + DAY);
-  expect(result.error).toBeUndefined();
+  expect(result.outcome).toBe("partial");
+  expect(roles.statusIndex).toBe(statusIndex);
+  expect(roles.payloads).toBe(payloads);
+  expect(roles.lastFetchedAt).toBe(lastFetchedAt);
   expect([await count("feature"), await count("offer")]).toEqual([3, 3]);
   expect(await lastError()).toBe("main: 1 of its 3 records came twice, so others may be missing");
 
-  // It says so for as long as it goes on from that answer.
-  expect((await poll(START + DAY + 3_600_000)).error).toBeUndefined();
+  // The incomplete role stays due.
+  expect((await poll(START + DAY + 3_600_000)).outcome).toBe("partial");
   expect(await lastError()).toContain("main: 1 of its 3 records came twice");
 
   // Without the repetition the same two locations are all there is, and the third has ended.

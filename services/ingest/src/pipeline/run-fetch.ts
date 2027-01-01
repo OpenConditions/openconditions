@@ -439,9 +439,20 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           result: { count: 0, durationMs: Date.now() - start, outcome: "missing_configuration" },
         };
       }
-      if (result.status === "partial" && !eachPartial && !completed) {
+      // An ambiguous page cannot replace a held snapshot, reset its changes,
+      // supply validators or renew the frontier. Stop before preparing any
+      // role, including another role that answered in the same poll.
+      if (
+        (result.status === "partial" && !eachPartial && !completed) ||
+        (result.status === "fetched" &&
+          result.incomplete !== undefined &&
+          src.endpoints[role]?.pagination)
+      ) {
         const { failed: failedCount, total } = result.partitions;
-        const error = `partial snapshot: ${failedCount}/${total} partitions failed — preserving last-good publication`;
+        const error =
+          result.status === "fetched"
+            ? `${role}: ${result.incomplete}`
+            : `partial snapshot: ${failedCount}/${total} partitions failed — preserving last-good publication`;
         coreLog.warn(`[ingest] ${src.id}: ${error}`);
         await recordStatus({
           freshnessWindowSec: src.freshnessWindowSec,

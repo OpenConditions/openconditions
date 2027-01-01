@@ -12,14 +12,11 @@ const PLACE_PARAMS: ReadonlySet<string> = new Set(["offset", "limit", "page"]);
 /** A parameter's values, a comma list split and the order left out, instants by their time. */
 const valuesOf = (url: URL, name: string): string =>
   JSON.stringify(
-    [
-      ...new Set(
-        url.searchParams
-          .getAll(name)
-          .flatMap((value) => (epochOf(value) === undefined ? value.split(",") : [value]))
-          .map((value) => String(epochOf(value) ?? value)),
-      ),
-    ].sort(),
+    url.searchParams
+      .getAll(name)
+      .flatMap((value) => (epochOf(value) === undefined ? value.split(",") : [value]))
+      .map((value) => epochOf(value) ?? value)
+      .sort(),
   );
 
 const pathOf = (url: URL) => url.pathname.replace(/\/+$/, "");
@@ -104,6 +101,7 @@ export class PageCoverage {
   #highest = 0;
   #last = 0;
   #stated = 0;
+  #changed = false;
   #pages = 0;
   /** Places between two pages no record came for. */
   #passed = 0;
@@ -117,6 +115,7 @@ export class PageCoverage {
   page(records: readonly unknown[], total: number | undefined): void {
     this.#pages++;
     if (total !== undefined) {
+      if (this.#stated && this.#last !== total) this.#changed = true;
       this.#stated++;
       this.#highest = Math.max(this.#highest, total);
       this.#last = total;
@@ -144,7 +143,7 @@ export class PageCoverage {
    * Throws unless the pages reach the totals they reported. Returns why the list
    * may still lack a record, where nothing proves that it does not.
    */
-  finish(): string | undefined {
+  finish(linked = false): string | undefined {
     const received = this.#seen.size;
     if (this.#stated > 0 && this.#stated < this.#pages) {
       throw new Error(`pagination: ${this.feedId} reports a total on some pages only`);
@@ -167,6 +166,14 @@ export class PageCoverage {
     if (this.#unnamed > 0) return `${this.#unnamed} records came without the id to tell them by`;
     if (this.#stated === 0 && this.#passed > 0) {
       return `its pages pass over ${this.#passed} places and it reports no total`;
+    }
+    if (linked) {
+      // A missing Link header looks exactly like the end of a list. Only a
+      // consistent count of distinct records can corroborate that boundary.
+      if (this.#stated === 0) return "the linked list reports no total";
+      if (this.#changed) return "the total changed while paging";
+      if (received !== this.#last) return "the distinct records disagree with the total";
+      if (!this.opts.changes && this.#repeated) return "the list repeats a record";
     }
     return undefined;
   }

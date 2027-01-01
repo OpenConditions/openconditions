@@ -72,10 +72,18 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
     }
     if (url.searchParams.has("page")) throw new Error("dropped page");
     return new Response(
-      JSON.stringify({ items: [{}], next_path: "/evses?page=1", total_count: 2 }),
+      JSON.stringify({
+        items: [{ uid: "one" }],
+        next_path: `${pathname}${search}&page=1`,
+        total_count: 2,
+      }),
     );
   });
-  expect(next).toMatchObject({ status: "done", result: { outcome: "validated_unchanged" } });
+  // The sources file was unchanged. It cannot confirm live status after a lost page.
+  expect(next).toMatchObject({
+    status: "done",
+    result: { outcome: "failed", error: expect.stringMatching(/dropped page/) },
+  });
   expect(roles.failing.status).toBe(true);
   expect(roles.payloads.status).toBe(held);
   expect((await heldBuffers(held)).every((b, i) => b.equals(Buffer.from(pages[i]!)))).toBe(true);
@@ -93,4 +101,74 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
   await expect(cancelled).rejects.toThrow("stop refresh");
   expect(roles.payloads.status).toBe(held);
   expect(roles.payloads.changes).toBe(changes);
+});
+
+const src = repoFeed("de-bw-mobidata-charging");
+const start = Date.parse("2026-12-30T12:00:00Z");
+const reader = "fixture";
+
+test("keeps the covered snapshot and changes frontier through a delayed, incomplete replacement", async () => {
+  const roles = createRoleState();
+  const fetchState = createFetchState();
+  const bounds: string[] = [];
+  const run = async (minute: number, due: string[], ids: string[] | undefined) => {
+    const attemptAt = new Date(start + minute * 60_000).toISOString();
+    const deps: Parameters<typeof fetchDataRoles>[0]["deps"] = {
+      authority: stubAuthority("heavy"),
+      sql: {} as never,
+      now: () => attemptAt,
+      roles,
+      fetchState,
+      lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
+      fetch: async (url) => {
+        const since = new URL(String(url)).searchParams.get("last_updated_since");
+        if (since) bounds.push(since);
+        if (!ids) return new Response(null, { status: 304 });
+        return Response.json({ items: ids.map((uid) => ({ uid })), total_count: ids.length });
+      },
+    };
+    const result = await fetchDataRoles({
+      src,
+      slot: slotOf(src),
+      deps,
+      importers: {} as never,
+      reader,
+      due,
+      attemptAt,
+      credentials: {},
+      start: Date.now(),
+      httpDeadline: Date.now() + 60_000,
+      facts: { fetchedAt: attemptAt },
+      statusState: { sourceClockNetworkValidated: false },
+      recordStatus: async () => {},
+      failFetch: async (err) => {
+        throw err;
+      },
+    });
+    if (result.status === "fetched") result.acceptFetch(reader);
+    return result;
+  };
+  await run(0, ["status"], ["a", "b"]);
+  await run(5, ["changes"], ["b"]);
+  const snapshot = roles.payloads.status;
+  const changes = roles.payloads.changes;
+  expect(changes).toHaveLength(1);
+  const failed = await run(60, ["status"], ["a", "a"]);
+  expect(roles.payloads.status).toBe(snapshot);
+  expect(roles.payloads.changes).toBe(changes);
+  expect(roles.lastFetchedAt.status).toBe(start);
+  expect(failed).toMatchObject({ status: "done", result: { outcome: "partial" } });
+  // Linked requests have no conditional validators. An unsolicited 304
+  // cannot validate these pages or reset their dependent changes.
+  expect(await run(61, ["status"], undefined)).toMatchObject({
+    status: "done",
+    result: { outcome: "failed" },
+  });
+  expect(roles.payloads.changes).toBe(changes);
+  await run(65, ["changes"], ["b"]);
+  expect(bounds.at(-1)).toBe("2026-12-30T12:04:00Z");
+  expect(roles.payloads.changes).toHaveLength(2);
+  await run(70, ["status", "changes"], ["a", "b"]);
+  expect(roles.lastFetchedAt.status).toBe(start + 70 * 60_000);
+  expect(roles.payloads.changes).toHaveLength(1);
 });

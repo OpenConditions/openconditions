@@ -226,8 +226,8 @@ function totalOf(value: unknown): number {
  * size nor a short page says anything; a page that names no next page is the
  * last. Then the records received must prove the whole list against the totals
  * the pages reported (`X-Total-Count`, or the number at `totalPath`): see
- * {@link PageCoverage}. A total that grew while paging is met by the records on
- * the later pages; one that fell is not. A link is followed only where it
+ * {@link PageCoverage}. A missing or changing total cannot prove coverage.
+ * A link is followed only where it
  * continues the list the feed asked for ({@link continuationOf}); any other,
  * one already fetched, or a next page still named after `maxPages` fails the
  * fetch, all-or-nothing like the offset paging.
@@ -263,8 +263,8 @@ async function fetchLinked(
       const { buffer, payload, headers } = await fetchOne(
         url,
         fetchFn,
-        // The link was checked, not where a redirect of it would lead.
-        page === 0 ? init : { ...init, redirect: "error" },
+        // Only the approved initial URL and checked continuations carry the reviewed filters.
+        { ...init, redirect: "error" },
         undefined,
         false,
         redact,
@@ -311,7 +311,7 @@ async function fetchLinked(
       }
       url = next.toString();
     }
-    doubts.push(...[coverage.finish()].filter((doubt) => doubt !== undefined));
+    doubts.push(...[coverage.finish(true)].filter((doubt) => doubt !== undefined));
   }
   return { buffers: out, urls, payloads, ...incompleteOf(doubts) };
 }
