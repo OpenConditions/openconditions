@@ -1,4 +1,4 @@
-import { coreLog } from "@openconditions/core/server";
+import { coreLog, standingErasures } from "@openconditions/core/server";
 import {
   type CatalogFeed,
   NO_CREDENTIALS,
@@ -10,6 +10,7 @@ import {
   FINTRAFFIC_SENSOR_CONSTANTS_URL,
   FINTRAFFIC_STATIONS,
 } from "@openconditions/roads/descriptor";
+import { holdDerivation } from "@openconditions/storage";
 import type postgres from "postgres";
 import { assertPermitted } from "../acquisition/permit.js";
 import type { JobWork } from "../authority/auxiliary.js";
@@ -169,15 +170,18 @@ export async function updateFintrafficNativeBaselines(
         arguments: { on: on.toISOString() },
       });
       for (const { direction, freeFlowKph } of directions) {
-        await deps.commit(
-          (tx) => tx`
-          INSERT INTO conditions.sensor_baseline
-            (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
-          VALUES (${siteKeyOf(feed.id, `${stationId}-${direction}`)}, ${feed.id}, -1, -1, ${freeFlowKph}, 'native', 0, now())
-          ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
-          DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`,
-        );
-        updated += 1;
+        const site = siteKeyOf(feed.id, `${stationId}-${direction}`);
+        await deps.commit(async (tx) => {
+          await holdDerivation(tx);
+          if ((await standingErasures(tx)).names(site.slice("feature:".length))) return;
+          await tx`
+            INSERT INTO conditions.sensor_baseline
+              (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
+            VALUES (${site}, ${feed.id}, -1, -1, ${freeFlowKph}, 'native', 0, now())
+            ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
+            DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`;
+          updated += 1;
+        });
       }
     } catch (err) {
       if (err instanceof WorkSuperseded) throw err;

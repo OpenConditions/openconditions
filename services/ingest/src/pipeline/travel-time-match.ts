@@ -1,4 +1,5 @@
 import type { SpineSegment } from "@openconditions/road-network";
+import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   type Candidate,
@@ -145,7 +146,7 @@ export async function bindTravelTimeRoutes(
   { budgetMs = 60_000, clock = Date.now }: { budgetMs?: number; clock?: () => number } = {},
 ): Promise<BindTravelTimesResult> {
   const deadline = clock() + budgetMs;
-  return sql.begin("isolation level repeatable read", async (tx) => {
+  const bind = async (tx: postgres.TransactionSql) => {
     const boundAt = now();
     await tx`DECLARE travel_time_routes NO SCROLL CURSOR FOR
       WITH due AS (
@@ -215,5 +216,6 @@ export async function bindTravelTimeRoutes(
     }
     await tx`CLOSE travel_time_routes`;
     return { bound, matched, more };
-  });
+  };
+  return deriving(sql, bind, "isolation level repeatable read");
 }

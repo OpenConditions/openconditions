@@ -1,6 +1,7 @@
 import { coreLog } from "@openconditions/core/server";
 import { fetchOverpass } from "@openconditions/ingest-framework";
 import { OSM_OVERPASS_MAXSPEED } from "@openconditions/roads/descriptor";
+import { holdDerivation } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { JobWork } from "../authority/auxiliary.js";
 import { WorkSuperseded } from "../authority/permit.js";
@@ -71,14 +72,18 @@ export async function resolveOsmMaxspeed(
         body: buffer,
       });
       if (limit === undefined) continue;
-      await deps.commit(
-        (tx) => tx`
-        INSERT INTO conditions.sensor_baseline
-          (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
-        VALUES (${t.subject_key}, ${t.source}, -1, -1, ${limit.kph}, 'osm_maxspeed', 0, ${deps.now()})
-        ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
-        DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`,
-      );
+      await deps.commit(async (tx) => {
+        await holdDerivation(tx);
+        // The site may have gone while OpenStreetMap was asked.
+        return tx`
+          INSERT INTO conditions.sensor_baseline
+            (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
+          SELECT ${t.subject_key}, ${t.source}, -1, -1, ${limit.kph}, 'osm_maxspeed', 0, ${deps.now()}
+           WHERE EXISTS (SELECT 1 FROM conditions.observation_latest
+                          WHERE subject_key = ${t.subject_key} AND source_id = ${t.source})
+          ON CONFLICT (subject_key, dow_bucket, tod_bucket, method)
+          DO UPDATE SET free_flow_kph = EXCLUDED.free_flow_kph, computed_at = EXCLUDED.computed_at`;
+      });
       updated += 1;
     } catch (err) {
       if (err instanceof WorkSuperseded) throw err;

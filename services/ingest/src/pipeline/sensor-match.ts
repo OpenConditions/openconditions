@@ -1,4 +1,5 @@
 import type { SpineSegment } from "@openconditions/road-network";
+import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   MAX_CANDIDATES,
@@ -136,7 +137,7 @@ export async function matchSensors(
 ): Promise<MatchSensorsResult> {
   const radius = opts?.maxOffsetM ?? 35;
   if (!Number.isFinite(radius) || radius < 0) throw new RangeError("Invalid sensor offset");
-  return sql.begin(async (tx) => {
+  return deriving(sql, async (tx) => {
     await tx`LOCK TABLE conditions.sensor_segment IN SHARE ROW EXCLUSIVE MODE`;
     const matched = await stageMatches(tx, radius, now());
     // Let in-flight rollups finish before swapping the bindings. Otherwise a
