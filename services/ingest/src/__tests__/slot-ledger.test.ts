@@ -440,6 +440,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
       expect(asked).toEqual(planned!.asks);
       expect(given(result.output)).toEqual(planned!.gives);
       expectPublishable(key, entry, result.output, planned!);
+      if (!entry.full) checkFacts(key, facts.get(key) ?? [], result.output);
       const refusedRun = plannedRun(runner, key, { ...planned!, answer: () => SIGN_IN }, feeds);
       await expect(refusedRun).rejects.toThrow();
     },
