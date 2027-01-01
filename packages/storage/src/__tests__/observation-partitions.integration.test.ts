@@ -21,7 +21,7 @@ import {
   retentionClasses,
   retentionDaysOf,
 } from "../observation-partitions.js";
-import { rollupObservations } from "../observation-rollup.js";
+import { overdueHistoryWork, rollupObservations } from "../observation-rollup.js";
 import { writeSnapshot } from "../write-records.js";
 import { observationDraft } from "./drafts.js";
 
@@ -179,8 +179,8 @@ describe("observation partitions", () => {
       }),
     ).toEqual([]);
 
-    const drop = (at: string) =>
-      dropExpiredObservationPartitions(sql, { now: new Date(at), registry });
+    const drop = async (at: string) =>
+      (await dropExpiredObservationPartitions(sql, { now: new Date(at), registry })).dropped;
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-10-02T00:00:00Z')`;
     expect(await drop("2026-10-02T00:30:00Z")).toEqual([]);
@@ -197,8 +197,8 @@ describe("observation partitions", () => {
     // Class 2 holds t.speed, which rolls up hourly.
     await ensureObservationPartitions(sql, { classes: [daily(2)], now: NOW, aheadDays: 1 });
     await insertReading(2, "2026-09-30T08:00:00Z");
-    const drop = (at: string) =>
-      dropExpiredObservationPartitions(sql, { now: new Date(at), registry });
+    const drop = async (at: string) =>
+      (await dropExpiredObservationPartitions(sql, { now: new Date(at), registry })).dropped;
     expect(await drop("2026-10-05T00:30:00Z")).toEqual([
       "observation_r2_d20260929",
       "observation_r2_d20261001",
@@ -292,7 +292,8 @@ describe("a retention class no property keeps", () => {
              (1, 1, 7, '2026-09-30T08:00:00Z', now(), now(), 'live', 'mean', 90)`;
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-10-01T06:00:00Z')`;
-    const drop = () => dropExpiredObservationPartitions(sql, { now: NOW, registry: production });
+    const drop = async () =>
+      (await dropExpiredObservationPartitions(sql, { now: NOW, registry: production })).dropped;
 
     const dropped = await drop();
     expect(dropped).toEqual(
@@ -402,6 +403,7 @@ describe("partition maintenance by two services at once", () => {
       expect(await maintainObservationPartitions(own.sql, registry, NOW)).toEqual({
         created: [],
         dropped: [],
+        busy: [],
       });
     } finally {
       await own.close();
@@ -629,7 +631,7 @@ it("rechecks an apparently empty day after a pending insert commits before the d
   const own = await createTestDatabase();
   try {
     await ensureObservationPartitions(own.sql, { classes: [daily(2)], now: NOW, aheadDays: 0 });
-    let dropping: Promise<string[]> | undefined;
+    let dropping: ReturnType<typeof dropExpiredObservationPartitions> | undefined;
     await own.sql.begin(async (tx) => {
       await tx`
         INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
@@ -649,7 +651,7 @@ it("rechecks an apparently empty day after a pending insert commits before the d
         )
         .toBe(1);
     });
-    expect(await dropping).not.toContain("observation_r2_d20260929");
+    expect((await dropping)?.dropped).not.toContain("observation_r2_d20260929");
     expect(await own.sql`SELECT value_num FROM conditions.observation`).toEqual([
       { value_num: 42 },
     ]);
@@ -657,3 +659,46 @@ it("rechecks an apparently empty day after a pending insert commits before the d
     await own.close();
   }
 });
+
+it("leaves a day to the next try where a poll is writing, and keeps the polls beside it no longer than a moment", async () => {
+  const own = await createTestDatabase();
+  const production = productionRegistry();
+  const later = new Date("2026-10-04T03:00:00Z");
+  const expired = "observation_r1_d20261001";
+  const drop = () =>
+    dropExpiredObservationPartitions(own.sql, { now: later, registry: production });
+  const reading = (tx: postgres.ISql, series: number) => tx`
+    INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
+      fetched_at, recorded_at, temporality, aggregation, value_num)
+    VALUES (1, ${series}, 1, ${later.toISOString()}, now(), now(), 'live', 'mean', 42)`;
+  try {
+    for (const now of [NOW, later]) await maintainObservationPartitions(own.sql, production, now);
+    // What was due is gone; a day that is due now is put back, for a poll to be in the way of.
+    await ensureObservationPartitions(own.sql, {
+      classes: retentionClasses(production),
+      now: new Date("2026-10-02T03:00:00Z"),
+      aheadDays: 0,
+    });
+    await own.sql`INSERT INTO conditions.observation_rollup_progress VALUES ('hourly', ${later})
+      ON CONFLICT (period) DO UPDATE SET finalized_before = excluded.finalized_before`;
+    await own.sql.begin(async (poll) => {
+      await reading(poll, 1);
+      const began = performance.now();
+      const dropping = drop();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Another poll stands behind the drop for as long as that waits, and no longer.
+      await reading(own.sql, 2);
+      expect(performance.now() - began).toBeLessThan(5_000);
+      const { dropped, busy } = await dropping;
+      expect(busy).toContain(expired);
+      expect(dropped).not.toContain(expired);
+    });
+    expect(await overdueHistoryWork(own.sql, { registry: production, now: later })).toEqual([
+      { work: "expired_readings", since: "2026-10-03T01:00:00.000Z" },
+    ]);
+    expect((await drop()).dropped).toContain(expired);
+    expect(await overdueHistoryWork(own.sql, { registry: production, now: later })).toEqual([]);
+  } finally {
+    await own.close();
+  }
+}, 120_000);

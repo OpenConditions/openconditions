@@ -1,5 +1,4 @@
 import { type SeriesKey, validWhilePolled } from "@openconditions/core";
-import type postgres from "postgres";
 import type { Sql } from "./bulk.js";
 import type { LatestCacheWrite, LatestEntry } from "./latest-cache.js";
 import {
@@ -15,13 +14,6 @@ import {
 } from "./observation-rows.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { expiryOf } from "./record-rows.js";
-
-/** How far each rollup period has finalized, in ms since the epoch. */
-export async function rollupFrontiers(tx: postgres.ISql): Promise<Map<string, number>> {
-  const rows = await tx<{ period: string; finalized_before: Date }[]>`
-    SELECT period, finalized_before FROM conditions.observation_rollup_progress`;
-  return new Map(rows.map((r) => [r.period, r.finalized_before.getTime()]));
-}
 
 const LATEST_COLUMNS = `l.series_id, l.effective_from, l.since_at, l.reading->'result' AS result, l.reading->'baseline' AS baseline,
             l.reading->>'contentHash' AS content_hash, l.template_hash, l.expires_at, l.contributor_receipt_id,

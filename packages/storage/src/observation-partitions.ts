@@ -2,7 +2,7 @@ import type { PropertyEntry, Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { isLockTimeout } from "./db-timeouts.js";
 import type { RemovalTx } from "./derivations.js";
-import { rollupFrontiers } from "./observation-latest-lookup.js";
+import { type Admission, joinHistory, rollupFrontiers } from "./rollup-progress.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -132,26 +132,23 @@ const MAINTENANCE_MARGIN_DAYS = 1;
 const DROP_SLACK_MS = 60 * 60 * 1000;
 
 /**
- * Take the shared side before reading progress, including when there is no
- * progress row yet. READ COMMITTED gives this next statement a fresh snapshot
- * after any wait. Other polls can write concurrently until the next closure.
+ * Lets a poll keep history of a rolled-up property, or throws where the rollup is
+ * so far behind that more would only add to what it has to catch up with. What it
+ * returns holds for the whole transaction ({@link joinHistory}): pass it on as `held`.
  */
 export async function admitHistory(
   tx: postgres.TransactionSql,
   period: string,
   days: number | undefined,
   now: number,
-  held?: Map<string, number>,
-): Promise<Map<string, number>> {
-  if (!held) {
-    await tx`LOCK TABLE conditions.observation_rollup_progress IN SHARE MODE`;
-    held = await rollupFrontiers(tx);
-  }
+  held?: ReadonlyMap<string, Admission>,
+): Promise<ReadonlyMap<string, Admission>> {
+  held ??= await joinHistory(tx);
   if (days) {
     // At the first day we should have dropped, stop adding to the backlog.
     // Before the first closure only test for data in those expired partitions.
     const before = dayStart(now - DROP_SLACK_MS) - days * DAY_MS;
-    const frontier = held.get(period);
+    const frontier = held.get(period)?.finalized;
     // Plan this probe with its actual cutoff. A generic plan opens every
     // hourly partition, logging catalog page images after a checkpoint even
     // when no partition can contain a reading this old.
@@ -259,19 +256,33 @@ export async function ensureObservationPartitions(
 const PARTITION_LOCK = "conditions.observation partitions";
 
 /**
+ * How long dropping a partition waits for the polls writing beside it. Every poll
+ * that begins meanwhile waits behind it, so it is asked again soon rather than
+ * let wait.
+ */
+const DROP_WAIT = "250ms";
+
+/**
  * Runs the DDL of one partition in a transaction under {@link PARTITION_LOCK},
  * if the table still exists or is still missing, as the caller found it
- * (`stands`). The wait for the lock is bounded by the pool's `lock_timeout`, as
- * the DDL's own lock waits are.
+ * (`stands`). The wait for the lock is bounded by `wait`, or by the pool's
+ * `lock_timeout`, as the DDL's own lock waits are.
  */
 const inTurn = (
   sql: postgres.Sql,
   name: string,
   stands: boolean,
   ddl: string,
-  protectedRows?: (tx: postgres.TransactionSql) => Promise<boolean>,
+  {
+    wait,
+    protectedRows,
+  }: {
+    wait?: string;
+    protectedRows?: ((tx: postgres.TransactionSql) => Promise<boolean>) | undefined;
+  } = {},
 ): Promise<boolean> =>
   sql.begin(async (tx) => {
+    if (wait !== undefined) await tx.unsafe(`SET LOCAL lock_timeout = '${wait}'`);
     await tx`SELECT pg_advisory_xact_lock(hashtext(${PARTITION_LOCK}))`;
     const [now] = await tx<{ stands: boolean }[]>`
       SELECT to_regclass(${`conditions.${name}`}) IS NOT NULL AS stands`;
@@ -322,12 +333,14 @@ function rangePartition(parent: string, name: string, from: number, to: number, 
  * partitions alike, then its list partition: what it holds is history no
  * property keeps. A partition of it holding readings of a rolled-up property
  * that the rollup has not reached (a property moved to a shorter `rawDays`)
- * stays until the rollup has passed them. Returns the partitions it dropped.
+ * stays until the rollup has passed them. Returns the partitions it dropped,
+ * and those a poll writing just then kept it from: no poll is kept waiting for
+ * longer than a moment, so ask again soon.
  */
 export async function dropExpiredObservationPartitions(
   sql: postgres.Sql,
   opts: { now: Date; registry: Registry },
-): Promise<string[]> {
+): Promise<{ dropped: string[]; busy: string[] }> {
   const now = opts.now.getTime();
   const classes = new Set(retentionClasses(opts.registry).map((cls) => cls.days));
   const rolledUp = new Map<number, Set<string>>();
@@ -356,6 +369,20 @@ export async function dropExpiredObservationPartitions(
     return false;
   };
   const dropped: string[] = [];
+  const busy: string[] = [];
+  const drop = async (
+    name: string,
+    protectedRows?: (tx: postgres.TransactionSql) => Promise<boolean>,
+  ) => {
+    const ddl = `DROP TABLE conditions.${name}`;
+    try {
+      const gone = await inTurn(sql, name, true, ddl, { wait: DROP_WAIT, protectedRows });
+      if (gone) dropped.push(name);
+    } catch (err) {
+      if (!isLockTimeout(err)) throw err;
+      busy.push(name);
+    }
+  };
   const names = await partitionNames(sql);
   for (const name of names) {
     const range = partitionRange(name);
@@ -373,8 +400,7 @@ export async function dropExpiredObservationPartitions(
           (await tx.unsafe(`SELECT 1 FROM conditions.${name} LIMIT 1`)).length > 0;
       }
     }
-    if (await inTurn(sql, name, true, `DROP TABLE conditions.${name}`, protectedRows))
-      dropped.push(name);
+    await drop(name, protectedRows);
   }
   const remaining = new Set(await partitionNames(sql));
   for (const name of names) {
@@ -382,9 +408,9 @@ export async function dropExpiredObservationPartitions(
     if (parent === null || classes.has(Number(parent[1]))) continue;
     const prefix = `${name}_`;
     if ([...remaining].some((n) => n.startsWith(prefix))) continue;
-    if (await inTurn(sql, name, true, `DROP TABLE conditions.${name}`)) dropped.push(name);
+    await drop(name);
   }
-  return dropped;
+  return { dropped, busy };
 }
 
 /**
@@ -398,13 +424,58 @@ export async function maintainObservationPartitions(
   sql: postgres.Sql,
   registry: Registry,
   now: Date,
-): Promise<{ created: string[]; dropped: string[] }> {
+): Promise<{ created: string[]; dropped: string[]; busy: string[] }> {
   const created = await ensureObservationPartitions(sql, {
     classes: retentionClasses(registry),
     now,
   });
-  const dropped = await dropExpiredObservationPartitions(sql, { now, registry });
-  return { created, dropped };
+  return { created, ...(await dropExpiredObservationPartitions(sql, { now, registry })) };
+}
+
+/** Hours a partition may outstay its day without a word: the job that drops it runs every hour. */
+const DROP_GRACE_MS = 2 * HOUR_MS;
+
+/**
+ * The day partitions of rolled-up classes that should have gone two hours ago, each
+ * with the instant it should have. Nothing in them is served any more, but it takes
+ * room, and its publisher may not allow it to be kept.
+ */
+export async function overduePartitions(
+  sql: postgres.Sql,
+  opts: { now: Date; registry: Registry },
+): Promise<{ name: string; since: number }[]> {
+  const classes = new Set(retentionClasses(opts.registry).map((cls) => cls.days));
+  return (await partitionNames(sql)).flatMap((name) => {
+    const range = partitionRange(name);
+    if (range?.unit !== "day" || range.days === 0 || !classes.has(range.days)) return [];
+    const since = range.end + range.days * DAY_MS + DROP_SLACK_MS;
+    return since + DROP_GRACE_MS <= opts.now.getTime() ? [{ name, since }] : [];
+  });
+}
+
+/**
+ * When the oldest day or hour of readings in `retentionDays` that holds any begins;
+ * undefined while none does. It looks at one row of each, however many there are.
+ */
+export async function oldestHistory(
+  sql: postgres.Sql,
+  retentionDays: ReadonlySet<number>,
+): Promise<number | undefined> {
+  const names = await partitionNames(sql);
+  const oldest = names
+    .flatMap((name) => {
+      const range = partitionRange(name);
+      if (range === undefined || range.unit === "month" || !retentionDays.has(range.days))
+        return [];
+      // A day that is cut into hours is known by them.
+      if (names.some((other) => other.startsWith(`${name}_h`))) return [];
+      return [{ name, start: range.end - (range.unit === "hour" ? HOUR_MS : DAY_MS) }];
+    })
+    .sort((a, b) => a.start - b.start);
+  for (const { name, start } of oldest) {
+    if ((await sql.unsafe(`SELECT 1 FROM conditions.${name} LIMIT 1`)).length > 0) return start;
+  }
+  return undefined;
 }
 
 /** What a range partition's name says. List parents never name a range. */

@@ -94,26 +94,63 @@ export async function maintainPartitionsAtBoot(
 }
 
 /**
- * The hourly partition run. A lock held past the pool's lock_timeout leaves
- * the work to the next run: partitions exist days ahead of any write. Then
- * the partitions that closed are analyzed, before the rollup reads them.
+ * One partition run; false when something is left that a poll writing just then
+ * kept it from. Partitions exist days ahead of any write. Then the partitions that
+ * closed are analyzed, before the rollup reads them.
  */
 export async function maintainPartitionsHourly(
   sql: postgres.Sql,
   registry: Registry,
   now: Date,
-): Promise<void> {
+): Promise<boolean> {
+  let through = true;
   try {
-    const { created, dropped } = await maintainPartitions(sql, registry, now);
+    const { created, dropped, busy } = await maintainPartitions(sql, registry, now);
     if (created.length + dropped.length > 0) {
       coreLog.info(`[records] partitions +${created.length} -${dropped.length}`);
     }
+    through = busy.length === 0;
   } catch (err) {
     if (!isLockTimeout(err)) throw err;
-    coreLog.warn("[records] partitions: a lock is held, left to the next run");
+    through = false;
   }
   const analyzed = await analyzeClosedObservationPartitions(sql, { now });
   if (analyzed.length > 0) coreLog.info(`[records] analyzed ${analyzed.join(", ")}`);
+  return through;
+}
+
+/**
+ * How long until a job that met a poll in its way tries again, drawn anew each
+ * time: polls come back at a fixed second, and a fixed rest could meet each of them.
+ */
+const againIn = () => 13_000 + Math.random() * 10_000;
+
+/**
+ * Runs `attempt` until it gets through or `signal` ends it. Between two tries it
+ * holds nothing: no connection, no lock and no place in a line.
+ */
+export async function untilThrough(
+  name: string,
+  attempt: () => Promise<boolean>,
+  signal: AbortSignal,
+): Promise<void> {
+  for (let tries = 1; !signal.aborted; tries++) {
+    if (await attempt()) {
+      if (tries > 1) coreLog.info(`${name} got through at try ${tries}`);
+      return;
+    }
+    if (tries === 1) coreLog.info(`${name}: a poll is writing, trying again soon`);
+    await new Promise<void>((resume) => {
+      const timer = setTimeout(done, againIn());
+      timer.unref();
+      signal.addEventListener("abort", done);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resume();
+      }
+    });
+  }
 }
 
 /**
@@ -165,13 +202,20 @@ export function startRecordJobs(
     }
   });
   jobs.push(every(RAW_EVICTION_CRON, evict));
+  const stopped = new AbortController();
   const stop = () => {
+    stopped.abort();
     for (const job of jobs) job.stop();
   };
+  /** A run that finds a poll in its way looks again soon, for as long as the role is held. */
+  const through = (name: string, attempt: () => Promise<boolean>) =>
+    singleFlight(name, () =>
+      untilThrough(name, async () => !authority.assured || (await attempt()), stopped.signal),
+    );
   if (role !== "primary") return stop;
 
   const rollupDays = rollupRetentionDaysFromEnv(env);
-  const partitions = singleFlight("[records] partitions", () =>
+  const partitions = through("[records] partitions", () =>
     maintainPartitionsHourly(maintenanceSql, opts.registry, now()),
   );
   jobs.push(every(PARTITION_CRON, partitions));
@@ -180,14 +224,15 @@ export function startRecordJobs(
     ["hourly", HOURLY_ROLLUP_CRON],
     ["daily", DAILY_ROLLUP_CRON],
   ] as const) {
-    const rollup = singleFlight(`[records] ${period} rollup`, async () => {
+    const rollup = through(`[records] ${period} rollup`, async () => {
       const at = now();
-      const { rows } = await rollupObservations(maintenanceSql, {
+      const { rows, waiting } = await rollupObservations(maintenanceSql, {
         registry: opts.registry,
         period,
         now: at,
       });
       if (rows > 0) coreLog.info(`[records] ${period} rollup wrote ${rows} row(s)`);
+      if (waiting) return false;
       if (period === "daily") {
         const pruned = await pruneRollups(maintenanceSql, {
           now: at,
@@ -201,6 +246,7 @@ export function startRecordJobs(
           );
         }
       }
+      return true;
     });
     jobs.push(every(cron, rollup));
   }

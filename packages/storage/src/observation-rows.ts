@@ -42,7 +42,7 @@ export interface ObservationCounts {
   unchanged: number;
   /** Readings not kept as history because their retention window or the look-ahead does not reach them. */
   outsideRetention: number;
-  /** Measurements refused because their rollup period has already closed. */
+  /** Measurements not kept as history because their rollup period has already closed. */
   pastRollup: number;
   /** Readings left out because the operator erased what they are about. */
   erased: number;

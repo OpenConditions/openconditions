@@ -20,7 +20,7 @@ import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("@openconditions/storage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@openconditions/storage")>()),
-  maintainObservationPartitions: vi.fn(async () => ({ created: [], dropped: [] })),
+  maintainObservationPartitions: vi.fn(async () => ({ created: [], dropped: [], busy: [] })),
   analyzeClosedObservationPartitions: vi.fn(async () => []),
   rollupObservations: vi.fn(async () => ({ rows: 0 })),
   pruneRollups: vi.fn(async () => ({ hourly: 0, daily: 0, retired: 0 })),
@@ -113,6 +113,32 @@ describe("the record jobs", () => {
       maintenancePool,
       expect.objectContaining({ dir: "/data/raw", role: "primary" }),
     );
+  });
+
+  it("come back soon to a closing or an expired day that a poll kept them from, not an hour later", async () => {
+    vi.mocked(storage.rollupObservations).mockResolvedValueOnce({ rows: 0, waiting: true });
+    vi.mocked(storage.maintainObservationPartitions).mockResolvedValueOnce({
+      created: [],
+      dropped: [],
+      busy: ["observation_r1_d20261013"],
+    });
+    const at = { rollup: [] as number[], partitions: [] as number[] };
+    const noting =
+      <T>(times: number[], answer: T) =>
+      async () => {
+        times.push(Date.now());
+        return answer;
+      };
+    vi.mocked(storage.rollupObservations).mockImplementation(noting(at.rollup, { rows: 0 }));
+    vi.mocked(storage.maintainObservationPartitions).mockImplementation(
+      noting(at.partitions, { created: [], dropped: [], busy: [] }),
+    );
+    await anHourOf(() =>
+      startRecordJobs(sql, maintenanceSql, { ...options, authority: stubAuthority("primary") }),
+    );
+    // The first try of each answered from the queue above: this is the second.
+    const minute = (t: number) => new Date(t).getMinutes();
+    expect([at.rollup.map(minute), at.partitions.map(minute)]).toEqual([[15], [5]]);
   });
 
   it("leave a heavy process only the eviction of its own archive", async () => {

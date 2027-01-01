@@ -96,13 +96,13 @@ it("the maintenance pool writes in a transaction held to the role, or not at all
 });
 
 describe("partition maintenance on the maintenance pool", () => {
-  it("gives up on a held lock after its lock_timeout, and the hourly run leaves it for the next", async () => {
+  it("gives up on a held lock after its lock_timeout, and the hourly run says it is not through", async () => {
     const before = await partitionCount();
     await withHeldLock(holdHistory, async () => {
       await expect(maintainPartitions(maintenance, registry, NOW)).rejects.toMatchObject({
         code: "55P03",
       });
-      await expect(maintainPartitionsHourly(maintenance, registry, NOW)).resolves.toBeUndefined();
+      await expect(maintainPartitionsHourly(maintenance, registry, NOW)).resolves.toBe(false);
       expect(await partitionCount()).toBe(before);
     });
   }, 60_000);

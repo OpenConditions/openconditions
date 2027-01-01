@@ -18,11 +18,12 @@ import {
   type Transient,
   withoutValidity,
 } from "./observation-rows.js";
-import { SERIES_PER_SLICE, writeSeries } from "./observation-series-write.js";
+import { SERIES_PER_SLICE, type SeriesWrite, writeSeries } from "./observation-series-write.js";
 import { writeTransient } from "./observation-transient.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import type { SourcePublication } from "./publication.js";
 import { foreignDraft } from "./record-ownership.js";
+import type { Admission } from "./rollup-progress.js";
 import { stepTimer } from "./steps.js";
 import type { Rejection } from "./write-records.js";
 
@@ -52,11 +53,10 @@ export {
  * earlier reading): its series keeps its row and the time its result was
  * stated. A bulk feed's reading of a change-only property is stored without
  * its `validUntil`: it holds while its source polls (`withPolledValidity`,
- * when read). A history reading in a period the property's rollup has
- * already closed is refused and counted (`pastRollup`).
- * A reading its series' retention window or the partition look-ahead does
- * not reach is counted and kept from history; it still updates the latest
- * row when it is the newest. `stage` says whether the inputs are drafts to
+ * when read). A reading in a period the property's rollup has already closed
+ * is counted (`pastRollup`) and kept from history, as is one its series'
+ * retention window or the partition look-ahead does not reach. Either still
+ * updates the latest row when it is the newest. `stage` says whether the inputs are drafts to
  * seal here or records another instance already sealed.
  * A reading of a transient property is appended apart from the rest
  * (`writeTransient`): its series is never compared with what is stored.
@@ -88,7 +88,7 @@ export async function writeObservationsIn(
   const pending = new Map<string, PendingSeries>();
   const transient = new Map<string, Transient>();
   const erasures = await publication.erasures();
-  let frontiers: Map<string, number> | undefined;
+  let admitted: ReadonlyMap<string, Admission> | undefined;
   const checked = new Set<string>();
   let handled = 0;
   for (const input of drafts) {
@@ -107,13 +107,7 @@ export async function writeObservationsIn(
       (retention?.componentHistory !== false ||
         (input["subject"] as Rec | undefined)?.["componentKey"] === undefined);
     if (measured && property && !checked.has(property.code)) {
-      frontiers = await admitHistory(
-        tx,
-        period,
-        retention?.rawDays,
-        Date.parse(ctx.now),
-        frontiers,
-      );
+      admitted = await admitHistory(tx, period, retention?.rawDays, Date.parse(ctx.now), admitted);
       checked.add(property.code);
     }
     try {
@@ -131,11 +125,11 @@ export async function writeObservationsIn(
           : input;
       const key = seriesKeyOf(draft);
       const k = keyString(key);
-      if (measured && startOf(draft) < (frontiers?.get(period) ?? -Infinity)) {
-        counts.pastRollup++;
-        continue;
-      }
       if (property?.transient) {
+        if (measured && startOf(draft) < (admitted?.get(period)?.from ?? -Infinity)) {
+          counts.pastRollup++;
+          continue;
+        }
         // One statement may not write a row twice: a poll's later reading of
         // a series stands for its earlier ones.
         const earlier = transient.get(k);
@@ -176,7 +170,7 @@ export async function writeObservationsIn(
   const hash = contentHasher();
   const cache = ctx.latestCache;
   const restates = restatesDigest();
-  const write = {
+  const write: SeriesWrite = {
     publication,
     sourceId,
     ctx,
@@ -188,6 +182,8 @@ export async function writeObservationsIn(
     counts,
     lap,
     receipts,
+    historyFrom: ({ retention }) =>
+      (retention?.rollup && admitted?.get(retention.rollup.period)?.from) ?? -Infinity,
   };
   let slice: [string, PendingSeries][] = [];
   for (const entry of pending) {

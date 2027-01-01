@@ -43,6 +43,7 @@ export {
 export type { PriorSelectionFacts, SelectionFacts } from "./record-events.js";
 export * from "./record-rows.js";
 export * from "./revision-retention.js";
+export { rollupFrontiers } from "./rollup-progress.js";
 export * from "./shrink.js";
 export * from "./source-policy.js";
 export * from "./sources.js";

@@ -1,5 +1,10 @@
 import { historyRowOf, templateHash, templateOf, validWhilePolled } from "@openconditions/core";
-import { historyEligible, jcs, type ValidationResult } from "@openconditions/model";
+import {
+  historyEligible,
+  jcs,
+  type PropertyEntry,
+  type ValidationResult,
+} from "@openconditions/model";
 import { insertRows, upsertClause } from "./bulk.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
 import { pinDescriptors } from "./observation-descriptors.js";
@@ -64,6 +69,8 @@ export interface SeriesWrite {
   /** Ends the stage under way (`readings/<stage>`). */
   lap: (stage: string) => void;
   receipts: ReceiptCache;
+  /** From when on a property's readings are kept as history: what began before is rolled up. */
+  historyFrom: (property: PropertyEntry) => number;
 }
 
 /** Writes the readings of a slice of a write's series, keyed as `keyString` keys them. */
@@ -291,7 +298,10 @@ export async function writeSeries(
         historyEligible(record as unknown as Parameters<typeof historyEligible>[0]) &&
         (changed || creditChanged || !property.retention?.changeOnly)
       ) {
-        if (covers(retentionDays, startOf(record))) {
+        // A forecast is no measurement: no rollup counts it.
+        if (record["forecast"] === undefined && startOf(record) < write.historyFrom(property)) {
+          counts.pastRollup++;
+        } else if (covers(retentionDays, startOf(record))) {
           const row = {
             retention_days: retentionDays,
             // Poll attempts outlive finite history only; a keep-everything row

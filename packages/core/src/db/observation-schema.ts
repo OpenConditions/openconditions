@@ -261,10 +261,17 @@ export const observationTurnover = conditionsSchema.table("observation_turnover"
   state: jsonb("state").notNull(),
 });
 
-/** Where each rollup period has been aggregated up to (exclusive). */
+/**
+ * Where each rollup period has been aggregated up to (exclusive); null before the
+ * first time. While a closing is under way `closing_before` says up to where: no
+ * poll keeps history from before it any more, and those that began earlier, which
+ * hold the lock of the `epoch` before, are waited for. No poll waits for a closing.
+ */
 export const observationRollupProgress = conditionsSchema.table("observation_rollup_progress", {
   period: text("period").primaryKey(),
-  finalizedBefore: tstz("finalized_before").notNull(),
+  finalizedBefore: tstz("finalized_before"),
+  closingBefore: tstz("closing_before"),
+  epoch: integer("epoch").notNull().default(0),
 });
 
 /**

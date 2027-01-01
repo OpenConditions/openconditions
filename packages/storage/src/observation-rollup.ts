@@ -1,6 +1,16 @@
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { deriving } from "./derivations.js";
+import { oldestHistory, overduePartitions } from "./observation-partitions.js";
+import {
+  historyIsStill,
+  holdProgress,
+  type RollupPeriod,
+  rollupFrontiers,
+  storeProgress,
+} from "./rollup-progress.js";
+
+export type { RollupPeriod } from "./rollup-progress.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -10,13 +20,13 @@ export const ROLLUP_LATENESS_HOURS = 6;
 /** Hours aggregated per statement, bounding a catch-up's memory and lock time. */
 const BATCH_HOURS = 24;
 
-export type RollupPeriod = "hourly" | "daily";
-
 export interface RollupResult {
   /** The period the run aggregated up to (exclusive), or undefined when there was nothing to do. */
   through?: string;
   /** Rollup rows written. */
   rows: number;
+  /** A poll that began before the closing was announced still writes: run it again soon. */
+  waiting?: true;
 }
 
 /** The properties a period rolls up, and the histogram bin width of those that keep one. */
@@ -148,54 +158,127 @@ export function rollupParameters(
  * readings roll up by amount. Forecasts (the rows with an issue time) say
  * what was expected, not what was measured, and are left out. Each batch is a
  * derivation ({@link deriving}): history removed meanwhile is not summarised.
+ *
+ * It waits for no poll and no poll for it (`rollup-progress.ts`): where one that
+ * began earlier still writes, it says so (`waiting`) and what it announced stands
+ * for the next run. A clock that ran ahead closes what has not been measured yet;
+ * the next run by a right one takes that back and closes it again from what was
+ * kept, so readings are refused no longer than until then.
  */
 export async function rollupObservations(
   sql: postgres.Sql,
   opts: { registry: Registry; period: RollupPeriod; now: Date },
 ): Promise<RollupResult> {
-  const properties = rolledUp(opts.registry, opts.period);
-  const step = opts.period === "hourly" ? HOUR_MS : DAY_MS;
+  const { period } = opts;
+  const properties = rolledUp(opts.registry, period);
+  const step = period === "hourly" ? HOUR_MS : DAY_MS;
   const cutoff = floorTo(opts.now.getTime() - ROLLUP_LATENESS_HOURS * HOUR_MS, step);
   if (properties.length === 0) return { rows: 0 };
   let rows = 0;
-  let advanced = false;
+  let through: number | undefined;
+  const result = (waiting?: true): RollupResult => ({
+    rows,
+    ...(through === undefined ? {} : { through: new Date(through).toISOString() }),
+    ...(waiting ? { waiting } : {}),
+  });
   for (;;) {
-    const batch = await deriving(sql, async (tx) => {
-      // Serialize even the first minimum and an empty bucket with admission.
-      // Re-read the frontier after every wait, including a competing catch-up.
-      await tx`LOCK TABLE conditions.observation_rollup_progress IN SHARE ROW EXCLUSIVE MODE`;
-      const [progress] = await tx<{ finalized_before: Date }[]>`
-        SELECT finalized_before FROM conditions.observation_rollup_progress
-         WHERE period = ${opts.period}`;
-      if (progress && progress.finalized_before.getTime() >= cutoff) return;
-      const [first] = progress
-        ? []
-        : await tx<{ oldest: Date | null }[]>`
-        SELECT min(phenomenon_start) AS oldest FROM conditions.observation`;
-      const start = progress?.finalized_before ?? first?.oldest;
-      const from = start ? floorTo(start.getTime(), step) : cutoff;
-      const to = Math.min(from + BATCH_HOURS * HOUR_MS, cutoff);
-      const count =
-        from < to
-          ? (
-              await tx.unsafe(
-                rollupStatement(opts.period),
-                rollupParameters(properties, new Date(from), new Date(to)),
-              )
-            ).count
-          : 0;
-      await tx`
-        INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
-        VALUES (${opts.period}, ${new Date(to).toISOString()})
-        ON CONFLICT (period) DO UPDATE SET finalized_before = excluded.finalized_before`;
-      return { count, to };
+    const closing = await sql.begin(async (tx) => {
+      const held = await holdProgress(tx, period);
+      const progress = {
+        ...held,
+        finalized: held.finalized && Math.min(held.finalized, cutoff),
+        closing: held.closing && Math.min(held.closing, cutoff),
+      };
+      if (progress.closing === undefined) {
+        // Polls that begin from here on keep to this, before anything is read.
+        progress.closing = cutoff;
+        progress.epoch++;
+      }
+      if (progress.finalized === progress.closing) {
+        await storeProgress(tx, period, { ...progress, closing: undefined, epoch: held.epoch });
+        return undefined;
+      }
+      await storeProgress(tx, period, progress);
+      return progress.closing;
     });
-    if (!batch) break;
-    advanced = true;
-    rows += batch.count;
-    if (batch.to === cutoff) break;
+    if (closing === undefined) return result();
+    for (let done = false; !done; ) {
+      const batch = await deriving(sql, async (tx) => {
+        const progress = await holdProgress(tx, period);
+        // Another run finished it meanwhile, or took it back.
+        if (progress.closing !== closing) return { count: 0, to: closing };
+        if (!(await historyIsStill(tx, period, progress.epoch))) return undefined;
+        const [first] =
+          progress.finalized === undefined
+            ? await tx<{ oldest: Date | null }[]>`
+                SELECT min(phenomenon_start) AS oldest FROM conditions.observation`
+            : [];
+        const start = progress.finalized ?? first?.oldest?.getTime() ?? closing;
+        const from = Math.min(floorTo(start, step), closing);
+        const to = Math.min(from + BATCH_HOURS * HOUR_MS, closing);
+        const count =
+          from < to
+            ? (
+                await tx.unsafe(
+                  rollupStatement(period),
+                  rollupParameters(properties, new Date(from), new Date(to)),
+                )
+              ).count
+            : 0;
+        await storeProgress(tx, period, {
+          finalized: to,
+          closing: to === closing ? undefined : closing,
+          epoch: progress.epoch,
+        });
+        return { count, to };
+      });
+      if (batch === undefined) return result(true);
+      rows += batch.count;
+      through = batch.to;
+      done = batch.to === closing;
+    }
   }
-  return advanced ? { through: new Date(cutoff).toISOString(), rows } : { rows };
+}
+
+/** What keeps the readings' history in shape. */
+export const HISTORY_WORK = ["hourly_summaries", "daily_summaries", "expired_readings"] as const;
+
+/** Such work that did not get done when it was due. */
+export interface OverdueHistoryWork {
+  work: (typeof HISTORY_WORK)[number];
+  /** When it was due first. */
+  since: string;
+}
+
+/**
+ * The work on the readings' history that was missed more than once: a closing that
+ * is two periods behind, or a day of readings kept two hours past its end. Worked out
+ * from what is stored, so it stands whichever process was to do it.
+ */
+export async function overdueHistoryWork(
+  sql: postgres.Sql,
+  opts: { registry: Registry; now: Date },
+): Promise<OverdueHistoryWork[]> {
+  const now = opts.now.getTime();
+  const overdue: OverdueHistoryWork[] = [];
+  const frontiers = await rollupFrontiers(sql);
+  for (const [period, step, work] of [
+    ["hourly", HOUR_MS, "hourly_summaries"],
+    ["daily", DAY_MS, "daily_summaries"],
+  ] as const) {
+    const properties = rolledUp(opts.registry, period).map(({ property }) => property);
+    if (properties.length === 0) continue;
+    const days = properties.map((code) => opts.registry.property(code)?.retention?.rawDays ?? 0);
+    const reached = frontiers.get(period) ?? (await oldestHistory(sql, new Set(days)));
+    if (reached === undefined) continue;
+    const due = floorTo(reached, step) + step + ROLLUP_LATENESS_HOURS * HOUR_MS;
+    if (now - due >= 2 * step) overdue.push({ work, since: new Date(due).toISOString() });
+  }
+  const [expired] = (await overduePartitions(sql, opts)).sort((a, b) => a.since - b.since);
+  if (expired) {
+    overdue.push({ work: "expired_readings", since: new Date(expired.since).toISOString() });
+  }
+  return overdue;
 }
 
 /** How long rollups are kept: hourly 35 days (the longest window a derivation reads), daily 400. */
