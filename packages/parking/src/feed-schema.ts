@@ -6,7 +6,7 @@ import {
   mapped,
   type ReaderFeed,
 } from "@openconditions/ingest-framework/importer";
-import { Quantity } from "@openconditions/model";
+import { LIFECYCLES, Quantity } from "@openconditions/model";
 import {
   PARKING_LAYOUTS,
   PARKING_SITE_TYPES,
@@ -46,6 +46,8 @@ export const parkingMappingSchema = z.strictObject({
   defaultType: z.enum(PARKING_SITE_TYPES).optional(),
   layout: mapped(PARKING_LAYOUTS).optional(),
   defaultLayout: z.enum(PARKING_LAYOUTS).optional(),
+  /** Where the site stands in its life; one the map does not name is in operation. */
+  lifecycle: mapped(LIFECYCLES).optional(),
   capacity: fieldRef.optional(),
   available: fieldRef.optional(),
   occupied: fieldRef.optional(),

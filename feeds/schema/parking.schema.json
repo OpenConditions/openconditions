@@ -1663,6 +1663,58 @@
                   "unknown"
                 ]
               },
+              "lifecycle": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "pattern": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "field"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "map": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "enum": [
+                        "planned",
+                        "under_construction",
+                        "operational",
+                        "temporarily_closed",
+                        "decommissioned",
+                        "unknown"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "field",
+                  "map"
+                ],
+                "additionalProperties": false
+              },
               "capacity": {
                 "anyOf": [
                   {

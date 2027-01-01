@@ -154,6 +154,7 @@ function siteInput(
       lookup(f, mapping.layout, mapping.defaultLayout === undefined ? unknown : undefined) ??
         mapping.defaultLayout,
     ),
+    ...optional("lifecycle", lookup(f, mapping.lifecycle, unknown)),
     ...optional("operator", text(f, mapping.operator)),
     ...optional("website", text(f, mapping.website)),
     ...optional("address", address),

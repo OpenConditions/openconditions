@@ -95,6 +95,10 @@
             "capacity": { "field": "DESCRIPCION", "pattern": "(\\d+)\\s+Rotacionales" },
           },
         ],
+        "lifecycle": {
+          "field": { "field": "DESCRIPCION", "pattern": "(Actualmente Cerrado)" },
+          "map": { "Actualmente Cerrado": "temporarily_closed" },
+        },
         "address": {
           "street": "NOMBRE-VIA",
           "houseNumber": "NUM",

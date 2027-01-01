@@ -236,6 +236,7 @@ describe("csv", () => {
     });
     expect(site(out, "13469")).toMatchObject({
       type: "off_street",
+      lifecycle: "operational",
       details: { capacityTotal: 482 },
     });
   });
@@ -249,6 +250,14 @@ describe("csv", () => {
         { details: { vehicleType: "car", userGroup: "residents", capacity: 146 } },
         { details: { vehicleType: "car", userGroup: "any", capacity: 130 } },
       ],
+    });
+  });
+
+  test("Madrid CSV: 'Actualmente Cerrado' is a car park closed for now", () => {
+    const out = parse(madridFeed(), "madrid.csv");
+    expect(site(out, "11750494")).toMatchObject({
+      lifecycle: "temporarily_closed",
+      details: { capacityTotal: 501 },
     });
   });
 
