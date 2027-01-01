@@ -96,6 +96,7 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/api/traff-directions.ts":
     "the bindings of records already read for an export",
   "services/ingest/src/capacity/measured.ts": OPERATOR,
+  "services/ingest/src/capacity/selection-cleanup.ts": "whether a source has records to remove",
   "services/ingest/src/instance/basis.ts": "the version of the state a source's polls resume from",
   "services/ingest/src/instance/consumers.ts":
     "whether a source measures at points, and what peers were granted of it, for a decision",

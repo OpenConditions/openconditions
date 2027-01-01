@@ -1,87 +1,134 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { coreLog } from "@openconditions/core/server";
-import { jcs, type Registry } from "@openconditions/model";
-import { removeLeftOut } from "@openconditions/storage";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import type { Registry } from "@openconditions/model";
+import { type LeftOutRecords, openSourcePublication, removeLeftOut } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { AcquisitionPlan } from "../acquisition/plan.js";
 import { leftOutOf, withoutComponents } from "../pipeline/narrow.js";
 import type { BackgroundJob } from "../shutdown.js";
 
-/** What of a process's plan says what is kept. */
-type Kept = Pick<AcquisitionPlan, "approvals"> & {
-  catalog: Pick<AcquisitionPlan["catalog"], "feeds">;
-};
-
-/** The approved feeds of which something is left out, whoever polls them and whether they are polled now. */
-const narrowedFeeds = ({ catalog, approvals }: Kept) =>
-  catalog.feeds.filter(
-    (feed) => feed.outputs !== undefined && approvals.get(feed.id)?.review != null,
-  );
-
-/** Identifies what is left out of every feed: where it is unchanged, nothing is left to remove. */
-export const narrowingKey = (plan: Kept): string =>
-  jcs(narrowedFeeds(plan).map(({ id, outputs }) => [id, [...(outputs ?? [])]]));
+type Pending = Omit<LeftOutRecords, "properties"> & { properties: string[] };
 
 /**
- * Removes what was stored of the outputs an operator left out. It rests on the
- * committed selection alone, so it is run again at every start and finds what an
- * earlier process did not finish. Work admitted under the wider selection can
- * commit nothing any more, so nothing it removes comes back; a selection
- * widened meanwhile ends it at its next batch. One feed's failure is logged and
- * leaves the others to go on. Returns whether all of it was done.
+ * Called with approvals held, in the transaction changing the selection. Keep
+ * the actual properties to remove even if a later release no longer names them.
+ * A new selection can add more removals. Only the worker can clear them.
+ */
+export async function queueRemoval(
+  tx: postgres.TransactionSql,
+  feed: CatalogFeed,
+): Promise<boolean> {
+  const left = leftOutOf(feed);
+  if (!left) return false;
+  const [row] = await tx<{ pending_removal: Pending | null }[]>`
+    SELECT pending_removal FROM conditions.source s
+     WHERE id = ${feed.id}
+       AND (pending_removal IS NOT NULL
+            OR EXISTS (SELECT 1 FROM conditions.observation_latest WHERE source_id = s.id)
+            OR EXISTS (SELECT 1 FROM conditions.feature WHERE source_id = s.id)
+            OR EXISTS (SELECT 1 FROM conditions.situation WHERE source_id = s.id))
+       FOR UPDATE`;
+  if (!row) return false;
+  const prior = row.pending_removal;
+  const pending: Pending = {
+    properties: [...new Set([...(prior?.properties ?? []), ...left.properties])].sort(),
+    components: left.components || prior?.components === true,
+    situations: left.situations || prior?.situations === true,
+    history: left.history || prior?.history === true,
+  };
+  await tx`UPDATE conditions.source SET pending_removal = ${tx.json(pending)} WHERE id = ${feed.id}`;
+  return true;
+}
+
+type Outcome = "complete" | "superseded" | "retry";
+
+/**
+ * A new primary or a new decision resumes the removals still owed, including
+ * those of a selection already widened. A source without approval waits for
+ * reapproval. A failed batch is retried without holding up other sources.
  */
 export async function removeUnselected(
   sql: postgres.Sql,
-  plan: Kept,
+  plan: Pick<AcquisitionPlan, "approvals">,
   deps: { registry: Registry; instanceId: string; now: () => string; signal?: AbortSignal },
-): Promise<boolean> {
-  let whole = true;
-  for (const feed of narrowedFeeds(plan)) {
-    const left = leftOutOf(feed);
-    if (left === undefined || deps.signal?.aborted) continue;
-    const { execution } = plan.approvals.get(feed.id) ?? {};
+): Promise<Outcome> {
+  let outcome: Outcome = "complete";
+  let rows: { id: string; pending_removal: Pending }[];
+  try {
+    rows = await sql<typeof rows>`
+      SELECT id, pending_removal FROM conditions.source
+       WHERE pending_removal IS NOT NULL ORDER BY id`;
+  } catch (err) {
+    coreLog.error("[ingest] could not read pending removals:", err);
+    return "retry";
+  }
+  for (const { id, pending_removal: pending } of rows) {
+    if (deps.signal?.aborted) return "superseded";
+    const approval = plan.approvals.get(id);
+    if (!approval?.review || approval.execution === null) {
+      if (outcome !== "retry") outcome = "superseded";
+      continue;
+    }
+    const { epoch, generation, review, execution } = approval;
+    // The publication lock serializes workers. The approval lock excludes a
+    // decision until the batch (or its acknowledgement) has committed.
+    const stands = async (tx: postgres.TransactionSql) => {
+      const current = await tx`
+        SELECT 1 FROM conditions.source_approval p JOIN conditions.source s ON s.id = p.source_id
+         WHERE p.source_id = ${id} AND p.epoch = ${epoch} AND p.generation = ${generation}
+           AND p.review = ${review} AND p.execution = ${execution}
+           AND s.pending_removal = ${tx.json(pending)}
+           FOR SHARE OF p`;
+      return current.length > 0 && !deps.signal?.aborted;
+    };
     try {
-      const removed = await removeLeftOut(sql, feed.id, left, {
+      const left = { ...pending, properties: new Set(pending.properties) };
+      const { complete, removed } = await removeLeftOut(sql, id, left, {
         ...deps,
         strip: (feature) => withoutComponents(feature, left),
-        // What is kept is part of how a feed is read: the same reading, the same selection.
-        stands: async (tx) => {
-          const rows = await tx`
-            SELECT 1 FROM conditions.source_approval
-             WHERE source_id = ${feed.id} AND review IS NOT NULL AND execution = ${execution ?? null}
-               FOR SHARE`;
-          return rows.length > 0 && deps.signal?.aborted !== true;
-        },
+        stands,
       });
+      const acknowledged =
+        complete &&
+        (await sql.begin(async (tx) => {
+          await openSourcePublication(tx, [id]);
+          if (!(await stands(tx))) return false;
+          await tx`UPDATE conditions.source SET pending_removal = NULL WHERE id = ${id}`;
+          return true;
+        }));
+      if (!acknowledged && outcome !== "retry") outcome = "superseded";
       const parts = Object.entries(removed).filter(([, n]) => n > 0);
       if (parts.length > 0) {
         coreLog.info(
-          `[ingest] ${feed.id}: removed what is not selected (${parts
+          `[ingest] ${id}: removed what is not selected (${parts
             .map(([what, n]) => `${n} ${what}`)
             .join(", ")})`,
         );
       }
     } catch (err) {
-      whole = false;
-      coreLog.error(`[ingest] ${feed.id}: could not remove what is not selected:`, err);
+      outcome = "retry";
+      coreLog.error(`[ingest] ${id}: could not remove what is not selected:`, err);
     }
   }
-  return whole;
+  return outcome;
 }
 
-/** How long after a failure it is tried again. */
 const RETRY_MS = 5 * 60_000;
 
-/** {@link removeUnselected} as a background job, tried again until it is done or stopped. */
+/** The next adoption takes over from a superseded job. */
 export function startSelectionCleanup(
   sql: postgres.Sql,
-  plan: Kept,
+  plan: Pick<AcquisitionPlan, "approvals">,
   deps: Omit<Parameters<typeof removeUnselected>[2], "signal">,
 ): BackgroundJob {
   const stopped = new AbortController();
   const { signal } = stopped;
   const run = async () => {
-    while (!(await removeUnselected(sql, plan, { ...deps, signal })) && !signal.aborted) {
+    while (
+      !signal.aborted &&
+      (await removeUnselected(sql, plan, { ...deps, signal })) === "retry"
+    ) {
       await sleep(RETRY_MS, undefined, { signal, ref: false }).catch(() => {});
     }
   };

@@ -39,7 +39,7 @@ import {
   takeRole,
 } from "./authority/takeover.js";
 import { roomReader, StorageGuard } from "./capacity/guard.js";
-import { narrowingKey, startSelectionCleanup } from "./capacity/selection-cleanup.js";
+import { startSelectionCleanup } from "./capacity/selection-cleanup.js";
 import { registerClientBounds } from "./client-bounds.js";
 import { credentialSource } from "./credentials/source.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
@@ -344,23 +344,20 @@ async function boot() {
       });
     // What the start's own changes left to do, or an earlier process did not finish.
     cleanUp();
-    let narrowing = "[]";
-    /** Takes out what the selection leaves out, when that changed since it was last done. */
-    const removeWhatIsLeftOut = ({ plan }: RoleView) => {
-      const key = narrowingKey(plan);
-      if (!primary || key === narrowing) return;
-      narrowing = key;
-      background.unshift(
-        startSelectionCleanup(underRole(maintenanceSql, lease), plan, {
+    let narrowing: BackgroundJob | undefined;
+    stop.push(() => narrowing?.stop());
+    const adopted = (next: RoleView) => {
+      view = next;
+      // Even a wider selection can still owe removal under an earlier one.
+      if (primary) {
+        narrowing?.stop();
+        narrowing = startSelectionCleanup(underRole(maintenanceSql, lease), next.plan, {
           registry: model,
           instanceId,
           now: () => new Date().toISOString(),
-        }),
-      );
-    };
-    const adopted = (next: RoleView) => {
-      view = next;
-      removeWhatIsLeftOut(next);
+        });
+        void inFlight.track(narrowing.done);
+      }
       useArtifacts(releaseArtifacts(next.release));
       void instance.cache.tidy(sql).catch(() => {});
     };

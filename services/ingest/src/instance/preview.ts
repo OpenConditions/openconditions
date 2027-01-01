@@ -521,7 +521,12 @@ function outputsOf(
   const ends = [
     ...(removes.includes("speeds") ? ["it supplies no more speeds to routing"] : []),
     ...(removes.includes("history")
-      ? ["its free-flow speeds stay as last derived, and the weekly speed profiles lose its share"]
+      ? ["its derived free-flow speeds and affected weekly profiles are removed"]
+      : []),
+    ...(removes.length > 0
+      ? [
+          "The number of raw samples, summaries and derived products removed is unknown. Polls and current reads of this feed wait for removal to finish.",
+        ]
       : []),
   ];
   const peers = (standing?.grants ?? []).flatMap((grant) => {

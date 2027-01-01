@@ -78,6 +78,8 @@ export const source = conditionsSchema.table(
      * (`federation_was_shared`). Null while the exit is open.
      */
     copyWithheldSince: tstz("copy_withheld_since"),
+    /** Outputs still owed removal. A wider selection cannot cancel an earlier deletion. */
+    pendingRemoval: jsonb("pending_removal"),
     /**
      * The withheld exits, tier and licence registry classification
      * (`publicLicenseClassification`) this source's fused rows were last
