@@ -8,6 +8,7 @@ import {
   regionFileSchema,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
+import type { CapAlert } from "../../cap/types.js";
 import { hazardsDomain } from "../../descriptor.js";
 import { type HazardsCatalogFeed, hazardsFeedShape } from "../../feed-schema.js";
 
@@ -67,6 +68,18 @@ export function hazardFeed(
 
 export const fixture = (name: string): Buffer =>
   readFileSync(join(import.meta.dirname, "..", "fixtures", name));
+
+/** The Irish capture, a message of awareness level green, as the warning it is at yellow. */
+export function yellowIreland() {
+  const doc = JSON.parse(fixture("meteoalarm-ireland.json").toString("utf8")) as {
+    warnings: { alert: CapAlert }[];
+  };
+  for (const { alert } of doc.warnings)
+    for (const { parameter } of alert.info ?? [])
+      for (const p of parameter ?? [])
+        if (p.valueName === "awareness_level") p.value = "2; yellow; Moderate";
+  return doc;
+}
 
 export const dwdFeed = () => catalogFeed("de-dwd-alerts");
 export const firmsViirsFeed = () => catalogFeed("nasa-firms-viirs-fires");

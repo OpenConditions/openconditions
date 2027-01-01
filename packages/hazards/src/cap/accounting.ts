@@ -11,12 +11,17 @@ import { CAP_1_2, capReferences } from "@openconditions/model-hazards";
 import { type HazardsFeed, isRecord, situationId } from "../records.js";
 import { capToken, currentMessages } from "./messages.js";
 import { type CapSituationOptions, capDrafts, capEnd, capInstant } from "./situations.js";
-import type { CapAlert } from "./types.js";
+import type { CapAlert, CapInfo } from "./types.js";
 
 export type CapOutputOptions = Omit<CapSituationOptions, "groupId"> & {
   /** Validation probes do not report the same records twice. */
   reportSkips?: boolean;
   rejectMalformed?: boolean;
+  /**
+   * Whether an info block warns of anything; each does by default. A message
+   * none of whose blocks does still supersedes what it refers to.
+   */
+  warns?: (info: CapInfo) => boolean;
   /**
    * Payloads or entries that did not decode into a message, by the reason
    * each is skipped: input records, each one message.
@@ -78,7 +83,8 @@ function expiredAt(
  *
  * A message ends here when it is superseded by another message of the parse,
  * expired before the poll, a cancel without info blocks (it ends its warning
- * and describes nothing), or not meant as a public warning: a `status` other
+ * and describes nothing), says there is nothing to warn of (`warns`), or is
+ * not meant as a public warning: a `status` other
  * than `Actual` (an exercise, a system message, a test or a draft, which
  * CAP 1.2 says are not real or not actionable), a `scope` other than
  * `Public` (CAP's `Restricted` and `Private` are for named recipients only,
@@ -96,7 +102,13 @@ export function capOutput(
   feed: HazardsFeed,
   opts: CapOutputOptions,
 ): ParseOutput {
-  const { undecoded = {}, reportSkips = true, rejectMalformed = false, ...situationOpts } = opts;
+  const {
+    undecoded = {},
+    reportSkips = true,
+    rejectMalformed = false,
+    warns = () => true,
+    ...situationOpts
+  } = opts;
   const out = emptyParseOutput();
   let skipped: SkipCounts = { ...undecoded };
   const skip = (reason: SkipReason, count = 1) => {
@@ -154,8 +166,13 @@ export function capOutput(
       terminal++;
       continue;
     }
+    const info = alert.info.filter((i) => !isRecord(i) || warns(i));
+    if (info.length === 0) {
+      terminal++;
+      continue;
+    }
     const groupId = groupOf(alert.identifier);
-    const drafts = capDrafts(alert, feed, { ...situationOpts, groupId });
+    const drafts = capDrafts({ ...alert, info }, feed, { ...situationOpts, groupId });
     for (const draft of drafts.drafts) {
       claim(alert.identifier, String(draft["id"]));
       out.situations.push(draft);

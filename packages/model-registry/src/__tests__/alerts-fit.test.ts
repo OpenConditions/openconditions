@@ -224,13 +224,7 @@ describe("alerts fit check", () => {
 
   it("maps MeteoAlarm warnings, including an all-clear that names no area", () => {
     expect(sealAll(meteoalarmSituations)).toEqual([]);
-    expect(byKind(meteoalarmSituations)).toEqual([
-      "flood.rain",
-      "flood.rain",
-      "flood",
-      "wind",
-      "avalanche",
-    ]);
+    expect(byKind(meteoalarmSituations)).toEqual(["flood.rain", "flood.rain", "flood", "wind"]);
     const allClear = meteoalarmSituations[1]!;
     expect(allClear["location"]).toEqual({
       geometry: null,

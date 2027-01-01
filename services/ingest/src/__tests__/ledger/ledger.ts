@@ -1248,7 +1248,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
         alerts: "hazards/meteoalarm-warnings.json",
         geocodes: "hazards/meteoalarm-geocodes.json",
       },
-      gives: { situations: 5 },
+      // Spain's fifth is of awareness level green.
+      gives: { situations: 4 },
     },
     // The shapes of the regions: without them a warning keeps its codes.
     passes: { alerts: ["among"], geocodes: ["beside"] },

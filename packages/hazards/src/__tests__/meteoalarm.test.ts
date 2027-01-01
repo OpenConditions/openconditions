@@ -20,7 +20,13 @@ import {
 import hrCountySnapshot from "../formats/snapshots/hr-counties.json" with { type: "json" };
 import aliasSnapshot from "../formats/snapshots/meteoalarm-aliases.json" with { type: "json" };
 import { pointInRing } from "../geometry.js";
-import { catalogFeed, fixture, meteoalarmFeed, parseContext } from "./helpers/hazards-feed.js";
+import {
+  catalogFeed,
+  fixture,
+  meteoalarmFeed,
+  parseContext,
+  yellowIreland,
+} from "./helpers/hazards-feed.js";
 import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -191,7 +197,7 @@ describe("the meteoalarm format over the captured feeds", () => {
   });
 
   test("Ireland: the FIPS 10-4 region codes are fips10_4, not the US scheme, and reach IE006", () => {
-    const out = parse({ alerts: [fixture("meteoalarm-ireland.json")], geocodes: geocodes() }, NOW);
+    const out = parse({ alerts: [buffer(yellowIreland())], geocodes: geocodes() }, NOW);
     expect(sealFailures(out.situations)).toEqual([]);
     const [warning] = out.situations as [RecordDraft];
     // EI26 is IE006, the one Irish region in the trimmed file.
@@ -280,22 +286,15 @@ describe("the meteoalarm format over the captured feeds", () => {
     expect(locationOf(out.situations[0]!).locationTable).toBeUndefined();
   });
 
-  test("the fit capture: France, Norway and Spain, an all-clear that names no area", () => {
+  test("the fit capture: France and Norway, an all-clear that names no area, and Spain's green level", () => {
     const out = parse({ alerts: [fixture("meteoalarm-warnings.json")] }, FIT_AT);
     expect(sealFailures(out.situations)).toEqual([]);
-    expect(out.situations.map(kind)).toEqual([
-      "flood.rain",
-      "flood.rain",
-      "flood",
-      "wind",
-      "avalanche",
-    ]);
+    expect(out.situations.map(kind)).toEqual(["flood.rain", "flood.rain", "flood", "wind"]);
     expect(out.situations.map((s) => locationOf(s).admin?.country)).toEqual([
       "FR",
       undefined,
       "FR",
       "NO",
-      "ES",
     ]);
     const allClear = out.situations[1]!;
     expect(allClear["location"]).toEqual({
@@ -329,7 +328,6 @@ describe("the meteoalarm format: serving window", () => {
     ["meteoalarm-austria.json", AUSTRIA_AT],
     ["meteoalarm-switzerland.json", NOW],
     ["meteoalarm-france.json", NOW],
-    ["meteoalarm-ireland.json", NOW],
     ["meteoalarm-czechia.json", NOW],
   ] as const;
 
@@ -359,7 +357,7 @@ describe("the meteoalarm format: serving window", () => {
   });
 
   test("a warning with no expiry is served for the window alone", () => {
-    const ireland = json("meteoalarm-ireland.json") as { warnings: { alert: CapAlert }[] };
+    const ireland = yellowIreland();
     for (const info of ireland.warnings[0]!.alert.info!) delete info.expires;
     const out = parse({ alerts: [buffer(ireland)] }, NOW);
     expect((out.situations[0]!["freshness"] as { expiresAt: string }).expiresAt).toBe(
@@ -411,7 +409,7 @@ describe("the meteoalarm format: countries", () => {
   ];
 
   test("every country of the feed list is read from its identifier's ISO numeric code", () => {
-    const ireland = json("meteoalarm-ireland.json") as { warnings: { alert: CapAlert }[] };
+    const ireland = yellowIreland();
     const [first] = ireland.warnings as [{ alert: CapAlert }];
     const out = parse(
       {
@@ -560,7 +558,7 @@ describe("the meteoalarm format: payloads", () => {
     const out = parse(
       {
         alerts: [
-          fixture("meteoalarm-ireland.json"),
+          buffer(yellowIreland()),
           Buffer.from('{"warnings":[]}'),
           fixture("meteoalarm-france.json"),
         ],
@@ -576,10 +574,7 @@ describe("the meteoalarm format: payloads", () => {
       {
         alerts: [
           buffer({
-            warnings: [
-              { uuid: "x" },
-              ...(json("meteoalarm-ireland.json")["warnings"] as unknown[]),
-            ],
+            warnings: [{ uuid: "x" }, ...yellowIreland().warnings],
           }),
           Buffer.from("<html>Service Unavailable</html>"),
         ],
@@ -598,6 +593,49 @@ describe("the meteoalarm format: payloads", () => {
       /no list at warnings/,
     );
     expect(() => parse({ alerts: [Buffer.from("not json")] }, NOW)).toThrow();
+  });
+
+  test("awareness level green is no warning, and ends the one it updates", () => {
+    const doc = json("meteoalarm-ireland.json") as {
+      warnings: { alert: Record<string, unknown> & { info: Record<string, unknown>[] } }[];
+    };
+    const [green] = doc.warnings;
+    const at = "2026-10-05T01:00:00Z";
+    const out = parse({ alerts: [buffer(doc)] }, at);
+    expect(out.situations).toEqual([]);
+    // By design, so nothing of it was left unread.
+    expect(out.records).toMatchObject({ inputCount: 1, accepted: 0, terminal: 1 });
+    expect(drainSkipped(feed.id)).toEqual({});
+
+    // The yellow warning it updates is over, whether or not the message says so.
+    const level = (info: Record<string, unknown>, value: string) => ({
+      ...info,
+      parameter: [{ valueName: "awareness_level", value }],
+    });
+    const info = green!.alert.info[0]!;
+    const yellow = {
+      ...green!.alert,
+      identifier: "yellow",
+      info: [level(info, "2; yellow; Moderate")],
+    };
+    const update = {
+      ...green!.alert,
+      msgType: "Update",
+      references: `${String(green!.alert["sender"])},yellow,${String(green!.alert["sent"])}`,
+    };
+    const poll = (...alerts: object[]) =>
+      parse({ alerts: [buffer({ warnings: alerts.map((alert) => ({ alert })) })] }, at);
+    expect(poll(yellow).situations).toHaveLength(1);
+    expect(poll(yellow, update).situations).toEqual([]);
+    expect(poll(yellow, update).records).toMatchObject({ uniqueCount: 2, terminal: 2 });
+    // An all-clear is what a green message ends a warning with: it is published as ended.
+    const allClear = { ...update, info: [{ ...info, responseType: ["AllClear"] }] };
+    expect(poll(allClear).situations).toMatchObject([{ validity: { status: "ended" } }]);
+    // Of a message with a green hazard and a yellow one, the yellow one is left.
+    const both = { ...green!.alert, info: [info, { ...yellow.info[0], event: "Rain" }] };
+    expect(poll(both).situations).toMatchObject([
+      { details: { cap: { event: [{ text: "Rain" }] } } },
+    ]);
   });
 
   test("a message that is not Actual is terminal", () => {

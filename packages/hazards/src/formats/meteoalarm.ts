@@ -10,7 +10,7 @@ import type { Geometry } from "geojson";
 import { capOutput } from "../cap/accounting.js";
 import { areaShapes } from "../cap/area-shapes.js";
 import type { DerivedShape, ShapeTable } from "../cap/situations.js";
-import type { CapAlert, CapArea } from "../cap/types.js";
+import type { CapAlert, CapArea, CapInfo } from "../cap/types.js";
 import type { HazardsReaderFeed } from "../feed-schema.js";
 import { DERIVED_SHAPE_TOLERANCE_DEG, derivedShape, unionPolygons } from "../geometry.js";
 import { isRecord, utcInstant } from "../records.js";
@@ -167,6 +167,9 @@ function croatianCounty(value: string): Geometry | null {
  * location's `locationTable`; any other area keeps its geocodes alone. Where
  * only some of a warning's regions have a shape, its extent is unknown.
  *
+ * A message of awareness level green warns of nothing and is none of the
+ * situations; it ends the warning it updates.
+ *
  * A warning is served for at most three minutes after the poll that read it
  * (`freshness.expiresAt` is the earlier of its `expires` and that), because
  * MeteoAlarm's terms bar showing its data later than ten minutes behind its
@@ -246,10 +249,25 @@ export function parseMeteoAlarm(
     geometryOf,
     expiresAt,
     countryOf,
+    warns,
   });
   for (const draft of out.situations) creditIssuer(draft);
   if (unreadablePayloads > 0) out.situationsComplete = false;
   return out;
+}
+
+/**
+ * Whether an info block warns of anything. Awareness level 1, green, is
+ * MeteoAlarm's for no particular awareness of the weather. Services also end a
+ * warning at that level, by an all-clear, which is then what the block says.
+ */
+function warns(info: CapInfo): boolean {
+  const green = (Array.isArray(info.parameter) ? info.parameter : []).some(
+    (p: unknown) =>
+      isRecord(p) && p["valueName"] === "awareness_level" && /^\s*1\s*;/.test(String(p["value"])),
+  );
+  const responses: readonly unknown[] = Array.isArray(info.responseType) ? info.responseType : [];
+  return !green || responses.some((r) => typeof r === "string" && r.trim() === "AllClear");
 }
 
 /**

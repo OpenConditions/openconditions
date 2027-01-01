@@ -13,6 +13,7 @@ import {
   meteoalarmFeed,
   nwsFeed,
   parseContext,
+  yellowIreland,
 } from "./helpers/hazards-feed.js";
 import { hazardsReaders } from "./helpers/readers.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -324,7 +325,7 @@ describe("the meteoalarm format", () => {
 
   test("each record dropped or value left unread is counted by its reason", () => {
     const feed = meteoalarmFeed();
-    const ireland = JSON.parse(fixture("meteoalarm-ireland.json").toString("utf8")) as {
+    const ireland = yellowIreland() as unknown as {
       warnings: { alert: { identifier: string; info: Record<string, unknown>[] } }[];
     };
     const warning = ireland.warnings[0]!;
@@ -363,7 +364,7 @@ describe("the meteoalarm format", () => {
 
   test("a null info block or area is a hazard that does not read, not a failed parse", () => {
     const feed = meteoalarmFeed();
-    const ireland = JSON.parse(fixture("meteoalarm-ireland.json").toString("utf8")) as {
+    const ireland = yellowIreland() as unknown as {
       warnings: { alert: { identifier: string; info: Record<string, unknown>[] } }[];
     };
     const warning = ireland.warnings[0]!;
