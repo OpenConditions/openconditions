@@ -96,6 +96,48 @@ describe("createParseGate", () => {
   });
 });
 
+describe("createParseGate: a burst", () => {
+  it("has one turn before everybody else's next, however many feeds fall due at once", async () => {
+    const gate = createParseGate(100, { small: 1 });
+    const order: string[] = [];
+    const poll = (bytes: number, id: string, group?: string) =>
+      gate.run(
+        bytes,
+        async () => {
+          await flush();
+          order.push(id);
+        },
+        id,
+        group,
+      );
+    for (const bytes of [10, 500]) {
+      order.length = 0;
+      await Promise.all([
+        ...Array.from({ length: 50 }, (_, i) => poll(bytes, `wzdx-${i}`, "us-wzdx-registry")),
+        poll(bytes, "closures"),
+        poll(bytes, "hazards"),
+      ]);
+      expect(order.slice(0, 4)).toEqual(["wzdx-0", "closures", "hazards", "wzdx-1"]);
+      expect(order).toHaveLength(52);
+    }
+  });
+
+  it("bounds the smaller ones, which a large one never holds up", async () => {
+    const gate = createParseGate(100, { small: 2 });
+    const log: string[] = [];
+    const jobs = ["large", "a", "b", "c"].map((name) => controlled(name, log));
+    const [large, a, b, c] = jobs;
+    const runs = [gate.run(100, large!.task), ...[a, b, c].map((job) => gate.run(1, job!.task))];
+    await flush();
+    expect(log).toEqual(["large start", "a start", "b start"]);
+    b!.finish();
+    await flush();
+    expect(log.slice(3)).toEqual(["b end", "c start"]);
+    for (const job of jobs) job.finish();
+    await Promise.all(runs);
+  });
+});
+
 describe("createParseGate: waits", () => {
   it("reports how long a large payload waited for the gate, by the label it named", async () => {
     let clock = 0;

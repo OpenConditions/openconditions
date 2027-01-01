@@ -338,6 +338,10 @@ export function guardedFeedFetch(
   }) as typeof fetch;
 }
 
+/** Whose turn a feed's poll takes: the registry's it was found in, or its own. */
+export const turnGroup = (src: Pick<CatalogFeed, "id" | "parentSourceId">): string =>
+  src.parentSourceId ?? src.id;
+
 /** The data endpoints of a feed: those its format parses itself, not reference data. */
 export function dataRoles(src: CatalogFeed): string[] {
   return Object.entries(src.endpoints)

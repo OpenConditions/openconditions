@@ -32,6 +32,7 @@ import {
   type RoleState,
   type RunDeps,
   type RunResult,
+  turnGroup,
 } from "./run-types.js";
 import { type SmnWindow, smnMessages } from "./smn-messages.js";
 
@@ -146,7 +147,7 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
       );
     };
     return deps.parseGate
-      ? deps.parseGate.run(bytesOf(latest(fetched)), statusAndFinish, src.id)
+      ? deps.parseGate.run(bytesOf(latest(fetched)), statusAndFinish, src.id, turnGroup(src))
       : statusAndFinish();
   }
 
@@ -223,7 +224,7 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
   // The drafts of a large payload stay on the heap until their write
   // commits, so the gate holds through the write, not just the decode.
   return deps.parseGate
-    ? deps.parseGate.run(parseBytes, decodeAndFinish, src.id)
+    ? deps.parseGate.run(parseBytes, decodeAndFinish, src.id, turnGroup(src))
     : decodeAndFinish();
 }
 

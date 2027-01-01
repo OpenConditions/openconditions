@@ -5,6 +5,7 @@ import { executionDigest, scheduleKey } from "../acquisition/execution.js";
 import { type AcquisitionPlan, planAcquisition } from "../acquisition/plan.js";
 import { type Approval, policiesOf } from "../acquisition/stored.js";
 import type { RoleReport } from "../authority/lease.js";
+import type { Capacity } from "../capacity/limits.js";
 import { slotOf } from "../domains.js";
 import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -22,6 +23,8 @@ export interface RoleView {
   revision: InstanceRevision;
   release: VouchedRelease;
   plan: AcquisitionPlan;
+  /** What the operator declared the instance may take up. */
+  capacity: Capacity;
   /** The process's runner with the release's readers. */
   importers: ImporterRunner;
   report: RoleReport;
@@ -113,6 +116,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     revision,
     release,
     plan: working,
+    capacity: configuration.capacity,
     importers: ctx.importers.with(releaseArtifacts(release)),
     report: {
       ...(Object.keys(problems).length > 0 ? { problems } : {}),

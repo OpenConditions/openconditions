@@ -9,6 +9,9 @@ import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { runJob } from "./authority/auxiliary.js";
 import type { WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
+import { NoRoom, type StorageGuard } from "./capacity/guard.js";
+import { guardedArchive } from "./capacity/guarded-archive.js";
+import { guardedGate, heldPoll } from "./capacity/held-polls.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
 import { type FeedJob, type FeedMemory, scheduleFeed } from "./feed-job.js";
@@ -17,7 +20,12 @@ import { createBindingDrain } from "./feed-poll.js";
 import type { FeedStatusStore } from "./feed-status.js";
 import type { ImporterRunner } from "./importers/runner.js";
 import { createOAuthGrants } from "./oauth-grants.js";
-import { buildDailyArchive } from "./pipeline/archive-build.js";
+import {
+  archiveDir,
+  buildDailyArchive,
+  lastArchiveBytes,
+  pruneWithdrawnArchives,
+} from "./pipeline/archive-build.js";
 import { deriveBaselines } from "./pipeline/baseline-derive.js";
 import { drainBindingQueue as defaultDrainBindingQueue } from "./pipeline/bind-records.js";
 import { updateFintrafficNativeBaselines } from "./pipeline/fintraffic-native.js";
@@ -239,6 +247,8 @@ export interface SchedulerOptions {
   inFlight?: Pick<InFlight, "track">;
   /** Where the feed polls are measured; absent, they are not. */
   metrics?: FeedMetrics;
+  /** What stops work the instance has no room for; absent, nothing does. */
+  guard?: StorageGuard;
   /** Overridable durable status reader for startup catch-up; defaults to `readSourceOperationalStatus(sql)`. */
   readStatus?: SourceStatusReader;
   /** Overridable poll runner for unit tests. */
@@ -293,7 +303,7 @@ export function startScheduler(
   /** The plan in force: every job reads it when it runs. */
   let plan = initial;
   let importers = opts.importers;
-  const { inFlight, authority } = opts;
+  const { inFlight, authority, guard } = opts;
   const jobs: Cron[] = [];
   const jobDeps = {
     sql: maintenanceSql,
@@ -312,7 +322,8 @@ export function startScheduler(
   };
   const shutdown = new AbortController();
   const openlrClient = createOpenlrClient();
-  const raw = createRawArchive(sql, rawArchiveOptionsFromEnv());
+  const files = createRawArchive(sql, rawArchiveOptionsFromEnv());
+  const raw = guard ? guardedArchive(files, guard) : files;
   // One gate for all feeds: a large payload is parsed and written while no
   // other large one is, which bounds the heap two national registers need.
   const parseGate = createParseGate();
@@ -345,7 +356,7 @@ export function startScheduler(
           now: () => new Date().toISOString(),
           openlrClient,
           ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
-          parseGate,
+          parseGate: guard ? guardedGate(parseGate, guard, feed) : parseGate,
           grants,
           ...(importers ? { importers } : {}),
           // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
@@ -353,6 +364,7 @@ export function startScheduler(
         },
         ...(inFlight ? { inFlight } : {}),
         ...(bindingDrain ? { bindingDrain } : {}),
+        ...(guard ? { held: () => heldPoll(feed, guard) } : {}),
         ...(opts.metrics ? { metrics: opts.metrics } : {}),
         ...(opts.runSource ? { runSource: opts.runSource } : {}),
       },
@@ -398,6 +410,29 @@ export function startScheduler(
 
   for (const feed of plan.bulk) start(feed);
   catchUp(new Set(feeds.keys()));
+  // A feed of one poll a day would else wait for tomorrow's. Spread as at a start.
+  const stopWaiting = guard?.onEased(() => {
+    for (const job of feeds.values()) {
+      if (!job.waitsForRoom || heldPoll(job.feed, guard) !== undefined) continue;
+      catchUps.get(job.feed.id)?.();
+      const timer = setTimeout(() => {
+        if (!job.isStopped() && job.waitsForRoom) void job.trigger();
+      }, feedOffsetSec(job.feed.id) * 1000);
+      timer.unref();
+      catchUps.set(job.feed.id, () => clearTimeout(timer));
+    }
+  });
+  /** Whether a large job of the role has the room it needs; says so where it has not. */
+  const hasRoom = async (name: string, ...work: Parameters<StorageGuard["admit"]>) => {
+    try {
+      await guard?.admit(...work);
+      return true;
+    } catch (err) {
+      if (!(err instanceof NoRoom)) throw err;
+      coreLog.error(`[scheduler] ${name}: ${err.message}`);
+      return false;
+    }
+  };
 
   const scheduler: Scheduler = {
     adopt(next, readers) {
@@ -424,6 +459,7 @@ export function startScheduler(
     },
     stop() {
       stopped = true;
+      stopWaiting?.();
       for (const cancel of catchUps.values()) cancel();
       catchUps.clear();
       shutdown.abort(Error("scheduler shutdown"));
@@ -525,6 +561,11 @@ export function startScheduler(
   const { archiveCron, segmentProfileCron, segmentCron, afterRebuild } = primarySchedules();
   if (archiveCron) {
     const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
+      // Withdrawn records leave the kept files whether or not a new one is built.
+      if (!(await hasRoom("archive build", "export", "archive", await lastArchiveBytes()))) {
+        await pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString());
+        return;
+      }
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
       // this guard covers a read/serialize failure so it never crashes cron.
       await buildDailyArchive(maintenanceSql);
@@ -533,6 +574,11 @@ export function startScheduler(
     jobs.push(archiveJob);
   } else {
     coreLog.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
+    // Files of earlier nights are still served: what was erased since has to leave them.
+    const pruneJob = schedulerJob(ARCHIVE_CRON, "archive pruning", async () => {
+      await pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString());
+    });
+    jobs.push(pruneJob);
   }
 
   const deriveProfiles = async () => {
@@ -561,6 +607,7 @@ export function startScheduler(
 
   if (segmentCron) {
     const segmentJob = schedulerJob(segmentCron, "segment rebuild", async () => {
+      if (!(await hasRoom("segment rebuild", "rebuild"))) return;
       const counts = await runJob(jobDeps, { name: "@road-graph" }, ({ fetch, gate }) =>
         runSegmentRebuild(maintenanceSql, {
           fetch,

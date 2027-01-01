@@ -44,6 +44,8 @@ export interface FeedJobContext {
   bindingDrain?: Pick<BindingDrain, "request">;
   /** Where the feed's polls are measured. */
   metrics?: FeedMetrics;
+  /** Why the feed may not be polled now, for want of room; absent, it always may. */
+  held?: () => string | undefined;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -92,6 +94,8 @@ export class FeedJob {
   #fetchState: RunDeps["fetchState"];
   #loaded = false;
   #running = false;
+  /** Ticks passed while there was no room for a poll. */
+  #heldTicks = 0;
   #ended = new AbortController();
   /** What the next poll goes on from, where the feed is read another way since the last one. */
   #moved: FeedMemory | undefined;
@@ -197,13 +201,16 @@ export class FeedJob {
     const { owner } = this.#ctx.deps.authority;
     if (this.#running) {
       coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
-      metrics?.skipOverlap(feed);
+      metrics?.skip(feed, "skipped_overlap");
       void recordUnpolled(sql, owner, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: "skipped_overlap",
       }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
+    const held = this.#ctx.held?.();
+    if (held !== undefined) return this.#hold(feed, held);
+    this.#heldTicks = 0;
     this.#running = true;
     const retired = this.#ended.signal;
     let result: RunResult | undefined;
@@ -234,6 +241,26 @@ export class FeedJob {
       }
       this.#running = false;
     }
+  }
+
+  /** Whether ticks passed without a poll for want of room, which one of its own then makes up for. */
+  get waitsForRoom(): boolean {
+    return this.#heldTicks > 0;
+  }
+
+  /** Says once that the feed stands still: a row for every tick would take the room that is missing. */
+  async #hold(feed: PermittedFeed, error: string): Promise<void> {
+    const { sql, metrics, statusStore, deps } = this.#ctx;
+    metrics?.skip(feed, "held");
+    this.#heldTicks += 1;
+    if (this.#heldTicks > 1) return;
+    coreLog.error(`[scheduler] ${feed.id}: ${error}`);
+    statusStore.recordError(feed.id, new Date().toISOString(), error);
+    await recordUnpolled(sql, deps.authority.owner, feed.id, {
+      freshnessWindowSec: feed.freshnessWindowSec,
+      outcome: "held",
+      error,
+    }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: hold status failed`, err));
   }
 
   #cachePath(feed: PermittedFeed): string | undefined {

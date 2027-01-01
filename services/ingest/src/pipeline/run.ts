@@ -58,6 +58,7 @@ import {
   type RunResult,
   rolesDue,
   type Sql,
+  turnGroup,
   type WorkEgress,
 } from "./run-types.js";
 import type { SmnWindow } from "./smn-messages.js";
@@ -597,7 +598,7 @@ async function runAttempt(
     // As for a buffered payload, the drafts stay on the heap until their write
     // commits, so the gate holds through the write, not just the parse.
     return deps.parseGate
-      ? deps.parseGate.run(body.bytes, parseAndFinish, src.id)
+      ? deps.parseGate.run(body.bytes, parseAndFinish, src.id, turnGroup(src))
       : parseAndFinish();
   }
 

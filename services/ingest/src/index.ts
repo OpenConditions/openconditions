@@ -31,6 +31,7 @@ import {
   handoverTimeoutMs,
   takeRole,
 } from "./authority/takeover.js";
+import { roomReader, StorageGuard } from "./capacity/guard.js";
 import { narrowingKey, removeUnselected } from "./capacity/selection-cleanup.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { FeedMetrics } from "./feed-metrics.js";
@@ -49,9 +50,11 @@ import {
   startStatusRefresh,
 } from "./metrics-server.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
+import { archiveDir } from "./pipeline/archive-build.js";
 import { readSourceOperationalStatus } from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
 import { RateLimiter, registerRateLimit } from "./rate-limit.js";
+import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
 import { cleanUpAfterPolicyChange } from "./restriction-cleanup.js";
 import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
@@ -150,6 +153,12 @@ async function boot() {
   await assertStoredCodesRegistered(sql, model);
   logAcquisition(view.plan, coreLog);
   // The routes hold on to these; what they read of them is always the view in force.
+  const guard = new StorageGuard(
+    roomReader(maintenanceSql, () => view.capacity, {
+      raw: rawArchiveOptionsFromEnv().dir,
+      ...(primary ? { archive: archiveDir() } : {}),
+    }),
+  );
   const catalog = liveCatalog(() => view);
   const livePlan = livePlanOf(() => view);
 
@@ -222,6 +231,7 @@ async function boot() {
 
   // A standby can serve scrapes but reports no feeds until it owns their polls.
   const metrics = metricsListener && new FeedMetrics();
+  metrics?.watchStorage(guard);
   const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
   const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
   const background: BackgroundJob[] = [inFlight];
@@ -233,10 +243,13 @@ async function boot() {
     }
     const abandoned = await closeAbandonedAttempts(sql);
     if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
+    await guard.look();
     if (signal.aborted) return;
+    stop.push(guard.start());
     const scheduler = startScheduler(sql, maintenanceSql, statusStore, view.plan, {
       secretsKey,
       inFlight,
+      guard,
       authority: lease,
       importers: view.importers,
       ...(metrics ? { metrics } : {}),
