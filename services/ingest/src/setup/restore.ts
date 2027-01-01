@@ -11,15 +11,13 @@ import { knownCommit } from "../authority/known-commit.js";
 import { SECRET_VARIABLES } from "../credentials/provisioned.js";
 import type { InstanceContext, VouchedRelease } from "../instance/basis.js";
 import { readBasis, resolveRelease, viewOf } from "../instance/basis.js";
+import { commitPrepared } from "../instance/commit.js";
 import type { Change } from "../instance/configuration.js";
 import { type Actor, recordDecision } from "../instance/decisions.js";
 import { takeBundle } from "../instance/intake.js";
-import { prepare } from "../instance/preview.js";
-import { commitChange } from "../instance/settle.js";
 import { archiveDir } from "../pipeline/archive-build.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import type { Bundle } from "../releases/bundle.js";
-import { verifiedOffers } from "../releases/trust.js";
 import {
   contentsSchema,
   SECTION_NAMES,
@@ -29,6 +27,7 @@ import {
 } from "./contents.js";
 import { countsOf, rememberedSettings, type SetupCounts } from "./export.js";
 import { openSetup, type SetupHeader, UnusableExport } from "./file.js";
+import { recoveryTrial } from "./trial.js";
 
 /** An export opened and found whole. */
 interface OpenedSetup {
@@ -391,12 +390,21 @@ async function install(
   };
   const basis = await readBasis(ctx);
   const view = await viewOf(target, basis.configuration);
-  const offers = (await verifiedOffers(ctx.env, basis.trust, target.voucher)) ?? new Map();
-  const prepared = prepare(ctx, basis, change, view, { offers });
-  const { blockers } = prepared.preview;
-  if (blockers.length > 0) {
-    throw new Error(blockers.map(({ message, remedy }) => `${message}; ${remedy}`).join(". "));
-  }
-  await commitChange(ctx, basis, prepared, view, change, "restore", who);
+  const trial = await recoveryTrial(ctx, basis, view, change);
+  await commitPrepared(
+    ctx,
+    basis,
+    trial.held,
+    {
+      ...who,
+      action: "restore",
+      baseRevision: basis.revision.revision,
+      review: { change, release: trial.held.preview.release },
+      result: { waiting: trial.waiting, restricted: trial.held.preview.restricts },
+    },
+    undefined,
+    trial.owners,
+    trial.recheck,
+  );
   return { digest: target.digest, sequence: target.manifest.sequence };
 }

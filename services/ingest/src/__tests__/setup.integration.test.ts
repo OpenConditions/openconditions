@@ -28,10 +28,12 @@ import {
   INSTANCE,
   IRVE,
   MINETUR,
+  osmRelease,
   readers,
   type TestInstance,
   testInstance,
   testRelease,
+  tryingRunner,
   WHO,
 } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles } from "./helpers/keyed.js";
@@ -341,6 +343,67 @@ describe("a setup export", () => {
 });
 
 describe("a restore", () => {
+  it("tries the pin on this host even while held, and rechecks the heavy reader before resume", async () => {
+    await t.apply({ feeds: { [GEONET]: { role: "heavy" } }, release: { pinned: true } });
+    const broken = new Map([["hazards/geonet", "cannot start here"]]);
+    const target = await blank({ importers: tryingRunner(broken) });
+    const result = await target.restore(await exported());
+    expect(result.installed).toBeUndefined();
+    expect(result.notInstalled).toContain("cannot start here");
+    expect((await target.operations.status()).recovery?.holds).toContain("release");
+    broken.clear();
+    const change = { release: { digest: t.ctx.image!.digest, pinned: true } };
+    const expected = await target.operations.preview(change);
+    expect((await target.operations.apply({ ...WHO, change, expected })).outcome).toBe("committed");
+    broken.set("hazards/geonet", "no longer starts");
+    await expect(target.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
+      /no longer starts/,
+    );
+    expect((await readBasis(target.ctx)).recovery?.resumedAt).toBeNull();
+    broken.clear();
+    const resumed = await target.operations.resume({ ...WHO, ...CONFIRMED });
+    expect(resumed.result).toMatchObject({ waiting: expect.arrayContaining(["heavy"]) });
+    expect((await readBasis(target.ctx)).stored.approvals.get(GEONET)?.blocked).toBeNull();
+  }, 120_000);
+
+  it("keeps the hold after a failed auxiliary trial even with no feeds selected", async () => {
+    const target = await blank({
+      image: t.placed(osmRelease(5)),
+      importers: tryingRunner(new Map([["roads/osm", "OSM unavailable"]])),
+    });
+    const result = await target.restore(await exported());
+    expect(result.installed).toBeUndefined();
+    expect(result.notInstalled).toContain("OSM unavailable");
+    expect((await target.operations.status()).recovery?.state).toBe("held");
+  }, 60_000);
+
+  it("refuses a restored workload that no longer fits, with the hold still in force", async () => {
+    await t.approve(IRVE);
+    const target = await blank();
+    await target.restore(await exported());
+    await target.sql`UPDATE conditions.instance_state SET capacity = '{"databaseBytes":1}'`;
+    await expect(target.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(/bytes/);
+    expect((await readBasis(target.ctx)).recovery?.resumedAt).toBeNull();
+  }, 60_000);
+
+  it("rolls back release of the hold if committing approvals fails after a successful trial", async () => {
+    await t.approve(IRVE);
+    const target = await blank();
+    await target.restore(await exported());
+    await target.sql`ALTER TABLE conditions.source_approval
+      ADD CONSTRAINT refuse_unblock CHECK (blocked IS NOT NULL)`;
+    await expect(target.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
+      /refuse_unblock/,
+    );
+    const held = await readBasis(target.ctx);
+    expect(held.recovery?.resumedAt).toBeNull();
+    expect(held.stored.approvals.get(IRVE)?.blocked).toBe("recovering");
+    expect(await target.sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
+    await target.sql`ALTER TABLE conditions.source_approval DROP CONSTRAINT refuse_unblock`;
+    await target.operations.resume({ ...WHO, ...CONFIRMED });
+    expect((await readBasis(target.ctx)).stored.approvals.get(IRVE)?.blocked).toBeNull();
+  }, 60_000);
+
   it("brings every decision back into an empty database, held, and recovers no collected data", async () => {
     await setUp();
     const before = await readBasis(t.ctx);

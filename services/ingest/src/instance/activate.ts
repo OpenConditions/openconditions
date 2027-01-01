@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IngestRole } from "@openconditions/core/server";
 import { lockInstanceRevision, StaleRevisionError } from "@openconditions/storage";
+import type postgres from "postgres";
 import { CommitUnknown } from "../authority/known-commit.js";
 import { lockStorage } from "../capacity/reservations.js";
 import { storeRelease } from "../releases/store.js";
@@ -148,15 +149,7 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
         record,
         restricted,
         trial.owners,
-        async (tx) => {
-          // Preflight can take minutes. Claims and publications since the preview count, too.
-          if (!capacity?.feeds.length) return;
-          await lockStorage(tx);
-          const current = await withCapacity({ sql: tx, env: ctx.env }, prepared);
-          const over = current.blockers.find(({ code }) => code === "over_capacity");
-          if (over || current.digest !== digest)
-            throw new StaleRevisionError(over?.message ?? "storage costs changed during preflight");
-        },
+        capacityGuard(ctx, prepared, { capacity, digest }),
       ),
     };
   } catch (err) {
@@ -165,6 +158,22 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
     // Whoever decided in between goes first. What was taken away above stays taken away.
     return refuse([failure(err)], err instanceof StaleRevisionError);
   }
+}
+
+/** Preflight can take minutes. Include claims and publications since the preview. */
+export function capacityGuard(
+  ctx: InstanceContext,
+  prepared: Prepared,
+  { capacity, digest }: { capacity: Preview["capacity"]; digest: string },
+) {
+  return async (tx: postgres.TransactionSql) => {
+    if (!capacity?.feeds.length) return;
+    await lockStorage(tx);
+    const current = await withCapacity({ sql: tx, env: ctx.env }, prepared);
+    const over = current.blockers.find(({ code }) => code === "over_capacity");
+    if (over || current.digest !== digest)
+      throw new StaleRevisionError(over?.message ?? "storage costs changed during preflight");
+  };
 }
 
 /** What a change may cost, while nobody took it upon themselves. */
@@ -190,7 +199,7 @@ interface Trial {
 }
 
 /** Tries the readers a change brings: here first, then in every process that would run them. */
-async function tryOut(
+export async function tryOut(
   ctx: InstanceContext,
   prepared: Prepared,
   self: IngestRole | undefined,
