@@ -1062,8 +1062,7 @@ CREATE TABLE "conditions"."on_demand_quota" (
 	"source_id" text PRIMARY KEY NOT NULL,
 	"tokens" real NOT NULL,
 	"refilled_at" timestamp with time zone NOT NULL,
-	"day" date NOT NULL,
-	"day_count" integer NOT NULL
+	"days" jsonb DEFAULT '{}'::jsonb NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."osm_road" (

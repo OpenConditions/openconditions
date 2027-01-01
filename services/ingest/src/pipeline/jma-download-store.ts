@@ -4,6 +4,8 @@ import { permitHolds, type WorkPermit, WorkSuperseded } from "../authority/permi
 import { JMA_DAILY_BYTES, type JmaDownload, type JmaDownloadStore } from "./jma-answers.js";
 
 const MAX_ENTRIES = 25_000;
+/** How many days' receipts are kept of an address. */
+const RECEIPTS_KEPT = 8;
 
 const urlLock = (url: string) => `jma-download:${url}`;
 const lock = (session: postgres.ReservedSql, key: string) =>
@@ -71,16 +73,22 @@ export function jmaDownloadStore(sql: postgres.Sql, permit: WorkPermit): JmaDown
         own.release();
       }
     },
-    async reserve(egress, day, cap) {
+    async reserve(egress, at, cap) {
       const own = await connection();
+      // By the database's day: workers that share the address share its clock as well.
+      const [today] = await own<{ day: string }[]>`
+        SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`;
+      if (today === undefined) throw new Error("JMA: the database has no clock");
+      const { day } = today;
       // Old uncertainty consumes its original UTC day only. Never refund it into
-      // today's allowance. Retain eight daily receipts and 45 days of bodies.
-      const floor = Date.parse(`${day}T00:00:00Z`) - 45 * 86_400_000;
+      // today's allowance. Retain the last daily receipts, counted and not by their
+      // age, so that a clock set ahead deletes none of today's, and 45 days of bodies.
+      const floor = at - 45 * 86_400_000;
       await own`DELETE FROM conditions.jma_download WHERE (value->>'checkedAt')::bigint < ${floor}`;
-      const budgetFloor = new Date(Date.parse(`${day}T00:00:00Z`) - 8 * 86_400_000)
-        .toISOString()
-        .slice(0, 10);
-      await own`DELETE FROM conditions.jma_budget WHERE day < ${budgetFloor}`;
+      await own`
+        DELETE FROM conditions.jma_budget b
+         WHERE (SELECT count(*) FROM conditions.jma_budget l
+                 WHERE l.egress = b.egress AND l.day > b.day) >= ${RECEIPTS_KEPT}`;
       await own`INSERT INTO conditions.jma_budget (egress, day) VALUES (${egress}, ${day}) ON CONFLICT DO NOTHING`;
       const rows = await own`UPDATE conditions.jma_budget SET reserved = reserved + ${cap}
         WHERE egress = ${egress} AND day = ${day} AND used + reserved + ${cap} <= ${JMA_DAILY_BYTES}
@@ -89,6 +97,7 @@ export function jmaDownloadStore(sql: postgres.Sql, permit: WorkPermit): JmaDown
         throw new Error(
           "JMA: daily budget unavailable (received bytes plus outstanding reservations)",
         );
+      return day;
     },
     async settle(egress, day, cap, received) {
       const own = await connection();

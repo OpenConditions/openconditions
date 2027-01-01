@@ -41,6 +41,15 @@ afterAll(async () => {
 
 const at = (seconds: number) => new Date(START.getTime() + seconds * 1000);
 
+/** The database's clock goes on by `seconds`, or back: what it wrote lies that much further behind it. */
+const pass = (feed: { id: string }, seconds: number) => sql`
+  UPDATE conditions.on_demand_quota SET
+    refilled_at = refilled_at - make_interval(secs => ${seconds}),
+    days = (SELECT jsonb_object_agg(((key::date - make_interval(secs => ${seconds}))::date)::text, value)
+              FROM jsonb_each(days))
+   WHERE source_id = ${feed.id}`;
+const DAY = 86_400;
+
 /** Three cells of 0.1°, in id order 0.1/80/490, 0.1/81/490, 0.1/82/490. */
 const THREE_CELLS: [number, number, number, number] = [8, 49, 8.3, 49.1];
 
@@ -76,28 +85,37 @@ describe("on-demand request limits", () => {
     expect(left).toEqual({ rows: 1, attempts: 1 });
 
     clock.now = at(30);
+    await pass(feed, 30);
     await read();
     expect(up.calls).toHaveLength(1);
 
     clock.now = at(60);
+    await pass(feed, 30);
     await read();
     expect(up.calls).toHaveLength(2);
     expect(await fetchedCells()).toEqual(["0.1/80/490", "0.1/81/490"]);
 
     // The bucket refills perMinute tokens per 60 s, never beyond perMinute.
     const bucket = onDemandFeed("bucket", { requestLimits: { perMinute: 2 } });
-    expect(await takeCellTokens(sql, bucket, at(0))).toBe(true);
-    expect(await takeCellTokens(sql, bucket, at(0))).toBe(true);
-    expect(await takeCellTokens(sql, bucket, at(0))).toBe(false);
-    expect(await takeCellTokens(sql, bucket, at(30))).toBe(true);
-    expect(await takeCellTokens(sql, bucket, at(30))).toBe(false);
-    expect(await takeCellTokens(sql, bucket, at(3600))).toBe(true);
-    expect(await takeCellTokens(sql, bucket, at(3600))).toBe(true);
-    expect(await takeCellTokens(sql, bucket, at(3600))).toBe(false);
+    const taken = async (n: number) => {
+      const results: boolean[] = [];
+      for (let i = 0; i < n; i++) results.push(await takeCellTokens(sql, bucket));
+      return results;
+    };
+    expect(await taken(3)).toEqual([true, true, false]);
+    await pass(bucket, 30);
+    expect(await taken(2)).toEqual([true, false]);
+    await pass(bucket, 3600);
+    expect(await taken(3)).toEqual([true, true, false]);
+    // Set back by an hour, the clock refills nothing at once, and goes on refilling from there.
+    await pass(bucket, -3600);
+    expect(await taken(1)).toEqual([false]);
+    await pass(bucket, 30);
+    expect(await taken(2)).toEqual([true, false]);
 
     // An absent limit does not limit.
     const unlimited = onDemandFeed("unlimited");
-    for (let i = 0; i < 10; i++) expect(await takeCellTokens(sql, unlimited, at(0))).toBe(true);
+    for (let i = 0; i < 10; i++) expect(await takeCellTokens(sql, unlimited)).toBe(true);
   }, 60_000);
 
   test("a cell takes one request of the limit per URL of its data endpoint", async () => {
@@ -131,26 +149,45 @@ describe("on-demand request limits", () => {
 
   test("perDay survives a restart because it is counted in the database", async () => {
     const feed = onDemandFeed("perday", { requestLimits: { perDay: 2 } });
-    const day = new Date("2026-10-03T23:59:00.000Z");
-    expect(await takeCellTokens(sql, feed, day)).toBe(true);
-    expect(await takeCellTokens(sql, feed, day)).toBe(true);
-    expect(await takeCellTokens(sql, feed, day)).toBe(false);
+    expect(await takeCellTokens(sql, feed)).toBe(true);
+    expect(await takeCellTokens(sql, feed)).toBe(true);
+    expect(await takeCellTokens(sql, feed)).toBe(false);
 
     // A restarted service (a fresh module and connection pool) counts on.
     vi.resetModules();
     const restarted = await import("../on-demand/limits.js");
     const restartedSql = postgres(db.url, { max: 1 });
     try {
-      expect(await restarted.takeCellTokens(restartedSql, feed, day)).toBe(false);
-      // The day counter resets at the UTC date change.
-      const nextDay = new Date("2026-10-04T00:00:30.000Z");
-      expect(await restarted.takeCellTokens(restartedSql, feed, nextDay)).toBe(true);
-      expect(await restarted.takeCellTokens(restartedSql, feed, nextDay)).toBe(true);
-      expect(await restarted.takeCellTokens(restartedSql, feed, nextDay)).toBe(false);
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(false);
+      // Each UTC day has a count of its own.
+      await pass(feed, DAY);
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(true);
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(true);
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(false);
     } finally {
       await restartedSql.end();
     }
   }, 60_000);
+
+  test("a clock that is set back or ahead gives no day's requests twice, and strands none", async () => {
+    const feed = onDemandFeed("stepped", { requestLimits: { perDay: 1 } });
+    const take = () => takeCellTokens(sql, feed);
+    expect(await take()).toBe(true);
+    // A day on, a day back, and there again: every day was spent once.
+    await pass(feed, DAY);
+    expect(await take()).toBe(true);
+    await pass(feed, -DAY);
+    expect(await take()).toBe(false);
+    await pass(feed, DAY);
+    expect(await take()).toBe(false);
+    // Years ahead by mistake, and back: the day it is has its own count, and so has the next.
+    await pass(feed, 1000 * DAY);
+    expect(await take()).toBe(true);
+    await pass(feed, -1000 * DAY);
+    expect(await take()).toBe(false);
+    await pass(feed, DAY);
+    expect(await take()).toBe(true);
+  });
 
   test("a source whose credentials are missing is not fetched and says so", async () => {
     const feed = onDemandFeed("keyed", {

@@ -63,8 +63,9 @@ async function holdUncertain(
       accessMode === "on_demand" && (perMinute ?? perDay) !== undefined,
   );
   await tx`
-    INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, day, day_count)
-    SELECT f.id, 0, now(), (now() AT TIME ZONE 'UTC')::date, f.used
+    INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, days)
+    SELECT f.id, 0, now(),
+           jsonb_build_object(to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD'), f.used)
       FROM unnest(${limited.map(({ id }) => id)}::text[],
                   ${limited.map(({ requestLimits }) => requestLimits?.perDay ?? 0)}::int[]) AS f (id, used)
     ON CONFLICT (source_id) DO NOTHING`;

@@ -30,7 +30,8 @@ export interface JmaDownloadStore {
   save(url: string, value: JmaDownload): Promise<void>;
   /** Lets go of every URL held. */
   release(): Promise<void>;
-  reserve(egress: string, day: string, cap: number): Promise<void>;
+  /** Sets `cap` bytes of today's budget aside for a poll of `at`, and says which UTC day they are of. */
+  reserve(egress: string, at: number, cap: number): Promise<string>;
   settle(egress: string, day: string, reserved: number, received: number): Promise<void>;
 }
 
@@ -79,8 +80,7 @@ function jmaAnswers(
       return { answer, stands };
     },
     async pay(at) {
-      const day = new Date(at).toISOString().slice(0, 10);
-      await store.reserve(egress, day, answerBytes);
+      const day = await store.reserve(egress, at, answerBytes);
       return (received) => store.settle(egress, day, answerBytes, received);
     },
     admit(request, response, at) {

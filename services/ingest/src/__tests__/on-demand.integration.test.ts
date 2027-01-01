@@ -358,8 +358,10 @@ describe("on-demand read-through", () => {
         await sql`SELECT 1 FROM conditions.source_status WHERE source = ${h.feed.id}`,
       ).toHaveLength(0);
       expect([
-        ...(await sql`SELECT day_count FROM conditions.on_demand_quota WHERE source_id = ${h.feed.id}`),
-      ]).toEqual([{ day_count: 1 }]);
+        ...(await sql`
+          SELECT (SELECT sum(value::int)::int FROM jsonb_each_text(days)) AS spent
+            FROM conditions.on_demand_quota WHERE source_id = ${h.feed.id}`),
+      ]).toEqual([{ spent: 1 }]);
     },
     60_000,
   );

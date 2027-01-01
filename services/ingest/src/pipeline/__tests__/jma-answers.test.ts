@@ -162,6 +162,7 @@ describe("the bounds of one JMA poll", () => {
     const store = memoryStore({
       reserve: async () => {
         reservations++;
+        return "2026-11-07";
       },
     });
     const fetch = serve(

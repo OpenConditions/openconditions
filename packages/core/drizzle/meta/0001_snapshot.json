@@ -1,6 +1,6 @@
 {
-  "id": "b3b919ef-3ea4-409f-8607-0118d7ccbad5",
-  "prevId": "5ef012ae-922b-4904-bd72-7d2f56c8884b",
+  "id": "00ffee66-4639-4b3b-a2ef-fabe6862bb67",
+  "prevId": "28b3d5b9-0491-4ffa-8a5f-49896ab76434",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -8110,17 +8110,12 @@
           "primaryKey": false,
           "notNull": true
         },
-        "day": {
-          "name": "day",
-          "type": "date",
+        "days": {
+          "name": "days",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
-        },
-        "day_count": {
-          "name": "day_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "'{}'::jsonb"
         }
       },
       "indexes": {},

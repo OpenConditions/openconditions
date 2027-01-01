@@ -118,10 +118,11 @@ describe("what one search may cost", () => {
     const later = () => new Date(START.getTime() + 180_000);
     expect(await search(ONE, { maxRequests: 2, now: later })).toMatchObject({ partial: false });
     expect(asked).toHaveLength(2);
-    // Both are counted against the source's own limit as well.
-    const [quota] = await sql<{ tokens: number }[]>`
-      SELECT tokens::float8 AS tokens FROM conditions.on_demand_quota WHERE source_id = ${feed.id}`;
-    expect(quota!.tokens).toBeCloseTo(58, 5);
+    // Each is counted against the source's own limit as well, the one before included.
+    const [quota] = await sql<{ spent: number }[]>`
+      SELECT sum(d.value::int)::int AS spent
+        FROM conditions.on_demand_quota, jsonb_each_text(days) AS d WHERE source_id = ${feed.id}`;
+    expect(quota).toEqual({ spent: 3 });
   });
 
   test("one caller spends its own minute, and nobody else's or a stored answer", async () => {
