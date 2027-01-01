@@ -58,7 +58,7 @@ function follow(upTo: number, check = false, nextWalk?: () => string | undefined
     if (step.request !== undefined) {
       const asked = asks(subscriber, step.request);
       if (check) expect(asked, step.name).toEqual(step.request);
-      subscriber.take(step.request, step.answer as Json, step.at);
+      subscriber.take(asked, step.answer as Json, step.at);
     } else if (step.pushed !== undefined) subscriber.pushed(step.pushed, step.at);
     if (!check) continue;
     expect(subscriber.holds(step.at), step.name).toEqual(step.holds);
@@ -80,9 +80,10 @@ it("keeps the publisher's gaps and the newer push through erasure, refusal and r
   for (const step of convergence.steps) {
     if (step.request) {
       walk = step.request.walk;
-      expect(asks(subscriber, step.request), step.name).toEqual(step.request);
+      const asked = asks(subscriber, step.request);
+      expect(asked, step.name).toEqual(step.request);
       if (step.beforeAnswer) subscriber.pushed(step.beforeAnswer, step.at);
-      subscriber.take(step.request, step.answer, step.at);
+      subscriber.take(asked, step.answer, step.at);
     } else {
       subscriber.pushed(step.pushed, step.at);
       subscriber.pushed(step.pushed, step.at);
@@ -113,6 +114,129 @@ it("keeps the publisher's gaps and the newer push through erasure, refusal and r
   }
 });
 
+describe("controls and retained history", () => {
+  const first = vector.steps.findIndex((s) => s.name === convergence.after);
+  const { at, answer: events } = vector.steps[first]!;
+  const source = events!["source"];
+  const grants = vector.steps.find((s) => s.answer?.["type"] === "GrantsAnswer")!.answer!;
+  const check = vector.steps.find((s) => /told of an erasure/.test(s.name))!.answer!;
+  const controls = vector.steps.find((s) => s.answer?.["type"] === "ControlsPage")!.answer!;
+  const later = convergence.steps[1]!.answer!;
+  const history = () => {
+    const subscriber = follow(first + 1);
+    subscriber.take(subscriber.askForEvents(source), later, at);
+    return subscriber;
+  };
+  const blocked = (subscriber: Subscriber) => {
+    expect(subscriber.happenings(at)).toEqual([]);
+    expect(subscriber.gaps(at)).toEqual([]);
+    expect(() => subscriber.page(source)).toThrow(/controls/);
+    expect(() => subscriber.askForEvents(source)).toThrow(/controls/);
+  };
+
+  it("waits for the last erasure even after a timeout and a quiet check", () => {
+    const subscriber = history();
+    const before = subscriber.holds(at);
+    const current = subscriber.page(source);
+    const stale = subscriber.askForEvents(source);
+    subscriber.take(subscriber.check(), check, at);
+    expect(subscriber.holds(at)).toEqual(before);
+    blocked(subscriber);
+    const lost = subscriber.askForErasures(source);
+    expect(subscriber.askForErasures(source)).toEqual(lost);
+    const [erase] = controls["controls"];
+    subscriber.take(
+      subscriber.askForErasures(source),
+      {
+        ...controls,
+        through: erase.at,
+        more: true,
+      },
+      at,
+    );
+    expect(subscriber.happenings()).toHaveLength(6);
+    expect(subscriber.askForErasures(source)["after"]).toEqual(erase.at);
+    const quiet = structuredClone(check);
+    quiet["results"][0].controls = false;
+    subscriber.take(subscriber.check(), quiet, at);
+    blocked(subscriber);
+    const final = {
+      ...controls,
+      controls: [
+        { ...erase, at: { version: 103, ordinal: 2 }, position: events!["events"][1].position },
+      ],
+    };
+    subscriber.take(subscriber.askForErasures(source), final, at);
+    expect(subscriber.happenings(at)).toHaveLength(5);
+    expect(subscriber.gaps(at)).toEqual(later.gaps);
+    expect(subscriber.askForErasures(source)["after"]).toEqual(controls["through"]);
+    subscriber.take(
+      stale,
+      { ...later, after: later.through, through: controls["through"], gaps: [] },
+      at,
+    );
+    expect(subscriber.askForEvents(source)["after"]).toEqual(later.through);
+    const page = vector.steps.find((s) => /reads what changed, and learns/.test(s.name))!.answer!;
+    subscriber.take(current, { ...page, walk: current["walk"] }, at);
+    expect(subscriber.page(source)).toEqual(current);
+    expect(subscriber.holds(at).some((r) => r.says === "changes, and did")).toBe(false);
+  });
+
+  it("keeps an advertised backlog across a same-epoch change of rights", () => {
+    const subscriber = history();
+    const inFlight = subscriber.check();
+    const next = structuredClone(grants);
+    const terms = next["results"][0].granted;
+    terms.generation++;
+    terms.rights.digest = "b".repeat(32);
+    subscriber.take(subscriber.askForGrants(), next, at);
+    subscriber.take(inFlight, check, at);
+    blocked(subscriber);
+    subscriber.take(subscriber.askForGrants(), next, at);
+    blocked(subscriber);
+    const request = subscriber.askForErasures(source);
+    expect(() =>
+      subscriber.take(
+        request,
+        { ...controls, controls: [...controls["controls"], ...controls["controls"]] },
+        at,
+      ),
+    ).toThrow(/disorder/);
+    expect(subscriber.askForErasures(source)).toEqual(request);
+    blocked(subscriber);
+    subscriber.take(request, controls, at);
+    expect(subscriber.askForEvents(source)["after"]).toBeUndefined();
+  });
+
+  it("retains history on release but checks it before reuse and replays after rights change", () => {
+    const subscriber = history();
+    const grant = subscriber.grants.get(selectionName(vector.selections[0]!))!;
+    subscriber.take(subscriber.askForErasures(source), controls, at);
+    const kept = subscriber.happenings(at);
+    expect(kept).toHaveLength(6);
+    subscriber.take(subscriber.askForGrants([]), { ...grants, results: [] }, at);
+    const next = structuredClone(grants);
+    const terms = next["results"][0].granted;
+    terms.generation++;
+    subscriber.take(subscriber.askForGrants(), next, at);
+    expect(subscriber.happenings()).toEqual(kept);
+    expect(grant.gaps).toEqual(later.gaps);
+    blocked(subscriber);
+    const quiet = structuredClone(check);
+    quiet["results"][0].controls = false;
+    subscriber.take(subscriber.check(), quiet, at);
+    expect(subscriber.askForEvents(source)["after"]).toEqual(later.through);
+    expect(subscriber.page(source)["base"]).toBeUndefined();
+    terms.generation++;
+    terms.rights.digest = "a".repeat(32);
+    subscriber.take(subscriber.askForGrants(), next, at);
+    expect(subscriber.happenings()).toEqual([]);
+    expect(grant.gaps).toEqual([]);
+    expect(subscriber.askForEvents(source)["after"]).toBeUndefined();
+    expect(subscriber.askForErasures(source)["after"]).toEqual(controls["through"]);
+  });
+});
+
 it("discards a walk even when only the last page withheld a record", () => {
   const index = vector.steps.findIndex((s) => /last page, and shows/.test(s.name));
   const subscriber = follow(index);
@@ -120,8 +244,8 @@ it("discards a walk even when only the last page withheld a record", () => {
   const last = structuredClone(answer!);
   const interval = last["intervals"][0];
   last["withheld"] = [{ class: interval.class, at: interval.items.pop().at }];
-  asks(subscriber, request!);
-  subscriber.take(request!, last, at);
+  const asked = asks(subscriber, request!);
+  subscriber.take(asked, last, at);
   expect(subscriber.holds(at)).toEqual([]);
   const restart = subscriber.page(last["source"]);
   expect(restart["page"]).toBe(1);
@@ -149,7 +273,7 @@ it("hides only the pending source, cancels its walk and ignores the late answer"
   const subscriber = follow(index);
   const { request, answer, at } = vector.steps[index]!;
   const source = answer!["source"];
-  asks(subscriber, request!);
+  const asked = asks(subscriber, request!);
   const pending = structuredClone(vector.steps[index - 1]!.answer!);
   pending["results"][0] = {
     grant: request!["grant"],
@@ -159,7 +283,7 @@ it("hides only the pending source, cancels its walk and ignores the late answer"
     events: false,
   };
   subscriber.take(subscriber.check(), pending, at);
-  subscriber.take(request!, answer!, at);
+  subscriber.take(asked, answer!, at);
   expect(subscriber.holds(at).map((r) => r.source)).toEqual([
     "nl-ndw-flow",
     "nl-ndw-flow",
@@ -183,7 +307,7 @@ it.each(["item", "end", "unstated", "renewal"])(
     if (kind === "item") interval.items.unshift(item);
     if (kind === "end") interval.ends.push(item.at);
     if (kind === "renewal") interval.renewals.push({ expiresAt: at, at: [item.at] });
-    asks(subscriber, request!);
+    const asked = asks(subscriber, request!);
     subscriber.pushed(
       {
         orderedItems: [
@@ -203,7 +327,7 @@ it.each(["item", "end", "unstated", "renewal"])(
     );
     const latest = () => subscriber.holds(at).find((row) => row.id === item.record.id)?.says;
     expect(latest()).toBe("newer");
-    subscriber.take(request!, page, at);
+    subscriber.take(asked, page, at);
     expect(latest()).toBe("newer");
   },
 );
@@ -231,10 +355,11 @@ it("retains a shorter limit from a check that crossed a walk", () => {
   const end = vector.steps.findIndex((step) => /last page, and shows/.test(step.name));
   const subscriber = follow(end);
   const { request, answer, at } = vector.steps[end]!;
+  const asked = asks(subscriber, request!);
   const changed = structuredClone(vector.steps.find((s) => /both changed/.test(s.name))!.answer!);
   for (const result of changed["results"]) result.evidence.recordsUntil = at;
   subscriber.take(subscriber.check(), changed, at);
-  subscriber.take(request!, answer!, at);
+  subscriber.take(asked, answer!, at);
   expect(subscriber.holds(at)).toEqual([]);
 });
 
@@ -267,8 +392,8 @@ it("takes an equal-version body under its grant after an exit, then resets on a 
   expect(
     subscriber.check()["checks"].find((c: Json) => c["grant"] === page["grant"]).base,
   ).toBeUndefined();
-  asks(subscriber, request!);
-  subscriber.take(request!, page, at);
+  const asked = asks(subscriber, request!);
+  subscriber.take(asked, page, at);
   expect(has()).toBe(true);
   const events = subscriber.happenings();
   subscriber.pushed({ orderedItems: [], gap: { reason: "unproven", reset: true } }, at);
@@ -285,8 +410,8 @@ it("does not ask for a named absence again after a renewal at the same version",
   const gone = page["gone"][0].at;
   interval.ends = interval.ends.filter((at: number) => at !== gone);
   interval.renewals[0].at.push(gone);
-  asks(subscriber, request!);
-  subscriber.take(request!, page, at);
+  const asked = asks(subscriber, request!);
+  subscriber.take(asked, page, at);
   expect(subscriber.page(page["source"])["bodies"]).toBeUndefined();
 });
 
@@ -306,11 +431,11 @@ describe("an answer the document has it refuse", () => {
     const { request, answer, at } = vector.steps[step] as (typeof vector.steps)[number];
     const other = structuredClone(answer) as Json;
     change(other);
-    asks(subscriber, request as Json);
+    const asked = asks(subscriber, request as Json);
     const before = subscriber.holds(at);
     const history = structuredClone(subscriber.history);
     const held = structuredClone(subscriber.grants);
-    expect(() => subscriber.take(request as Json, other, at)).toThrow(ProtocolError);
+    expect(() => subscriber.take(asked, other, at)).toThrow(ProtocolError);
     expect(subscriber.holds(at)).toEqual(before);
     expect(subscriber.history).toEqual(history);
     expect(subscriber.grants).toEqual(held);
@@ -341,6 +466,27 @@ describe("an answer the document has it refuse", () => {
   it("unanswered renewal", () => altered(renewal, (a) => a["results"].pop()));
 
   it.each([
+    [
+      "granting unrequested uses",
+      renewal,
+      (a: Json) => {
+        a["results"][0].granted.uses = ["alerts"];
+      },
+    ],
+    [
+      "granting a withdrawn generation",
+      renewal,
+      (a: Json) => {
+        a["results"][0].granted.withdrawnThrough = 1;
+      },
+    ],
+    [
+      "reusing a grant ID",
+      renewal,
+      (a: Json) => {
+        a["results"][1].granted.grant = a["results"][0].granted.grant;
+      },
+    ],
     [
       "for another instance",
       first,

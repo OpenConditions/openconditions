@@ -51,6 +51,13 @@ interface Grant {
   grant: string;
   generation: number;
   epoch: string;
+  projection: string;
+  rightsDigest: string;
+  uses: string[];
+  /** Recheck retained history on reactivation. Only a final page ends a known backlog. */
+  controls: "check" | "drain" | "clear";
+  baseline: number;
+  controlRevision: number;
   until: number;
   state: "pending" | "current" | "ended";
   reason?: string;
@@ -123,6 +130,8 @@ export class Subscriber {
   readonly #erased = new Set<string>();
   /** Positions stay erased through a full read, even when the ID was unknown. */
   readonly #erasedPlaces = new Set<string>();
+  /** Local request metadata. A page sent before an erasure cannot land even after repair. */
+  readonly #issued = new WeakMap<Json, { baseline: number; controls: number }>();
 
   constructor(
     readonly self: string,
@@ -137,7 +146,20 @@ export class Subscriber {
     return { type, protocol: PROTOCOL, origin: this.publisher, audience: this.self, ...rest };
   }
   products = () => this.#message("ProductsRequest", {});
-  askForGrants = () => this.#message("GrantsRequest", { selections: this.selections });
+  askForGrants = (selections = this.selections) => this.#message("GrantsRequest", { selections });
+
+  #request(g: Grant, type: string, rest: Json): Json {
+    const request = this.#message(type, { grant: g.grant, epoch: g.epoch, ...rest });
+    this.#issued.set(request, { baseline: g.baseline, controls: g.controlRevision });
+    return request;
+  }
+
+  #canLand(g: Grant, request: Json) {
+    const sent = this.#issued.get(request);
+    return (
+      g.controls === "clear" && sent?.baseline === g.baseline && sent.controls === g.controlRevision
+    );
+  }
 
   #complete(g: Grant): boolean {
     return (
@@ -158,8 +180,9 @@ export class Subscriber {
     return this.#message("ChecksRequest", { checks });
   }
 
-  page(source: string): Json {
+  page(source: string | Json): Json {
     const g = this.#of(source);
+    must(g.controls === "clear", "read controls before current records");
     g.walk ??= {
       id: this.newWalk(),
       page: 1,
@@ -167,10 +190,8 @@ export class Subscriber {
       cls: -1,
       through: 0,
     };
-    return this.#message("CurrentRequest", {
-      grant: g.grant,
+    return this.#request(g, "CurrentRequest", {
       generation: g.generation,
-      epoch: g.epoch,
       walk: g.walk.id,
       page: g.walk.page,
       ...(g.walk.page === 1 && g.base !== undefined ? { base: g.base } : {}),
@@ -179,27 +200,25 @@ export class Subscriber {
     });
   }
 
-  askForEvents(source: string): Json {
+  askForEvents(source: string | Json): Json {
     const g = this.#of(source);
-    return this.#message("EventsRequest", {
-      grant: g.grant,
+    must(g.controls === "clear", "read controls before events");
+    return this.#request(g, "EventsRequest", {
       generation: g.generation,
-      epoch: g.epoch,
       ...(g.eventsTo ? { after: g.eventsTo } : {}),
     });
   }
 
-  askForErasures(source: string): Json {
+  askForErasures(source: string | Json): Json {
     const g = this.#of(source);
-    return this.#message("ControlsRequest", {
-      grant: g.grant,
-      epoch: g.epoch,
+    return this.#request(g, "ControlsRequest", {
       ...(g.controlsTo ? { after: g.controlsTo } : {}),
     });
   }
 
   // What to make of an answer.
 
+  /** Pass the original request object so its local revision is available at receipt. */
   take(request: Json, answer: Json, now: string): void {
     if (answer["type"] === "CurrentPage") {
       for (const interval of answer["intervals"]) {
@@ -235,14 +254,31 @@ export class Subscriber {
         must(expected.delete(result.grant), "unexpected check");
       must(expected.size === 0, "missing check");
     }
-    if (answer["type"] === "GrantsAnswer")
+    if (answer["type"] === "GrantsAnswer") {
       must(answer["results"].length === request["selections"].length, "incomplete grant answer");
+      const ids = new Map<string, string>();
+      for (const [i, selection] of request["selections"].entries()) {
+        const terms = answer["results"][i].granted;
+        if (!terms) continue;
+        const name = selectionName(selection);
+        const uses = USES.filter((use) => (selection.uses ?? ["display"]).includes(use));
+        must(terms.selection === name && terms.source === selection.source, "another grant");
+        must(
+          !ids.has(terms.grant) || ids.get(terms.grant) === name,
+          "one grant for two selections",
+        );
+        ids.set(terms.grant, name);
+        must(JSON.stringify(terms.uses) === JSON.stringify(uses), "another use");
+        must(terms.generation > (terms.withdrawnThrough ?? 0), "a withdrawn grant");
+        must(ms(terms.expiresAt) > ms(now), "a grant that has run out");
+      }
+    }
     this.#heed(answer["history"]);
     switch (answer["type"]) {
       case "ProductsPage":
         return;
       case "GrantsAnswer":
-        this.#granted(answer, now);
+        this.#granted(request["selections"], answer, now);
         return;
       case "ChecksAnswer":
         this.#checked(request, answer, now);
@@ -280,15 +316,24 @@ export class Subscriber {
     this.#void(g);
     g.state = "ended";
     g.reason = reason;
+    this.#forgetHistory(g);
+    g.ended.clear();
+    if (reason !== "withdrawn") {
+      g.controlRevision++;
+      delete g.controlsTo;
+      g.controls = "clear";
+    }
+  }
+
+  #forgetHistory(g: Grant): void {
     g.events = [];
     g.gaps = [];
-    g.ended.clear();
     delete g.eventsTo;
-    if (reason !== "withdrawn") delete g.controlsTo;
   }
 
   /** Voids what was read as the present; events and the positions read to stay. */
   #void(g: Grant): void {
+    g.baseline++;
     g.state = "pending";
     g.records.clear();
     g.missing = [];
@@ -299,28 +344,32 @@ export class Subscriber {
     delete g.pushed;
   }
 
-  #granted(answer: Json, now: string): void {
+  #granted(selections: Json[], answer: Json, now: string): void {
     const wanted = new Set<string>();
-    for (const [i, selection] of this.selections.entries()) {
+    for (const [i, selection] of selections.entries()) {
       const result = answer["results"][i];
       const granted = result?.granted;
       const name = selectionName(selection);
-      const old = this.grants.get(name);
-      if (old && old.generation <= (granted ?? result)?.withdrawnThrough)
-        this.#discard(old, "withdrawn");
-      if (granted === undefined) continue;
-      must(granted.selection === name && granted.source === selection["source"], "another grant");
-      must(ms(granted.expiresAt) > ms(now), "a grant that has run out");
-      wanted.add(name);
-      const until = Math.min(ms(granted.expiresAt), ms(now) + WEEK_MS);
       const g = this.grants.get(name);
+      if (g && g.generation <= (granted ?? result)?.withdrawnThrough) this.#discard(g, "withdrawn");
+      if (granted === undefined) continue;
+      wanted.add(name);
+      const terms = {
+        grant: granted.grant,
+        generation: granted.generation,
+        epoch: granted.epoch,
+        rightsDigest: granted.rights.digest,
+        projection: granted.projection,
+        uses: granted.uses,
+        until: Math.min(ms(granted.expiresAt), ms(now) + WEEK_MS),
+      };
       if (g === undefined) {
         this.grants.set(name, {
           selection,
-          grant: granted.grant,
-          generation: granted.generation,
-          epoch: granted.epoch,
-          until,
+          ...terms,
+          controls: "clear",
+          baseline: 1,
+          controlRevision: 0,
           state: "pending",
           baseVersion: null,
           records: new Map(),
@@ -331,19 +380,21 @@ export class Subscriber {
         });
         continue;
       }
-      const same =
-        g.state !== "ended" && g.generation === granted.generation && g.epoch === granted.epoch;
-      if (!same) {
-        if (g.epoch !== granted.epoch) this.#discard(g, "epoch");
+      if (g.epoch !== terms.epoch || g.grant !== terms.grant) this.#discard(g, "epoch");
+      const replay = g.rightsDigest !== terms.rightsDigest || g.projection !== terms.projection;
+      if (
+        replay ||
+        g.state === "ended" ||
+        g.generation !== terms.generation ||
+        g.until <= ms(now)
+      ) {
+        g.controlRevision++;
+        if (replay) this.#forgetHistory(g);
+        if (g.controls !== "drain") g.controls = g.eventsTo || g.events.length ? "check" : "clear";
         this.#void(g);
         delete g.reason;
       }
-      Object.assign(g, {
-        grant: granted.grant,
-        generation: granted.generation,
-        epoch: granted.epoch,
-        until,
-      });
+      Object.assign(g, terms);
     }
     for (const [name, g] of this.grants) if (!wanted.has(name)) this.#end(g, "released");
   }
@@ -375,16 +426,24 @@ export class Subscriber {
     for (const result of answer["results"] as Json[]) {
       const g = this.#byId(result["grant"]);
       if (g === undefined) continue;
+      const asked = request["checks"].find((item: Json) => item["grant"] === g.grant);
+      if (g.epoch !== asked.epoch) continue;
+      // Erasures follow the source across a release, even if the check was already in flight.
+      if (result["controls"]) {
+        g.controls = "drain";
+        g.controlRevision++;
+      }
+      if (g.generation !== asked.generation) continue;
       if (result["status"] !== "unchanged" && result["status"] !== "changed") {
         this.#standing(g, result["status"], result["reason"]);
         continue;
       }
       if (g.state === "ended" || g.until <= ms(now)) continue;
-      if (result["status"] === "changed" || !this.#complete(g)) {
+      if (g.controls === "check") g.controls = "clear";
+      if (g.controls === "drain" || result["status"] === "changed" || !this.#complete(g)) {
         this.#hear(g, result["evidence"], false);
         continue;
       }
-      const asked = request["checks"].find((item: Json) => item["grant"] === g.grant);
       if (g.baseVersion === null || g.base !== asked.base) continue;
       if (result["base"] !== undefined && result["version"] > g.baseVersion) {
         g.base = result["base"];
@@ -420,6 +479,7 @@ export class Subscriber {
     const g = this.#byId(request["grant"]);
     const walk = g?.walk;
     if (g === undefined || walk === undefined || g.state === "ended" || g.until <= ms(now)) return;
+    if (!this.#canLand(g, request)) return;
     for (const field of ["grant", "generation", "epoch", "walk", "page"]) {
       must(page[field] === request[field], `the page answers for another ${field}`);
     }
@@ -567,6 +627,7 @@ export class Subscriber {
   #happened(request: Json, page: Json, now: string): void {
     const g = this.#byId(request["grant"]);
     if (g === undefined || g.state === "ended" || g.until <= ms(now)) return;
+    if (!this.#canLand(g, request)) return;
     must(page["source"] === g.selection["source"], "another source");
     const after = (request["after"] ?? null) as At | null;
     if (
@@ -614,11 +675,24 @@ export class Subscriber {
 
   #erase(request: Json, page: Json): void {
     const asked = this.#byId(request["grant"]);
-    if (asked === undefined) return;
+    if (asked === undefined || this.#issued.get(request)?.controls !== asked.controlRevision)
+      return;
     if (asked.epoch !== request["epoch"] || !same(asked.controlsTo, request["after"])) return;
+    must(
+      page["grant"] === asked.grant && page["epoch"] === asked.epoch,
+      "another grant's controls",
+    );
+    let last = asked.controlsTo;
+    for (const control of page["controls"] as Json[]) {
+      must(!last || later(control["at"], last), "erasures in disorder");
+      last = control["at"];
+    }
+    must(!last || !later(last, page["through"]), "control cursor went backwards");
     for (const control of page["controls"] as Json[])
       this.#eraseAt(asked, control["class"], control["position"]);
     asked.controlsTo = page["through"];
+    asked.controls = page["more"] ? "drain" : "clear";
+    asked.controlRevision++;
   }
 
   #position(g: Grant, place: string) {
@@ -695,7 +769,7 @@ export class Subscriber {
           this.#eraseAt(g, cls, position);
           break;
         }
-        if (g.state === "ended" || g.until <= ms(now)) continue;
+        if (g.controls !== "clear" || g.state === "ended" || g.until <= ms(now)) continue;
         if (
           g.selection["coverage"][cls] === undefined ||
           version <= Math.max(g.baseVersion ?? 0, g.walk?.startVersion ?? 0)
@@ -772,17 +846,35 @@ export class Subscriber {
     return shown.sort((x, y) => (x.id < y.id ? -1 : 1));
   }
 
+  #history(now: string | undefined, use: string) {
+    return [...this.grants.values()].filter(
+      (g) =>
+        now === undefined ||
+        (g.controls === "clear" &&
+          g.state === "current" &&
+          g.until > ms(now) &&
+          g.uses.includes(use)),
+    );
+  }
+
+  gaps(now: string, use = "display"): Json[] {
+    return this.#history(now, use).flatMap((g) => g.gaps);
+  }
+
   /** The stored history, or just what is visible at a given instant. */
-  happenings(now?: string): [string, string][] {
-    return [...this.grants.values()]
-      .filter((g) => now === undefined || (g.state === "current" && g.until > ms(now)))
+  happenings(now?: string, use = "display"): [string, string][] {
+    return this.#history(now, use)
       .flatMap((g) => g.events)
       .sort((x, y) => (later(x.at, y.at) ? 1 : -1))
       .map(({ operation, id }) => [operation, id]);
   }
 
-  #of(source: string): Grant {
-    const g = [...this.grants.values()].find((grant) => grant.selection["source"] === source);
+  #of(source: string | Json): Grant {
+    const [g, other] =
+      typeof source === "string"
+        ? [...this.grants.values()].filter((grant) => grant.selection["source"] === source)
+        : [this.grants.get(selectionName(source))];
+    if (other) throw new Error("name the selection when a source has multiple grants");
     if (g === undefined) throw new Error(`no grant of ${source}`);
     return g;
   }
