@@ -44,8 +44,9 @@ export function notePause(asked: Asked, ms: number): void {
 
 /**
  * Stores what was noted, for every process; a pause that stands is only ever
- * lengthened. What cannot be stored stays noted, and is stored before the next
- * request.
+ * lengthened. One written before the clock was set back first runs from now on, as in
+ * {@link countFromNow}: once it is written over, nothing tells it any more. What
+ * cannot be stored stays noted, and is stored before the next request.
  */
 export async function storePauses(sql: Sql): Promise<void> {
   const noted = [...unstored].sort(([a], [b]) => (a < b ? -1 : 1));
@@ -57,7 +58,8 @@ export async function storePauses(sql: Sql): Promise<void> {
       FROM unnest(${noted.map(([key]) => key)}::text[],
                   ${noted.map(([, until]) => (until - now) / 1000)}::float8[]) AS p (key, secs)
     ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at,
-      not_before = GREATEST(a.not_before, excluded.not_before)`;
+      not_before = GREATEST(excluded.not_before,
+        a.not_before - GREATEST(a.opened_at - excluded.opened_at, interval '0'))`;
   for (const [key, until] of noted) if (unstored.get(key) === until) unstored.delete(key);
 }
 

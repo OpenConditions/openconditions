@@ -14,6 +14,7 @@ import { countFromNow } from "./pause.js";
 export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
   return (key) => ({
     async read(): Promise<ProviderBalance> {
+      await countFromNow(sql, [key]);
       const [row] = await sql<
         { not_before: Date | null; failures: number; requests: number; bytes: string }[]
       >`SELECT not_before, failures, requests, bytes FROM conditions.provider_account
@@ -48,6 +49,7 @@ export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
     },
     async pause(notBefore, failures) {
       const until = notBefore > 0 ? new Date(notBefore) : null;
+      await countFromNow(sql, [key]);
       await sql`
         INSERT INTO conditions.provider_account (key, opened_at, not_before, failures)
         VALUES (${key}, clock_timestamp(), ${until}, ${failures})

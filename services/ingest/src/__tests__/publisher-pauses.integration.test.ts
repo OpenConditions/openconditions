@@ -4,7 +4,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { workGate } from "../authority/dispatch.js";
 import { claimRole, releaseRole, type WorkAuthority } from "../authority/lease.js";
-import { pauseOfRequest, refusalPauseMs } from "../authority/pause.js";
+import { notePause, pauseOfRequest, refusalPauseMs, storePauses } from "../authority/pause.js";
 import type { Admission, WorkPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
 import { admitWork, approveFeed } from "./helpers/authority.js";
@@ -224,6 +224,31 @@ describe("a clock that is set back", () => {
     await pass(122);
     expect(await admitCell(authority, feed)).toHaveProperty("permit");
     await expect(storedAccounts(sql)("budget").charge(budget, 1)).resolves.toBeUndefined();
+  });
+
+  it("lengthens no pause through the next one that is asked for", async () => {
+    const feed = cellsOf("again");
+    await approveFeed(sql, feed);
+    const authority = await primary();
+    await refused(authority, feed, "api.example.test");
+    await pass(-30 * 86_400);
+    // Nobody looked since, and the next refusal is stored beside the one of the clock before.
+    notePause({ hosts: ["api.example.test"], accounts: [] }, 30_000);
+    await storePauses(sql);
+    await pass(122);
+    expect(await admitCell(authority, feed)).toHaveProperty("permit");
+  });
+
+  it("lengthens no pause a provider's own account is told to keep", async () => {
+    const account = storedAccounts(sql)("budget");
+    await account.charge({ windowMs: 60_000, requests: 9, bytes: 10 }, 1);
+    await account.pause(Date.now() + 60_000, 1);
+    await pass(-30 * 86_400);
+    expect((await account.read()).notBefore).toBeLessThan(Date.now() + 61_000);
+    await pass(-30 * 86_400);
+    const until = Date.now() + 45_000;
+    await account.pause(until, 2);
+    expect(await account.read()).toMatchObject({ notBefore: until, failures: 2 });
   });
 
   it("holds a role only for as long as a lease lasts", async () => {
