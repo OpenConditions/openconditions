@@ -244,7 +244,7 @@ describe("fuel-stations-openconditions", () => {
   });
 
   test("an excluded source's readings are dropped", async () => {
-    const { provider } = providerWith(listing(clone(featuresResponse)));
+    const { provider, http } = providerWith(listing(clone(featuresResponse)));
 
     const [station] = (await provider.searchStations(BBOX, { excludedSourceIds: ["osm-fuel"] }))
       .stations;
@@ -260,6 +260,11 @@ describe("fuel-stations-openconditions", () => {
       excludedSourceIds: ["osm-fuel", "de-tankerkoenig-fuel"],
     });
     expect(none.stations).toEqual([]);
+    // A user's exclusions stay in the extension. The server sees the same stored query.
+    expect(http.calls).toHaveLength(2);
+    expect(http.calls[0]?.options?.params?.acquisition).toBe("stored");
+    expect(http.calls[1]?.options?.params).toEqual(http.calls[0]?.options?.params);
+    expect(JSON.stringify(http.calls)).not.toContain("osm-fuel");
   });
 
   test("maps a @fused-public reading like a fused one", async () => {

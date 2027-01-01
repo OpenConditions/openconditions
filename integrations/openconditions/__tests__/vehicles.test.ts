@@ -319,6 +319,7 @@ describe("service-vehicles-openconditions", () => {
       id: target.id,
       coordinates: target.coordinates,
     });
+    expect(http.calls[0]?.options?.params?.acquisition).toBe("stored");
     const box = String(http.calls[0]?.options?.params?.bbox).split(",").map(Number);
     expect(box[0]).toBeLessThan(target.coordinates[0]);
     expect(box[2]).toBeGreaterThan(target.coordinates[0]);

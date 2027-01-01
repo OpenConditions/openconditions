@@ -361,6 +361,14 @@ describe("on-demand read-through", () => {
       release();
       await inFlight.done;
 
+      // This API process still has the old approved catalogue. Even a new explicit operator
+      // request after the denial committed cannot dispatch or spend another request.
+      const retry = await h.features("8,49,8.1,49.1");
+      expect(retry.coverage).toMatchObject({
+        partial: true,
+        sources: [{ id: feed.id, reason: "unavailable" }],
+      });
+      await inFlight.done;
       expect(h.up.calls).toHaveLength(1);
       expect(await h.ledger()).toEqual([]);
       const [countRow] = await sql<{ n: number }[]>`
