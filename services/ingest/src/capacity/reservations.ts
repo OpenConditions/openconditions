@@ -4,6 +4,9 @@ import { knownCommit } from "../authority/known-commit.js";
 import { type RoleOwner, roleIsHeld } from "../authority/lease.js";
 import type { Place, Room, RoomReader } from "./guard.js";
 
+/** Each directory may be on its own device or share one with another job. */
+export const PLACES = ["database", "raw", "archive", "scratch"] as const;
+
 export interface SharedStorage {
   sql: postgres.Sql;
   owner: () => RoleOwner;
@@ -21,6 +24,7 @@ export class NoRoom extends Error {
   constructor(
     message: string,
     readonly bytes = 0,
+    readonly place?: Place,
   ) {
     super(message);
   }
@@ -80,7 +84,7 @@ export class Reservations {
         ? await tx<{ volume: string; bytes: string }[]>`SELECT volume, sum(bytes) AS bytes
              FROM conditions.storage_reservation WHERE id IS DISTINCT FROM ${claim?.id ?? null}::uuid GROUP BY volume`
         : [...this.#local].flatMap(([id, entry]) => (id === claim?.id ? [] : [entry]));
-      for (const place of ["database", "raw", "archive"] as const) {
+      for (const place of PLACES) {
         const room = sample[place];
         if (!room) {
           if (room === null) rooms[place] = null;

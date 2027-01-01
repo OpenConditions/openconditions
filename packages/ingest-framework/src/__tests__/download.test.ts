@@ -19,6 +19,23 @@ function fakeFetch(map: Record<string, { status?: number; body?: string }>): typ
 }
 
 describe("downloadLargeArtifact", () => {
+  it("stops a growing artifact before a denied scratch write and removes its directory", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "oc-scratch-test-"));
+    try {
+      await expect(
+        downloadLargeArtifact("http://x/a.pbf", {
+          tmpDir,
+          fetchImpl: fakeFetch({ "http://x/a.pbf": { body: "abcd" } }),
+          beforeWrite: async (bytes) => {
+            if (bytes > 3) throw new Error("scratch full");
+          },
+        }),
+      ).rejects.toThrow("scratch full");
+      expect(await readdir(tmpDir)).toEqual([]);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
   const failures = [
     { status: 404, cancel: () => new Promise<void>(() => {}) },
     { status: 503, cancel: () => Promise.reject(new Error("connection dropped")) },

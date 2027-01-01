@@ -73,6 +73,19 @@ describe("the pressure of a place", () => {
 });
 
 describe("what stops for want of room", () => {
+  it("charges scratch to its actual device and keeps the control reserve available", async () => {
+    const shared = { volume: "tmp", free: 300, reserve: 100 };
+    rooms = { database: { free: 300, reserve: 100 }, scratch: shared, raw: shared };
+    const scratch = await guard.admit("scratch", "scratch", 150);
+    await expect(guard.admit("capture", "raw", 100)).rejects.toThrow(NoRoom);
+    const event = await guard.admit("events", "database", 240);
+    await event!.release();
+    await scratch!.release();
+    await expect(guard.admit("capture", "raw", 100)).resolves.toBeDefined();
+    rooms.scratch = { volume: "other", free: 110, reserve: 100 };
+    await expect(guard.admit("scratch", "scratch", 1)).rejects.toThrow(NoRoom);
+  });
+
   it("holds the first allocation through refresh and only settles its own once", async () => {
     const mib = 2 ** 20;
     rooms = { database: { free: 300 * mib, reserve: 100 * mib } };
@@ -412,6 +425,7 @@ describe("the room that is read", () => {
       const undeclared = await read();
       expect(undeclared.database).toBeUndefined();
       expect(undeclared.raw?.free).toBeGreaterThan(0);
+      expect(undeclared.scratch?.volume).toBe(undeclared.raw?.volume);
       expect(undeclared).not.toHaveProperty("archive");
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const away = (async () => {
