@@ -335,7 +335,7 @@ describe("a raw file", () => {
     };
     const guarded = guardedArchive(archive, guard);
     const writer = await guarded.writer({} as never);
-    for (const size of [60, 60, 60]) writer?.write(Buffer.alloc(size));
+    for (const size of [60, 60, 60]) await writer?.write(Buffer.alloc(size));
     expect(written).toEqual([60]);
     await guarded.finish({} as never, writer!, { sha256: "x" } as never);
     expect(finished).toEqual([undefined]);
