@@ -2,8 +2,8 @@ import type { AcquisitionDescriptor } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { type SourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import { readCheckpoint, runCheckpointed } from "./checkpoint.js";
+import { confirmedIndexes, jmaPort, reportHashes } from "./jma-answers.js";
 import { jmaDownloadStore } from "./jma-download-store.js";
-import { JmaDownloads } from "./jma-downloads.js";
 import { assertIndexes, checkLifecycle, hasGap, inForce, readLifecycle } from "./jma-lifecycle.js";
 import { stampAttribution, writeContext, writeModel } from "./publish.js";
 import type { PollAttempt, RunDeps, RunResult } from "./run-types.js";
@@ -42,7 +42,7 @@ export async function runJma(
     AbortSignal.timeout(acquisition.timeoutSec * 1000),
     ...(deps.egress ? [deps.egress.signal] : []),
   ]);
-  const downloads = new JmaDownloads({
+  const port = jmaPort({
     store: jmaDownloadStore(deps.sql, attempt.permit),
     egress,
     limits: acquisition,
@@ -62,7 +62,7 @@ export async function runJma(
       attempt,
       held,
       facts: { fetchedAt: attempt.at },
-      port: downloads,
+      port,
       signal,
       check({ state }, { answers }) {
         assertIndexes(product, gap, answers);
@@ -79,7 +79,7 @@ export async function runJma(
                   at: attempt.at,
                   coverage: "incomplete",
                   method: "rolling-index-observed-reports",
-                  payloadHashes: downloads.payloadHashes,
+                  payloadHashes: reportHashes(port),
                 },
               }
             : {}),
@@ -110,8 +110,8 @@ export async function runJma(
           attemptId: attempt.id,
           attemptAt: attempt.at,
           outcome: "partial",
-          networkValidated: downloads.networkValidated,
-          payloadHashes: downloads.payloadHashes,
+          networkValidated: confirmedIndexes(port),
+          payloadHashes: reportHashes(port),
           error: "JMA rolling-index coverage incomplete",
           publication: {
             activeEvents: drafts.length,
@@ -133,7 +133,7 @@ export async function runJma(
       },
     });
   } finally {
-    await downloads.close();
+    await port.close();
   }
 }
 

@@ -1,7 +1,10 @@
+import { AcquisitionPort } from "./acquisition-port.js";
+import { generationAnswers } from "./answer-stores.js";
 import type { Env } from "./catalog/credentials.js";
 import type { FetchFn } from "./catalog/types.js";
 import { envInt } from "./env-number.js";
 import { fetchGeneration, type ReadIndex } from "./fetch-generation.js";
+import { withinTime } from "./fetch-planned.js";
 import type { FetchOptions, FetchResult, FetchState } from "./fetch-types.js";
 import {
   memoryAccounts,
@@ -31,6 +34,11 @@ export const PUN_BUDGET = {
   requests: 30006,
   bytes: 384 * 1024 * 1024,
 } as const;
+const PUN_LIMITS = {
+  requests: PUN_BUDGET.requests,
+  answerBytes: MAX_MANIFEST_BYTES,
+  totalBytes: PUN_BUDGET.bytes,
+};
 const MAX_ELAPSED_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -220,22 +228,18 @@ export async function acquirePun(
 ): Promise<FetchResult> {
   if (indexUrl !== `${PUN_ROOT}manifest.json`)
     throw Error("PUN requires the public mirror manifest");
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(Error("PUN acquisition elapsed deadline exceeded")),
-    elapsedMs,
-  );
-  const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  const host = punHostFetch(base, accounts, Date.now() + elapsedMs);
-  try {
-    return await abortable(
-      fetchGeneration(indexUrl, host, readIndex, state, combined, {
-        onHeldOver,
-        cancelled: () => signal?.aborted === true,
-      }),
-      combined,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
+  const store = state && generationAnswers(state);
+  // The mirror's account holds every pass of a day to the budget; the port, this one.
+  const limits = { name: "PUN", ...PUN_LIMITS, timeoutSec: elapsedMs / 1000 };
+  return withinTime(limits, signal, (within) => {
+    const port = new AcquisitionPort({
+      limits,
+      fetch: punHostFetch(base, accounts, Date.now() + elapsedMs),
+      signal: within,
+      now: Date.now,
+      store,
+    });
+    const cancelled = () => signal?.aborted === true;
+    return fetchGeneration(indexUrl, readIndex, port, store, within, { onHeldOver, cancelled });
+  });
 }

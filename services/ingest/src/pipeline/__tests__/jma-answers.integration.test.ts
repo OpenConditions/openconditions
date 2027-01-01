@@ -5,8 +5,8 @@ import { openAttempt } from "../../__tests__/helpers/authority.js";
 import { testImporters } from "../../__tests__/helpers/importers.js";
 import { JMA_ROOT, jmaPoll, jmaPort, jmaRead } from "../../__tests__/helpers/jma.js";
 import { type WorkPermit, WorkSuperseded } from "../../authority/permit.js";
+import { confirmedIndexes, JMA_DAILY_BYTES } from "../jma-answers.js";
 import { jmaDownloadStore } from "../jma-download-store.js";
-import { JMA_DAILY_BYTES } from "../jma-downloads.js";
 
 let db: TestDatabase;
 let permit: WorkPermit;
@@ -187,14 +187,14 @@ test("what is only kept neither validates the network nor changes when a report 
       asOf: at,
     });
   const first = await poll();
-  expect(first.port.networkValidated).toBe(true);
+  expect(confirmedIndexes(first.port)).toBe(true);
   expect(first.answers.map(({ fetchedAt }) => fetchedAt)).toEqual([
     "2026-11-07T01:00:00.000Z",
     "2026-11-07T01:00:00.000Z",
   ]);
   now += 1000;
   const kept = await poll();
-  expect(kept.port.networkValidated).toBe(false);
+  expect(confirmedIndexes(kept.port)).toBe(false);
   expect(kept.answers.map(({ fetchedAt }) => fetchedAt)).toEqual(
     first.answers.map(({ fetchedAt }) => fetchedAt),
   );

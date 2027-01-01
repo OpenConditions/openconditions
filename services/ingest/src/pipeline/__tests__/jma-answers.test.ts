@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, test, vi } from "vitest";
 import { testImporters } from "../../__tests__/helpers/importers.js";
 import { JMA_ROOT, jmaPoll, memoryStore } from "../../__tests__/helpers/jma.js";
+import { confirmedIndexes } from "../jma-answers.js";
 
 const importers = testImporters();
 afterAll(() => importers.close());
@@ -59,11 +60,11 @@ describe("the freshness of JMA's indexes", () => {
     );
     expect((await s.poll()).answers).toHaveLength(2);
     s.advance(1000);
-    expect((await s.poll(now)).port.networkValidated).toBe(false);
+    expect(confirmedIndexes((await s.poll(now)).port)).toBe(false);
     expect(s.fetch).toHaveBeenCalledTimes(2);
     conditional = true;
     s.advance(3_599_000);
-    expect((await s.poll(now)).port.networkValidated).toBe(true);
+    expect(confirmedIndexes((await s.poll(now)).port)).toBe(true);
     expect(s.fetch).toHaveBeenCalledTimes(4);
   });
 
@@ -150,7 +151,7 @@ describe("the bounds of one JMA poll", () => {
     });
     const fetch = vi.fn<typeof globalThis.fetch>();
     await expect(jmaPoll(importers, { store, fetch, now: () => now, asOf: now })).rejects.toThrow(
-      /aggregate/,
+      /byte budget/,
     );
     expect(reads).toBeLessThan(40);
     expect(fetch).not.toHaveBeenCalled();
@@ -170,7 +171,7 @@ describe("the bounds of one JMA poll", () => {
       ]),
     );
     await expect(jmaPoll(importers, { store, fetch, now: () => now, asOf: now })).rejects.toThrow(
-      /aggregate/,
+      /byte budget/,
     );
     expect(fetch.mock.calls.length).toBeLessThan(41);
     expect(reservations).toBe(fetch.mock.calls.length);
@@ -191,7 +192,7 @@ describe("the bounds of one JMA poll", () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     await expect(
       jmaPoll(importers, { store, fetch, now: () => now, asOf: now, product: "alerts" }),
-    ).rejects.toThrow(/aggregate/);
+    ).rejects.toThrow(/byte budget/);
     expect(looked).toHaveLength(1 + count);
     expect(looked.some((u) => u.includes("eqvol"))).toBe(false);
   });

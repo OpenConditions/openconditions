@@ -11,6 +11,7 @@ import {
   geonetSelect,
   geonetSolutions,
 } from "../formats/geonet.js";
+import { GEONET_ACQUISITION } from "../geonet/operations.js";
 import { parseGeonet, planGeonet } from "../geonet/reader.js";
 import { catalogFeed } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
@@ -503,4 +504,8 @@ it("ignores clocks of an unselected magnitude and rejects a missing selected clo
   expect(geonetDraft(feed(), current, solution, COMPONENT_AT)).not.toBeNull();
   solution.clocks.magnitude = {};
   expect(() => geonetDraft(feed(), current, solution, COMPONENT_AT)).toThrow("revision conflict");
+});
+
+it("leaves a whole generation five minutes and 1,800 requests, retries included", () => {
+  expect(GEONET_ACQUISITION).toMatchObject({ timeoutSec: 300, requests: 1_800, retries: 2 });
 });

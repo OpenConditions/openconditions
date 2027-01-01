@@ -2,10 +2,10 @@ import type { SlotDescriptor } from "@openconditions/importer-contract";
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
-import type { CatalogFeed, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
 import type { DispatchGate } from "./egress.js";
 import type { ReadIndex } from "./fetch-generation.js";
+import type { PlannedContext } from "./fetch-planned.js";
 import type { HeldPayload } from "./held.js";
 import type { ImpersonationOptions } from "./impersonate.js";
 import type { OAuthGrants } from "./oauth-grant.js";
@@ -103,17 +103,11 @@ export interface BulletinMessage {
 }
 
 /** Acquires a role by its reader's plan, with the fetch and state of the feed it belongs to. */
-export type PlannedRole = (context: {
-  feed: CatalogFeed;
-  role: string;
-  state: FetchState;
-  fetchFn: FetchFn;
-  redact: (s: string) => string;
-  /** Epoch ms of the poll. */
-  at: number;
-  signal?: AbortSignal | undefined;
-  onHeldOver?: ((responses: readonly ReceivedResponse[]) => Promise<void>) | undefined;
-}) => Promise<FetchResult>;
+export type PlannedRole = (
+  context: PlannedContext & {
+    onHeldOver?: ((responses: readonly ReceivedResponse[]) => Promise<void>) | undefined;
+  },
+) => Promise<FetchResult>;
 
 /** What a fetch that answered carries besides its status. */
 interface FetchedPayloads {

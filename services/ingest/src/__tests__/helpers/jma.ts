@@ -1,6 +1,6 @@
 import { writeJmaCheckpoint } from "@openconditions/hazards";
 import { plannedBy } from "@openconditions/importer-contract";
-import type { LookupFn } from "@openconditions/ingest-framework";
+import type { AcquisitionPort, LookupFn } from "@openconditions/ingest-framework";
 import { slotOf } from "../../domains.js";
 import type { PlannedRequest } from "../../importers/operations.js";
 import { type Acquired, acquire } from "../../importers/plan.js";
@@ -8,8 +8,8 @@ import type { ImporterRunner } from "../../importers/runner.js";
 import {
   type JmaDownload,
   type JmaDownloadStore,
-  JmaDownloads,
-} from "../../pipeline/jma-downloads.js";
+  jmaPort as portOf,
+} from "../../pipeline/jma-answers.js";
 import { repoFeed } from "./catalog.js";
 
 const slot = slotOf(repoFeed("jp-jma-quakes"));
@@ -24,10 +24,10 @@ interface PortOptions {
   signal?: AbortSignal;
 }
 
-export function jmaPort({ egress = "test", signal, ...opts }: PortOptions): JmaDownloads {
+export function jmaPort({ egress = "test", signal, ...opts }: PortOptions): AcquisitionPort {
   const limits = slot.acquisition;
   if (limits === undefined) throw new Error("JMA has no acquisition");
-  return new JmaDownloads({
+  return portOf({
     ...opts,
     egress,
     limits,
@@ -40,7 +40,7 @@ export function jmaPort({ egress = "test", signal, ...opts }: PortOptions): JmaD
 export async function jmaPoll(
   importers: ImporterRunner,
   opts: PortOptions & { product?: "quakes" | "alerts"; asOf?: number },
-): Promise<Acquired & { port: JmaDownloads }> {
+): Promise<Acquired & { port: AcquisitionPort }> {
   const port = jmaPort(opts);
   const feed = repoFeed(`jp-jma-${opts.product ?? "quakes"}`);
   if (plannedBy(slot, feed) === undefined) throw new Error("JMA is not planned");
@@ -81,7 +81,7 @@ export function jmaRequest(operation: "index" | "report", name: string): Planned
 
 /** Makes one request and keeps its answer as if its reader had read it whole. */
 export async function jmaRead(
-  port: JmaDownloads,
+  port: AcquisitionPort,
   operation: "index" | "report",
   name: string,
   publishedAt = "2026-11-07T01:00:00Z",

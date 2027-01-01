@@ -1,6 +1,6 @@
 import { GEONET_COVERAGE_MS, GEONET_EVENT } from "@openconditions/hazards/descriptor";
 import type { AcquisitionDescriptor } from "@openconditions/importer-contract";
-import { type CatalogFeed, digestPayload } from "@openconditions/ingest-framework";
+import { AcquisitionPort, type CatalogFeed } from "@openconditions/ingest-framework";
 import { sourceRecordId } from "@openconditions/model";
 import { tombstoneRecords, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -9,7 +9,6 @@ import type { ImporterRunner } from "../importers/runner.js";
 import type { RawArchive } from "../raw/archive.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { type Checkpoint, readCheckpoint, runCheckpointed } from "./checkpoint.js";
-import { PlannedHttp } from "./planned-http.js";
 import { stampAttribution, type WriteModel } from "./publish.js";
 import type { PollAttempt, RunResult } from "./run-types.js";
 import { recordAttempt, type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
@@ -77,21 +76,17 @@ async function poll(
   ]);
   const { raw } = deps;
   const tier = rawTierFor(src, "feed");
-  const http = new PlannedHttp({
+  const fetchedAt = new Date(at);
+  const port = new AcquisitionPort({
     limits: acquisition,
     fetch: deps.fetch,
     signal,
-    at,
-    ...(raw && tier
-      ? {
-          capture: (url: string, body: Buffer) =>
-            raw.capture(
-              { sourceId: src.id, fetchId, fetchedAt: new Date(at), tier, url, permit },
-              body,
-              digestPayload(url, body),
-            ),
-        }
-      : {}),
+    now: () => fetchedAt.getTime(),
+    capture: async (payload, body) => {
+      if (!raw || !tier) return;
+      const { url } = payload;
+      await raw.capture({ sourceId: src.id, fetchId, fetchedAt, tier, url, permit }, body, payload);
+    },
   });
   return runCheckpointed({
     src,
@@ -99,7 +94,7 @@ async function poll(
     attempt,
     held,
     facts: { fetchedAt: at, retained },
-    port: http,
+    port,
     signal,
     check({ state, output }, { answers, operations }) {
       checkRevisions(held, state, { at, retained });
@@ -124,12 +119,15 @@ async function poll(
     },
     async publish(publication, { output }) {
       const { tx } = publication;
+      const payloadHashes = port.answers
+        .filter(({ body }) => body !== undefined)
+        .map((answer) => port.payloadOf(answer).sha256);
       const ctx = {
         ...deps.model,
         now: at,
         complete: false,
         fetchId,
-        payloadHashes: http.payloadHashes,
+        payloadHashes,
         captureEvidence: "acquired" as const,
       };
       const drafts = output.situations.map((d) => stampAttribution(d, src, new Date(at)));
@@ -168,7 +166,7 @@ async function poll(
           attemptAt: at,
           attemptId: fetchId,
           networkValidated: true,
-          payloadHashes: http.payloadHashes,
+          payloadHashes,
           publication: {
             activeEvents: n,
             rowCount: n,

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseXmlDocument } from "@openconditions/datex2";
 import { type Facts, plannedBy } from "@openconditions/importer-contract";
 import {
+  AcquisitionPort,
   type CatalogFeed,
   cellsCovering,
   createFetchState,
@@ -37,7 +38,6 @@ import {
 } from "../services/ingest/src/pipeline/body-stream.js";
 import { endpointUrls, plainPayloads } from "../services/ingest/src/pipeline/facts.js";
 import { fetchStreamedBody, streamFeed } from "../services/ingest/src/pipeline/measured-data.js";
-import { PlannedHttp } from "../services/ingest/src/pipeline/planned-http.js";
 import { plannedRole } from "../services/ingest/src/pipeline/planned-role.js";
 import { loadReference } from "../services/ingest/src/pipeline/reference.js";
 import { digestOnlyTee } from "../services/ingest/src/raw/stream-tee.js";
@@ -217,11 +217,11 @@ async function checkFeed(
       const started = performance.now();
       const planned: Facts = { fetchedAt: new Date().toISOString(), retained: [] };
       const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
-      const port = new PlannedHttp({
+      const port = new AcquisitionPort({
         limits: acquisition,
         fetch: fetchFn,
         signal,
-        at: planned.fetchedAt,
+        now: () => Date.parse(planned.fetchedAt),
       });
       const acquired = await acquire(importers(), { feed, facts: planned, port, signal });
       const { output } = await decode(importers(), {

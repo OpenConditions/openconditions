@@ -1,7 +1,7 @@
 import { RAW_FORBIDDEN } from "@openconditions/storage";
 import type postgres from "postgres";
 import { permitHolds, type WorkPermit, WorkSuperseded } from "../authority/permit.js";
-import { JMA_DAILY_BYTES, type JmaDownload, type JmaDownloadStore } from "./jma-downloads.js";
+import { JMA_DAILY_BYTES, type JmaDownload, type JmaDownloadStore } from "./jma-answers.js";
 
 const MAX_ENTRIES = 25_000;
 

@@ -211,7 +211,7 @@ it("bounds a stalled response body by total elapsed acquisition time", async () 
     const cancel = vi.fn();
     const fn = vi.fn(async () => new Response(new ReadableStream({ cancel })));
     const start = Date.now();
-    await expect(run(fn)).rejects.toThrow(/elapsed deadline/);
+    await expect(run(fn)).rejects.toThrow(/time budget exceeded/);
     expect(Date.now() - start).toBeLessThanOrEqual(PUN_BUDGET.elapsedMs);
     expect(cancel).toHaveBeenCalled();
   });
@@ -225,7 +225,7 @@ it("takes the elapsed limit from the environment", async () => {
         state: createFetchState(),
         env: { OPENCONDITIONS_PUN_TIMEOUT_MS: "21600000" },
       }),
-    ).rejects.toThrow(/elapsed deadline/);
+    ).rejects.toThrow(/time budget exceeded/);
     expect(Date.now() - start).toBe(21_600_000);
   });
 });
@@ -258,7 +258,7 @@ describe("a pass after one that hit the deadline", () => {
         },
         { state, env, onHeldOver },
       ),
-    ).rejects.toThrow(/elapsed deadline/);
+    ).rejects.toThrow(/time budget exceeded/);
     expect(state.conditional.size).toBe(0);
     return state;
   }

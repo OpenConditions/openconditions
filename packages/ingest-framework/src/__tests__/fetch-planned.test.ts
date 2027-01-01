@@ -6,7 +6,7 @@ import {
   fetchEndpoint as fetchRole,
   type PlannedRole,
 } from "../fetch.js";
-import { withPlannedTransport } from "../fetch-planned.js";
+import { withPlannedPort } from "../fetch-planned.js";
 import { catalogFeed } from "./helpers/catalog-feed.js";
 
 const at = Date.parse("2026-11-07T15:48:00Z");
@@ -21,30 +21,41 @@ const arFeed = (requestLimits?: CatalogFeed["requestLimits"]) =>
   });
 
 /** A plan in the place of the reader's: the listing, then every address it names. */
-const planned: PlannedRole = ({ feed, role, state, fetchFn, redact, signal }) =>
-  withPlannedTransport(
-    { feed, role, state, fetchFn, redact, name: "SMN", timeoutSec: 120, signal },
-    async ({ request, accept }) => {
-      const listing = feed.endpoints[role]!.url!;
-      const index = await request(listing);
-      const links = new Set(
-        [...index.buffer.toString().matchAll(/<link>(.*?)<\/link>/g)].map(([, link]) => link!),
-      );
-      const children = [];
-      for (const url of links) children.push(await request(url));
-      const all = [index, ...children];
-      return {
-        status: "fetched",
-        validatedAtNetwork: true,
-        bodyFreshness: all.every(({ changed }) => changed) ? "acquired" : "held",
-        buffers: children.map(({ buffer }) => buffer),
-        urls: [...links],
-        payloads: all.map(({ payload }) => payload),
-        partitions: { succeeded: all.length, failed: 0, total: all.length },
-        accept: () => accept([listing, ...links]),
-      };
-    },
-  );
+const limits = {
+  name: "SMN",
+  rounds: 2,
+  requests: 10,
+  answerBytes: 1_000_000,
+  totalBytes: 10_000_000,
+  timeoutSec: 120,
+};
+const planned: PlannedRole = (context) =>
+  withPlannedPort(context, limits, async (port, store) => {
+    const ask = async (url: string) => {
+      const request = { operation: "message", arguments: {}, descriptor: {}, url };
+      const answer = await port.perform(request);
+      await port.settle([{ request, read: { receipt: 0 } }]);
+      return { ...answer, buffer: answer.body!, payload: port.payloadOf(answer) };
+    };
+    const listing = context.feed.endpoints[context.role]!.url!;
+    const index = await ask(listing);
+    const links = new Set(
+      [...index.buffer.toString().matchAll(/<link>(.*?)<\/link>/g)].map(([, link]) => link!),
+    );
+    const children = [];
+    for (const url of links) children.push(await ask(url));
+    const all = [index, ...children];
+    return {
+      status: "fetched",
+      validatedAtNetwork: true,
+      bodyFreshness: all.every(({ changed }) => changed) ? "acquired" : "held",
+      buffers: children.map(({ buffer }) => buffer),
+      urls: [...links],
+      payloads: all.map(({ payload }) => payload),
+      partitions: { succeeded: all.length, failed: 0, total: all.length },
+      accept: () => store?.accept([listing, ...links]),
+    };
+  });
 const fetchEndpoint = (
   feed: CatalogFeed,
   role: string,

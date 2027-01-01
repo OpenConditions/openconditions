@@ -81,7 +81,7 @@ it("hands over what it received when the reader refuses it, and keeps no validat
 it("refuses a message past its bytes, and a link its index does not have in place", async () => {
   await expect(
     poll({ "AR.php": index("CAP_a"), "CAP_a.xml": Buffer.alloc(1024 * 1024 + 1, 32) }).result,
-  ).rejects.toThrow("SMN: byte budget exceeded");
+  ).rejects.toThrow("SMN: byte budget exhausted");
   const elsewhere = poll({ "AR.php": index("CAP_a").replace(ROOT, "https://example.org/") });
   await expect(elsewhere.result).rejects.toThrow("unreviewed CAP link");
   expect(elsewhere.asked).toHaveLength(1);
