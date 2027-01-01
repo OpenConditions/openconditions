@@ -61,7 +61,11 @@ describe("irve", () => {
     expect(plugs.map((c) => c.key)).toEqual(["FRBFCEVDIUF2/2", "FRBFCEVDIUF2/ef"]);
     expect(station).toMatchObject({
       name: [{ lang: "fr", text: "SICECO - SEMUR-EN-AUXOIS - Park. Rue Jean Jacques Collenot" }],
-      operator: { name: [{ lang: "fr", text: "Citeos Mobilité Electrique Paris - Cogelum IDF" }] },
+      operator: {
+        name: [{ lang: "fr", text: "Citeos Mobilité Electrique Paris - Cogelum IDF" }],
+        // "tel:+33-9-72-76-22-10"
+        phone: "+33-9-72-76-22-10",
+      },
       location: { geometry: { type: "Point", coordinates: [4.33545, 47.49023] } },
       openingHours: { osm: "24/7" },
       access: { audience: "public" },

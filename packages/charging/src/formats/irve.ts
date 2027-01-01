@@ -419,7 +419,8 @@ function stationOf(
           operator: {
             name: operator,
             email: text(row["contact_operateur"]),
-            phone: text(row["telephone_operateur"]),
+            // QualiCharge writes the number as a `tel:` address.
+            phone: text(text(row["telephone_operateur"])?.replace(/^tel:/i, "")),
           },
         }),
     ...(owner === undefined
