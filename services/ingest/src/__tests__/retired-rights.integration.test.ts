@@ -63,6 +63,7 @@ it("keeps a paused feed's records, and applies a restriction that comes with its
   expect((await reconcileFederation(sql)).journalled).toBe(0);
   expect(await shared()).toEqual(["create"]);
 
+  const { end: prior } = await readWholeOutbox(sql, new Date().toISOString());
   const retired: CatalogFeed = {
     ...catalog.feeds.find((f) => f.id === FEED)!,
     disabled: { reason: "the publisher withdrew redistribution", since: "2026-12-30" },
@@ -87,6 +88,12 @@ it("keeps a paused feed's records, and applies a restriction that comes with its
   expect(await shared()).toEqual([]);
 
   await reconcileFederation(sql);
-  expect(await shared()).toEqual(["delete"]);
+  // A peer caught up before the withdrawal must reset. Even a delete
+  // would reveal a record ID that the publisher no longer allows us to send.
+  const page = await readWholeOutbox(sql, new Date().toISOString(), prior);
+  expect(page.orderedItems).toEqual([]);
+  expect(page.gaps).toEqual([{ reason: "restricted", reset: true }]);
+  expect(page.end).not.toBe(prior);
+  expect(await shared()).toEqual([]);
   expect(await served(operator)).toBe(1);
 }, 60_000);

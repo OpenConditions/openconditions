@@ -195,7 +195,10 @@ class Instance {
       SELECT id, ${at}, ${at}, now() + interval '1 day', ${at}, ${at}, 60, 60, 86400
         FROM conditions.source WHERE id IN (${EVENTS}, ${FLOW})
       ON CONFLICT (source) DO UPDATE SET last_success_at = excluded.last_success_at,
-        accepted_finished_at = excluded.accepted_finished_at`;
+        accepted_finished_at = excluded.accepted_finished_at,
+        accepted_cadence_sec = excluded.accepted_cadence_sec,
+        accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec,
+        accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
   }
 
   /** Every job of a primary, in an order that lets each see what the ones before left. */

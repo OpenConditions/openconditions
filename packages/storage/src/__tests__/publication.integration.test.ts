@@ -82,6 +82,7 @@ interface EventRow {
   id: string;
   revision: number;
   txid: string;
+  seq: number;
   before: Rec | null;
   after: Rec | null;
   snapshot: Rec | null;
@@ -89,7 +90,7 @@ interface EventRow {
 /** A source's events in its own order. */
 const eventsOf = (source: string) => sql<EventRow[]>`
   SELECT version::int AS version, ordinal, operation, split_part(record_id, ':', 4) AS id, revision,
-         txid::text AS txid, before, after, snapshot
+         txid::text AS txid, seq::int AS seq, before, after, snapshot
     FROM conditions.federation_outbox WHERE source_id = ${source} ORDER BY version, ordinal`;
 
 const source = (id: string, over: Partial<SourceEntry> = {}): SourceEntry => ({
@@ -155,24 +156,33 @@ describe("a source's versions", () => {
     const idTaken = gate();
     const committed = gate();
     const late = sql.begin(async (tx) => {
-      await tx`SELECT pg_current_xact_id()`;
+      const [writer] = await tx<{ xid: string }[]>`SELECT pg_current_xact_id()::text AS xid`;
       idTaken.open();
       await committed.opened;
       const publication = await openSourcePublication(tx, [EVENTS]);
       await store(publication, EVENTS, { situations: [incident("a", at(4.8, 52.3))] }, T2);
+      return BigInt(writer!.xid);
     });
     await idTaken.opened;
-    await writeSnapshot(other, EVENTS, { situations: [incident("a")] }, ctx());
+    const early = await publishSources(other, [EVENTS], async (publication) => {
+      const [writer] = await publication.tx<
+        { xid: string }[]
+      >`SELECT pg_current_xact_id()::text AS xid`;
+      await store(publication, EVENTS, { situations: [incident("a")] });
+      return BigInt(writer!.xid);
+    });
     committed.open();
-    await late;
+    expect(await late).toBeLessThan(early);
 
     const events = await eventsOf(EVENTS);
     expect(events.map((e) => [e.version, e.ordinal, e.operation, e.revision])).toEqual([
       [1, 1, "create", 1],
       [2, 1, "update", 2],
     ]);
-    // The order of transaction ids would have told the revisions backwards.
-    expect(BigInt(events[1]!.txid)).toBeLessThan(BigInt(events[0]!.txid));
+    // The journal uses the fence and sequence, even if the actual writer
+    // transaction IDs are in reverse order.
+    expect(BigInt(events[1]!.txid)).toBeGreaterThanOrEqual(BigInt(events[0]!.txid));
+    expect(events[1]!.seq).toBeGreaterThan(events[0]!.seq);
   });
 
   it("are read after the lock: a waiting writer continues from what the holder committed", async () => {
