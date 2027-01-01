@@ -588,7 +588,7 @@ export function startScheduler(
         rebuilding ||
         !(await hasRoom("archive build", "export", "archive", await lastArchiveBytes()))
       ) {
-        await pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString());
+        await pruneWithdrawnArchives(maintenanceSql, archiveDir());
         return;
       }
       // buildDailyArchive is itself best-effort (swallows an unwritable dir);
@@ -601,7 +601,7 @@ export function startScheduler(
     coreLog.info("[scheduler] nightly static-archive build disabled (ARCHIVE_CRON=off)");
     // Files of earlier nights are still served: what was erased since has to leave them.
     const pruneJob = schedulerJob(ARCHIVE_CRON, "archive pruning", async () => {
-      await pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString());
+      await pruneWithdrawnArchives(maintenanceSql, archiveDir());
     });
     jobs.push(pruneJob);
   }

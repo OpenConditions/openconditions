@@ -202,7 +202,7 @@ it("restores a populated instance with the guide's commands", async () => {
   const dated = archive!.situation.path;
   const olderFile = await readFile(dated);
   await erase("source", `oc:situation:${SOURCE}:earlier`);
-  expect(await pruneWithdrawnArchives(source, dir, new Date().toISOString())).toBe(1);
+  expect(await pruneWithdrawnArchives(source, dir)).toBe(1);
   const later = `oc:situation:${SOURCE}:later`;
   const checkVolumes = await captureVolumes(source);
   const site = { type: "Point" as const, coordinates: [6.8, 51.2] as [number, number] };
@@ -297,7 +297,7 @@ it("restores a populated instance with the guide's commands", async () => {
   expect(await restored`SELECT key FROM conditions.archive_erasure`).toHaveLength(1);
   await writeFile(dated, olderFile);
   await restored.unsafe(block("sql", "DELETE FROM conditions.archive_erasure"));
-  expect(await pruneWithdrawnArchives(restored, dir, new Date().toISOString())).toBe(2);
+  expect(await pruneWithdrawnArchives(restored, dir)).toBe(2);
   await checkVolumes(restored);
 
   // The ingest service's start: another id or key is refused, the original ones open everything.
@@ -321,7 +321,11 @@ it("restores a populated instance with the guide's commands", async () => {
   const poll = await writeSituations(
     restored,
     SOURCE,
-    [situationDraft("kept"), situationDraft("new")],
+    [
+      situationDraft("kept"),
+      // In words of its own: a new id that says what an erased record said is taken for it.
+      situationDraft("new", { headline: [{ lang: "de", text: "Neu" }] }),
+    ],
     "2026-09-06T10:01:00.000Z",
   );
   expect(poll.counts.situation).toMatchObject({ created: 1, unchanged: 1, withdrawn: 1 });

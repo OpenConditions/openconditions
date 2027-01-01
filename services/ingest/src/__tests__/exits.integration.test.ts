@@ -267,7 +267,7 @@ const keepANight = () =>
 
 /** What the kept files hold once what was withdrawn since has left them, as after every denial. */
 async function kept(): Promise<string> {
-  await pruneWithdrawnArchives(sql, nights, new Date().toISOString());
+  await pruneWithdrawnArchives(sql, nights);
   return archiveRows(join(nights, "archive-situation.parquet"));
 }
 

@@ -53,6 +53,8 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/storage/src/canonical-holding.ts": "which features are one, no record",
   "packages/storage/src/canonical-view.ts":
     "which features are one; a reader builds the canonical record of the members it may serve",
+  "packages/storage/src/derivations.ts": "the end of what removed readings went into",
+  "packages/storage/src/erase.ts": "the end of erased records and of what is about them",
   "packages/storage/src/federation-reconcile.ts": EXIT,
   "packages/storage/src/fused-rows.ts": EXIT,
   "packages/storage/src/left-out.ts": "the end of a source's records its operator keeps no more",
@@ -74,7 +76,6 @@ const FILES: Readonly<Record<string, string>> = {
   "services/contributions-api/src/evidence/crossValidateObservation.ts": EXIT,
   "services/contributions-api/src/evidence/crossValidateSweep.ts": "crowd reports to compare",
   "services/contributions-api/src/evidence/recompute.ts": "crowd reports",
-  "services/contributions-api/src/federation/tombstone.ts": "which record an erasure names",
   "services/contributions-api/src/landing/land.ts": "the report a claim repeats",
   "services/contributions-api/src/landing/observation.ts": EXIT,
   "services/contributions-api/src/reputation/resolve.ts": "crowd reports",

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { scanRecords } from "@openconditions/core/server";
+import { recordErasure, scanRecords } from "@openconditions/core/server";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
@@ -36,7 +36,8 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.archive_erasure CASCADE`;
+  await sql`TRUNCATE conditions.situation, conditions.archive_erasure,
+    conditions.federation_tombstone CASCADE`;
 });
 
 type Rec = Record<string, unknown>;
@@ -211,12 +212,8 @@ describe("nightly static archive", () => {
     ]);
     const before = (await parquetReadObjects({ file: await bufferOf(firstNight) })) as Rec[];
 
-    await sql`
-        UPDATE conditions.situation
-           SET tombstone_reason = 'rights_revoked', tombstoned_at = '2026-09-07T09:00:00Z',
-               record = record || jsonb_build_object('tombstone',
-                 jsonb_build_object('reason', 'rights_revoked', 'at', '2026-09-07T09:00:00Z'))
-         WHERE id = ${erased}`;
+    // Erased and still stored, as a restored backup leaves it: no file holds it all the same.
+    await recordErasure(sql, erased, "2026-09-07T09:00:00Z");
     await buildDailyArchive(sql, { now: () => new Date("2026-09-08T03:30:00Z"), outputDir: dir });
 
     expect(await readIds(firstNight)).toEqual(["oc:situation:de-autobahn-events:kept"]);
@@ -238,22 +235,14 @@ describe("nightly static archive", () => {
     const dir = await archiveDirectory();
     try {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
-      await sql`
-        INSERT INTO conditions.federation_tombstone
-          (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
-        SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), 'peer.example', 'rights_revoked', '2026-09-07T09:00:00Z', '2026-10-07T09:00:00Z'
-          FROM conditions.situation`;
-      await sql`UPDATE conditions.situation SET tombstone_reason = 'rights_revoked',
-        tombstoned_at = '2026-09-07T09:00:00Z',
-        record = jsonb_set(record, '{provenance,originChain}', '[{"instanceId":"peer.example"}]')
-        WHERE id = 'oc:situation:de-autobahn-events:kept'`;
-      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
-      await sql`
-        INSERT INTO conditions.federation_tombstone
-          (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
-        SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', '2026-09-07T09:00:00Z', '2026-10-07T09:00:00Z'
-          FROM conditions.situation WHERE id = 'oc:situation:de-autobahn-events:erased'`;
-      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
+      // A peer's erasure is of what it sent, and nothing of a peer's is in an archive.
+      for (const local of ["kept", "erased"]) {
+        const id = `oc:situation:de-autobahn-events:${local}`;
+        await recordErasure(sql, id, "2026-09-07T09:00:00Z", "peer.example");
+      }
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
+      await recordErasure(sql, "oc:situation:de-autobahn-events:erased", "2026-09-07T09:00:00Z");
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
       const latest = path.join(dir, "archive-situation.parquet");
       const dated = path.join(dir, "archive-situation-2026-09-07.parquet");
       expect(await readIds(latest)).toEqual(["oc:situation:de-autobahn-events:kept"]);
@@ -263,7 +252,7 @@ describe("nightly static archive", () => {
         sha256: await sha256Of(dated),
         bytes: (await stat(dated)).size,
       });
-      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(0);
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
     }
@@ -276,66 +265,46 @@ describe("nightly static archive", () => {
       situationDraft("later"),
     ]);
     const dir = await archiveDirectory();
-    const erase = (local: string, at: string) => sql`
-      INSERT INTO conditions.federation_tombstone
-        (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
-      SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', ${at}, '2026-10-07T09:00:00Z'
-        FROM conditions.situation WHERE id = ${`oc:situation:de-autobahn-events:${local}`}`;
+    const erase = (local: string, at: string) =>
+      recordErasure(sql, `oc:situation:de-autobahn-events:${local}`, at);
     try {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
       const dated = path.join(dir, "archive-situation-2026-09-07.parquet");
+      const unpruned = await readFile(dated);
       await erase("erased", "2026-09-07T09:00:00Z");
-      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-07T10:00:00Z")).toBe(1);
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
 
-      // A file the night's scan would choke on proves it is not read again.
-      const good = await readFile(dated);
-      await writeFile(dated, "not parquet");
-      const failed = vi.spyOn(console, "error").mockImplementation(() => {});
-      try {
-        expect(await pruneWithdrawnArchives(sql, dir, "2026-09-08T10:00:00Z")).toBe(0);
-        expect(failed).not.toHaveBeenCalled();
+      // Noted as applied, it is not looked for again: a file that holds it all the same stays as it is.
+      const pruned = await readFile(dated);
+      await writeFile(dated, unpruned);
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
+      expect(await readIds(dated)).toHaveLength(3);
+      await writeFile(dated, pruned);
 
-        // A new erasure is scanned for, and stays pending while a file fails.
-        await erase("later", "2026-09-08T11:00:00Z");
-        expect(await pruneWithdrawnArchives(sql, dir, "2026-09-08T12:00:00Z")).toBe(0);
-        expect(failed).toHaveBeenCalled();
-      } finally {
-        failed.mockRestore();
-      }
-      await writeFile(dated, good);
-      expect(await pruneWithdrawnArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
+      await erase("later", "2026-09-08T11:00:00Z");
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
       expect(await readIds(dated)).toEqual(["oc:situation:de-autobahn-events:kept"]);
     } finally {
       await sql`TRUNCATE conditions.federation_tombstone`;
     }
   }, 60_000);
 
-  it("does not read a file built after an erasure's day for it", async () => {
-    await writeSituations(sql, "de-autobahn-events", [
-      situationDraft("kept"),
-      situationDraft("erased"),
-    ]);
+  it("removes a file it cannot free of an erased record, under every name", async () => {
+    await writeSituations(sql, "de-autobahn-events", [situationDraft("erased")]);
     const dir = await archiveDirectory();
+    const failed = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await buildDailyArchive(sql, { now: () => new Date("2026-09-07T03:30:00Z"), outputDir: dir });
-      await sql`
-        INSERT INTO conditions.federation_tombstone
-          (record_id_hash, peer_instance_id, reason, tombstoned_at, expires_at)
-        SELECT encode(sha256(convert_to(id,'UTF8')), 'hex'), '', 'rights_revoked', '2026-09-08T09:00:00Z', '2026-10-08T09:00:00Z'
-          FROM conditions.situation WHERE id = 'oc:situation:de-autobahn-events:erased'`;
-      // A later night's file the scan would choke on: it was built without the record.
-      await writeFile(path.join(dir, "archive-situation-2026-09-09.parquet"), "not parquet");
-      const failed = vi.spyOn(console, "error").mockImplementation(() => {});
-      try {
-        expect(await pruneWithdrawnArchives(sql, dir, "2026-09-09T10:00:00Z")).toBe(1);
-        expect(failed).not.toHaveBeenCalled();
-      } finally {
-        failed.mockRestore();
-      }
-      expect(await readIds(path.join(dir, "archive-situation-2026-09-07.parquet"))).toEqual([
-        "oc:situation:de-autobahn-events:kept",
-      ]);
+      await writeFile(path.join(dir, "archive-situation-2026-09-07.parquet"), "not parquet");
+      await recordErasure(sql, "oc:situation:de-autobahn-events:erased", "2026-09-07T09:00:00Z");
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
+      expect(failed).toHaveBeenCalled();
+      const left = (await readdir(dir)).filter((name) => name.startsWith("archive-situation"));
+      expect(left).toEqual([]);
+      // A set without one of its files is not offered to peers.
+      expect(await notedFiles()).toEqual([]);
     } finally {
+      failed.mockRestore();
       await sql`TRUNCATE conditions.federation_tombstone`;
     }
   }, 60_000);

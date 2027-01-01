@@ -1,6 +1,10 @@
 import { coreLog, type IngestRole } from "@openconditions/core/server";
 import type { Registry } from "@openconditions/model";
-import { reconcileFederation, refreshOutdatedFusions } from "@openconditions/storage";
+import {
+  enforceErasures,
+  reconcileFederation,
+  refreshOutdatedFusions,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import type { WorkAuthority } from "./authority/lease.js";
 import { underRole } from "./authority/role-sql.js";
@@ -24,13 +28,14 @@ export interface CleanupDeps {
 }
 
 /**
- * What a change of a source's policy leaves to do, in the background. Reads go by
- * the policy as soon as it is committed, so nothing withheld goes out meanwhile:
+ * What a change of a source's policy or an erasure leaves to do, in the background. Reads go by
+ * either as soon as it is committed, so nothing withheld goes out meanwhile:
  * the outbox leaves out a withheld source's earlier changes until the deletes
  * peers are owed are journalled, and the read-time check on `fused_sources`
  * withholds a public fused reading it contributed to until that is refreshed.
  * Kept archive files lose its records, and each role's volume the raw files that
- * may be kept no longer.
+ * may be kept no longer. What is still held of an erased record, as after a
+ * restored backup, goes before the archives are gone over.
  */
 export function cleanUpAfterPolicyChange(deps: CleanupDeps): void {
   const { authority, role, registry, instanceId } = deps;
@@ -47,9 +52,12 @@ export function cleanUpAfterPolicyChange(deps: CleanupDeps): void {
   );
   if (role !== "primary") return;
   deps.background(
-    once("archive quarantine", () =>
-      pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString()),
-    ),
+    once("archive quarantine", async () => {
+      const now = () => new Date().toISOString();
+      const held = await enforceErasures(maintenanceSql, { registry, instanceId, now });
+      if (held > 0) coreLog.warn(`[ingest] removed ${held} record(s) that were erased here`);
+      await pruneWithdrawnArchives(maintenanceSql, archiveDir());
+    }),
   );
   deps.background(startFederationReconcile((opts) => reconcileFederation(sql, opts)));
   deps.background(
