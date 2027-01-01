@@ -311,13 +311,24 @@ RETURNS text[] LANGUAGE sql STABLE PARALLEL SAFE AS $$
   LEFT JOIN conditions.contributor_receipt r ON r.id=ids.receipt_id AND r.version=receipt_version;
 $$;
 --> statement-breakpoint
+-- Whether the speeds of the road segments are of now. A refresh that stopped
+-- leaves its rows as they were, so what it wrote counts only as long as the
+-- readings it was made of: a quarter of an hour.
+CREATE FUNCTION conditions.segment_speeds_current()
+RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT EXISTS (SELECT 1 FROM conditions.segment_speed_publication
+                  WHERE published_at > now() - interval '15 minutes');
+$$;
+--> statement-breakpoint
 -- The traffic-flow vector tile OpenMapX serves through Martin; its signature
--- is the contract. Measurements are shown only where every licence the
--- measurement depends on is public and every contributing source lets products
--- of its data be passed on; the OpenStreetMap geometry is always shown.
+-- is the contract. Measurements are shown only while they are current, where
+-- every licence the measurement depends on is public and every contributing
+-- source lets products of its data be passed on; the OpenStreetMap geometry
+-- is always shown.
 CREATE FUNCTION conditions.segment_flow(z integer, x integer, y integer, query_params json)
 RETURNS bytea AS $$
 DECLARE bounds geometry := ST_TileEnvelope(z, x, y); mvt bytea;
+  speeds_current boolean := conditions.segment_speeds_current();
 BEGIN
   SELECT ST_AsMVT(t, 'segment_flow', 4096, 'geom') INTO mvt FROM (
     SELECT s.segment_id, s.dir, s.highway,
@@ -328,7 +339,7 @@ BEGIN
       COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL))::text AS field_lineage_complete,
       ST_AsMVTGeom(ST_Transform(CASE WHEN sp.segment_id IS NULL THEN s.geom ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END, 3857), bounds, 4096, 64, true) AS geom
     FROM conditions.road_segment s
-    LEFT JOIN conditions.segment_speed sp ON sp.segment_id = s.segment_id
+    LEFT JOIN conditions.segment_speed sp ON speeds_current AND sp.segment_id = s.segment_id
       AND conditions.flow_public_licenses(sp.permission_licenses)
       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
         WHERE scope_source.id = ANY(sp.contributing) AND scope_source.withheld @> '{share_derived}')
@@ -544,9 +555,11 @@ BEGIN
   IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'openmapx_tiles_owner') THEN
     GRANT USAGE ON SCHEMA "conditions" TO openmapx_tiles_owner;
     GRANT SELECT ON "conditions"."road_segment", "conditions"."segment_speed",
-      "conditions"."source", "conditions"."public_license_policy" TO openmapx_tiles_owner;
+      "conditions"."segment_speed_publication", "conditions"."source",
+      "conditions"."public_license_policy" TO openmapx_tiles_owner;
     GRANT EXECUTE ON FUNCTION "conditions".segment_flow(integer, integer, integer, json),
-      "conditions".flow_public_licenses(text[]), "conditions".flow_osm_credit()
+      "conditions".segment_speeds_current(), "conditions".flow_public_licenses(text[]),
+      "conditions".flow_osm_credit()
       TO openmapx_tiles_owner;
   END IF;
   -- The contributions service's own role gets what its queries use. It reads

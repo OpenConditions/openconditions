@@ -68,7 +68,7 @@ Rollup work waits six hours after a period ends. A reading that arrives later ca
 
 ### Speeds on road segments
 
-Every five minutes ingest derives the speeds for maps and routing from the latest readings into `segment_speed`. It writes only the intervals that changed, including those with just a newer observation time, credit or permission, and removes the ones that ended. `segment_speed_publication` says when the last refresh completed, on which road graph and whether it includes travel times. The speeds and this record commit together. Use `published_at` to judge how current unchanged speeds are.
+Every five minutes ingest derives the speeds for maps and routing from the latest readings into `segment_speed`. It writes only the intervals that changed, including those with just a newer observation time, credit or permission, and removes the ones that ended. `segment_speed_publication` says when the last refresh completed, on which road graph and whether it includes travel times. The speeds and this record commit together. Use `published_at` to judge how current unchanged speeds are. If no refresh completes for 15 minutes, as long as a reading counts, the traffic tile, `/segments.geojson` and `/segments/speed.csv` show no speeds until one does.
 
 ### Write batches
 

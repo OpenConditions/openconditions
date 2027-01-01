@@ -8,6 +8,7 @@ import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -94,8 +95,7 @@ beforeAll(async () => {
       (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los, confidence, source_tier, contributing, is_estimated, observed_at)
     VALUES (0, 1, ${RESTRICTED_SEGMENT_ID}, 30, 100, 0.3, 'queuing', 'measured', 'sensor',
       ARRAY['test-source', ${RESTRICTED_FLOW}], false, ${NOW})`;
-  await sql`INSERT INTO conditions.segment_speed_publication (published_at, travel_times_ready)
-    VALUES (${NOW}, false)`;
+  await speedsOfNow(sql);
 
   // A profiled segment with both daytime (07-19) and nighttime buckets --
   // proves `hourly` is assembled at the right dow*24+tod_hour indices and
@@ -231,6 +231,29 @@ describe("GET /segments/speed.csv", () => {
     });
   }, 30_000);
 });
+
+it("shows no speed as current once no refresh has completed for a while", async () => {
+  await withApp(undefined, async (app) => {
+    const read = async () => {
+      const geo = await app.inject({ method: "GET", url: `/segments.geojson?bbox=${BBOX}` });
+      const { features } = geo.json() as { features: { properties: Record<string, unknown> }[] };
+      const csv = await app.inject({ method: "GET", url: "/segments/speed.csv" });
+      return {
+        speed: features.find((f) => f.properties["segment_id"] === SEGMENT_ID)?.properties[
+          "current_kph"
+        ],
+        rows: csv.body.split("\n").length - 1,
+      };
+    };
+    expect(await read()).toEqual({ speed: 50, rows: 1 });
+    try {
+      await sql`UPDATE conditions.segment_speed_publication SET published_at = now() - interval '16 minutes'`;
+      expect(await read()).toEqual({ speed: undefined, rows: 0 });
+    } finally {
+      await speedsOfNow(sql);
+    }
+  });
+}, 30_000);
 
 describe("the speed surface's scope", () => {
   const operator = { authorization: `Bearer ${TOKEN}` };

@@ -87,6 +87,8 @@ If `fresh` exceeds `matched`, start with the largest count in `unmatched`.
 - For `ambiguous`, `direction`, `road_reference` or `carriageway`, compare the [site and road](#why-a-site-can-have-a-speed-but-no-segment).
 - For `no_nearby_road`, check graph coverage. For `geometry`, check for unusable coordinates or a link too short to establish a heading. For `no_continuous_path`, look for gaps along the link. A `search_limit` means the matcher found too many candidate roads or paths to verify a unique match.
 
+If every speed is missing at once, the speed refresh has stopped. The map and the router are given no speed once the last completed refresh is 15 minutes old. Check the primary ingest log for `segment-speed refresh failed`.
+
 For a router that requests `/segments/speed.csv?coverage=1`, the optional last column `speed_sites` identifies the source, refresh time in Unix milliseconds and station numbers. For example, `nl-ndw-flow:1767225600000:1;2` means two stations supplied this speed. Count each number once within that response only. The field stays empty without station evidence. The server omits the column if adding it would take the feed above 32 MiB.
 
 Compare the same refresh and scope with the router's own counts. A short link may cover no complete routing edge.

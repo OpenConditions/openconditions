@@ -17,6 +17,7 @@ import {
   writeSiteReadings,
 } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let sql: postgres.Sql;
 useTestSql(
@@ -122,6 +123,9 @@ it("counts a site once across ways, overlaps and lanes and separates selection, 
   expect((await status(true)).speedCoverage).toEqual(counts.get(src));
   expect(await status(false)).not.toHaveProperty("speedCoverage");
   const url = "/segments/speed.csv?coverage=1";
+  // The refresh above is of a day long past: nothing of it is shown as the present.
+  expect((await app.inject(url)).body.split("\n")).toHaveLength(1);
+  const refreshed = await speedsOfNow(sql);
   const rich = await app.inject(url);
   const plain = await app.inject("/segments/speed.csv");
   expect(plain.body).not.toContain("speed_sites");
@@ -130,7 +134,7 @@ it("counts a site once across ways, overlaps and lanes and separates selection, 
   expect(header).toMatch(/shape,speed_sites$/);
   expect(rows).toHaveLength(4);
   const tags = rows.map((row) => row.split(",").at(-1)!);
-  const prefix = `${src}:${Date.parse(at)}:`;
+  const prefix = `${src}:${refreshed}:`;
   expect(tags.every((tag) => tag.startsWith(prefix))).toBe(true);
   const sites = tags.map((tag) => tag.slice(prefix.length).split(";"));
   expect(new Set(sites.flat())).toEqual(new Set(["1", "2"]));
@@ -146,6 +150,7 @@ it("counts a site once across ways, overlaps and lanes and separates selection, 
     routing: 2,
     publicRouting: 0,
   });
+  await speedsOfNow(sql);
   expect((await app.inject(url)).body.split("\n")).toHaveLength(1);
   expect((await app.inject({ url, headers })).body.split("\n")).toHaveLength(5);
 });
@@ -267,9 +272,10 @@ it("publishes speeds even if the diagnostic snapshot cannot be replaced", async 
     const next = "2026-01-01T00:05:00.000Z";
     expect((await refreshSegmentSpeed(sql, () => next)).measured).toBe(2);
     expect((await readSpeedCoverage(sql)).get(src)?.asOf).toBe(at);
+    const refreshed = await speedsOfNow(sql);
     const response = await app.inject("/segments/speed.csv?coverage=1");
     expect(response.body).toContain(",42,");
-    expect(response.body).toContain(`${src}:${Date.parse(next)}:`);
+    expect(response.body).toContain(`${src}:${refreshed}:`);
   } finally {
     await sql`ALTER TABLE conditions.speed_coverage DROP CONSTRAINT block_snapshot`;
   }

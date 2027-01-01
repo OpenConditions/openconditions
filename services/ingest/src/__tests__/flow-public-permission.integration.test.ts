@@ -15,6 +15,7 @@ import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { bindSite, type SiteReading, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
+import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -26,6 +27,7 @@ beforeAll(async () => {
 }, 120000);
 beforeEach(async () => {
   await sql`TRUNCATE conditions.segment_speed,conditions.segment_observation,conditions.sensor_segment,conditions.road_segment,conditions.observation_latest CASCADE`;
+  await speedsOfNow(sql);
   await syncSources(sql, [
     {
       id: "native",

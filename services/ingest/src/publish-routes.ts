@@ -724,7 +724,8 @@ export function registerPublishRoutes(
               COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL)) AS "fieldLineageComplete"
        FROM conditions.road_segment s
        LEFT JOIN conditions.segment_speed sp
-         ON sp.segment_id = s.segment_id AND ${speedScopeClause(scopeOf(req))}
+         ON sp.segment_id = s.segment_id AND (SELECT conditions.segment_speeds_current())
+         AND ${speedScopeClause(scopeOf(req))}
        CROSS JOIN LATERAL (
          SELECT CASE WHEN sp.segment_id IS NULL THEN s.geom
            ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END AS geom
@@ -796,7 +797,7 @@ export function registerPublishRoutes(
        FROM conditions.segment_speed sp
        JOIN conditions.road_segment rs USING (segment_id)
        WHERE sp.current_kph IS NOT NULL AND NOT sp.is_estimated
-         AND sp.from_fraction < sp.to_fraction
+         AND sp.from_fraction < sp.to_fraction AND (SELECT conditions.segment_speeds_current())
          AND ${speedScopeClause(scope)}
        ${travelTimes ? `UNION ALL ${travelTimeRowsSql(scope, includeSites)}` : ""}`,
     );
