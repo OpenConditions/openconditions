@@ -2,6 +2,7 @@ import { cellsCovering } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { describe, expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
+import { heldFor } from "./helpers/credentials.js";
 import { onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
@@ -51,7 +52,7 @@ describe("on-demand read-through limits", () => {
     expect(performance.now() - started).toBeLessThan(500);
     expect(coverage).toEqual({
       partial: true,
-      sources: [{ id: feed.id, complete: false, reason: "too_many_cells" }],
+      sources: [{ id: feed.id, complete: false, reason: "too_many_cells", action: "smaller_area" }],
     });
     expect(cellsCovering).not.toHaveBeenCalled();
     expect(queries).toEqual([]);
@@ -100,7 +101,7 @@ describe("on-demand read-through limits", () => {
         sql,
         { feeds },
         { bbox: [8, 49, 8.3, 49.1], class: "feature", kinds: ["fuel_station"], scope: "operator" },
-        { ...readThroughDeps(up.fetch, 3000, { env: {} }), authority: stubAuthority() },
+        { ...readThroughDeps(up.fetch, 3000, heldFor(feeds, {})), authority: stubAuthority() },
       );
       return { coverage, queries, up };
     };
@@ -108,7 +109,9 @@ describe("on-demand read-through limits", () => {
     const alone = read([keyed]);
     expect(await alone.coverage).toEqual({
       partial: false,
-      sources: [{ id: keyed.id, complete: false, reason: "missing_configuration" }],
+      sources: [
+        { id: keyed.id, complete: false, reason: "missing_configuration", action: "operator" },
+      ],
     });
     expect(alone.queries).toEqual([]);
     expect(alone.up.calls).toEqual([]);
@@ -117,8 +120,8 @@ describe("on-demand read-through limits", () => {
     expect(await both.coverage).toEqual({
       partial: true,
       sources: [
-        { id: keyed.id, complete: false, reason: "missing_configuration" },
-        { id: wide.id, complete: false, reason: "too_many_cells" },
+        { id: keyed.id, complete: false, reason: "missing_configuration", action: "operator" },
+        { id: wide.id, complete: false, reason: "too_many_cells", action: "smaller_area" },
       ],
     });
   });
@@ -149,7 +152,7 @@ describe("on-demand read-through limits", () => {
       const { coverage } = read(q);
       expect(await coverage, JSON.stringify(q)).toEqual({
         partial: true,
-        sources: [{ id: feed.id, complete: false, reason: "failed" }],
+        sources: [{ id: feed.id, complete: false, reason: "failed", action: "wait" }],
       });
     }
   });

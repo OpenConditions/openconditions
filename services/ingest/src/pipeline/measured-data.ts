@@ -1,8 +1,9 @@
 import {
   type CatalogFeed,
-  type Env,
+  type CredentialValues,
   feedEndpoint,
   feedSecretValues,
+  NO_CREDENTIALS,
   type PayloadDigest,
   redactSecrets,
   redactUrl,
@@ -16,8 +17,8 @@ import type { BodyStreamFactory } from "./body-stream.js";
 import { downloadDocument, type HeldDocument, readDocument } from "./held-document.js";
 
 /** The single URL a streamed feed reads: its main endpoint, resolved. */
-function streamUrl(feed: CatalogFeed, env: Env): string {
-  const urls = resolveEndpointUrls(feed, "main", env);
+function streamUrl(feed: CatalogFeed, credentials: CredentialValues): string {
+  const urls = resolveEndpointUrls(feed, "main", credentials);
   const [firstUrl] = urls;
   if (urls.length === 1 && firstUrl !== undefined) return firstUrl;
   if (urls.length === 0) throw new Error(`feed ${feed.id} has no streamable url`);
@@ -25,9 +26,9 @@ function streamUrl(feed: CatalogFeed, env: Env): string {
 }
 
 /** The main endpoint's request: its method, body and headers, their `${field}`s filled. */
-function requestInit(feed: CatalogFeed, env: Env): RequestInit | undefined {
+function requestInit(feed: CatalogFeed, credentials: CredentialValues): RequestInit | undefined {
   const endpoint = feedEndpoint(feed, "main");
-  const fill = (template: string) => resolveFeedTemplate(feed, template, env);
+  const fill = (template: string) => resolveFeedTemplate(feed, template, credentials);
   const headers = endpoint.headers
     ? Object.fromEntries(Object.entries(endpoint.headers).map(([k, v]) => [k, fill(v)]))
     : undefined;
@@ -44,14 +45,14 @@ export function fetchStreamedBody(
   feed: CatalogFeed,
   open: BodyStreamFactory,
   now: () => string = () => new Date().toISOString(),
-  env: Env = process.env,
+  credentials: CredentialValues = NO_CREDENTIALS,
 ): Promise<HeldDocument> {
-  const url = streamUrl(feed, env);
+  const url = streamUrl(feed, credentials);
   return downloadDocument({
     url,
-    init: requestInit(feed, env),
+    init: requestInit(feed, credentials),
     gzip: feedEndpoint(feed, "main").gzip ?? false,
-    label: redactSecrets(redactUrl(url), feedSecretValues(feed, env)),
+    label: redactSecrets(redactUrl(url), feedSecretValues(feed, credentials)),
     name: feed.id,
     open,
     now,

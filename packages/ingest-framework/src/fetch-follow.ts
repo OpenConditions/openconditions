@@ -1,5 +1,5 @@
 import type { Cell } from "./catalog/cells.js";
-import type { Env } from "./catalog/credentials.js";
+import type { CredentialValues } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
 import { fetchOne, followedInit, requestInit } from "./fetch-transport.js";
@@ -53,7 +53,7 @@ export async function fetchEndpointFollow(
   pageUrls: string[],
   authorizedFetch: FetchFn,
   baseFetch: FetchFn,
-  env: Env,
+  credentials: CredentialValues,
   cell: Cell | undefined,
   at: number,
   redact: (s: string) => string,
@@ -62,8 +62,8 @@ export async function fetchEndpointFollow(
   if (pageUrls.length === 0) {
     return { status: "no-endpoint", reason: "missing-configuration", validatedAtNetwork: false };
   }
-  const pageInit = { ...listingInit(requestInit(feed, role, env, cell, at)), signal };
-  const targetInit = { ...followedInit(feed, role, env, cell, at), signal };
+  const pageInit = { ...listingInit(requestInit(feed, role, credentials, cell, at)), signal };
+  const targetInit = { ...followedInit(feed, role, credentials, cell, at), signal };
   const buffers: Buffer[] = [];
   const targets: string[] = [];
   const payloads: PayloadDigest[] = [];

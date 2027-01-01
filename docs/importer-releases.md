@@ -1,0 +1,95 @@
+---
+title: Update importers
+description: Install a newer importer release without replacing the service, carry it to an offline server, go back and react to a withdrawn release.
+---
+
+# Update importers
+
+Importers read what publishers send and turn it into records. Together with the feed catalogue they form an importer release. Every ingest image carries a complete one and installs it on first start, so a server needs no download to work. A newer release can arrive in two ways, with a new image or on its own between two versions of the service.
+
+Ingest never looks for releases by itself. It contacts the release address only when you run `instance check`. The commands below use the [`instance` shell function](feeds.md#approve-feeds).
+
+## See what is installed
+
+```bash
+instance status
+```
+
+`release` names the installed release by its number and the start of its digest, `this image` the one the image carries and `previous` the one you can go back to. Below each process you see whether it runs and took up the current state.
+
+## Get a release
+
+With internet access, ask for the newest one.
+
+```bash
+instance check
+```
+
+For a server without internet access, download `openconditions-importers-<number>.bundle` from the [release page](https://github.com/OpenConditions/openconditions/releases) on another machine. Releases of importers are tagged `importers-<number>`. Carry the file over, copy it into the ingest container and import it.
+
+```bash
+docker compose exec -T ingest sh -c 'cat > /tmp/importers.bundle' < openconditions-importers-12.bundle
+instance import /tmp/importers.bundle
+```
+
+Both commands check the publisher's signatures, the age of the information and every byte of the release before they store it. Nothing is installed yet. An image that carries no trust root refuses releases from outside and says so. Its importers then change only with a new image.
+
+## Install it
+
+```bash
+instance preview --release staged
+```
+
+The preview names the importers that would change, the feeds that would be read another way, feeds that would stop and wait for your review and everything that prevents the change. If the release brings code your image does not carry, it lists each new importer with its digest. Ingest runs each importer as a separate process without credentials, network access or other files. What holds them to that is part of the image and never of a release. These limits contain mistakes. They are no protection against a hostile publisher, and an importer decides which records your instance shows. Accept the code only if you trust the publisher the preview names.
+
+Run the `instance apply` command it prints with your reason. Each running ingest process first tries the new importers. If one of them cannot run them, nothing is installed. Otherwise every process takes up the release within seconds. Polls that are not affected carry on, and a changed feed keeps its stored state.
+
+Confirm that `instance status` shows the new number and that each process is `up to date`. Then [check a feed](feeds.md#check-the-result) that changed.
+
+## Go back
+
+```bash
+instance preview --release previous --downgrade
+```
+
+Apply the command it prints. An importer can only continue from stored state it understands. If a feed has state the older release cannot read, the preview names the feed and a way out, usually to pause that feed first or to install a release in between. Going back to a published release also needs current information on whether its publisher still offers it. Run `instance check` or import a newer bundle if the preview says that this has expired.
+
+An ended approval stays ended after going back. [Review the feed again](feeds.md#when-a-feed-needs-another-review).
+
+## With a new image
+
+When you start a newer image, it installs its own release by the same rules. Feeds whose terms or requests changed wait for your review. If the release cannot take over, for example because it cannot read stored state, the service keeps the installed one and the log and `instance status` say why. An image with an older release never replaces a newer one.
+
+To keep the installed release whatever the image carries, add `--pin` to a preview and apply it. `--unpin` follows the images again. To install the release of the running image yourself, use `--release image`.
+
+## When a release is withdrawn
+
+A publisher can withdraw a release or a single importer, for instance after finding a security problem. The next `instance check` or import stops the affected feeds at once, even if the same bundle also brings a new release. `instance status` lists the withdrawal with its reason and the feeds as `withdrawn`. Their records stay until they expire.
+
+Install a release without the withdrawn part. Its feeds continue under the approvals they have. Check regularly or subscribe to the repository's releases if you run published importers, because a server learns of a withdrawal only when it checks or imports.
+
+## Trust another publisher
+
+To run importers you or someone else publishes, set `OPENCONDITIONS_IMPORTER_TRUST_ROOT` to the path of that publisher's root file in the container and `OPENCONDITIONS_IMPORTER_ORIGIN` to the HTTPS address of their bundle. The root replaces the image's. Get the file over a channel you trust and compare its SHA-256 digest with the publisher. Mount it read-only. A production image refuses a root its own user could change and a root made for tests. Both ingest processes need the same settings.
+
+```yaml
+services:
+  ingest:
+    environment:
+      OPENCONDITIONS_IMPORTER_TRUST_ROOT: /run/importers/root.json
+      OPENCONDITIONS_IMPORTER_ORIGIN: https://importers.example.org/importers.bundle
+    volumes:
+      - ./importers-root.json:/run/importers/root.json:ro
+```
+
+To serve the project's releases from a mirror, set only the address. The mirror cannot change a release without breaking its signatures. It can hold back news, which `instance status` shows as outdated `trust` once the signed information expires. Publishing your own is described in the [publishing guide](https://github.com/OpenConditions/openconditions/blob/main/docs/importer-publishing.md).
+
+## If a command is refused
+
+Each refusal names the reason and what to do. Nothing of the change is in force unless the answer says that only a restriction is.
+
+- **The change comes to something else or the instance is at another revision.** Someone or something changed the instance after your preview. Preview again.
+- **It cannot be applied.** Follow the line below each reason. A feed you can do without can be paused or deselected in the same preview.
+- **A process cannot take it up.** That process did not answer or could not run an importer. Check its log and platform. Stop it if it is no longer needed, or pause its feeds.
+- **Trust metadata is refused.** The bundle is damaged, expired, older than what the server knows or from another publisher. Download it again. If a fresh download fails too, don't replace the root. Ask the publisher.
+- **The installed release cannot be read.** Run `instance repair --reason "<why>"`. It restores what the image carries and changes no approval.

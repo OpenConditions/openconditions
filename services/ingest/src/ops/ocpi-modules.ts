@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { OCPI_MODULES, OCPI_VERSIONS, type OcpiModule } from "@openconditions/charging/descriptor";
-import { type CatalogFeed, type Env, makeAuthorizedFetch } from "@openconditions/ingest-framework";
-import { loadIngestCatalog, slotOf } from "../domains.js";
+import { type CatalogFeed, makeAuthorizedFetch } from "@openconditions/ingest-framework";
+import { deploymentValues } from "../credentials/deployment.js";
+import { loadCheckoutCatalog, slotOf } from "../domains.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -47,10 +48,14 @@ export function discoveryApproval(
 export async function discoverOcpiModules(
   feed: CatalogFeed,
   request: DiscoveryRequest,
-  deps: { fetch: typeof fetch; runner: ImporterRunner; env?: Env },
+  deps: { fetch: typeof fetch; runner: ImporterRunner; env?: NodeJS.ProcessEnv },
 ): Promise<OcpiModule[]> {
   const { origin } = new URL(request.versionsUrl);
-  const send = makeAuthorizedFetch(feed, deps.fetch, deps.env ?? process.env);
+  const send = makeAuthorizedFetch(
+    feed,
+    deps.fetch,
+    deploymentValues(deps.env ?? process.env, feed),
+  );
   const ask = async (url: string): Promise<Buffer> => {
     if (new URL(url).origin !== origin) {
       throw new Error(`${feed.id}: the party points to another origin, which was not approved`);
@@ -111,7 +116,7 @@ export async function runOcpiModulesCommand(
   }
   if (URL.parse(versionsUrl)?.protocol !== "https:")
     throw new Error("--versions-url is no https URL");
-  const catalog = await loadIngestCatalog();
+  const catalog = loadCheckoutCatalog();
   const feed = [...catalog.feeds, ...catalog.disabled].find((candidate) => candidate.id === id);
   if (feed === undefined || slotOf(feed).family !== OCPI_VERSIONS.family) {
     throw new Error(`${id} is no OCPI feed`);

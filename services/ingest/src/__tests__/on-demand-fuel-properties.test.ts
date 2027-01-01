@@ -32,12 +32,11 @@ test.each([
           registry,
           instanceId: "test.local",
           lookup: fakeLookup,
-          env: {},
         },
       );
     expect(await read(supported)).toEqual({
       partial: true,
-      sources: [{ id: source, complete: false, reason: "too_many_cells" }],
+      sources: [{ id: source, complete: false, reason: "too_many_cells", action: "smaller_area" }],
     });
     expect(await read(unsupported)).toBeUndefined();
     expect(sql).not.toHaveBeenCalled();

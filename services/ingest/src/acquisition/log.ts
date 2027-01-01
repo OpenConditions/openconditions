@@ -1,4 +1,12 @@
+import type { FeedBlock } from "@openconditions/core/server";
 import type { AcquisitionPlan, FeedState } from "./plan.js";
+
+const STANDING_STILL: Readonly<Record<FeedBlock, string>> = {
+  paused: "paused",
+  withdrawn: "their importer was withdrawn by its publisher",
+  recovering: "the instance was restored and is held until it is resumed",
+  unused: "what is selected of them serves nothing they are collected for",
+};
 
 const names = (ids: readonly string[]) => ids.join(", ");
 
@@ -24,14 +32,18 @@ export function logAcquisition(
   const held = selected("review_required").filter((id) => plan.decisions.get(id)?.held);
   if (held.length > 0) {
     log.warn(
-      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with feed-review --retained <feed id>`,
+      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with instance preview --retained <feed id>`,
     );
   }
   const pending = selected("review_required").filter((id) => !held.includes(id));
   if (pending.length > 0) {
     log.warn(
-      `[ingest] ${names(pending)}: selected but not approved. Run feed-review for the current terms and the value to configure`,
+      `[ingest] ${names(pending)}: selected but not approved. Read the current terms with instance preview --approve <feed id>`,
     );
+  }
+  for (const [state, why] of Object.entries(STANDING_STILL)) {
+    const still = selected(state as FeedBlock);
+    if (still.length > 0) log.warn(`[ingest] ${names(still)}: approved, and not polled: ${why}`);
   }
   const disabled = selected("disabled");
   if (disabled.length > 0) {

@@ -1,0 +1,298 @@
+import { join } from "node:path";
+import { coreLog } from "@openconditions/core/server";
+import { createFetchState, forgetAnswers } from "@openconditions/ingest-framework";
+import { Cron } from "croner";
+import type postgres from "postgres";
+import { executionDigest, requestDigest } from "./acquisition/execution.js";
+import { assertPermitted, type PermittedFeed } from "./acquisition/permit.js";
+import type { CredentialGap } from "./credentials/source.js";
+import { factsOf } from "./domains.js";
+import { feedCron } from "./feed-cron.js";
+import type { FeedMetrics } from "./feed-metrics.js";
+import { type BindingDrain, runFeedOnce } from "./feed-poll.js";
+import type { FeedStatusStore } from "./feed-status.js";
+import type { ImporterRunner } from "./importers/runner.js";
+import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
+import {
+  createRoleState,
+  type runSource as defaultRunSource,
+  type RoleState,
+  type RunDeps,
+  type RunResult,
+} from "./pipeline/run.js";
+import { recordUnpolled } from "./pipeline/source-status.js";
+import type { InFlight } from "./shutdown.js";
+
+type Sql = postgres.Sql;
+
+/** What every feed job shares. */
+export interface FeedJobContext {
+  sql: Sql;
+  statusStore: FeedStatusStore;
+  /** The run deps of every poll; each job adds its own role state. */
+  deps: Omit<RunDeps, "roles" | "env" | "retired">;
+  /** The deployment's settings; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** Why feeds, by id, have no credentials to go by now. */
+  unprovided?: ReadonlyMap<string, CredentialGap>;
+  /** Tracks each poll, so shutdown waits for one in flight. */
+  inFlight?: Pick<InFlight, "track">;
+  /** Where each poll asks for the binding queue to be drained. */
+  bindingDrain?: Pick<BindingDrain, "request">;
+  /** Where the feed's polls are measured. */
+  metrics?: FeedMetrics;
+  /** Why the feed may not be polled now, for want of room; absent, it always may. */
+  held?: () => string | undefined;
+  /** Overridable poll runner for unit tests. */
+  runSource?: typeof defaultRunSource;
+}
+
+/** What earlier polls of a feed left in memory, and what was asked for it. */
+export interface FeedMemory {
+  roles: RoleState;
+  requests: string;
+}
+
+/**
+ * What of a feed's memory another reading of it may go on with: what was
+ * fetched, unless it answers other requests or came to another account. What a
+ * replaced reader, or a narrower selection, made of it names them itself
+ * (`readerOf`), and is made anew.
+ */
+function carriedOver(memory: FeedMemory, feed: PermittedFeed): RoleState {
+  if (memory.requests === requestDigest(feed)) return memory.roles;
+  forgetAnswers(feed.id);
+  return createRoleState();
+}
+
+/**
+ * One feed's polls: a `croner` timer on the feed's cadence and a single-flight
+ * flag, so there is one timer and one poll of it at a time, and the feed's
+ * role state, so each poll fetches only the endpoints that are due. Both outlive
+ * a change of the feed: {@link adopt} moves the timer and keeps what still stands.
+ */
+export class FeedJob {
+  #feed: PermittedFeed;
+  #importers: ImporterRunner | undefined;
+  #cron: Cron;
+  #expression: string;
+  #roles: RoleState;
+  #fetchState: RunDeps["fetchState"];
+  #loaded = false;
+  #running = false;
+  /** Ticks passed while there was no room for a poll. */
+  #heldTicks = 0;
+  #ended = new AbortController();
+  /** What the next poll goes on from, where the feed is read another way since the last one. */
+  #moved: FeedMemory | undefined;
+  readonly #ctx: FeedJobContext;
+  readonly #env: NodeJS.ProcessEnv;
+
+  constructor(feed: PermittedFeed, ctx: FeedJobContext, memory?: FeedMemory) {
+    this.#feed = feed;
+    this.#ctx = ctx;
+    this.#env = ctx.env ?? process.env;
+    this.#importers = ctx.deps.importers;
+    this.#fetchState = ctx.deps.fetchState;
+    this.#roles = memory ? carriedOver(memory, feed) : createRoleState();
+    this.#expression = feedCron(feed.id, feed.cadenceSec, feed.product);
+    this.#cron = this.#timer();
+    ctx.metrics?.schedule(feed);
+    this.#say("registered");
+  }
+
+  get feed(): PermittedFeed {
+    return this.#feed;
+  }
+
+  #say(what: string): void {
+    const { domain, id, cadenceSec } = this.#feed;
+    coreLog.info(`[scheduler] ${what} ${domain}/${id} every ${cadenceSec}s (${this.#expression})`);
+  }
+
+  #timer(): Cron {
+    return new Cron(this.#expression, { catch: true }, () => {
+      const work = this.#poll();
+      return this.#ctx.inFlight?.track(work) ?? work;
+    });
+  }
+
+  /**
+   * Takes the feed up as it is committed now. Read as before, its poll
+   * under way finishes at the interval it began with, and only the timer moves.
+   * Read another way, that poll ends without effect, and the next one starts
+   * from what it may still go on with.
+   */
+  adopt(feed: PermittedFeed, importers?: ImporterRunner): void {
+    const before = this.#feed;
+    this.#feed = feed;
+    this.#importers = importers ?? this.#importers;
+    if (executionDigest(before) !== executionDigest(feed)) {
+      // A second change before the next poll still counts from what was read last.
+      this.#moved ??= this.#memory(before);
+      this.#ended.abort(new Error(`${feed.id} is read another way now`));
+      this.#ended = new AbortController();
+      this.#say("replaced");
+    }
+    const expression = feedCron(feed.id, feed.cadenceSec, feed.product);
+    if (expression === this.#expression) return;
+    // The old timer goes before the new one is there: the feed never has two.
+    this.#cron.stop();
+    this.#expression = expression;
+    this.#cron = this.#timer();
+    this.#say("moved");
+  }
+
+  #memory(feed: PermittedFeed): FeedMemory {
+    return { roles: this.#roles, requests: requestDigest(feed) };
+  }
+
+  /** Ends the feed's work here, a poll under way included, and hands out what it knew. */
+  retire(why: string): FeedMemory {
+    this.stop();
+    this.#ended.abort(new Error(`${this.#feed.id} ${why}`));
+    this.#ctx.metrics?.unschedule(this.#feed);
+    return this.#moved ?? this.#memory(this.#feed);
+  }
+
+  /** Stops the timer; a poll under way goes on. */
+  stop(): void {
+    this.#cron.stop();
+  }
+
+  isStopped(): boolean {
+    return this.#cron.isStopped();
+  }
+
+  nextRun(from?: Date): Date | null {
+    return this.#cron.nextRun(from);
+  }
+
+  nextRuns(count: number, from?: Date): Date[] {
+    return this.#cron.nextRuns(count, from);
+  }
+
+  /** Polls now, as the timer would. */
+  async trigger(): Promise<void> {
+    await this.#cron.trigger();
+  }
+
+  async #poll(): Promise<void> {
+    const feed = this.#feed;
+    const { sql, metrics, statusStore, bindingDrain, runSource } = this.#ctx;
+    const { owner } = this.#ctx.deps.authority;
+    if (this.#running) {
+      coreLog.debug(`[scheduler] ${feed.id}: skipping (previous run still active)`);
+      metrics?.skip(feed, "skipped_overlap");
+      void recordUnpolled(sql, owner, feed.id, {
+        freshnessWindowSec: feed.freshnessWindowSec,
+        outcome: "skipped_overlap",
+      }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
+      return;
+    }
+    const held = this.#ctx.held?.();
+    if (held !== undefined) return this.#hold(feed, held);
+    this.#heldTicks = 0;
+    this.#running = true;
+    const retired = this.#ended.signal;
+    let result: RunResult | undefined;
+    try {
+      // Only now: the poll before this one may have been writing to it until it ended.
+      if (this.#moved !== undefined) {
+        this.#roles = carriedOver(this.#moved, feed);
+        this.#moved = undefined;
+      }
+      await this.#loadCache(feed);
+      const deps: RunDeps = {
+        ...this.#ctx.deps,
+        ...(this.#fetchState ? { fetchState: this.#fetchState } : {}),
+        ...(this.#importers ? { importers: this.#importers } : {}),
+        env: this.#env,
+        roles: this.#roles,
+        retired,
+      };
+      result = await runFeedOnce(feed, deps, statusStore, {
+        ...(bindingDrain ? { bindingDrain } : {}),
+        ...(metrics ? { metrics } : {}),
+        ...(runSource ? { runSource } : {}),
+      });
+    } finally {
+      // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
+      if (result !== undefined && !result.superseded && !retired.aborted) {
+        await this.#saveCache(feed);
+      }
+      this.#running = false;
+    }
+  }
+
+  /** Whether ticks passed without a poll for want of room, which one of its own then makes up for. */
+  get waitsForRoom(): boolean {
+    return this.#heldTicks > 0;
+  }
+
+  /** Says once that the feed stands still: a row for every tick would take the room that is missing. */
+  async #hold(feed: PermittedFeed, error: string): Promise<void> {
+    const { sql, metrics, statusStore, deps } = this.#ctx;
+    metrics?.skip(feed, "held");
+    this.#heldTicks += 1;
+    if (this.#heldTicks > 1) return;
+    coreLog.error(`[scheduler] ${feed.id}: ${error}`);
+    statusStore.recordError(feed.id, new Date().toISOString(), error);
+    await recordUnpolled(sql, deps.authority.owner, feed.id, {
+      freshnessWindowSec: feed.freshnessWindowSec,
+      outcome: "held",
+      error,
+    }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: hold status failed`, err));
+  }
+
+  #cachePath(feed: PermittedFeed): string | undefined {
+    return factsOf(feed).retention.acquisition === "disk"
+      ? join(this.#env["OPENCONDITIONS_RAW_DIR"] || "./data/raw", "acquisition", `${feed.id}.cache`)
+      : undefined;
+  }
+
+  async #loadCache(feed: PermittedFeed): Promise<void> {
+    const path = this.#cachePath(feed);
+    if (path === undefined || this.#loaded) return;
+    const cache = await loadAcquisitionCache(path, requestDigest(feed));
+    this.#fetchState = cache?.state ?? createFetchState();
+    if (cache) this.#roles = cache.roles;
+    // Previous process starts may still occupy the shared IP's request window.
+    this.#fetchState.pacers.set(feed.id, {
+      starts: Array.from({ length: feed.requestLimits?.perMinute ?? 1 }, () => Date.now()),
+      turn: Promise.resolve(),
+    });
+    this.#loaded = true;
+  }
+
+  async #saveCache(feed: PermittedFeed): Promise<void> {
+    const path = this.#cachePath(feed);
+    if (path === undefined || this.#fetchState === undefined) return;
+    await saveAcquisitionCache(path, requestDigest(feed), this.#roles, this.#fetchState).catch(
+      (error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
+    );
+  }
+}
+
+/**
+ * Starts one feed's job. A feed without the credentials it needs gets none (not
+ * an error): its status says what it lacks, and it starts once it has them. An on-demand feed is never polled: a read fetches the cells it needs.
+ */
+export function scheduleFeed(
+  feed: PermittedFeed,
+  ctx: FeedJobContext,
+  memory?: FeedMemory,
+): FeedJob | undefined {
+  assertPermitted(feed);
+  if (feed.accessMode === "on_demand") return undefined;
+  if (feed.disabled) return undefined;
+  const gap = ctx.unprovided?.get(feed.id);
+  if (gap === undefined) return new FeedJob(feed, ctx, memory);
+  coreLog.warn(`[scheduler] ${feed.domain}/${feed.id}: not polled: ${gap.message}`);
+  void recordUnpolled(ctx.sql, ctx.deps.authority.owner, feed.id, {
+    freshnessWindowSec: feed.freshnessWindowSec,
+    outcome: "missing_configuration",
+    error: gap.message,
+  }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: status write failed`, err));
+  return undefined;
+}

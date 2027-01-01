@@ -10,8 +10,9 @@ import {
   overpassInterpreterUrls,
   overpassSource,
 } from "../pipeline/osm-import.js";
-import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { REPO_CATALOG } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
+import { reviewables } from "./helpers/selection.js";
 
 /** Where the import tests' Overpass answers; the stub fetch ignores it. */
 const OVERPASS = "https://overpass.test/api/interpreter";
@@ -340,7 +341,8 @@ describe("overpassInterpreterUrls", () => {
       { OVERPASS_URL: "http://o/" },
       { OVERPASS_URL: "http://overpass:80/api/interpreter" },
     ]) {
-      expect(resolveEndpointUrls(repoFeed("osm-fuel"), "main", env)).toEqual(
+      const { feed } = reviewables(REPO_CATALOG, "test.example.org", env).get("osm-fuel")!;
+      expect(resolveEndpointUrls(feed, "main", {})).toEqual(
         overpassInterpreterUrls(credentials, env),
       );
     }

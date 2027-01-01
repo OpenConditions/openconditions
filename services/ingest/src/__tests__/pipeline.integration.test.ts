@@ -166,9 +166,10 @@ describe("pipeline: large work", () => {
         async run(artifact, request) {
           const answer = await large.run(artifact, request);
           // Asked for as soon as the first one is decoded, and begun once its turn is over.
-          const turn = new WorkTurn("another", () => {
+          const onBegin = () => {
             written = liveSituations(ndwFeed.id);
-          });
+          };
+          const turn = new WorkTurn("another", { onBegin });
           other = large.run(artifact, { ...request, turn }).finally(() => turn.end());
           return answer;
         },
@@ -730,7 +731,7 @@ describe("pipeline — streamed fetch errors are redacted", () => {
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
       importers: readers,
-      env: { DE_TEST_MOBILITHEK_FLOW_SUBSCRIPTION_ID: subscription },
+      credentials: { "de-test-mobilithek-flow.subscription_id": subscription },
     });
     expect(result.error).toMatch(/HTTP 403 fetching .*subscription\/\*\*\*\/clientPullService/);
     expect(result.error).not.toContain(subscription);

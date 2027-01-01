@@ -1,5 +1,6 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { Counter, Gauge, Histogram, Registry } from "@prometheus-io/client";
+import { PRESSURES, type StorageGuard } from "./capacity/guard.js";
 import type { RunResult } from "./pipeline/run-types.js";
 import type { SourcePollOutcome, SourceStatusReader } from "./pipeline/source-status.js";
 
@@ -88,6 +89,20 @@ export class FeedMetrics {
     this.#inProgress.set(labels, 0);
   }
 
+  /** Reports `feed` no longer: another process polls it now, or nobody does. Its counters stay. */
+  unschedule(feed: MeteredFeed): void {
+    if (!this.#scheduled.delete(feed.id)) return;
+    const labels = labelsOf(feed);
+    for (const gauge of [
+      this.#inProgress,
+      this.#lastSuccess,
+      this.#freshnessDeadline,
+      this.#consecutiveFailures,
+    ]) {
+      gauge.remove(labels);
+    }
+  }
+
   /** Marks a poll as running until the returned function is first given its result. */
   startPoll(feed: MeteredFeed): (result: RunResult | { error: string }) => void {
     const labels = labelsOf(feed);
@@ -106,9 +121,35 @@ export class FeedMetrics {
     };
   }
 
-  /** Counts a tick skipped because the feed's previous poll still ran. */
-  skipOverlap(feed: MeteredFeed): void {
-    this.#polls.inc({ ...labelsOf(feed), outcome: "skipped_overlap" });
+  /** Counts a tick that began no poll: the previous one still ran, or there is no room for it. */
+  skip(feed: MeteredFeed, outcome: "skipped_overlap" | "held"): void {
+    this.#polls.inc({ ...labelsOf(feed), outcome });
+  }
+
+  /** Reports how much room each place has whenever it is scraped. */
+  watchStorage(guard: Pick<StorageGuard, "places">): void {
+    const labelNames = ["place"] as const;
+    const registers = [this.registry];
+    new Gauge({
+      name: "openconditions_storage_pressure",
+      help: "How short of room a place is: 0 none, 1 tight, 2 full, 3 critical.",
+      labelNames,
+      registers,
+      collect() {
+        for (const { place, pressure } of guard.places()) {
+          this.set({ place }, PRESSURES.indexOf(pressure));
+        }
+      },
+    });
+    new Gauge({
+      name: "openconditions_storage_free_bytes",
+      help: "The bytes left before a place is at its limit, its reserve included.",
+      labelNames,
+      registers,
+      collect() {
+        for (const { place, free } of guard.places()) this.set({ place }, free);
+      },
+    });
   }
 
   /** Copies the durable status of the scheduled feeds into the health gauges. */

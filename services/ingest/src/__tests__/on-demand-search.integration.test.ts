@@ -1,3 +1,4 @@
+import { requestLog } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
@@ -5,6 +6,8 @@ import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
+import { DemandBudget } from "../on-demand/budget.js";
+import { Gate } from "../on-demand/gate.js";
 import { readThrough } from "../on-demand/read-through.js";
 import { InFlight } from "../shutdown.js";
 import { approveFeed, testAuthority } from "./helpers/authority.js";
@@ -60,7 +63,13 @@ async function traces(feed: CatalogFeed) {
 }
 const NOTHING = { cells: 0, attempts: 0, reservations: 0 };
 
-const shortfall = (id: string, reason: string) => ({ id, complete: false, reason });
+/** What a reader is told of a source that fell short, with what helps where something does. */
+const shortfall = (id: string, reason: string, more: object = {}) => ({
+  id,
+  complete: false,
+  reason,
+  ...more,
+});
 
 describe("what one search may cost", () => {
   test("one budget covers every source and cell of it, and what it refuses leaves no trace", async () => {
@@ -96,7 +105,7 @@ describe("what one search may cost", () => {
     }) as typeof fetch);
     expect(await search(ONE, { maxRequests: 1 })).toEqual({
       partial: true,
-      sources: [shortfall(feed.id, "limited")],
+      sources: [shortfall(feed.id, "limited", { action: "wait" })],
     });
     expect(asked).toHaveLength(1);
     // Nothing went wrong at the publisher.
@@ -113,6 +122,114 @@ describe("what one search may cost", () => {
     const [quota] = await sql<{ tokens: number }[]>`
       SELECT tokens::float8 AS tokens FROM conditions.on_demand_quota WHERE source_id = ${feed.id}`;
     expect(quota!.tokens).toBeCloseTo(58, 5);
+  });
+
+  test("one caller spends its own minute, and nobody else's or a stored answer", async () => {
+    const feed = onDemandFeed("cost-callers");
+    const up = upstream();
+    const { search, inFlight } = await searcher([feed], up.fetch);
+    let clock = 0;
+    const budget = new DemandBudget({ callerPerMinute: 4, instancePerMinute: 6 }, () => clock);
+    const by = (caller: string, area: Area) => search(area, { demand: { budget, caller } });
+    await by("a", FOUR);
+    await inFlight.done;
+    expect(up.calls).toHaveLength(4);
+    const elsewhere: Area = [8.3, 49.3, 8.4, 49.4];
+    expect(await by("a", elsewhere)).toEqual({
+      partial: true,
+      sources: [shortfall(feed.id, "limited", { action: "wait", retryAfterSec: 15 })],
+    });
+    // What is stored costs nothing, whoever reads it and however much they read before.
+    expect(await by("a", FOUR)).toMatchObject({ partial: false });
+    expect(await by("b", elsewhere)).toMatchObject({ partial: false });
+    await inFlight.done;
+    // The instance's own minute is spent by everyone together.
+    expect(await by("c", [8.5, 49.5, 8.7, 49.6])).toMatchObject({
+      partial: true,
+      sources: [{ reason: "limited", action: "wait" }],
+    });
+    clock = 60_000;
+    expect(await by("a", [8.5, 49.5, 8.7, 49.6])).toMatchObject({ partial: false });
+  });
+
+  test("a read of what is stored never waits for the cells another one writes", async () => {
+    const feed = onDemandFeed("cost-turns");
+    const up = upstream();
+    const { search, inFlight } = await searcher([feed], up.fetch);
+    const databaseTurns = new Gate(1);
+    let most = 0;
+    let now = 0;
+    const counted = new Proxy(sql, {
+      get(target, name) {
+        if (name !== "begin") return Reflect.get(target, name);
+        return async (...args: unknown[]) => {
+          most = Math.max(most, ++now);
+          try {
+            return await (target.begin as (...a: unknown[]) => Promise<unknown>)(...args);
+          } finally {
+            now -= 1;
+          }
+        };
+      },
+    });
+    const wide = await readThrough(
+      counted,
+      { feeds: [feed] },
+      { bbox: FOUR, class: "feature", kinds: ["fuel_station"], scope: "public" },
+      { ...readThroughDeps(up.fetch, 5000), authority: await testAuthority(sql), databaseTurns },
+    );
+    await inFlight.done;
+    expect(wide).toMatchObject({ partial: false });
+    expect(up.calls).toHaveLength(4);
+    expect(most).toBe(1);
+    expect(await search(FOUR)).toMatchObject({ partial: false });
+  });
+
+  test("the request log and the public status say nothing of where anybody looked", async () => {
+    const feed = onDemandFeed("cost-log");
+    const lines: string[] = [];
+    const say = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+    const spies = (["warn", "error", "log", "info"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(say),
+    );
+    const app = Fastify({
+      logger: { ...requestLog, stream: { write: (line: string) => void lines.push(line) } },
+    });
+    await approveFeed(sql, feed);
+    registerApiRoutes(app, sql, {
+      registry,
+      now: () => START,
+      onDemand: {
+        ...readThroughDeps(
+          (async () => new Response("no", { status: 500 })) as unknown as typeof fetch,
+          5000,
+        ),
+        authority: await testAuthority(sql),
+        catalog: { feeds: [feed] },
+        demand: new DemandBudget(),
+      },
+    });
+    try {
+      const res = await app.inject({
+        url: `/features?kind=fuel_station&source=${feed.id}&bbox=8.4321,49.1234,8.4322,49.1235`,
+        remoteAddress: "203.0.113.77",
+      });
+      expect(res.json()).toMatchObject({
+        coverage: { partial: true, sources: [{ reason: "failed", action: "wait" }] },
+      });
+      expect(res.headers["cache-control"]).toBe("no-store");
+      const [status] = await sql<{ last_error: string }[]>`
+        SELECT last_error FROM conditions.source_status WHERE source = ${feed.id}`;
+      const said = [...lines, status!.last_error].join("\n");
+      expect(said).toContain("/features");
+      expect(said).toContain(feed.id);
+      for (const private_ of ["8.43", "49.12", "bbox", "203.0.113.77", "8.4:49.1"]) {
+        expect(said).not.toContain(private_);
+      }
+    } finally {
+      await app.close();
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 
   test("a later page of an answer asks nothing more", async () => {
@@ -221,7 +338,10 @@ describe("a process that may not ask", () => {
     const up = upstream();
     const { search, authority } = await searcher([feed], up.fetch);
     const standby = { ...authority, assured: false };
-    const unavailable = { partial: true, sources: [shortfall(feed.id, "unavailable")] };
+    const unavailable = {
+      partial: true,
+      sources: [shortfall(feed.id, "unavailable", { action: "wait" })],
+    };
     expect(await search(ONE, { authority: standby })).toEqual(unavailable);
     // Nor one that believes it holds the role, and does not.
     const former = { ...authority, owner: { ...authority.owner, incarnation: 99 } };

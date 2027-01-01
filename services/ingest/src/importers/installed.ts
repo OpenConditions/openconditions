@@ -1,27 +1,52 @@
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ArtifactSource, installedArtifacts } from "./artifacts.js";
+import { directoryRelease, type Release } from "../releases/release.js";
+import { type ArtifactSource, releaseArtifacts } from "./artifacts.js";
 import { createImporterRunner, type ImporterRunner } from "./runner.js";
 
+/** Whether this runs from the sources instead of from a bundle with its release beside it. */
+const CHECKOUT = import.meta.url.endsWith(".ts");
+
+const tool = <T>(name: string) =>
+  import(new URL(`../../tools/${name}.ts`, import.meta.url).href) as Promise<T>;
+
+let image: Promise<Release> | undefined;
+
 /**
- * The readers beside the bundle this runs from: `dist/importers`, which the
- * ingest build fills. A source checkout has none, and builds each from the
- * working tree when it is first asked for.
+ * The release the image carries beside the bundle this runs from. A source
+ * checkout has none, and builds one from the working tree when it is asked for.
  */
-function shippedArtifacts(): ArtifactSource {
-  if (!import.meta.url.endsWith(".ts")) {
-    return installedArtifacts(fileURLToPath(new URL("./importers", import.meta.url)));
-  }
-  const tool = new URL("../../tools/build-importers.ts", import.meta.url).href;
-  let source: Promise<ArtifactSource> | undefined;
-  return {
-    async current(family) {
-      source ??= import(tool).then((m: { sourceArtifacts(): ArtifactSource }) =>
-        m.sourceArtifacts(),
-      );
-      return (await source).current(family);
-    },
-  };
+export function imageRelease(): Promise<Release> {
+  image ??= (async () => {
+    if (!CHECKOUT) return directoryRelease(dirname(fileURLToPath(import.meta.url)));
+    const { checkoutRelease } =
+      await tool<typeof import("../../tools/build-release.js")>("build-release");
+    return directoryRelease(await checkoutRelease());
+  })();
+  return image;
 }
+
+let installed: ArtifactSource | undefined;
+
+/** What the process's shared runner reads with from now on: the release this process adopted. */
+export function useArtifacts(artifacts: ArtifactSource): void {
+  installed = artifacts;
+}
+
+let checkout: Promise<ArtifactSource> | undefined;
+
+/** The adopted release's readers; before one is, the image's, or each as the working tree has it. */
+const current: ArtifactSource = {
+  async current(family) {
+    if (installed !== undefined) return installed.current(family);
+    checkout ??= CHECKOUT
+      ? tool<typeof import("../../tools/build-importers.js")>("build-importers").then((m) =>
+          m.sourceArtifacts(),
+        )
+      : imageRelease().then(releaseArtifacts);
+    return (await checkout).current(family);
+  },
+};
 
 let shared: ImporterRunner | undefined;
 
@@ -30,7 +55,7 @@ let shared: ImporterRunner | undefined;
  * operator commands share it, so its lanes bound the memory of all of them.
  */
 export function importers(): ImporterRunner {
-  shared ??= createImporterRunner({ artifacts: shippedArtifacts() });
+  shared ??= createImporterRunner({ artifacts: current });
   return shared;
 }
 

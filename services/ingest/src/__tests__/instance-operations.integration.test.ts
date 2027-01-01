@@ -1,0 +1,643 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { readApprovals } from "../acquisition/stored.js";
+import { InvalidChange } from "../instance/configuration.js";
+import { InstanceOperations, StalePreview } from "../instance/operations.js";
+import { settleInstance } from "../instance/settle.js";
+import { readRoleView } from "../instance/view.js";
+import {
+  CATALOGUE,
+  GEONET,
+  geonetReader,
+  IRVE,
+  irveReader,
+  MINETUR,
+  PARKREG,
+  readers,
+  type TestInstance,
+  testInstance,
+  testRelease,
+  WHO,
+} from "./helpers/instance.js";
+
+let t: TestInstance;
+afterEach(async () => {
+  await t?.close();
+});
+
+const revision = async () => (await t.operations.status()).revision;
+const approvalOf = async (id: string) => (await readApprovals(t.sql)).get(id);
+/** Everything a preview could have changed, as one comparable text. */
+const everything = async () => {
+  const tables = await t.sql<{ name: string }[]>`
+    SELECT tablename AS name FROM pg_tables WHERE schemaname = 'conditions' ORDER BY 1`;
+  const rows = [];
+  for (const { name } of tables) {
+    const [row] = await t.sql`
+      SELECT md5(COALESCE(string_agg(r::text, '' ORDER BY r::text), '')) AS hash
+        FROM ${t.sql(`conditions.${name}`)} r`;
+    rows.push([name, row?.["hash"]]);
+  }
+  return JSON.stringify(rows);
+};
+const blockersOf = (decision: { result: unknown }) =>
+  (decision.result as { blockers?: { code: string; message: string; remedy: string }[] })
+    .blockers ?? [];
+
+describe("a first start", () => {
+  it("installs the image's release, approves no feed, and does nothing the next time", async () => {
+    t = await testInstance();
+    const status = await t.operations.status();
+    expect(status.release).toMatchObject({ sequence: 1, origin: "image", pinned: false });
+    expect(status).toMatchObject({ revision: 1, feeds: [] });
+    expect(status.decisions[0]).toMatchObject({ actor: "image:1", reason: "first installation" });
+    expect(await readApprovals(t.sql)).toEqual(new Map());
+    const view = await readRoleView(t.ctx, "primary");
+    expect([view.plan.bulk, view.plan.onDemand, view.report]).toEqual([[], [], {}]);
+    await settleInstance(t.ctx);
+    expect(await revision()).toBe(1);
+  });
+
+  it("leaves a worker that comes first without work, not without a process", async () => {
+    t = await testInstance({ settled: false });
+    const { plan, report } = await readRoleView(t.ctx, "heavy");
+    expect(plan.bulk).toEqual([]);
+    expect(report.halted).toContain("no importer release is installed yet");
+  });
+});
+
+describe("a change", () => {
+  it("is shown in full without writing anything, then applied exactly as shown, once", async () => {
+    t = await testInstance();
+    const before = await everything();
+    const change = { feeds: { [IRVE]: {}, [GEONET]: { role: "heavy" as const } } };
+    const preview = await t.operations.preview(change);
+    expect(await everything()).toBe(before);
+    expect(preview).toMatchObject({ revision: 1, blockers: [], restricts: [] });
+    expect(preview.feeds.map(({ id, actions, role }) => [id, actions, role])).toEqual([
+      [IRVE, ["approve"], "primary"],
+      [GEONET, ["approve"], "heavy"],
+    ]);
+    const [irve] = preview.feeds;
+    expect(irve?.description).toMatchObject({
+      terms: { licence: "etalab-2.0" },
+      destinations: ["proxy.transport.data.gouv.fr", "www.data.gouv.fr"],
+    });
+
+    const request = { ...WHO, change, expected: preview };
+    const decision = await t.operations.apply(request);
+    expect(decision).toMatchObject({ outcome: "committed", baseRevision: 1, revision: 2, ...WHO });
+    expect(await approvalOf(GEONET)).toMatchObject({ delegated: true, generation: 1 });
+    // Whoever lost the answer asks again, or asks what became of it: nothing happens twice.
+    expect(await t.operations.apply(request)).toEqual(decision);
+    expect(await t.operations.decision(preview.digest)).toEqual(decision);
+    expect(await revision()).toBe(2);
+    expect(await t.operations.decision("0".repeat(64))).toBeUndefined();
+  });
+
+  it("made against a state another one replaced is refused, also where that state is back", async () => {
+    t = await testInstance();
+    const mine = { feeds: { [IRVE]: {} } };
+    const theirs = { feeds: { [MINETUR]: {} } };
+    const [a, b] = [await t.operations.preview(mine), await t.operations.preview(theirs)];
+    await t.operations.apply({ ...WHO, change: theirs, expected: b });
+    await expect(t.operations.apply({ ...WHO, change: mine, expected: a })).rejects.toThrow(
+      StalePreview,
+    );
+    // A to B to A: everything looks as it did when it was previewed, and it is not.
+    await t.apply({ feeds: { [MINETUR]: null } });
+    await expect(t.operations.apply({ ...WHO, change: mine, expected: a })).rejects.toThrow(
+      "the instance is at revision 3, not 1",
+    );
+    expect(await approvalOf(IRVE)).toBeUndefined();
+  });
+
+  it("is held to what was previewed, not to what the caller says it was", async () => {
+    t = await testInstance();
+    const preview = await t.operations.preview({ feeds: { [IRVE]: {} } });
+    const more = { feeds: { [IRVE]: {}, [MINETUR]: {} } };
+    await expect(t.operations.apply({ ...WHO, change: more, expected: preview })).rejects.toThrow(
+      "comes to something else",
+    );
+    const sneaky = { feeds: { [IRVE]: { url: "https://elsewhere.example" } } } as never;
+    await expect(t.operations.preview(sneaky)).rejects.toThrow(InvalidChange);
+    expect(await revision()).toBe(1);
+  });
+
+  it("names a feed that is none, and credentials by name alone", async () => {
+    t = await testInstance();
+    const { blockers } = await t.operations.preview({ feeds: { "fr-irve-chargin": {} } });
+    expect(blockers).toMatchObject([{ code: "unknown_feed", feed: "fr-irve-chargin" }]);
+  });
+
+  it("only sets a feed's settings without approving it again", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["redistribute"] });
+    const change = { feeds: { [IRVE]: { cadence: { status: 900 }, approve: false as const } } };
+    const preview = await t.operations.preview(change);
+    expect(preview.feeds).toMatchObject([{ id: IRVE, actions: ["wait"] }]);
+    await t.operations.apply({ ...WHO, change, expected: preview });
+    expect(await approvalOf(IRVE)).toMatchObject({ review: null });
+  });
+});
+
+describe("settings", () => {
+  it("move an interval without touching how the feed is read, and show the gap it leaves", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const was = await approvalOf(IRVE);
+    const preview = await t.operations.preview({
+      feeds: { [IRVE]: { cadence: { status: 7200 } } },
+    });
+    expect(preview.feeds).toMatchObject([
+      { id: IRVE, actions: ["reschedule"], interval: { was: 600, now: 7200, gapSec: 3600 } },
+    ]);
+    await t.apply({ feeds: { [IRVE]: { cadence: { status: 900 } } } });
+    const now = await approvalOf(IRVE);
+    expect(now).toMatchObject({
+      epoch: was!.epoch,
+      review: was!.review,
+      generation: was!.generation,
+      execution: was!.execution,
+    });
+    expect(now?.schedule).toContain("status=900");
+    await t.apply({ feeds: { [IRVE]: { cadence: { status: null } } } });
+    expect((await approvalOf(IRVE))?.schedule).toBe(was?.schedule);
+  });
+
+  it("never ask a publisher for more than the catalogue does", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const refused = async (feed: object) =>
+      (await t.operations.preview({ feeds: { [IRVE]: feed } })).blockers;
+    expect(await refused({ cadence: { status: 60 } })).toMatchObject([
+      { code: "setting", message: expect.stringContaining("every 600 s at most, not every 60 s") },
+    ]);
+    expect(await refused({ cadence: { prices: 900 } })).toMatchObject([{ code: "setting" }]);
+    expect(await refused({ cadence: { status: 901 } })).toMatchObject([{ code: "setting" }]);
+    expect(await refused({ cadence: { status: 660 } })).toEqual([]);
+  });
+
+  it("that a feed was not qualified with ask for its qualification", async () => {
+    t = await testInstance();
+    const { blockers } = await t.operations.preview({
+      feeds: { [PARKREG]: { cadence: { main: 86_700 } } },
+    });
+    expect(blockers).toMatchObject([
+      { code: "requalify", message: expect.stringContaining("requires qualification") },
+    ]);
+  });
+
+  it("pause a feed at once, void its work, and let it go on under the same approval", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const paused = await t.operations.pause([IRVE], true, WHO);
+    expect(paused.outcome).toBe("committed");
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: "paused", generation: 2 });
+    expect((await readRoleView(t.ctx, "primary")).plan.bulk).toEqual([]);
+    await t.operations.pause([IRVE], false, WHO);
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: null, epoch: 0, generation: 2 });
+    await expect(t.operations.pause([MINETUR], true, WHO)).rejects.toThrow("not selected");
+  });
+});
+
+describe("a publisher's release", () => {
+  const withdrawal = (digest: string) => ({
+    digest,
+    reason: "reads prices wrong",
+    at: "2027-01-01T00:00:00Z",
+  });
+  const irveFile = "feeds/charging/fr.jsonc";
+  const slower = {
+    [irveFile]: CATALOGUE[irveFile]!.replace('"cadenceSec": 600', '"cadenceSec": 900'),
+  };
+
+  it("is staged by an import, and installs nothing", async () => {
+    t = await testInstance();
+    const release = testRelease(2, { files: slower });
+    const intake = await t.operations.import(await t.publisher.publish(release), WHO);
+    expect(intake).toMatchObject({
+      publisher: "Test importers",
+      release: { sequence: 2, digest: release.digest },
+      withdrawn: [],
+    });
+    expect(await t.operations.status()).toMatchObject({
+      revision: 1,
+      release: { sequence: 1 },
+      staged: { sequence: 2, publisher: "Test importers" },
+      trust: { current: true },
+    });
+  });
+
+  it("with data alone needs no approval of code, and moves only the feeds it changes", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const before = [await approvalOf(IRVE), await approvalOf(MINETUR)];
+    const release = testRelease(2, { files: slower });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = { release: { digest: release.digest } };
+    const preview = await t.operations.preview(change);
+    expect(preview.release).toMatchObject({ kind: "data", code: [], families: [] });
+    expect(preview.feeds).toMatchObject([{ id: IRVE, actions: ["reschedule"] }]);
+    await t.apply(change);
+    const after = [await approvalOf(IRVE), await approvalOf(MINETUR)];
+    expect(after[0]).toMatchObject({ generation: before[0]!.generation });
+    expect(after[1]).toEqual(before[1]);
+  });
+
+  it("with code is refused until its publisher and every digest are approved", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const minetur = await approvalOf(MINETUR);
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = { release: { digest: release.digest } };
+    const preview = await t.operations.preview(change);
+    expect(preview.release).toMatchObject({
+      kind: "code",
+      families: ["charging/irve"],
+      code: [{ family: "charging/irve" }],
+    });
+    expect(preview.feeds).toMatchObject([{ id: IRVE, actions: ["replace"] }]);
+    const digests = preview.release!.code.map(({ digest }) => digest);
+    for (const code of [
+      undefined,
+      { publisher: "Somebody else", digests },
+      { publisher: "Test importers", digests: ["0".repeat(64)] },
+    ]) {
+      const refused = await t.operations.apply({
+        ...WHO,
+        change,
+        expected: preview,
+        ...(code ? { code } : {}),
+      });
+      expect(refused.outcome).toBe("refused");
+      expect(blockersOf(refused)).toMatchObject([{ code: "code_approval" }]);
+    }
+    expect((await t.operations.status()).release?.sequence).toBe(1);
+
+    const done = await t.apply(change);
+    expect(done).toMatchObject({ outcome: "committed", action: "update" });
+    // Only what reads IRVE changed: the other feed's work goes on under what it was admitted with.
+    expect(await approvalOf(IRVE)).toMatchObject({ generation: 2 });
+    expect(await approvalOf(MINETUR)).toEqual(minetur);
+  });
+
+  it("with both is one decision, and says so", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const moved = CATALOGUE[irveFile]!.replace("?include_origin=1", "?include_origin=1&v=2");
+    const release = testRelease(2, {
+      readers: readers({ irve: irveReader("irve 2") }),
+      files: { [irveFile]: moved },
+    });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = { release: { digest: release.digest }, feeds: { [IRVE]: {} } };
+    const preview = await t.operations.preview(change);
+    expect(preview.release?.kind).toBe("both");
+    // Another request is another scope: the old approval ends, and the new one is given with it.
+    expect(preview.feeds[0]?.changes?.map(({ field }) => field)).toEqual(["resources.status.from"]);
+    await t.apply(change);
+    expect(await approvalOf(IRVE)).toMatchObject({ epoch: 1, review: expect.any(String) });
+    // Without naming the feed, the same update would have left it waiting for a review.
+  });
+
+  it("that says another thing than was signed is refused whole", async () => {
+    t = await testInstance();
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    const bundle = await t.publisher.publish(release);
+    const swapped = new Map(bundle.content);
+    const digest = [...swapped].find(([, data]) => data.equals(Buffer.from("irve 2")))![0];
+    swapped.set(digest, Buffer.from("irve 3"));
+    await expect(t.operations.import({ ...bundle, content: swapped }, WHO)).rejects.toThrow(
+      "importers/charging-irve.mjs is not the bytes",
+    );
+    swapped.delete(digest);
+    await expect(t.operations.import({ ...bundle, content: swapped }, WHO)).rejects.toThrow(
+      "the bundle lacks importers/charging-irve.mjs",
+    );
+    const other = testRelease(2, { readers: readers({ irve: irveReader("irve 4") }) });
+    const forged = new Map([...bundle.targets, ["releases/2.json", other.bytes] as const]);
+    await expect(t.operations.import({ ...bundle, targets: forged }, WHO)).rejects.toThrow(
+      "the manifest of release 2 is not the bytes",
+    );
+    expect((await t.operations.status()).staged).toBeUndefined();
+  });
+
+  it("is no update once it is older, and comes back only as a deliberate downgrade", async () => {
+    t = await testInstance();
+    const [two, three] = [testRelease(2, { files: slower }), testRelease(3)];
+    const first = await t.publisher.publish(two);
+    const second = await t.publisher.publish(three, { previous: first });
+    await t.operations.import(second, WHO);
+    await t.apply({ release: { digest: three.digest } });
+    // The older bundle proves nothing new, but what it holds is still on offer: it is taken in.
+    await t.operations.import(first, WHO);
+    const change = { release: { digest: two.digest } };
+    expect((await t.operations.preview(change)).blockers).toMatchObject([
+      { code: "older_release" },
+    ]);
+    expect((await t.apply(change)).outcome).toBe("refused");
+    const back = { release: { digest: two.digest, downgrade: true as const } };
+    expect(await t.apply(back)).toMatchObject({ outcome: "committed", action: "rollback" });
+
+    // Without a current word of the publisher nobody can tell whether it still stands by it.
+    await t.apply({ release: { digest: three.digest } });
+    await t.sql`UPDATE conditions.importer_trust SET expires_at = now() - interval '1 day'
+                 WHERE name = 'timestamp'`;
+    expect((await t.operations.preview(back)).blockers).toMatchObject([{ code: "trust_expired" }]);
+  });
+
+  it("whose importer is withdrawn stops its consumers at once, and nothing else", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    const bundle = await t.publisher.publish(release);
+    await t.operations.import(bundle, WHO);
+    await t.apply({ release: { digest: release.digest } });
+    const irve = release.manifest.artifacts.find((a) => a.family === "charging/irve")!;
+    const notice = await t.publisher.publish(undefined, {
+      previous: bundle,
+      withdraw: [withdrawal(irve.digest)],
+    });
+    // The publisher's word alone is enough: no release comes with it.
+    const word = { ...notice, content: new Map() };
+    expect(await t.operations.import(word, WHO)).toMatchObject({
+      withdrawn: [irve.digest],
+      blocked: [IRVE],
+    });
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: "withdrawn" });
+    expect(await approvalOf(MINETUR)).toMatchObject({ blocked: null });
+    expect((await readRoleView(t.ctx, "primary")).plan.bulk.map(({ id }) => id)).toEqual([MINETUR]);
+    expect((await t.operations.status()).decisions[0]).toMatchObject({
+      actor: "publisher:Test importers",
+      action: "withdraw",
+      outcome: "restricted",
+    });
+    // Neither an edit, nor the very release again, brings it back.
+    await t.operations.pause([IRVE], false, WHO);
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: "withdrawn" });
+    const forward = testRelease(3, { readers: readers({ irve: irveReader("irve 3") }) });
+    await t.operations.import(await t.publisher.publish(forward, { previous: notice }), WHO);
+    await t.apply({ release: { digest: forward.digest } });
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: null });
+    const back = await t.operations.rollback();
+    expect((await t.operations.preview(back)).blockers.map(({ code }) => code)).toContain(
+      "withdrawn",
+    );
+  });
+
+  it("for another platform alone leaves the feeds it reads out, by name", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const platform = process.arch === "arm64" ? "linux-x64-static" : "linux-arm64-static";
+    const native = { ...irveReader("irve native"), platform } as const;
+    const release = testRelease(2, { readers: readers({ irve: native }) });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const { blockers } = await t.operations.preview({ release: { digest: release.digest } });
+    expect(blockers).toMatchObject([
+      { code: "no_importer", feed: IRVE, message: expect.stringContaining("is native") },
+    ]);
+  });
+
+  it("is believed from the database only under the instance's own seal", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    await t.sql`UPDATE conditions.importer_release SET attestation_ciphertext = '\\x00'`;
+    const { report, plan } = await readRoleView(t.ctx, "heavy");
+    expect(plan.bulk).toEqual([]);
+    expect(report).toEqual({});
+    // Another process, whose image is another one, runs nothing it cannot trace back.
+    const elsewhere = { ...t.ctx, image: t.placed(testRelease(9)) };
+    const view = await readRoleView(elsewhere, "primary");
+    expect(view.plan.bulk).toEqual([]);
+    expect(view.report.halted).toContain("that anyone vouches for");
+    await t.operations.repair(WHO);
+    expect((await readRoleView(elsewhere, "primary")).plan.bulk.map(({ id }) => id)).toEqual([
+      IRVE,
+    ]);
+  });
+
+  it("is kept while it is installed, staged, the one before or at work somewhere, and no longer", async () => {
+    t = await testInstance();
+    const held = async () =>
+      (await t.sql`SELECT sequence FROM conditions.importer_release ORDER BY sequence`).map(
+        (r) => r["sequence"],
+      );
+    const contents = async () =>
+      Number((await t.sql`SELECT count(*) AS n FROM conditions.release_content`)[0]!["n"]);
+    const start = await contents();
+    let previous = await t.publisher.publish(
+      testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) }),
+    );
+    for (const sequence of [2, 3, 4]) {
+      if (sequence > 2) {
+        previous = await t.publisher.publish(
+          testRelease(sequence, { readers: readers({ irve: irveReader(`irve ${sequence}`) }) }),
+          { previous },
+        );
+      }
+      const { release } = await t.operations.import(previous, WHO);
+      if (sequence === 3) {
+        // A process still runs the first release, which would be dropped otherwise.
+        const first = (await t.operations.status()).previous!.digest;
+        await t.hold("heavy");
+        await t.sql`UPDATE conditions.ingest_role_lease SET release = ${first}`;
+      }
+      await t.apply({ release: { digest: release!.digest } });
+    }
+    expect(await held()).toEqual([1, 3, 4]);
+    await t.release("heavy");
+    const last = testRelease(5, { readers: readers({ irve: irveReader("irve 5") }) });
+    await t.operations.import(await t.publisher.publish(last, { previous }), WHO);
+    await t.approve(MINETUR);
+    expect(await held()).toEqual([3, 4, 5]);
+    // Each release brought a manifest and one reader; everything else is stored once.
+    expect(await contents()).toBe(start + 2 + 2);
+  });
+});
+
+describe("state its reader keeps", () => {
+  const keep = (version: number) => t.sql`
+    INSERT INTO conditions.importer_checkpoint
+      (source_id, scope, version, revision, as_of, coverage, importer, data)
+    VALUES (${GEONET}, 'source', ${version}, 7, '2027-01-01T00:00:00Z', '{}', 'test', 'x')
+    ON CONFLICT (source_id, scope) DO UPDATE SET version = excluded.version`;
+  const withState = (sequence: number, state: { version: number; reads: number[] }) =>
+    testRelease(sequence, {
+      readers: readers({ geonet: geonetReader(`geonet ${sequence}`, state) }),
+    });
+
+  it("refuses a release that could not go on from it, and says what would", async () => {
+    t = await testInstance({ image: withState(3, { version: 2, reads: [1, 2] }) });
+    await t.approve(GEONET);
+    await keep(2);
+    const older = withState(2, { version: 1, reads: [1] });
+    const newest = withState(4, { version: 2, reads: [2] });
+    const first = await t.publisher.publish(older);
+    await t.operations.import(first, WHO);
+    const back = { release: { digest: older.digest, downgrade: true as const } };
+    const decision = await t.apply(back);
+    expect(decision.outcome).toBe("refused");
+    expect(blockersOf(decision)).toMatchObject([
+      {
+        code: "state_unreadable",
+        message: `${GEONET} keeps a state of version 2 (of 2027-01-01T00:00:00.000Z), and release 2 reads version 1`,
+        remedy: `install a release that reads version 2, or pause ${GEONET} first`,
+      },
+    ]);
+    // What the remedy says works, and the state is left as it is.
+    await t.operations.pause([GEONET], true, WHO);
+    expect((await t.apply(back)).outcome).toBe("committed");
+    await t.operations.import(await t.publisher.publish(newest, { previous: first }), WHO);
+    await t.apply({ release: { digest: newest.digest } });
+    await t.operations.pause([GEONET], false, WHO);
+    expect((await t.operations.status()).feeds).toMatchObject([{ id: GEONET, approved: true }]);
+    expect(await t.sql`SELECT version, revision::int FROM conditions.importer_checkpoint`).toEqual([
+      { version: 2, revision: 7 },
+    ]);
+  });
+
+  it("is not moved to a version the installed release could not read back", async () => {
+    t = await testInstance({ image: withState(1, { version: 1, reads: [1] }) });
+    await t.approve(GEONET);
+    const jump = withState(2, { version: 2, reads: [1, 2] });
+    await t.operations.import(await t.publisher.publish(jump), WHO);
+    expect(
+      (await t.operations.preview({ release: { digest: jump.digest } })).blockers,
+    ).toMatchObject([
+      {
+        code: "no_way_back",
+        remedy: expect.stringContaining("reads version 2 and still writes 1 first"),
+      },
+    ]);
+  });
+});
+
+describe("an image", () => {
+  const irveFile = "feeds/charging/fr.jsonc";
+
+  it("with a newer release installs it at the next start, by the same rules, unless it is pinned", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const terms = CATALOGUE[irveFile]!.replace('"etalab-2.0"', '"ODbL-1.0"');
+    const next = { ...t.ctx, image: t.placed(testRelease(2, { files: { [irveFile]: terms } })) };
+    await t.apply({ release: { pinned: true } });
+    await settleInstance(next);
+    expect((await t.operations.status()).release).toMatchObject({ sequence: 1, pinned: true });
+    await t.apply({ release: { pinned: false } });
+    await settleInstance(next);
+    const status = await new InstanceOperations(next).status();
+    expect(status.release).toMatchObject({ sequence: 2, origin: "image" });
+    // It grants nothing: the feed whose terms changed waits for a review of them.
+    expect(status.feeds.map(({ id, approved }) => [id, approved])).toEqual([
+      [MINETUR, true],
+      [IRVE, false],
+    ]);
+    // The image before it, started again, does not take the instance back.
+    await settleInstance(t.ctx);
+    expect((await t.operations.status()).release?.sequence).toBe(2);
+  });
+
+  it("whose release cannot take over leaves the one before at work, and says so once", async () => {
+    const state = (sequence: number, version: number) =>
+      testRelease(sequence, {
+        readers: readers({
+          geonet: geonetReader(`geonet ${sequence}`, { version, reads: [version] }),
+        }),
+      });
+    t = await testInstance({ image: state(1, 1) });
+    await t.approve(GEONET);
+    await t.sql`
+      INSERT INTO conditions.importer_checkpoint
+        (source_id, scope, version, revision, as_of, coverage, importer, data)
+      VALUES (${GEONET}, 'source', 1, 1, now(), '{}', 'test', 'x')`;
+    const next = { ...t.ctx, image: t.placed(state(2, 2)) };
+    await settleInstance(next);
+    await settleInstance(next);
+    const { release, decisions } = await new InstanceOperations(next).status();
+    expect(release?.sequence).toBe(1);
+    const refused = decisions.filter(({ outcome }) => outcome === "refused");
+    expect(refused).toHaveLength(1);
+    expect(blockersOf(refused[0]!).map(({ code }) => code)).toContain("state_unreadable");
+    // The older release runs from the database: this image does not carry its readers.
+    expect((await readRoleView(next, "primary")).plan.bulk.map(({ id }) => id)).toEqual([GEONET]);
+  });
+});
+
+describe("the configuration as a file", () => {
+  it("brings another instance to the same choices, and none of its approvals", async () => {
+    t = await testInstance();
+    await t.apply({
+      feeds: { [IRVE]: { cadence: { status: 900 } }, [GEONET]: { role: "heavy" } },
+      release: { pinned: true },
+    });
+    const file = await t.operations.export();
+    expect(file).toMatchObject({
+      instance: "test.example.org",
+      release: { sequence: 1, pinned: true },
+      feeds: { [IRVE]: { cadence: { status: 900 } }, [GEONET]: { role: "heavy" } },
+    });
+    // Here it changes nothing, and after a change it goes back.
+    const same = await t.operations.preview(await t.operations.changeOf(file));
+    expect([same.feeds, same.blockers]).toEqual([[], []]);
+    await t.apply({ feeds: { [MINETUR]: {}, [GEONET]: null } });
+    const back = await t.operations.preview(await t.operations.changeOf(file));
+    expect(back.feeds.map(({ id, actions }) => [id, actions])).toEqual([
+      [MINETUR, ["end"]],
+      [GEONET, ["wait"]],
+    ]);
+
+    const other = { ...t.ctx, instanceId: "other.example.org" };
+    await t.sql`TRUNCATE conditions.source_approval, conditions.feed_setting`;
+    const elsewhere = new InstanceOperations(other);
+    const preview = await elsewhere.preview(await elsewhere.changeOf(file));
+    expect(preview.feeds.map(({ id, actions }) => [id, actions])).toEqual([
+      [IRVE, ["wait"]],
+      [GEONET, ["wait"]],
+    ]);
+  });
+
+  it("can define a feed of its own, within what the release established", async () => {
+    t = await testInstance();
+    const { feeds } = JSON.parse(
+      CATALOGUE["feeds/fuel/es.jsonc"]!.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"),
+    ) as { feeds: Record<string, unknown>[] };
+    const definition = { ...feeds[0], operator: "mirror", name: "A mirror" };
+    const own = { domain: "fuel", region: "es", definition };
+    const id = t.operations.localId(own);
+    expect(id).toBe("es-mirror-fuel");
+    const change = { local: { [id]: own }, feeds: { [id]: {} } };
+    expect((await t.operations.preview(change)).feeds).toMatchObject([
+      { id, actions: ["approve"] },
+    ]);
+    await t.apply(change);
+    expect((await readRoleView(t.ctx, "primary")).plan.bulk.map((feed) => feed.id)).toEqual([id]);
+    await expect(t.operations.preview({ local: { "es-other-fuel": own } })).rejects.toThrow(
+      "is that of es-mirror-fuel",
+    );
+    await t.apply({ local: { [id]: null }, feeds: { [id]: null } });
+    expect(await approvalOf(id)).toMatchObject({ review: null });
+
+    // One that holds a secret is refused before anything shows, records or stores it.
+    const before = await everything();
+    const keyed = {
+      ...own,
+      definition: {
+        ...definition,
+        endpoints: {
+          main: { url: "https://mirror.example.test/x?key=hunter-51a9", cadenceSec: 1800 },
+        },
+      },
+    };
+    const file = { ...(await t.operations.export()), local: [keyed] };
+    for (const refused of [
+      t.operations.preview({ local: { [id]: keyed } }),
+      t.operations.changeOf(file).then((given) => t.operations.preview(given)),
+    ]) {
+      await expect(refused).rejects.toThrow(/holds a secret at endpoints\.main\.url/);
+      await expect(refused).rejects.not.toThrow(/hunter/);
+    }
+    expect(await everything()).toBe(before);
+  });
+});

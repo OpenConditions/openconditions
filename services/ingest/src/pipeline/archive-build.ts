@@ -77,6 +77,19 @@ async function* polledPages(
   }
 }
 
+/** What the last night's files take, which tonight's take again beside them; 0 before the first. */
+export async function lastArchiveBytes(dir = archiveDir()): Promise<number> {
+  const sizes = await Promise.all(
+    ARCHIVE_CLASSES.map((cls) =>
+      stat(path.join(dir, latestArchiveFileName(cls))).then(
+        ({ size }) => size,
+        () => 0,
+      ),
+    ),
+  );
+  return sizes.reduce((sum, size) => sum + size, 0);
+}
+
 const DATED_ARCHIVE = /^archive-(situation|feature|offer|observation)-\d{4}-\d{2}-\d{2}\.parquet$/;
 
 /** Something that has to leave the kept files: an erased record, or a source withheld since. */

@@ -1,6 +1,6 @@
 import { coreLog } from "@openconditions/core";
 import type { Cell } from "./catalog/cells.js";
-import type { Env } from "./catalog/credentials.js";
+import type { CredentialValues } from "./catalog/credentials.js";
 import { feedEndpoint, referencesCredential, resolveFeedTemplate } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { digestPayload, type PayloadDigest } from "./digest.js";
@@ -392,7 +392,7 @@ async function fetchOrDefer(
 export function requestInit(
   feed: CatalogFeed,
   role: string,
-  env: Env,
+  credentials: CredentialValues,
   cell?: Cell,
   at?: number,
 ): RequestInit | undefined {
@@ -401,7 +401,7 @@ export function requestInit(
     ? Object.fromEntries(
         Object.entries(endpoint.headers).map(([k, v]) => [
           k,
-          resolveFeedTemplate(feed, v, env, cell, at),
+          resolveFeedTemplate(feed, v, credentials, cell, at),
         ]),
       )
     : undefined;
@@ -410,7 +410,7 @@ export function requestInit(
     method: "POST",
     body:
       endpoint.body !== undefined
-        ? resolveFeedTemplate(feed, endpoint.body, env, cell, at)
+        ? resolveFeedTemplate(feed, endpoint.body, credentials, cell, at)
         : undefined,
     headers,
   };
@@ -424,13 +424,13 @@ export function requestInit(
 export function followedInit(
   feed: CatalogFeed,
   role: string,
-  env: Env,
+  credentials: CredentialValues,
   cell?: Cell,
   at?: number,
 ): RequestInit | undefined {
   const entries = Object.entries(feedEndpoint(feed, role).headers ?? {})
     .filter(([, template]) => !referencesCredential(template))
-    .map(([name, template]) => [name, resolveFeedTemplate(feed, template, env, cell, at)]);
+    .map(([name, template]) => [name, resolveFeedTemplate(feed, template, credentials, cell, at)]);
   return entries.length > 0 ? { headers: Object.fromEntries(entries) } : undefined;
 }
 

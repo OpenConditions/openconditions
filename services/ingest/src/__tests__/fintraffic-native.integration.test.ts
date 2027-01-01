@@ -1,12 +1,10 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { previewAcquisition } from "../acquisition/approvals.js";
-import { requiredReview } from "../acquisition/plan.js";
-import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
 import { createImporterRunner } from "../importers/runner.js";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
 import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
+import { decider } from "./helpers/decisions.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -367,13 +365,8 @@ describe("updateFintrafficNativeBaselines", () => {
   });
 
   it("refreshes a feed a worker polls as one the primary polls itself", async () => {
-    const reviewed = reviewableFeeds(REPO_CATALOG, "test.example.org").get("fi-fintraffic-flow")!;
-    const entry = `fi-fintraffic-flow@${requiredReview(undefined, reviewed.fingerprint)}`;
-    const selection = readSelection(REPO_CATALOG, "test.example.org", {
-      OPENCONDITIONS_INGEST_FEEDS: entry,
-      OPENCONDITIONS_INGEST_WORKER_FEEDS: "fi-fintraffic-flow",
-    });
-    const { plan } = await previewAcquisition(sql, selection);
+    const selected = { "fi-fintraffic-flow": { role: "heavy" as const } };
+    const { plan } = await decider(sql).preview(REPO_CATALOG, selected);
     expect(plan.bulk).toEqual([]);
     const [delegated] = plan.baseline;
     await sql`DELETE FROM conditions.sensor_baseline`;

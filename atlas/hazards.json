@@ -12,7 +12,7 @@
           "endpoints": {
             "alerts": {
               "url": "https://ssl.smn.gob.ar/CAP/AR.php",
-              "smnRss": "ar",
+              "plan": "ar",
               "cadenceSec": 180
             }
           },
@@ -46,7 +46,7 @@
           "endpoints": {
             "alerts": {
               "url": "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml",
-              "smnRss": "acp",
+              "plan": "acp",
               "cadenceSec": 180
             }
           },
@@ -998,18 +998,18 @@
         "eumetsat": {
           "client_id": {
             "title": "EUMETSAT Data Store login (OAuth2 client)",
-            "description": "The public OAuth2 client of EUMETSAT's command-line login; leave the default. The account itself is logged in on the server, not set here: run `node dist/feed-auth.js login eumetsat` in the ingest container (`docker compose exec -it ingest node dist/feed-auth.js login eumetsat`), open the URL it prints, log in, and paste the authorization code the page shows; the code lapses within minutes. The service then renews the login itself (the access token every 8 hours, each renewal replacing the 30-day refresh token). `node dist/feed-auth.js status` shows whether a login is stored and when it was last renewed; a feed whose login is missing or was refused fails with an error naming the command.",
+            "description": "The public OAuth2 client of EUMETSAT's command-line login; leave the default. The account itself is logged in on the server, not set here: run `instance login eumetsat` in the ingest container (`docker compose exec ingest node dist/instance.js login eumetsat --reason \"<why>\"`), open the URL it prints, log in, and paste the authorization code the page shows; the code lapses within minutes. The service then renews the login itself (the access token every 8 hours, each renewal replacing the 30-day refresh token). `instance credentials eumetsat` shows whether a login is stored and when it was last renewed. Feeds whose login is missing or was refused are not polled until it is repeated.",
             "setup": {
               "url": "https://user.eumetsat.int/",
               "urlLabel": "EUMETSAT User Portal",
               "steps": [
                 "Register a free account at user.eumetsat.int (EUMETSAT User Portal).",
                 "Under 'My data licences', request 'Meteosat > 1 hr latency & Metop, Copernicus data & Third party data'; it is free and takes effect after logging in again.",
-                "On the server, run `docker compose exec -it ingest node dist/feed-auth.js login eumetsat` (the compose service is `openconditions-ingest` under OpenMapX), open the URL it prints, log in with the account, and paste the authorization code the page shows into the prompt at once.",
-                "Check with `docker compose exec ingest node dist/feed-auth.js status`."
+                "On the server, run `docker compose exec ingest node dist/instance.js login eumetsat --reason \"<why>\"` (the compose service is `openconditions-ingest` under OpenMapX), open the URL it prints, log in with the account, and paste the authorization code the page shows into the prompt at once.",
+                "Check with `docker compose exec ingest node dist/instance.js credentials eumetsat`."
               ],
               "cost": "Free: the Data Store allows 40 requests a second and 15 parallel connections.",
-              "notes": "The legacy API key (consumer key and secret from api.eumetsat.int/api-key) does not work: licensed Copernicus data answers it with 403 'Copernicus license required'. A refresh token obtained elsewhere can be stored instead with `node dist/feed-auth.js import eumetsat`, which reads it from stdin (`docker compose exec -T ingest node dist/feed-auth.js import eumetsat < token-file`). If the service is stopped for 30 days the login lapses and must be repeated."
+              "notes": "The legacy API key (consumer key and secret from api.eumetsat.int/api-key) does not work: licensed Copernicus data answers it with 403 'Copernicus license required'. A refresh token obtained elsewhere can be stored instead with `instance login import eumetsat`, which reads it from stdin (`docker compose exec -T ingest node dist/instance.js login import eumetsat --reason \"<why>\" < token-file`). If the service is stopped for 30 days the login lapses and must be repeated."
             },
             "default": "api-public-auth-code"
           }
@@ -1027,7 +1027,7 @@
       "endpoints": {
         "alerts": {
           "url": "https://ssl.smn.gob.ar/CAP/AR.php",
-          "smnRss": "ar",
+          "plan": "ar",
           "cadenceSec": 180
         }
       },
@@ -1060,9 +1060,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1090,7 +1090,7 @@
       "endpoints": {
         "alerts": {
           "url": "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml",
-          "smnRss": "acp",
+          "plan": "acp",
           "cadenceSec": 180
         }
       },
@@ -1127,9 +1127,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1193,9 +1193,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1275,9 +1275,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1366,9 +1366,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1526,9 +1526,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1603,9 +1603,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1678,9 +1678,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1749,9 +1749,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1845,9 +1845,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1912,9 +1912,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -1980,9 +1980,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2047,9 +2047,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2104,9 +2104,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2162,9 +2162,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2241,9 +2241,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2327,9 +2327,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2420,9 +2420,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2496,9 +2496,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {

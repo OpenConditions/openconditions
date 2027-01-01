@@ -6,12 +6,10 @@ import type { TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { commitAcquisition } from "../acquisition/approvals.js";
-import { requiredReview } from "../acquisition/plan.js";
-import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
+import { decider, type Selected } from "./helpers/decisions.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
@@ -21,7 +19,6 @@ import { situationDraft, writeSituations } from "./helpers/situations.js";
  * release does both.
  */
 const FEED = "fi-digitraffic-events";
-const INSTANCE = "test.example.org";
 const TOKEN = "operator-token-of-at-least-32-characters";
 
 let db: TestDatabase;
@@ -30,7 +27,7 @@ let app: ReturnType<typeof Fastify>;
 let catalog: Catalog;
 
 beforeAll(async () => {
-  catalog = await loadIngestCatalog({});
+  catalog = loadCheckoutCatalog();
   db = await startOutboxDatabase("retired-rights.integration.test.ts");
   sql = db.sql;
   app = Fastify();
@@ -42,11 +39,7 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
-const start = (release: Catalog, selection: string) =>
-  commitAcquisition(
-    sql,
-    readSelection(release, INSTANCE, { OPENCONDITIONS_INGEST_FEEDS: selection }),
-  );
+const start = (release: Catalog, selected: Selected) => decider(sql).select(release, selected);
 
 const served = async (headers = {}) => {
   const res = await app.inject({ url: `/situations?source=${FEED}`, headers });
@@ -59,15 +52,13 @@ const shared = async () => {
 };
 
 it("keeps a paused feed's records, and applies a restriction that comes with its disabling at once", async () => {
-  const review = reviewableFeeds(catalog, INSTANCE).get(FEED)!;
-  const entry = `${FEED}@${requiredReview(undefined, review.fingerprint)}`;
-  expect((await start(catalog, entry)).bulk.map((f) => f.id)).toEqual([FEED]);
+  expect((await start(catalog, { [FEED]: {} })).bulk.map((f) => f.id)).toEqual([FEED]);
   await writeSituations(sql, FEED, [situationDraft("S1", {}, FEED)]);
   expect([await served(), await served(operator)]).toEqual([1, 1]);
   expect(await shared()).toEqual(["create"]);
 
   // Deselected: nothing more is asked for, and what is stored stays as it was.
-  expect((await start(catalog, "")).bulk).toEqual([]);
+  expect((await start(catalog, {})).bulk).toEqual([]);
   expect([await served(), await served(operator)]).toEqual([1, 1]);
   expect((await reconcileFederation(sql)).journalled).toBe(0);
   expect(await shared()).toEqual(["create"]);
@@ -85,7 +76,7 @@ it("keeps a paused feed's records, and applies a restriction that comes with its
       sources: catalog.sources.filter((f) => f.id !== FEED),
       disabled: [...catalog.disabled, retired],
     },
-    entry,
+    { [FEED]: {} },
   );
   const [row] = await sql<
     { active: boolean; restricted: boolean; rights: { redistribution: boolean } }[]

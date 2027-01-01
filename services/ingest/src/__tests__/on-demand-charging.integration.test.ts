@@ -12,6 +12,7 @@ import { registerScope } from "../api/scope.js";
 import { approveFeed, testAuthority } from "./helpers/authority.js";
 import { canonicalOf, north } from "./helpers/canonical.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { heldFor } from "./helpers/credentials.js";
 import { fakeLookup } from "./helpers/on-demand.js";
 import { getFeatures, useOnDemandApi } from "./helpers/on-demand-api.js";
 
@@ -67,7 +68,7 @@ const api = useOnDemandApi({
   fetch: upstream,
   feeds: [osmCharging],
   stored: [ocmCharging, ocpdb, ndw],
-  env: {},
+  credentials: {},
 });
 const read = (operator: boolean) => api.get(READ, operator);
 
@@ -221,7 +222,7 @@ describe("on-demand charging", () => {
         impersonation: { client, lookup: fakeLookup },
         deadlineMs: 10_000,
         instanceId: "test.local",
-        env: { OCM_CHARGING_API_KEY: "ocm-test-key" },
+        ...heldFor([ocmCharging], { "ocm-charging.api_key": "ocm-test-key" }),
       },
     });
     await ocmApp.ready();

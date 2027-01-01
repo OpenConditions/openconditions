@@ -21,8 +21,10 @@ import {
 } from "@openconditions/contrib-core";
 import { type GeoJsonGeometry, reliabilityLowerBound } from "@openconditions/core";
 import {
+  answerNotFound,
   clientAddressKey,
   isTrustedProxy,
+  requestLog,
   resolveInstanceId,
   secretsKeyFromEnv,
   verifyInstanceId,
@@ -252,12 +254,14 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const proxies = resolveTrustedProxies(env);
 
   const app = Fastify({
-    logger: options.logger ?? true,
+    logger: options.logger ?? requestLog,
     routerOptions: { maxParamLength: RECORD_ID_MAX_BYTES },
     ...(proxies !== undefined
       ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
       : {}),
   });
+
+  app.setNotFoundHandler(answerNotFound);
 
   const attesterLog = app.log.child({ component: "attester" });
   const issuerLog = app.log.child({ component: "issuer" });

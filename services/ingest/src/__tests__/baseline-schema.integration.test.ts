@@ -52,6 +52,7 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   feature_external_ids_idx: "feature",
   feature_id_bytes_idx: "feature",
   feature_id_rights_revoked_idx: "feature",
+  instance_decision_committed_key: "instance_decision",
   observation_latest_series_key: "observation_latest",
   observation_latest_value_money_fuel_price_idx: "observation_latest",
   offer_id_bytes_idx: "offer",
@@ -77,6 +78,23 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
   segment_speed_los_check: {
     table: "segment_speed",
     values: ["free_flow", "heavy", "queuing", "stationary", "blocked", "unknown"],
+  },
+  source_approval_blocked_check: {
+    table: "source_approval",
+    values: ["paused", "withdrawn", "recovering", "unused"],
+  },
+  provider_credential_value_purpose_check: {
+    table: "provider_credential_value",
+    values: ["tls", "token", "request"],
+  },
+  feed_setting_role_check: { table: "feed_setting", values: ["primary", "heavy"] },
+  instance_decision_outcome_check: {
+    table: "instance_decision",
+    values: ["committed", "restricted", "refused"],
+  },
+  importer_trust_name_check: {
+    table: "importer_trust",
+    values: ["root", "timestamp", "snapshot", "targets"],
   },
   segment_speed_confidence_check: { table: "segment_speed", values: ["measured", "estimated"] },
   record_binding_status_check: {
@@ -299,6 +317,7 @@ describe("schema conventions", () => {
         "dispatch_reservation.id",
         "feature.position",
         "federation_outbox.seq",
+        "instance_decision.id",
         "observation_latest.series_id",
         "offer.position",
         "peer_grant.ref",

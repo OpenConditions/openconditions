@@ -15,7 +15,7 @@ The job runs at 03:30 in the process time zone (UTC in the image). It reads all 
 | ------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `OPENCONDITIONS_ARCHIVE_DIR`         | `./data/archive` | Output directory. Compose and OpenMapX set `/data/archive` on the ingest volume. Use a writable filesystem that supports hard links. |
 | `OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS` | `30`             | Number of distinct dates to keep. `0` keeps all dates.                                                                               |
-| `ARCHIVE_CRON`                       | `30 3 * * *`     | Schedule. `off` disables both builds and [erasure rewrites](#erasures).                                                              |
+| `ARCHIVE_CRON`                       | `30 3 * * *`     | Schedule. `off` disables the builds. [Erasures](#erasures) still leave the files kept from earlier nights.                           |
 
 Check the ingest log for four `[archive] wrote` lines and any failures to remove old nights or erased records. A write failure leaves the scheduler running, so `GET /status` cannot confirm a successful export. Check permissions and free space on the primary volume if the build fails.
 

@@ -1,0 +1,165 @@
+import type postgres from "postgres";
+
+type Sql = postgres.Sql | postgres.TransactionSql;
+
+/** The least, the mean and the most of what was looked at. */
+export interface Spread {
+  low: number;
+  mean: number;
+  high: number;
+}
+
+/** Stored series of one property of a source, those about its features apart from those about their components. */
+export interface SeriesCount {
+  property: string;
+  component: boolean;
+  series: number;
+}
+
+/** What this instance's own work and storage say of one source. */
+export interface FeedMeasured {
+  /** The polls it rests on. */
+  polls: number;
+  /** Per poll. */
+  requests?: Spread;
+  receivedBytes?: Spread;
+  /** Per publication, what others wrote meanwhile included. */
+  walBytes?: Spread;
+  durationMs?: Spread;
+  series: readonly SeriesCount[];
+  /** Live features, situations and offers. */
+  records: number;
+  /** Of them, the situations derived from its readings. */
+  derived: number;
+  /** The share of its places within the area the instance is for; absent without either. */
+  insideArea?: number;
+}
+
+/** What a row of each kind takes with its indexes, as the database's own statistics have it. */
+export interface RowBytes {
+  latest?: number;
+  sample?: number;
+  hour?: number;
+  record?: number;
+}
+
+export interface InstanceMeasured {
+  feeds: ReadonlyMap<string, FeedMeasured>;
+  rows: RowBytes;
+  databaseBytes: number;
+}
+
+/** The polls of a source that are looked at: its last ones, and none from longer ago than a week. */
+const POLLS_PER_SOURCE = 300;
+const WINDOW_DAYS = 7;
+
+/** Outcomes of ticks and work that asked and wrote nothing. */
+const NO_POLL = ["running", "superseded", "skipped_overlap", "missing_configuration", "held"];
+
+type SpreadRow = [low: number | null, mean: number | null, high: number | null];
+
+const spreadOf = ([low, mean, high]: SpreadRow): Spread | undefined =>
+  low === null || mean === null || high === null
+    ? undefined
+    : { low: Number(low), mean: Number(mean), high: Number(high) };
+
+/**
+ * Reads what the attempts already say of each source, and counts what is
+ * stored of it. It writes nothing, asks nobody, and looks at a bounded number of
+ * polls however long the instance has run.
+ */
+export async function readMeasured(
+  sql: Sql,
+  ids: readonly string[],
+  area?: readonly [number, number, number, number],
+): Promise<InstanceMeasured> {
+  const list = [...new Set(ids)];
+  const spread = (column: string, where = "true") =>
+    sql.unsafe(
+      `json_build_array(min(a.${column}) FILTER (WHERE ${where}),
+         avg(a.${column}) FILTER (WHERE ${where}), max(a.${column}) FILTER (WHERE ${where}))`,
+    );
+  const attempts = await sql<
+    Record<"requests" | "received" | "wal" | "duration", SpreadRow>[] & { id: string }[]
+  >`
+    SELECT q.id, count(a.id)::int AS polls, ${spread("requests")} AS requests,
+           ${spread("received_bytes")} AS received, ${spread("wal_bytes", "a.published")} AS wal,
+           ${spread("duration_ms")} AS duration
+      FROM unnest(${list}::text[]) AS q(id)
+      LEFT JOIN LATERAL (
+        SELECT * FROM conditions.source_poll_attempt p
+         WHERE p.source = q.id AND p.purpose = 'poll' AND p.outcome <> ALL(${NO_POLL})
+           AND p.attempted_at > now() - make_interval(days => ${WINDOW_DAYS})
+         ORDER BY p.attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) a ON true
+     GROUP BY q.id`;
+  const series = await sql<(SeriesCount & { id: string })[]>`
+    SELECT source_id AS id, property, component_key IS NOT NULL AS component, count(*)::int AS series
+      FROM conditions.observation_latest WHERE source_id = ANY(${list}::text[])
+     GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+  const box = area
+    ? sql`ST_MakeEnvelope(${area[0]}, ${area[1]}, ${area[2]}, ${area[3]}, 4326)`
+    : sql`NULL::geometry`;
+  const records = await sql<
+    { id: string; records: number; derived: number; placed: number; inside: number }[]
+  >`
+    SELECT r.source_id AS id, count(*)::int AS records, count(r.geom)::int AS placed,
+           count(*) FILTER (WHERE r.derived)::int AS derived,
+           count(*) FILTER (WHERE r.geom && ${box})::int AS inside
+      FROM (SELECT source_id, geom, false AS derived FROM conditions.feature
+             WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL
+            UNION ALL
+            SELECT source_id, geom, origin = 'derived' FROM conditions.situation
+             WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL
+            UNION ALL
+            SELECT source_id, NULL, false FROM conditions.offer
+             WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL) r
+     GROUP BY 1`;
+  // A table never analyzed has no row count yet, and so no size of a row.
+  const [sizes] = await sql<(Record<keyof RowBytes, number | null> & { database: string })[]>`
+    WITH RECURSIVE parts AS (
+      SELECT 'conditions.observation'::regclass AS oid
+      UNION ALL SELECT i.inhrelid FROM pg_inherits i JOIN parts p ON i.inhparent = p.oid
+    ), samples AS (
+      SELECT sum(pg_total_relation_size(c.oid)) AS bytes, sum(c.reltuples) AS n
+        FROM parts JOIN pg_class c USING (oid) WHERE c.relkind = 'r' AND c.reltuples > 0
+    ), sized AS (
+      SELECT c.relname, pg_total_relation_size(c.oid) / c.reltuples AS bytes
+        FROM pg_class c
+       WHERE c.relnamespace = 'conditions'::regnamespace AND c.reltuples > 0
+         AND c.relname IN ('observation_latest', 'observation_rollup_hourly', 'feature')
+    )
+    SELECT (SELECT bytes FROM sized WHERE relname = 'observation_latest') AS latest,
+           (SELECT (bytes / n)::float8 FROM samples) AS sample,
+           (SELECT bytes FROM sized WHERE relname = 'observation_rollup_hourly') AS hour,
+           (SELECT bytes FROM sized WHERE relname = 'feature') AS record,
+           pg_database_size(current_database()) AS database`;
+  const stored = new Map(records.map((row) => [row.id, row]));
+  const feeds = attempts.map((row): [string, FeedMeasured] => {
+    const { id, polls } = row as unknown as { id: string; polls: number };
+    const held = stored.get(id);
+    const part = (name: string, value: SpreadRow) => {
+      const known = spreadOf(value);
+      return known === undefined ? {} : { [name]: known };
+    };
+    return [
+      id,
+      {
+        polls,
+        ...part("requests", row.requests),
+        ...part("receivedBytes", row.received),
+        ...part("walBytes", row.wal),
+        ...part("durationMs", row.duration),
+        series: series.filter((s) => s.id === id).map(({ id: _, ...count }) => count),
+        records: held?.records ?? 0,
+        derived: held?.derived ?? 0,
+        ...(area && held && held.placed > 0 ? { insideArea: held.inside / held.placed } : {}),
+      },
+    ];
+  });
+  const rows = Object.fromEntries(
+    (["latest", "sample", "hour", "record"] as const).flatMap((kind) =>
+      sizes?.[kind] == null ? [] : [[kind, Number(sizes[kind])]],
+    ),
+  );
+  return { feeds: new Map(feeds), rows, databaseBytes: Number(sizes?.database ?? 0) };
+}

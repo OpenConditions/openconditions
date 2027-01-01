@@ -32,11 +32,8 @@ it("uses the documented default, external mode and per-service secret override",
     condition: "service_completed_successfully",
     required: true,
   });
-  // The example asks no publisher for anything until its operator approves a feed.
-  expect(bundled.services.ingest.environment).toMatchObject({
-    OPENCONDITIONS_INGEST_FEEDS: "",
-    OPENCONDITIONS_INGEST_WORKER_FEEDS: "",
-  });
+  // Which feeds run is decided in the running instance: nothing here selects one.
+  expect(JSON.stringify(bundled.services)).not.toMatch(/OPENCONDITIONS_INGEST_\w*FEEDS/);
   // The bundled server writes less often, and durability is left to its defaults.
   const settings = (command: string[]) => {
     expect(command[0]).toBe("postgres");
@@ -88,17 +85,8 @@ it("uses the documented default, external mode and per-service secret override",
     external
       .replace(/^COMPOSE_FILE=compose\.yaml$/m, "COMPOSE_FILE=compose.yaml:compose.secrets.yaml")
       .replace("COMPOSE_PROFILES=", "COMPOSE_PROFILES=heavy,federation,openlr,contributions") +
-      "\nOPENCONDITIONS_OPERATOR_TOKEN=synthetic-operator\nAU_NSW_TFNSW_API_KEY=synthetic-feed\n" +
-      "OPENCONDITIONS_INGEST_FEEDS=nl-ndw-flow@r1.0.0123456789abcdef0123\n" +
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS=nl-ndw-flow\n",
+      "\nOPENCONDITIONS_OPERATOR_TOKEN=synthetic-operator\nAU_NSW_TFNSW_API_KEY=synthetic-feed\n",
   );
-  // Both ingest processes take the same approvals and the same assignment.
-  for (const service of ["ingest", "ingest-heavy"]) {
-    expect(optional.services[service].environment).toMatchObject({
-      OPENCONDITIONS_INGEST_FEEDS: "nl-ndw-flow@r1.0.0123456789abcdef0123",
-      OPENCONDITIONS_INGEST_WORKER_FEEDS: "nl-ndw-flow",
-    });
-  }
   expect(optional.services.ingest.environment.OPENCONDITIONS_OPERATOR_TOKEN_FILE).toBe(
     "/run/secrets/operator-token",
   );

@@ -2,13 +2,13 @@ import { coreLog } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   Cell,
+  CredentialValues,
   DispatchGate,
-  Env,
   ImpersonationOptions,
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
-import { fetchEndpoint } from "@openconditions/ingest-framework";
+import { fetchEndpoint, NO_CREDENTIALS } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -17,6 +17,7 @@ import { assertPermitted } from "../acquisition/permit.js";
 import type { WorkAuthority } from "../authority/lease.js";
 import { admitWorkIn, NOTHING_PUBLISHED, type WorkPermit } from "../authority/permit.js";
 import { admit, carryOut, type Work } from "../authority/work.js";
+import type { CredentialSource } from "../credentials/source.js";
 import { domainOf, slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
@@ -27,6 +28,7 @@ import { WorkTurn } from "../importers/work-turn.js";
 import { endpointUrls, plainPayloads } from "../pipeline/facts.js";
 import { logRejections, stampAttribution } from "../pipeline/publish.js";
 import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
+import { turnGroup } from "../pipeline/run-types.js";
 import { upsertSourceStatus } from "../pipeline/source-status.js";
 import type { SearchBudget } from "./budget.js";
 import { Gate } from "./gate.js";
@@ -44,22 +46,30 @@ export interface FetchCellDeps {
   instanceId: string;
   /** The role the cells are fetched under; a process without it fetches none. */
   authority: WorkAuthority;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** Where a cell's fetch reads its source's credentials once it is admitted. */
+  credentialSource?: CredentialSource;
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
   impersonation?: ImpersonationOptions;
   /** What decodes the answers; defaults to the process's own runner. */
   importers?: ImporterRunner;
+  /**
+   * The turns cell fetches take at the database, fewer than its connections, so
+   * that a read of what is stored never waits for all of them; absent, unbounded.
+   */
+  databaseTurns?: Gate;
+  /** Why no cell may be fetched now, for want of room; absent, one always may. */
+  held?: () => string | undefined;
 }
 
 /**
  * How a cell read ended: with what is stored for it now ({@link CellAnswer}, by
  * this fetch or another's), or without: the fetch `failed` (or failed recently and
- * backs off), the source's quota left no request (`limited`), or the read's own
- * budget none for this cell (`over_budget`), other work of the cell is under way elsewhere (`busy`), or this
- * process may not ask the publisher at all or has no reader for its answer (`unavailable`).
+ * backs off), the quota of the source, the caller or the instance left no request
+ * (`limited`), or the read's own budget none for this cell (`over_budget`), other
+ * work of the cell is under way elsewhere (`busy`), or this process may not ask the
+ * publisher at all or has no reader for its answer (`unavailable`).
  */
 export type CellOutcome =
   CellAnswer | "failed" | "limited" | "over_budget" | "busy" | "unavailable";
@@ -103,9 +113,31 @@ const flights = new Map<string, Flight>();
 /** When each source's quota last refused a cell, by the caller's clock. */
 const refusedAt = new Map<string, number>();
 
+const wasRefused = (sourceId: string, now: Date): boolean => {
+  const at = refusedAt.get(sourceId);
+  return at !== undefined && Math.abs(now.getTime() - at) < REFUSED_FOR_MS;
+};
+
+const NEVER = new AbortController().signal;
+
+/** The pool a cell is written through, each transaction in its turn at the database. */
+const inTurn = (
+  sql: postgres.Sql,
+  { databaseTurns }: FetchCellDeps,
+): Pick<postgres.Sql, "begin"> =>
+  databaseTurns === undefined
+    ? sql
+    : {
+        // Without a signal a turn always comes, so there is always an answer.
+        begin: ((write: (tx: postgres.TransactionSql) => Promise<unknown>) =>
+          databaseTurns.run(NEVER, () => sql.begin(write))) as postgres.Sql["begin"],
+      };
+
 /** One read's interest in a cell. */
 export interface CellInterest {
   outcome: Promise<CellOutcome>;
+  /** When asking again may help, where that is known. */
+  waitSec?: number;
   /** The read waits no longer. A cell nobody waits for is not fetched if it was not begun. */
   leave: () => void;
 }
@@ -139,18 +171,22 @@ export function wantCell(
   const key = `${feed.id}|${executionDigest(feed)}|${cell.id}`;
   let flight = flights.get(key);
   if (flight === undefined) {
-    if (!deps.authority.assured) return settled("unavailable");
-    if (flights.size >= MAX_WANTED) return settled("limited");
-    if (!budget.take(requestsPerCell(feed))) return settled("over_budget");
+    if (!deps.authority.assured || deps.held?.() !== undefined) return settled("unavailable");
+    // What is known to be refused costs nobody anything.
+    if (flights.size >= MAX_WANTED || wasRefused(feed.id, deps.now())) return settled("limited");
+    const refused = budget.take(requestsPerCell(feed));
+    if (refused?.by === "read") return settled("over_budget");
+    if (refused !== undefined) return { ...settled("limited"), waitSec: refused.waitSec };
     const started: Flight = {
       outcome: Promise.resolve("busy"),
       readers: 0,
       sent: false,
       unwanted: new AbortController(),
     };
-    started.outcome = fetchInTurn(sql, feed, cell, deps, budget, started).finally(() =>
-      flights.delete(key),
-    );
+    started.outcome = fetchInTurn(sql, feed, cell, deps, budget, started).finally(() => {
+      flights.delete(key);
+      if (!started.sent) budget.giveBack(requestsPerCell(feed));
+    });
     flights.set(key, started);
     flight = started;
   }
@@ -208,7 +244,8 @@ async function hasReader(feed: CatalogFeed, importers: ImporterRunner): Promise<
     return true;
   } catch (err) {
     if (!readerless.has(feed.id)) {
-      coreLog.error(`[on-demand] ${feed.id}: not fetched: ${feedErrorMessage(feed, err)}`);
+      const why = feedErrorMessage(feed, err, NO_CREDENTIALS);
+      coreLog.error(`[on-demand] ${feed.id}: not fetched: ${why}`);
     }
     readerless.add(feed.id);
     return false;
@@ -233,10 +270,7 @@ async function claimCell(
   authority: WorkAuthority,
   now: Date,
 ): Promise<{ permit: WorkPermit } | { outcome: CellOutcome }> {
-  const refused = refusedAt.get(feed.id);
-  if (refused !== undefined && Math.abs(now.getTime() - refused) < REFUSED_FOR_MS) {
-    return { outcome: "limited" };
-  }
+  if (wasRefused(feed.id, now)) return { outcome: "limited" };
   try {
     const admission = await admit(authority, async (tx, owner, options) => {
       const admitted = await admitWorkIn(
@@ -295,7 +329,7 @@ function meteredGate(
     if (!flight.sent) flight.unwanted.signal.throwIfAborted();
     if (paid > 0) paid -= 1;
     else if (
-      !budget.take(1) ||
+      budget.take(1) !== undefined ||
       !(await takeCellTokens(deps.authority.store, feed, deps.now(), 1))
     ) {
       throw new QuotaExhausted("the request limit of the source or the read is spent");
@@ -317,15 +351,17 @@ async function fetchAndWrite(
   flight: Flight,
 ): Promise<CellOutcome> {
   const start = Date.now();
-  const env = deps.env ?? process.env;
+  /** What its requests go by, once its fetch was admitted; every message is cleared of it. */
+  let credentials: CredentialValues = NO_CREDENTIALS;
   const payloadHashes: string[] = [];
-  const name = `${feed.id} cell ${cell.id}`;
+  // Neither the log nor an attempt says which place was asked about.
+  const name = `${feed.id} (attempt ${permit.attemptId})`;
   // A limit reached on the way is no failure of the publisher's: it is told apart below.
   let exhausted: QuotaExhausted | undefined;
   try {
-    const end = await carryOut({ authority: deps.authority, sql }, permit, {
+    const end = await carryOut({ authority: deps.authority, sql: inTurn(sql, deps) }, permit, {
       name,
-      describe: (err) => feedErrorMessage(feed, err, env),
+      describe: (err) => feedErrorMessage(feed, err, credentials),
       run: async (work) => {
         const metered = meteredGate(feed, deps, budget, flight, work.gate);
         const gate: DispatchGate = (request) =>
@@ -333,8 +369,10 @@ async function fetchAndWrite(
             if (err instanceof QuotaExhausted) exhausted = err;
             throw err;
           });
-        const egress = { gate, signal: work.signal, permit };
-        const turn = new WorkTurn(name);
+        // Read under the permit, so a revocation is seen here or ends the fetch at its next request.
+        credentials = (await deps.credentialSource?.of(feed)) ?? NO_CREDENTIALS;
+        const egress = { gate, signal: work.signal, permit, credentials };
+        const turn = new WorkTurn(name, { group: turnGroup(feed) });
         try {
           const write = await readCell(feed, cell, deps, now, egress, payloadHashes, start, turn);
           return await write(work);
@@ -346,7 +384,7 @@ async function fetchAndWrite(
         !flight.sent && flight.unwanted.signal.aborted ? "no read wanted it any more" : undefined,
       async failed(tx, err) {
         await markFailed(tx, permit, cell.id, now);
-        const error = feedErrorMessage(feed, exhausted ?? err, env);
+        const error = feedErrorMessage(feed, exhausted ?? err, credentials);
         const durationMs = Date.now() - start;
         // A limit of this instance's own backs the cell off and says nothing of the publisher.
         if (exhausted) return { ...NOTHING_PUBLISHED, outcome: "failed", error, durationMs };
@@ -365,7 +403,9 @@ async function fetchAndWrite(
     if ("result" in end) return end.result;
     return !flight.sent && flight.unwanted.signal.aborted ? "busy" : "unavailable";
   } catch (err) {
-    coreLog.warn(`[on-demand] ${name} failed: ${feedErrorMessage(feed, exhausted ?? err, env)}`);
+    coreLog.warn(
+      `[on-demand] ${name} failed: ${feedErrorMessage(feed, exhausted ?? err, credentials)}`,
+    );
     return exhausted ? "limited" : "failed";
   }
 }
@@ -376,14 +416,13 @@ async function readCell(
   cell: Cell,
   deps: FetchCellDeps,
   now: Date,
-  egress: Pick<Work, "gate" | "signal" | "permit">,
+  egress: Pick<Work, "gate" | "signal" | "permit"> & { credentials: CredentialValues },
   payloadHashes: string[],
   start: number,
   turn: WorkTurn,
 ): Promise<(work: Work) => Promise<CellAnswer>> {
   const at = now.toISOString();
-  const env = deps.env ?? process.env;
-  const { permit } = egress;
+  const { permit, credentials } = egress;
   const ttlSec = feed.onDemand?.ttlSec;
   if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
   const payloads: Record<string, readonly Buffer[]> = {};
@@ -397,7 +436,7 @@ async function readCell(
         slot: slotOf(feed),
         resolvers: domainOf(feed).resolvers,
         interpret: interpretWith(deps.importers ?? sharedImporters()),
-        env,
+        credentials,
         cell,
         dispatch: egress.gate,
         ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
@@ -418,7 +457,7 @@ async function readCell(
     facts: {
       fetchedAt: at,
       cadenceSec: feed.cadenceSec,
-      endpointUrls: endpointUrls(feed, env),
+      endpointUrls: endpointUrls(feed, credentials),
       cell,
     },
     payloads: plainPayloads(payloads),
@@ -472,7 +511,7 @@ async function readCell(
         outcome: parse.truncated ? "partial" : empty ? "complete_empty" : "changed",
         ...(parse.truncated
           ? {
-              error: `cell ${cell.id}: the answer reached the result cap; records past it are missing`,
+              error: "an answer reached the result cap; records past it are missing",
             }
           : {}),
         attemptAt: at,

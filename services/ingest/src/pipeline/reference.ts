@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { coreLog } from "@openconditions/core/server";
 import {
   type CatalogFeed,
-  type Env,
+  type CredentialValues,
   type FetchFn,
   feedEndpoint,
   feedSecretValues,
+  NO_CREDENTIALS,
   redactSecrets,
   redactUrl,
   resolveEndpointUrls,
@@ -79,12 +80,16 @@ export function referenceOutdated(feed: Pick<CatalogFeed, "id">, role: string): 
 }
 
 /** The endpoint's request headers, their `${field}`s filled; undefined when it declares none. */
-function requestInit(feed: CatalogFeed, role: string, env: Env): RequestInit | undefined {
+function requestInit(
+  feed: CatalogFeed,
+  role: string,
+  credentials: CredentialValues,
+): RequestInit | undefined {
   const headers = feedEndpoint(feed, role).headers;
   if (!headers) return undefined;
   return {
     headers: Object.fromEntries(
-      Object.entries(headers).map(([k, v]) => [k, resolveFeedTemplate(feed, v, env)]),
+      Object.entries(headers).map(([k, v]) => [k, resolveFeedTemplate(feed, v, credentials)]),
     ),
   };
 }
@@ -115,7 +120,7 @@ export async function loadReference(
   fetchFn: FetchFn,
   now: () => number = Date.now,
   teeFor: StreamTeeFactory = digestOnlyTee,
-  env: Env = process.env,
+  credentials: CredentialValues = NO_CREDENTIALS,
   runner: ImporterRunner = importers(),
   permitted: () => Promise<void> = async () => {},
 ): Promise<Compiled | undefined> {
@@ -125,20 +130,20 @@ export async function loadReference(
 
   // Scrubs the feed's own secret values out of anything logged or archived:
   // the URL itself, and any error message that embeds it.
-  const secrets = feedSecretValues(feed, env);
+  const secrets = feedSecretValues(feed, credentials);
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
   let cached: CacheEntry | undefined;
   try {
     let url: string | undefined;
     if (reference === undefined) {
       try {
-        [url] = resolveEndpointUrls(feed, role, env);
+        [url] = resolveEndpointUrls(feed, role, credentials);
       } catch {
         return undefined;
       }
       if (url === undefined) return undefined;
     }
-    const init = requestInit(feed, role, env);
+    const init = requestInit(feed, role, credentials);
     const importer = await importerOf(runner, feed);
     const key = cacheKey(importer, decoder, gzip, reference ?? url, init?.headers);
     served.set(`${feed.id}\0${role}`, key);

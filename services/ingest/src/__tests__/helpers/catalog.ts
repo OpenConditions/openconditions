@@ -10,9 +10,9 @@ import {
 } from "@openconditions/ingest-framework";
 import { type PermittedFeed, permitAcquisition } from "../../acquisition/permit.js";
 import type { AcquisitionPlan } from "../../acquisition/plan.js";
-import { loadIngestCatalog } from "../../domains.js";
+import { loadCheckoutCatalog } from "../../domains.js";
 
-const loaded = await loadIngestCatalog({});
+const loaded = loadCheckoutCatalog();
 
 /**
  * The repo catalogue, with no operator mount and no remote layer, every feed

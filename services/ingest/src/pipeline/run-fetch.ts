@@ -3,7 +3,7 @@ import { type Facts, type SlotDescriptor, slotFacts } from "@openconditions/impo
 import type {
   BulletinMessage,
   CatalogFeed,
-  Env,
+  CredentialValues,
   PayloadDigest,
   ReceivedResponse,
 } from "@openconditions/ingest-framework";
@@ -42,9 +42,9 @@ export interface FetchRolesInput {
   slot: SlotDescriptor;
   deps: RunDeps;
   importers: ImporterRunner;
-  /** The digest of the reader installed for the feed's format. */
+  /** Who would read the answers now (`readerOf`). */
   reader: string;
-  env: Env;
+  credentials: CredentialValues;
   due: readonly string[];
   attemptAt: string;
   start: number;
@@ -62,7 +62,7 @@ interface FetchedRoles {
   fetched: string[];
   fresh: Record<string, readonly Buffer[]>;
   keptRoles?: RoleState;
-  /** Keeps what the poll fetched as the base of the next one, as read by the reader of that digest. */
+  /** Keeps what the poll fetched as the base of the next one, as read by `decodedBy` (`readerOf`). */
   acceptFetch: (decodedBy: string) => void;
   warning?: string;
   /** Whether the poll can end readings that it no longer reports. */
@@ -90,7 +90,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     deps,
     importers,
     reader,
-    env,
+    credentials,
     due,
     attemptAt,
     start,
@@ -109,7 +109,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   /** The URL of each fresh payload, same order. */
   const freshUrls: Record<string, readonly string[]> = {};
   const accepts: ((decodedBy: string) => void)[] = [];
-  /** An unchanged answer was decoded by a reader since replaced: the held payloads are decoded again. */
+  /** An unchanged answer was last read another way than now: the held payloads are decoded again. */
   let unread = false;
   const keptRoles =
     deps.roles !== undefined &&
@@ -284,7 +284,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             planned: plannedRole(importers, facts),
             ...(deps.signal ? { signal: deps.signal } : {}),
             onHeldOver: recordHeldOver,
-            env,
+            credentials,
             ...(deps.grants ? { grants: deps.grants } : {}),
             at: polledAt,
             ...(since !== undefined ? { since } : {}),
@@ -298,7 +298,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         );
       } catch (err) {
         deps.acquisitionCheck?.();
-        const reason = feedErrorMessage(src, err, env);
+        const reason = feedErrorMessage(src, err, credentials);
         failed.push(role);
         // A tolerant `urls` role whose every URL failed stands in URL by URL,
         // each held answer judged by its own age: the role's held copy may

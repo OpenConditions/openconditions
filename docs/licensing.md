@@ -31,6 +31,8 @@ Each use is checked where it is exercised. Denying one takes effect at once:
 
 For public products of several sources `derive` also has to be granted on evidence. Commercial use is not checked, because OpenConditions doesn't know who calls it.
 
+The [administration API](administration-api.md), previews and setup exports hold counts, settings and the rights in force. They never contain a record of a source, whatever its uses are.
+
 Public reads, public exports, federation and the nightly archive exclude restricted sources. The record's own licence and all stated upstream licences must permit redistribution without share-alike terms. [Operator access](api.md#access-and-errors) can return additional records for private use. Recheck permissions before exposing results to other people or using data to calculate routes.
 
 ## Credit what you use

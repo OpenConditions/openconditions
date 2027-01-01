@@ -95,7 +95,7 @@ For latest readings and grids, `minConfidence=nominal` excludes readings explici
 
 For `/features`, `/offers` and `/observations/latest`, a bounding box plus a matching kind, property or domain can trigger [on-demand reads](feeds.md). A lookup of an expired feature can also refresh its area. A provider can learn the area requested. Public reads skip restricted sources.
 
-Check the response's `coverage.sources` when present. `deadline` means the request stopped waiting and a later read may see fresh data. For `too_many_cells` shrink the box. For `limited` try later. `unavailable` means this server may not contact the provider at the moment. `capped` and `partial` describe the stored answer itself, so repeating the request does not help. `missing_configuration` needs operator action and can appear even when `coverage.partial` is false.
+Check the response's `coverage.sources` when present. `action` says what would help: ask for a `smaller_area`, `wait`, `retry` or have the `operator` set up the source. With `wait`, `retryAfterSec` gives the seconds if they are known. Without an `action`, nothing a reader can do helps. `deadline` means the request stopped waiting and a later read may see fresh data. For `too_many_cells` shrink the box. For `limited` try later. `unavailable` means this server may not contact the provider at the moment. `capped` and `partial` describe the stored answer itself, so repeating the request does not help. `missing_configuration` needs operator action and can appear even when `coverage.partial` is false.
 
 ## Choose a format
 

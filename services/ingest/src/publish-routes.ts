@@ -8,14 +8,13 @@ import {
   type Scope,
   type SegmentConditionRow,
 } from "@openconditions/core";
-import { INGEST_ROLES, type IngestRole, resolveInstanceId } from "@openconditions/core/server";
+import { type FeedBlock, type IngestRole, resolveInstanceId } from "@openconditions/core/server";
 import {
   type Catalog,
   type CatalogFeed,
   type EffectiveRights,
   feedWithheld,
   isPublicLicense,
-  missingCredentials,
   resolveAttribution,
   type StandingPolicy,
 } from "@openconditions/ingest-framework";
@@ -41,7 +40,7 @@ import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
 import { readApprovals } from "./acquisition/stored.js";
 import { parseBbox } from "./api/query.js";
 import { scopeOf } from "./api/scope.js";
-import { type RoleHolder, readRoleHolders } from "./authority/lease.js";
+import { type ProcessHolder, readProcessHolders } from "./authority/lease.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
 import {
   type BindingMetrics,
@@ -310,7 +309,8 @@ type FeedStatusRow = {
   name: string;
   domain: string;
   hasCredentials: boolean;
-  missingEnv: string[];
+  /** By name, as `mobilithek.cert`; never a value. */
+  missingCredentials: string[];
   selectionState: "approved" | "discovered" | "configured";
   parentSourceId?: string;
   cadenceSec: number;
@@ -327,12 +327,12 @@ type FeedStatusRow = {
   /** How the feed stands with this instance's selection; its publisher is only contacted while `approved`. */
   acquisition?: FeedState;
   /**
-   * The heavy process polls it. `hasCredentials` and `missingEnv` are what
+   * The heavy process polls it. `hasCredentials` and `missingCredentials` are what
    * the primary sees; `credentials` what the worker last recorded, `unknown`
    * until it recorded anything.
    */
   worker?: { credentials: "present" | "missing" | "unknown"; running?: boolean };
-  /** Operator scope: what is reviewed, the entry that approves it, and what changed since the last approval. */
+  /** Operator scope: what is reviewed, the review that approves it, and what changed since the last one. */
   review?: {
     required?: string;
     held?: HeldUse;
@@ -341,16 +341,15 @@ type FeedStatusRow = {
   };
 } & FeedRunStatus;
 
-/** Operator scope: the instance's selection as configured, and the value that approves what can be. */
+/** Operator scope: the instance's selection, and what of it does not work yet. */
 interface SelectionStatus {
   requested: string[];
-  /**
-   * Each selected feed with the review it needs now, ready to configure once
-   * read; absent while one of them is held, since the value would drop it.
-   */
-  required?: string;
-  /** Selected feeds of which a use is held back from what is retained; `feed-review --retained` settles one. */
+  /** The selected feeds that wait for a review, each with the one it needs. */
+  waiting?: { id: string; review: string }[];
+  /** Selected feeds of which a use is held back from what is retained. */
   held?: ({ id: string } & HeldUse)[];
+  /** Approved feeds that stand still. */
+  blocked?: { id: string; why: FeedBlock }[];
   workerFeeds: string[];
   /** Selected ids that no review can approve, with why. */
   unavailable: { id: string; state: FeedState }[];
@@ -361,8 +360,7 @@ interface AcquisitionNow {
   revision: number;
   /** The feeds whose approval stands. */
   approved: ReadonlySet<string>;
-  /** The roles of processes; an operator's command follows no revision. */
-  roles: readonly (RoleHolder & { role: IngestRole })[];
+  roles: readonly ProcessHolder[];
   purges: readonly PendingPurge[];
 }
 
@@ -370,15 +368,11 @@ async function acquisitionNow(sql: Sql): Promise<AcquisitionNow> {
   const [{ revision }, approvals, roles, purges] = await Promise.all([
     readInstanceRevision(sql),
     readApprovals(sql),
-    readRoleHolders(sql),
+    readProcessHolders(sql),
     pendingPurges(sql),
   ]);
   const approved = [...approvals].filter(([, a]) => a.review !== null).map(([id]) => id);
-  const processes = INGEST_ROLES.flatMap((role) => {
-    const holder = roles.get(role);
-    return holder === undefined ? [] : [{ ...holder, role }];
-  });
-  return { revision, approved: new Set(approved), roles: processes, purges };
+  return { revision, approved: new Set(approved), roles: [...roles.values()], purges };
 }
 
 /** Operator scope: how far each process has followed the instance, and what is still owed. */
@@ -386,7 +380,17 @@ interface InstanceStatus {
   /** The revision last committed. */
   revision: number;
   /** Each role that ever ran: whether a process holds it, and the revision that one acts on. */
-  roles: { role: IngestRole; running: boolean; adoptedRevision: number }[];
+  roles: {
+    role: IngestRole;
+    running: boolean;
+    adoptedRevision: number;
+    /** The importer release it runs, by its manifest's digest. */
+    release?: string;
+    /** The feeds it is to poll and cannot, with why. */
+    problems?: Record<string, string>;
+    /** Why it polls none at all. */
+    halted?: string;
+  }[];
   /** Raw files that may be kept no longer, by the volume that may still hold them. */
   rawPurges?: { feed: string; role: IngestRole; since: string }[];
 }
@@ -394,10 +398,12 @@ interface InstanceStatus {
 function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceStatus {
   return {
     revision,
-    roles: roles.map(({ role, live, adoptedRevision }) => ({
+    roles: roles.map(({ role, live, adoptedRevision, release, report }) => ({
       role,
       running: live,
       adoptedRevision,
+      ...(release === null ? {} : { release }),
+      ...report,
     })),
     ...(purges.length > 0
       ? {
@@ -414,11 +420,15 @@ function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceSt
 function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
   const requested = [...plan.decisions.values()].filter((d) => d.requested);
   const held = requested.flatMap(({ id, held }) => (held ? [{ id, ...held }] : []));
+  const waiting = requested.flatMap(({ id, state, required }) =>
+    state === "review_required" && required ? [{ id, review: required }] : [],
+  );
+  const blocked = [...plan.blocked].map(([id, why]) => ({ id, why }));
   return {
     requested: requested.map((d) => d.id),
-    ...(held.length > 0
-      ? { held }
-      : { required: requested.flatMap((d) => d.required ?? []).join(",") }),
+    ...(waiting.length > 0 ? { waiting } : {}),
+    ...(held.length > 0 ? { held } : {}),
+    ...(blocked.length > 0 ? { blocked } : {}),
     workerFeeds: requested.filter((d) => d.delegated).map((d) => d.id),
     unavailable: requested
       .filter((d) => d.required === undefined && d.held === undefined)
@@ -561,11 +571,11 @@ export function registerFeedStatusRoute(
       rights: feed.rights,
     });
     const configured = (feed: CatalogFeed): FeedStatusRow => {
-      const missingEnv = missingCredentials(feed);
+      const gap = acquisition?.plan.unprovided.get(feed.id);
       return {
         ...metadata(feed),
-        hasCredentials: missingEnv.length === 0,
-        missingEnv,
+        hasCredentials: gap === undefined,
+        missingCredentials: gap?.names ?? [],
         selectionState: feed.selectionState ?? "configured",
       };
     };
@@ -591,7 +601,7 @@ export function registerFeedStatusRoute(
       feeds.push({
         ...metadata(feed),
         hasCredentials: false,
-        missingEnv: [],
+        missingCredentials: [],
         selectionState: "discovered",
         parentSourceId: feed.parentSourceId,
         ...standing(feed.id),

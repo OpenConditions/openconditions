@@ -6,7 +6,7 @@ import {
 } from "@openconditions/core/server";
 import type {
   CatalogFeed,
-  Env,
+  CredentialValues,
   FetchState,
   HeldPayload,
   ImpersonationOptions,
@@ -22,6 +22,7 @@ import {
   guardOptionsFromEnv,
   holdPayload,
   makeAuthorizedFetch,
+  NO_CREDENTIALS,
 } from "@openconditions/ingest-framework";
 import type { MapMatchClient } from "@openconditions/openlr";
 import { createResolverClient } from "@openconditions/openlr";
@@ -29,10 +30,12 @@ import type postgres from "postgres";
 import type { WorkAuthority } from "../authority/lease.js";
 import type { Refusal, WorkPermit } from "../authority/permit.js";
 import type { Work } from "../authority/work.js";
+import type { CredentialSource } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import type { Compiled } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { WorkTurn, type WorkTurnOptions } from "../importers/work-turn.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
 import type { MessageWindow } from "./message-window.js";
@@ -144,8 +147,12 @@ export interface RunDeps {
   impersonation?: ImpersonationOptions;
   /** The registry records are sealed against and the instance id they are written as. */
   model?: Partial<WriteModel>;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** The deployment's settings; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** What the poll goes by: its feed's credentials, read once it was admitted. */
+  credentials?: CredentialValues;
+  /** Where an admitted poll that was not given them reads them. */
+  credentialSource?: CredentialSource;
   /** Cancels an acquisition of hours during scheduler shutdown. */
   signal?: AbortSignal;
   /** The process's OAuth2 grants, which a feed with `oauth2-authorization-code` auth reads. */
@@ -162,6 +169,8 @@ export interface RunDeps {
   pacing?: CachePacing;
   /** What decodes the payloads; defaults to the process's own runner. */
   importers?: ImporterRunner;
+  /** Throws where the instance has no room for what a decode will write; absent, there always is. */
+  room?: WorkTurnOptions["room"];
 }
 
 /**
@@ -199,9 +208,10 @@ export interface RoleState {
   /**
    * The status index of the last full decode that published, for a feed with
    * a live status role, as its reader compiled it: a poll that fetches only
-   * live states reads them through it, without the snapshot.
+   * live states reads them through it, without the snapshot. `reader` is who
+   * built it, and alone may read it (`readerOf`).
    */
-  statusIndex?: Compiled;
+  statusIndex?: Compiled & { reader: string };
   /**
    * For a format with whole lists of states: the parse that built the index
    * withheld no reading as a suspected shrink, so the index places every
@@ -274,7 +284,7 @@ export function feedFetch(
   deps: {
     fetch: typeof fetch;
     lookup?: LookupFn;
-    env?: Env;
+    credentials?: CredentialValues;
     grants?: OAuthGrants;
     egress?: WorkEgress;
   },
@@ -288,7 +298,7 @@ export function feedFetch(
       timeoutSec,
       role === undefined ? undefined : src.endpoints[role]?.maxResponseBytes,
     ),
-    deps.env ?? process.env,
+    deps.credentials ?? NO_CREDENTIALS,
     Date.now,
     deps.grants,
     role === undefined ? undefined : src.endpoints[role],
@@ -321,6 +331,18 @@ export function guardedFeedFetch(
     return guarded(input, { ...init, signal: own ? AbortSignal.any([own, ended]) : ended });
   }) as typeof fetch;
 }
+
+/** Whose turn a feed's work takes: the registry's it was found in, or its own. */
+export const turnGroup = (src: Pick<CatalogFeed, "id" | "parentSourceId">): string =>
+  src.parentSourceId ?? src.id;
+
+/** The turn of a poll's decode and write, whose wait for it counts as the step `gate`. */
+export const pollTurn = (
+  src: CatalogFeed,
+  { room }: Pick<RunDeps, "room">,
+  steps: PollSteps,
+): WorkTurn =>
+  new WorkTurn(src.id, { group: turnGroup(src), room, onBegin: () => steps.lap("gate") });
 
 /** The data endpoints of a feed: those its format parses itself, not reference data. */
 export function dataRoles(src: CatalogFeed): string[] {
@@ -415,12 +437,12 @@ export const holdAll = (buffers: readonly Buffer[]): Promise<HeldPayload[]> =>
 export async function failAttemptStage(
   stage: "fetch" | "stream" | "parse",
   src: CatalogFeed,
-  env: Env,
+  credentials: CredentialValues,
   start: number,
   recordStatus: (update: SourceStatusUpdate) => Promise<void>,
   err: unknown,
 ): Promise<RunResult> {
-  const error = feedErrorMessage(src, err, env);
+  const error = feedErrorMessage(src, err, credentials);
   coreLog.error(`[ingest] ${stage} failed for source ${src.id}:`, error);
   await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
   return { count: 0, durationMs: Date.now() - start, error };

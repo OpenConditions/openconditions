@@ -96,7 +96,7 @@ Describe how to get a key in `setup`, including the registration URL, steps, cos
 
 Put fields used by two or more feeds in [credentials.jsonc](https://github.com/OpenConditions/openconditions/blob/main/feeds/credentials.jsonc). Refer to them as `@group.field`, for example `@sg-lta.api_key`. A group with a default on every field is treated as non-secret configuration and can serve one feed. Every feed using one OAuth authorization-code grant must declare identical `auth`. The owner of its `clientId` field names the grant.
 
-The variable name combines the feed ID or shared group with the field name, converts hyphens to underscores and uses capitals. For example, `@sg-lta.api_key` becomes `SG_LTA_API_KEY`. Catalogue children use the parent ID. Avoid collisions with other fields and their `_FILE` variants. See [setting credentials](feeds.md#credentials).
+An operator enters the values by account and field. The account is the shared group, here `sg-lta`, or the ID of the feed that declares the field. For deployments that provision secrets themselves, the image also fixes one variable per field. Its name combines the feed ID or shared group with the field name, converts hyphens to underscores and uses capitals. For example, `@sg-lta.api_key` becomes `SG_LTA_API_KEY`. Catalogue children use the parent ID. Avoid collisions with other fields and their `_FILE` variants. Run `pnpm gen:credentials` after a change. A release can bring a new keyed provider to older images. Operators of those enter its credentials in the instance. See [supplying credentials](credentials.md).
 
 ## Generic layouts
 
@@ -118,7 +118,7 @@ To suspend a feed in the catalogue, keep its complete definition and add a reaso
 "disabled": { "reason": "Publisher withdrew the open endpoint", "since": "2026-09-30" },
 ```
 
-A disabled feed still needs a supported format and must pass validation. For a private override, copy the full feed into a higher-priority [catalogue layer](configuration.md#catalogue-overrides) under the same ID. Restart all processes with matching catalogues and check `state` and `disabledReason` in `/feeds/status`. Disabling a feed stops its requests and keeps stored records under the rights the catalogue states now. Enabling it later needs a new review. Review existing copies and downstream obligations separately if the publisher withdrew permission.
+A disabled feed still needs a supported format and must pass validation. On your own instance, [replace the definition](configuration.md#catalogue-overrides) under the same ID or [deselect the feed](feeds.md#change-or-stop-a-feed). Check `state` and `disabledReason` in `/feeds/status`. Disabling a feed stops its requests and keeps stored records under the rights the catalogue states now. Enabling it later needs a new review. Review existing copies and downstream obligations separately if the publisher withdrew permission.
 
 ## When a parser is missing
 
@@ -148,6 +148,6 @@ pnpm check:feed-schemas
 pnpm check-credentials
 ```
 
-Fix errors at the source. When changing fields or the feed schema, run `pnpm gen:feed-schemas`. For credential changes, run `pnpm gen:credentials` and review the example environment, both ingest manifests and [credential reference](feed-credentials.md). Use `pnpm export:atlas --offline` to review the resulting catalogue with the vendored resolver snapshots. Omitting `--offline` contacts live registries and can update those snapshots.
+Fix errors at the source. When changing fields or the feed schema, run `pnpm gen:feed-schemas`. For credential changes, run `pnpm gen:credentials` and review the example environment, both ingest manifests and [credential reference](feed-credentials.md). Use `pnpm export:atlas --offline` to review the resulting catalogue with the vendored resolver snapshots. Omitting `--offline` contacts live registries and can update those snapshots. After the export, decide whether the public [source directory](source-directory.md) lists a new feed in [its review file](https://github.com/OpenConditions/openconditions/blob/main/atlas/directory/review.json) and run `pnpm gen:directory`.
 
 For incidents, [inspect a captured sample](feed-inspection.md) before making a live request. When provider terms and quotas permit, [check the changed region](feed-liveness.md) and report any skipped feeds or warnings. For the French charging feed, [compare the full files](feed-liveness.md#compare-the-french-charging-files) before and after the change. After restarting ingest, [check the actual publication](feeds.md#check-the-result).

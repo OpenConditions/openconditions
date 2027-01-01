@@ -51,4 +51,6 @@ export interface CatalogFeed extends FeedDefinition {
   parentSourceId?: string;
   policyIds?: string[];
   selectionState?: "approved" | "discovered";
+  /** The outputs of its slot this instance keeps, as its operator selected them; absent, all. */
+  outputs?: readonly string[];
 }

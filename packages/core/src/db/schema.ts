@@ -172,6 +172,15 @@ export const sourcePollAttempt = conditionsSchema.table(
     deleted: integer("deleted"),
     rejected: integer("rejected"),
     durationMs: integer("duration_ms"),
+    /** The requests it sent: pages, redirects, tokens and retries included. */
+    requests: integer("requests"),
+    /** The bytes their answers took on the wire where the publisher said, else once decoded. */
+    receivedBytes: bigint("received_bytes", { mode: "number" }),
+    /**
+     * The write-ahead log written while its publication ran, which includes
+     * whatever others wrote meanwhile: no less than its own.
+     */
+    walBytes: bigint("wal_bytes", { mode: "number" }),
     partitionsSucceeded: integer("partitions_succeeded"),
     partitionsFailed: integer("partitions_failed"),
     partitionsTotal: integer("partitions_total"),

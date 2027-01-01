@@ -10,10 +10,11 @@
 #
 # Runtime is one esbuild bundle and its importers: tsup inlines @openconditions/*
 # + drizzle-orm (see services/ingest/tsup.config.ts), copies the migrations to
-# dist/drizzle and builds the feed readers into dist/importers, each a file the
-# service runs in a child process, so only fastify, postgres, croner and impit
-# (a native binary, loaded on first use) remain as external runtime dependencies.
-# The native importers beside them are built by a stage of their own.
+# dist/drizzle and builds the importer release the image carries into dist: the
+# feed readers, each a file the service runs in a child process, the catalogue,
+# and release.json, which names every byte of both. What holds the readers on Linux
+# is the image's own and lies apart from the release, in dist/launchers. That and the
+# native importers are built by a stage of their own.
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Read the pnpm version from the repo root package.json so lockfile resolution
@@ -26,16 +27,16 @@ RUN npm install --global corepack@0.37.0 \
     && pnpm --version
 ENV HUSKY=0
 
-# The native importers. They link no library of the image they run in and are
-# cross-compiled, so the build machine's own CPU compiles them for either target.
+# The native importers, for both platforms whatever the image is for, so that an
+# image for either carries the same release. They link no library of the image they
+# run in and are cross-compiled, so the build machine's own CPU compiles them.
 FROM --platform=$BUILDPLATFORM rust:1.91.1-bookworm@sha256:c1e5f19e773b7878c3f7a805dd00a495e747acbdc76fb2337a4ebf0418896b33 AS native-importers
 WORKDIR /importers
-ARG TARGETARCH
 # The toolchain is the image's; importers/rust-toolchain.toml names the same.
 ENV RUSTUP_TOOLCHAIN=1.91.1
 RUN rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
 COPY importers/ ./
-RUN ./build.sh "linux-$(echo "$TARGETARCH" | sed s/amd64/x64/)-static"
+RUN ./build.sh linux-arm64-static linux-x64-static
 
 FROM base AS manifests
 WORKDIR /app
@@ -115,11 +116,15 @@ COPY packages/model-roads/ packages/model-roads/
 COPY packages/model-vehicles/ packages/model-vehicles/
 COPY packages/model-weather/ packages/model-weather/
 COPY services/ingest/ services/ingest/
-# The feed catalogue, which the ingest build copies into dist/feeds.
+# What the release is built from beside the sources: the feed catalogue, and the
+# native importers with the toolchain they were built by. It names the commit too,
+# where the build says which one it is.
 COPY feeds/ feeds/
-# The native importers, which it copies into dist/importers and starts once.
+COPY importers/rust-toolchain.toml importers/
 COPY --from=native-importers /importers/dist/ importers/dist/
 ENV OPENCONDITIONS_NATIVE_IMPORTERS=required
+ARG OPENCONDITIONS_SOURCE_COMMIT=
+ENV OPENCONDITIONS_SOURCE_COMMIT=$OPENCONDITIONS_SOURCE_COMMIT
 # `...` builds the ingest's workspace dependencies first (topological), so tsup
 # can inline their freshly built dist into the bundle.
 RUN pnpm --filter @openconditions/ingest... build
@@ -183,13 +188,14 @@ COPY --from=prod-deps /app/services/ingest/node_modules ./services/ingest/node_m
 COPY --from=builder /app/services/ingest/dist ./services/ingest/dist
 COPY services/ingest/package.json ./services/ingest/
 
-# Run as a dedicated non-root user. Under OpenMapX it writes only under /data
-# (the raw and nightly archives, the remote feed snapshot), where service.json
-# mounts its volume; a fresh volume takes this directory's owner.
+# Run as a dedicated non-root user that can change nothing of the image: its code,
+# its release and the trust root stay root's. It writes only under /data (the raw
+# and nightly archives, the importers of other releases), where service.json mounts
+# its volume; a fresh volume takes this directory's owner.
 RUN addgroup --system --gid 1001 ingest \
     && adduser --system --uid 1001 --ingroup ingest ingest \
     && mkdir -p /data \
-    && chown -R ingest:ingest /app /data
+    && chown ingest:ingest /data
 USER ingest:ingest
 
 WORKDIR /app/services/ingest

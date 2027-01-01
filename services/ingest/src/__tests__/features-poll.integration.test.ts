@@ -1206,7 +1206,12 @@ describe("status-only polls", () => {
       expect(Object.keys(payload).sort()).toEqual(["bytes", "data", "gzipped"]);
     }
     // The host holds the index as the reader compiled it, and nothing decoded.
-    expect(Object.keys(roles.statusIndex!).sort()).toEqual(["data", "digest", "importer"]);
+    expect(Object.keys(roles.statusIndex!).sort()).toEqual([
+      "data",
+      "digest",
+      "importer",
+      "reader",
+    ]);
     expect([...readCompiled<StatusIndex>(roles.statusIndex!).values()].flat()).toEqual([
       { stationId: "a" },
       { stationId: "b" },

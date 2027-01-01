@@ -11,19 +11,25 @@ import { expect, it } from "vitest";
  */
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
-/** Tables and functions that hold a source's data or what was made of it. */
+/** Tables and functions that hold a source's data or what was made of it, or one named elsewhere. */
 const HOLDS =
-  /\b(?:FROM|JOIN)\s+"?conditions"?\."?(?:situation|feature|offer|observation|observation_latest|segment_speed|segment_observation|segment_profile|sensor_baseline|travel_time_speed|feature_canonical|(?:situation|feature|offer)_revision|observation_rollup_(?:hourly|daily)|federation_outbox|archive_file|peer_\w+|raw_payload|jma_download|bulletin_message|importer_checkpoint|\$\{[^}]+\})\b/;
+  /\b(?:FROM|JOIN)\s+"?conditions"?\."?(?:\$\{[^}]+\}|(?:situation|feature|offer|observation|observation_latest|segment_speed|segment_observation|segment_profile|sensor_baseline|travel_time_speed|feature_canonical|(?:situation|feature|offer)_revision|observation_rollup_(?:hourly|daily)|federation_outbox|archive_file|peer_\w+|raw_payload|jma_download|bulletin_message|importer_checkpoint)\b)/;
 
 const TESTS_EXITS =
   /noneWithheld|noneOfWithheld|recordMayTake|recordWithheld|withheldFrom|[sS]copeClauses?\b|recordFilterClauses|currentReadingClauses|feedWithheld|\.withheld\b/;
 
 const EXIT = "exit";
+/** Held to showing no record by `operator-exits.integration.test.ts`. */
+const OPERATOR = "counts, for an operator's decision";
+const OPERATOR_SETUP = "the instance's setup, by named columns of the tables that hold it";
 
 const FILES: Readonly<Record<string, string>> = {
   "packages/core/src/coverage.ts": EXIT,
+  "packages/core/src/crypto/stored-secrets.ts": "sealed secrets, no record",
   "packages/core/src/db/records.ts":
     "single records, revisions and the archive's scans: `servable`, `withheldFeatures` and `publishedRecords` check what they return",
+  "packages/core/src/db/registry-coverage.ts":
+    "the stored kinds and properties, to hold the registry against",
   "packages/core/src/feature-expand.ts": EXIT,
   "packages/core/src/features.ts": EXIT,
   "packages/core/src/observations.ts": EXIT,
@@ -37,6 +43,7 @@ const FILES: Readonly<Record<string, string>> = {
     "erasures, which name a record and say nothing of it",
   "packages/federation/src/publish/events.ts": EXIT,
   "packages/federation/src/publish/grants.ts": EXIT,
+  "packages/federation/src/publish/rows.ts": EXIT,
   "packages/federation/src/receive/authority.ts": "this instance's own rows at a change of origin",
   "packages/federation/src/receive/controls.ts": "what a peer sent, as it is stored here",
   "packages/federation/src/receive/grants.ts": "what a peer sent, as it is stored here",
@@ -48,6 +55,7 @@ const FILES: Readonly<Record<string, string>> = {
     "which features are one; a reader builds the canonical record of the members it may serve",
   "packages/storage/src/federation-reconcile.ts": EXIT,
   "packages/storage/src/fused-rows.ts": EXIT,
+  "packages/storage/src/left-out.ts": "the end of a source's records its operator keeps no more",
   "packages/storage/src/observation-latest-lookup.ts": "the stored reading a poll replaces",
   "packages/storage/src/observation-partitions.ts": "retention of this instance's history",
   "packages/storage/src/observation-revisions.ts": "the stored reading a poll replaces",
@@ -55,15 +63,18 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/storage/src/observation-series-end.ts": "the end of a source's own series",
   "packages/storage/src/outbox-retention.ts": "retention of the journal",
   "packages/storage/src/publication.ts": EXIT,
+  "packages/storage/src/published-rows.ts": "the removal of a source's own rows",
   "packages/storage/src/revision-retention.ts": "retention of past states",
   "packages/storage/src/source-policy.ts": EXIT,
   "packages/storage/src/sweep.ts": "the end of records that ran out",
+  "packages/storage/src/write-record.ts": "the stored record a single write replaces",
   "packages/storage/src/write-records.ts": "the stored record a poll replaces",
   "services/contributions-api/src/crowd.ts": EXIT,
   "services/contributions-api/src/evidence/corroborate.ts": "crowd reports",
   "services/contributions-api/src/evidence/crossValidateObservation.ts": EXIT,
   "services/contributions-api/src/evidence/crossValidateSweep.ts": "crowd reports to compare",
   "services/contributions-api/src/evidence/recompute.ts": "crowd reports",
+  "services/contributions-api/src/federation/tombstone.ts": "which record an erasure names",
   "services/contributions-api/src/landing/land.ts": "the report a claim repeats",
   "services/contributions-api/src/landing/observation.ts": EXIT,
   "services/contributions-api/src/reputation/resolve.ts": "crowd reports",
@@ -81,8 +92,12 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/api/route-context.ts": EXIT,
   "services/ingest/src/api/traff-directions.ts":
     "the bindings of records already read for an export",
+  "services/ingest/src/capacity/measured.ts": OPERATOR,
+  "services/ingest/src/instance/basis.ts": "the version of the state a source's polls resume from",
+  "services/ingest/src/instance/consumers.ts":
+    "whether a source measures at points, and what peers were granted of it, for a decision",
+  "services/ingest/src/instance/material.ts": OPERATOR,
   "services/ingest/src/on-demand/fetch-cell.ts": "what a source's own cell held",
-  "services/ingest/src/ops/feed-review.ts": "how much is stored of a source, for its review",
   "services/ingest/src/ops/raw-replay.ts":
     "an operator's comparison of a stored source with its raw files",
   "services/ingest/src/ops/smoke-road-restrictions-database.integration.ts":
@@ -109,6 +124,7 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/retained-readings.ts": "the source's own stored readings",
   "services/ingest/src/pipeline/segment-profile.ts": EXIT,
   "services/ingest/src/pipeline/segment-speed.ts": EXIT,
+  "services/ingest/src/pipeline/session.ts": "which of the source's own records are in force",
   "services/ingest/src/pipeline/sensor-match.ts":
     "where a station lies on the graph; the speeds check",
   "services/ingest/src/pipeline/message-window.ts":
@@ -122,6 +138,7 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/publish-routes.ts": EXIT,
   "services/ingest/src/raw/evict.ts": "which raw files to remove",
   "services/ingest/src/raw/purge.ts": "which raw files to remove",
+  "services/ingest/src/setup/contents.ts": OPERATOR_SETUP,
 };
 
 const files = (dir: string): string[] =>

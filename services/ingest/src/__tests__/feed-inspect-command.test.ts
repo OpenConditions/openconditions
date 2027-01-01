@@ -80,11 +80,6 @@ describe("CLI process boundaries", () => {
       ],
       {
         cwd: new URL("../../../..", import.meta.url),
-        env: {
-          ...process.env,
-          OPENCONDITIONS_FEEDS_REMOTE_ENABLED: "true",
-          OPENCONDITIONS_FEEDS_REMOTE_URL: "https://invalid.test/must-not-fetch",
-        },
       },
     );
     expect(JSON.parse(result.stdout).counts.parsed).toBe(0);

@@ -5,9 +5,9 @@ import type postgres from "postgres";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AcquisitionRefused, permitAcquisition } from "../acquisition/permit.js";
 import { nextState, planAcquisition, requiredReview } from "../acquisition/plan.js";
-import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
 import { NO_STATE } from "../acquisition/stored.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { SearchBudget } from "../on-demand/budget.js";
 import { wantCell } from "../on-demand/fetch-cell.js";
@@ -16,8 +16,9 @@ import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.js";
 import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
 import { runSource } from "../pipeline/run.js";
-import { scheduleFeed, startScheduler } from "../scheduler.js";
+import { startScheduler } from "../scheduler.js";
 import { fakeLookup, registry } from "./helpers/on-demand.js";
+import { reviewables, type Selecting, selecting } from "./helpers/selection.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
@@ -44,7 +45,7 @@ const NOW = "2026-10-15T00:00:00.000Z";
 
 let catalog: Catalog;
 beforeAll(async () => {
-  catalog = await loadIngestCatalog({});
+  catalog = loadCheckoutCatalog();
 });
 beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.useRealTimers());
@@ -56,15 +57,12 @@ const feedOf = (id: string): CatalogFeed => {
 };
 
 /** The plan of an instance that reviewed and selected `ids`. */
-function planOf(ids: string[], env: NodeJS.ProcessEnv = {}) {
-  const reviewable = reviewableFeeds(catalog, INSTANCE);
+function planOf(ids: string[], over: Selecting = {}) {
+  const reviewable = reviewables(catalog, INSTANCE);
   const entries = ids.map(
     (id) => `${id}@${requiredReview(undefined, reviewable.get(id)!.fingerprint)}`,
   );
-  const selection = readSelection(catalog, INSTANCE, {
-    OPENCONDITIONS_INGEST_FEEDS: entries.join(","),
-    ...env,
-  });
+  const selection = selecting(catalog, INSTANCE, { feeds: entries.join(","), ...over });
   return planAcquisition(selection, nextState(selection, NO_STATE).approvals, new Map());
 }
 
@@ -163,7 +161,6 @@ describe("a search of Paris", () => {
       registry,
       instanceId: INSTANCE,
       deadlineMs: 5000,
-      env: {},
     });
 
   it("asks nobody while only the French register is selected, whoever searches", async () => {
@@ -203,7 +200,7 @@ describe("the nightly jobs of the primary", () => {
     const out = outside();
     vi.mocked(updateFintrafficNativeBaselines).mockResolvedValue({ updated: 0 });
     const maxspeed = vi.mocked(resolveOsmMaxspeed).mockResolvedValue({ updated: 0 });
-    const stop = startScheduler(out.sql, out.sql, new FeedStatusStore(), plan, {
+    const scheduler = startScheduler(out.sql, out.sql, new FeedStatusStore(), plan, {
       authority: stubAuthority(),
       secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       readStatus: async () => new Map(),
@@ -212,7 +209,7 @@ describe("the nightly jobs of the primary", () => {
     try {
       await vi.advanceTimersByTimeAsync(60_000);
     } finally {
-      stop();
+      scheduler.stop();
     }
     expect(deriveBaselines).toHaveBeenCalledOnce();
     return {
@@ -233,9 +230,7 @@ describe("the nightly jobs of the primary", () => {
       "fi-fintraffic-flow",
     ]);
     vi.clearAllMocks();
-    const delegated = planOf(["fi-fintraffic-flow"], {
-      OPENCONDITIONS_INGEST_WORKER_FEEDS: "fi-fintraffic-flow",
-    });
+    const delegated = planOf(["fi-fintraffic-flow"], { worker: "fi-fintraffic-flow" });
     expect(delegated.bulk).toEqual([]);
     expect((await overnight(delegated)).refreshed).toEqual(["fi-fintraffic-flow"]);
   });

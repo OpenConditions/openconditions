@@ -36,7 +36,7 @@ export interface RateLimiterOptions {
  * `req.ip` is the forwarded client; the peer pins direct-exposure clients so a
  * spoofed X-Forwarded-For can't mint a fresh bucket per request.
  */
-function defaultKeyFn(req: FastifyRequest): string {
+export function clientKey(req: FastifyRequest): string {
   const peer = req.socket?.remoteAddress ?? "unknown";
   return `${clientAddressKey(req.ip)}|${peer}`;
 }
@@ -52,7 +52,7 @@ export class RateLimiter {
   constructor(opts: RateLimiterOptions) {
     this.max = opts.max;
     this.windowMs = opts.windowMs;
-    this.keyFn = opts.keyFn ?? defaultKeyFn;
+    this.keyFn = opts.keyFn ?? clientKey;
     this.now = opts.now ?? Date.now;
     // Only sweep stale buckets under the real clock; tests inject `now` and
     // drive time manually, so they neither need nor want a background timer.

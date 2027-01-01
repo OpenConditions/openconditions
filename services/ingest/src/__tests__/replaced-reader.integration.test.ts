@@ -126,8 +126,8 @@ function publisher(bodies: Record<string, unknown>) {
 function pollsOf(feed: CatalogFeed, runner: ImporterRunner, fetch: typeof globalThis.fetch) {
   const roles = createRoleState();
   const fetchState = createFetchState();
-  return (minute: number) =>
-    runSource(feed, {
+  return (minute: number, as: CatalogFeed = feed) =>
+    runSource(as, {
       sql,
       fetch,
       roles,
@@ -202,6 +202,19 @@ it("a replaced reader decodes the held documents of several URLs again", async (
   expect(await poll(40)).toMatchObject({ outcome: "validated_unchanged" });
   expect(asked.slice(2).every((request) => request.endsWith("conditional"))).toBe(true);
   expect(state.decodes).toEqual(["a", "b"]);
+});
+
+it("an unchanged answer is read again once the feed is read for something else", async () => {
+  const feed = feedOf("selection", { main: { url: at("/list"), cadenceSec: 900 } });
+  const { state, runner } = readers();
+  const { asked, fetch } = publisher({ "/list": [station("a")] });
+  const poll = pollsOf(feed, runner, fetch);
+  const wider = { ...feed, outputs: ["prices", "history"] };
+  await poll(0);
+  expect(await poll(20, wider)).toMatchObject({ outcome: "changed" });
+  expect(await poll(40, wider)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(asked).toEqual(["/list whole", "/list whole", "/list conditional"]);
+  expect(state.decodes).toEqual(["a", "a"]);
 });
 
 it("an answer counts for the reader that decoded it, not the one installed when it was asked for", async () => {

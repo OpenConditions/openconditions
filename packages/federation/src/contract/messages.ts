@@ -81,6 +81,13 @@ const answer = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
     ...shape,
   });
 
+/**
+ * Which installation of the origin answers: the epoch of its journal and when that
+ * began. An instance restored after a loss has a later one; the one it replaces, should it still
+ * run, has the earlier and is refused.
+ */
+const History = z.object({ epoch: Epoch, startedAt: Instant });
+
 /** What every request about a grant binds: another generation or epoch is refused. */
 const grantRef = { grant: GrantId, generation: z.int().min(1), epoch: Epoch };
 
@@ -154,6 +161,7 @@ export const GrantsRequest = request("GrantsRequest", {
 export type GrantsRequest = z.output<typeof GrantsRequest>;
 
 export const GrantsAnswer = answer("GrantsAnswer", {
+  history: History,
   /** One result for each selection, in the order asked. */
   results: z
     .array(
@@ -250,6 +258,7 @@ export const CheckResult = z.object({
 export type CheckResult = z.output<typeof CheckResult>;
 
 export const ChecksAnswer = answer("ChecksAnswer", {
+  history: History,
   checkedAt: Instant,
   results: z.array(CheckResult).max(MAX_CHECKS),
 });

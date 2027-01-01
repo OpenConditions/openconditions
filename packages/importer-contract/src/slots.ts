@@ -278,6 +278,27 @@ export interface ClaimFacts {
   extras: readonly string[];
 }
 
+/**
+ * A part of a slot's answer an operator may leave out, by what goes with it: a
+ * record is kept only if every output that claims it is selected, so a lane's
+ * speed needs both the speeds and the lanes. The reader still reads everything;
+ * the host leaves the rest out once it has worked out what is kept.
+ */
+export interface OutputDescriptor {
+  /** What an operator is told it is. */
+  title: string;
+  /** Readings of these properties, and the components that only report one of them. */
+  properties?: readonly string[];
+  /** The components of its features, and every reading about one. */
+  components?: true;
+  /** The situations the host or the reader derives from its readings. */
+  situations?: true;
+  /** What its readings were: the samples and the summaries made of them. */
+  history?: true;
+  /** It is nothing without one of these outputs. */
+  needs?: readonly string[];
+}
+
 /** What a slot declares about itself as data: nothing here loads its reader. */
 export interface SlotDescriptor {
   /** The format, unique within its domain. */
@@ -294,6 +315,10 @@ export interface SlotDescriptor {
   products: readonly string[];
   /** The feature and offer kinds and the properties the format emits, which on-demand routing reads. */
   produces?: { kinds: readonly string[]; properties: readonly string[] };
+  /** What of its answer can be left out, by name; none where it is one whole. */
+  outputs?: Readonly<Record<string, OutputDescriptor>>;
+  /** Every measured place is a point of a road, never a stretch of it. */
+  places?: "points";
   /**
    * The modes a host may invoke; `reference` follows from the roles' decoders.
    * None for a source only its own acquisition can read.

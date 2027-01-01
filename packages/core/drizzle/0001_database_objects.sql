@@ -576,8 +576,8 @@ BEGIN
       "conditions"."feature_canonical", "conditions"."observation",
       "conditions"."observation_rollup_progress", "conditions"."source_status",
       "conditions"."source_poll_attempt", "conditions"."event_publication",
-      "conditions"."secrets_key_check", "conditions"."instance_identity"
-      TO openconditions_contributions;
+      "conditions"."secrets_key_check", "conditions"."instance_identity",
+      "conditions"."instance_recovery" TO openconditions_contributions;
     GRANT INSERT ON "conditions"."situation_revision" TO openconditions_contributions;
     GRANT SELECT, INSERT ON "conditions"."issuer_key", "conditions"."spent_token",
       "conditions"."report_evidence", "conditions"."sub_claim", "conditions"."contributor_receipt",
@@ -597,7 +597,7 @@ BEGIN
     GRANT SELECT ON conditions.__drizzle_migrations, conditions.instance_identity,
       conditions.secrets_key_check, conditions.archive_file, conditions.source,
       conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress,
-      conditions.event_publication
+      conditions.event_publication, conditions.instance_recovery
       TO openconditions_federation;
     -- Starting a new epoch carries pending deletions across an outbox truncate.
     GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox TO openconditions_federation;
@@ -605,7 +605,8 @@ BEGIN
       conditions.federation_subscription, conditions.federation_blocklist TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
       conditions.federation_peer_capabilities, conditions.federation_peer_health,
-      conditions.federation_tombstone, conditions.source_authority TO openconditions_federation;
+      conditions.federation_tombstone, conditions.source_authority, conditions.peer_history,
+      conditions.federation_settings TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key TO openconditions_federation;
     -- What it grants peers, and all it receives of them. A walk ends at the last
     -- position given out in each class, which only the sequence knows.

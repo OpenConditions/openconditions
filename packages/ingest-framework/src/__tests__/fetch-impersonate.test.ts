@@ -154,10 +154,10 @@ describe("fetchEndpoint with impersonate", () => {
       plainCalled = true;
       return new Response("");
     }) as unknown as typeof fetch;
-    const env = { XX_TEST_EVENTS_KEY: "secret" };
+    const credentials = { "xx-test-events.key": "secret" };
     const res = await fetchEndpoint(feed, "main", plain, {
       state: createFetchState(),
-      env,
+      credentials,
       impersonation: { client: impit, lookup: publicLookup },
     });
     expect(res.status === "fetched" && res.buffers[0]!.toString()).toBe("[1]");
@@ -185,7 +185,7 @@ describe("fetchEndpoint with impersonate", () => {
     ]);
     const res = await fetchEndpoint(followFeed, "main", fetch, {
       state: createFetchState(),
-      env: { XX_TEST_EVENTS_KEY: "secret" },
+      credentials: { "xx-test-events.key": "secret" },
       impersonation: { client: impit, lookup: publicLookup },
     });
     expect(res.status === "fetched" && res.buffers[0]!.toString()).toBe("data");

@@ -17,6 +17,7 @@ import { WorkSuperseded } from "../authority/permit.js";
 import { slotOf } from "../domains.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
+import { leftOutOf, narrowed } from "./narrow.js";
 import {
   attributionStamp,
   changedSituations,
@@ -365,7 +366,8 @@ const withoutDerived = (parse: FlowOutput): FlowOutput => ({
  * The last stages of a flow feed's poll: apply the stored free-flow
  * baselines, stamp the catalogue's rights, write the measurement sites, their
  * readings and the derived congestion situations in one transaction with the
- * poll's status, then bind what changed. Where an empty answer is a complete
+ * poll's status, then bind what changed. What the operator left out is dropped
+ * once everything that is worked out of the whole poll has been. Where an empty answer is a complete
  * one, a poll without readings closes as that, its earlier readings left to
  * their own expiry. A format whose transient readings are `restated` ends, with a
  * complete poll that has readings, the transient series it no longer restates.
@@ -435,12 +437,14 @@ async function finishFlowPoll(
     const shrunk = await shrinkTripped(poll, output.features.length);
     if (shrunk) return failShrunk(poll, "flow", "features", output.features.length, shrunk);
   }
+  const left = leftOutOf(src);
+  const kept = narrowed(output, left);
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));
   const stamp = (drafts: readonly RecordDraft[]) => drafts.map((d) => stampOne(d));
   const stamped: FlowOutput = {
-    features: stamp(output.features),
-    observations: stamp(output.observations),
-    situations: stamp(output.situations),
+    features: stamp(kept.features),
+    observations: stamp(kept.observations),
+    situations: stamp(kept.situations),
   };
   let published: Awaited<ReturnType<typeof publishFlows>>;
   poll.steps.lap("prepare");
@@ -451,6 +455,7 @@ async function finishFlowPoll(
       featuresComplete: output.featuresComplete === true,
       restatesTransient: update.transient === "restated" && poll.statesComplete,
       atomic: slot.atomicMeasurements === true,
+      ...(left?.history ? { keepsHistory: false } : {}),
       rejected: skippedRecords(skipped),
       ...publicationInput(poll, skipped),
     });

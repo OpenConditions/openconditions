@@ -4,14 +4,17 @@ import {
   type SlotDescriptor,
   slotKey,
 } from "@openconditions/importer-contract";
-import { AcquisitionPort, type CatalogFeed } from "@openconditions/ingest-framework";
+import {
+  AcquisitionPort,
+  type CatalogFeed,
+  NO_CREDENTIALS,
+} from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { WorkSuperseded } from "../authority/permit.js";
 import { slotOf } from "../domains.js";
 import { type DecodeResult, decode } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import { type Acquired, acquire } from "../importers/plan.js";
-import { WorkTurn } from "../importers/work-turn.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { advanceCheckpoint, assertCurrent, type Checkpoint, readCheckpoint } from "./checkpoint.js";
 import { PollSteps } from "./poll-steps.js";
@@ -20,6 +23,7 @@ import {
   failAttemptStage,
   feedFetch,
   type PollAttempt,
+  pollTurn,
   type RunDeps,
   type RunResult,
   type Sql,
@@ -112,7 +116,8 @@ export async function runSession(
   };
   const failed = (stage: "fetch" | "parse", err: unknown) => {
     if (err instanceof WorkSuperseded || deps.egress?.signal.aborted) throw err;
-    return failAttemptStage(stage, src, deps.env ?? process.env, start, recordStatus, err);
+    const credentials = deps.credentials ?? NO_CREDENTIALS;
+    return failAttemptStage(stage, src, credentials, start, recordStatus, err);
   };
 
   let poll: SessionPoll;
@@ -143,7 +148,7 @@ export async function runSession(
   }
   steps.lap("fetch");
 
-  const turn = new WorkTurn(src.id, () => steps.lap("gate"));
+  const turn = pollTurn(src, deps, steps);
   try {
     const { held } = poll;
     let decoded: DecodeResult;

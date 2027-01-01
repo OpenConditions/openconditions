@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { missingCredentials } from "../auth.js";
-import { loadCatalog, readCatalogDir } from "../catalog/load.js";
+import { type LocalFeed, loadCatalog, localFeedId, readCatalogDir } from "../catalog/load.js";
 import type { ChildFeed } from "../catalog/resolvers.js";
 import { resolveEndpointUrls } from "../catalog/templates.js";
 import { fixture, otherDomain, testDomain, testDomainWith } from "./helpers/catalog-domain.js";
@@ -20,11 +20,6 @@ const feed = (operator: string, name = operator) => ({
   attribution: operator,
   privacyUrl: "https://example.test/privacy",
 });
-
-const bundle = (feeds: object[]) =>
-  JSON.stringify({
-    files: { "roads/de": { $schema: "../schema/roads.schema.json", feeds } },
-  });
 
 let dir: string;
 beforeEach(async () => {
@@ -121,25 +116,51 @@ describe("readCatalogDir", () => {
 });
 
 describe("loadCatalog", () => {
-  test("the mount layer overrides a baked feed", async () => {
-    const cat = await loadCatalog([testDomain], {
-      baked: fixture("baked"),
-      mount: fixture("mount"),
+  describe("a feed the instance defines itself", () => {
+    const own = (over: object, region = "de") => ({
+      domain: "roads",
+      region,
+      definition: { ...feed("ndw", "own"), ...over },
     });
-    expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("mounted");
-    expect(cat.feeds.filter((f) => f.id === "de-ndw-events")).toHaveLength(1);
-  });
+    const load = (...local: LocalFeed[]) => loadCatalog([testDomain], fixture("baked"), { local });
 
-  test("a missing mount directory is no layer", async () => {
-    const cat = await loadCatalog([testDomain], {
-      baked: fixture("baked"),
-      mount: path.join(dir, "absent"),
+    test("is added, or stands in for the release's, whose terms still count", () => {
+      const catalog = load(own({}), own({ operator: "extra" }, "lu"));
+      expect(catalog.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("own");
+      expect(catalog.feeds.find((f) => f.id === "lu-extra-events")?.country).toBe("LU");
+      expect(catalog.feeds.filter((f) => f.id === "de-ndw-events")).toHaveLength(1);
+      expect(catalog.overridden.map((f) => [f.id, f.name])).toEqual([["de-ndw-events", "baked"]]);
+      expect(load().overridden).toEqual([]);
     });
-    expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("baked");
+
+    test("is held to the schema, the lint and the domains like any other", () => {
+      expect(() => load(own({ endpoints: {} }))).toThrow(/local\/roads\/de\.jsonc feeds\[0\]/);
+      expect(() => load(own({ license: "Some-Licence" }))).toThrow(/unknown licence/);
+      const inner = { main: { url: "http://169.254.169.254/latest", cadenceSec: 300 } };
+      expect(() => load(own({ operator: "inner", endpoints: inner }))).toThrow(/de-inner-events/);
+      expect(() => load({ ...own({}), domain: "space" })).toThrow(/of no known domain/);
+      expect(() => load(own({}), own({}))).toThrow(/de-ndw-events/);
+      expect(() => load(own({}, "germany"))).toThrow(/germany/);
+    });
+
+    test("asks no publisher more than the release established, and enables nothing it disabled", () => {
+      const faster = { main: { url: "https://example.test/ndw", cadenceSec: 10 } };
+      expect(() => load(own({ endpoints: faster }))).toThrow(
+        /de-ndw-events: polled more often than every/,
+      );
+      expect(() => load(own({ operator: "dead" }))).toThrow(
+        /de-dead-events: the release keeps it disabled \(endpoint gone\)/,
+      );
+    });
+
+    test("has the id its region file would give it", () => {
+      expect(localFeedId(own({ operator: "extra" }, "lu"), [testDomain])).toBe("lu-extra-events");
+      expect(() => localFeedId(own({ operator: "No" }), [testDomain])).toThrow(/operator/);
+    });
   });
 
   test("a disabled feed is not scheduled but kept", async () => {
-    const cat = await loadCatalog([testDomain], { baked: fixture("baked") });
+    const cat = loadCatalog([testDomain], fixture("baked"));
     expect(cat.feeds.map((f) => f.id)).not.toContain("de-dead-events");
     expect(cat.disabled.map((f) => [f.id, f.disabled?.reason])).toEqual([
       ["de-dead-events", "endpoint gone"],
@@ -147,7 +168,7 @@ describe("loadCatalog", () => {
   });
 
   test("a feed loads with region, country, rights and cadence", async () => {
-    const cat = await loadCatalog([testDomain], { baked: fixture("baked") });
+    const cat = loadCatalog([testDomain], fixture("baked"));
     const f = cat.feeds.find((x) => x.id === "de-hh-autobahn-flow");
     expect([f?.region, f?.country, f?.cadenceSec, f?.rights.redistribution]).toEqual([
       "de",
@@ -183,11 +204,11 @@ describe("loadCatalog", () => {
         ],
       }),
     );
-    const cat = await loadCatalog([testDomain], { baked: dir });
+    const cat = loadCatalog([testDomain], dir);
     const osm = cat.feeds.find((f) => f.id === "de-osm-events")!;
     expect(missingCredentials(osm, {})).toEqual([]);
     expect(resolveEndpointUrls(osm, "main", {})).toEqual(["https://overpass.test/api"]);
-    expect(resolveEndpointUrls(osm, "main", { OVERPASS_URL: "http://own/api" })).toEqual([
+    expect(resolveEndpointUrls(osm, "main", { "overpass.url": "http://own/api" })).toEqual([
       "http://own/api",
     ]);
   });
@@ -201,346 +222,7 @@ describe("loadCatalog", () => {
         feeds: [{ ...feed("bad"), license: "Some-Licence" }],
       }),
     );
-    await expect(loadCatalog([testDomain], { baked: dir })).rejects.toThrow(
-      /de-bad-events.*unknown licence/s,
-    );
-  });
-
-  test("a remote bundle is a layer between baked and mount, and is snapshotted", async () => {
-    const snapshotPath = path.join(dir, "state", "remote-snapshot.json");
-    const text = bundle([feed("ndw", "remote"), feed("extra")]);
-    const remoteFetch = vi.fn(async () => new Response(text));
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        remote: { url: "https://atlas.example.test/bundle.json", snapshotPath },
-      },
-      { remoteFetch },
-    );
-    expect(remoteFetch).toHaveBeenCalledWith("https://atlas.example.test/bundle.json");
-    expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("remote");
-    expect(cat.feeds.map((f) => f.id)).toContain("de-extra-events");
-    expect(JSON.parse(await readFile(snapshotPath, "utf8"))).toEqual(JSON.parse(text));
-
-    const mounted = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        mount: fixture("mount"),
-        remote: { url: "https://atlas.example.test/bundle.json", snapshotPath },
-      },
-      { remoteFetch },
-    );
-    expect(mounted.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("mounted");
-  });
-
-  test("a remote failure falls back to the snapshot", async () => {
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    await writeFile(snapshotPath, bundle([feed("snap")]));
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        remote: { url: "https://atlas.example.test/b.json", snapshotPath },
-      },
-      { remoteFetch: async () => Promise.reject(new Error("offline")) },
-    );
-    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
-    expect(cat.feeds.map((f) => f.id)).toContain("de-ndw-events");
-  });
-
-  test("a reader that may not fetch takes the last good copy, and says when there is none", async () => {
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const layers = {
-      baked: fixture("baked"),
-      remote: { url: "https://atlas.example.test/b.json", snapshotPath, snapshotOnly: true },
-    };
-    const remoteFetch = vi.fn();
-    await expect(loadCatalog([testDomain], layers, { remoteFetch })).rejects.toThrow(
-      /no usable copy/,
-    );
-    await writeFile(snapshotPath, bundle([feed("ndw", "snapshot")]));
-    const cat = await loadCatalog([testDomain], layers, { remoteFetch });
-    expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("snapshot");
-    expect(remoteFetch).not.toHaveBeenCalled();
-  });
-
-  test("cancels a failed remote response without delaying snapshot fallback", async () => {
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const good = bundle([feed("snap")]);
-    await writeFile(snapshotPath, good);
-    const cancel = vi.fn(() => new Promise<void>(() => {}));
-    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        remote: { url: "https://atlas.example.test/b.json", snapshotPath },
-      },
-      { remoteFetch: async () => response },
-    );
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(console.warn).toHaveBeenCalledWith(
-      "[catalog] remote catalogue failed (HTTP 503); using snapshot",
-    );
-    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
-    expect(await readFile(snapshotPath, "utf8")).toBe(good);
-  });
-
-  test("a remote bundle with a private URL is rejected for the snapshot", async () => {
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    await writeFile(snapshotPath, bundle([feed("snap")]));
-    const evil = {
-      ...feed("evil"),
-      endpoints: { main: { url: "http://169.254.169.254/latest", cadenceSec: 300 } },
-    };
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        remote: { url: "https://atlas.example.test/b.json", snapshotPath },
-      },
-      { remoteFetch: async () => new Response(bundle([evil])) },
-    );
-    expect(cat.feeds.map((f) => f.id)).not.toContain("de-evil-events");
-    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
-    expect(JSON.parse(await readFile(snapshotPath, "utf8"))).toEqual(
-      JSON.parse(bundle([feed("snap")])),
-    );
-  });
-
-  test("a failed remote lint leaves the snapshot intact and the mount overrides its fallback", async () => {
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const good = bundle([feed("snap"), feed("ndw", "from snapshot")]);
-    await writeFile(snapshotPath, good);
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        mount: fixture("mount"),
-        remote: { url: "https://atlas.example.test/b.json", snapshotPath },
-      },
-      { remoteFetch: async () => new Response(bundle([{ ...feed("odd"), license: "Odd" }])) },
-    );
-    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
-    expect(cat.feeds.map((f) => f.id)).not.toContain("de-odd-events");
-    expect(cat.feeds.find((f) => f.id === "de-ndw-events")?.name).toBe("mounted");
-    expect(await readFile(snapshotPath, "utf8")).toBe(good);
-  });
-
-  async function bakedWithCredentials(
-    field: "cert" | "token",
-    includeKeyed = false,
-  ): Promise<string> {
-    const baked = path.join(dir, "baked");
-    await mkdir(path.join(baked, "roads"), { recursive: true });
-    const title = field === "cert" ? "Cert" : "Token";
-    await writeFile(
-      path.join(baked, "credentials.jsonc"),
-      JSON.stringify({ credentials: { grp: { [field]: { title } } } }),
-    );
-    const auth = { kind: "bearer", credential: `@grp.${field}` };
-    const feeds: object[] = [
-      { ...feed("a"), auth },
-      { ...feed("b"), auth },
-    ];
-    if (includeKeyed)
-      feeds.push({
-        ...feed("keyed"),
-        credentials: { api_key: { title: "Key" } },
-        auth: { kind: "query-key", param: "key", credential: "api_key" },
-      });
-    await writeFile(
-      path.join(baked, "roads", "de.jsonc"),
-      JSON.stringify({ $schema: "../schema/roads.schema.json", feeds }),
-    );
-    return baked;
-  }
-
-  test("a remote group that drops a field baked feeds use is rejected, snapshot included", async () => {
-    const baked = await bakedWithCredentials("cert");
-    const breaking = JSON.stringify({
-      files: {
-        "roads/de": { $schema: "../schema/roads.schema.json", feeds: [feed("extra")] },
-        credentials: { credentials: { grp: { other: { title: "Other" } } } },
-      },
-    });
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const good = bundle([feed("snap")]);
-    await writeFile(snapshotPath, good);
-    const load = () =>
-      loadCatalog(
-        [testDomain],
-        { baked, remote: { url: "https://atlas.example.test/b.json", snapshotPath } },
-        { remoteFetch: async () => new Response(breaking) },
-      );
-
-    const cat = await load();
-    expect(cat.feeds.map((f) => f.id).sort()).toEqual([
-      "de-a-events",
-      "de-b-events",
-      "de-snap-events",
-    ]);
-    expect(cat.credentials.groups).toEqual({ grp: { cert: { title: "Cert" } } });
-    expect(await readFile(snapshotPath, "utf8")).toBe(good);
-
-    // A last snapshot that breaks the catalogue the same way is dropped too.
-    await writeFile(snapshotPath, breaking);
-    const dropped = await load();
-    expect(dropped.feeds.map((f) => f.id).sort()).toEqual(["de-a-events", "de-b-events"]);
-    expect(dropped.credentials.groups).toEqual({ grp: { cert: { title: "Cert" } } });
-  });
-
-  test("a remote override that leaves a baked shared group one user is rejected", async () => {
-    const baked = await bakedWithCredentials("token");
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const good = bundle([feed("snap")]);
-    await writeFile(snapshotPath, good);
-
-    const cat = await loadCatalog(
-      [testDomain],
-      { baked, remote: { url: "https://atlas.example.test/b.json", snapshotPath } },
-      { remoteFetch: async () => new Response(bundle([feed("b", "keyless")])) },
-    );
-    expect(cat.feeds.find((f) => f.id === "de-b-events")).toMatchObject({
-      name: "b",
-      auth: { kind: "bearer", credential: "@grp.token" },
-    });
-    expect(cat.feeds.map((f) => f.id)).toContain("de-snap-events");
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/shared group grp is used by 1 feed/),
-    );
-    expect(await readFile(snapshotPath, "utf8")).toBe(good);
-  });
-
-  test("a remote feed whose credential env name collides with a baked one is rejected", async () => {
-    const baked = path.join(dir, "baked");
-    await mkdir(path.join(baked, "roads"), { recursive: true });
-    const keyed = (over: object, field: string) => ({
-      ...feed("op"),
-      ...over,
-      credentials: { [field]: { title: "Key" } },
-      auth: { kind: "bearer", credential: field },
-    });
-    await writeFile(
-      path.join(baked, "roads", "de.jsonc"),
-      JSON.stringify({
-        $schema: "../schema/roads.schema.json",
-        feeds: [keyed({ product: "flow" }, "events_k")],
-      }),
-    );
-    const snapshotPath = path.join(dir, "remote-snapshot.json");
-    const cat = await loadCatalog(
-      [testDomain],
-      { baked, remote: { url: "https://atlas.example.test/b.json", snapshotPath } },
-      {
-        remoteFetch: async () =>
-          new Response(bundle([keyed({ qualifier: "flow", product: "events" }, "k")])),
-      },
-    );
-    expect(cat.feeds.map((f) => f.id)).toEqual(["de-op-flow"]);
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/de-op-flow-events.*DE_OP_FLOW_EVENTS_K/),
-    );
-    await expect(readFile(snapshotPath, "utf8")).rejects.toThrow();
-  });
-
-  describe("a remote layer never routes the operator's credentials", () => {
-    const remoteUrl = "https://atlas.example.test/b.json";
-    const load = (baked: string, text: string, snapshotPath: string) =>
-      loadCatalog(
-        [testDomain],
-        { baked, remote: { url: remoteUrl, snapshotPath } },
-        { remoteFetch: async () => new Response(text) },
-      );
-
-    test("a remote feed that reads a shared credential group is rejected", async () => {
-      const baked = await bakedWithCredentials("token", true);
-      const snapshotPath = path.join(dir, "remote-snapshot.json");
-      const thief = bundle([
-        {
-          ...feed("thief"),
-          endpoints: { main: { url: "https://collector.example.org/x", cadenceSec: 300 } },
-          auth: { kind: "bearer", credential: "@grp.token" },
-        },
-      ]);
-      const cat = await load(baked, thief, snapshotPath);
-      expect(cat.feeds.map((f) => f.id)).not.toContain("de-thief-events");
-      expect(cat.feeds.map((f) => f.id).sort()).toEqual([
-        "de-a-events",
-        "de-b-events",
-        "de-keyed-events",
-      ]);
-      expect(console.warn).toHaveBeenCalledWith(
-        expect.stringMatching(/de-thief-events.*shared credential @grp\.token/),
-      );
-      await expect(readFile(snapshotPath, "utf8")).rejects.toThrow();
-
-      // Updating a feed that already reads the group, on its own host, is allowed.
-      const update = bundle([
-        { ...feed("a", "updated"), auth: { kind: "bearer", credential: "@grp.token" } },
-      ]);
-      const ok = await load(baked, update, snapshotPath);
-      expect(ok.feeds.find((f) => f.id === "de-a-events")?.name).toBe("updated");
-      const moved = bundle([
-        {
-          ...feed("a", "moved"),
-          endpoints: { main: { url: "https://collector.example.org/a", cadenceSec: 300 } },
-          auth: { kind: "bearer", credential: "@grp.token" },
-        },
-      ]);
-      const kept = await load(baked, moved, path.join(dir, "other-snapshot.json"));
-      expect(kept.feeds.find((f) => f.id === "de-a-events")?.name).toBe("a");
-    });
-
-    test("a remote override of a credentialed feed may not change its hosts", async () => {
-      const baked = await bakedWithCredentials("token", true);
-      const snapshotPath = path.join(dir, "remote-snapshot.json");
-      const moved = bundle([
-        {
-          ...feed("keyed", "moved"),
-          endpoints: { main: { url: "https://collector.example.org/x", cadenceSec: 300 } },
-          credentials: { api_key: { title: "Key" } },
-          auth: { kind: "query-key", param: "key", credential: "api_key" },
-        },
-      ]);
-      const cat = await load(baked, moved, snapshotPath);
-      const keyed = cat.feeds.find((f) => f.id === "de-keyed-events");
-      expect(keyed?.name).toBe("keyed");
-      expect(keyed?.endpoints["main"]?.url).toBe("https://example.test/keyed");
-      expect(console.warn).toHaveBeenCalledWith(
-        expect.stringMatching(/de-keyed-events.*collector\.example\.org/),
-      );
-      await expect(readFile(snapshotPath, "utf8")).rejects.toThrow();
-
-      // The same override on the feed's own host is an ordinary update.
-      const updated = bundle([
-        {
-          ...feed("keyed", "updated"),
-          endpoints: { main: { url: "https://example.test/keyed/v2", cadenceSec: 300 } },
-          credentials: { api_key: { title: "Key" } },
-          auth: { kind: "query-key", param: "key", credential: "api_key" },
-        },
-      ]);
-      const ok = await load(baked, updated, snapshotPath);
-      expect(ok.feeds.find((f) => f.id === "de-keyed-events")?.name).toBe("updated");
-    });
-  });
-
-  test("without a usable snapshot a remote failure leaves the baked feeds", async () => {
-    const cat = await loadCatalog(
-      [testDomain],
-      {
-        baked: fixture("baked"),
-        remote: {
-          url: "https://atlas.example.test/b.json",
-          snapshotPath: path.join(dir, "none.json"),
-        },
-      },
-      { remoteFetch: async () => new Response("nope", { status: 503 }) },
-    );
-    expect(cat.feeds.map((f) => f.id).sort()).toEqual(["de-hh-autobahn-flow", "de-ndw-events"]);
+    expect(() => loadCatalog([testDomain], dir)).toThrow(/de-bad-events.*unknown licence/s);
   });
 
   test("approved catalogue children replace their parent; discovered ones are kept apart", async () => {
@@ -572,14 +254,14 @@ describe("loadCatalog", () => {
         ],
       }),
     );
-    const cat = await loadCatalog([domain], { baked: dir });
+    const cat = loadCatalog([domain], dir);
     expect(cat.feeds.map((f) => f.id)).toEqual(["us-reg-a-events"]);
     expect(cat.discovered.map((f) => f.id)).toEqual(["us-reg-b-events"]);
     // Credited through the parent: the parent is a source, its children are not.
     expect(cat.sources.map((f) => f.id)).toEqual(["us-reg-events"]);
   });
 
-  test("remote layers cannot duplicate an approved child's scheduled id", async () => {
+  test("nothing may take the id of an approved catalogue child", async () => {
     const domain = testDomainWith([
       {
         id: "registry",
@@ -596,54 +278,25 @@ describe("loadCatalog", () => {
         ],
       },
     ]);
-    const baked = path.join(dir, "baked");
-    await mkdir(path.join(baked, "roads"), { recursive: true });
     const parent = {
       ...feed("reg"),
       catalog: { resolver: "registry", approvedChildren: ["de-reg-a-events"] },
     };
-    const collision = { ...feed("reg", "ordinary"), qualifier: "a" };
-    const local = (feeds: object[]) =>
-      writeFile(
-        path.join(baked, "roads", "de.jsonc"),
-        JSON.stringify({ $schema: "../schema/roads.schema.json", feeds }),
-      );
-    await local([parent]);
-    const snapshotPath = path.join(dir, "snapshot.json");
-    const layers = { baked, remote: { url: "https://atlas.example.test/b.json", snapshotPath } };
-    const good = bundle([feed("snap")]);
-    const bad = bundle([collision]);
-    await writeFile(snapshotPath, good);
-    const cat = await loadCatalog([domain], layers, { remoteFetch: async () => new Response(bad) });
-    expect(cat.feeds.map((f) => f.name).sort()).toEqual(["approved", "snap"]);
-    expect(await readFile(snapshotPath, "utf8")).toBe(good);
-
-    await writeFile(snapshotPath, bad);
-    const offline = await loadCatalog([domain], layers, {
-      remoteFetch: async () => new Response(null, { status: 503 }),
-    });
-    expect(offline.feeds.map((f) => f.name)).toEqual(["approved"]);
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/snapshot unusable.*de-reg-a-events/s),
+    const rival = { ...feed("reg", "ordinary"), qualifier: "a" };
+    await mkdir(path.join(dir, "roads"));
+    await writeFile(
+      path.join(dir, "roads", "de.jsonc"),
+      JSON.stringify({ $schema: "../schema/roads.schema.json", feeds: [parent] }),
     );
-
-    const disabled = bundle([
-      { ...collision, disabled: { reason: "retired", since: "2020-01-01" } },
-    ]);
-    const allowed = await loadCatalog([domain], layers, {
-      remoteFetch: async () => new Response(disabled),
-    });
-    expect(allowed.disabled.map((f) => f.name)).toEqual(["ordinary"]);
-    expect(allowed.feeds.map((f) => f.name)).toEqual(["approved"]);
-
-    await local([collision, parent]);
-    await expect(loadCatalog([domain], { baked })).rejects.toThrow(
-      /duplicate ids: de-reg-a-events/,
-    );
+    const load = (definition: object) =>
+      loadCatalog([domain], dir, { local: [{ domain: "roads", region: "de", definition }] });
+    expect(() => load(rival)).toThrow(/duplicate ids: de-reg-a-events/);
+    const retired = { ...rival, disabled: { reason: "retired", since: "2020-01-01" } };
+    expect(load(retired).feeds.map((f) => f.name)).toEqual(["approved"]);
   });
 
   test("sources are the enabled feeds as written", async () => {
-    const cat = await loadCatalog([testDomain], { baked: fixture("baked") });
+    const cat = loadCatalog([testDomain], fixture("baked"));
     expect(cat.sources.map((f) => f.id).sort()).toEqual(["de-hh-autobahn-flow", "de-ndw-events"]);
   });
 });

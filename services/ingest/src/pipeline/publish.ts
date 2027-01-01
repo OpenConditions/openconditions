@@ -34,6 +34,7 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authority/permit.js";
+import { spentBy } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
@@ -272,9 +273,12 @@ interface PublicationInput {
 async function openPublication(
   tx: postgres.TransactionSql,
   sourceId: string,
-  { session }: PublicationInput,
+  { session, poll }: PublicationInput,
 ): Promise<SourcePublication> {
+  // Under the source's lock, so what another writer of it logged meanwhile is not counted.
   const publication = await openSourcePublication(tx, [sourceId]);
+  const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
+  spentBy(poll.permit).walFrom = row?.lsn ?? null;
   await session?.begin(tx);
   return publication;
 }
@@ -554,6 +558,8 @@ export async function publishFlows(
     featuresComplete?: boolean;
     /** The poll restates every transient reading in effect: one it does not restate has ended. */
     restatesTransient?: boolean;
+    /** Whether the readings are kept as history; default true. */
+    keepsHistory?: boolean;
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
@@ -575,6 +581,7 @@ export async function publishFlows(
           feature: input.featuresComplete ?? false,
         },
         restatesTransient: input.restatesTransient === true,
+        ...(input.keepsHistory === false ? { keepsHistory: false } : {}),
         latestCache: cache,
       },
     );

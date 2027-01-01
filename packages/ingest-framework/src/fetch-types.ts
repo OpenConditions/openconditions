@@ -1,6 +1,6 @@
 import type { SlotDescriptor } from "@openconditions/importer-contract";
 import type { Cell } from "./catalog/cells.js";
-import type { Env } from "./catalog/credentials.js";
+import type { CredentialValues } from "./catalog/credentials.js";
 import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
 import type { PayloadDigest } from "./digest.js";
 import type { DispatchGate } from "./egress.js";
@@ -206,8 +206,8 @@ export interface FetchOptions {
   resolvers?: readonly CatalogResolver[];
   /** Has the installed importer read the registry of a catalogue parent. */
   interpret?: InterpretRegistry;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** What the work goes by; without any, a feed that needs one cannot be fetched. */
+  credentials?: CredentialValues;
   /** Where a feed reading an OAuth2 grant takes its access token. */
   grants?: OAuthGrants;
   /** Fill the endpoint's cell placeholders for this cell. A cell read keeps no conditional-GET state. */

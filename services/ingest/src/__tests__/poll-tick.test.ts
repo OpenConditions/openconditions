@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { createRoleState, runSource } from "../pipeline/run.js";
-import { scheduleFeed } from "../scheduler.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 

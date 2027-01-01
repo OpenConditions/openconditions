@@ -129,14 +129,14 @@ describe("an auxiliary operation", { timeout: 60_000 }, () => {
     ).rejects.toThrow("the disk went away");
   });
 
-  it("needs an installed importer, of the bytes its index names, that has it", async () => {
+  it("needs an installed importer, of the bytes its release names, that has it", async () => {
     await expect(order(runnerOf(undefined), "way")).rejects.toThrow(
       "no importer is installed for roads/osm",
     );
     const path = join(directory, "changed.mjs");
     writeFileSync(path, "process.exit(0);");
     await expect(order(runnerOf({ ...probe, path }), "way")).rejects.toThrow(
-      "is not the bytes its index names",
+      "is not the bytes it is listed by",
     );
     await expect(
       runAuxiliary(runnerOf(probe), OSM_OVERPASS_WAYS, { body: Buffer.from("{}") }),

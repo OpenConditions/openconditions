@@ -9,7 +9,7 @@ import {
   type SkipCounts,
 } from "@openconditions/ingest-framework";
 import { z } from "zod";
-import { loadIngestCatalog, slotOf } from "../domains.js";
+import { loadCheckoutCatalog, slotOf } from "../domains.js";
 import { type Compiled, decode } from "../importers/decode.js";
 import { importers } from "../importers/installed.js";
 import { plainPayloads } from "../pipeline/facts.js";
@@ -246,8 +246,8 @@ export interface IrveReport {
 }
 
 /** The feed the check is of, as the catalogue has it. */
-export async function irveFeed(): Promise<CatalogFeed> {
-  const catalog = await loadIngestCatalog({});
+export function irveFeed(): CatalogFeed {
+  const catalog = loadCheckoutCatalog();
   const feed = [...catalog.feeds, ...catalog.disabled].find((f) => f.id === IRVE_FEED);
   if (feed === undefined) throw Error(`${IRVE_FEED} is not in the catalogue`);
   return feed;
@@ -262,7 +262,7 @@ export async function qualifyIrve(
   fetchFn: FetchFn,
   baseline?: Pick<IrveReport, "counts">,
 ): Promise<IrveReport> {
-  const feed = await irveFeed();
+  const feed = irveFeed();
   const answer = await fetchFn(HEALTH_URL);
   if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
   const health = healthOf(await answer.json());
@@ -271,7 +271,6 @@ export async function qualifyIrve(
   for (const role of Object.keys(feed.endpoints)) {
     const file = await fetchEndpoint(feed, role, fetchFn, {
       state,
-      env: {},
       slot: slotOf(feed),
     });
     if (file.status !== "fetched") throw Error(`${role} was not downloaded: ${file.status}`);

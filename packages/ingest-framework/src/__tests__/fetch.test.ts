@@ -651,7 +651,7 @@ describe("fetchEndpoint — caller cancellation", () => {
       },
       {
         signal: caller.signal,
-        env: { TOKEN_ID: "id", TOKEN_SECRET: "secret" },
+        credentials: { "token.id": "id", "token.secret": "secret" },
         state: createFetchState(),
       },
     );
@@ -914,7 +914,7 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
         (u) => u,
         (u) => u.endsWith("/bad"),
       ),
-      { env: { FANOUT_EXPAND_SUB: "ok,bad" } },
+      { credentials: { "fanout-expand.sub": "ok,bad" } },
     );
     expect(res).toMatchObject({ status: "partial", partitions: { succeeded: 1, total: 2 } });
   });
@@ -940,7 +940,7 @@ describe("fetchEndpoint — tolerant fan-out of a urls list", () => {
 });
 
 describe("fetchEndpoint — url templates", () => {
-  it("interpolates a ${field} url from the feed's credential env var", async () => {
+  it("interpolates a ${field} url from the feed's credential", async () => {
     const feed = makeFeed(
       "tpl",
       { url: "https://h.test/f?k=${key}" },
@@ -951,12 +951,7 @@ describe("fetchEndpoint — url templates", () => {
       seen.push(String(input));
       return new Response("ok", { status: 200 });
     }) as unknown as typeof fetch;
-    vi.stubEnv("TPL_KEY", "secret");
-    try {
-      await fetchEndpoint(feed, "main", fetchFn);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await fetchEndpoint(feed, "main", fetchFn, { credentials: { "tpl.key": "secret" } });
     expect(seen).toEqual(["https://h.test/f?k=secret"]);
   });
 
@@ -974,7 +969,7 @@ describe("fetchEndpoint — url templates", () => {
         seen.push(String(input));
         return new Response("ok", { status: 200 });
       }) as unknown as typeof fetch,
-      { env: { MOB_SUB: "a, b" } },
+      { credentials: { "mob.sub": "a, b" } },
     );
     expect(seen.sort()).toEqual([
       "https://m.test/subscription/a/pull?subscriptionID=a",
@@ -1000,7 +995,7 @@ describe("fetchEndpoint — POST body template", () => {
       captured = init;
       return new Response("<ok/>", { status: 200 });
     }) as unknown as typeof fetch;
-    await fetchEndpoint(feed, "main", fetchFn, { env: { POST_MY_KEY: "sekret" } });
+    await fetchEndpoint(feed, "main", fetchFn, { credentials: { "post.my_key": "sekret" } });
     expect(captured?.method).toBe("POST");
     expect(captured?.body).toBe('<REQUEST authenticationkey="sekret"><QUERY/></REQUEST>');
     expect(new Headers(captured?.headers).get("Content-Type")).toBe("application/xml");
@@ -1019,7 +1014,7 @@ describe("fetchEndpoint — POST body template", () => {
         feed,
         "main",
         (async () => new Response("<ok/>", { status: 200 })) as unknown as typeof fetch,
-        { env: { DATABASE_URL: "postgres://leak" } },
+        { credentials: { DATABASE_URL: "postgres://leak" } },
       ),
     ).rejects.toThrow(/DATABASE_URL.*not a credential/);
   });
@@ -1044,7 +1039,7 @@ describe("fetchEndpoint — redaction", () => {
           feed,
           "main",
           (async () => new Response("err", { status: 500 })) as unknown as typeof fetch,
-          { ...opts, env: { PATH_SECRET_SUBSCRIPTION_ID: "999999secretid" } },
+          { ...opts, credentials: { "path-secret.subscription_id": "999999secretid" } },
         ),
       ).rejects.toThrow();
       const logged = warnSpy.mock.calls.map((c) => c.join(" ")).join("\n");
@@ -1058,7 +1053,11 @@ describe("fetchEndpoint — redaction", () => {
 
 describe("fetchEndpoint — conditional GET", () => {
   it.each([
-    { name: "a plain URL", feed: makeFeed("cond", { url: "https://h.test/f.xml" }), env: {} },
+    {
+      name: "a plain URL",
+      feed: makeFeed("cond", { url: "https://h.test/f.xml" }),
+      credentials: {},
+    },
     {
       name: "one expanded tolerant subscription",
       feed: makeFeed(
@@ -1066,9 +1065,9 @@ describe("fetchEndpoint — conditional GET", () => {
         { url: "https://h.test/${sub}", expand: "sub", fanout: "tolerant" },
         { credentials: { sub: { title: "Subscriptions" } } },
       ),
-      env: { FANOUT_TOL_SINGLE_SUB: "f.xml" },
+      credentials: { "fanout-tol-single.sub": "f.xml" },
     },
-  ])("returns unchanged on a validated 304 for $name", async ({ feed, env }) => {
+  ])("returns unchanged on a validated 304 for $name", async ({ feed, credentials }) => {
     const state = createFetchState();
     const validators: (string | null)[] = [];
     const fetchFn: typeof fetch = async (_, init) => {
@@ -1077,11 +1076,11 @@ describe("fetchEndpoint — conditional GET", () => {
         ? new Response("payload-v1", { headers: { ETag: 'W/"v1"' } })
         : new Response(null, { status: 304 });
     };
-    const first = await fetchEndpoint(feed, "main", fetchFn, { state, env });
+    const first = await fetchEndpoint(feed, "main", fetchFn, { state, credentials });
     if (first.status !== "fetched") throw Error(first.status);
     expect(first.buffers.map(String)).toEqual(["payload-v1"]);
     first.accept();
-    const second = await fetchEndpoint(feed, "main", fetchFn, { state, env });
+    const second = await fetchEndpoint(feed, "main", fetchFn, { state, credentials });
     expect(second).toEqual({ status: "not-modified", validatedAtNetwork: true });
     expect(validators).toEqual([null, 'W/"v1"']);
   });
@@ -1298,7 +1297,7 @@ describe("fetchEndpoint — conditional GET", () => {
           : new Response(new URL(String(input)).pathname, { headers: { etag: '"v1"' } });
       };
       const poll = (items: string) =>
-        fetchEndpoint(feed, "main", upstream, { state, env: { DYNAMIC_SUB: items } });
+        fetchEndpoint(feed, "main", upstream, { state, credentials: { "dynamic.sub": items } });
       const first = await poll(before);
       if (first.status !== "fetched") throw Error(first.status);
       first.accept();
@@ -1348,7 +1347,7 @@ describe("fetchEndpoint — operational outcomes", () => {
       ),
       "main",
       vi.fn() as unknown as typeof fetch,
-      { state: createFetchState(), env: {} },
+      { state: createFetchState(), credentials: {} },
     );
 
     expect(result).toEqual({

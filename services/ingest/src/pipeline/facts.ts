@@ -1,6 +1,6 @@
 import {
   type CatalogFeed,
-  type Env,
+  type CredentialValues,
   type FeedPayloads,
   feedSecretValues,
   type HeldPayload,
@@ -8,12 +8,15 @@ import {
 } from "@openconditions/ingest-framework";
 
 /**
- * Each role's URL as the catalogue writes it, its placeholders unfilled. A
- * value the feed keeps secret is blanked, should a local definition write one
- * out.
+ * Each role's URL as the catalogue writes it, its placeholders unfilled: what a
+ * reader is told of where its payload came from. A value the feed is read with
+ * is blanked should an address hold it.
  */
-export function endpointUrls(feed: CatalogFeed, env: Env = process.env): Record<string, string> {
-  const secrets = feedSecretValues(feed, env);
+export function endpointUrls(
+  feed: CatalogFeed,
+  credentials: CredentialValues,
+): Record<string, string> {
+  const secrets = feedSecretValues(feed, credentials);
   return Object.fromEntries(
     Object.entries(feed.endpoints).flatMap(([role, { url }]) =>
       url === undefined ? [] : [[role, redactSecrets(url, secrets)]],

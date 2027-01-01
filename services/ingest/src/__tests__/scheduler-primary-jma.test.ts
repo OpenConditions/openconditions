@@ -31,7 +31,7 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
     }),
   );
   const inFlight = new InFlight();
-  const stop = startScheduler(sql, sql, new FeedStatusStore(), testPlan([]), {
+  const scheduler = startScheduler(sql, sql, new FeedStatusStore(), testPlan([]), {
     authority: stubAuthority(),
     secretsKey,
     inFlight,
@@ -39,7 +39,7 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
   try {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(drainBindingQueue).toHaveBeenCalledTimes(1);
-    stop();
+    scheduler.stop();
     const ended = vi.fn();
     void inFlight.done.then(ended);
     await vi.advanceTimersByTimeAsync(0);
@@ -56,13 +56,13 @@ test("a primary with no polls drains periodically, coalesces requests and stops 
     expect(ended).toHaveBeenCalledOnce();
     expect(drainBindingQueue).toHaveBeenCalledTimes(1);
   } finally {
-    stop();
+    scheduler.stop();
   }
 });
 
 test("scheduled JMA polls run without a raw archive, while ordinary polls keep theirs", async () => {
   const archives = new Map<string, boolean>();
-  const stop = startScheduler(
+  const scheduler = startScheduler(
     sql,
     sql,
     new FeedStatusStore(),
@@ -88,6 +88,6 @@ test("scheduled JMA polls run without a raw archive, while ordinary polls keep t
     });
     expect(drainBindingQueue).not.toHaveBeenCalled();
   } finally {
-    stop();
+    scheduler.stop();
   }
 });

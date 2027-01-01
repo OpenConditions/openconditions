@@ -243,7 +243,7 @@ export async function writeSeries(
     // carries the history, at a fraction of the rows.
     const component = (firstRecord["subject"] as Rec)["componentKey"] !== undefined;
     const retentionDays =
-      component && property.retention?.componentHistory === false
+      ctx.keepsHistory === false || (component && property.retention?.componentHistory === false)
         ? undefined
         : retentionDaysOf(property);
     const rollupPeriod = property.retention?.rollup?.period;

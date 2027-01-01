@@ -374,8 +374,11 @@ describe("service manifests on OpenMapX's config model", () => {
         ...(m.requests?.database?.roles.map((r) => r.connectionKey ?? "DATABASE_URL") ?? []),
       ]);
       const read = variablesRead(sourceRoots(dir));
-      // An operator's mounted catalogue: OpenMapX mounts no such directory.
-      read.delete("OPENCONDITIONS_FEEDS_DIR");
+      // A trust root of the deployment's own is a file, and OpenMapX mounts none.
+      read.delete("OPENCONDITIONS_IMPORTER_TRUST_ROOT");
+      // Only a command that saves or restores the setup is given it: a service that had
+      // it could open its own export, and whoever reads its environment as well.
+      read.delete("OPENCONDITIONS_RECOVERY_KEY");
       // The shared egress guard reads the `platform-service:overpass` grant's
       // variables. OpenMapX sets them on the ingest services only, and sets the
       // marker itself, so elsewhere they stay unset.
@@ -413,9 +416,8 @@ describe("service manifests on OpenMapX's config model", () => {
       OPENCONDITIONS_ARCHIVE_DIR: "/data/archive",
       OPENCONDITIONS_STATE_DIR: "/data",
     });
-    // OpenMapX mounts no directory of the operator's: a custom catalogue comes
-    // through the remote feed bundle.
-    expect(properties(m)).not.toHaveProperty("OPENCONDITIONS_FEEDS_DIR");
+    // Which feeds run, and where, is decided in the instance: no setting competes with it.
+    expect(Object.keys(properties(m)).filter((name) => /_FEEDS(_|$)/.test(name))).toEqual([]);
   });
 
   test("ingest-heavy: the same image polling only its feeds, with the ingest service's fields", () => {
@@ -435,9 +437,6 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(m.volumes?.map((v) => v.mountAt)).toEqual(["/data"]);
     expect(m.container.memory).toBe("6g");
     expect(properties(m)).toEqual(properties(ingest));
-    expect(
-      defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_WORKER_FEEDS"]),
-    ).toEqual({ OPENCONDITIONS_INGEST_FEEDS: "", OPENCONDITIONS_INGEST_WORKER_FEEDS: "" });
   });
 
   test("ingest: every setting is a config field with the default it had as a passthrough", () => {
@@ -464,6 +463,8 @@ describe("service manifests on OpenMapX's config model", () => {
       OPENCONDITIONS_RAW_MAX_BYTES: "",
       OPENCONDITIONS_HISTORY_DAYS: "",
       OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: "",
+      OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE: "",
+      OPENCONDITIONS_ON_DEMAND_PER_MINUTE: "",
       OPENCONDITIONS_INSTANCE_ID: "",
       OPENCONDITIONS_ARCHIVE_KEEP_NIGHTS: "",
       OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO: "",
@@ -643,12 +644,7 @@ describe("OpenMapX's community manifest rules", () => {
   // exactly what the service refuses to start without.
   const required: Record<string, string[]> = {
     ingest: ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
-    "ingest-heavy": [
-      "OPENCONDITIONS_SECRETS_KEY",
-      "OPENCONDITIONS_INSTANCE_ID",
-      "OPENCONDITIONS_INGEST_FEEDS",
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS",
-    ],
+    "ingest-heavy": ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
     "contributions-api": [
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_GRANT_SECRET",
@@ -743,7 +739,7 @@ describe("ingest and federation database connection budgets", () => {
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/bootstrap.ts",
-      "services/ingest/src/ops/feed-deny.ts",
+      "services/ingest/src/ops/instance.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
     ];
@@ -751,10 +747,7 @@ describe("ingest and federation database connection budgets", () => {
       const text = readFileSync(new URL(file, repo), "utf8");
       expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*1\b/);
     }
-    for (const file of [
-      "services/ingest/src/ops/command-work.ts",
-      "services/ingest/src/ops/feed-auth.ts",
-    ]) {
+    for (const file of ["services/ingest/src/ops/command-work.ts"]) {
       const text = readFileSync(new URL(file, repo), "utf8");
       expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*2\b/);
     }
@@ -767,9 +760,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/ingest/src/db.ts": 5,
       "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/command-work.ts": 1,
-      "services/ingest/src/ops/feed-auth.ts": 1,
-      "services/ingest/src/ops/feed-deny.ts": 1,
-      "services/ingest/src/ops/feed-review.ts": 1,
+      "services/ingest/src/ops/instance.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,
     });

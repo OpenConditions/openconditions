@@ -1,10 +1,9 @@
-import { fileURLToPath } from "node:url";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { recordRouterOptions, registerApiRoutes } from "../api/routes.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
@@ -753,11 +752,14 @@ describe("registry and coverage routes", () => {
 
 describe("GET /feeds/status", () => {
   it("disabled feeds show in the status endpoint", async () => {
-    const catalog = await loadIngestCatalog({
-      OPENCONDITIONS_FEEDS_DIR: fileURLToPath(
-        new URL("./fixtures/catalog-disabled", import.meta.url),
-      ),
-    });
+    const known = loadCheckoutCatalog();
+    const reason = "fixture: upstream retired the endpoint";
+    const retired = {
+      ...known.feeds[0]!,
+      id: "lu-fixture-events",
+      disabled: { reason, since: "2026-09-01" },
+    };
+    const catalog = { ...known, disabled: [retired] };
     const status = Fastify();
     registerPublishRoutes(status, sql, new FeedStatusStore(), catalog);
     await status.ready();

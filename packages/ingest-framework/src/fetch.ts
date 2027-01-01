@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { slotFacts } from "@openconditions/importer-contract";
 import { makeAuthorizedFetch } from "./auth.js";
+import { NO_CREDENTIALS } from "./catalog/credentials.js";
 import { type ChildFeed, catalogResolverFor, resolveWithSnapshot } from "./catalog/resolvers.js";
 import { feedEndpoint, resolveEndpointUrls } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
@@ -37,6 +38,7 @@ import { memoryAccounts } from "./provider-account.js";
 import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
 import { acquirePun, onPunHost, punElapsedMs, punHostFetch } from "./pun.js";
 import { feedSecretValues, redactSecrets } from "./redact.js";
+import { requestDefinition } from "./request-definition.js";
 import { unzipEntries } from "./zip.js";
 
 export {
@@ -59,6 +61,17 @@ const DEFAULT_MAX_ZIP_ENTRIES = 10_000;
 const sharedFetchState = createFetchState();
 /** What a caller without stored accounts shares within this process. */
 const fallbackAccounts = memoryAccounts();
+
+/**
+ * Drops what is kept of a feed's answers, bodies and validators: they came to
+ * other requests or another account, or may be kept no longer. Its pacing and a
+ * refusal it has to wait out stay.
+ */
+export function forgetAnswers(feedId: string, state: FetchState = sharedFetchState): void {
+  for (const key of state.conditional.keys()) {
+    if (key.startsWith(`${feedId}#`)) state.conditional.delete(key);
+  }
+}
 
 /** Shallow equality match of a resolved child against a catalog filter. */
 function matchesFilter(child: ChildFeed, filter?: Record<string, unknown>): boolean {
@@ -151,7 +164,7 @@ export async function fetchEndpoint(
         signal: opts.signal,
         onHeldOver: opts.onHeldOver,
         accounts: opts.accounts,
-        elapsedMs: punElapsedMs(opts.env ?? process.env),
+        elapsedMs: punElapsedMs(process.env),
       },
     );
   }
@@ -162,11 +175,7 @@ export async function fetchEndpoint(
     opts.slot?.shownWhile === "http-fresh"
       ? createHttpFreshness(feed, baseFetch, opts.at ?? Date.now())
       : undefined;
-  if (none) {
-    for (const key of state.conditional.keys()) {
-      if (key.startsWith(`${feed.id}#`)) state.conditional.delete(key);
-    }
-  }
+  if (none) forgetAnswers(feed.id, state);
   const result = await abortable(
     fetchRole(
       feed,
@@ -188,25 +197,24 @@ async function fetchRole(
   opts: FetchOptions,
 ): Promise<FetchResult> {
   const state = opts.state ?? sharedFetchState;
-  const env = opts.env ?? process.env;
+  const credentials = opts.credentials ?? NO_CREDENTIALS;
   const cell = opts.cell;
   const at = opts.at ?? Date.now();
   const endpoint = feedEndpoint(feed, role);
   const listing = listingRoles(feed).has(role);
   const buildInit = (): RequestInit => {
-    const init = { ...requestInit(feed, role, env, cell, at), signal: opts.signal };
+    const init = { ...requestInit(feed, role, credentials, cell, at), signal: opts.signal };
     return listing ? listingInit(init) : init;
   };
   const endpointUrls = () =>
-    withChangesSince(resolveEndpointUrls(feed, role, env, cell, at), endpoint, opts.since);
+    withChangesSince(resolveEndpointUrls(feed, role, credentials, cell, at), endpoint, opts.since);
   // The whole role at once: a tolerant fan-out would ask for the rest of its URLs.
   if (!endpoint.each && !endpoint.reference && !feed.catalog) {
     for (const url of endpointUrls()) assertProviderMethod(url, listing);
   }
 
-  // Query masking misses credentials embedded in URL paths. Read current
-  // secret values on each use so rotating file credentials are scrubbed too.
-  const redact = (s: string) => redactSecrets(s, feedSecretValues(feed, env));
+  // Query masking misses credentials embedded in URL paths.
+  const redact = (s: string) => redactSecrets(s, feedSecretValues(feed, credentials));
 
   // The caller's fetch is the guarded one without credentials; the feed's
   // authorization is added here, on top of it or of the impersonating client.
@@ -224,7 +232,7 @@ async function fetchRole(
   const authorized = makeAuthorizedFetch(
     feed,
     base,
-    env,
+    credentials,
     Date.now,
     opts.grants,
     endpoint,
@@ -298,7 +306,17 @@ async function fetchRole(
   // come from `opts.eachSource`, which the caller supplies from that role's
   // latest fetch; without it there is nothing to read and the role fails.
   if (endpoint.each) {
-    return fetchEndpointEach(feed, role, endpoint, endpoint.each, opts, env, at, fetchFn, redact);
+    return fetchEndpointEach(
+      feed,
+      role,
+      endpoint,
+      endpoint.each,
+      opts,
+      credentials,
+      at,
+      fetchFn,
+      redact,
+    );
   }
 
   // Follow: the response names the URL of the data (a download page's CSV
@@ -313,7 +331,7 @@ async function fetchRole(
       endpointUrls(),
       fetchFn,
       base,
-      env,
+      credentials,
       cell,
       at,
       redact,
@@ -402,9 +420,9 @@ async function fetchRole(
   const stateKey = `${feed.id}#${role}`;
   const config = endpoint.expand
     ? createHash("sha256")
-        .update(JSON.stringify([feed, urls]))
+        .update(JSON.stringify([requestDefinition(feed), urls]))
         .digest("hex")
-    : JSON.stringify(feed);
+    : JSON.stringify(requestDefinition(feed));
   const reuse = feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
 
   // An `expand` credential with no items yet — a dormant, uncredentialed feed.

@@ -1,8 +1,8 @@
 import { coreLog } from "@openconditions/core/server";
-import { requireCredential } from "@openconditions/ingest-framework";
+import { type Catalog, requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
-import { loadIngestCatalog } from "../domains.js";
 import { ingestRoleFromEnv } from "../ingest-role.js";
+import { useInstalledRelease } from "../instance/context.js";
 import { createOpenlrClient } from "../pipeline/run.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads, forgetMissingPayloads } from "../raw/evict.js";
@@ -60,6 +60,7 @@ export async function runRawCommand(
   out: (line: string) => void,
   env: NodeJS.ProcessEnv = process.env,
   now: Date = new Date(),
+  catalogue: () => Promise<Pick<Catalog, "feeds">> = () => useInstalledRelease(sql, env),
 ): Promise<number> {
   const usage = () => {
     out(USAGE);
@@ -187,7 +188,7 @@ export async function runRawCommand(
     ) {
       return usage();
     }
-    const feed = (await loadIngestCatalog(env)).feeds.find((f) => f.id === hash);
+    const feed = (await catalogue()).feeds.find((f) => f.id === hash);
     if (feed === undefined) {
       out(`no scheduled feed ${hash}`);
       return 1;

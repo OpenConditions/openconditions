@@ -5,7 +5,7 @@ description: Find local data, review and approve feeds, provide credentials and 
 
 # Choose and check feeds
 
-Find a source in the [Feed Atlas](https://openconditions.org/feeds/). Check its area, product, request limits and licence. For instance, `fi-digitraffic-events` provides Finnish road incidents and works. For measured traffic speeds in the same country, choose `fi-fintraffic-flow`. Neither needs a key.
+Find a source in the [Feed Atlas](https://openconditions.org/feeds/) or the [source directory](source-directory.md). Check its area, product, request limits and licence. For instance, `fi-digitraffic-events` provides Finnish road incidents and works. For measured traffic speeds in the same country, choose `fi-fintraffic-flow`. Neither needs a key.
 
 The atlas describes the project's catalogue. Your installation may use a different release or [custom catalogue](configuration.md#catalogue-overrides). With ingest running locally, use `curl` and `jq` to check what your instance knows about a source.
 
@@ -23,47 +23,82 @@ An entry can appear here even if your instance never contacts its publisher. If 
 
 A new instance contacts no publisher. You choose each feed by ID after reading what it asks for and under which terms. The approval covers scheduled polls, [on-demand reads](#on-demand-feeds) and nightly requests for that feed. Choosing a feed records your decision. It does not replace a permission or account the provider requires.
 
-`feed-review` shows the publisher's servers and resources, the licence and terms, required notices, request limits, credential names and whether a reader's area is sent. It contacts no publisher and changes nothing. Run it next to the ingest service. In a source checkout, set the instance's `OPENCONDITIONS_INSTANCE_ID` and `DATABASE_URL` first.
+The instance keeps its selection in its database. The `instance` command shows a change first and then applies exactly what it showed. Run it next to a started ingest service. Define a shell function for your installation, so that the commands below and the ones it prints work as they are.
 
 ```bash
-pnpm --filter @openconditions/ingest feed-review fi-digitraffic-events fi-fintraffic-flow
+# Docker Compose, from the project directory
+instance() { docker compose exec ingest node dist/instance.js "$@"; }
+# OpenMapX, with the name of the ingest container from `docker ps`
+instance() { docker exec "${INGEST:?Set the ingest container name}" node dist/instance.js "$@"; }
+# A source checkout, with the environment of the ingest service
+instance() { node services/ingest/dist/instance.js "$@"; }
 ```
 
-With [Docker Compose](compose.md), run it in the container.
+Preview the feeds you want. Name several at once by repeating the option.
 
 ```bash
-docker compose exec ingest node dist/feed-review.js fi-digitraffic-events fi-fintraffic-flow
+instance preview --approve fi-digitraffic-events --approve fi-fintraffic-flow
 ```
 
-Read the output. If you accept it, copy the last line into the ingest environment and restart. With Compose, edit the project's private `.env`. Under [OpenMapX](openmapx.md), use the value for `ingestFeeds`. In remote mode the other operator chooses the feeds. The entries look like this, with codes that belong to your instance and the current terms.
+Traffic feeds can be large. To keep only speeds, or to see the expected load first, [plan storage and load](capacity.md).
 
-```dotenv
-OPENCONDITIONS_INGEST_FEEDS=fi-digitraffic-events@r1.0.0123456789abcdef0123,fi-fintraffic-flow@r1.0.fedcba98765432100123
-```
+The preview shows the publisher's servers and resources, the licence and terms, required notices, request limits, credential names and whether a reader's area is sent. It contacts no publisher and changes nothing. If you accept all of it, run the `instance apply` command it prints and replace `<why>` with your reason. The token in that command stands for what you read. If anything about the change or the instance is different by then, it is refused and you preview again.
 
-The value replaces the whole selection, so name every feed you want. Without a name, the command reviews the feeds configured now. A quoted pattern such as `'fi-*'` lists the feeds it matches today and prints each one by name. The setting itself accepts exact IDs only, and a pattern there stops startup. An ID without a code asks for a review and contacts nobody.
+Polling starts within seconds and without a restart. Running polls of other feeds carry on. Check the result with `instance status`, which lists every selected feed, what each process took up and the last decisions. If you lost the answer of an apply, run the same command again. It repeats the decision and changes nothing twice.
 
-When a catalogue entry groups several publishers, `/sources` shows the parent. Review the IDs of its approved children. The command names them if you ask for the parent.
+A quoted pattern such as `'fi-*'` stands for the feeds it matches today, and the preview lists each one. When a catalogue entry groups several publishers, `/sources` shows the parent. Approve its children by their own IDs.
+
+In [remote mode](openmapx.md#read-another-servers-data) the other operator chooses the feeds.
+
+### Change or stop a feed
+
+Every change works the same way. Combine options in one preview to have them take effect together.
+
+| Option                                  | Effect                                                                                                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--deselect <feed>`                     | Ends the approval. Records already stored stay until they expire. Selecting the feed again needs a new review.                             |
+| `--cadence <feed>.<endpoint>=<seconds>` | Asks less often than the catalogue, for example `--cadence fi-digitraffic-events.main=600`. `default` goes back. It cannot ask more often. |
+| `--per-minute <feed>=<number>`          | Sends fewer requests a minute than the publisher allows.                                                                                   |
+| `--no-raw <feed>`                       | Keeps no [raw files](ingest.md#raw-payloads) of the feed.                                                                                  |
+| `--outputs <feed>=<name>,...`           | Keeps only [these parts of its data](capacity.md#keep-only-what-you-need). `all` keeps everything.                                         |
+| `--role <feed>=heavy`                   | Has the [second process](ingest.md#a-second-ingest-process) poll it. `primary` takes it back.                                              |
+| `--define <file>`                       | Adds or replaces [a feed of your own](configuration.md#catalogue-overrides).                                                               |
+| `--release <which>`                     | Installs [another importer release](importer-releases.md).                                                                                 |
+
+Two commands need no preview. `instance pause <feed> --reason "<why>"` stops a feed and keeps its approval, and `instance resume` lets it go on. To withdraw a feed in an emergency, run `instance deny <feed> --reason "<why>"`. It stops polling, withholds the feed's records from the public API, exports and federation, and works even if ingest is down. If it cannot confirm the denial, stop ingest, the public API and federation until it can.
 
 ### When a feed needs another review
 
-The code covers the licence and rights, the terms address, notices, publisher's servers and resources, credentials and what a read sends. If a new release or [catalogue](configuration.md#catalogue-overrides) changes one of these, that feed stops at the next start and the others carry on. Run the review with the same address settings as ingest. For example, changing the Overpass servers requires a new review. A running feed keeps its approved addresses until restart. A new review date, polling interval or parser does not stop it. A publisher can also rewrite its terms at the same address. OpenConditions cannot detect that until the catalogue records it, so check the terms of feeds you depend on.
+The approval covers the licence and rights, the terms address, notices, publisher's servers and resources, credentials and what a read sends. If a new release, [definition](configuration.md#catalogue-overrides) or address setting changes one of these, that feed stops and the others carry on. For example, changing the Overpass servers requires a new review. A new review date, polling interval or parser does not stop a feed. A publisher can also rewrite its terms at the same address. OpenConditions cannot detect that until the catalogue records it, so check the terms of feeds you depend on.
 
-Run the review again to see what changed. To avoid a pause during an update, run it from the new image or checkout against the existing database before you restart, then change the version and the setting together. A feed also needs a new review after you removed it from the selection or the catalogue disabled it. Going back to an older release or `.env` file does not bring an ended approval back.
+`instance status` lists a feed that stopped as `waits for a review`. Preview it again with `--approve` to see what changed, then apply. Going back to an older release does not bring an ended approval back.
 
-Without a database connection the command can only prepare the first approval of a feed. Its output says so. Use this before the first start. With a [remote catalogue](configuration.md#catalogue-overrides), start ingest once without feeds first, since the review reads the copy that start saved.
+If the instance holds back a use of records it already has, for instance after a denial, the preview says so under `held back`. Approve such a feed with `--retained <feed>` only if your evidence covers the stored material as well.
 
-Removing an ID leaves existing records in place until they expire. If you use a [second process](ingest.md#a-second-ingest-process), give both the same selection and stop both before changing it.
+### Keep the selection in a file
+
+`instance export` prints the whole configuration as JSON without credentials. Keep it with your other settings or prepare one by hand. It is for reading, comparing and moving choices. To be able to bring this instance back after a loss, [save its setup](backup-restore-upgrade.md#save-the-setup). To make an instance what a file says, preview and apply it with `--file`. Copy the file into the container first. With Compose, for example, run
+
+```bash
+docker compose exec -T ingest sh -c 'cat > /tmp/configuration.json' < configuration.json
+instance preview --file /tmp/configuration.json
+```
+
+Feeds the file leaves out are deselected. Its review codes count only on the instance they were made for. On another one every feed is selected and waits for your review.
 
 ## Credentials
 
-Look up the ID in [Feed credentials](feed-credentials.md) before starting a keyed feed. Check the provider's registration, fees, account limits and permitted uses. A shared key may serve several feeds and spend the same quota across them.
+Look up the ID in [Feed credentials](feed-credentials.md) before starting a keyed feed. Check the provider's registration, fees, account limits and permitted uses. A shared account may serve several feeds and spend the same quota across them.
 
-Give the value to the process that makes the request. For on-demand feeds this is primary ingest. For example, `sg-lta-events` reads `SG_LTA_API_KEY`. Set `SG_LTA_API_KEY_FILE` to the path of a protected file **inside the container** or use a [Compose secret](compose.md#other-settings-and-feed-credentials). A nonblank direct value overrides the file. If the file cannot be read, ingest treats the credential as missing. Keep keys out of the catalogue, URLs you share, screenshots and logs.
+Enter the credentials in the instance, before or after you approve the feed. For example, `sg-lta-events` reads the account `sg-lta`. The command asks for the value without showing it.
 
-EUMETSAT requires an [OAuth login](ingest.md#oauth2-logins) even if no variable is missing. For Japan's earthquake and warning feeds, [configure the shared request budget](jma-ingestion.md). For Italy's charging inventory, [coordinate requests across clients](pun-qualification.md).
+```bash
+instance credentials set sg-lta --reason "own key"
+```
 
-A new key for the same account needs no new review. Restart the changed process with its new environment. With Compose, recreate the affected container after changing secret contents.
+The feed is polled within seconds. Until then it waits and nothing is sent to its provider. To replace or revoke a key, keep it in your own secret store or log in to EUMETSAT, see [Supply provider credentials](credentials.md).
+
+For Japan's earthquake and warning feeds, [configure the shared request budget](jma-ingestion.md). For Italy's charging inventory, [coordinate requests across clients](pun-qualification.md).
 
 ## Check the result
 
@@ -73,7 +108,7 @@ Check each approved source. For the [one-feed trial](getting-started.md), expect
 base=http://127.0.0.1:4100
 curl -fsS "$base/feeds/status" | jq '
   .feeds[] | select(.id == "fi-digitraffic-events" or .id == "fi-fintraffic-flow") |
-  {id, parentSourceId, acquisition, disabledReason, worker, missingEnv, cadenceSec,
+  {id, parentSourceId, acquisition, disabledReason, worker, missingCredentials, cadenceSec,
    lastAttemptAt, lastNetworkSuccessAt, lastPublicationAt, freshnessDeadline,
    lastOutcome, lastRejected, lastSkipped, lastError}'
 curl -fsS "$base/situations?source=fi-digitraffic-events&limit=1" | jq '.records'
@@ -81,9 +116,9 @@ curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.
   jq '.records'
 ```
 
-`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its code is missing, belongs to other terms or has ended. For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingEnv` describes the primary.
+`acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. A `lastOutcome` of `held` means that the instance [has no room](capacity.md#when-space-runs-out). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
 
-With the operator token, each selected feed also has a `review` with its terms and requests, the `required` entry and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.required` holds the value for all selected feeds. Read the changes before you copy it.
+With the operator token, each selected feed also has a `review` with its terms and requests, the code of the review it needs and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` names the feeds that wait for your review and `selection.blocked` the ones that stand still. Approve them with the [`instance` command](#approve-feeds).
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${OPENCONDITIONS_OPERATOR_TOKEN:?Set the operator token}" \
@@ -101,7 +136,7 @@ Bulk polls contact the provider on a schedule. An `on_demand` feed can send a pr
 
 JSON reads of `/features`, `/observations/latest` and `/offers` can refresh stale cells when you supply `bbox` and a matching kind, property or domain. A `source` filter narrows the selection. Public requests skip restricted sources, including the built-in OpenStreetMap feeds. A single feature lookup can also refresh an expired record or cluster member. GeoJSON, JSON-LD and past collection reads use stored data.
 
-Check `coverage.sources` when present. `too_many_cells` means the request was too wide to fetch every cell for that feed. Zoom in. For `limited`, wait for the quota to recover. A `deadline` can mean a fetch is still running. For `failed`, check the ingest log. `unavailable` means this server may not contact the provider now, for example while another ingest process holds the primary role. `capped` means the provider cut its answer, and `partial` that some of its records could not be used. The API can return stored results with `coverage.partial: true` in all these cases. A source with `missing_configuration` stays listed but does not by itself mark the read partial.
+Check `coverage.sources` when present. `action` names what would help, such as a `smaller_area` or to `wait`. `too_many_cells` means the request was too wide to fetch every cell for that feed. Zoom in. For `limited`, wait for the quota to recover, for `retryAfterSec` seconds if it is given. The limit can be the provider's, or the [share of one caller or of the instance](configuration.md#http-access). A `deadline` can mean a fetch is still running. For `failed`, check the ingest log. `unavailable` means this server may not contact the provider now, for example while another ingest process holds the primary role or the instance has no room. `capped` means the provider cut its answer, and `partial` that some of its records could not be used. The API can return stored results with `coverage.partial: true` in all these cases. A source with `missing_configuration` stays listed but does not by itself mark the read partial.
 
 For example, Tankerkönig supplies German fuel prices under restricted terms. Only use this example from a trusted server with a configured operator token and a provider key whose terms allow your use. Review the [request limits and restrictions](https://github.com/OpenConditions/openconditions/blob/main/feeds/fuel/de.jsonc) first. The lookup can send the area near Berlin to the provider.
 

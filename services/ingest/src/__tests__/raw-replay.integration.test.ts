@@ -8,7 +8,7 @@ import { runRawCommand } from "../ops/raw.js";
 import { replayRaw } from "../ops/raw-replay.js";
 import { createRawArchive } from "../raw/archive.js";
 import { runSource } from "./helpers/authority.js";
-import { repoFeed } from "./helpers/catalog.js";
+import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 const NDW = readFileSync(
@@ -91,11 +91,17 @@ describe("raw replay", () => {
 
   it("runs from the raw command and says what it found", async () => {
     const lines: string[] = [];
-    const code = await runRawCommand(
-      sql,
-      ["replay", "nl-ndw-events", "--from", FROM.toISOString()],
-      (l) => lines.push(l),
-      { OPENCONDITIONS_RAW_DIR: dir },
+    const replay = (args: string[], out: (line: string) => void = () => {}) =>
+      runRawCommand(
+        sql,
+        ["replay", ...args],
+        out,
+        { OPENCONDITIONS_RAW_DIR: dir },
+        undefined,
+        async () => REPO_CATALOG,
+      );
+    const code = await replay(["nl-ndw-events", "--from", FROM.toISOString()], (l) =>
+      lines.push(l),
     );
     expect(code).toBe(0);
     expect(lines).toEqual([
@@ -103,9 +109,7 @@ describe("raw replay", () => {
         new RegExp(`^poll \\d+ at \\S+: ${await live()} same, 0 changed, 0 new, 0 gone$`),
       ),
     ]);
-    expect(
-      await runRawCommand(sql, ["replay", "nope", "--from", FROM.toISOString()], () => {}),
-    ).toBe(1);
-    expect(await runRawCommand(sql, ["replay", "nl-ndw-events"], () => {})).toBe(2);
+    expect(await replay(["nope", "--from", FROM.toISOString()])).toBe(1);
+    expect(await replay(["nl-ndw-events"])).toBe(2);
   });
 });

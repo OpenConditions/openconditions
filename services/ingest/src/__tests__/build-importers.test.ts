@@ -1,29 +1,28 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ImporterArtifact } from "@openconditions/importer-contract";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
-  type ArtifactIndex,
-  artifactIndexSchema,
-  type ImporterArtifact,
-} from "@openconditions/importer-contract";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
+  type BuiltImporters,
   buildImporters,
+  buildLaunchers,
+  builtLaunchers,
   checkExecutable,
   entryOf,
   writeArtifact,
 } from "../../tools/build-importers.js";
-import { ARTIFACT_INDEX, HOST_PLATFORM } from "../importers/artifacts.js";
-import { confineFile } from "../importers/confine.js";
+import { HOST_PLATFORM, verifyFile } from "../importers/artifacts.js";
+import { LAUNCHERS } from "../importers/confine.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 let directory: string;
-let index: ArtifactIndex;
+let index: BuiltImporters;
 let native: Extract<ImporterArtifact, { target: "native" }>[];
 beforeAll(async () => {
   directory = mkdtempSync(join(tmpdir(), "build-importers-"));
@@ -33,19 +32,21 @@ beforeAll(async () => {
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 describe("the importer build", { timeout: 60_000 }, () => {
-  it("writes one file for each family, named with its bytes in the index", () => {
-    const written = JSON.parse(readFileSync(join(directory, ARTIFACT_INDEX), "utf8"));
-    expect(artifactIndexSchema.parse(written)).toEqual(index);
-    // What keeps the others to themselves is built with the native ones, for the same platforms,
-    // and what is linked into either comes with its licences.
-    const beside = native.flatMap(({ platform }) => [confineFile(platform), "native-notices.txt"]);
-    expect(readdirSync(directory).sort()).toEqual(
-      [ARTIFACT_INDEX, ...new Set(beside), ...index.artifacts.map(({ file }) => file)].sort(),
-    );
+  it("writes one file for each family, named with its bytes", () => {
+    expect(readdirSync(directory).sort()).toEqual(index.artifacts.map(({ file }) => file).sort());
     for (const { file, digest, bytes } of index.artifacts) {
       const data = readFileSync(join(directory, file));
       expect([file, data.length, sha256(data)]).toEqual([file, bytes, digest]);
     }
+  });
+
+  it("brings the licence of every dependency its files carry", () => {
+    const text = index.notices.get("importers.txt")!.toString("utf8");
+    for (const name of ["zod", "saxes", "fast-xml-parser"]) {
+      expect(text).toMatch(new RegExp(`^${name} \\d+\\.\\d+\\.\\d+ \\(.+\\)$`, "m"));
+    }
+    // What is linked into a native reader comes with its licences as well.
+    expect(index.notices.has("native-notices.txt")).toBe(native.length > 0);
   });
 
   it("puts every slot that decodes anything, and every auxiliary operation, in exactly one of them", () => {
@@ -143,5 +144,42 @@ describe("the importer build", { timeout: 60_000 }, () => {
       }),
     ).rejects.toThrow(reason);
     expect(readdirSync(directory)).not.toContain("refused.mjs");
+  });
+});
+
+describe("the launchers of an image", () => {
+  const into = () => {
+    const at = mkdtempSync(join(tmpdir(), "build-launchers-"));
+    onTestFinished(() => rmSync(at, { recursive: true, force: true }));
+    return at;
+  };
+
+  it("lie apart from the release, each listed by its bytes", async () => {
+    const at = into();
+    vi.stubEnv("OPENCONDITIONS_NATIVE_IMPORTERS", "");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    await buildLaunchers(at);
+    const built = (await builtLaunchers()).map(({ path: _, ...launcher }) => launcher);
+    expect(JSON.parse(readFileSync(join(at, LAUNCHERS), "utf8"))).toEqual(built);
+    expect(readdirSync(at).sort()).toEqual([...built.map(({ file }) => file), LAUNCHERS].sort());
+    for (const launcher of built)
+      await verifyFile("it", { ...launcher, path: join(at, launcher.file) });
+    // A release names every file of its own, and none of these.
+    expect(index.artifacts.map(({ file }) => file).filter((f) => f.startsWith("confine"))).toEqual(
+      [],
+    );
+  });
+
+  it("start nothing once a byte of them is another", async () => {
+    const path = join(into(), "confine");
+    writeFileSync(path, "launcher");
+    const named = { path, file: "confine", digest: sha256(Buffer.from("launcher")), bytes: 8 };
+    await expect(verifyFile("the launcher", named)).resolves.toBeUndefined();
+    writeFileSync(path, "Launcher");
+    await expect(verifyFile("the launcher", named)).rejects.toThrow(
+      "the launcher is not the bytes it is listed by",
+    );
+    rmSync(path);
+    await expect(verifyFile("the launcher", named)).rejects.toThrow("has no file confine");
   });
 });

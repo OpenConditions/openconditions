@@ -183,7 +183,9 @@
               "pagination": {
                 "skipParam": "startIndex",
                 "pageSize": 20000,
-                "recordsPath": "features"
+                "recordsPath": "features",
+                "idPath": "id",
+                "totalPath": "numberMatched"
               },
               "cadenceSec": 86400
             }
@@ -539,7 +541,8 @@
                 "mode": "link",
                 "recordsPath": "items",
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "id"
               },
               "cadenceSec": 86400,
               "timeoutSec": 180
@@ -551,7 +554,8 @@
                 "recordsPath": "items",
                 "maxPages": 300,
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "uid"
               },
               "cadenceSec": 3600,
               "timeoutSec": 180
@@ -563,7 +567,8 @@
                 "recordsPath": "items",
                 "maxPages": 300,
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "uid"
               },
               "cadenceSec": 300,
               "timeoutSec": 180,
@@ -577,7 +582,8 @@
                 "mode": "link",
                 "recordsPath": "items",
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "id"
               },
               "cadenceSec": 86400,
               "timeoutSec": 180
@@ -588,7 +594,8 @@
                 "mode": "link",
                 "recordsPath": "items",
                 "nextPath": "next_path",
-                "totalPath": "total_count"
+                "totalPath": "total_count",
+                "idPath": "id"
               },
               "cadenceSec": 86400,
               "timeoutSec": 180
@@ -829,7 +836,8 @@
             "main": {
               "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": "id"
               },
               "cadenceSec": 60,
               "maxPayloadAgeSec": 600
@@ -837,7 +845,8 @@
             "tariffs": {
               "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
               "pagination": {
-                "mode": "link"
+                "mode": "link",
+                "idPath": "id"
               },
               "cadenceSec": 3600
             }
@@ -1269,7 +1278,8 @@
                 "pageSize": 9999,
                 "mode": "page",
                 "recordsPath": "items.item",
-                "xmlLists": true
+                "xmlLists": true,
+                "totalPath": "totalCount"
               },
               "cadenceSec": 86400
             },
@@ -2133,9 +2143,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2236,9 +2246,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2274,7 +2284,9 @@
           "pagination": {
             "skipParam": "startIndex",
             "pageSize": 20000,
-            "recordsPath": "features"
+            "recordsPath": "features",
+            "idPath": "id",
+            "totalPath": "numberMatched"
           },
           "cadenceSec": 86400
         }
@@ -2359,9 +2371,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2476,9 +2488,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2545,9 +2557,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2652,9 +2664,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": false,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2710,9 +2722,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2771,9 +2783,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2810,7 +2822,8 @@
             "mode": "link",
             "recordsPath": "items",
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "id"
           },
           "cadenceSec": 86400,
           "timeoutSec": 180
@@ -2822,7 +2835,8 @@
             "recordsPath": "items",
             "maxPages": 300,
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "uid"
           },
           "cadenceSec": 3600,
           "timeoutSec": 180
@@ -2834,7 +2848,8 @@
             "recordsPath": "items",
             "maxPages": 300,
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "uid"
           },
           "cadenceSec": 300,
           "timeoutSec": 180,
@@ -2848,7 +2863,8 @@
             "mode": "link",
             "recordsPath": "items",
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "id"
           },
           "cadenceSec": 86400,
           "timeoutSec": 180
@@ -2859,7 +2875,8 @@
             "mode": "link",
             "recordsPath": "items",
             "nextPath": "next_path",
-            "totalPath": "total_count"
+            "totalPath": "total_count",
+            "idPath": "id"
           },
           "cadenceSec": 86400,
           "timeoutSec": 180
@@ -2898,9 +2915,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -2986,9 +3003,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3061,9 +3078,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3139,9 +3156,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3205,9 +3222,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3240,7 +3257,8 @@
         "main": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": "id"
           },
           "cadenceSec": 60,
           "maxPayloadAgeSec": 600
@@ -3248,7 +3266,8 @@
         "tariffs": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
           "pagination": {
-            "mode": "link"
+            "mode": "link",
+            "idPath": "id"
           },
           "cadenceSec": 3600
         }
@@ -3300,9 +3319,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3405,9 +3424,9 @@
         "redistribution": false,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3486,9 +3505,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {
@@ -3550,9 +3569,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3707,9 +3726,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3773,9 +3792,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3837,9 +3856,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3871,7 +3890,8 @@
             "pageSize": 9999,
             "mode": "page",
             "recordsPath": "items.item",
-            "xmlLists": true
+            "xmlLists": true,
+            "totalPath": "totalCount"
           },
           "cadenceSec": 86400
         },
@@ -3923,9 +3943,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -3991,9 +4011,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4049,9 +4069,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4121,9 +4141,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4183,9 +4203,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": false,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4270,9 +4290,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4328,9 +4348,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4442,9 +4462,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": null,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4521,9 +4541,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -4604,9 +4624,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4694,9 +4714,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {
@@ -4853,9 +4873,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -4944,9 +4964,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {

@@ -352,9 +352,9 @@
         "redistribution": null,
         "derivedRedistribution": null,
         "commercialUse": null,
+        "retention": null,
         "attributionRequired": null,
         "changeNotice": null,
-        "retention": null,
         "shareAlike": false
       },
       "evidence": {
@@ -456,9 +456,9 @@
         "redistribution": false,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -510,9 +510,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": true,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": null,
@@ -565,9 +565,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": false
       },
       "evidence": {
@@ -652,9 +652,9 @@
         "redistribution": true,
         "derivedRedistribution": true,
         "commercialUse": true,
+        "retention": true,
         "attributionRequired": true,
         "changeNotice": false,
-        "retention": true,
         "shareAlike": true
       },
       "evidence": {

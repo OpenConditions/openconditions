@@ -18,7 +18,6 @@ import {
   type Catalog,
   type CrowdCredit,
   type EgressRecord,
-  type Env,
   type ImpersonationOptions,
   type LookupFn,
   publicRecords,
@@ -35,12 +34,17 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { z } from "zod";
 import type { WorkAuthority } from "../authority/lease.js";
+import type { CredentialGap, CredentialSource } from "../credentials/source.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import type { DemandBudget } from "../on-demand/budget.js";
 import {
   type OnDemandCoverage,
+  type ReadThroughDeps,
   type ReadThroughQuery,
   readThrough,
 } from "../on-demand/read-through.js";
 import { runner } from "../query-runner.js";
+import { clientKey } from "../rate-limit.js";
 import type { InFlight } from "../shutdown.js";
 import { queryError, type StreamQuery } from "./query.js";
 import { scopeOf } from "./scope.js";
@@ -178,14 +182,23 @@ interface OnDemandReads {
   instanceId: string;
   /** The role the cells are fetched under: a process that does not hold it answers from storage. */
   authority: WorkAuthority;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** Where a cell's fetch reads its source's credentials. */
+  credentialSource?: CredentialSource;
+  /** Why sources, by id, have none to go by now; they are not asked. */
+  readonly unprovided?: ReadonlyMap<string, CredentialGap>;
+  /** What decodes the answers; defaults to the process's own runner. */
+  importers?: ImporterRunner;
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
   impersonation?: ImpersonationOptions;
   /** Tracks each cell fetch, so shutdown waits for one a read left running. */
   inFlight?: Pick<InFlight, "track">;
+  /** What all reads together may ask of publishers; absent, each is bounded by itself alone. */
+  demand?: DemandBudget;
+  /** See {@link ReadThroughDeps}. */
+  databaseTurns?: ReadThroughDeps["databaseTurns"];
+  held?: ReadThroughDeps["held"];
 }
 
 export interface ApiRoutesDeps {
@@ -330,10 +343,23 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
           authority: reads.authority,
           registry: deps.registry,
           instanceId: reads.instanceId,
-          ...(reads.env ? { env: reads.env } : {}),
+          ...(reads.credentialSource ? { credentialSource: reads.credentialSource } : {}),
+          ...(reads.unprovided ? { unprovided: reads.unprovided } : {}),
+          ...(reads.importers ? { importers: reads.importers } : {}),
           ...(reads.lookup ? { lookup: reads.lookup } : {}),
           ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
           ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
+          ...(reads.databaseTurns ? { databaseTurns: reads.databaseTurns } : {}),
+          ...(reads.held ? { held: reads.held } : {}),
+          ...(reads.demand
+            ? {
+                demand: {
+                  budget: reads.demand,
+                  // The operator's server reads for everyone behind it.
+                  ...(scopeOf(req) === "public" ? { caller: clientKey(req) } : {}),
+                },
+              }
+            : {}),
         },
       );
     } catch (err) {

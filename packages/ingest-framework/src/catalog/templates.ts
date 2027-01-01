@@ -7,11 +7,10 @@ import {
 import {
   CREDENTIAL_PLACEHOLDER,
   type CredentialRef,
-  type Env,
+  type CredentialValues,
+  credentialValue,
   type FeedCredentialName,
   feedCredentialNames,
-  resolveCredential,
-  resolveSettingValue,
 } from "./credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./types.js";
 
@@ -24,8 +23,7 @@ export function feedEndpoint(feed: CatalogFeed, role: string): FeedEndpoint {
 
 /**
  * The credentials a template may name: the feed's own declared fields and shared
- * `@group.field` refs. Anything else — `${HOME}`, `${DATABASE_URL}` — throws
- * before any env lookup, so a template cannot read an arbitrary host variable.
+ * `@group.field` refs. Anything else, `${HOME}` or `${DATABASE_URL}`, throws.
  */
 function templateNames(feed: CatalogFeed): Map<CredentialRef, FeedCredentialName> {
   return new Map(
@@ -35,15 +33,13 @@ function templateNames(feed: CatalogFeed): Map<CredentialRef, FeedCredentialName
   );
 }
 
-function credentialValue(
+/** A setting is resolved with the catalogue, by whoever deploys the service. */
+const filledValue = (
   feed: CatalogFeed,
   name: FeedCredentialName,
-  env: Env,
-): string | undefined {
-  return name.setting
-    ? (feed.resolvedSettings?.[name.ref] ?? resolveSettingValue(name.ref, env, name.default))
-    : (resolveCredential(env, name.env) ?? name.default);
-}
+  values: CredentialValues,
+): string | undefined =>
+  (name.setting ? feed.resolvedSettings?.[name.ref] : undefined) ?? credentialValue(values, name);
 
 /**
  * One pass over every placeholder kind: `${field}` is a credential, `{west}` a
@@ -133,7 +129,7 @@ function fill(
   feed: CatalogFeed,
   template: string,
   names: Map<CredentialRef, FeedCredentialName>,
-  env: Env,
+  values: CredentialValues,
   overrides: ReadonlyMap<CredentialRef, string> = new Map(),
   cell?: Cell,
   at?: number,
@@ -157,11 +153,9 @@ function fill(
     }
     const name = names.get(ref);
     if (!name) throw new Error(`feed ${feed.id}: template names ${ref}, which is not a credential`);
-    const value = overrides.get(ref) ?? credentialValue(feed, name, env);
+    const value = overrides.get(ref) ?? filledValue(feed, name, values);
     if (value === undefined) {
-      throw new Error(
-        `feed ${feed.id}: template credential ${name.env} (or ${name.env}_FILE) is unset`,
-      );
+      throw new Error(`feed ${feed.id}: template credential ${name.name} is unset`);
     }
     if (!name.setting) return value;
     return settingBase(value, literalPathAt(template, offset + match.length));
@@ -170,18 +164,18 @@ function fill(
 
 /**
  * Fill `${field}` placeholders in one of a feed's request texts (a body, a
- * header value) from its credentials. A field resolves from its derived env var
- * or `_FILE` variant, else its `default`; an unset one throws. Cell values and
- * dates are filled in the same pass, dates for the poll instant `at`.
+ * header value) from its credentials. A field that `values` holds nothing for
+ * takes its `default`; an unset one throws. Cell values and dates are filled in
+ * the same pass, dates for the poll instant `at`.
  */
 export function resolveFeedTemplate(
   feed: CatalogFeed,
   template: string,
-  env: Env = process.env,
+  values: CredentialValues,
   cell?: Cell,
   at?: number,
 ): string {
-  return fill(feed, template, templateNames(feed), env, undefined, cell, at);
+  return fill(feed, template, templateNames(feed), values, undefined, cell, at);
 }
 
 /**
@@ -207,7 +201,7 @@ export function resolveEachUrl(
   feed: CatalogFeed,
   role: string,
   item: string,
-  env: Env = process.env,
+  values: CredentialValues,
   at?: number,
 ): string {
   const endpoint = feedEndpoint(feed, role);
@@ -217,7 +211,7 @@ export function resolveEachUrl(
   const path = eachItemPath(item);
   if (path === undefined) throw new Error(`feed ${feed.id}: item ${item} is refused`);
   const template = endpoint.url.replaceAll("{item}", () => path);
-  return fill(feed, template, templateNames(feed), env, undefined, undefined, at);
+  return fill(feed, template, templateNames(feed), values, undefined, undefined, at);
 }
 
 /**
@@ -230,7 +224,7 @@ export function resolveEachUrl(
 export function resolveEndpointUrls(
   feed: CatalogFeed,
   role: string,
-  env: Env = process.env,
+  values: CredentialValues,
   cell?: Cell,
   at?: number,
 ): string[] {
@@ -241,17 +235,17 @@ export function resolveEndpointUrls(
   const templates = endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
   const names = templateNames(feed);
   if (!endpoint.expand) {
-    return templates.map((t) => fill(feed, t, names, env, undefined, cell, at));
+    return templates.map((t) => fill(feed, t, names, values, undefined, cell, at));
   }
 
   const ref = endpoint.expand;
   const name = names.get(ref);
   if (!name) throw new Error(`feed ${feed.id}: expand names ${ref}, which is not a credential`);
-  const items = (credentialValue(feed, name, env) ?? "")
+  const items = (filledValue(feed, name, values) ?? "")
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
   return items.flatMap((item) =>
-    templates.map((t) => fill(feed, t, names, env, new Map([[ref, item]]), cell, at)),
+    templates.map((t) => fill(feed, t, names, values, new Map([[ref, item]]), cell, at)),
   );
 }

@@ -16,7 +16,9 @@ export type SourcePollOutcome =
   | "partial"
   | "failed"
   | "skipped_overlap"
-  | "missing_configuration";
+  | "missing_configuration"
+  /** The instance has no room for it: nothing was asked, and what is stored goes stale. */
+  | "held";
 
 interface PublicationFacts {
   activeEvents: number;
@@ -297,7 +299,7 @@ export async function recordUnpolled(
   owner: RoleOwner,
   sourceId: string,
   update: Omit<SourceStatusUpdate, "attemptId"> & {
-    outcome: "skipped_overlap" | "missing_configuration";
+    outcome: "skipped_overlap" | "missing_configuration" | "held";
   },
 ): Promise<void> {
   const at = update.attemptAt ?? new Date().toISOString();

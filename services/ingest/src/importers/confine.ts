@@ -1,40 +1,75 @@
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { coreLog } from "@openconditions/core/server";
-import type { NativePlatform } from "@openconditions/importer-contract";
-import { HOST_PLATFORM } from "./artifacts.js";
+import {
+  NATIVE_PLATFORMS,
+  type NativePlatform,
+  sha256Schema,
+} from "@openconditions/importer-contract";
+import { z } from "zod";
+import { HOST_PLATFORM, verifyFile } from "./artifacts.js";
 
-/** The executable a Node reader runs under on a platform, beside the importers of a build. */
-export const confineFile = (platform: NativePlatform) => `confine.${platform}`;
-
-/**
- * What keeps a Node reader from every other process: it gives up signalling them
- * and becomes Node. In a bundle it lies beside the importers; a checkout has it
- * once `importers/build.sh` has run, and only Linux has one at all.
- */
-function findConfine(): string | undefined {
-  if (HOST_PLATFORM === undefined) return undefined;
-  const at = import.meta.url.endsWith(".ts")
-    ? new URL(`../../../../importers/dist/${HOST_PLATFORM}/confine`, import.meta.url)
-    : new URL(`./importers/${confineFile(HOST_PLATFORM)}`, import.meta.url);
-  const path = fileURLToPath(at);
-  return existsSync(path) ? path : undefined;
+/** What a Node reader is started by on one platform. */
+interface Launcher {
+  platform: NativePlatform;
+  file: string;
+  digest: string;
+  bytes: number;
 }
 
-let found: { path: string | undefined } | undefined;
+export type InstalledLauncher = Launcher & { path: string };
 
-/** The path of it, looked for once; without one the reader shares the service's user unhindered. */
-export function confine(): string | undefined {
-  if (found === undefined) {
-    found = { path: findConfine() };
-    if (found.path === undefined) {
+/** Lists the launchers of an image, beside them. */
+export const LAUNCHERS = "launchers.json";
+
+const launchersSchema = z.array(
+  z.strictObject({
+    platform: z.enum(NATIVE_PLATFORMS),
+    file: z.string().regex(/^[a-z0-9][a-z0-9.-]*$/),
+    digest: sha256Schema,
+    bytes: z.int().positive(),
+  }),
+);
+
+/**
+ * The launcher for this host: it gives up signalling any other process, and
+ * becomes Node. It is the image's own, beside the bundle, whatever release the
+ * readers are of; a checkout has it once `importers/build.sh` has run, and only
+ * Linux has one at all.
+ */
+async function findLauncher(): Promise<InstalledLauncher | undefined> {
+  const own = ({ platform }: Launcher) => platform === HOST_PLATFORM;
+  if (HOST_PLATFORM === undefined) return undefined;
+  if (import.meta.url.endsWith(".ts")) {
+    const tool = new URL("../../tools/build-importers.ts", import.meta.url).href;
+    const { builtLaunchers }: typeof import("../../tools/build-importers.js") = await import(tool);
+    return (await builtLaunchers()).find(own);
+  }
+  const at = (file: string) => fileURLToPath(new URL(`./launchers/${file}`, import.meta.url));
+  const listed = launchersSchema.parse(JSON.parse(await readFile(at(LAUNCHERS), "utf8"))).find(own);
+  return listed && { ...listed, path: at(listed.file) };
+}
+
+let found: Promise<InstalledLauncher | undefined> | undefined;
+
+/**
+ * The path of it, its bytes checked each time a reader is to start by it; without
+ * one the reader shares the service's user unhindered. Throws where it is not
+ * what the image lists.
+ */
+export async function confine(): Promise<string | undefined> {
+  found ??= findLauncher().then((launcher) => {
+    if (launcher === undefined) {
       coreLog.warn(
         "[importer] readers can signal this process here: importers/build.sh builds what keeps them from it on Linux",
       );
     }
-  }
-  return found.path;
+    return launcher;
+  });
+  const launcher = await found;
+  if (launcher === undefined) return undefined;
+  await verifyFile("the launcher of the importers", launcher);
+  return launcher.path;
 }
 
 /**

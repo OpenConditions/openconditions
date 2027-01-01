@@ -178,8 +178,10 @@ describe("loadReference — station registries", () => {
         { url: "https://registry.test/subscription/${reg_secret}/sites" },
         { credentials: { reg_secret: { title: "Registry subscription id" } } },
       );
-      const env = { F_REG_SECRET: "999999secretid" };
-      expect(await loadReference(src, "sites", badFetch, Date.now, undefined, env)).toBeUndefined();
+      const held = { [`${src.id}.reg_secret`]: "999999secretid" };
+      expect(
+        await loadReference(src, "sites", badFetch, Date.now, undefined, held),
+      ).toBeUndefined();
       const logged = warnSpy.mock.calls.map((c) => c.join(" ")).join("\n");
       expect(logged).not.toContain("999999secretid");
       expect(logged).toContain("***");

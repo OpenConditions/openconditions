@@ -6,7 +6,7 @@ import {
   REVIEW_VERSION,
   reviewDescription,
 } from "../services/ingest/src/acquisition/review.js";
-import { loadIngestCatalog } from "../services/ingest/src/domains.js";
+import { loadCheckoutCatalog } from "../services/ingest/src/domains.js";
 
 /**
  * The reviews the OpenMapX acceptance program presents for its feeds. An
@@ -19,7 +19,7 @@ export const REVIEWS = fileURLToPath(
 );
 
 export async function renderAcceptanceReviews(): Promise<string> {
-  const catalog = await loadIngestCatalog({});
+  const catalog = loadCheckoutCatalog();
   const feeds = [...ACCEPTANCE_FEEDS].sort().map((id) => {
     const feed = catalog.feeds.find((f) => f.id === id);
     if (!feed) throw new Error(`acceptance feed ${id} is not one the catalogue offers`);

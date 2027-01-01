@@ -1,6 +1,5 @@
 import { AcquisitionPort } from "./acquisition-port.js";
 import { generationAnswers } from "./answer-stores.js";
-import type { Env } from "./catalog/credentials.js";
 import type { FetchFn } from "./catalog/types.js";
 import { envInt } from "./env-number.js";
 import { fetchGeneration, type ReadIndex } from "./fetch-generation.js";
@@ -15,7 +14,7 @@ import {
 import { punCoordinationDirectory, withPunCoordination } from "./pun-coordination.js";
 
 /** The mirror the PUN is read from: its host's limits hold for every client behind one address. */
-const PUN_HOST = "cruscotto-italia.dati.gov.it";
+export const PUN_HOST = "cruscotto-italia.dati.gov.it";
 export const PUN_ROOT = `https://${PUN_HOST}/data/`;
 /** The most one answer may take: the manifest covers every product of the mirror. */
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
@@ -45,7 +44,7 @@ const MAX_ELAPSED_MS = 24 * 60 * 60 * 1000;
  * How long one acquisition may take: `OPENCONDITIONS_PUN_TIMEOUT_MS`, at most
  * the feed's daily cadence. Unset or not positive is the four-hour default.
  */
-export function punElapsedMs(env: Env): number {
+export function punElapsedMs(env: NodeJS.ProcessEnv): number {
   const ms = envInt(env, "OPENCONDITIONS_PUN_TIMEOUT_MS", PUN_BUDGET.elapsedMs);
   return ms > 0 ? Math.min(ms, MAX_ELAPSED_MS) : PUN_BUDGET.elapsedMs;
 }

@@ -2,17 +2,17 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  artifactIndexSchema,
   childMessageSchema,
   hostMessageSchema,
   PROTOCOL_VERSION,
+  releaseManifestSchema,
 } from "@openconditions/importer-contract";
 import { z } from "zod";
 import { EXCHANGE, VECTORS } from "./lib/importer-vectors.js";
 
 /**
  * What an implementation in another language builds on: the JSON Schemas of
- * the importer protocol's messages and of the artifact index, and the byte
+ * the importer protocol's messages and of the release manifest, and the byte
  * vectors with their index. `--write` regenerates them; without it the script
  * lists stale files and exits 1.
  */
@@ -23,7 +23,7 @@ const DIRECTORIES = ["schema", "vectors"];
 const SCHEMAS = {
   "host-message": hostMessageSchema,
   "child-message": childMessageSchema,
-  "artifact-index": artifactIndexSchema,
+  "release-manifest": releaseManifestSchema,
 };
 
 /** Every generated file by its path in the contract package. */

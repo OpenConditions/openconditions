@@ -7,12 +7,14 @@
 
 import {
   assertStoredCodesRegistered,
+  closeServer,
   coreLog,
   createManagedScheduler,
   resolveInstanceId,
   schemaWaitTimeoutMs,
   secretsKeyFromEnv,
   waitForInstanceId,
+  waitForRecovery,
   waitForSchemaVersion,
   waitForSecretsKeyCheck,
 } from "@openconditions/core/server";
@@ -89,6 +91,13 @@ async function boot() {
     onWait: () =>
       coreLog.info("[contributions-api] waiting for the ingest service to seal the instance id"),
   });
+  // A restored instance takes no report before every later block is in.
+  await waitForRecovery(sql, {
+    onWait: () =>
+      coreLog.info(
+        "[contributions-api] waiting: the instance was restored and is held until it is resumed",
+      ),
+  });
   const registry = productionRegistry();
   await assertStoredCodesRegistered(sql, registry);
   const app = await build({ sql, registry });
@@ -126,8 +135,9 @@ async function boot() {
 
   const close = async () => {
     scheduler.close();
-    await app.close();
-    await sql.end();
+    await closeServer(app);
+    // A statement whose client is gone ends with its connection.
+    await sql.end({ timeout: 5 });
   };
   process.on("SIGTERM", close);
   process.on("SIGINT", close);

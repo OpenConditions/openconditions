@@ -52,7 +52,7 @@ function harness() {
     const asked: string[] = [];
     const result = await runSource(feed, {
       sql: db.sql,
-      env: { GB_PLUG_CHARGING_API_KEY: "test-key" },
+      credentials: { "gb-plug-charging.api_key": "test-key" },
       roles,
       fetchState,
       fetch: async (input, init) => {

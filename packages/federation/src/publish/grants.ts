@@ -119,6 +119,7 @@ interface SourceRow {
   pending: boolean | null;
   reflected: boolean | null;
   polled_at: Date | null;
+  restored: boolean;
   confirmed: { scope: ConfirmedScope; version: number; polledAt: string }[] | null;
 }
 
@@ -146,6 +147,7 @@ async function loadPublishedSources(
            p.repair_floor::text AS repair_floor, p.event_floor::text AS event_floor,
            p.events_since, p.pending, p.withheld AS reflected,
            ss.accepted_finished_at AS polled_at,
+           EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored,
            (SELECT jsonb_agg(jsonb_build_object('scope', c.scope, 'version', c.version,
                       'polledAt', conditions.iso_instant(c.polled_at)) ORDER BY c.scope)
               FROM conditions.source_confirmation c WHERE c.source_id = q.id) AS confirmed
@@ -189,7 +191,11 @@ function sourceOf(row: SourceRow): PublishedSource {
     repairFloor: Number(row.repair_floor ?? 0),
     eventFloor: Number(row.event_floor ?? 0),
     eventsSince: row.events_since ?? {},
-    rebuilding: row.pending === true || (row.reflected !== null && row.reflected !== withheld),
+    rebuilding:
+      row.pending === true ||
+      (row.reflected !== null && row.reflected !== withheld) ||
+      // After a restore, what a source has here is a part of it until one poll read it whole.
+      (row.restored && !crowd && row.polled_at === null),
     polledAt: row.polled_at?.toISOString() ?? null,
     confirmed: row.confirmed ?? [],
   };
@@ -203,6 +209,14 @@ async function journalledClasses(sql: Sql): Promise<Set<RecordClass>> {
   const rows = await sql<{ record_class: RecordClass }[]>`
     SELECT record_class FROM conditions.event_publication`;
   return new Set(rows.map((row) => row.record_class));
+}
+
+/** Which history this instance publishes from, as its journal has it. */
+export async function readHistory(sql: Sql): Promise<{ epoch: string; startedAt: string }> {
+  const [row] = await sql<{ epoch: string; started_at: Date }[]>`
+    SELECT epoch::text AS epoch, started_at FROM conditions.federation_journal`;
+  if (row === undefined) throw new Error("the journal has no epoch yet");
+  return { epoch: row.epoch, startedAt: row.started_at.toISOString() };
 }
 
 /** How long a polled state and a record without a deadline stand after the poll that speaks for them. */
@@ -414,6 +428,7 @@ export async function requestGrants(
     protocol: PROTOCOL_VERSION,
     origin: ctx.origin,
     audience,
+    history: await readHistory(ctx.sql),
     results: results as GrantsAnswer["results"],
   };
 }

@@ -40,6 +40,24 @@ FROM pg_settings WHERE name IN ('shared_buffers', 'max_wal_size', 'checkpoint_ti
 SELECT jsonb_build_object('kind', 'extension', 'name', extname, 'version', extversion)
 FROM pg_extension WHERE extname IN ('pg_stat_statements', 'pg_stat_kcache');
 
+-- What the instance was set to do: windows of different selections measure different work.
+SELECT jsonb_build_object('kind', 'selection', 'release', i.release, 'revision', i.revision,
+  'feeds', COALESCE((SELECT jsonb_object_agg(f.source_id, jsonb_build_object('role', f.role,
+    'paused', f.paused, 'cadence', f.cadence, 'options', f.options))
+    FROM conditions.feed_setting f), '{}'::jsonb))
+FROM conditions.instance_state i;
+
+SELECT jsonb_build_object('kind', 'size', 'at', clock_timestamp(),
+  'database', pg_database_size(current_database()),
+  'tables', (SELECT jsonb_object_agg(c.relname, pg_total_relation_size(c.oid))
+    FROM pg_class c WHERE c.relnamespace = 'conditions'::regnamespace AND c.relkind = 'r'));
+
+-- The series each output keeps, by property and whether a lane or another part has them.
+SELECT jsonb_build_object('kind', 'series', 'source', source_id, 'property', property,
+  'component', component_key IS NOT NULL, 'series', count(*))
+FROM conditions.observation_latest GROUP BY source_id, property, component_key IS NOT NULL
+ORDER BY source_id, property, component_key IS NOT NULL;
+
 -- Publication counters describe application work, not physical row updates.
 SELECT jsonb_build_object('kind', 'source', 'source', source,
   'last_success', last_success_at, 'last_publication', last_publication_at,

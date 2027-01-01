@@ -8,6 +8,7 @@ import {
   listingRoles,
 } from "@openconditions/ingest-framework";
 import { slotOf } from "../domains.js";
+import type { AccountChanges } from "./execution.js";
 
 /**
  * What an operator reviews before a feed may contact its publisher, and the
@@ -159,6 +160,7 @@ function termsOf(feed: CatalogFeed): { [key: string]: Json | undefined } {
 export function reviewDescription(
   feed: CatalogFeed,
   catalog: Pick<Catalog, "sources">,
+  accountChanges: AccountChanges = {},
 ): ReviewDescription {
   const parent = feed.parentSourceId
     ? catalog.sources.find((source) => source.id === feed.parentSourceId)
@@ -192,12 +194,14 @@ export function reviewDescription(
     credentials: {
       auth: auth && auth.kind !== "none" ? ({ ...auth } as Json) : undefined,
       names: feedCredentialNames(feed)
-        .map(({ ref, env, optional, setting }) => ({
-          name: env,
+        .map(({ ref, name, optional, setting }) => ({
+          name,
           optional: optional || undefined,
           addresses: setting ? addresses(feed, ref) : undefined,
         }))
         .sort((a, b) => (a.name < b.name ? -1 : 1)),
+      // Another account at the provider may come with other terms than the one reviewed.
+      accountChanges: Object.keys(accountChanges).length > 0 ? { ...accountChanges } : undefined,
     },
     catalogue: feed.catalog
       ? { resolver: feed.catalog.resolver, filter: feed.catalog.filter as Json | undefined }

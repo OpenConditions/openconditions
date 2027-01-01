@@ -35,7 +35,6 @@ test("the read deadline covers slow ledgers and already-running fetches together
       },
       {
         authority: stubAuthority(),
-        env: { DE_TANKERKOENIG_FUEL_API_KEY: "fixture" },
         now: () => new Date(),
         registry: productionRegistry(),
         fetch: vi.fn(),
@@ -51,8 +50,8 @@ test("the read deadline covers slow ledgers and already-running fetches together
     expect(reported).toHaveBeenCalledWith({
       partial: true,
       sources: [
-        { id: "de-tankerkoenig-fuel", complete: false, reason: "deadline" },
-        { id: "osm-fuel", complete: false, reason: "deadline" },
+        { id: "de-tankerkoenig-fuel", complete: false, reason: "deadline", action: "retry" },
+        { id: "osm-fuel", complete: false, reason: "deadline", action: "retry" },
       ],
     });
     const stopped = vi.fn();

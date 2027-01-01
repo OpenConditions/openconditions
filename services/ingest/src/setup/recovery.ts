@@ -1,0 +1,339 @@
+import { type InstanceRecovery, recordErasure } from "@openconditions/core/server";
+import { plannedBy } from "@openconditions/importer-contract";
+import {
+  type CatalogFeed,
+  guardOptionsFromEnv,
+  PUN_BUDGET,
+  PUN_HOST,
+} from "@openconditions/ingest-framework";
+import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
+import type postgres from "postgres";
+import { planAcquisition } from "../acquisition/plan.js";
+import { policiesOf } from "../acquisition/stored.js";
+import { factsOf, slotOf } from "../domains.js";
+import { type Basis, type InstanceContext, readBasis, selectUnder } from "../instance/basis.js";
+import { InvalidChange } from "../instance/configuration.js";
+import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
+import { prepare } from "../instance/preview.js";
+import { commitChange } from "../instance/settle.js";
+import { JMA_DAILY_BYTES } from "../pipeline/jma-answers.js";
+
+/**
+ * An installation that was restored, from the moment it is held until its data is back:
+ * what it may do, what it is waiting for, and what never comes back.
+ */
+
+const MINUTE_MS = 60_000;
+/** Past a request's own deadline: until nothing of it can be under way, and a publisher's minute is over. */
+const SETTLE_MS = 2 * MINUTE_MS;
+
+/**
+ * What was asked of publishers before the loss is not known: each budget counts
+ * as spent until its window is over. That goes for every feed of the catalogue,
+ * since the lost installation may have asked one that was approved after the export.
+ */
+async function holdUncertain(
+  tx: postgres.TransactionSql,
+  feeds: readonly CatalogFeed[],
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const { timeoutMs } = guardOptionsFromEnv(env);
+  const clearAfterSec = feeds.map((feed) => {
+    const limits = Object.values(feed.endpoints).map(({ timeoutSec = 0 }) => timeoutSec * 1000);
+    return (Math.max(timeoutMs, ...limits) + SETTLE_MS) / 1000;
+  });
+  // As a request of the lost installation that may still be on its way; no work of the source starts over it.
+  await tx`
+    INSERT INTO conditions.dispatch_reservation
+      (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)
+    SELECT f.id, 'source', 0, 'operator', 0, 0, 'before the restore', clock_timestamp(),
+           clock_timestamp() + make_interval(secs => f.secs)
+      FROM unnest(${feeds.map(({ id }) => id)}::text[], ${clearAfterSec}::float8[]) AS f (id, secs)`;
+  const limited = feeds.filter(
+    ({ accessMode, requestLimits: { perMinute, perDay } = {} }) =>
+      accessMode === "on_demand" && (perMinute ?? perDay) !== undefined,
+  );
+  await tx`
+    INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, day, day_count)
+    SELECT f.id, 0, now(), (now() AT TIME ZONE 'UTC')::date, f.used
+      FROM unnest(${limited.map(({ id }) => id)}::text[],
+                  ${limited.map(({ requestLimits }) => requestLimits?.perDay ?? 0)}::int[]) AS f (id, used)
+    ON CONFLICT (source_id) DO NOTHING`;
+  if (feeds.some((feed) => factsOf(feed).delivery === "generation")) {
+    await tx`
+      INSERT INTO conditions.provider_account (key, opened_at, requests, bytes)
+      VALUES (${PUN_HOST}, clock_timestamp(), ${PUN_BUDGET.requests}, ${PUN_BUDGET.bytes})
+      ON CONFLICT (key) DO NOTHING`;
+  }
+  const egress = env["OPENCONDITIONS_JMA_EGRESS_ID"]?.trim();
+  if (egress && feeds.some(sharesBudget)) {
+    await tx`
+      INSERT INTO conditions.jma_budget (egress, day, used)
+      VALUES (${egress}, (now() AT TIME ZONE 'UTC')::date, ${JMA_DAILY_BYTES})
+      ON CONFLICT DO NOTHING`;
+  }
+}
+
+const sharesBudget = (feed: CatalogFeed) => plannedBy(slotOf(feed), feed)?.sharedBudget === true;
+
+/** Until when a feed's budget of before the restore counts as spent; undefined once it does not. */
+function budgetUntil(feed: CatalogFeed, resumedAt: Date, now: Date): Date | undefined {
+  const midnight = new Date(resumedAt);
+  midnight.setUTCHours(24, 0, 0, 0);
+  const until =
+    factsOf(feed).delivery === "generation"
+      ? new Date(resumedAt.getTime() + PUN_BUDGET.windowMs)
+      : sharesBudget(feed) || feed.requestLimits?.perDay !== undefined
+        ? midnight
+        : undefined;
+  return until !== undefined && until > now ? until : undefined;
+}
+
+/**
+ * Records once more that records were erased, by their ids, which only whoever
+ * kept the request still knows: no peer's copy of one is taken again.
+ */
+export async function repeatErasures(
+  { sql }: InstanceContext,
+  ids: readonly string[],
+  who: Actor,
+): Promise<Decision> {
+  const strange = ids.find((id) => !/^oc:[a-z]+:\S{1,2000}$/.test(id));
+  if (ids.length === 0 || strange !== undefined) {
+    throw new InvalidChange(
+      "name each record by its full id, as oc:situation:<instance>:<local id>",
+    );
+  }
+  return sql.begin(async (tx) => {
+    const { revision } = await lockInstanceRevision(tx);
+    const now = new Date().toISOString();
+    for (const id of ids) await recordErasure(tx, id, now);
+    return recordDecision(tx, {
+      ...who,
+      action: "erase",
+      baseRevision: revision,
+      revision: await advanceInstanceRevision(tx, { restricts: true }),
+      outcome: "restricted",
+      // An erased id says whom it was about: the record keeps how many, never which.
+      review: { records: ids.length },
+      result: {},
+    });
+  }) as Promise<Decision>;
+}
+
+/** What an operator confirms when a restored instance goes on: nobody but them can know either. */
+export interface ResumeRequest extends Actor {
+  /** No process of the lost installation runs any more, here or elsewhere. */
+  previousStopped: boolean;
+  /** Everything denied, revoked, erased or blocked since the export has been applied here. */
+  restrictionsCurrent: boolean;
+}
+
+/**
+ * Lets a restored instance go on. From here it asks publishers again, each once
+ * the budget of before is certainly free, and serves what comes in. It is
+ * refused until the operator confirmed both things the export cannot know.
+ */
+export async function resumeInstance(
+  ctx: InstanceContext,
+  { previousStopped, restrictionsCurrent, ...who }: ResumeRequest,
+): Promise<Decision> {
+  const held = await readBasis(ctx);
+  if (held.recovery === undefined) throw new InvalidChange("this installation was not restored");
+  if (held.recovery.resumedAt !== null) throw new InvalidChange("it was resumed already");
+  if (held.installed === undefined) {
+    throw new InvalidChange(
+      `it has no release to go on with (${held.unreadable ?? "none is installed"}): import and apply one first`,
+    );
+  }
+  if (!previousStopped) {
+    throw new InvalidChange(
+      "two installations of one instance would spend its publishers' budgets twice and answer its peers with two histories: confirm that the earlier one is stopped for good",
+    );
+  }
+  if (!restrictionsCurrent) {
+    throw new InvalidChange(
+      `the export is of ${held.recovery.exportedAt.toISOString()}: deny, revoke, erase and block again what was since then, and confirm it`,
+    );
+  }
+  const { feeds } = held.installed.catalog;
+  const approved = feeds.filter(({ id }) => held.stored.approvals.get(id)?.review != null);
+  const decision = (await ctx.sql.begin(async (tx) => {
+    const { revision } = await lockInstanceRevision(tx);
+    const resumed = await tx`
+      UPDATE conditions.instance_recovery SET resumed_at = clock_timestamp()
+       WHERE resumed_at IS NULL`;
+    if (resumed.count !== 1) throw new InvalidChange("it was resumed already");
+    await holdUncertain(tx, feeds, ctx.env);
+    return recordDecision(tx, {
+      ...who,
+      action: "resume",
+      baseRevision: revision,
+      revision: await advanceInstanceRevision(tx),
+      outcome: "committed",
+      review: { previousStopped, restrictionsCurrent },
+      result: { feeds: approved.map(({ id }) => id).sort() },
+    });
+  })) as Decision;
+  // Only now the approvals: should this process end before, the next start of the primary does it.
+  const basis = await readBasis(ctx);
+  const installed = basis.installed ?? held.installed;
+  await commitChange(ctx, basis, prepare(ctx, basis, {}, installed), installed, {}, "start", who);
+  return decision;
+}
+
+/** How one product of a restored instance stands. */
+interface ProductRecovery {
+  /** `<domain>/<product>`, as `roads/events`. */
+  product: string;
+  /**
+   * `rebuilding` while one of its feeds was not read whole yet, so what is served
+   * of it is a part; `waiting` while none of them can be; else `current`.
+   */
+  state: "current" | "rebuilding" | "waiting";
+  current: string[];
+  rebuilding: string[];
+  /** The feeds that need something first, each with what. */
+  waiting: { id: string; why: string }[];
+}
+
+export interface RecoveryStatus {
+  /** `held`: nothing is asked, served or answered. `complete`: every product is current or waits for its operator. */
+  state: "held" | "rebuilding" | "complete";
+  exportedAt: string;
+  exportedRevision: number;
+  restoredAt: string;
+  resumedAt?: string;
+  products: ProductRecovery[];
+  /** What no feed brings back, and what that means from now on. */
+  lost: { what: string; until?: string }[];
+}
+
+/** One feed that never comes back keeps the others' archives waiting no longer than this. */
+const ARCHIVE_WAIT_DAYS = 7;
+
+/** Whether a restored instance still has an approved feed it has not read once. */
+export async function stillRebuilding(sql: postgres.Sql): Promise<boolean> {
+  const [row] = await sql<{ rebuilding: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM conditions.instance_recovery r
+        JOIN conditions.source_approval a ON a.review IS NOT NULL AND a.blocked IS DISTINCT FROM 'paused'
+        JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
+       WHERE (r.resumed_at IS NULL
+              OR r.resumed_at > now() - make_interval(days => ${ARCHIVE_WAIT_DAYS}))
+         AND NOT EXISTS (SELECT 1 FROM conditions.source_status t
+                          WHERE t.source = a.source_id AND t.accepted_finished_at IS NOT NULL)
+    ) AS rebuilding`;
+  return row?.rebuilding === true;
+}
+
+/** How long profiles by weekday and hour need to rest on as much as before. */
+const PROFILE_DAYS = 28;
+
+function lostOf({ restoredAt }: InstanceRecovery, feeds: readonly CatalogFeed[]) {
+  const unrepeated = feeds
+    .filter((feed) =>
+      factsOf(feed).state.some((state) =>
+        ["source-clock", "message-window", "checkpoint"].includes(state),
+      ),
+    )
+    .map(({ id }) => id);
+  const before = restoredAt.toISOString();
+  return [
+    { what: `readings, rollups, revisions and archives of before ${before}` },
+    {
+      what: "speed profiles, which build up again from new readings",
+      until: new Date(restoredAt.getTime() + PROFILE_DAYS * 86_400_000).toISOString(),
+    },
+    {
+      what: "crowd reports, votes, reviews and reputations, and contributors' tokens issued before",
+    },
+    {
+      what: "the event history peers read: they see a new epoch and a gap, and walk what holds now",
+    },
+    { what: "the record of who decided what before; what was decided came with the export" },
+    ...(unrepeated.length > 0
+      ? [
+          {
+            what: `reports and corrections their publishers do not repeat: ${unrepeated.join(", ")}`,
+          },
+        ]
+      : []),
+  ];
+}
+
+/** How far a restored instance is; undefined for one that was never restored. */
+export async function recoveryStatus(
+  ctx: InstanceContext,
+  basis: Basis,
+  now: Date = new Date(),
+): Promise<RecoveryStatus | undefined> {
+  const { recovery, installed, configuration, stored } = basis;
+  if (recovery === undefined) return undefined;
+  const common = {
+    exportedAt: recovery.exportedAt.toISOString(),
+    exportedRevision: recovery.exportedRevision,
+    restoredAt: recovery.restoredAt.toISOString(),
+    ...(recovery.resumedAt ? { resumedAt: recovery.resumedAt.toISOString() } : {}),
+  };
+  const held = recovery.resumedAt === null;
+  if (installed === undefined) {
+    return {
+      state: held ? "held" : "rebuilding",
+      ...common,
+      products: [],
+      lost: lostOf(recovery, []),
+    };
+  }
+  const accepted = new Set(
+    (
+      await ctx.sql<{ source: string }[]>`
+        SELECT source FROM conditions.source_status WHERE accepted_finished_at IS NOT NULL`
+    ).map(({ source }) => source),
+  );
+  const selection = selectUnder(ctx, "primary", installed, configuration, basis);
+  const plan = planAcquisition(selection, stored.approvals, policiesOf(stored));
+  const selected = installed.catalog.feeds.filter(({ id }) => configuration.feeds.has(id));
+  const products = new Map<string, ProductRecovery>();
+  for (const feed of selected) {
+    const product = `${feed.domain}/${feed.product}`;
+    const entry = products.get(product) ?? {
+      product,
+      state: "current",
+      current: [],
+      rebuilding: [],
+      waiting: [],
+    };
+    products.set(product, entry);
+    const state = plan.decisions.get(feed.id)?.state;
+    const until = recovery.resumedAt && budgetUntil(feed, recovery.resumedAt, now);
+    const why =
+      state === "review_required"
+        ? "its terms or requests are others than the ones approved: review it"
+        : state !== "approved"
+          ? `it is ${state}`
+          : (plan.unprovided.get(feed.id)?.message ??
+            (until && !accepted.has(feed.id)
+              ? `what was asked of its publisher before is not known: asked again from ${until.toISOString()}`
+              : undefined));
+    if (why !== undefined) entry.waiting.push({ id: feed.id, why });
+    // A read fetches what it needs of an on-demand source, so none of it is missing.
+    else if (feed.accessMode === "on_demand" || accepted.has(feed.id)) entry.current.push(feed.id);
+    else entry.rebuilding.push(feed.id);
+  }
+  for (const entry of products.values()) {
+    if (entry.rebuilding.length > 0) entry.state = "rebuilding";
+    else if (entry.current.length === 0) entry.state = "waiting";
+  }
+  const all = [...products.values()].sort((a, b) => (a.product < b.product ? -1 : 1));
+  return {
+    state: held
+      ? "held"
+      : all.some(({ state }) => state === "rebuilding")
+        ? "rebuilding"
+        : "complete",
+    ...common,
+    products: all,
+    lost: lostOf(recovery, selected),
+  };
+}

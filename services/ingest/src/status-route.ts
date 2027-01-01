@@ -7,6 +7,8 @@ export interface StatusDeps {
   standby: () => boolean;
   /** Whether it says so, where a platform overlaps the two (`OPENCONDITIONS_INGEST_HANDOVER_MS`). */
   handover: boolean;
+  /** Whether a restored instance still waits for its operator, and answers nothing else. */
+  recovering: () => boolean;
 }
 
 /**
@@ -22,6 +24,7 @@ export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): voi
       status: fit ? "ok" : "role_lost",
       service: "openconditions-ingest",
       ...(deps.handover && { work: standby ? "standby" : "active" }),
+      ...(deps.recovering() && { recovery: "held" }),
     });
   });
 }

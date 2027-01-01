@@ -35,7 +35,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { buildDailyArchive } from "../pipeline/archive-build.js";
+import { buildDailyArchive, pruneWithdrawnArchives } from "../pipeline/archive-build.js";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { loadBaselineMap } from "../pipeline/baseline-store.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
@@ -168,8 +168,9 @@ async function seedSpeeds() {
   await bindTravelTimeRoutes(sql, () => live);
 }
 
-/** The jobs that work sources into products, run as the scheduler does. */
+/** The jobs that work sources into products or copies, run as the scheduler does. */
 async function derive() {
+  await keepANight();
   await refreshSegmentSpeed(sql, () => live, { travelTimes: true });
   await deriveSegmentProfiles(sql, () => live, { minSamples: 1 });
   await sql`DELETE FROM conditions.sensor_baseline`;
@@ -241,16 +242,33 @@ async function shareWithReader() {
   await landCurrentPage(receiver, next!.grant, next!.request, page);
 }
 
-async function archived(): Promise<string> {
+const archiveRows = async (file: string): Promise<string> => {
+  const rows: unknown[] = [];
+  for await (const page of readRecordArchive(file)) rows.push(...page);
+  return JSON.stringify(rows);
+};
+
+async function archived(db = sql): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "oc-exits-"));
   try {
-    const built = await buildDailyArchive(sql, { outputDir: dir, now: () => new Date(live) });
-    const rows: unknown[] = [];
-    for await (const page of readRecordArchive(built!.situation.path)) rows.push(...page);
-    return JSON.stringify(rows);
+    const built = await buildDailyArchive(db, { outputDir: dir, now: () => new Date(live) });
+    return await archiveRows(built!.situation.path);
   } finally {
     await rm(dir, { recursive: true });
   }
+}
+
+/** Where an earlier night's files lie, which stay and are served until they are pruned. */
+let nights: string;
+const keepANight = () =>
+  buildDailyArchive(sql, { outputDir: nights, now: () => new Date(live) }).then(
+    (built) => built!.situation.path,
+  );
+
+/** What the kept files hold once what was withdrawn since has left them, as after every denial. */
+async function kept(): Promise<string> {
+  await pruneWithdrawnArchives(sql, nights, new Date().toISOString());
+  return archiveRows(join(nights, "archive-situation.parquet"));
 }
 
 /** What a live stream first sends. */
@@ -381,6 +399,13 @@ const EXITS: readonly Exit[] = [
   ),
   ...route("/coverage", "/coverage", EVENTS),
   ...route("/situations", `/situations?source=${EVENTS}`, '"originChain"', { at: () => readerApp }),
+  ...route("/situations/:id", `/situations/${enc(RECORD)}`, '"originChain"', {
+    at: () => readerApp,
+  }),
+  ...route("/situations.geojson", "/situations.geojson", RECORD, {
+    ...emitter,
+    at: () => readerApp,
+  }),
   ...route("/coverage", "/coverage", EVENTS, { at: () => readerApp }),
   ...route("/segments/conditions.json", `/segments/conditions.json?${everywhere}`, RECORD, routing),
   ...route("/valhalla/exclusions.json", `/valhalla/exclusions.json?${everywhere}`, RECORD, routing),
@@ -424,6 +449,14 @@ const EXITS: readonly Exit[] = [
     uses: [...COPY, "derive"],
     shows: QUEUE,
     read: () => pulled(FLOW),
+  },
+  // Before tonight's is built, which frees the kept files too and is done with it then.
+  { name: "the archive of an earlier night", uses: COPY, shows: RECORD, read: kept },
+  {
+    name: "the archive of an earlier night, of a derived record",
+    uses: [...COPY, "derive"],
+    shows: QUEUE,
+    read: kept,
   },
   { name: "the archive", uses: COPY, shows: RECORD, read: archived },
   {
@@ -491,6 +524,9 @@ async function permitAll(permissions: StoredPermissions) {
     for (const { id } of await db<{ id: string }[]>`SELECT id FROM conditions.source`) {
       await setPermissions(db, id, permissions);
     }
+    // Kept files are freed of what was decided, each time anew.
+    await db`UPDATE conditions.source
+                SET effective_reason = 'operator', effective_since = clock_timestamp()`;
   }
 }
 
@@ -500,6 +536,7 @@ beforeAll(async () => {
     "SEGMENT_REGIONS",
     JSON.stringify([{ id: "nl", bbox: [3, 50, 8, 54], tz: "Europe/Amsterdam" }]),
   );
+  nights = await mkdtemp(join(tmpdir(), "oc-exits-nights-"));
   [ours, reader] = await Promise.all([createTestDatabase(), createTestDatabase()]);
   sql = ours.sql;
   await writeFacilities(sql);
@@ -569,6 +606,7 @@ afterAll(async () => {
   await app?.close();
   await readerApp?.close();
   await Promise.all([ours?.close(), reader?.close()]);
+  await rm(nights, { recursive: true, force: true });
 }, 30_000);
 
 /** Which of `exits` show what they hold of a source. */
@@ -601,6 +639,13 @@ describe("what leaves while every use is granted", () => {
     expect(await showing(EXITS)).toEqual(named(EXITS));
   }, 60_000);
 });
+
+it("hands what came from a peer on to nobody, whatever is granted", async () => {
+  await permitAll({});
+  const sent = (await readOutbox(reader.sql, { limit: 500, now: live })).orderedItems;
+  expect(JSON.stringify(sent)).not.toContain(RECORD);
+  expect(await archived(reader.sql)).not.toContain(RECORD);
+}, 60_000);
 
 describe.each(USES)("with %s denied", (use) => {
   it("every exit that exercises it shows nothing at once, and every other still does", async () => {

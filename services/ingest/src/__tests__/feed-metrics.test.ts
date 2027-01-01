@@ -1,6 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
+import { runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
 import {
   createMetricsServer,
@@ -9,8 +11,8 @@ import {
 } from "../metrics-server.js";
 import type { RunResult } from "../pipeline/run.js";
 import type { SourceOperationalStatus } from "../pipeline/source-status.js";
-import { runFeedOnce, scheduleFeed } from "../scheduler.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { heldFor } from "./helpers/credentials.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
@@ -112,11 +114,12 @@ describe("poll metrics", () => {
 
   it("leaves out a feed that is not scheduled for want of a credential", async () => {
     const metrics = new FeedMetrics();
-    const job = scheduleFeed(repoFeed("us-oh-ohgo-flow"), {
+    const keyed = repoFeed("us-oh-ohgo-flow");
+    const job = scheduleFeed(keyed, {
       sql: {} as never,
       statusStore: new FeedStatusStore(),
       deps,
-      env: {},
+      unprovided: heldFor([keyed], {}).unprovided,
       metrics,
     });
     expect(job).toBeUndefined();

@@ -1,35 +1,32 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isBuiltin } from "node:module";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  type ArtifactIndex,
   capabilitiesOf,
   decodersOf,
   type ImporterArtifact,
   NATIVE_PLATFORMS,
   type NativePlatform,
-  PROTOCOL_VERSION,
   type ServedSlot,
 } from "@openconditions/importer-contract";
 import { build, type Metafile } from "esbuild";
 import {
-  ARTIFACT_INDEX,
   type ArtifactSource,
   HOST_PLATFORM,
   type InstalledArtifact,
   nativeUnavailable,
 } from "../src/importers/artifacts.js";
 import { ImporterChild } from "../src/importers/child-process.js";
-import { confineFile } from "../src/importers/confine.js";
+import { type InstalledLauncher, LAUNCHERS } from "../src/importers/confine.js";
 import { type FamilyDescriptor, families } from "../src/importers/registry.js";
 
 /**
  * Builds the reader packages: one self-contained ESM file per family, holding
- * the family's readers, their vendored data and the child runtime, and an index
- * of what each serves. The bytes depend on the sources and the lockfile alone.
+ * the family's readers, their vendored data and the child runtime, and what each
+ * serves. The bytes depend on the sources and the lockfile alone.
  * The executables of native families are taken from `importers/dist`, where
  * `importers/build.sh` puts them.
  */
@@ -85,11 +82,15 @@ export const entryOf = (importer: string): string =>
     "await serve(importer);",
   ].join("\n");
 
-/** One package's file as bytes, and the vendored data in it. */
+/** The package an esbuild input is part of, as a directory below the repository. */
+const packageOf = (input: string): string | undefined =>
+  /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1];
+
+/** One package's file as bytes, the vendored data in it and the dependencies it carries. */
 async function bundle(
   family: string,
   contents: string,
-): Promise<{ code: Buffer; data: ImporterArtifact["data"] }> {
+): Promise<{ code: Buffer; data: ImporterArtifact["data"]; carries: string[] }> {
   const { outputFiles, metafile } = await build({
     stdin: { contents, resolveDir: ROOT, sourcefile: `${family}.ts`, loader: "ts" },
     absWorkingDir: ROOT,
@@ -109,10 +110,14 @@ async function bundle(
     .filter(([path, { bytesInOutput }]) => /^packages\/.*\.json$/.test(path) && bytesInOutput > 0)
     .map(([path]) => path)
     .sort();
+  const carries = Object.entries(output?.inputs ?? {}).flatMap(([path, { bytesInOutput }]) =>
+    bytesInOutput > 0 ? (packageOf(path) ?? []) : [],
+  );
   const [file] = outputFiles;
   if (file === undefined) throw new Error(`${family}: nothing was built`);
   return {
     code: Buffer.from(file.contents),
+    carries: [...new Set(carries)],
     data: await Promise.all(
       data.map(async (path) => {
         const bytes = await readFile(join(ROOT, path));
@@ -156,9 +161,12 @@ export async function writeArtifact(opts: {
   name: (digest: string) => string;
   slots: ServedSlot[];
   auxiliary?: readonly string[];
+  /** Told the directories of the dependencies the file carries. */
+  onCarried?: (packages: readonly string[]) => void;
 }): Promise<InstalledArtifact> {
   const { family, directory, slots, auxiliary = [] } = opts;
-  const { code, data } = await bundle(family, opts.entry);
+  const { code, data, carries } = await bundle(family, opts.entry);
+  opts.onCarried?.(carries);
   const digest = sha256(code);
   const file = opts.name(digest);
   return {
@@ -244,20 +252,6 @@ async function nativeArtifacts(
   return found;
 }
 
-/** Copies what the Node readers run under for each platform it is built for, and names those. */
-async function placeConfines(directory: string): Promise<NativePlatform[]> {
-  const placed: NativePlatform[] = [];
-  for (const platform of NATIVE_PLATFORMS) {
-    const source = join(NATIVE, platform, "confine");
-    if (!existsSync(source)) continue;
-    const bytes = await readFile(source);
-    checkExecutable(bytes, platform);
-    await place(directory, confineFile(platform), bytes, 0o755);
-    placed.push(platform);
-  }
-  return placed;
-}
-
 /** Starts an artifact as a host would: it must run and serve what its index entry says. */
 async function checkServed(artifact: InstalledArtifact): Promise<void> {
   const { family, slots, auxiliary = [] } = artifact;
@@ -281,6 +275,7 @@ async function buildFamily(
   { family, domain, slots, auxiliary: operations }: FamilyDescriptor,
   directory: string,
   name: (digest: string) => string,
+  onCarried?: (packages: readonly string[]) => void,
 ): Promise<InstalledArtifact> {
   const importer = join(
     ROOT,
@@ -299,47 +294,117 @@ async function buildFamily(
     name,
     slots: declared(slots),
     auxiliary: [...operations.keys()].sort(),
+    ...(onCarried ? { onCarried } : {}),
   });
   await checkServed(artifact);
   return artifact;
 }
 
+/** Every reader package of a build, and the licences that travel with them. */
+export interface BuiltImporters {
+  artifacts: ImporterArtifact[];
+  /** Licence texts by file name. */
+  notices: ReadonlyMap<string, Buffer>;
+}
+
+/** The licences of the dependencies the packages carry, each with its name and version. */
+async function licencesOf(packages: ReadonlySet<string>): Promise<Buffer> {
+  const found = new Map<string, string>();
+  for (const directory of packages) {
+    const at = join(ROOT, directory);
+    const { name, version, license } = JSON.parse(
+      await readFile(join(at, "package.json"), "utf8"),
+    ) as { name: string; version: string; license?: string };
+    const file = (await readdir(at)).sort().find((entry) => /^licen[cs]e/i.test(entry));
+    const text = file === undefined ? "" : `\n${(await readFile(join(at, file), "utf8")).trim()}\n`;
+    found.set(
+      `${name} ${version}`,
+      `${name} ${version} (${license ?? "no licence stated"})\n${text}`,
+    );
+  }
+  const entries = [...found].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, text]) => text);
+  return Buffer.from(`${entries.join(`\n${"-".repeat(72)}\n\n`)}`);
+}
+
 /**
- * Builds every family into `directory`, a few at a time, and writes the index
- * last. A native family nobody built is left out, and the host that asks for it
- * is told; `OPENCONDITIONS_NATIVE_IMPORTERS=required`, which image builds set,
- * makes that a failure instead.
+ * Builds every family into `directory`, a few at a time. A native family
+ * nobody built is left out, and the host that asks for it is told;
+ * `OPENCONDITIONS_NATIVE_IMPORTERS=required`, which image builds set, makes
+ * that a failure instead, for each platform there is.
  */
-export async function buildImporters(directory: string): Promise<ArtifactIndex> {
+export async function buildImporters(directory: string): Promise<BuiltImporters> {
   await rm(directory, { recursive: true, force: true });
   const queue = families();
   const required = process.env["OPENCONDITIONS_NATIVE_IMPORTERS"] === "required";
   const artifacts: ImporterArtifact[] = [];
+  const carried = new Set<string>();
   const work = async () => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       const name = `${next.family.replace("/", "-")}.mjs`;
       const built = next.native
         ? await nativeArtifacts(next, directory)
-        : [await buildFamily(next, directory, () => name)];
-      if (built.length === 0) {
-        if (required) throw new Error(`${next.family}: importers/build.sh has not built it`);
-        process.stderr.write(`${next.family}: left out, importers/build.sh has not built it\n`);
+        : [
+            await buildFamily(
+              next,
+              directory,
+              () => name,
+              (packages) => {
+                for (const entry of packages) carried.add(entry);
+              },
+            ),
+          ];
+      if (next.native && built.length < NATIVE_PLATFORMS.length) {
+        const missing = `${next.family}: importers/build.sh has not built it for every platform`;
+        if (required) throw new Error(missing);
+        process.stderr.write(`${missing}\n`);
       }
       artifacts.push(...built.map(({ path: _, ...artifact }) => artifact));
     }
   };
   await Promise.all([work(), work(), work(), work()]);
-  artifacts.sort((a, b) => a.file.localeCompare(b.file));
-  const confines = await placeConfines(directory);
-  if (required && HOST_PLATFORM !== undefined && !confines.includes(HOST_PLATFORM)) {
-    throw new Error("confine: importers/build.sh has not built it");
+  artifacts.sort((a, b) => (a.file < b.file ? -1 : 1));
+  const notices = new Map([["importers.txt", await licencesOf(carried)]]);
+  if (artifacts.some(({ target }) => target === "native")) {
+    notices.set(NATIVE_NOTICES, await readFile(join(NATIVE, NATIVE_NOTICES)));
   }
-  if (confines.length > 0 || artifacts.some(({ target }) => target === "native")) {
-    await copyFile(join(NATIVE, NATIVE_NOTICES), join(directory, NATIVE_NOTICES));
+  return { artifacts, notices };
+}
+
+/** What the Node readers run under, as `importers/build.sh` left it for each platform. */
+export async function builtLaunchers(): Promise<InstalledLauncher[]> {
+  const built: InstalledLauncher[] = [];
+  for (const platform of NATIVE_PLATFORMS) {
+    const path = join(NATIVE, platform, "confine");
+    if (!existsSync(path)) continue;
+    const bytes = await readFile(path);
+    try {
+      checkExecutable(bytes, platform);
+    } catch (err) {
+      throw new Error(`${relative(ROOT, path)} ${(err as Error).message}`);
+    }
+    const file = `confine.${platform}`;
+    built.push({ platform, file, digest: sha256(bytes), bytes: bytes.length, path });
   }
-  const index: ArtifactIndex = { protocol: PROTOCOL_VERSION, artifacts };
-  await writeFile(join(directory, ARTIFACT_INDEX), `${JSON.stringify(index, null, 2)}\n`);
-  return index;
+  return built;
+}
+
+/**
+ * Puts the launchers into `directory` with the list that names their bytes. They
+ * are the service's own and in no release: no publisher's readers bring what
+ * holds them. One that is missing counts as a native family does.
+ */
+export async function buildLaunchers(directory: string): Promise<void> {
+  const launchers = await builtLaunchers();
+  for (const { path, file } of launchers) {
+    await place(directory, file, await readFile(path), 0o755);
+  }
+  if (launchers.length < NATIVE_PLATFORMS.length) {
+    const missing = "confine: importers/build.sh has not built it for every platform";
+    if (process.env["OPENCONDITIONS_NATIVE_IMPORTERS"] === "required") throw new Error(missing);
+    process.stderr.write(`${missing}\n`);
+  }
+  const listed = launchers.map(({ path: _, ...launcher }) => launcher);
+  await place(directory, LAUNCHERS, Buffer.from(`${JSON.stringify(listed, null, 1)}\n`));
 }
 
 /** How long a checkout keeps the files of sources since edited: another run may still start them. */

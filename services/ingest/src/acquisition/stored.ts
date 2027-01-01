@@ -1,3 +1,4 @@
+import type { FeedBlock } from "@openconditions/core/server";
 import type { StandingPolicy } from "@openconditions/ingest-framework";
 import {
   readSourceStandings,
@@ -29,6 +30,10 @@ export interface Approval {
   generation: number;
   /** The timing new work is admitted under. */
   schedule: string | null;
+  /** Why its work stands still although it is approved. */
+  blocked: FeedBlock | null;
+  /** The provider accounts whose credentials its work goes by. */
+  accounts: readonly string[];
 }
 
 /** Where a source never approved starts from. */
@@ -40,6 +45,8 @@ export const NEVER_APPROVED: Approval = {
   execution: null,
   generation: 0,
   schedule: null,
+  blocked: null,
+  accounts: [],
 };
 
 /** What the database holds of the sources: what was approved, what is allowed, what is kept. */
@@ -72,8 +79,11 @@ export async function readApprovals(sql: Sql): Promise<Map<string, Approval>> {
       execution: string | null;
       generation: number;
       schedule: string | null;
+      blocked: FeedBlock | null;
+      accounts: string[];
     }[]
-  >`SELECT source_id, epoch, review, reviewed, delegated, execution, generation, schedule
+  >`SELECT source_id, epoch, review, reviewed, delegated, execution, generation, schedule, blocked,
+           accounts
       FROM conditions.source_approval`;
   return new Map(rows.map(({ source_id, ...approval }) => [source_id, approval]));
 }
@@ -104,12 +114,15 @@ export async function writeApprovals(
   for (const [id, a] of [...changed].sort(([x], [y]) => (x < y ? -1 : 1))) {
     await tx`
       INSERT INTO conditions.source_approval
-        (source_id, epoch, review, reviewed, delegated, execution, generation, schedule)
+        (source_id, epoch, review, reviewed, delegated, execution, generation, schedule,
+         blocked, accounts)
       VALUES (${id}, ${a.epoch}, ${a.review}, ${tx.json(a.reviewed as never)}, ${a.delegated},
-              ${a.execution}, ${a.generation}, ${a.schedule})
+              ${a.execution}, ${a.generation}, ${a.schedule}, ${a.blocked},
+              ${[...a.accounts]}::text[])
       ON CONFLICT (source_id) DO UPDATE SET
         epoch = excluded.epoch, review = excluded.review, reviewed = excluded.reviewed,
         delegated = excluded.delegated, execution = excluded.execution,
-        generation = excluded.generation, schedule = excluded.schedule, updated_at = now()`;
+        generation = excluded.generation, schedule = excluded.schedule,
+        blocked = excluded.blocked, accounts = excluded.accounts, updated_at = now()`;
   }
 }

@@ -595,12 +595,12 @@ describe("hazards fires, quakes and smoke through the pipeline", () => {
 
     const missing = await slstr.poll(T);
     expect(missing.error).toContain(
-      'OAuth2 grant eumetsat has no stored login: log in with "node dist/feed-auth.js login eumetsat" in the ingest container',
+      'OAuth2 grant eumetsat has no stored login: log in with "node dist/instance.js login eumetsat" in the ingest container',
     );
     expect(slstr.requested).toEqual([]);
     const [status] = await sql<{ last_error: string }[]>`
       SELECT last_error FROM conditions.source_status WHERE source = ${source}`;
-    expect(status?.last_error).toContain("node dist/feed-auth.js login eumetsat");
+    expect(status?.last_error).toContain("node dist/instance.js login eumetsat");
 
     await pgOAuthGrantStore(sql, secretsKey).locked("eumetsat", (_stored, write) =>
       write({

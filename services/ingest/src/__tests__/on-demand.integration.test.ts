@@ -1,5 +1,10 @@
 import { REVISIONED_CLASSES } from "@openconditions/core/server";
-import { type CatalogFeed, type Cell, cellsCovering } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  type Cell,
+  type CredentialValues,
+  cellsCovering,
+} from "@openconditions/ingest-framework";
 import {
   ensureObservationPartitions,
   retentionClasses,
@@ -18,6 +23,7 @@ import { registerApiRoutes } from "../api/routes.js";
 import { SearchBudget } from "../on-demand/budget.js";
 import { InFlight, shutdown } from "../shutdown.js";
 import { approveFeed, lazyAuthority, testAuthority } from "./helpers/authority.js";
+import { heldFor } from "./helpers/credentials.js";
 import {
   fakeLookup,
   onDemandFeed,
@@ -70,7 +76,7 @@ function harness(
     pool?: postgres.Sql;
     inFlight?: InFlight;
     fetch?: typeof fetch;
-    env?: Record<string, string>;
+    credentials?: CredentialValues;
   } = {},
 ) {
   const feed = opts.feed ?? onDemandFeed(operator);
@@ -86,7 +92,7 @@ function harness(
       authority,
       catalog: { feeds: [feed] },
       fetch: opts.fetch ?? up.fetch,
-      ...(opts.env ? { env: opts.env } : {}),
+      ...(opts.credentials ? heldFor([feed], opts.credentials) : {}),
       lookup: fakeLookup,
       deadlineMs: opts.deadlineMs ?? 5000,
       instanceId: "test.local",
@@ -117,9 +123,17 @@ function harness(
 }
 
 const complete = (id: string) => ({ partial: false, sources: [{ id, complete: true }] });
+/** What a reader can do about each shortfall; about an answer that is short itself, nothing. */
+const HELPS: Record<string, object> = {
+  too_many_cells: { action: "smaller_area" },
+  limited: { action: "wait" },
+  failed: { action: "wait" },
+  deadline: { action: "retry" },
+  missing_configuration: { action: "operator" },
+};
 const partial = (id: string, reason: string, more: object = {}) => ({
   partial: true,
-  sources: [{ id, complete: false, reason, ...more }],
+  sources: [{ id, complete: false, reason, ...HELPS[reason], ...more }],
 });
 /** The part fails while an earlier answer for it is still stored. */
 const STALE = { stale: true };
@@ -134,7 +148,6 @@ describe("on-demand read-through", () => {
         credentials: { token: { title: "Token" } },
         auth: { kind: "header-key", header: "X-Api-Key", credential: "token" },
       });
-      const key = `${feed.id.replaceAll("-", "_").toUpperCase()}_TOKEN`;
       const up = upstream();
       let failing = false;
       let transportCalls = 0;
@@ -149,7 +162,11 @@ describe("on-demand read-through", () => {
         if (failing && stage === "transport") throw error();
         return up.fetch(input, init);
       };
-      const h = harness(`redaction-${stage}`, { feed, fetch: transport, env: { [key]: secret } });
+      const h = harness(`redaction-${stage}`, {
+        feed,
+        fetch: transport,
+        credentials: { [`${feed.id}.token`]: secret },
+      });
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       let parse: ReturnType<typeof vi.spyOn> | undefined;
       try {
@@ -187,7 +204,7 @@ describe("on-demand read-through", () => {
         const calls = transportCalls;
         h.advance(1);
         expect((await h.features("8,49,8.1,49.1")).coverage).toEqual(
-          partial(feed.id, "failed", STALE),
+          partial(feed.id, "failed", { ...STALE, retryAfterSec: 119 }),
         );
         expect(transportCalls).toBe(calls);
       } finally {
@@ -410,7 +427,7 @@ describe("on-demand read-through", () => {
     const [status] = await sql<{ last_outcome: string; last_error: string | null }[]>`
       SELECT last_outcome, last_error FROM conditions.source_status WHERE source = ${h.feed.id}`;
     expect(status?.last_outcome).toBe("partial");
-    expect(status?.last_error).toMatch(/0\.1\/80\/490.*result cap/);
+    expect(status?.last_error).toMatch(/^an answer reached the result cap/);
   }, 60_000);
 
   test("a read wider than maxCellsPerRead fetches nothing and is partial", async () => {
@@ -450,7 +467,9 @@ describe("on-demand read-through", () => {
     h.advance(119);
     const backingOff = await h.features(TWO_CELLS);
     expect(h.up.calls).toHaveLength(4);
-    expect(backingOff.coverage).toEqual(partial(h.feed.id, "failed", STALE));
+    expect(backingOff.coverage).toEqual(
+      partial(h.feed.id, "failed", { ...STALE, retryAfterSec: 1 }),
+    );
     h.advance(2);
     const retried = await h.features(TWO_CELLS);
     expect(h.up.calls).toHaveLength(6);

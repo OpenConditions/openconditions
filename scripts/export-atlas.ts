@@ -27,9 +27,8 @@ import { FEEDS_DIR, REPO_ROOT } from "./lib/catalog-paths.js";
  * The feed atlas: `atlas/<domain>.json`, the public commons snapshot of one
  * domain's catalogue. It is both
  *
- * - a remote bundle (`files`) an instance can pull with
- *   `OPENCONDITIONS_FEEDS_REMOTE_URL`: the domain's region files as written,
- *   `$schema` included, and the shared credential groups they use; and
+ * - the domain's region files as written (`files`), `$schema` included, with the
+ *   shared credential groups they use; and
  * - the resolved index (`feeds`): every feed as the loader hands it out, with
  *   each catalogue parent followed by all of its children (approved or
  *   discovered), named by their child ids.

@@ -5,9 +5,14 @@ import { registerStatusRoute } from "../status-route.js";
 const app = { current: Fastify() };
 afterEach(() => app.current.close());
 
-async function status(assured: boolean, standby: boolean, handover = true) {
+async function status(assured: boolean, standby: boolean, handover = true, recovering = false) {
   app.current = Fastify();
-  registerStatusRoute(app.current, { authority: { assured }, standby: () => standby, handover });
+  registerStatusRoute(app.current, {
+    authority: { assured },
+    standby: () => standby,
+    handover,
+    recovering: () => recovering,
+  });
   const res = await app.current.inject("/status");
   return [res.statusCode, res.json()];
 }
@@ -25,4 +30,11 @@ it("fails for a process that should hold its role and cannot be sure of it", asy
 
 it("holds for a standby, which waits for the role by design", async () => {
   expect(await status(false, true)).toEqual([200, { status: "ok", service, work: "standby" }]);
+});
+
+it("says that a restored instance is held, which is no failure of its process", async () => {
+  expect(await status(true, false, false, true)).toEqual([
+    200,
+    { status: "ok", service, recovery: "held" },
+  ]);
 });

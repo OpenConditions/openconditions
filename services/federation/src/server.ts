@@ -10,7 +10,9 @@
  */
 
 import {
+  answerNotFound,
   isTrustedProxy,
+  requestLog,
   verifyInstanceId,
   verifySecretsKeyCheck,
 } from "@openconditions/core/server";
@@ -120,11 +122,13 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // from the configured base URL.
   const proxies = settings.trustedProxies;
   const app = Fastify({
-    logger: options.logger ?? true,
+    logger: options.logger ?? requestLog,
     ...(proxies !== undefined
       ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
       : {}),
   });
+
+  app.setNotFoundHandler(answerNotFound);
 
   app.get("/status", async (_req, reply) => {
     return reply.send({

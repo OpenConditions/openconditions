@@ -13,6 +13,7 @@ import {
   type PublishedSource,
   type PublisherContext,
   type Resolved,
+  readHistory,
   resolveGrants,
 } from "./grants.js";
 import { provenApart } from "./rows.js";
@@ -121,6 +122,7 @@ export async function readChecks(
     protocol: PROTOCOL_VERSION,
     origin: ctx.origin,
     audience,
+    history: await readHistory(ctx.sql),
     checkedAt: at,
     results: results.map((result, i) => {
       const now = after[i];

@@ -30,21 +30,15 @@ const POSTGRES_SETTINGS = [
   { name: "max_wal_size", variable: "OPENCONDITIONS_POSTGRES_MAX_WAL_SIZE", value: "4GB" },
 ];
 
-/** Both ingest processes read one selection and one assignment. Empty, no publisher is asked. */
-const SELECTION = {
-  OPENCONDITIONS_INGEST_FEEDS: "${OPENCONDITIONS_INGEST_FEEDS:-}",
-  OPENCONDITIONS_INGEST_WORKER_FEEDS: "${OPENCONDITIONS_INGEST_WORKER_FEEDS:-}",
-};
-
-// An image without feed approval can interpret an empty list as permission
-// to poll every feed. Check both roles even with an external database, where
-// no bootstrap command runs. Keep tini's signal forwarding to Node.
+// An image from before the instance decided its feeds in the database polls every
+// feed when nothing selects one. Check both roles even with an external database,
+// where no bootstrap command runs. Keep tini's signal forwarding to Node.
 const INGEST_COMMAND = `    command:
       - sh
       - -ec
       - |
-        if ! test -r dist/feed-review.js; then
-          echo 'This deployment requires an ingest image with feed approval' >&2
+        if ! test -r dist/instance.js; then
+          echo 'This deployment requires an ingest image with the instance command' >&2
           exit 1
         fi
         exec node dist/index.js`;
@@ -56,7 +50,7 @@ const INGEST_COMMAND = `    command:
  */
 const STANDALONE = {
   ingest: {
-    environment: SELECTION,
+    environment: {},
     command: INGEST_COMMAND,
     secrets: {
       DATABASE_URL: "OPENCONDITIONS_INGEST_DATABASE_URL",
@@ -66,7 +60,7 @@ const STANDALONE = {
   },
   "ingest-heavy": {
     profile: "heavy",
-    environment: SELECTION,
+    environment: {},
     command: INGEST_COMMAND,
     secrets: {
       DATABASE_URL: "OPENCONDITIONS_INGEST_DATABASE_URL",

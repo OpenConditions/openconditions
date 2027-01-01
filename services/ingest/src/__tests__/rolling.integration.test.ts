@@ -1,19 +1,22 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
 import {
   createTestDatabase,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { commitAcquisition } from "../acquisition/approvals.js";
-import { requiredReview } from "../acquisition/plan.js";
-import { readSelection, reviewableFeeds } from "../acquisition/selection.js";
-import { loadIngestCatalog } from "../domains.js";
+import type { Change } from "../instance/configuration.js";
+import { InstanceOperations } from "../instance/operations.js";
+import { settleInstance } from "../instance/settle.js";
+import { directoryRelease } from "../releases/release.js";
+import { ExecutionCache } from "../releases/store.js";
+import { tryingRunner, WHO } from "./helpers/instance.js";
 
 let db: TestDatabase;
 let dir: string;
@@ -21,22 +24,16 @@ const children: { child: ChildProcess; exited: Promise<unknown> }[] = [];
 const feed = "fr-rollout-fuel";
 const instance = "roll.example.org";
 
-/** The entries that approve `ids` on a database that never approved them. */
-async function reviewed(...ids: string[]) {
-  const catalog = await loadIngestCatalog({ OPENCONDITIONS_FEEDS_DIR: join(dir, "feeds") });
-  const feeds = reviewableFeeds(catalog, instance);
-  return ids
-    .map((id) => `${id}@${requiredReview(undefined, feeds.get(id)!.fingerprint)}`)
-    .join(",");
-}
-let entry: string;
+let operations: InstanceOperations;
 
-/** What the primary commits before a worker of the fixture feed may start. */
-async function delegate() {
-  const catalog = await loadIngestCatalog({ OPENCONDITIONS_FEEDS_DIR: join(dir, "feeds") });
-  const env = { OPENCONDITIONS_INGEST_FEEDS: entry, OPENCONDITIONS_INGEST_WORKER_FEEDS: feed };
-  await commitAcquisition(db.sql, readSelection(catalog, instance, env));
+/** Decides as an operator would on the command line, while no process runs or one does. */
+async function change(feeds: NonNullable<Change["feeds"]>, local?: Change["local"]) {
+  const what = { feeds, ...(local ? { local } : {}) };
+  const expected = await operations.preview(what);
+  const { outcome } = await operations.apply({ ...WHO, change: what, expected });
+  expect(outcome).toBe("committed");
 }
+const delegate = () => change({ [feed]: { role: "heavy" } });
 
 beforeEach(async () => {
   db = await createTestDatabase();
@@ -64,35 +61,38 @@ beforeEach(async () => {
     syncBuiltinESMExports();
   `,
   );
-  await mkdir(join(dir, "feeds", "fuel"), { recursive: true });
-  await writeFile(
-    join(dir, "feeds", "fuel", "fr.jsonc"),
-    JSON.stringify({
-      $schema: "../schema/fuel.schema.json",
-      feeds: [
-        {
-          operator: "rollout",
-          product: "fuel",
-          name: "Rollout fixture",
-          tier: "authoritative",
-          format: "prix-carburants",
-          freshnessWindowSec: 60,
-          endpoints: { main: { url: "https://rollout.invalid/fixture", cadenceSec: 1 } },
-          homepage: "https://example.org/",
-          privacyUrl: "https://example.org/privacy",
-          license: "CC0-1.0",
-          attribution: "Fixture",
-          licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-          terms: {
-            url: "https://example.org/",
-            reviewedAt: "2026-10-29",
-            note: "Synthetic fixture",
-          },
-        },
-      ],
-    }),
-  );
-  entry = await reviewed(feed);
+  const ctx = {
+    sql: db.sql,
+    instanceId: instance,
+    secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+    image: await directoryRelease(resolve(import.meta.dirname, "../../dist")),
+    cache: new ExecutionCache(join(dir, "importers")),
+    importers: tryingRunner(),
+    env: {},
+  };
+  await sealInstanceId(db.sql, instance);
+  await settleInstance(ctx);
+  operations = new InstanceOperations(ctx);
+  const definition = {
+    operator: "rollout",
+    product: "fuel",
+    name: "Rollout fixture",
+    tier: "authoritative",
+    format: "prix-carburants",
+    freshnessWindowSec: 60,
+    endpoints: { main: { url: "https://rollout.invalid/fixture", cadenceSec: 1 } },
+    homepage: "https://example.org/",
+    privacyUrl: "https://example.org/privacy",
+    license: "CC0-1.0",
+    attribution: "Fixture",
+    licenseUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
+    terms: {
+      url: "https://example.org/",
+      reviewedAt: "2026-10-29",
+      note: "Synthetic fixture",
+    },
+  };
+  await change({ [feed]: {} }, { [feed]: { domain: "fuel", region: "fr", definition } });
 });
 
 afterEach(async () => {
@@ -115,12 +115,10 @@ function launch(role: string, env: NodeJS.ProcessEnv = {}) {
         PORT: "0",
         DATABASE_URL: db.url,
         OPENCONDITIONS_DB_WRITER_MAX: "1",
-        OPENCONDITIONS_FEEDS_DIR: join(dir, "feeds"),
+        OPENCONDITIONS_STATE_DIR: join(dir, role),
         OPENCONDITIONS_INSTANCE_ID: instance,
         OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
         OPENCONDITIONS_INGEST_ROLE: role,
-        OPENCONDITIONS_INGEST_FEEDS: entry,
-        ...(role === "heavy" ? { OPENCONDITIONS_INGEST_WORKER_FEEDS: feed } : {}),
         OPENCONDITIONS_INGEST_HANDOVER_MS: "60000",
         ...env,
       },
@@ -259,10 +257,6 @@ it("keeps the active primary when a replacement fails validation, times out or i
     { OPENCONDITIONS_INGEST_HANDOVER_MS: "10s" },
     { OPENCONDITIONS_DB_WRITE_BATCH_SIZE: "0" },
     { OPENCONDITIONS_INGEST_HANDOVER_MS: "" },
-    { OPENCONDITIONS_INGEST_FEEDS: `${entry},nl-ndw-flow` },
-    { OPENCONDITIONS_INGEST_FEEDS: feed },
-    { OPENCONDITIONS_INGEST_FEEDS: `${entry},${await reviewed("osm-fuel")}` },
-    { OPENCONDITIONS_INGEST_WORKER_FEEDS: feed },
     { OPENCONDITIONS_OSM_MAXSPEED_FALLBACK: "true" },
     { OPENCONDITIONS_SECRETS_KEY: "ab".repeat(32) },
     { OPENCONDITIONS_INSTANCE_ID: "other.example.org" },
@@ -272,15 +266,6 @@ it("keeps the active primary when a replacement fails validation, times out or i
     expect(await bad.exited).toBe(1);
     expect(bad.log()).not.toContain("Server listening");
   }
-  const file = join(dir, "feeds", "fuel", "fr.jsonc");
-  const original = await readFile(file, "utf8");
-  await writeFile(file, original.replace("Rollout fixture", "Changed catalogue"));
-  const changed = launch("primary");
-  expect(await changed.exited).toBe(1);
-  expect(changed.log()).toContain("catalogue");
-  expect(changed.log()).toContain("stop-first");
-  await writeFile(file, original);
-
   const timed = launch("primary", { OPENCONDITIONS_INGEST_HANDOVER_MS: "1500" });
   expect(await timed.ready()).toMatchObject({ work: "standby" });
   expect(await timed.exited).toBe(1);
@@ -378,8 +363,8 @@ it("asks no publisher for a cell, and refreshes source rows, only once it is pro
   const config = {
     OPENCONDITIONS_OPERATOR_TOKEN: token,
     DE_TANKERKOENIG_FUEL_API_KEY: "fixture",
-    OPENCONDITIONS_INGEST_FEEDS: `${entry},${await reviewed("de-tankerkoenig-fuel")}`,
   };
+  await change({ "de-tankerkoenig-fuel": {} });
   const first = launch("primary", config);
   await first.ready();
   await db.sql`UPDATE conditions.source SET attribution='old credit' WHERE id = ${feed}`;
@@ -406,7 +391,7 @@ it("asks no publisher for a cell, and refreshes source rows, only once it is pro
   first.child.kill("SIGTERM");
   await expect.poll(async () => (await next.ready()).work, { timeout: 10000 }).toBe("active");
   expect(await credit()).toBe("Fixture");
-  expect(await read()).toMatchObject({ complete: false, reason: "deadline" });
+  expect(await read()).toMatchObject({ complete: false, reason: "deadline", action: "retry" });
   expect(await cells()).toEqual(["running"]);
 }, 45000);
 
@@ -431,18 +416,17 @@ it("releases ownership after failed promotion so a fresh process can recover", a
 });
 
 it("starts without a feed, answers and asks no publisher for anything", async () => {
-  for (const [i, selection] of [undefined, " ", feed].entries()) {
-    const idle = launch("primary", {
-      OPENCONDITIONS_INGEST_FEEDS: selection,
-      OPENCONDITIONS_INGEST_HANDOVER_MS: undefined,
-    });
+  await operations.deny({ ...WHO, ids: [feed], uses: ["redistribute"] });
+  for (const [i, selected] of [true, false].entries()) {
+    if (!selected) await change({ [feed]: null });
+    const idle = launch("primary", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
     expect(await idle.ready()).toMatchObject({ status: "ok" });
     expect(await owners()).toEqual([{ role: "primary", incarnation: i + 1 }]);
     const { feeds } = (await (await idle.get("/feeds/status")).json()) as {
       feeds: { id: string; acquisition: string }[];
     };
     expect(feeds.find((f) => f.id === feed)?.acquisition).toBe(
-      selection === feed ? "review_required" : "not_selected",
+      selected ? "review_required" : "not_selected",
     );
     expect(feeds.some((f) => f.acquisition === "approved")).toBe(false);
     expect(await db.sql`SELECT 1 FROM conditions.source_poll_attempt`).toHaveLength(0);
@@ -451,34 +435,4 @@ it("starts without a feed, answers and asks no publisher for anything", async ()
     expect(await idle.exited).toBe(0);
     expect(await owners()).toEqual([]);
   }
-}, 45_000);
-
-it("starts a worker only on what the primary approved for it", async () => {
-  const early = launch("heavy", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
-  expect(await early.exited).toBe(1);
-  expect(early.log()).toContain("start the primary first");
-  await delegate();
-  const worker = launch("heavy", { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined });
-  expect(await worker.ready()).toMatchObject({ status: "ok" });
-  // The refused start held the role for a moment, and gave it back.
-  await expect.poll(pollers, { timeout: 5000 }).toEqual(["heavy 2"]);
-  // The primary takes the feed back while the worker runs, which polls it no more.
-  const stopFirst = { OPENCONDITIONS_INGEST_HANDOVER_MS: undefined };
-  const primary = launch("primary", { ...stopFirst, OPENCONDITIONS_INGEST_WORKER_FEEDS: "" });
-  expect(await primary.ready()).toMatchObject({ status: "ok" });
-  await expect.poll(pollers, { timeout: 5000 }).toEqual(["heavy 2", "primary 1"]);
-  const since = (await polls()).findIndex((p) => p.role === "primary");
-  await expect
-    .poll(async () => (await polls()).length, { timeout: 5000 })
-    .toBeGreaterThan(since + 2);
-  expect((await polls()).slice(since).every((p) => p.role === "primary")).toBe(true);
-  primary.child.kill("SIGTERM");
-  expect(await primary.exited).toBe(0);
-  // Dropped altogether, nobody polls it; the worker itself goes on running.
-  const none = launch("primary", { ...stopFirst, OPENCONDITIONS_INGEST_FEEDS: "" });
-  expect(await none.ready()).toMatchObject({ status: "ok" });
-  const dropped = (await polls()).length;
-  await new Promise((resolve) => setTimeout(resolve, 2500));
-  expect(await polls()).toHaveLength(dropped);
-  expect(worker.child.exitCode).toBeNull();
 }, 45_000);

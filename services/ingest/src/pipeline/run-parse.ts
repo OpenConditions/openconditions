@@ -12,16 +12,11 @@ import {
   heldBuffers,
   heldBytes,
 } from "@openconditions/ingest-framework";
+import { readerOf } from "../acquisition/execution.js";
 import { ImporterError } from "../importers/child-process.js";
-import {
-  type Compiled,
-  type DecodeRequest,
-  type DecodeResult,
-  decode,
-  importerOf,
-} from "../importers/decode.js";
+import { type DecodeRequest, type DecodeResult, decode, importerOf } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
-import { WorkTurn } from "../importers/work-turn.js";
+import type { WorkTurn } from "../importers/work-turn.js";
 import { plainPayloads } from "./facts.js";
 import { type MessageWindow, openWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
@@ -31,6 +26,7 @@ import {
   liveRoles,
   type PollAttempt,
   type PollContext,
+  pollTurn,
   type RoleState,
   type RunDeps,
   type RunResult,
@@ -59,10 +55,10 @@ export interface ParseRolesInput {
 /**
  * Decodes the latest payloads of a feed that is not streamed, its live states
  * alone or everything, and hands the drafts to the poll finisher. Both are one
- * {@link WorkTurn}: a large poll's drafts are written before the next one decodes.
+ * {@link WorkTurn}: a poll's drafts are written before its place goes on.
  */
 export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunResult> {
-  const turn = new WorkTurn(input.src.id, () => input.steps.lap("gate"));
+  const turn = pollTurn(input.src, input.deps, input.steps);
   try {
     return await parseAndFinish(input, turn);
   } finally {
@@ -215,20 +211,20 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
   // Without its whole lists, the decode may have built an index that lacks
   // what only they place or replace: the next poll decodes in full instead.
   if (keptRoles && live.length > 0 && listed && result.error === undefined && statusIndex) {
-    keptRoles.statusIndex = statusIndex;
+    keptRoles.statusIndex = { ...statusIndex, reader: readerOf(src, decoded.importer) };
     if (lists.length > 0) keptRoles.statusIndexWhole = result.withheld === undefined;
   }
   return result;
 }
 
-/** Whether the reader installed now is the one that built the index. */
+/** Whether the feed is read now as it was when the index was built. */
 async function isCurrent(
   importers: ImporterRunner,
   src: CatalogFeed,
-  index: Compiled,
+  index: NonNullable<RoleState["statusIndex"]>,
 ): Promise<boolean> {
   try {
-    return (await importerOf(importers, src)) === index.importer;
+    return readerOf(src, await importerOf(importers, src)) === index.reader;
   } catch {
     return false;
   }

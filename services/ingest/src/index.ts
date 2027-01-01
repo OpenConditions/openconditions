@@ -1,13 +1,16 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  answerNotFound,
   assertStoredCodesRegistered,
+  closeServer,
   coreLog,
+  requestLog,
   resolveInstanceId,
   runMigrations,
   sealInstanceId,
   verifyInstanceId,
 } from "@openconditions/core/server";
-import { resolveCrowdCredit } from "@openconditions/ingest-framework";
+import { type Catalog, resolveCrowdCredit } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   eventClassesFromEnv,
@@ -16,21 +19,17 @@ import {
   syncEventPublication,
   writeBatchSizeFromEnv,
 } from "@openconditions/storage";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { fetch as undiciFetch } from "undici";
-import {
-  commitAcquisition,
-  previewAcquisition,
-  verifyDelegation,
-} from "./acquisition/approvals.js";
 import { logAcquisition } from "./acquisition/log.js";
-import { readSelection } from "./acquisition/selection.js";
+import type { AcquisitionPlan } from "./acquisition/plan.js";
+import { networkJobsFromEnv } from "./acquisition/selection.js";
+import { adminListenerFromEnv } from "./admin/listener.js";
+import { createAdminServer } from "./admin/server.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
-import { Retirements } from "./authority/retirements.js";
-import { createRevisionWatch } from "./authority/revision.js";
 import { underRole } from "./authority/role-sql.js";
 import {
   assertHandoverSchema,
@@ -38,22 +37,35 @@ import {
   handoverTimeoutMs,
   takeRole,
 } from "./authority/takeover.js";
+import { roomReader, StorageGuard } from "./capacity/guard.js";
+import { narrowingKey, startSelectionCleanup } from "./capacity/selection-cleanup.js";
+import { credentialSource } from "./credentials/source.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
-import { loadIngestCatalog } from "./domains.js";
+import { resolveIngestPoolLimits } from "./db-pools.js";
 import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
-import { closeImporters } from "./importers/installed.js";
+import { releaseArtifacts } from "./importers/artifacts.js";
+import { closeImporters, useArtifacts } from "./importers/installed.js";
 import { ingestRoleFromEnv } from "./ingest-role.js";
+import { createAdoption, createPreflightResponder } from "./instance/adoption.js";
+import { openInstance } from "./instance/context.js";
+import { InstanceOperations } from "./instance/operations.js";
+import { settleInstance } from "./instance/settle.js";
+import { type RoleView, readRoleView } from "./instance/view.js";
 import { startMemTelemetry } from "./mem.js";
 import {
   createMetricsServer,
   metricsListenerFromEnv,
   startStatusRefresh,
 } from "./metrics-server.js";
+import { DemandBudget, demandLimitsFromEnv } from "./on-demand/budget.js";
+import { Gate } from "./on-demand/gate.js";
 import { onDemandDeadlineMsFromEnv } from "./on-demand/read-through.js";
+import { archiveDir } from "./pipeline/archive-build.js";
 import { readSourceOperationalStatus } from "./pipeline/source-status.js";
 import { registerPublishRoutes } from "./publish-routes.js";
 import { RateLimiter, registerRateLimit } from "./rate-limit.js";
+import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
 import { cleanUpAfterPolicyChange } from "./restriction-cleanup.js";
 import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
@@ -76,6 +88,7 @@ async function boot() {
   const controller = new AbortController();
   const { signal } = controller;
   const role = ingestRoleFromEnv();
+  const primary = role === "primary";
   const timeoutMs = handoverTimeoutMs();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
@@ -86,6 +99,7 @@ async function boot() {
     TRUST_PROXY_CHAIN_CIDRS,
   );
   const metricsListener = metricsListenerFromEnv(PORT);
+  const adminListener = primary ? adminListenerFromEnv([PORT, metricsListener?.port]) : undefined;
   // The OAuth2 grants' tokens are sealed with it: a missing or malformed key
   // fails boot, and so, after the migrations, does one that is not the key
   // the check row, the stored grants and the stored private keys were sealed
@@ -103,20 +117,15 @@ async function boot() {
     `[ingest] instance id ${instanceId}, role ${role}, ${writeBatchSize} rows per write batch`,
   );
   const model = productionRegistry();
-  const catalog = await loadIngestCatalog();
-  // A selection that cannot be read fails here, before any database is touched.
-  const selection = readSelection(catalog, instanceId);
-  const primary = role === "primary";
   const { sql, apiSql, maintenanceSql, authoritySql, leaseSql } = openIngestDatabase();
+  // An image whose own release is not whole fails here, before it takes a role.
+  const instance = await openInstance(sql, instanceId, secretsKey);
+  const credentials = credentialSource(sql, instance);
   if (timeoutMs) await assertHandoverSchema(leaseSql);
-  // What a rolling replacement has to agree on before it may answer a read.
-  const foretold = timeoutMs
-    ? primary
-      ? await previewAcquisition(sql, selection)
-      : { plan: await verifyDelegation(sql, selection), changes: 0 }
-    : undefined;
   // Follows the instance once this process is at work; a lease renews before then.
-  let follow: ((revision: InstanceRevision) => void) | undefined;
+  let follow: ((revision: InstanceRevision) => Promise<void>) | undefined;
+  const answerPreflights = createPreflightResponder(instance);
+  const networkJobs = primary ? networkJobsFromEnv() : null;
   const databases = [sql, apiSql, maintenanceSql, authoritySql, leaseSql].filter(
     (pool) => pool !== undefined,
   );
@@ -139,13 +148,18 @@ async function boot() {
     takeRole(leaseSql, {
       role,
       store: authoritySql,
-      onRevision: (revision) => follow?.(revision),
-      ...(foretold ? { compatibility: handoverCompatibility(foretold.plan), timeoutMs } : {}),
+      onRevision: (revision) => void follow?.(revision),
+      onRenewed: () => {
+        if (held !== undefined && follow !== undefined) answerPreflights(held.owner);
+      },
+      ...(timeoutMs
+        ? { compatibility: handoverCompatibility({ role, networkJobs }), timeoutMs }
+        : {}),
     });
   // A conflicting process must fail before it changes the running service's
   // schema; only a database that has no roles yet is migrated first.
-  let takeover = foretold || (await rolesKnown(leaseSql)) ? await take() : undefined;
-  if (!foretold) {
+  let takeover = timeoutMs > 0 || (await rolesKnown(leaseSql)) ? await take() : undefined;
+  if (timeoutMs === 0) {
     coreLog.info("[ingest] applying database migrations…");
     await runMigrations(DATABASE_URL);
     coreLog.info("[ingest] migrations applied");
@@ -163,32 +177,44 @@ async function boot() {
     if (primary) validatePrimarySchedules();
   } else {
     await sealInstanceId(sql, instanceId);
+    if (primary) await settleInstance(instance);
   }
-  if (standby && foretold && foretold.changes > 0) {
-    throw new Error("the feed approvals do not match this process; use a stop-first start");
-  }
-  /** Settles what this process may ask for, against what the primary committed. */
-  const settle = () =>
-    primary
-      ? commitAcquisition(sql, selection, foretold?.plan.authority)
-      : verifyDelegation(sql, selection, foretold?.plan.authority);
-  // A standby answers from storage under the authority the running process has. It
-  // is checked again, and committed, before the standby takes over.
-  const plan = standby && foretold ? foretold.plan : await settle();
+  // A standby answers from storage under what the running process committed. It
+  // settles its own image's release, as any primary does, once it takes over.
+  let view = await readRoleView(instance, role);
+  useArtifacts(releaseArtifacts(view.release));
   await assertStoredCodesRegistered(sql, model);
-  logAcquisition(plan, coreLog);
+  logAcquisition(view.plan, coreLog);
+  // The routes hold on to these; what they read of them is always the view in force.
+  const guard = new StorageGuard(
+    roomReader(maintenanceSql, () => view.capacity, {
+      raw: rawArchiveOptionsFromEnv().dir,
+      ...(primary ? { archive: archiveDir() } : {}),
+    }),
+  );
+  const catalog = liveCatalog(() => view);
+  const livePlan = livePlanOf(() => view);
 
+  // While a restored instance is held, no later denial may be in yet: it answers nothing but its health.
+  const refuseWhileHeld = (app: FastifyInstance) =>
+    app.addHook("onRequest", async (req, reply) => {
+      if (!view.held || req.routeOptions.url === "/status") return;
+      reply.header("Retry-After", "60");
+      return reply.status(503).send({ error: "the instance was restored and is still held" });
+    });
   // A heavy process serves its health only: the primary serves the API.
   const app = Fastify(
     primary
       ? {
-          logger: true,
+          logger: requestLog,
           routerOptions: recordRouterOptions,
           trustProxy,
         }
-      : { logger: true },
+      : { logger: requestLog },
   );
+  app.setNotFoundHandler(answerNotFound);
   const limiter = new RateLimiter({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
+  refuseWhileHeld(app);
   if (primary) {
     // The scope hook runs first: the limiter lets the operator through.
     registerScope(app, operatorToken);
@@ -210,11 +236,16 @@ async function boot() {
     },
     store: authoritySql,
   };
-  registerStatusRoute(app, { authority, standby: () => standby, handover: timeoutMs > 0 });
+  registerStatusRoute(app, {
+    authority,
+    standby: () => standby,
+    handover: timeoutMs > 0,
+    recovering: () => view.held,
+  });
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
   if (primary && apiSql) {
-    registerPublishRoutes(app, apiSql, statusStore, catalog, plan);
+    registerPublishRoutes(app, apiSql, statusStore, catalog, livePlan);
     registerApiRoutes(app, apiSql, {
       registry: model,
       catalog,
@@ -222,23 +253,47 @@ async function boot() {
       // undici's fetch, not the global: the egress guard pins its sockets.
       onDemand: {
         // Only the approved ones: the token of a read widens its scope, not this.
-        catalog: { feeds: plan.onDemand },
+        catalog: {
+          get feeds() {
+            return view.plan.onDemand;
+          },
+        },
+        get importers() {
+          return view.importers;
+        },
+        get unprovided() {
+          return view.plan.unprovided;
+        },
+        credentialSource: credentials,
         fetch: undiciFetch as unknown as typeof fetch,
         deadlineMs: onDemandDeadlineMsFromEnv(),
         instanceId,
         inFlight,
         authority,
+        demand: new DemandBudget(demandLimitsFromEnv()),
+        // One connection is left to reads of what is stored, where there is more than one.
+        databaseTurns: new Gate(Math.max(1, resolveIngestPoolLimits().api - 1)),
+        held: () => guard.holds("demand"),
       },
     });
   }
 
   // A standby can serve scrapes but reports no feeds until it owns their polls.
   const metrics = metricsListener && new FeedMetrics();
+  metrics?.watchStorage(guard);
   const metricsApp = metrics && createMetricsServer(metrics, metricsListener?.token);
+  // Its own listener, and neither the public routes nor the schedule depend on it.
+  const adminApp =
+    adminListener &&
+    createAdminServer({
+      operations: new InstanceOperations(instance),
+      instanceId,
+      token: adminListener.token,
+    });
+  const servers = [app, metricsApp, adminApp].filter((server) => server !== undefined);
   const stop = [() => controller.abort(), () => limiter.destroy(), startMemTelemetry()];
   const background: BackgroundJob[] = [inFlight];
 
-  const retirements = new Retirements();
   async function startWork(lease: RoleLease) {
     if (primary) {
       await maintainPartitionsAtBoot(underRole(maintenanceSql, lease), model, () => new Date());
@@ -246,12 +301,16 @@ async function boot() {
     }
     const abandoned = await closeAbandonedAttempts(sql);
     if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
+    await guard.look();
     if (signal.aborted || lease.signal.aborted) return;
-    const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, plan, {
+    stop.push(guard.start());
+    const scheduler = startScheduler(sql, maintenanceSql, statusStore, view.plan, {
       secretsKey,
+      credentials,
       inFlight,
+      guard,
       authority: lease,
-      retirements,
+      importers: view.importers,
       ...(metrics ? { metrics } : {}),
     });
     const stopRecordJobs = startRecordJobs(sql, maintenanceSql, {
@@ -259,7 +318,7 @@ async function boot() {
       instanceId,
       authority: lease,
     });
-    stop.push(stopScheduler, stopRecordJobs);
+    stop.push(() => scheduler.stop(), stopRecordJobs);
     if (metrics) stop.push(startStatusRefresh(metrics, () => readSourceOperationalStatus(sql)));
     const cleanUp = () =>
       cleanUpAfterPolicyChange({
@@ -273,23 +332,60 @@ async function boot() {
       });
     // What the start's own changes left to do, or an earlier process did not finish.
     cleanUp();
-    follow = createRevisionWatch({
-      sql,
-      role,
-      feeds: [...plan.bulk, ...plan.onDemand],
-      retirements,
-      onRestricted: cleanUp,
-      adopted: (revision) => lease.adopted(revision),
+    let narrowing = "[]";
+    /** Takes out what the selection leaves out, when that changed since it was last done. */
+    const removeWhatIsLeftOut = ({ plan }: RoleView) => {
+      const key = narrowingKey(plan);
+      if (!primary || key === narrowing) return;
+      narrowing = key;
+      background.unshift(
+        startSelectionCleanup(underRole(maintenanceSql, lease), plan, {
+          registry: model,
+          instanceId,
+          now: () => new Date().toISOString(),
+        }),
+      );
+    };
+    const adopted = (next: RoleView) => {
+      view = next;
+      removeWhatIsLeftOut(next);
+      useArtifacts(releaseArtifacts(next.release));
+      const digests = next.release.manifest.artifacts.map(({ digest }) => digest);
+      void instance.cache.keep(new Set(digests)).catch(() => {});
+    };
+    adopted(view);
+    lease.adopted({
+      revision: view.revision.revision,
+      release: view.release.digest,
+      report: view.report,
     });
-    // From here a renewal tells of every change; this is the one the start made.
-    follow(await readInstanceRevision(sql));
+    follow = createAdoption({
+      ctx: instance,
+      role,
+      initial: view,
+      polled: () => view.plan.bulk.map(({ id }) => id),
+      retire: (ids, why) => scheduler.retire(ids, why),
+      take: (next) => {
+        adopted(next);
+        scheduler.adopt(next.plan, next.importers);
+      },
+      onRestricted: cleanUp,
+      adopted: (adoption) => {
+        lease.adopted(adoption);
+        // Said at once: whoever made the change waits to see it taken up.
+        void lease.renew();
+      },
+    });
+    // From here a renewal tells of every change; this is what was made since the view was read.
+    const now = await readInstanceRevision(sql);
+    if (now.revision !== view.revision.revision) void follow(now);
     lease.started();
   }
 
   close = onceShutdown({
     stop,
     background,
-    app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
+    app: { close: () => Promise.all(servers.map((server) => closeServer(server))) },
     // Free for a successor at once; cut short, the lease has to lapse first.
     drained: async () => held?.release(),
     databases,
@@ -306,6 +402,11 @@ async function boot() {
     if (signal.aborted) return;
     coreLog.info(`[ingest] serving metrics on ${host}:${port}`);
   }
+  if (adminApp && adminListener) {
+    const at = await adminApp.listen({ host: adminListener.host, port: adminListener.port });
+    if (signal.aborted) return;
+    coreLog.info(`[ingest] serving administration at ${at}`);
+  }
   await app.listen({ port: PORT, host: HOST });
   coreLog.info(`[ingest] listening on ${HOST}:${PORT}`);
   if (timeoutMs > 0 && !signal.aborted) {
@@ -317,7 +418,8 @@ async function boot() {
         if (lease === undefined) return;
         hold(lease);
         if (signal.aborted) return;
-        await settle();
+        if (primary) await settleInstance(instance);
+        view = await readRoleView(instance, role);
         await assertStoredCodesRegistered(sql, model);
         if (signal.aborted) return;
         await startWork(lease);
@@ -334,6 +436,24 @@ async function boot() {
       throw err;
     }
   }
+}
+
+/** A view's catalogue as an object that outlives the view. */
+function liveCatalog(view: () => RoleView): Catalog {
+  const live = {} as Catalog;
+  for (const part of Object.keys(view().plan.catalog) as (keyof Catalog)[]) {
+    Object.defineProperty(live, part, { enumerable: true, get: () => view().plan.catalog[part] });
+  }
+  return live;
+}
+
+/** The same for its plan. */
+function livePlanOf(view: () => RoleView): AcquisitionPlan {
+  const live = {} as AcquisitionPlan;
+  for (const part of Object.keys(view().plan) as (keyof AcquisitionPlan)[]) {
+    Object.defineProperty(live, part, { enumerable: true, get: () => view().plan[part] });
+  }
+  return live;
 }
 
 /** The role this process holds, once it does. */

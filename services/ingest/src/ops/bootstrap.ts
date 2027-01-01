@@ -4,7 +4,7 @@ import {
   expectedSchemaVersion,
   strictCredential,
 } from "@openconditions/core/server";
-import { type Env, requireCredential } from "@openconditions/ingest-framework";
+import { requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
 import {
   CONTRIBUTIONS_ROLE,
@@ -41,7 +41,7 @@ interface ServiceLogin {
 }
 
 export interface BootstrapDeps {
-  env: Env;
+  env: NodeJS.ProcessEnv;
   out: (line: string) => void;
 }
 
@@ -88,7 +88,7 @@ function parseUrl(url: string, variable: string) {
   }
 }
 
-function serviceLogins(env: Env): ServiceLogin[] {
+function serviceLogins(env: NodeJS.ProcessEnv): ServiceLogin[] {
   const logins: ServiceLogin[] = [];
   for (const { role, variable } of ROLE_URLS) {
     const url =

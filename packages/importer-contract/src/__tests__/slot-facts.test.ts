@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type SlotDescriptor, slotFacts } from "../index.js";
+import { leftOut, outputIssue, type SlotDescriptor, slotFacts } from "../index.js";
 
 const slot = (over: Partial<SlotDescriptor> = {}): SlotDescriptor => ({
   id: "x",
@@ -18,6 +18,7 @@ describe("the facts of a slot", () => {
       delivery: "roles",
       footprint: "source",
       detail: ["inventory"],
+      outputs: {},
       completeness: { absence: "ends", empty: "refused" },
       update: { roles: { main: "snapshot" }, transient: "until-expiry" },
       state: [],
@@ -80,6 +81,36 @@ describe("the facts of a slot", () => {
       completeness: { absence: "qualified", empty: "refused" },
       state: ["verified-files"],
       retention: { raw: "never", acquisition: "memory" },
+    });
+  });
+});
+
+describe("the outputs of a slot", () => {
+  const outputs = {
+    speeds: { title: "speeds", properties: ["traffic.speed"] },
+    volumes: { title: "counts", properties: ["traffic.volume"] },
+    channels: { title: "lanes", components: true, needs: ["speeds", "volumes"] },
+    overlays: { title: "congestion", situations: true },
+    history: { title: "history", history: true, needs: ["speeds"] },
+  } as const;
+
+  it("are selected by name, each with what it needs", () => {
+    expect(slotFacts(slot({ outputs })).outputs).toBe(outputs);
+    expect(outputIssue(outputs, ["volumes", "channels"])).toBeUndefined();
+    expect(outputIssue(outputs, ["overlays", "channels"])).toContain("speeds or volumes");
+    expect(outputIssue(outputs, ["lanes"])).toContain("no lanes");
+    expect(outputIssue(outputs, [])).toContain("nothing of it is selected");
+    expect(outputIssue({}, ["speeds"])).toContain("one whole");
+  });
+
+  it("leave out what goes with each one that is not selected", () => {
+    expect(leftOut(outputs, undefined)).toBeUndefined();
+    expect(leftOut(outputs, Object.keys(outputs))).toBeUndefined();
+    expect(leftOut(outputs, ["speeds", "overlays"])).toEqual({
+      properties: new Set(["traffic.volume"]),
+      components: true,
+      situations: false,
+      history: true,
     });
   });
 });

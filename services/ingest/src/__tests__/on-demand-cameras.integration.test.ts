@@ -60,7 +60,7 @@ const api = useOnDemandApi({
   fetch: upstream,
   feeds: [osmCameras, windyCameras],
   stored: [georgia, tfl],
-  env: { WINDY_CAMERAS_API_KEY: WINDY_KEY },
+  credentials: { "windy-cameras.api_key": WINDY_KEY },
 });
 const read = api.get;
 

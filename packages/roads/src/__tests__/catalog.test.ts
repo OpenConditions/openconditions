@@ -485,7 +485,7 @@ describe("Mobilithek", () => {
     // the id in both path and query, plus the mandatory Accept-Encoding: gzip.
     expect(
       resolveEndpointUrls(f, "main", {
-        DE_NW_VERKEHR_EVENTS_SUBSCRIPTION_ID: "2000001, 2000002",
+        "de-nw-verkehr-events.subscription_id": "2000001, 2000002",
       }),
     ).toEqual([
       "https://mobilithek.info:8443/mobilithek/api/v1.0/subscription/2000001/clientPullService?subscriptionID=2000001",
@@ -501,7 +501,7 @@ describe("Mobilithek", () => {
     const regions = mobilithekFeeds().filter((f) => f.operator !== "autobahn");
     // NRW-LVZ + Düsseldorf + Köln + Kreis Unna + NRW.Mobidrom + NLStBV + Hannover + 12 states.
     expect(regions).toHaveLength(19);
-    const envNames = new Set<string>();
+    const ownNames = new Set<string>();
     for (const f of regions) {
       expect(f.format, f.id).toBe("datex2");
       expect(f.product, f.id).toBe("events");
@@ -511,17 +511,13 @@ describe("Mobilithek", () => {
       expect(f.attribution, f.id).toBeTruthy();
       expect(Object.keys(f.credentials ?? {}), f.id).toEqual(["subscription_id"]);
       expect(main(f.id).expand, f.id).toBe("subscription_id");
-      const names = feedCredentialNames(f).map((n) => n.env);
+      const names = feedCredentialNames(f).map((n) => n.name);
       expect(names.sort(), f.id).toEqual(
-        [
-          "MOBILITHEK_CERT",
-          "MOBILITHEK_KEY",
-          `${f.id.toUpperCase().replaceAll("-", "_")}_SUBSCRIPTION_ID`,
-        ].sort(),
+        ["mobilithek.cert", "mobilithek.key", `${f.id}.subscription_id`].sort(),
       );
-      const own = names.find((n) => n.endsWith("_SUBSCRIPTION_ID"))!;
-      expect(envNames.has(own), f.id).toBe(false);
-      envNames.add(own);
+      const own = names.find((n) => n.endsWith(".subscription_id"))!;
+      expect(ownNames.has(own), f.id).toBe(false);
+      ownNames.add(own);
       // Dormant until its subscription id is set: no id, no URLs.
       expect(resolveEndpointUrls(f, "main", {}), f.id).toEqual([]);
     }
@@ -606,12 +602,12 @@ describe("Autobahn GmbH", () => {
   });
 
   test("names the flow credentials by the new feed ids", () => {
-    const names = feedCredentialNames(feed("de-hh-autobahn-flow")).map((n) => n.env);
+    const names = feedCredentialNames(feed("de-hh-autobahn-flow")).map((n) => n.name);
     expect(names.sort()).toEqual([
-      "DE_HH_AUTOBAHN_FLOW_SITES_SUBSCRIPTION_ID",
-      "DE_HH_AUTOBAHN_FLOW_SUBSCRIPTION_ID",
-      "MOBILITHEK_CERT",
-      "MOBILITHEK_KEY",
+      "de-hh-autobahn-flow.sites_subscription_id",
+      "de-hh-autobahn-flow.subscription_id",
+      "mobilithek.cert",
+      "mobilithek.key",
     ]);
   });
 });
@@ -841,7 +837,9 @@ describe("one feed per publisher", () => {
     expect(feedCredentialNames(f)).toEqual([
       {
         ref: "api_key",
-        env: "AU_QLD_TRAFFIC_EVENTS_API_KEY",
+        account: "au-qld-traffic-events",
+        field: "api_key",
+        name: "au-qld-traffic-events.api_key",
         optional: false,
         default: "3e83add325cbb69ac4d8e5bf433d770b",
       },
@@ -971,8 +969,8 @@ describe("one feed per publisher", () => {
     expect(Object.keys(f.credentials ?? {})).toEqual(["client_id", "client_secret"]);
     expect(
       resolveEndpointUrls(f, "main", {
-        AR_BA_CORTES_EVENTS_CLIENT_ID: "cid",
-        AR_BA_CORTES_EVENTS_CLIENT_SECRET: "csec",
+        "ar-ba-cortes-events.client_id": "cid",
+        "ar-ba-cortes-events.client_secret": "csec",
       }),
     ).toEqual([
       "https://apitransporte.buenosaires.gob.ar/transito/v1/cortes?client_id=cid&client_secret=csec",

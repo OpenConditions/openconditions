@@ -1,0 +1,90 @@
+import type { DecisionOutcome } from "@openconditions/core/server";
+import type postgres from "postgres";
+
+type Sql = postgres.Sql | postgres.TransactionSql;
+
+/** Who takes a decision, and why: what the audit record says of it. */
+export interface Actor {
+  /** `cli:<user>`, `api:<account>`, `image:<release>`, `publisher:<name>`. */
+  actor: string;
+  reason: string;
+}
+
+/** One decision about the instance as it is kept. */
+export interface Decision extends Actor {
+  id: number;
+  at: string;
+  action: string;
+  /** The revision it was made against. */
+  baseRevision: number;
+  /** The revision it is in force from; absent where it changed nothing. */
+  revision?: number;
+  /** What was decided on, by the preview's digest. */
+  preview?: string;
+  outcome: DecisionOutcome;
+  /** What was reviewed: the change and what it came to, without a secret. */
+  review: unknown;
+  /** What came of it, for whoever asks again. */
+  result: unknown;
+}
+
+const text = (value: string) => value.slice(0, 1_000);
+
+export async function recordDecision(
+  sql: Sql,
+  decision: Omit<Decision, "id" | "at">,
+): Promise<Decision> {
+  const { actor, reason, action, baseRevision, revision, preview, outcome } = decision;
+  const [row] = await sql<{ id: string; at: Date }[]>`
+    INSERT INTO conditions.instance_decision
+      (actor, reason, action, base_revision, revision, preview, outcome, review, result)
+    VALUES (${text(actor)}, ${text(reason)}, ${action}, ${baseRevision}, ${revision ?? null},
+            ${preview ?? null}, ${outcome}, ${sql.json(decision.review as never)},
+            ${sql.json(decision.result as never)})
+    RETURNING id, at`;
+  if (row === undefined) throw new Error("the decision was not recorded");
+  return { ...decision, id: Number(row.id), at: row.at.toISOString() };
+}
+
+interface DecisionRow {
+  id: string;
+  at: Date;
+  actor: string;
+  reason: string;
+  action: string;
+  base_revision: string;
+  revision: string | null;
+  preview: string | null;
+  outcome: DecisionOutcome;
+  review: unknown;
+  result: unknown;
+}
+
+const decisionOf = (row: DecisionRow): Decision => ({
+  id: Number(row.id),
+  at: row.at.toISOString(),
+  actor: row.actor,
+  reason: row.reason,
+  action: row.action,
+  baseRevision: Number(row.base_revision),
+  ...(row.revision === null ? {} : { revision: Number(row.revision) }),
+  ...(row.preview === null ? {} : { preview: row.preview }),
+  outcome: row.outcome,
+  review: row.review,
+  result: row.result,
+});
+
+/** The last decisions, the newest first. */
+export async function readDecisions(sql: Sql, limit = 20): Promise<Decision[]> {
+  const rows = await sql<DecisionRow[]>`
+    SELECT * FROM conditions.instance_decision ORDER BY id DESC LIMIT ${limit}`;
+  return rows.map(decisionOf);
+}
+
+/** What became of what a preview showed: the committed decision, else the last attempt at it. */
+export async function findDecision(sql: Sql, preview: string): Promise<Decision | undefined> {
+  const [row] = await sql<DecisionRow[]>`
+    SELECT * FROM conditions.instance_decision WHERE preview = ${preview}
+     ORDER BY outcome = 'committed' DESC, id DESC LIMIT 1`;
+  return row && decisionOf(row);
+}

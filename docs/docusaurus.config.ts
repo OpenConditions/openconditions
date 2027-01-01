@@ -49,6 +49,7 @@ const config: Config = {
             "repository-guardrails.md",
             "security-triage.md",
             "releases.md",
+            "importer-publishing.md",
             "release-information.md",
             "container-qualification.md",
             "docker-contexts.md",

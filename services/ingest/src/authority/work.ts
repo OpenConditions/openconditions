@@ -35,7 +35,7 @@ export interface Work {
 export interface WorkDeps {
   authority: WorkAuthority;
   /** Where the work stores what it came to. */
-  sql: postgres.Sql;
+  sql: Pick<postgres.Sql, "begin">;
 }
 
 /** How long and until when work waits for a request of earlier work that may still be under way. */

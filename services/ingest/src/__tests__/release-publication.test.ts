@@ -1,0 +1,140 @@
+import { spawnSync } from "node:child_process";
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { encodeBundle, readBundleFile } from "../releases/bundle.js";
+import { RELEASE_MANIFEST } from "../releases/release.js";
+import { verifyTrust } from "../releases/trust.js";
+import { memoryRelease, servedBy } from "./helpers/releases.js";
+
+const SERVICE = fileURLToPath(new URL("../../", import.meta.url));
+const pem = (key: KeyObject) =>
+  key.export({ type: key.type === "public" ? "spki" : "pkcs8", format: "pem" }).toString();
+
+/** The publication as the workflow and the ceremony run it, each command a process of its own. */
+describe("publishing an importer release", () => {
+  let directory: string;
+  const at = (name: string) => join(directory, name);
+  const keys = Object.fromEntries(
+    ["a", "b", "c", "release", "timestamp", "next-release"].map((name) => [
+      name,
+      generateKeyPairSync("ed25519"),
+    ]),
+  );
+  const run = (args: string[], env: Record<string, string> = {}) => {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "tools/publish-release.ts", ...args],
+      { cwd: SERVICE, encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", ...env } },
+    );
+    return { status, stdout, stderr };
+  };
+  const ok = (args: string[], env?: Record<string, string>) => {
+    const { status, stdout, stderr } = run(args, env);
+    expect(status, stderr).toBe(0);
+    return stdout;
+  };
+  const signing = (release = "release") => ({
+    IMPORTER_RELEASE_KEY: pem(keys[release]?.privateKey as KeyObject),
+    IMPORTER_TIMESTAMP_KEY: pem(keys["timestamp"]?.privateKey as KeyObject),
+  });
+  const ceremony = (version: number, release: string) => {
+    const path = at(`trust/${version}.root.json`);
+    ok([
+      ...["create-root", "--publisher", "Example", "--version", `${version}`, "--threshold", "2"],
+      ...["a", "b", "c"].flatMap((name) => ["--root-key", at(`${name}.pub`)]),
+      ...["--release-key", at(`${release}.pub`), "--timestamp-key", at("timestamp.pub")],
+      ...["--out", path],
+    ]);
+    for (const name of ["a", "c"]) ok(["sign-root", path, "--key", at(`${name}.pem`)]);
+  };
+  const reviewed = async (sequence: number) => {
+    const release = memoryRelease(sequence, {
+      readers: [
+        {
+          family: "charging/irve",
+          code: Buffer.from(`reader ${sequence}`),
+          slots: servedBy("charging/irve"),
+        },
+      ],
+    });
+    for (const [path, bytes] of [[RELEASE_MANIFEST, release.bytes] as const, ...release.contents]) {
+      await mkdir(dirname(at(`${sequence}/${path}`)), { recursive: true });
+      await writeFile(at(`${sequence}/${path}`), bytes);
+    }
+    return release;
+  };
+  const roots = () => ["--roots", at("trust")];
+  const decision = async (bundle: string) =>
+    verifyTrust(await readFile(at("trust/1.root.json")), [], await readBundleFile(at(bundle)));
+
+  beforeAll(async () => {
+    directory = await mkdtemp(join(tmpdir(), "oc-publication-"));
+    await mkdir(at("trust"));
+    for (const [name, { publicKey, privateKey }] of Object.entries(keys)) {
+      await writeFile(at(`${name}.pub`), pem(publicKey));
+      await writeFile(at(`${name}.pem`), pem(privateKey));
+    }
+    ceremony(1, "release");
+  });
+  afterAll(() => rm(directory, { recursive: true, force: true }));
+
+  it("signs what was reviewed, renews, withdraws and survives a new key", async () => {
+    const first = await reviewed(1);
+    expect(ok(["describe", at("1")])).toContain("changes since nothing published");
+    ok(["sign", at("1"), "--out", at("one"), ...roots()], signing());
+    expect(ok(["verify", at("one"), "--release", at("1"), ...roots()])).toContain(
+      "holds release 1 as it was reviewed",
+    );
+
+    const previous = (name: string) => ["--previous", at(name), ...roots()];
+    ok(["refresh", "--out", at("renewed"), ...previous("one")], {
+      IMPORTER_TIMESTAMP_KEY: signing().IMPORTER_TIMESTAMP_KEY,
+    });
+    expect([...(await decision("renewed")).releases.keys()]).toEqual([1]);
+
+    // A new release key signs on from what the one before it signed, if told to.
+    ceremony(2, "next-release");
+    const second = await reviewed(2);
+    const sign = ["sign", at("2"), "--out", at("two"), ...previous("renewed")];
+    expect(run(sign, signing("next-release")).stderr).toContain("not signed by a key that stands");
+    ok([...sign, "--rotated"], signing("next-release"));
+    expect((await decision("two")).releases.get(2)?.digest).toBe(second.digest);
+
+    const withdraw = ["withdraw", first.digest, "--reason", "reads prices wrong"];
+    ok([...withdraw, "--out", at("three"), ...previous("two")], signing("next-release"));
+    const last = await decision("three");
+    expect([...last.releases.keys()]).toEqual([2]);
+    expect(last.withdrawn).toMatchObject([{ digest: first.digest, reason: "reads prices wrong" }]);
+  }, 60_000);
+
+  it("signs nothing that was altered on its way", async () => {
+    await reviewed(3);
+    await writeFile(at("3/importers/charging-irve.mjs"), "reader X");
+    const sign = run(["sign", at("3"), "--out", at("bad"), ...roots()], signing());
+    expect(sign).toMatchObject({ status: 1 });
+    expect(sign.stderr).toContain("is not the bytes the release names");
+
+    await reviewed(4);
+    ok(["sign", at("4"), "--out", at("four"), ...roots()], signing("next-release"));
+    const bundle = await readBundleFile(at("four"));
+    const planted = new Map([...bundle.content].map(([digest]) => [digest, Buffer.from("x")]));
+    await writeFile(at("planted"), await encodeBundle({ ...bundle, content: planted }));
+    const refresh = ["refresh", "--out", at("bad"), "--previous", at("planted"), ...roots()];
+    expect(run(refresh, signing()).stderr).toContain("was altered");
+    expect(run(["verify", at("planted"), "--release", at("4"), ...roots()]).status).toBe(1);
+  }, 60_000);
+
+  it("takes no root a single holder could sign", () => {
+    const { status, stderr } = run([
+      ...["create-root", "--publisher", "Example", "--version", "3", "--threshold", "1"],
+      ...["--root-key", at("a.pub"), "--release-key", at("release.pub")],
+      ...["--timestamp-key", at("timestamp.pub"), "--out", at("weak.json")],
+    ]);
+    expect(status).toBe(2);
+    expect(stderr).toContain("at least two");
+  });
+});

@@ -1,20 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import {
-  type ArtifactIndex,
-  artifactIndexSchema,
-  CAPABILITIES,
   type ImporterArtifact,
   NATIVE_PLATFORMS,
   type NativePlatform,
   sha256Schema,
 } from "@openconditions/importer-contract";
 
-/** The index's name in the directory of the artifacts it lists. */
-export const ARTIFACT_INDEX = "index.json";
-
-/** An artifact as its index lists it, and where its file is. */
+/** An artifact as its release lists it, and where its file is. */
 export type InstalledArtifact = ImporterArtifact & { path: string };
 
 /**
@@ -44,62 +37,55 @@ export interface ArtifactSource {
   current(family: string): Promise<InstalledArtifact>;
 }
 
-/** Throws unless the file holds exactly the bytes the index names. */
-export async function verifyArtifact(artifact: InstalledArtifact): Promise<void> {
+/** Throws unless the file `what` runs from holds exactly the bytes that are named for it. */
+export async function verifyFile(
+  what: string,
+  named: { path: string; file: string; digest: string; bytes: number },
+): Promise<void> {
   let bytes: Buffer;
   try {
-    bytes = await readFile(artifact.path);
+    bytes = await readFile(named.path);
   } catch {
-    throw new Error(`the importer ${artifact.family} has no file ${artifact.file}`);
+    throw new Error(`${what} has no file ${named.file}`);
   }
   const digest = createHash("sha256").update(bytes).digest("hex");
-  if (bytes.length !== artifact.bytes || digest !== sha256Schema.parse(artifact.digest)) {
-    throw new Error(`the importer ${artifact.family} is not the bytes its index names`);
+  if (bytes.length !== named.bytes || digest !== sha256Schema.parse(named.digest)) {
+    throw new Error(`${what} is not the bytes it is listed by`);
   }
 }
 
-/** The artifacts a build put in a directory, read again when their index changes. */
-export function installedArtifacts(directory: string): ArtifactSource {
-  const path = join(directory, ARTIFACT_INDEX);
-  let held: { version: string; byFamily: ReadonlyMap<string, InstalledArtifact[]> } | undefined;
+/** {@link verifyFile} for a reader, each time a process is to start from it. */
+export const verifyArtifact = (artifact: InstalledArtifact): Promise<void> =>
+  verifyFile(`the importer ${artifact.family}`, artifact);
 
-  const load = async () => {
-    const { mtimeNs, size, ino } = await stat(path, { bigint: true });
-    const version = `${ino}:${mtimeNs}:${size}`;
-    if (held?.version === version) return held.byFamily;
-    const index: ArtifactIndex = artifactIndexSchema.parse(
-      JSON.parse(await readFile(path, "utf8")),
-    );
-    const byFamily = new Map<string, InstalledArtifact[]>();
-    for (const artifact of index.artifacts) {
-      const known = byFamily.get(artifact.family) ?? [];
-      const rival = known.some(
-        (other) =>
-          other.target === "node" ||
-          artifact.target === "node" ||
-          other.platform === artifact.platform,
-      );
-      if (rival) throw new Error(`the importer index lists ${artifact.family} twice`);
-      byFamily.set(artifact.family, [
-        ...known,
-        { ...artifact, path: join(directory, artifact.file) },
-      ]);
-    }
-    held = { version, byFamily };
-    return byFamily;
-  };
+/** The artifact of a family this host would run, of those a release lists; throws when there is none. */
+export function artifactFor(
+  artifacts: readonly ImporterArtifact[],
+  family: string,
+): ImporterArtifact {
+  const built = artifacts.filter((artifact) => artifact.family === family);
+  if (built.length === 0) throw new Error(`no importer is installed for ${family}`);
+  const own = built.find((a) => a.target === "node" || a.platform === HOST_PLATFORM);
+  if (own === undefined) throw nativeUnavailable(family);
+  return own;
+}
 
+/** The artifacts of a release, each located when it is first asked for. */
+export function releaseArtifacts(release: {
+  manifest: { artifacts: readonly ImporterArtifact[] };
+  locate(artifact: ImporterArtifact): Promise<InstalledArtifact>;
+}): ArtifactSource {
+  const located = new Map<string, Promise<InstalledArtifact>>();
   return {
-    async current(family) {
-      const built = (await load()).get(family);
-      if (built === undefined) throw new Error(`no importer is installed for ${family}`);
-      const artifact = built.find((a) => a.target === "node" || a.platform === HOST_PLATFORM);
-      if (artifact === undefined) throw nativeUnavailable(family);
-      const unsupported = artifact.capabilities.find((c) => !CAPABILITIES.includes(c));
-      if (unsupported !== undefined) {
-        throw new Error(`the importer ${family} needs ${unsupported}, which this host lacks`);
-      }
-      return artifact;
+    current: async (family) => {
+      const artifact = artifactFor(release.manifest.artifacts, family);
+      const known = located.get(artifact.digest);
+      if (known !== undefined) return known;
+      // One that failed is looked for again: what it lacked may have been repaired.
+      const locating = release.locate(artifact);
+      located.set(artifact.digest, locating);
+      locating.catch(() => located.delete(artifact.digest));
+      return locating;
     },
   };
 }

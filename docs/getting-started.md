@@ -62,25 +62,26 @@ export OPENCONDITIONS_RAW_DIR="$trial/raw"
 export OPENCONDITIONS_STATE_DIR="$trial/state"
 ```
 
-An instance contacts no publisher until you approve a feed. Review the Finnish one. This command only reads the catalogue.
+Start ingest in the background. The first start saves the instance ID and seals a check value with the key. It contacts no publisher until you approve a feed.
 
 ```bash
-node services/ingest/dist/feed-review.js fi-digitraffic-events
+HOST=127.0.0.1 node services/ingest/dist/index.js > "$trial/ingest.log" 2>&1 &
+ingest=$!
+until curl -fsS http://127.0.0.1:4100/status; do kill -0 "$ingest" || break; sleep 1; done
 ```
 
-It shows the address, licence, credit and permitted uses. The last line sets `OPENCONDITIONS_INGEST_FEEDS` to an entry made for this instance. If you accept the terms, take that value and start ingest. The first start saves the instance ID and seals a check value with the key.
+If the process ends before it answers, read `$trial/ingest.log`. Otherwise review the Finnish feed.
 
 ```bash
-export OPENCONDITIONS_INGEST_FEEDS=$(node services/ingest/dist/feed-review.js --json \
-  fi-digitraffic-events 2>/dev/null | jq -r .value)
-HOST=127.0.0.1 node services/ingest/dist/index.js
+instance() { node services/ingest/dist/instance.js "$@"; }
+instance preview --approve fi-digitraffic-events
 ```
 
-Wait for `polling 1 feed(s): fi-digitraffic-events` and `listening on 127.0.0.1:4100`. For a permanent instance, [store the reviewed value](feeds.md#approve-feeds) in its configuration. Producing it on every start would approve changed terms unread.
+It shows the address, licence, credit and permitted uses, and contacts nobody. If you accept the terms, run the `instance apply` command it prints and replace `<why>` with your reason. Ingest starts polling within seconds. The approval stays in the database, and [every later change](feeds.md#approve-feeds) works the same way.
 
 ## Check the first import
 
-In a second terminal, check the server, then the feed.
+Check the server, then the feed.
 
 ```bash
 base=http://127.0.0.1:4100
@@ -101,12 +102,13 @@ You should see up to two events. A successful poll can also find no current even
 
 ## Finish the trial
 
-In the first terminal, press Ctrl+C and wait for ingest to exit. The next commands **delete the trial database and its key**. Use only the variables from this trial.
+Stop ingest and wait for it to exit with `kill "${ingest:?}"; wait "$ingest"`. The next commands **delete the trial database and its key**. Use only the variables from this trial.
 
 ```bash
 docker stop "${db:?missing trial container}"
 rm -r "${trial:?missing trial directory}"
 unset DATABASE_URL OPENCONDITIONS_SECRETS_KEY_FILE OPENCONDITIONS_INSTANCE_ID
-unset OPENCONDITIONS_INGEST_FEEDS OPENCONDITIONS_ARCHIVE_DIR
-unset OPENCONDITIONS_RAW_DIR OPENCONDITIONS_STATE_DIR db trial
+unset OPENCONDITIONS_ARCHIVE_DIR OPENCONDITIONS_RAW_DIR OPENCONDITIONS_STATE_DIR
+unset db trial ingest
+unset -f instance
 ```

@@ -11,9 +11,9 @@ The Japan Meteorological Agency (JMA) publishes rolling indexes of recent report
 
 The catalogue includes `jp-jma-quakes` and `jp-jma-alerts`. Neither needs an account. Every worker using the same public IP for JMA must use the same database and the same `OPENCONDITIONS_JMA_EGRESS_ID`. Pick a stable name for that connection. Separate databases or names split the accounting and can exceed the provider's limit.
 
-1. [Review and approve](feeds.md#approve-feeds) the desired IDs.
-2. Set `OPENCONDITIONS_JMA_EGRESS_ID` in the ingest environment. For warnings, also set `OPENCONDITIONS_JMA_WARNING_COVERAGE=incomplete` if you accept the limitations above. Without that exact value the worker refuses warnings. With [Compose](compose.md#other-settings-and-feed-credentials), put these settings in `ingest.env`.
-3. Restart or recreate the worker. Check [feed status](feeds.md#check-the-result) and `/situations?source=jp-jma-quakes` or `/situations?source=jp-jma-alerts`. Expect `partial` and `JMA rolling-index coverage incomplete` even on successful publication. Look for an advancing publication time.
+1. Set `OPENCONDITIONS_JMA_EGRESS_ID` in the ingest environment. For warnings, also set `OPENCONDITIONS_JMA_WARNING_COVERAGE=incomplete` if you accept the limitations above. Without that exact value the worker refuses warnings. With [Compose](compose.md#other-settings-and-feed-credentials), put these settings in `ingest.env`.
+2. Restart or recreate the worker.
+3. [Review and approve](feeds.md#approve-feeds) the desired IDs, which starts polling. Check [feed status](feeds.md#check-the-result) and `/situations?source=jp-jma-quakes` or `/situations?source=jp-jma-alerts`. Expect `partial` and `JMA rolling-index coverage incomplete` even on successful publication. Look for an advancing publication time.
 
 ## Incomplete warning initialization and recovery
 

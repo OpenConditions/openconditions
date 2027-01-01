@@ -9,10 +9,12 @@ import {
 import {
   type CatalogFeed,
   feedSecretValues,
+  NO_CREDENTIALS,
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
 import { RAW_FORBIDDEN } from "@openconditions/storage";
+import { readerOf } from "../acquisition/execution.js";
 import { assertPermitted } from "../acquisition/permit.js";
 import { admitWorkIn, assertPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
@@ -22,12 +24,12 @@ import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
 import { type Compiled, type DecodeResult, importerOf } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
-import { WorkTurn } from "../importers/work-turn.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { rawTierFor } from "../raw/tiers.js";
 import { acquisitionBudget } from "./acquisition-budget.js";
 import { bodyStreamFrom } from "./body-stream.js";
 import { cachePacing } from "./cache-pacing.js";
+import { withCredentials } from "./credentialed.js";
 import { endpointUrls } from "./facts.js";
 import type { HeldDocument } from "./held-document.js";
 import { fetchStreamedBody, streamFeed } from "./measured-data.js";
@@ -43,6 +45,7 @@ import {
   feedFetch,
   type PollAttempt,
   type PollContext,
+  pollTurn,
   type RawCaptureTarget,
   type RoleState,
   type RunDeps,
@@ -151,7 +154,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       name: src.id,
       ...(deps.retired ? { ends: [deps.retired] } : {}),
       perMinute: src.requestLimits?.perMinute,
-      describe: (err) => feedErrorMessage(src, err, deps.env),
+      describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: (work) =>
         runAdmitted(
           src,
@@ -174,7 +177,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           outcome: "error",
           attemptAt,
           attemptId: admission.permit.attemptId,
-          error: feedErrorMessage(src, err, deps.env),
+          error: feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
         }),
     });
     if ("result" in end) {
@@ -197,7 +200,7 @@ const MAX_ADMISSION_WAIT_MS = 120_000;
 /** What a poll reads and changes of its feed's memory, and what of it the next one sees. */
 interface PollRoles {
   candidate: RoleState;
-  /** Makes the poll's changes the feed's, as its outcome allows; never called for a superseded one. */
+  /** Makes the poll's changes the feed's, as its outcome allows: none of a superseded one. */
   settle: (result: RunResult | undefined) => void;
 }
 
@@ -257,6 +260,15 @@ function takesOver(slot: SlotDescriptor, result: RunResult | undefined): boolean
 
 /** Runs an admitted poll by the acquisition its slot declares. */
 async function runAdmitted(
+  src: CatalogFeed,
+  deps: RunDeps,
+  attempt: PollAttempt,
+  due: readonly string[],
+): Promise<RunResult> {
+  return withCredentials(src, deps, attempt, (held) => acquire(src, held, attempt, due));
+}
+
+async function acquire(
   src: CatalogFeed,
   deps: RunDeps,
   attempt: PollAttempt,
@@ -336,14 +348,14 @@ async function runAttempt(
 
   // Every egress path (feed, catalog, site-table, OAuth, mTLS) goes through
   // one guarded, authorized fetch per role; the scheduler passes undici's fetch.
-  const env = deps.env ?? process.env;
-  const fetchFor = (role: string) => feedFetch(src, { ...deps, env }, role);
+  const credentials = deps.credentials ?? NO_CREDENTIALS;
+  const fetchFor = (role: string) => feedFetch(src, { ...deps, credentials }, role);
   // Nothing is asked of a publisher whose answer could not be decoded.
   let reader: string;
   try {
-    reader = await importerOf(importers, src);
+    reader = readerOf(src, await importerOf(importers, src));
   } catch (err) {
-    return failAttemptStage("parse", src, env, start, recordStatus, err);
+    return failAttemptStage("parse", src, credentials, start, recordStatus, err);
   }
   const teeFor = (c: RawCaptureTarget | undefined): StreamTeeFactory =>
     c ? archivingTee(c.archive, c.meta) : digestOnlyTee;
@@ -360,7 +372,7 @@ async function runAttempt(
       fetchFor(role),
       Date.now,
       teeFor(referenceCapture),
-      env,
+      credentials,
       importers,
       () => assertPermit(deps.authority.store, attempt.permit),
     );
@@ -382,7 +394,7 @@ async function runAttempt(
   const facts: Facts = {
     fetchedAt: attemptAt,
     cadenceSec: src.cadenceSec,
-    endpointUrls: endpointUrls(src, env),
+    endpointUrls: endpointUrls(src, credentials),
   };
 
   const buildPollContext = (opts: {
@@ -416,21 +428,26 @@ async function runAttempt(
     // A payload too large to buffer decoded (NDW's 70 MB DATEX flow document):
     // download it gzipped, then pass it on as it is gunzipped. An HTTP error
     // names the URL with the feed's secrets scrubbed, path included.
-    const secrets = feedSecretValues(src, env);
+    const secrets = feedSecretValues(src, credentials);
     const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
     const failStream = (err: unknown) =>
-      failAttemptStage("stream", src, env, start, recordStatus, err);
+      failAttemptStage("stream", src, credentials, start, recordStatus, err);
     const noteOutdated = (roles: readonly string[] = []) => {
       for (const role of roles) referenceOutdated(src, role);
     };
     let body: HeldDocument;
     try {
-      body = await fetchStreamedBody(src, bodyStreamFrom(fetchFor("main"), redact), deps.now, env);
+      body = await fetchStreamedBody(
+        src,
+        bodyStreamFrom(fetchFor("main"), redact),
+        deps.now,
+        credentials,
+      );
       steps.lap("fetch");
     } catch (err) {
       return failStream(err);
     }
-    const turn = new WorkTurn(src.id, () => steps.lap("gate"));
+    const turn = pollTurn(src, deps, steps);
     try {
       let decoded: DecodeResult;
       try {
@@ -461,8 +478,10 @@ async function runAttempt(
     }
   }
 
-  const failFetch = (err: unknown) => failAttemptStage("fetch", src, env, start, recordStatus, err);
-  const failParse = (err: unknown) => failAttemptStage("parse", src, env, start, recordStatus, err);
+  const failFetch = (err: unknown) =>
+    failAttemptStage("fetch", src, credentials, start, recordStatus, err);
+  const failParse = (err: unknown) =>
+    failAttemptStage("parse", src, credentials, start, recordStatus, err);
 
   const fetched = await fetchDataRoles({
     src,
@@ -470,7 +489,7 @@ async function runAttempt(
     deps,
     importers,
     reader,
-    env,
+    credentials,
     due,
     attemptAt,
     start,
@@ -500,7 +519,7 @@ async function runAttempt(
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     buildPollContext: (decodedBy, window) =>
       buildPollContext({
-        acceptFetch: () => fetched.acceptFetch(decodedBy),
+        acceptFetch: () => fetched.acceptFetch(readerOf(src, decodedBy)),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         statesComplete: fetched.statesComplete,
         offersLeftOut: fetched.offersLeftOut,

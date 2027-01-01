@@ -3,13 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SlotDescriptor } from "@openconditions/importer-contract";
-import { createFetchState, type DomainDescriptor } from "@openconditions/ingest-framework";
+import {
+  createFetchState,
+  type DomainDescriptor,
+  loadCatalog,
+} from "@openconditions/ingest-framework";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { entryOf, writeArtifact } from "../../tools/build-importers.js";
 import { permitAcquisition } from "../acquisition/permit.js";
-import { loadIngestCatalog } from "../domains.js";
+import { INGEST_DOMAINS } from "../domains.js";
 import { families, SLOTS } from "../importers/registry.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { createRoleState } from "../pipeline/run.js";
@@ -104,7 +108,7 @@ afterAll(async () => {
 
 it("a format of a domain runs on the service as it is, by its package and a feed", async () => {
   expect(SLOTS.has("parking/boards")).toBe(true);
-  const catalog = await loadIngestCatalog({ OPENCONDITIONS_FEEDS_DIR: join(directory, "feeds") });
+  const catalog = loadCatalog(INGEST_DOMAINS, join(directory, "feeds"));
   const listed = catalog.feeds.find((candidate) => candidate.format === "boards");
   if (listed === undefined) throw new Error("the operator's catalogue brought no feed");
   const feed = permitAcquisition(listed);

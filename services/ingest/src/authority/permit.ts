@@ -4,6 +4,7 @@ import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import type { RoleOwner } from "./lease.js";
+import { spentBy } from "./spent.js";
 import { WorkSuperseded } from "./superseded.js";
 
 export { WorkSuperseded };
@@ -135,7 +136,7 @@ export async function admitWorkIn(
               WHERE role = ${owner.role} AND incarnation = ${owner.incarnation}
                 AND holder = ${owner.holder} AND released_at IS NULL
                 AND expires_at > clock_timestamp()) AS owned,
-           COALESCE(p.review IS NOT NULL
+           COALESCE(p.review IS NOT NULL AND p.blocked IS NULL
              AND (${purpose === "baseline"} OR p.delegated = (${owner.role} = 'heavy')), false)
              AS approved,
            COALESCE(p.execution = ${executionDigest(feed)} AND p.schedule = ${scheduleKey(feed)},
@@ -398,7 +399,7 @@ export async function guardEffects(
   if (permit.approvalEpoch !== null) {
     const approval = await tx`
       SELECT 1 FROM conditions.source_approval
-       WHERE source_id = ${permit.sourceId} AND review IS NOT NULL
+       WHERE source_id = ${permit.sourceId} AND review IS NOT NULL AND blocked IS NULL
          AND epoch = ${permit.approvalEpoch} AND generation = ${permit.generation}
          AND (${permit.purpose === "baseline"} OR delegated = (${permit.role} = 'heavy'))
          FOR SHARE`;
@@ -413,13 +414,17 @@ export async function guardEffects(
     return;
   }
   const { partitions: p, payloadHashes } = terminal;
+  const { requests, receivedBytes, unmeasured, walFrom } = spentBy(permit);
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET
       finished_at = clock_timestamp(), outcome = ${terminal.outcome},
       network_validated = ${terminal.networkValidated}, published = ${terminal.published},
       active_event_count = ${terminal.activeEvents}, inserted = ${terminal.inserted},
       updated = ${terminal.updated}, deleted = ${terminal.deleted}, rejected = ${terminal.rejected},
-      duration_ms = ${terminal.durationMs}, partitions_succeeded = ${p?.succeeded ?? null},
+      duration_ms = ${terminal.durationMs}, requests = ${requests},
+      received_bytes = ${unmeasured ? null : receivedBytes},
+      wal_bytes = pg_wal_lsn_diff(pg_current_wal_insert_lsn(), ${walFrom}::pg_lsn)::bigint,
+      partitions_succeeded = ${p?.succeeded ?? null},
       partitions_failed = ${p?.failed ?? null}, partitions_total = ${p?.total ?? null},
       error = ${terminal.error}, payload_hashes = ${payloadHashes ? [...payloadHashes] : null}::text[]
      WHERE id = ${permit.attemptId} AND source = ${permit.sourceId} AND outcome = 'running'`;

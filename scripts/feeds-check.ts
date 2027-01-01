@@ -8,10 +8,10 @@ import { type Facts, plannedBy } from "@openconditions/importer-contract";
 import {
   AcquisitionPort,
   type CatalogFeed,
+  type CredentialValues,
   cellsCovering,
   createFetchState,
   type DecodedRecords,
-  type Env,
   type FeedPayloads,
   type FetchFn,
   feedCredentialNames,
@@ -27,6 +27,7 @@ import {
   type SkipCounts,
   skippedRecords,
 } from "@openconditions/ingest-framework";
+import { deploymentValues } from "../services/ingest/src/credentials/deployment.js";
 import { domainOf, factsOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
 import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
 import { type Compiled, decode } from "../services/ingest/src/importers/decode.js";
@@ -85,8 +86,10 @@ export interface FeedsCheckOptions {
   files?: readonly string[];
   /** Replaces the egress-guarded fetch (tests). */
   fetch?: FetchFn;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** The environment of the run; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** What a feed's requests go by; as a deployment with this environment provisions it by default. */
+  credentialsFor?: (feed: CatalogFeed) => CredentialValues;
   /** Monitoring excludes every configured credential/auth feed, even if an env value exists. */
   keylessOnly?: boolean;
   onProgress?: (
@@ -146,7 +149,7 @@ function dataRoles(feed: CatalogFeed): string[] {
 async function checkFeed(
   feed: CatalogFeed,
   fetchFor: (timeoutSec?: number) => FetchFn,
-  env: Env,
+  credentialsFor: (feed: CatalogFeed) => CredentialValues,
   keylessOnly = false,
 ): Promise<FeedCheck> {
   const result = (
@@ -179,7 +182,8 @@ async function checkFeed(
       skipReason: "keyed",
     };
   }
-  const missing = missingCredentials(feed, env);
+  const credentials = credentialsFor(feed);
+  const missing = missingCredentials(feed, credentials);
   if (missing.length > 0)
     return {
       ...result("skipped", `missing configuration: ${missing.join(", ")}`),
@@ -206,9 +210,9 @@ async function checkFeed(
       "warning",
       "JMA requires the durable worker with shared egress accounting; observed-report coverage is incomplete. Use the recorded acquisition/worker/API qualification receipt.",
     );
-  const secrets = feedSecretValues(feed, env);
+  const secrets = feedSecretValues(feed, credentials);
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
-  const fetchFn = makeAuthorizedFetch(feed, fetchFor(), env);
+  const fetchFn = makeAuthorizedFetch(feed, fetchFor(), credentials);
   const warnings: string[] = [];
   if (acquisition !== undefined && slot.state !== undefined) {
     // The whole plan from a state of none, as the first poll of an installation.
@@ -244,7 +248,7 @@ async function checkFeed(
   const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(feed.endpoints)) {
     if (endpoint.decoder === undefined) continue;
-    const data = await loadReference(feed, role, fetchFn, Date.now, digestOnlyTee, env);
+    const data = await loadReference(feed, role, fetchFn, Date.now, digestOnlyTee, credentials);
     if (data !== undefined) reference[role] = { decoder: endpoint.decoder, table: data };
     else if (slot.roles[role]?.required) {
       return result("warning", `${role} (${endpoint.decoder}) could not be loaded`);
@@ -253,7 +257,7 @@ async function checkFeed(
   const facts: Facts = {
     fetchedAt: new Date().toISOString(),
     cadenceSec: feed.cadenceSec,
-    endpointUrls: endpointUrls(feed, env),
+    endpointUrls: endpointUrls(feed, credentials),
   };
 
   // A format too large to buffer is read as the service reads it, streamed.
@@ -269,7 +273,7 @@ async function checkFeed(
       return body;
     };
     try {
-      const body = await fetchStreamedBody(feed, tracked, undefined, env);
+      const body = await fetchStreamedBody(feed, tracked, undefined, credentials);
       const { decoded } = await streamFeed(importers(), feed, body, { facts, reference });
       const records = recordCount(decoded.output);
       if (records === 0) warnings.push("parsed 0 records");
@@ -299,7 +303,7 @@ async function checkFeed(
         resolvers: domainOf(feed).resolvers,
         interpret: interpretWith(importers()),
         planned: plannedRole(importers(), facts),
-        env,
+        credentials,
         ...(cell ? { cell } : {}),
         ...(eachSource ? { eachSource } : {}),
         ...(eachSourceUrls ? { eachSourceUrls } : {}),
@@ -390,6 +394,7 @@ function regionFiles(feedsDir: string): Set<string> {
  */
 export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> {
   const env = opts.env ?? process.env;
+  const credentialsFor = opts.credentialsFor ?? ((feed) => deploymentValues(env, feed));
   const known = regionFiles(opts.feedsDir);
   // A domain directory (`feeds/hazards`) stands for every region file in it.
   const domainDirs = new Set(INGEST_DOMAINS.map((d) => path.resolve(opts.feedsDir, d.id)));
@@ -402,7 +407,7 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
   if (stray.length > 0) {
     throw new Error(`not a region file of ${opts.feedsDir}: ${stray.join(", ")}`);
   }
-  const catalog = await loadCatalog(INGEST_DOMAINS, { baked: opts.feedsDir });
+  const catalog = loadCatalog(INGEST_DOMAINS, opts.feedsDir);
   const wanted = files ? new Set(files.map((f) => path.resolve(f))) : undefined;
   const feeds = [...catalog.feeds, ...catalog.disabled].filter(
     (feed) => !wanted || wanted.has(path.resolve(feed.file)),
@@ -418,7 +423,7 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
   const results: FeedCheck[] = [];
   opts.onProgress?.({ kind: "plan", feeds });
   for (const feed of feeds) {
-    const result = await checkFeed(feed, fetchFor, env, opts.keylessOnly);
+    const result = await checkFeed(feed, fetchFor, credentialsFor, opts.keylessOnly);
     results.push(result);
     opts.onProgress?.({ kind: "result", result });
   }
@@ -498,6 +503,7 @@ export async function runFeedsCheck(
       ...(files.length > 0 ? { files } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
       env,
+      ...(deps.credentialsFor ? { credentialsFor: deps.credentialsFor } : {}),
       keylessOnly,
       onProgress: (event) => {
         if (event.kind === "plan") planned = event.feeds;

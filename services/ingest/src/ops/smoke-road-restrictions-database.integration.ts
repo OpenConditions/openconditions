@@ -13,7 +13,7 @@ import postgres from "postgres";
 import { GenericContainer, Wait } from "testcontainers";
 import { approveFeed, testAuthority } from "../__tests__/helpers/authority.js";
 import { permitAcquisition } from "../acquisition/permit.js";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCheckoutCatalog } from "../domains.js";
 import { activateRoadGraph } from "../pipeline/graph-state.js";
 import { importOsmRoads } from "../pipeline/osm-import.js";
 import { type RestrictionTally, tallyRestrictions } from "../pipeline/restriction-tally.js";
@@ -91,7 +91,7 @@ export async function runRestrictionSmokeWithDatabase(
   options: RunRestrictionSmokeOptions,
 ): Promise<RestrictionSmokeDatabaseReport> {
   if (!options.spineFile) throw new Error("smoke: --spine is required in disposable mode");
-  const configured = (await loadIngestCatalog()).feeds.find(
+  const configured = loadCheckoutCatalog().feeds.find(
     (candidate) => candidate.id === options.sourceId,
   );
   if (!configured) throw new Error(`smoke: restriction smoke source not configured`);

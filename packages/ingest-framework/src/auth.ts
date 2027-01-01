@@ -1,11 +1,11 @@
 import { fetch as undiciFetch } from "undici";
 import {
   type CredentialRef,
-  type Env,
+  type CredentialValues,
+  credentialValue,
   type FeedCredentialName,
   feedCredentialNames,
   oauthGrantKey,
-  resolveCredential,
 } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./catalog/types.js";
 import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
@@ -16,33 +16,28 @@ import { assertProviderMethod } from "./provider-policy.js";
 
 /**
  * Per-feed authentication. Turns a feed's declared `auth` into a `fetch`
- * wrapper that injects the right credential (from env) on every request, and
- * exposes credential-presence helpers so the scheduler can skip a feed whose
- * secrets are not configured. Keeping this here (not in the parser package)
- * keeps secrets and HTTP concerns out of the pure feed registry.
+ * wrapper that injects the right credential, of those the work was given, on
+ * every request, and says which ones a feed lacks. Keeping this here (not in
+ * the parser package) keeps secrets and HTTP concerns out of the pure feed
+ * registry.
  */
 
 type FeedAuth = NonNullable<CatalogFeed["auth"]>;
 
 /**
- * The env vars a feed still needs: every credential it reads (auth, endpoint
- * `${field}`s and `expand`) that is unset in `env` and its `_FILE` variant.
- * An optional field, or one with a `default`, is never missing.
+ * The credentials a feed still needs, by name: every one it reads (auth, endpoint
+ * `${field}`s and `expand`) that `values` holds nothing for. An optional field,
+ * or one with a `default`, is never missing.
  */
-export function missingCredentials(feed: CatalogFeed, env: Env = process.env): string[] {
+export function missingCredentials(feed: CatalogFeed, values: CredentialValues): string[] {
   return feedCredentialNames(feed)
     .filter((name) => !name.optional && name.default === undefined)
-    .filter((name) => resolveCredential(env, name.env) === undefined)
-    .map((name) => name.env);
+    .filter((name) => credentialValue(values, name) === undefined)
+    .map(({ name }) => name);
 }
 
-/** True when the feed needs no credentials, or every one it needs is set. */
-export function hasCredentials(feed: CatalogFeed, env: Env = process.env): boolean {
-  return missingCredentials(feed, env).length === 0;
-}
-
-/** Reads a feed's credentials by ref: env (or `_FILE`) first, then the field's `default`. */
-function credentialReader(feed: CatalogFeed, env: Env) {
+/** Reads a feed's credentials by ref, each with its field's `default` behind it. */
+function credentialReader(feed: CatalogFeed, values: CredentialValues) {
   const byRef = new Map<CredentialRef, FeedCredentialName>(
     feedCredentialNames(feed).map((name) => [name.ref, name]),
   );
@@ -52,14 +47,11 @@ function credentialReader(feed: CatalogFeed, env: Env) {
     return name;
   };
   return {
-    optional: (ref: CredentialRef): string | undefined => {
-      const name = nameOf(ref);
-      return resolveCredential(env, name.env) ?? name.default;
-    },
+    optional: (ref: CredentialRef): string | undefined => credentialValue(values, nameOf(ref)),
     need: (ref: CredentialRef): string => {
       const name = nameOf(ref);
-      const value = resolveCredential(env, name.env) ?? name.default;
-      if (!value) throw new Error(`missing credential env var ${name.env} (or ${name.env}_FILE)`);
+      const value = credentialValue(values, name);
+      if (!value) throw new Error(`missing credential ${name.name}`);
       return value;
     },
   };
@@ -203,11 +195,11 @@ function grantRequest(
 export function feedGrantRequest(
   feed: CatalogFeed,
   baseFetch: typeof fetch,
-  env: Env = process.env,
+  values: CredentialValues,
 ): GrantRequest | undefined {
   const auth = feed.auth;
   if (auth?.kind !== "oauth2-authorization-code") return undefined;
-  return grantRequest(feed, auth, baseFetch, credentialReader(feed, env));
+  return grantRequest(feed, auth, baseFetch, credentialReader(feed, values));
 }
 
 /**
@@ -244,10 +236,9 @@ function oauthGrantFetch(
 /**
  * Wraps `baseFetch` so every request for `feed` carries its credential, a
  * keyless feed's going out as it is, and refuses one its publisher forbids
- * (see `assertProviderMethod`). Reads each credential from its
- * derived env var (or `_FILE` variant), else its field's `default` (e.g. a
- * public key); throws if a required static secret is missing (the scheduler
- * gates on {@link hasCredentials} first, so this only fires on misconfiguration).
+ * (see `assertProviderMethod`). Takes each credential from `values`, else its
+ * field's `default` (e.g. a public key); throws if a required static secret is
+ * missing, which {@link missingCredentials} tells beforehand.
  * A feed reading an OAuth2 grant takes its tokens from `grants`. Pass the
  * role's endpoint so the pinned mTLS transport applies its limits and
  * tolerant requests can acquire OAuth client tokens independently, and the
@@ -265,7 +256,7 @@ export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>)
 function authorizedFetch(
   feed: CatalogFeed,
   baseFetch: typeof fetch,
-  env: Env = process.env,
+  values: CredentialValues,
   now: () => number = Date.now,
   grants?: OAuthGrants,
   endpoint?: FeedEndpoint,
@@ -273,7 +264,7 @@ function authorizedFetch(
 ): typeof fetch {
   const auth = feed.auth;
   if (!auth || auth.kind === "none") return baseFetch;
-  const credentials = credentialReader(feed, env);
+  const credentials = credentialReader(feed, values);
 
   switch (auth.kind) {
     case "query-key": {

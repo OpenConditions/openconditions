@@ -81,12 +81,17 @@ type Process = ChildProcessByStdio<Writable, Readable, Readable>;
  * Starts an artifact's process. It may read its own file and nothing else: no
  * network, no other file, no process, worker or addon. Node holds its reader
  * to that, whose environment has the time zone alone, so that it dates nothing
- * by where the host stands, and where there is a {@link confine} it runs under
- * that too, since Node lets it signal the process that started it. A native
+ * by where the host stands, and where there is a `launcher` ({@link confine}) it
+ * runs under that too, since Node lets it signal the process that started it. A native
  * reader gives all of it up itself before it reads anything, and the memory it is
  * told is the whole of its address space.
  */
-function start(artifact: InstalledArtifact, path: string, heapMb: number): Process {
+function start(
+  artifact: InstalledArtifact,
+  path: string,
+  launcher: string | undefined,
+  heapMb: number,
+): Process {
   const stdio: ["pipe", "pipe", "pipe"] = ["pipe", "pipe", "pipe"];
   switch (artifact.target) {
     case "node": {
@@ -99,8 +104,7 @@ function start(artifact: InstalledArtifact, path: string, heapMb: number): Proce
         `--max-old-space-size=${heapMb}`,
         path,
       ];
-      const confined = confine();
-      const [file = process.execPath, ...args] = confined ? [confined, ...reader] : reader;
+      const [file = process.execPath, ...args] = launcher ? [launcher, ...reader] : reader;
       return spawn(file, args, { env: { TZ: "UTC" }, cwd: "/", stdio });
     }
     case "native":
@@ -112,12 +116,13 @@ function start(artifact: InstalledArtifact, path: string, heapMb: number): Proce
 async function assertContained(
   { target }: InstalledArtifact,
   ready: Ready,
+  launcher: string | undefined,
   pid: number | undefined,
 ): Promise<void> {
   if (target === "native" && ready.containment === undefined) {
     throw new Error("does not say what contains it");
   }
-  if (target === "native" || confine() !== undefined) await assertFiltered(pid);
+  if (target === "native" || launcher !== undefined) await assertFiltered(pid);
 }
 
 /** One running artifact: it serves one invocation at a time and dies on the first it breaks. */
@@ -145,12 +150,13 @@ export class ImporterChild {
   private constructor(
     artifact: InstalledArtifact,
     path: string,
+    launcher: string | undefined,
     heapMb: number,
     log: (line: string) => void,
   ) {
     this.artifact = artifact;
     this.#log = log;
-    this.#process = start(artifact, path, heapMb);
+    this.#process = start(artifact, path, launcher, heapMb);
     this.#closed = once(this.#process, "close").catch(() => undefined);
     this.#process.on("error", (err) => this.#lose(new Error(`could not run: ${err.message}`)));
     this.#process.on("close", (code, signal) => {
@@ -175,13 +181,14 @@ export class ImporterChild {
   ): Promise<ImporterChild> {
     // The permission names the file itself: a path through a link is refused.
     const path = await realpath(artifact.path);
-    const child = new ImporterChild(artifact, path, opts.heapMb, opts.log);
+    const launcher = artifact.target === "node" ? await confine() : undefined;
+    const child = new ImporterChild(artifact, path, launcher, opts.heapMb, opts.log);
     try {
       const ready = await child.#handshake();
       if (ready.artifact !== artifact.digest) {
         throw new Error("runs other bytes than the ones verified");
       }
-      await assertContained(artifact, ready, child.pid);
+      await assertContained(artifact, ready, launcher, child.pid);
       child.served = ready.slots;
       child.auxiliary = ready.auxiliary ?? [];
     } catch (err) {

@@ -4,6 +4,7 @@ import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { WorkAuthority } from "./lease.js";
 import { rememberSettled, type WorkPermit, WorkSuperseded } from "./permit.js";
+import { spentBy } from "./spent.js";
 
 /** How long a request may lie between its reservation and the wire, and its end between there and here. */
 const SEND_MARGIN_MS = 10_000;
@@ -104,7 +105,11 @@ export function workGate(
       authority.signal.throwIfAborted();
       if (!authority.assured) throw new WorkSuperseded(permit, "its role is in doubt");
       const reservation = await assertDispatch(sql, permit, request);
-      return (response) => {
+      const spent = spentBy(permit);
+      spent.requests += 1;
+      return (response, receivedBytes) => {
+        if (receivedBytes !== undefined) spent.receivedBytes += receivedBytes;
+        else if (response !== undefined) spent.unmeasured = true;
         const pauseMs = Math.max(paceMs, response ? refusalPauseMs(response) : 0);
         // Unsettled, it clears by its deadline: a failure here only makes another process wait.
         const noted = settleDispatch(sql, reservation, pauseMs).catch((err: unknown) => {

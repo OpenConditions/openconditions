@@ -1,0 +1,192 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { Bundle } from "../releases/bundle.js";
+import type { Release } from "../releases/release.js";
+import { derived, type LiveService, liveService } from "./helpers/live-service.js";
+
+const IRVE = "fr-irve-charging";
+const FUEL = "es-minetur-fuel";
+const fixture = (path: string) =>
+  readFileSync(fileURLToPath(new URL(`../../../../packages/${path}`, import.meta.url)));
+/** Where each endpoint lies, by a part of its address. */
+const BASE = "4ca78c71";
+const STATUS = "irve-dynamique";
+const TARIFFS = "95b787a1";
+const STATIONS = "minetur.gob.es";
+
+let live: LiveService;
+/** The image's release with the feeds polled in seconds, which the tests wait for. */
+let quick: Release;
+let published: Bundle;
+beforeEach(async () => {
+  live = await liveService();
+  const { provider, publisher } = live;
+  provider.serve(BASE, fixture("charging/src/__tests__/fixtures/irve-static.csv"));
+  // As captured, but of a minute ago: a state of months ago is none.
+  const states = fixture("charging/src/__tests__/fixtures/irve-dynamic.csv").toString("utf8");
+  const recent = new Date(Date.now() - 60_000).toISOString();
+  provider.serve(STATUS, Buffer.from(states.replace(/2026-10-0[^,]+/g, recent)));
+  provider.serve(TARIFFS, fixture("charging/src/__tests__/fixtures/irve-tariffs.csv"));
+  provider.serve(STATIONS, fixture("fuel/src/__tests__/fixtures/minetur-stations.json"));
+  quick = await derived(live.image, 2, {
+    files: {
+      "feeds/charging/fr.jsonc": (text) => text.replace('"cadenceSec": 600', '"cadenceSec": 2'),
+      "feeds/fuel/es.jsonc": (text) => text.replace('"cadenceSec": 1800', '"cadenceSec": 2'),
+    },
+  });
+  published = await publisher.publish(quick);
+});
+afterEach(async () => {
+  await live?.close();
+});
+
+/** The polls of a source that were admitted: a tick while one runs is none. */
+const attempts = async (source: string) => [
+  ...(await live.db.sql<{ id: number; outcome: string; role: string; generation: number }[]>`
+    SELECT id::int, outcome, role, generation FROM conditions.source_poll_attempt
+     WHERE source = ${source} AND outcome <> 'skipped_overlap' ORDER BY id`),
+];
+const finished = async (source: string) =>
+  (await attempts(source)).filter(({ outcome }) => outcome !== "running").length;
+const states = async () =>
+  (
+    await live.db.sql<{ value: string }[]>`
+      SELECT DISTINCT value_text AS value FROM conditions.observation_latest
+       WHERE source_id = ${IRVE} AND property = 'charging.evse_status' ORDER BY 1`
+  ).map(({ value }) => value);
+const status = async () => JSON.parse((await live.instance("status", "--json")).out);
+const within = (timeout: number) => ({ timeout, interval: 200 });
+
+/** Starts the primary and moves it to the quick release with the named feeds approved. */
+async function started(...feeds: string[]) {
+  const primary = live.launch("primary");
+  await primary.ready();
+  expect(live.provider.asked).toEqual([]);
+  await live.offer(published);
+  const { code } = await live.change(
+    "--release",
+    "staged",
+    ...feeds.flatMap((id) => ["--approve", id]),
+  );
+  expect(code).toBe(0);
+  return primary;
+}
+
+it("replaces one importer while it runs: an unrelated poll finishes, and no base is fetched again", async () => {
+  const { provider, publisher } = live;
+  const primary = await started(IRVE, FUEL);
+  const pid = primary.child.pid;
+  await expect.poll(states, within(20_000)).toContain("occupied");
+  await expect.poll(() => finished(FUEL), within(10_000)).toBeGreaterThan(0);
+
+  // An edit of the interval moves the timer: no validator, base or approval is lost by it.
+  await live.change("--cadence", `${IRVE}.status=4`);
+  await expect.poll(async () => (await status()).roles[0].current, within(12_000)).toBe(true);
+  const since = provider.to(STATUS).length;
+  await expect.poll(() => provider.to(STATUS).length, within(15_000)).toBeGreaterThan(since + 2);
+  const gaps = provider.to(STATUS).slice(since);
+  for (const [i, { at, status: answer }] of gaps.entries()) {
+    expect(answer).toBe(304);
+    const before = gaps[i - 1];
+    if (before) expect(at - before.at).toBeGreaterThan(3_000);
+  }
+  expect(provider.to(BASE)).toHaveLength(1);
+
+  // A fuel poll is on its way, and stays so over the whole update.
+  const letGo = provider.hold(STATIONS);
+  await expect
+    .poll(async () => (await attempts(FUEL)).at(-1)?.outcome, within(8_000))
+    .toBe("running");
+  const unrelated = (await attempts(FUEL)).at(-1)!;
+  const mapped = await derived(quick, 3, {
+    readers: {
+      "charging/irve": (code) => code.replace('occupe:"occupied"', 'occupe:"reserved"'),
+    },
+  });
+  published = await publisher.publish(mapped, { previous: published });
+  await live.offer(published);
+  const { code, decision } = await live.change("--release", "staged");
+  expect([code, decision["outcome"]]).toEqual([0, "committed"]);
+
+  // The publisher answers that nothing changed, and the new reader still reads all of it.
+  await expect.poll(states, within(25_000)).toContain("reserved");
+  expect(await states()).not.toContain("occupied");
+  expect(
+    provider
+      .to(STATUS)
+      .slice(1)
+      .every(({ status: answer }) => answer === 304),
+  ).toBe(true);
+  expect([provider.to(BASE).length, provider.to(TARIFFS).length]).toEqual([1, 1]);
+
+  const during = (await attempts(FUEL)).at(-1)!;
+  expect(during).toEqual(unrelated);
+  letGo();
+  await expect
+    .poll(
+      async () => (await attempts(FUEL)).find(({ id }) => id === unrelated.id)?.outcome,
+      within(10_000),
+    )
+    .toMatch(/changed|validated_unchanged/);
+  expect((await attempts(FUEL)).every(({ generation }) => generation === 1)).toBe(true);
+  expect(primary.child.pid).toBe(pid);
+  expect(primary.child.exitCode).toBeNull();
+  expect((await status()).release.sequence).toBe(3);
+  expect((await status()).roles).toMatchObject([
+    { role: "primary", live: true, current: true, problems: {} },
+  ]);
+}, 120_000);
+
+it("is taken up by a worker that came first, and follows an assignment without a restart", async () => {
+  const worker = live.launch("heavy");
+  await worker.ready();
+  expect(worker.log()).toContain("no feed is approved for this process");
+  await started(FUEL);
+  await expect.poll(() => finished(FUEL), within(20_000)).toBeGreaterThan(0);
+  await live.change("--role", `${FUEL}=heavy`);
+  const pollers = async () => [...new Set((await attempts(FUEL)).map(({ role }) => role))];
+  await expect.poll(pollers, within(25_000)).toEqual(["primary", "heavy"]);
+  // From the moment the other process polls it, the first one does not.
+  const all = await attempts(FUEL);
+  const moved = all.findIndex(({ role }) => role === "heavy");
+  expect(all.slice(moved).every(({ role }) => role === "heavy")).toBe(true);
+  await expect
+    .poll(async () => (await status()).roles, within(12_000))
+    .toMatchObject([
+      { role: "primary", live: true, current: true },
+      { role: "heavy", live: true, current: true },
+    ]);
+  expect(worker.child.exitCode).toBeNull();
+}, 90_000);
+
+it("is in force after a crash between the commit and its adoption", async () => {
+  const primary = await started(IRVE, FUEL);
+  await expect.poll(() => finished(FUEL), within(20_000)).toBeGreaterThan(0);
+  await expect.poll(() => finished(IRVE), within(20_000)).toBeGreaterThan(0);
+  const paused = live.instance("pause", FUEL, "--reason", "a live test");
+  await expect
+    .poll(
+      async () =>
+        (
+          await live.db
+            .sql`SELECT blocked FROM conditions.source_approval WHERE source_id = ${FUEL}`
+        )[0]?.["blocked"],
+      { timeout: 10_000, interval: 10 },
+    )
+    .toBe("paused");
+  primary.child.kill("SIGKILL");
+  expect((await paused).code).toBe(0);
+  const before = await status();
+  expect(before.roles[0].adoptedRevision).toBeLessThan(before.revision);
+  const polled = (await attempts(FUEL)).length;
+  await live.lapse("primary");
+  const next = live.launch("primary");
+  await next.ready();
+  await expect.poll(async () => (await status()).roles[0].current, within(12_000)).toBe(true);
+  const irve = await finished(IRVE);
+  await expect.poll(() => finished(IRVE), within(15_000)).toBeGreaterThan(irve);
+  expect(await attempts(FUEL)).toHaveLength(polled);
+  // Nothing of the process that died is left open.
+  expect((await attempts(FUEL)).some(({ outcome }) => outcome === "running")).toBe(false);
+}, 90_000);
