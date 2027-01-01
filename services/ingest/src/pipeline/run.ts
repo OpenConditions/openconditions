@@ -20,6 +20,7 @@ import { readerOf } from "../acquisition/execution.js";
 import { assertPermitted } from "../acquisition/permit.js";
 import { admitWorkIn, assertPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
+import { beginTransfer, spentBy } from "../authority/spent.js";
 import { admit, carryOut } from "../authority/work.js";
 import { NoRoom } from "../capacity/guard.js";
 import { pollSpace, QualificationHeld } from "../capacity/poll.js";
@@ -414,6 +415,12 @@ async function runAttempt(
   const reference: Record<string, { decoder: string; table: Compiled }> = {};
   for (const [role, endpoint] of Object.entries(src.endpoints)) {
     if (endpoint.decoder === undefined) continue;
+    const received =
+      endpoint.cadenceSec > src.cadenceSec &&
+      src.rawRetention !== "none" &&
+      src.rights.retention !== false
+        ? beginTransfer(spentBy(attempt.permit), role, endpoint.cadenceSec)
+        : undefined;
     const table = await loadReference(
       src,
       role,
@@ -426,6 +433,7 @@ async function runAttempt(
       attempt.permit,
     );
     if (table !== undefined) {
+      received?.();
       reference[role] = { decoder: endpoint.decoder, table };
       continue;
     }
@@ -538,6 +546,7 @@ async function runAttempt(
     failAttemptStage("parse", src, credentials, start, recordStatus, err);
 
   const fetched = await fetchDataRoles({
+    spent: spentBy(attempt.permit),
     src,
     slot,
     deps,

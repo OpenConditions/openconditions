@@ -13,7 +13,7 @@ import { dataHosts } from "../feed-host.js";
 import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
-import { spentBy } from "./spent.js";
+import { spentBy, transfersOf } from "./spent.js";
 import { WorkSuperseded } from "./superseded.js";
 
 export { WorkSuperseded };
@@ -498,7 +498,12 @@ export async function guardEffects(
   await holdPermit(tx, permit, terminal === undefined ? "share" : "update");
   if (terminal === undefined) return;
   const { partitions: p, payloadHashes } = terminal;
-  const { requests, receivedBytes, unmeasured, walFrom } = spentBy(permit);
+  const spent = spentBy(permit);
+  const { requests, receivedBytes, unmeasured, walFrom } = spent;
+  const work = {
+    ...(spent.slow && !unmeasured ? transfersOf(spent) : {}),
+    ...(await spent.storage?.counters()),
+  };
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET
       finished_at = clock_timestamp(), outcome = ${terminal.outcome},
@@ -507,6 +512,7 @@ export async function guardEffects(
       updated = ${terminal.updated}, deleted = ${terminal.deleted}, rejected = ${terminal.rejected},
       duration_ms = ${terminal.durationMs}, requests = ${requests},
       received_bytes = ${unmeasured ? null : receivedBytes},
+      poll_work = ${Object.keys(work).length ? tx.json(work as never) : null},
       wal_bytes = pg_wal_lsn_diff(pg_current_wal_insert_lsn(), ${walFrom}::pg_lsn)::bigint,
       partitions_succeeded = ${p?.succeeded ?? null},
       partitions_failed = ${p?.failed ?? null}, partitions_total = ${p?.total ?? null},

@@ -1,5 +1,7 @@
 import type postgres from "postgres";
 
+import type { Transfers } from "../authority/spent.js";
+import { slowPeaks } from "./recurring.js";
 import type { Qualification } from "./sizing.js";
 import { databaseLoad, qualifications } from "./telemetry.js";
 
@@ -19,18 +21,28 @@ export interface SeriesCount {
   series: number;
 }
 
-/** What this instance's own work and storage say of one source. */
-export interface FeedMeasured {
-  /** The polls it rests on. */
+export interface PollCosts {
   polls: number;
-  qualification?: Qualification;
-  peerGrants?: number;
+  cadenceSec?: number;
+  role?: string;
+  cpuMs?: number;
+  peakMemoryBytes?: number;
+  unmeasured?: boolean;
+  fastBytes?: Spread;
+  fastRequests?: Spread;
+  slow?: Transfers["slow"];
   /** Per poll. */
   requests?: Spread;
   receivedBytes?: Spread;
   /** Per publication, what others wrote meanwhile included. */
   walBytes?: Spread;
   durationMs?: Spread;
+}
+
+/** What this instance's own work and storage say of one source. */
+export interface FeedMeasured extends PollCosts {
+  qualification?: Qualification;
+  peerGrants?: number;
   series: readonly SeriesCount[];
   /** Live features, situations and offers. */
   records: number;
@@ -49,6 +61,7 @@ export interface RowBytes {
 }
 
 export interface InstanceMeasured {
+  other?: Awaited<ReturnType<typeof otherWork>>;
   feeds: ReadonlyMap<string, FeedMeasured>;
   rows: RowBytes;
   databaseBytes: number;
@@ -67,7 +80,7 @@ const NO_POLL = ["running", "superseded", "skipped_overlap", "missing_configurat
 export async function largestPoll(sql: Sql, id: string) {
   const [row] = await sql<{ bytes: string | null }[]>`SELECT max(received_bytes) AS bytes FROM (
     SELECT received_bytes FROM conditions.source_poll_attempt
-      WHERE source=${id} AND purpose='poll' AND outcome<>ALL(${NO_POLL})
+      WHERE source=${id} AND purpose='poll' AND (outcome<>ALL(${NO_POLL}) OR requests>0 OR wal_bytes>0)
         AND attempted_at>now()-make_interval(days=>${WINDOW_DAYS})
       ORDER BY attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) p`;
   return Number(row?.bytes ?? 0);
@@ -96,24 +109,7 @@ export async function readMeasured(
     FROM conditions.federation_grant WHERE source_id=ANY(${list}::text[]) AND closed_at IS NULL
       AND expires_at>now() GROUP BY source_id`;
   const peers = new Map(grants.map((row) => [row.source_id, row.n]));
-  const spread = (column: string, where = "true") =>
-    sql.unsafe(
-      `json_build_array(min(a.${column}) FILTER (WHERE ${where}),
-         avg(a.${column}) FILTER (WHERE ${where}), max(a.${column}) FILTER (WHERE ${where}))`,
-    );
-  const attempts = await sql<
-    Record<"requests" | "received" | "wal" | "duration", SpreadRow>[] & { id: string }[]
-  >`
-    SELECT q.id, count(a.id)::int AS polls, ${spread("requests")} AS requests,
-           ${spread("received_bytes")} AS received, ${spread("wal_bytes", "a.published")} AS wal,
-           ${spread("duration_ms")} AS duration
-      FROM unnest(${list}::text[]) AS q(id)
-      LEFT JOIN LATERAL (
-        SELECT * FROM conditions.source_poll_attempt p
-         WHERE p.source = q.id AND p.purpose = 'poll' AND p.outcome <> ALL(${NO_POLL})
-           AND p.attempted_at > now() - make_interval(days => ${WINDOW_DAYS})
-         ORDER BY p.attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) a ON true
-     GROUP BY q.id`;
+  const attempts = await readPollCosts(sql, list);
   const { series, rows } = await measuredSeries(sql, list);
   const box = area
     ? sql`ST_MakeEnvelope(${area[0]}, ${area[1]}, ${area[2]}, ${area[3]}, 4326)`
@@ -145,24 +141,15 @@ export async function readMeasured(
              WHERE ${area !== undefined} AND source_id = ANY(${list}::text[])) r
      GROUP BY 1`;
   const stored = new Map(records.map((row) => [row.id, row]));
-  const feeds = attempts.map((row): [string, FeedMeasured] => {
-    const { id, polls } = row as unknown as { id: string; polls: number };
+  const feeds = [...attempts].map(([id, costs]): [string, FeedMeasured] => {
     const held = stored.get(id);
     const qualification = trials.get(id);
-    const part = (name: string, value: SpreadRow) => {
-      const known = spreadOf(value);
-      return known === undefined ? {} : { [name]: known };
-    };
     return [
       id,
       {
-        polls,
+        ...costs,
         peerGrants: peers.get(id) ?? 0,
         ...(qualification ? { qualification } : {}),
-        ...part("requests", row.requests),
-        ...part("receivedBytes", row.received),
-        ...part("walBytes", row.wal),
-        ...part("durationMs", row.duration),
         series: series.filter((s) => s.id === id).map(({ id: _, ...count }) => count),
         records: held?.records ?? 0,
         derived: held?.derived ?? 0,
@@ -172,7 +159,7 @@ export async function readMeasured(
       },
     ];
   });
-  return { feeds: new Map(feeds), rows, ...(await databaseLoad(sql)) };
+  return { feeds: new Map(feeds), rows, other: await otherWork(sql), ...(await databaseLoad(sql)) };
 }
 
 /** The committed series population plus rows staged in this publication, without scanning records. */
@@ -205,4 +192,90 @@ export async function measuredSeries(sql: Sql, list: string[]) {
     ),
   );
   return { series, rows };
+}
+
+/** A single bounded history for previews, initial qualification and subsequent polls. */
+export async function readPollCosts(sql: Sql, list: string[]) {
+  const spread = (column: string) =>
+    sql.unsafe(`json_build_array(min(a.${column}), avg(a.${column}), max(a.${column}))`);
+  const attempts = await sql<
+    (Record<
+      "requests" | "received" | "fast_bytes" | "fast_requests" | "wal" | "duration",
+      SpreadRow
+    > & {
+      id: string;
+      polls: number;
+      role: string | null;
+      cadence: number | null;
+      cpu: number | null;
+      memory: string | null;
+      slow: Transfers["slow"][] | null;
+      unmeasured: boolean | null;
+    })[]
+  >`
+    SELECT q.id, count(a.id)::int AS polls, ${spread("requests")} AS requests,
+           ${spread("received_bytes")} AS received, ${spread("wal_bytes")} AS wal,
+           ${spread("duration_ms")} AS duration, ${spread("fast_bytes")} AS fast_bytes,
+           ${spread("fast_requests")} AS fast_requests,
+           bool_or(a.requests > 0 AND a.received_bytes IS NULL) AS unmeasured,
+           (array_agg(a.role ORDER BY a.attempted_at DESC))[1] AS role,
+           (array_agg(a.cadence_sec ORDER BY a.attempted_at DESC))[1] AS cadence,
+           max((a.poll_work->>'cpuMs')::float8) AS cpu,
+           max((a.poll_work->>'peakMemoryBytes')::bigint) AS memory,
+           json_agg(a.poll_work->'slow') FILTER (WHERE a.poll_work ? 'slow') AS slow
+      FROM unnest(${list}::text[]) AS q(id)
+      LEFT JOIN conditions.storage_qualification trial ON trial.source_id=q.id AND trial.sample IS NULL
+      LEFT JOIN LATERAL (
+        SELECT id, attempted_at, role, cadence_sec, received_bytes, requests, duration_ms, wal_bytes, poll_work,
+               COALESCE((poll_work->>'fastBytes')::bigint, received_bytes) AS fast_bytes,
+               COALESCE((poll_work->>'fastRequests')::int, requests) AS fast_requests
+          FROM conditions.source_poll_attempt p
+         WHERE p.source = q.id AND p.purpose = 'poll' AND p.id IS DISTINCT FROM trial.attempt_id
+           AND (p.outcome <> ALL(${NO_POLL}) OR p.requests > 0 OR p.wal_bytes > 0)
+           AND p.attempted_at > now() - make_interval(days => ${WINDOW_DAYS})
+         ORDER BY p.attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) a ON true
+     GROUP BY q.id`;
+  return new Map(
+    attempts.map((row): [string, PollCosts] => {
+      const part = (name: string, value: SpreadRow) => {
+        const known = spreadOf(value);
+        return known === undefined ? {} : { [name]: known };
+      };
+      return [
+        row.id,
+        {
+          polls: row.polls,
+          ...part("requests", row.requests),
+          ...part("receivedBytes", row.received),
+          ...part("walBytes", row.wal),
+          ...part("durationMs", row.duration),
+          ...(row.role ? { role: row.role } : {}),
+          ...(row.cadence ? { cadenceSec: row.cadence } : {}),
+          ...(row.cpu === null ? {} : { cpuMs: row.cpu }),
+          ...(row.memory === null ? {} : { peakMemoryBytes: Number(row.memory) }),
+          ...(row.unmeasured ? { unmeasured: true } : {}),
+          ...(row.slow
+            ? {
+                ...part("fastBytes", row.fast_bytes),
+                ...part("fastRequests", row.fast_requests),
+                slow: slowPeaks(row.slow),
+              }
+            : {}),
+        },
+      ];
+    }),
+  );
+}
+
+/** Other jobs and a spent, unsuccessful trial have no continuing poll cadence. Charge them once. */
+export async function otherWork(sql: Sql) {
+  const [row] = await sql<{ received: string | null; wal: string | null }[]>`
+    SELECT sum(received_bytes) AS received, sum(wal_bytes) AS wal
+      FROM (SELECT received_bytes,wal_bytes FROM conditions.source_poll_attempt
+             WHERE attempted_at>now()-interval '1 day' AND purpose<>'poll'
+            UNION ALL
+            SELECT p.received_bytes,p.wal_bytes FROM conditions.storage_qualification q
+              JOIN conditions.source_poll_attempt p ON p.id=q.attempt_id AND p.source=q.source_id
+             WHERE q.sample IS NULL AND p.attempted_at>now()-interval '1 day') work`;
+  return { download: Number(row?.received ?? 0), wal: Number(row?.wal ?? 0) };
 }

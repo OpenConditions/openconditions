@@ -1,5 +1,6 @@
 import { plannedBy } from "@openconditions/importer-contract";
 import { type CatalogFeed, punElapsedMs } from "@openconditions/ingest-framework";
+import type { Transfers } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
 import { LARGE_BYTES } from "../importers/lanes.js";
 import type { Capacity } from "./limits.js";
@@ -63,6 +64,7 @@ export function workingSet(input: number, wal = 0) {
 }
 
 export interface TrialSample {
+  transfers?: Transfers;
   coldBytes: number;
   growthBytes: number;
   bytes: number;

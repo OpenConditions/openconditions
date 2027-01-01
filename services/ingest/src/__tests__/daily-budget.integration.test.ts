@@ -1,0 +1,148 @@
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
+import { beginTransfer, spentBy } from "../authority/spent.js";
+import { readPollCosts } from "../capacity/measured.js";
+import { pollSpace } from "../capacity/poll.js";
+import { recurringCosts } from "../capacity/recurring.js";
+import { approveFeed, openAttempt } from "./helpers/authority.js";
+import { repoFeed } from "./helpers/catalog.js";
+import { FLOW, flowFeed } from "./helpers/flow-poll.js";
+import { testStorage } from "./helpers/storage.js";
+
+let db: TestDatabase;
+beforeEach(async () => {
+  db = await createTestDatabase({ pool: { max: 5 } });
+  await db.sql`INSERT INTO conditions.instance_state (revision,capacity)
+    VALUES (1,'{"databaseBytes":100000000000,"downloadPerDay":144000}')
+    ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+});
+afterEach(() => db.close());
+
+// Hold both roles between their real acquisition claim and publication. Only the transport and rows
+// are synthetic, so the byte boundary stays exact even if PostgreSQL changes its WAL format.
+async function claim(feed: CatalogFeed, bytes: number, role: "primary" | "heavy" = "primary") {
+  const { sql } = db;
+  await approveFeed(sql, feed, role);
+  const permit = await openAttempt(sql, feed, undefined, { cadenceSec: feed.cadenceSec }, role);
+  const space = await pollSpace(await testStorage(sql, role), sql, feed, permit);
+  const spent = spentBy(permit);
+  const receive = (size: number) => {
+    spent.storage!.dispatch();
+    spent.requests++;
+    spent.receivedBytes += size;
+  };
+  receive(bytes);
+  const publish = async () => {
+    try {
+      await sql.begin(async (tx) => {
+        await spent.storage!.hold(tx);
+        const [start] = await tx<
+          { lsn: string }[]
+        >`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
+        spent.walFrom = start!.lsn;
+        const terminal = {
+          ...NOTHING_PUBLISHED,
+          outcome: "changed",
+          published: true,
+          networkValidated: true,
+          error: null,
+          durationMs: 1,
+        };
+        await spent.storage!.finish(tx, terminal, true);
+        await guardEffects(tx, permit, terminal);
+      });
+    } catch (error) {
+      await sql.begin((tx) =>
+        guardEffects(tx, permit, {
+          ...NOTHING_PUBLISHED,
+          outcome: "held",
+          error: String(error),
+          durationMs: 1,
+        }),
+      );
+      throw error;
+    } finally {
+      await space.release();
+    }
+  };
+  return { publish, spent, receive };
+}
+
+it("charges ordinary requests and retries once before qualifying a second feed, and releases paused work", async () => {
+  const { sql } = db;
+  const ordinary = repoFeed("fi-digitraffic-events");
+  const poll = await claim(ordinary, 80);
+  poll.receive(20);
+  poll.receive(20);
+  await poll.publish();
+  const prior = (await readPollCosts(sql, [ordinary.id])).get(ordinary.id)!;
+  expect(prior.requests?.high).toBe(3);
+  expect(recurringCosts(ordinary.cadenceSec, prior).downloads?.high).toBe(86400);
+  expect(await sql`SELECT 1 FROM conditions.storage_qualification`).toHaveLength(0);
+  await expect((await claim(flowFeed(), 60)).publish()).rejects.toThrow("daily budget");
+  expect(
+    await sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
+  ).toHaveLength(0);
+  // Only the 60 bytes actually transferred by the failed trial are still due. The ordinary poll fits.
+  await (await claim(ordinary, 120)).publish();
+  await sql`UPDATE conditions.source_approval SET blocked='paused' WHERE source_id=${ordinary.id}`;
+  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+  await (await claim(flowFeed(), 60)).publish();
+  expect(
+    await sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
+  ).toHaveLength(1);
+});
+
+it("allows only one role to qualify when the remaining budget fits either trial", async () => {
+  const first = await claim(flowFeed(), 60);
+  const second = await claim({ ...flowFeed(), id: "nl-other-flow" }, 60, "heavy");
+  const results = await Promise.allSettled([first.publish(), second.publish()]);
+  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  expect(results.find((result) => result.status === "rejected")?.reason.message).toMatch(
+    /daily budget/,
+  );
+  expect(
+    await db.sql`SELECT 1 FROM conditions.storage_qualification WHERE sample IS NOT NULL`,
+  ).toHaveLength(1);
+  expect(await db.sql`SELECT 1 FROM conditions.storage_reservation`).toHaveLength(0);
+});
+
+it("keeps the cold transfer for recovery but charges a station table at its own cadence", async () => {
+  const feed = repoFeed("fi-fintraffic-flow");
+  const poll = await claim(feed, 100);
+  const complete = beginTransfer(poll.spent, "sites", feed.endpoints["sites"]!.cadenceSec);
+  poll.receive(900);
+  complete();
+  await poll.publish();
+  const usage = (await readPollCosts(db.sql, [feed.id])).get(feed.id)!;
+  expect(usage.receivedBytes?.high).toBe(1000);
+  expect(recurringCosts(feed.cadenceSec, usage).downloads?.high).toBe(32400);
+  expect(
+    await db.sql`SELECT sample->>'coldBytes' AS bytes FROM conditions.storage_qualification`,
+  ).toEqual([{ bytes: "1000" }]);
+});
+
+it("counts failed, partial and held work including rolled-back WAL, and ages it out", async () => {
+  const { sql } = db;
+  const ordinary = repoFeed("fi-digitraffic-events");
+  await approveFeed(sql, ordinary);
+  await sql`INSERT INTO conditions.source_poll_attempt
+      (source,attempted_at,outcome,network_validated,cadence_sec,requests,received_bytes,wal_bytes)
+    VALUES (${ordinary.id},now(),'held',false,120,0,0,null),
+           (${ordinary.id},now(),'held',false,120,2,100,501),
+           (${ordinary.id},now(),'partial',true,120,2,110,502),
+           (${ordinary.id},now(),'failed',false,120,3,120,500)`;
+  const costs = async () => (await readPollCosts(sql, [ordinary.id])).get(ordinary.id)!;
+  expect(await costs()).toMatchObject({
+    polls: 3,
+    receivedBytes: { high: 120 },
+    walBytes: { high: 502 },
+  });
+  await expect((await claim(flowFeed(), 60)).publish()).rejects.toThrow("daily budget");
+  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${ordinary.id}`;
+  expect((await costs()).polls).toBe(0);
+  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+  await (await claim(flowFeed(), 60)).publish();
+});

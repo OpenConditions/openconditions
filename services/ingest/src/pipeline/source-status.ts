@@ -344,11 +344,12 @@ export async function recordAttempt(
     const measure =
       spent.storage &&
       (update.outcome === "validated_unchanged" || update.outcome === "complete_empty");
-    if (measure) {
+    // A failed fetch still writes its status. Preserve an earlier publication's WAL on rollback.
+    if (spent.storage && (measure || spent.requests > 0) && spent.walFrom === null) {
       const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
       spent.walFrom = row?.lsn ?? null;
-      await spent.storage?.hold(tx);
     }
+    if (measure) await spent.storage?.hold(tx);
     const terminal = await upsertSourceStatus(tx, permit.sourceId, {
       ...update,
       attemptId: permit.attemptId,
