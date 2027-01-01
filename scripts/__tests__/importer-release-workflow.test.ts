@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -30,18 +30,25 @@ const jobs = Object.entries(workflow.jobs);
 function runStep(
   job: string,
   name: string,
-  opts: { env?: Record<string, string>; files?: string[]; program: string; script: string },
+  opts: {
+    env?: Record<string, string>;
+    files?: string[];
+    program: string | string[];
+    script: string;
+  },
 ) {
   const temp = testDirectory("importer-release-");
-  const program = join(temp, opts.program);
-  writeFileSync(program, `#!/bin/sh\n${opts.script}\n`);
-  chmodSync(program, 0o755);
+  for (const name of [opts.program].flat()) {
+    writeFileSync(join(temp, name), `#!/bin/sh\n${opts.script}\n`, { mode: 0o755 });
+  }
   for (const file of opts.files ?? []) {
     mkdirSync(dirname(join(temp, file)), { recursive: true });
     writeFileSync(join(temp, file), "");
   }
   const output = join(temp, "output");
+  const summary = join(temp, "summary");
   writeFileSync(output, "");
+  writeFileSync(summary, "");
   const step = workflow.jobs[job]?.steps.find((entry) => entry.name === name);
   const result = spawnSync("bash", ["-e", "-c", step?.run ?? "exit 99"], {
     encoding: "utf8",
@@ -49,6 +56,7 @@ function runStep(
       PATH: `${temp}:${process.env.PATH}`,
       RUNNER_TEMP: temp,
       GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
       ROTATED: "",
       ...opts.env,
     },
@@ -56,7 +64,8 @@ function runStep(
   return {
     status: result.status,
     stdout: result.stdout.replaceAll(temp, "$TEMP"),
-    output: readFileSync(output, "utf8"),
+    output: readFileSync(output, "utf8").replaceAll(temp, "$TEMP"),
+    summary: readFileSync(summary, "utf8"),
   };
 }
 
@@ -105,13 +114,33 @@ describe("the importer release workflow", () => {
       "Keep the release",
       "Say what to record",
     ]);
-    const summary = runStep("publish", "Say what to record", {
-      env: { GITHUB_STEP_SUMMARY: "/dev/stdout" },
-      program: "pnpm",
-      script: 'shift 4; echo "$@"',
+    const record = (script: string) =>
+      runStep("publish", "Say what to record", { program: "pnpm", script });
+    const result = record(`shift 4
+      echo "$@" > "$GITHUB_OUTPUT"
+      echo '{"targets":null,"withdrawn":[]}'`);
+    expect(result.status).toBe(0);
+    expect(result.output).toBe("importer-release record $TEMP/bundle/importers.bundle\n");
+    expect(result.summary).toContain("services/ingest/trust/published.json");
+    expect(result.summary).toContain('{"targets":null,"withdrawn":[]}');
+    expect(record("exit 7")).toMatchObject({ status: 7, summary: "" });
+  });
+
+  it("passes the exact predecessor and tags only a numbered publication", () => {
+    const publish = (replaces: string, sequence: string) =>
+      runStep("publish", "Publish it to every server", {
+        env: { REPLACES: replaces, SEQUENCE: sequence, GITHUB_SHA: "reviewed" },
+        program: ["gh", "node"],
+        script: 'printf "[%s]" "$@"',
+      });
+    const push =
+      "[auth][setup-git][scripts/importer-branch.mjs][push][$TEMP/bundle/importers.bundle]";
+    expect(publish("", "1")).toMatchObject({ status: 0, stdout: `${push}[][1][reviewed]` });
+    expect(publish("prior", "2")).toMatchObject({
+      status: 0,
+      stdout: `${push}[prior][2][reviewed]`,
     });
-    expect(summary.stdout).toContain("record $TEMP/bundle/importers.bundle");
-    expect(summary.stdout).toContain("services/ingest/trust/published.json");
+    expect(publish("prior", "")).toMatchObject({ status: 0, stdout: `${push}[prior]` });
   });
 
   it("signs on from what is published, or withdraws from it", () => {
