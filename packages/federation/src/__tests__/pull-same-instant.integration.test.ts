@@ -265,6 +265,38 @@ describe("the end a poll gives what it carries", () => {
     },
   );
 
+  it("counts from the first page that arrives, and not from a check before it", async () => {
+    await accepted(parks(2));
+    await exchange.ask([parking]);
+    await exchange.walk(PARKING);
+    clock.advance(120);
+    await accepted([spaces("p0", 7, START), ...parks(2).slice(1)]);
+    // The first page is lost, and a check is answered before it is asked for again.
+    await exchange.fetchPage(PARKING);
+    await exchange.check();
+    clock.advance(60);
+    await accepted([spaces("p0", 9, START), ...parks(2).slice(1)]);
+    await exchange.walk(PARKING);
+    const shown = await states(a, clock.now);
+    expect(shown).toHaveLength(2);
+    expect(await states(b, clock.now)).toEqual(shown);
+  });
+
+  it("is the earlier of the first page's and that of a check that overtook it", async () => {
+    await accepted(parks(2), { cadenceSec: 3600 });
+    await exchange.ask([parking]);
+    const { held, request, answer } = await exchange.fetchPage(PARKING);
+    if (!answer.ok) throw new Error("refused");
+    await accepted(parks(2));
+    const { answer: told } = await exchange.check();
+    const until = told.results[0]?.evidence?.readingsUntil;
+    expect(Date.parse(until!)).toBeLessThan(Date.parse(answer.value.evidence!.readingsUntil));
+    expect(await exchange.land(held, request, answer.value)).toMatchObject({ done: true });
+    expect(await b.sql`SELECT readings_until FROM conditions.peer_grant`).toEqual([
+      { readings_until: new Date(until!) },
+    ]);
+  });
+
   it("is taken at once when it comes earlier, a page into a walk that began before", async () => {
     await accepted(parks(2), { cadenceSec: 3600 });
     await exchange.ask([parking]);

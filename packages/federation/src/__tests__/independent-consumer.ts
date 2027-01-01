@@ -401,6 +401,7 @@ export class Subscriber {
       cls: -1,
       through: 0,
     };
+    if (g.walk.page === 1) delete g.walk.limits;
     return this.#request(g, "CurrentRequest", {
       generation: g.generation,
       walk: g.walk.id,

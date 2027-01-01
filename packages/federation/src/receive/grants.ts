@@ -66,7 +66,7 @@ export interface WalkState {
   overlapSince?: number;
   /** Exact named absences ahead of the scan at this cut. */
   gone?: { version: number; places: Place[] };
-  /** The earliest limit of each part so far, including checks crossing the walk. */
+  /** The earliest limit of each part since page 1 was asked for, including checks crossing the walk. */
   evidence: Evidence | null;
 }
 
@@ -725,8 +725,10 @@ export async function nextPageRequest(
 ): Promise<{ request: CurrentRequest; grant: HeldGrant } | undefined> {
   const held = (await ctx.sql.begin(async (tx) => {
     const row = await stillHeld(tx, grant, () => ctx.now());
-    if (row === undefined || row.walk !== null) return row;
-    const walk = newWalk(row, ctx.now());
+    if (row === undefined || (row.walk !== null && (row.walk.page > 1 || !row.walk.evidence)))
+      return row;
+    // Page 1 is made after every check answered so far, and states anew what those limited.
+    const walk = row.walk === null ? newWalk(row, ctx.now()) : { ...row.walk, evidence: null };
     await tx`
       UPDATE conditions.peer_grant SET walk = ${tx.json(walk as never)} WHERE ref = ${row.ref}`;
     return { ...row, walk };
