@@ -35,6 +35,7 @@ export async function deleteSeriesHistory(
   const ids = seriesIds as string[];
   const samples = await tx`
     DELETE FROM conditions.observation WHERE series_id = ANY(${ids}::bigint[])`;
+  await tx`DELETE FROM conditions.observation_descriptor WHERE series_id = ANY(${ids}::bigint[])`;
   const hourly = await tx`
     DELETE FROM conditions.observation_rollup_hourly WHERE series_id = ANY(${ids}::bigint[])`;
   const daily = await tx`

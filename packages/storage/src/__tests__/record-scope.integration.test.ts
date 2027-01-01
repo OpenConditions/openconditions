@@ -470,9 +470,9 @@ describe("a series' history", () => {
     const other = classes.find((days) => days !== own)!;
     const longest = classes.includes(0) ? 0 : Math.max(...classes);
     const reading = (days: number, start: string, price: number) => sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_money)
-      VALUES (${id}::bigint, ${days}, ${start}, ${NOW}, ${NOW}, 'live', 'none', ${price})`;
+      VALUES ((SELECT id FROM conditions.observation_descriptor WHERE series_id = ${id} LIMIT 1), ${id}::bigint, ${days}, ${start}, ${NOW}, ${NOW}, 'live', 'none', ${price})`;
     // Inside the day, though written under a class the series no longer has.
     await reading(other, "2026-09-22T11:05:00.000Z", 1.5);
     // Two days old: still stored in a longer class's partition, past the day.

@@ -97,6 +97,7 @@ export interface Latest {
   credit_provenance: unknown;
   baseline: unknown;
   contributor_receipt_id: string | null;
+  descriptor_id: string | null;
   expires_at: Date | null;
   /** The reading states a `validUntil`: for a polled series, a complete poll ended it. */
   ended: boolean;
@@ -160,6 +161,7 @@ export const READING_COLUMNS_OF_LATEST = SERIES_COLUMNS.filter(
 );
 
 export const HISTORY_COLUMNS: ColumnSpec[] = [
+  { name: "descriptor_id", type: "bigint" },
   { name: "series_id", type: "bigint" },
   { name: "retention_days", type: "smallint" },
   { name: "phenomenon_start", type: "timestamptz" },
@@ -190,6 +192,7 @@ export const HISTORY_KEY = ["series_id", "phenomenon_start", "issued_at", "reten
  * a reading a feed re-sends unchanged is left as it is.
  */
 const READING_COLUMNS = [
+  "descriptor_id",
   "phenomenon_end",
   "result_time",
   "valid_until",

@@ -122,8 +122,8 @@ describe("rollupObservations", () => {
         await tx`SET LOCAL enable_bitmapscan = off`;
         await tx`
           INSERT INTO conditions.observation
-            (series_id, phenomenon_start, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
-          SELECT ${id}, ${from}::timestamptz + n * interval '1 minute', ${to}, ${to}, 1, 'live', 'mean', v
+            (descriptor_id, series_id, phenomenon_start, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
+          SELECT (SELECT id FROM conditions.observation_descriptor WHERE series_id = ${id} LIMIT 1), ${id}, ${from}::timestamptz + n * interval '1 minute', ${to}, ${to}, 1, 'live', 'mean', v
             FROM (VALUES (1, 80.1), (2, 80.1), (3, 80.2)) a(n, v)
            ORDER BY n * ${reverse ? -1 : 1}::int`;
         await tx.unsafe(

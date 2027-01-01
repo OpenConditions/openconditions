@@ -25,6 +25,10 @@ export async function rollupFrontiers(tx: postgres.ISql): Promise<Map<string, nu
 
 const LATEST_COLUMNS = `l.series_id, l.effective_from, l.since_at, l.reading->'result' AS result, l.reading->'baseline' AS baseline,
             l.reading->>'contentHash' AS content_hash, l.template_hash, l.expires_at, l.contributor_receipt_id,
+            CASE WHEN l.retention_days IS NOT NULL AND l.template_hash = r.template_hash THEN
+              (SELECT d.id::text FROM conditions.observation_descriptor d
+                WHERE d.series_id = l.series_id AND d.template_hash = l.template_hash
+                  AND d.receipt_id = l.contributor_receipt_id) END AS descriptor_id,
             l.reading ? 'validUntil' AS ended,
             CASE WHEN l.template_hash = r.template_hash THEN NULL ELSE
             jsonb_build_object('attribution', l.template #> '{provenance,attribution}',
@@ -137,7 +141,11 @@ export async function cachedUnchanged(
             restates(draft["result"], creditProvenance(draft), draft["baseline"] ?? null) ===
               entry.restates);
         if (!holds) continue;
-      } else if (hash !== entry.contentHash) {
+      } else if (
+        hash !== entry.contentHash ||
+        restates(draft["result"], creditProvenance(draft), draft["baseline"] ?? null) !==
+          entry.restates
+      ) {
         continue;
       }
     } catch {

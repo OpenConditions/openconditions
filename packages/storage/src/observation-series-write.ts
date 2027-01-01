@@ -2,6 +2,7 @@ import { historyRowOf, templateHash, templateOf, validWhilePolled } from "@openc
 import { historyEligible, jcs, type ValidationResult } from "@openconditions/model";
 import { insertRows, upsertClause } from "./bulk.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
+import { pinDescriptors } from "./observation-descriptors.js";
 import { cachedUnchanged, type LatestLookup, loadLatest } from "./observation-latest-lookup.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
 import {
@@ -169,7 +170,11 @@ export async function writeSeries(
         sameResult(inEffectProvenance, creditProvenance(draft));
       const superseded =
         polled && held !== undefined && !renewed && startOf(draft) < held.effective_from.getTime();
-      if ((!polled && identical) || restated || superseded) {
+      if (
+        (!polled && identical && sameResult(inEffectProvenance, creditProvenance(draft))) ||
+        restated ||
+        superseded
+      ) {
         counts.unchanged++;
         // A reading fetched again keeps its row; only the expiry its source now states moves.
         if (
@@ -219,7 +224,7 @@ export async function writeSeries(
   const readingRows: Rec[] = [];
   // The whole row of a series written by its reading alone, should its row have gone.
   const wholeRowOf = new Map<number, () => Rec>();
-  const history: { key: string; row: Rec }[] = [];
+  const history: { key: string; row: Rec; record: Rec }[] = [];
   // The history row of the reading each series' latest row takes, if it has one.
   const newestHistoryOf = new Map<string, Rec>();
   // The reading each series' latest row takes.
@@ -274,7 +279,7 @@ export async function writeSeries(
             // keeps its payload hash itself.
             ...historyRowOf(record, property.result, retentionDays > 0 ? ctx : {}),
           };
-          history.push({ key: k, row });
+          history.push({ key: k, row, record });
           if (current) newestHistoryOf.set(k, row);
           acquisitions.push({ row, provenance: record["provenance"] as Rec, history: true });
         } else {
@@ -352,6 +357,16 @@ export async function writeSeries(
     ids.set(k, Number(w.series_id));
     writtenIds.set(k, Number(w.series_id));
   }
+  await pinDescriptors(
+    tx,
+    history.map(({ key, row, record }) => ({
+      row,
+      record,
+      seriesId: Number(ids.get(key)),
+      latest: latest.get(key),
+      hash: newestHistoryOf.get(key) === row ? newestOf.get(key)?.templateHash : undefined,
+    })),
+  );
   // One statement may not touch a row twice: a reading repeated in one poll
   // keeps its last copy, however its source spelled the instants.
   const rows = new Map(
@@ -396,16 +411,12 @@ export async function writeSeries(
         cache.set(k, {
           seriesId: id,
           contentHash: newest["contentHash"] as string,
-          ...(polled
-            ? {
-                templateHash: writtenRow.templateHash,
-                restates: write.restates(
-                  newest["result"],
-                  creditProvenance(newest),
-                  newest["baseline"] ?? null,
-                ),
-              }
-            : {}),
+          templateHash: writtenRow.templateHash,
+          restates: write.restates(
+            newest["result"],
+            creditProvenance(newest),
+            newest["baseline"] ?? null,
+          ),
           effectiveFrom: startOf(newest),
           expiresAt: expiryOf(newest),
           ended: newest["validUntil"] !== undefined,
@@ -416,12 +427,8 @@ export async function writeSeries(
       cache.set(k, {
         seriesId: Number(held.series_id),
         contentHash: held.content_hash,
-        ...(polled
-          ? {
-              templateHash: held.template_hash,
-              restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
-            }
-          : {}),
+        templateHash: held.template_hash,
+        restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
         effectiveFrom: held.effective_from.getTime(),
         expiresAt:
           movedTo === undefined

@@ -1,6 +1,7 @@
 import { historyRowOf, seriesKeyOf } from "@openconditions/core";
 import { historyEligible } from "@openconditions/model";
 import { insertRows } from "./bulk.js";
+import { pinDescriptors } from "./observation-descriptors.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
 import {
   captureContributorReceipts,
@@ -54,7 +55,7 @@ export async function writeTransient(
   const covers = partitionCoverage(ctx.registry, now);
   const seriesRows: Rec[] = [];
   const acquisitions: ReceiptAcquisition[] = [];
-  const history = new Map<string, Rec>();
+  const history = new Map<string, { row: Rec; record: Rec }>();
   let handled = 0;
   for (const { draft, property } of readings) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
@@ -64,7 +65,7 @@ export async function writeTransient(
       continue;
     }
     const record = sealed.value as unknown as Rec;
-    const retentionDays = retentionDaysOf(property);
+    const retentionDays = ctx.keepsHistory === false ? undefined : retentionDaysOf(property);
     const row = seriesRowOf(
       { ...record, sinceAt: effectiveFrom(record) },
       property,
@@ -87,7 +88,7 @@ export async function writeTransient(
       retention_days: retentionDays,
       ...historyRowOf(record, property.result, retentionDays > 0 ? ctx : {}),
     };
-    history.set(keyString(seriesKeyOf(record)), historyRow);
+    history.set(keyString(seriesKeyOf(record)), { row: historyRow, record });
     acquisitions.push({ row: historyRow, provenance: record["provenance"] as Rec, history: true });
   }
   await captureContributorReceipts(tx, acquisitions, ctx.now, receipts);
@@ -111,10 +112,12 @@ export async function writeTransient(
   counts.unchanged += seriesRows.length - written.length;
   // Only a reading that wrote its series is new: one its series already
   // held has its history row.
-  const rows = written.flatMap((w) => {
-    const row = history.get(seriesRowKey(w, w.source_id));
-    return row === undefined ? [] : [{ ...row, series_id: Number(w.series_id) }];
+  const samples = written.flatMap((w) => {
+    const sample = history.get(seriesRowKey(w, w.source_id));
+    return sample === undefined ? [] : [{ ...sample, seriesId: Number(w.series_id) }];
   });
+  await pinDescriptors(tx, samples);
+  const rows = samples.map(({ row, seriesId }) => ({ ...row, series_id: seriesId }));
   const stored = await insertRows(
     tx,
     "observation",

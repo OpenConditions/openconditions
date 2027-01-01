@@ -34,11 +34,34 @@ export const contributorReceipt = conditionsSchema.table("contributor_receipt", 
 });
 
 /**
+ * The immutable part of each retained reading. Share it within the series
+ * until its descriptor or captured credit changes. The raw partitions own
+ * these rows, independently of the current reading.
+ */
+export const observationDescriptor = conditionsSchema.table(
+  "observation_descriptor",
+  {
+    id: bigint("id", { mode: "bigint" }).primaryKey().generatedByDefaultAsIdentity(),
+    seriesId: bigint("series_id", { mode: "bigint" }).notNull(),
+    templateHash: text("template_hash").notNull(),
+    receiptId: text("receipt_id").notNull(),
+    template: jsonb("template").notNull(),
+  },
+  (t) => [
+    unique("observation_descriptor_series_id_template_hash_receipt_id_key").on(
+      t.seriesId,
+      t.templateHash,
+      t.receiptId,
+    ),
+  ],
+);
+
+/**
  * The series registry and the reading in effect now, one row per subject,
  * property, qualifiers and source. `series_id` keys the compact history in
  * `conditions.observation`, which stores only what varies between readings;
  * `template` holds what does not (location, subject, qualifiers, provenance
- * without the raw reference), so a history row reads back as a whole record.
+ * without the raw reference) for the current reading only.
  * The reading in effect is kept the same way: `reading` is the stored record
  * minus its template (`readingOf`), and the record is
  * `conditions.observation_record(template, reading)` (`recordOf` in code).

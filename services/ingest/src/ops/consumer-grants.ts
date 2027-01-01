@@ -42,6 +42,7 @@ export const CONTRIBUTIONS_GRANTS = [
     "instance_recovery",
     "federation_tombstone",
     "observation",
+    "observation_descriptor",
     "observation_rollup_progress",
     "offer",
     "secrets_key_check",
@@ -122,6 +123,7 @@ export const FEDERATION_GRANTS = [
   // What was worked out of an erased record goes with it, and ingest is told to free its files.
   ...[
     "archive_file",
+    "observation_descriptor",
     "observation_rollup_hourly",
     "observation_rollup_daily",
     "observation_revision",

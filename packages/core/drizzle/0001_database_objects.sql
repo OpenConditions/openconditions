@@ -83,6 +83,7 @@ CREATE TABLE "conditions"."observation" (
 	"valid_until" timestamp with time zone,
 	"value_num" double precision,
 	"fetch_id" bigint,
+	"descriptor_id" bigint NOT NULL,
 	"retention_days" smallint NOT NULL,
 	"raw_part" smallint,
 	"temporality" text NOT NULL,
@@ -727,7 +728,7 @@ BEGIN
     GRANT SELECT ON "conditions"."__drizzle_migrations", "conditions"."source",
       "conditions"."feature", "conditions"."feature_component", "conditions"."offer",
       "conditions"."feature_canonical", "conditions"."observation",
-      "conditions"."observation_rollup_progress", "conditions"."source_status",
+      "conditions"."observation_descriptor", "conditions"."observation_rollup_progress", "conditions"."source_status",
       "conditions"."source_poll_attempt", "conditions"."event_publication",
       "conditions"."secrets_key_check", "conditions"."instance_identity",
       "conditions"."instance_recovery", "conditions"."federation_tombstone", "conditions"."source_authority",
@@ -802,7 +803,7 @@ BEGIN
       UPDATE (reputation_alpha, reputation_beta, corroborated_count) ON conditions.reporter
       TO openconditions_federation;
     GRANT SELECT, UPDATE, DELETE ON conditions.derivation_gate TO openconditions_federation;
-    GRANT SELECT, DELETE ON conditions.observation_rollup_hourly,
+    GRANT SELECT, DELETE ON conditions.observation_descriptor, conditions.observation_rollup_hourly,
       conditions.observation_rollup_daily, conditions.observation_revision,
       conditions.record_binding, conditions.record_segment, conditions.sensor_segment,
       conditions.sensor_match_failure, conditions.sensor_baseline, conditions.segment_observation,

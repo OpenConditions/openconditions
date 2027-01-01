@@ -6,7 +6,7 @@ import {
   type Registry,
 } from "@openconditions/model";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "./contributor-receipts.js";
-import { withEvidence } from "./db/records.js";
+import { HISTORY_JOINS, withEvidence } from "./db/records.js";
 import { currentReadingClauses, readingColumns } from "./live-rows.js";
 import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
@@ -584,9 +584,9 @@ export async function readSeries(
   if (entry === undefined) return { status: "none" };
   const qualifiers = qualifierKey(selector.qualifiers);
   const candidates = await db.execute<
-    { series_id: string; source_id: string; template: Rec; retention_days: number | null }[]
+    { series_id: string; source_id: string; retention_days: number | null }[]
   >(
-    `SELECT l.series_id::text AS series_id, l.source_id, l.template, l.retention_days
+    `SELECT l.series_id::text AS series_id, l.source_id, l.retention_days
        FROM conditions.observation_latest l
       WHERE l.subject_key = $1 AND l.property = $2 AND l.qualifier_key = $3
         AND l.source_id <> ALL($4::text[]) AND ($5::text IS NULL OR l.source_id = $5)
@@ -663,27 +663,27 @@ export async function readSeries(
     const rawDays = entry.retention?.rawDays ?? 0;
     const retainedFrom = rawDays > 0 ? now.getTime() - rawDays * DAY_MS : -Infinity;
     const rawFrom = retainedFrom > q.from.getTime() ? new Date(retainedFrom).toISOString() : from;
-    // validWhilePolled uses the property from the stored template. Skip the
-    // per-reading lookup only when that property matches the registry entry.
     const supersededAt =
-      entry.retention?.changeOnly !== true && series.template["property"] === entry.code
+      entry.retention?.changeOnly !== true
         ? "NULL::timestamptz"
         : `(SELECT min(n.phenomenon_start) FROM conditions.observation n
              WHERE n.series_id = o.series_id AND n.phenomenon_start > o.phenomenon_start)`;
     // The cursor binds as text: a client serialising a timestamptz parameter
     // through a Date cannot carry the `-infinity` of a reading that is no forecast.
     const rows = await db.execute<
-      (Rec & { payload_hashes: string[] | null; superseded_at: Date | string | null })[]
+      (Rec & {
+        template: Rec;
+        payload_hashes: string[] | null;
+        superseded_at: Date | string | null;
+      })[]
     >(
-      `SELECT o.*, a.payload_hashes, receipt.provenance AS captured_provenance,
+      `SELECT o.*, d.template, a.payload_hashes, receipt.provenance AS captured_provenance,
               to_char(o.phenomenon_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_start,
               CASE WHEN o.issued_at = '-infinity' THEN '-infinity'
                 ELSE to_char(o.issued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END AS cursor_issue,
               ${supersededAt} AS superseded_at
          FROM conditions.observation o
-         LEFT JOIN conditions.source_poll_attempt a ON a.id = o.fetch_id
-         LEFT JOIN conditions.contributor_receipt receipt
-           ON receipt.id = o.extra #>> '{provenance,creditReceiptId}' AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}
+         ${HISTORY_JOINS}
         WHERE o.series_id = $1 AND o.phenomenon_start >= $2 AND o.phenomenon_start < $3
           AND ($4::text IS NULL
             OR (o.phenomenon_start, o.issued_at, o.retention_days)
@@ -707,7 +707,7 @@ export async function readSeries(
       db,
       registry,
       page.map(({ superseded_at, ...row }) => {
-        const record = recordFromHistory(registry, series.template, row, row.payload_hashes ?? []);
+        const record = recordFromHistory(registry, row.template, row, row.payload_hashes ?? []);
         return superseded_at !== null &&
           record["validUntil"] === undefined &&
           validWhilePolled(registry, record)

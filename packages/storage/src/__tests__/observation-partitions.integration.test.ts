@@ -79,9 +79,9 @@ const registry = registryKeeping({
 
 async function insertReading(retentionDays: number, start: string) {
   await sql`
-    INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+    INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
       fetched_at, recorded_at, temporality, aggregation, value_num)
-    VALUES (1, ${retentionDays}, ${start}, now(), now(), 'live', 'mean', 42)`;
+    VALUES (1, 1, ${retentionDays}, ${start}, now(), now(), 'live', 'mean', 42)`;
 }
 
 describe("partitionCovers", () => {
@@ -231,9 +231,9 @@ describe("partition maintenance an hour away from a write", () => {
     }
     expect(starts.length).toBeGreaterThan(0);
     await sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_num)
-      SELECT 1, ${days}, start, now(), now(), 'live', 'mean', 42
+      SELECT 1, 1, ${days}, start, now(), now(), 'live', 'mean', 42
         FROM unnest(${starts}::timestamptz[]) AS start`;
   }
 
@@ -286,10 +286,10 @@ describe("a retention class no property keeps", () => {
       VALUES (1, 1, 1, 100, 'loc:x', 't.speed', 'src', 'location', '{}', '{}', 'h', 'bulk', 'quantity',
         '2026-10-01T08:00:00Z', '2026-10-01T08:00:00Z')`;
     await sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_num)
-      VALUES (100, 7, '2026-10-01T08:00:00Z', now(), now(), 'live', 'mean', 90),
-             (1, 7, '2026-09-30T08:00:00Z', now(), now(), 'live', 'mean', 90)`;
+      VALUES (1, 100, 7, '2026-10-01T08:00:00Z', now(), now(), 'live', 'mean', 90),
+             (1, 1, 7, '2026-09-30T08:00:00Z', now(), now(), 'live', 'mean', 90)`;
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-10-01T06:00:00Z')`;
     const drop = () => dropExpiredObservationPartitions(sql, { now: NOW, registry: production });
@@ -340,9 +340,9 @@ describe("analysis of closed partitions", () => {
     const expected = (await changed()) + n;
     await sql.begin(async (tx) => {
       await tx`
-        INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+        INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
           fetched_at, recorded_at, temporality, aggregation, value_num)
-        SELECT g, 9, ${new Date(at).toISOString()}::timestamptz, now(), now(), 'live', 'mean', 42
+        SELECT 1, g, 9, ${new Date(at).toISOString()}::timestamptz, now(), now(), 'live', 'mean', 42
           FROM generate_series(1, ${n}) g`;
       await tx`SELECT pg_stat_force_next_flush()`;
     });
@@ -479,9 +479,9 @@ describe("days cut into hours", () => {
       })),
     );
     const readings = await own.sql<{ partition: string }[]>`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_num)
-      SELECT 900001, 1, at, now(), now(), 'live', 'mean', 42
+      SELECT 1, 900001, 1, at, now(), now(), 'live', 'mean', 42
         FROM generate_series('2026-09-30T00:00:00Z'::timestamptz, '2026-10-03T23:59:00Z', '30 min') at
       RETURNING tableoid::regclass::text AS partition`;
     expect(readings).toHaveLength(4 * 48);
@@ -497,9 +497,9 @@ describe("days cut into hours", () => {
         LEFT JOIN pg_constraint k ON k.conrelid = t.relid AND k.contype = 'p'`;
     expect(keys).toEqual({ missing: 0 });
     const insert = () => own.sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_num)
-      VALUES (900002, 1, '2026-10-01T10:59:59Z', now(), now(), 'live', 'mean', 42)`;
+      VALUES (1, 900002, 1, '2026-10-01T10:59:59Z', now(), now(), 'live', 'mean', 42)`;
     await insert();
     await expect(insert()).rejects.toMatchObject({ code: "23505" });
     await removeHistory(own.sql, ["900002"]);
@@ -562,9 +562,9 @@ describe("days cut into hours", () => {
     const before = (await days()).length;
     await own.sql.begin(async (writer) => {
       await writer`
-        INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+        INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
           fetched_at, recorded_at, temporality, aggregation, value_num)
-        VALUES (900003, 1, '2026-10-04T10:00:00Z', now(), now(), 'live', 'mean', 42)`;
+        VALUES (1, 900003, 1, '2026-10-04T10:00:00Z', now(), now(), 'live', 'mean', 42)`;
       const other = postgres(own.url, { max: 1, connection: { lock_timeout: 2_000 } });
       try {
         const created = await ensureObservationPartitions(other, {
@@ -585,9 +585,9 @@ describe("days cut into hours", () => {
       await own.sql.unsafe(`ALTER TABLE conditions.${hour(h)} SET (autovacuum_enabled = false)`);
     }
     await own.sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_num)
-      SELECT g, 1, at::timestamptz, now(), now(), 'live', 'mean', 42
+      SELECT 1, g, 1, at::timestamptz, now(), now(), 'live', 'mean', 42
         FROM generate_series(1, 500) g,
              unnest(ARRAY['2026-10-04T11:30:00Z', '2026-10-04T12:30:00Z']) at`;
     const analyzed = await analyzeClosedObservationPartitions(own.sql, {
@@ -608,14 +608,14 @@ describe("deleting whole series", () => {
     // 7101 changed class twice, its readings in three classes, one of them
     // keep-everything; 7103's property keeps no history any more.
     await sql`
-      INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+      INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
         fetched_at, recorded_at, temporality, aggregation, value_num)
-      VALUES (7101, 3, ${start}, now(), now(), 'live', 'mean', 1),
-             (7101, 3, ${start}::timestamptz + interval '1 minute', now(), now(), 'live', 'mean', 2),
-             (7101, 5, ${start}, now(), now(), 'live', 'mean', 3),
-             (7101, 0, ${start}, now(), now(), 'live', 'mean', 4),
-             (7103, 2, ${start}, now(), now(), 'live', 'mean', 5),
-             (7102, 3, ${start}, now(), now(), 'live', 'mean', 6)`;
+      VALUES (1, 7101, 3, ${start}, now(), now(), 'live', 'mean', 1),
+             (1, 7101, 3, ${start}::timestamptz + interval '1 minute', now(), now(), 'live', 'mean', 2),
+             (1, 7101, 5, ${start}, now(), now(), 'live', 'mean', 3),
+             (1, 7101, 0, ${start}, now(), now(), 'live', 'mean', 4),
+             (1, 7103, 2, ${start}, now(), now(), 'live', 'mean', 5),
+             (1, 7102, 3, ${start}, now(), now(), 'live', 'mean', 6)`;
     expect(await removeHistory(sql, ["7101", "7103"])).toBe(5);
     expect(
       await sql`SELECT series_id::int AS series, retention_days AS days
@@ -632,9 +632,9 @@ it("rechecks an apparently empty day after a pending insert commits before the d
     let dropping: Promise<string[]> | undefined;
     await own.sql.begin(async (tx) => {
       await tx`
-        INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+        INSERT INTO conditions.observation (descriptor_id, series_id, retention_days, phenomenon_start,
           fetched_at, recorded_at, temporality, aggregation, value_num)
-        VALUES (7, 2, '2026-09-29T10:00:00Z', now(), now(), 'live', 'mean', 42)`;
+        VALUES (1, 7, 2, '2026-09-29T10:00:00Z', now(), now(), 'live', 'mean', 42)`;
       dropping = dropExpiredObservationPartitions(own.sql, {
         now: new Date("2026-10-02T03:00:00Z"),
         registry,
