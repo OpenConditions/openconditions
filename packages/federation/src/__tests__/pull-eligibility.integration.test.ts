@@ -101,3 +101,70 @@ describe("a record asked for by its position", () => {
     expect(page.gone).toEqual(places.slice(0, 2));
   });
 });
+
+describe("the two sides of an ordered event", () => {
+  it("reports gaps without identifying a derived record after permission narrows", async () => {
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [derived("private"), closure("direct", clock.now)],
+    });
+    clock.advance(10);
+    await poll(publisher, EVENTS, clock.now, {
+      situations: [{ ...derived("private"), headline: [{ lang: "en", text: "changed" }] }],
+    });
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [] });
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
+    const pages = await exchange.events(EVENTS);
+    expect(JSON.stringify(pages)).not.toContain("private");
+    expect(
+      pages.flatMap((page) => page.events.map((event) => [event.operation, event.id])),
+    ).toEqual([
+      ["create", `oc:situation:${EVENTS}:direct`],
+      ["delete", `oc:situation:${EVENTS}:direct`],
+    ]);
+    expect(pages.flatMap((page) => page.gaps.map((gap) => gap.reason))).toEqual([
+      "unproven",
+      "unproven",
+      "unproven",
+    ]);
+  });
+
+  it("proves prior membership from the line when its box overlaps the grant", async () => {
+    const around = [
+      [4, 52],
+      [4, 53],
+      [6, 53],
+    ];
+    const through = [
+      [4, 52.3],
+      [6, 52.4],
+    ];
+    for (const coordinates of [around, through, around]) {
+      await poll(publisher, EVENTS, clock.advance(10), {
+        situations: [
+          closure("road", clock.now, {
+            location: {
+              geometry: { type: "LineString", coordinates },
+              extent: "linear",
+              geometryOrigin: "source",
+              fuzziness: "exact",
+            },
+          }),
+        ],
+      });
+    }
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [] });
+    await exchange.ask([
+      { source: EVENTS, coverage: { situation: "events" }, area: [4.7, 52.2, 5.1, 52.5] },
+    ]);
+    const pages = await exchange.events(EVENTS);
+    expect(
+      pages.flatMap((page) => page.events.map((event) => [event.operation, event.revision])),
+    ).toEqual([
+      ["create", 2],
+      ["exit", 3],
+    ]);
+    expect(pages.flatMap((page) => page.gaps)).toEqual([]);
+  });
+});
