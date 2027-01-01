@@ -1,8 +1,15 @@
-import { listLatestObservations, listSituations } from "@openconditions/core";
+import {
+  listFeatures,
+  listLatestObservations,
+  listSituations,
+  readCoverage,
+  readGrid,
+} from "@openconditions/core";
 import { publishSources, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
+import { PAGE_BUDGET } from "../publish/index.js";
 import {
   A,
   B,
@@ -12,14 +19,18 @@ import {
   closure,
   EVENTS,
   Exchange,
+  FLOW,
   type Instance,
   PARKING,
+  poll,
   publishCatalogue,
   publisherOf,
   type Rec,
   receiverOf,
   registry,
+  site,
   spaces,
+  speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
 
@@ -200,6 +211,107 @@ describe("a state that does not change", () => {
     await exchange.round();
     expect(await states(b, later(1801))).toEqual([]);
     await sameStates(3);
+  });
+});
+
+describe("the end a poll gives what it carries", () => {
+  it("is taken at once when it comes earlier, a page into a walk that began before", async () => {
+    await accepted(parks(2), { cadenceSec: 3600 });
+    await exchange.ask([parking]);
+    await exchange.round();
+    await accepted([spaces("p0", 1, START), spaces("p1", 2, START)], { cadenceSec: 3600 });
+    const pages: number[] = [];
+    await exchange.check();
+    await exchange.walk(PARKING, {
+      budget: { ...PAGE_BUDGET, items: 1 },
+      between: async () => {
+        pages.push(pages.length);
+        // The walk goes on while its source is polled more often, and then no more.
+        clock.advance(120);
+        if (pages.length === 1) {
+          await accepted([spaces("p0", 1, START), spaces("p1", 2, START)], { cadenceSec: 120 });
+        }
+      },
+    });
+    expect(pages.length).toBeGreaterThan(0);
+    await sameStates(2);
+  });
+
+  it("counts for lists, grids and coverage alike, here as there", async () => {
+    await accepted(parks(3));
+    await exchange.ask([parking]);
+    await exchange.round();
+    const counted = async (instance: Instance, at: string) => {
+      const db = reader(instance) as never;
+      const grid = await readGrid(db, {
+        scope: "public",
+        property: "parking.available",
+        bbox: [8, 48, 9, 50],
+        cellDeg: 1,
+        since: new Date(START),
+        at: new Date(at),
+      });
+      const coverage = await readCoverage(db, { scope: "public", at: new Date(at) });
+      return {
+        listed: (await states(instance, at)).length,
+        grid: grid.cells.reduce((sum, [, , count]) => sum + count, 0),
+        covered: coverage.reduce((sum, { records }) => sum + records, 0),
+      };
+    };
+    for (const [sec, n] of [
+      [1799, 3],
+      [1801, 0],
+    ] as const) {
+      const all = { listed: n, grid: n, covered: n };
+      expect(await counted(a, later(sec)), `there, ${sec} s later`).toEqual(all);
+      expect(await counted(b, later(sec)), `here, ${sec} s later`).toEqual(all);
+    }
+  });
+
+  it("is of the parts that answered: a poll of the live states alone carries no catalogue", async () => {
+    const flow: Selection = {
+      source: FLOW,
+      coverage: { feature: "current", observation: "current" },
+      properties: ["traffic.speed"],
+    };
+    await poll(a, FLOW, clock.now, {
+      features: [site("s1", clock.now)],
+      observations: [speed("s1", 80, clock.now)],
+    });
+    await exchange.ask([flow]);
+    await exchange.round();
+    const whole = clock.now;
+    clock.advance(3000);
+    await poll(
+      a,
+      FLOW,
+      clock.now,
+      { observations: [speed("s1", 81, clock.now)] },
+      { complete: false },
+    );
+    await a.sql`UPDATE conditions.source_status SET accepted_records_at = ${whole} WHERE source = ${FLOW}`;
+    await exchange.round();
+    const sites = async (instance: Instance, at: string) =>
+      (
+        await listFeatures(
+          reader(instance) as never,
+          {
+            scope: "public",
+            at: new Date(at),
+            limit: 10,
+          } as never,
+        )
+      ).records.length;
+    for (const [sec, features, readings] of [
+      [599, 1, 1],
+      [601, 0, 1],
+      [1801, 0, 0],
+    ] as const) {
+      for (const instance of [a, b]) {
+        expect(await sites(instance, later(sec)), `${instance.id} ${sec}`).toBe(features);
+        expect(await states(instance, later(sec)), `${instance.id} ${sec}`).toHaveLength(readings);
+      }
+    }
   });
 });
 

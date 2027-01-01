@@ -695,6 +695,11 @@ describe("features poll with a slow endpoint", () => {
     ]);
     expect(await h.prices()).toEqual(["1.800"]);
     expect(h.roles.lastFetchedAt).toEqual({ sites: T0, status: T0 + DAY });
+    // The poll speaks for what answered: the catalogue it used is a day old, and stands no longer for it.
+    const [carried] = await sql<{ records: Date; offers: Date }[]>`
+      SELECT records_until AS records, offers_until AS offers
+        FROM conditions.source_evidence WHERE source = ${h.feed.id}`;
+    expect(carried?.records.toISOString()).toBe(at(2 * DAY));
     expect((await h.lastAttempt()).error).toMatch(/^sites: .*ECONNRESET.* \(held payload used\)$/);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]).toContainEqual({ feed: h.feed.id, role: "sites" });

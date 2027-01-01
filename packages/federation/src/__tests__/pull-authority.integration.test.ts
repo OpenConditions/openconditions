@@ -3,6 +3,7 @@ import {
   publishSources,
   reconcileFederation,
   rollupObservations,
+  syncEventPublication,
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
@@ -11,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
 import { ensureJournalEpoch, readOutbox } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
-import { requestGrants } from "../publish/index.js";
+import { readProducts, requestGrants } from "../publish/index.js";
 import {
   reclaimReceived,
   suspectedOverlaps,
@@ -516,6 +517,34 @@ describe("the grant", () => {
       "use_unsupported",
       "events_not_journalled",
       "unknown_source",
+    ]);
+  });
+
+  it("gives the events of the sources its operator chose, and of no other of the class", async () => {
+    await syncEventPublication(a.sql, [
+      { recordClass: "situation", sourceId: EVENTS },
+      { recordClass: "feature", sourceId: PARKING },
+    ]);
+    await poll(a, EVENTS, clock.now, { situations: [closure("x", clock.now)] });
+    await poll(a, FLOW, clock.now, { features: [site("s1", clock.now)] }, { complete: false });
+    const outcomes = await exchange.ask([
+      HISTORY,
+      { source: FLOW, coverage: { feature: "events" } },
+      { source: FLOW, coverage: { feature: "current" } },
+    ]);
+    expect(outcomes.map((o) => (o.status === "refused" ? o.reason : o.status))).toEqual([
+      "taken",
+      "events_not_journalled",
+      "taken",
+    ]);
+    // What was not chosen is journalled for nobody, the public journal included.
+    const journalled = await a.sql`SELECT DISTINCT source_id FROM conditions.federation_outbox`;
+    expect(journalled).toEqual([{ source_id: EVENTS }]);
+    const { products } = await readProducts(exchange.publisher, B, undefined);
+    expect(products.map((p) => [p.source, p.events])).toEqual([
+      [PARKING, []],
+      [EVENTS, ["situation"]],
+      [FLOW, []],
     ]);
   });
 
