@@ -1,3 +1,4 @@
+import { switchAuthority } from "@openconditions/federation";
 import { readInstanceRevision } from "@openconditions/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Adoption } from "../authority/lease.js";
@@ -83,6 +84,35 @@ describe("a process that follows the instance", () => {
       ["take", IRVE],
     ]);
     expect(heavy.steps).toEqual([["take", MINETUR]]);
+  });
+
+  it("leaves a source to the peer that speaks for it, and schedules it again once it is this instance's own", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const process = await following();
+    const choose = (origin: string | null) =>
+      switchAuthority(t.sql, {
+        sourceId: IRVE,
+        origin,
+        by: "test",
+        now: new Date().toISOString(),
+      });
+    await choose("peer.example.org");
+    await process.renewed();
+    expect(process.steps).toEqual([
+      ["retire", IRVE],
+      ["take", MINETUR],
+    ]);
+    expect(process.view().plan.decisions.get(IRVE)?.state).toBe("received");
+
+    // The choice outlasts every other decision about the instance.
+    await t.approve(GEONET);
+    await process.renewed();
+    expect(process.steps.at(-1)).toEqual(["take", MINETUR, GEONET]);
+
+    await choose(null);
+    await process.renewed();
+    expect(process.steps.at(-1)).toEqual(["take", MINETUR, IRVE, GEONET]);
   });
 
   it("does not say it adopted what it could not read, and ends withdrawn work all the same", async () => {
