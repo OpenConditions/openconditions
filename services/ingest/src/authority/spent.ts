@@ -39,7 +39,7 @@ export function spentBy(permit: WorkPermit): Spent {
 }
 
 /** One slower endpoint, including every page, token and retry made while loading it. */
-export interface SlowTransfer {
+interface SlowTransfer {
   cadenceSec: number;
   requests: number;
   bytes: number;

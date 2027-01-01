@@ -664,7 +664,7 @@ export const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): 
 });
 
 /** Has a grant read whole again, what it holds shown meanwhile: every stretch of it is compared as it comes. */
-export async function readWhole(tx: Tx, ref: number): Promise<void> {
+async function readWhole(tx: Tx, ref: number): Promise<void> {
   await tx`
     UPDATE conditions.peer_grant SET walk = ${tx.json(newWalk(null) as never)}
      WHERE ref = ${ref} AND state <> 'closed'`;
