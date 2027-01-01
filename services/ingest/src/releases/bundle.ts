@@ -200,5 +200,5 @@ export async function decodeBundle(source: AsyncIterable<Uint8Array>): Promise<B
   }
 }
 
-export const readBundleFile = (path: string): Promise<Bundle> =>
-  decodeBundle(createReadStream(path));
+export const readBundleFile = (path: string, signal?: AbortSignal): Promise<Bundle> =>
+  decodeBundle(createReadStream(path, { signal }));

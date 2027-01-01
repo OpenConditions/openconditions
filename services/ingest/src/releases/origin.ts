@@ -35,7 +35,7 @@ export function releaseOrigin(env: NodeJS.ProcessEnv = process.env): {
  */
 export async function downloadBundle(
   env: NodeJS.ProcessEnv = process.env,
-  deps: { fetch?: typeof fetch; lookup?: LookupFn } = {},
+  deps: { fetch?: typeof fetch; lookup?: LookupFn; signal?: AbortSignal } = {},
 ): Promise<Bundle> {
   const { url, hosts } = releaseOrigin(env);
   const download = guardedFetch(
@@ -52,7 +52,10 @@ export async function downloadBundle(
     {},
     deps.lookup,
   );
-  const response = await download(url, { headers: { "user-agent": "openconditions" } });
+  const response = await download(url, {
+    ...(deps.signal ? { signal: deps.signal } : {}),
+    headers: { "user-agent": "openconditions" },
+  });
   if (!response.ok || response.body === null) {
     await response.body?.cancel().catch(() => {});
     throw new Error(`${hosts[0]} answered HTTP ${response.status}`);

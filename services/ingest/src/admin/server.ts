@@ -18,7 +18,7 @@ import { clientKey, RateLimiter } from "../rate-limit.js";
 import { MAX_BUNDLE_BYTES } from "../releases/bundle.js";
 import { UntrustedRelease } from "../releases/trust.js";
 import { Attempts } from "./attempts.js";
-import { decisionSchema } from "./contract.js";
+import { decisionSchema, intakeSchema } from "./contract.js";
 import { adminApiDocument, INSTANCE_HEADER } from "./openapi.js";
 import { ADMIN_BASE, ADMIN_ROUTES, type AdminRoute, apiActor, NotFound } from "./routes.js";
 
@@ -138,7 +138,9 @@ async function withFile<T>(body: AsyncIterable<Uint8Array>, use: (path: string) 
     );
     return await use(path);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true }).catch(() =>
+      coreLog.warn("[admin] could not remove temporary import"),
+    );
   }
 }
 
@@ -215,7 +217,7 @@ export function createAdminServer({
       method: route.method,
       url: `${ADMIN_BASE}${route.path.replace(/\{(\w+)\}/g, ":$1")}`,
       bodyLimit: route.file ? MAX_BUNDLE_BYTES : (route.bodyLimit ?? BODY_BYTES),
-      handler: async (req) => {
+      handler: async (req, reply) => {
         const given = {
           params: parsed(route.params, req.params, "path") as never,
           query: parsed(route.query, req.query, "query") as never,
@@ -224,28 +226,42 @@ export function createAdminServer({
         const { actor } = { ...(given.query as Partial<Actor>), ...(given.body as Partial<Actor>) };
         // On one line, whatever the name holds.
         if (actor !== undefined) actors.set(req, apiActor(actor).replace(/[\p{C}\p{Z}]+/gu, " "));
-        const answer = (file: string) =>
-          attempts.run(namesOf(given), async () => {
-            const { request } = { ...(given.query as object), ...(given.body as object) } as Actor;
-            const earlier =
-              route.response === decisionSchema && request !== undefined
-                ? await operations.requested(request)
-                : undefined;
-            return described(
-              route,
-              earlier ?? (await route.run(operations, { ...given, file }, attempts)),
-            );
-          });
-        if (!route.file) return answer("");
-        const body = req.body as AsyncIterable<Uint8Array> | undefined;
-        if (body === undefined) throw new Refused(400, "malformed", "the body is the bundle");
-        if (importing) throw new Refused(409, "busy", "another bundle is being taken in");
-        importing = true;
-        try {
-          return await withFile(body, answer);
-        } finally {
-          importing = false;
-        }
+        return attempts.run(namesOf(given), async () => {
+          const { request } = { ...(given.query as object), ...(given.body as object) } as Actor;
+          const earlier =
+            route.response === decisionSchema && request !== undefined
+              ? await operations.requested(request)
+              : undefined;
+          if (earlier) return described(route, earlier);
+          if (route.response !== intakeSchema) {
+            return described(route, await route.run(operations, { ...given, file: "" }, attempts));
+          }
+          // The upload and the online check can each consume the entire bundle
+          // budget. Reserve it before reading either, including the upload body.
+          if (importing) throw new Refused(409, "busy", "another bundle is being taken in");
+          importing = true;
+          const controller = new AbortController();
+          const cancel = () => controller.abort();
+          reply.raw.once("close", cancel);
+          try {
+            const answer = async (file: string) =>
+              described(
+                route,
+                await route.run(
+                  operations,
+                  { ...given, file, signal: controller.signal },
+                  attempts,
+                ),
+              );
+            if (!route.file) return await answer("");
+            const body = req.body as AsyncIterable<Uint8Array> | undefined;
+            if (body === undefined) throw new Refused(400, "malformed", "the body is the bundle");
+            return await withFile(body, answer);
+          } finally {
+            reply.raw.off("close", cancel);
+            importing = false;
+          }
+        });
       },
       errorHandler: (error, _req, reply) => {
         const { status, kind, message } = refusalOf(error, route);

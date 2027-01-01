@@ -74,7 +74,13 @@ export interface AdminRoute<
   response: R;
   run: (
     operations: InstanceOperations,
-    given: { params: Parsed<P>; query: Parsed<Q>; body: Parsed<B>; file: string },
+    given: {
+      params: Parsed<P>;
+      query: Parsed<Q>;
+      body: Parsed<B>;
+      file: string;
+      signal?: AbortSignal;
+    },
     attempts: Attempts,
   ) => Promise<z.input<R>>;
 }
@@ -149,7 +155,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     body: whoSchema,
     failure: 502,
     response: intakeSchema,
-    run: (operations, { body }) => operations.check(recorded(body)),
+    run: (operations, { body, signal }) => operations.check(recorded(body), signal),
   }),
   route({
     method: "POST",
@@ -160,7 +166,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     file: true,
     failure: 422,
     response: intakeSchema,
-    run: (operations, { query, file }) => operations.import(file, recorded(query)),
+    run: (operations, { query, file, signal }) => operations.import(file, recorded(query), signal),
   }),
   route({
     method: "POST",

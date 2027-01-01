@@ -109,18 +109,18 @@ export class InstanceOperations {
    * Asks the publisher's fixed origin what it offers and takes that in: staged,
    * never installed. This is the only operation that leaves the host.
    */
-  async check(who: Actor): Promise<Intake> {
+  async check(who: Actor, signal?: AbortSignal): Promise<Intake> {
     const prior = await previousIntake(this.ctx.sql, who);
     if (prior) return prior;
     await requireTrustRoot(this.ctx);
-    return takeBundle(this.ctx, await downloadBundle(this.ctx.env), who);
+    return takeBundle(this.ctx, await downloadBundle(this.ctx.env, signal ? { signal } : {}), who);
   }
 
   /** Takes in a bundle that came as a file. */
-  async import(bundle: string | Bundle, who: Actor): Promise<Intake> {
+  async import(bundle: string | Bundle, who: Actor, signal?: AbortSignal): Promise<Intake> {
     const prior = await previousIntake(this.ctx.sql, who);
     if (prior) return prior;
-    const opened = typeof bundle === "string" ? await readBundleFile(bundle) : bundle;
+    const opened = typeof bundle === "string" ? await readBundleFile(bundle, signal) : bundle;
     return takeBundle(this.ctx, opened, who);
   }
 
