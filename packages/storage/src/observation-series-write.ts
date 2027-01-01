@@ -56,7 +56,6 @@ export interface SeriesWrite {
   /** What earlier polls left in the series' rows, when the write keeps such a cache. */
   cache: LatestCacheWrite | undefined;
   restates: RestatesDigest;
-  frontiers: Map<string, number>;
   counts: ObservationCounts;
   /** Ends the stage under way (`readings/<stage>`). */
   lap: (stage: string) => void;
@@ -68,7 +67,7 @@ export async function writeSeries(
   write: SeriesWrite,
   slice: readonly (readonly [string, PendingSeries])[],
 ): Promise<void> {
-  const { publication, sourceId, ctx, rejected, seal, cache, frontiers, counts, lap } = write;
+  const { publication, sourceId, ctx, rejected, seal, cache, counts, lap } = write;
   const { hash: hashOf, receipts } = write;
   const { tx } = publication;
   const now = Date.parse(ctx.now);
@@ -246,8 +245,6 @@ export async function writeSeries(
       ctx.keepsHistory === false || (component && property.retention?.componentHistory === false)
         ? undefined
         : retentionDaysOf(property);
-    const rollupPeriod = property.retention?.rollup?.period;
-    const frontier = rollupPeriod === undefined ? undefined : frontiers.get(rollupPeriod);
     for (const record of records) {
       const effective = effectiveFrom(record);
       const current = prev === undefined || Date.parse(effective) >= prev.effective_from.getTime();
@@ -271,7 +268,6 @@ export async function writeSeries(
         (changed || creditChanged || !property.retention?.changeOnly)
       ) {
         if (covers(retentionDays, startOf(record))) {
-          if (frontier !== undefined && startOf(record) < frontier) counts.pastRollup++;
           const row = {
             retention_days: retentionDays,
             // Poll attempts outlive finite history only; a keep-everything row

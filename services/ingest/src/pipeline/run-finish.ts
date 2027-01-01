@@ -432,7 +432,7 @@ async function finishFlowPoll(
 
   const { pastRollup } = summary.observations;
   if (pastRollup > 0) {
-    coreLog.warn(`[ingest] ${src.id}: ${pastRollup} reading(s) arrived after their rollup closed`);
+    coreLog.warn(`[ingest] ${src.id}: refused ${pastRollup} reading(s) after their rollup closed`);
   }
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;

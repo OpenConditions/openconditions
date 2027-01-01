@@ -624,3 +624,36 @@ describe("deleting whole series", () => {
     expect(await removeHistory(sql, [])).toBe(0);
   });
 });
+
+it("rechecks an apparently empty day after a pending insert commits before the drop", async () => {
+  const own = await createTestDatabase();
+  try {
+    await ensureObservationPartitions(own.sql, { classes: [daily(2)], now: NOW, aheadDays: 0 });
+    let dropping: Promise<string[]> | undefined;
+    await own.sql.begin(async (tx) => {
+      await tx`
+        INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
+          fetched_at, recorded_at, temporality, aggregation, value_num)
+        VALUES (7, 2, '2026-09-29T10:00:00Z', now(), now(), 'live', 'mean', 42)`;
+      dropping = dropExpiredObservationPartitions(own.sql, {
+        now: new Date("2026-10-02T03:00:00Z"),
+        registry,
+      });
+      await expect
+        .poll(
+          async () =>
+            (
+              await own.sql`
+        SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`
+            ).length,
+        )
+        .toBe(1);
+    });
+    expect(await dropping).not.toContain("observation_r2_d20260929");
+    expect(await own.sql`SELECT value_num FROM conditions.observation`).toEqual([
+      { value_num: 42 },
+    ]);
+  } finally {
+    await own.close();
+  }
+});
