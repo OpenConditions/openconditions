@@ -1,4 +1,9 @@
-import { listSituations, type QueryRunner, readReceivedRecord } from "@openconditions/core";
+import {
+  listSituations,
+  type QueryRunner,
+  readGrid,
+  readReceivedRecord,
+} from "@openconditions/core";
 import { holdRestored, releaseHold } from "@openconditions/core/server";
 import { advanceInstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import { setPermissions } from "@openconditions/test-database";
@@ -23,6 +28,8 @@ import {
   publisherOf,
   receiverOf,
   shown,
+  site,
+  speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
 
@@ -96,6 +103,53 @@ it.each([EVENTS, FLOW])(
     );
   },
 );
+
+it("keeps a permitted reading while an alias forbids deriving a grid or sharing it", async () => {
+  await publishCatalogue(b);
+  await poll(a, FLOW, start, {
+    features: [site("one", start)],
+    observations: [speed("one", 30, start)],
+  });
+  const selection: Selection = {
+    source: FLOW,
+    properties: ["traffic.speed"],
+    coverage: { observation: "current" },
+  };
+  const receive = async () => {
+    await exchange.ask([{ selection, aliases: [EVENTS] }]);
+    await exchange.walk(FLOW);
+  };
+  const grid = async () =>
+    (
+      await readGrid(reader, {
+        scope: "operator",
+        property: "traffic.speed",
+        cellDeg: 0.1,
+        bbox: [4.7, 52.2, 5.1, 52.5],
+        since: new Date(start),
+        at: new Date(start),
+      })
+    ).cells;
+  await receive();
+  expect(await grid()).toHaveLength(1);
+  await setPermissions(b.sql, EVENTS, { derive: "no", redistribute: "no" });
+  await receive();
+  expect((await shown(b, "observation", start)).size).toBe(1);
+  expect(await grid()).toEqual([]);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_readings(${start},'display','share')`).toEqual(
+    [],
+  );
+});
+
+it("checks retention for event history separately from current display", async () => {
+  await publishCatalogue(b);
+  await setPermissions(b.sql, FLOW, { retain: "no" });
+  await exchange.ask([{ selection: history, aliases: [FLOW] }]);
+  await exchange.walk(EVENTS);
+  await exchange.events(EVENTS);
+  expect((await visible()).size).toBe(1);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
+});
 
 it.each(["block", "alias policy", "restore", "journal"] as const)(
   "requires a new grant and baseline after %s, even for the same remote epoch",
