@@ -58,6 +58,8 @@ Catalogue changes can require a background reconciliation. A source that becomes
 
 `observation_latest` keeps one current reading per subject, property, qualifiers and source. Its series ID stays stable when the reading changes. Each raw sample in `observation` refers to the version of the subject, location and publisher details in `observation_descriptor` that came with that reading. If a station moves, earlier samples keep their original coordinates and credits.
 
+Use whole milliseconds for observation instants, interval boundaries and forecast issue times. Ingest rejects finer times because two distinct readings could otherwise share an ID. Extra trailing zeroes are fine. For example, `.123000` and `.123` represent the same fraction of a second.
+
 The [registry](registry.md) decides which readings have history. `changeOnly` suppresses duplicate results. `latestOnly` keeps no history. A reading can have both policies and stay valid while its source continues to poll. Transient detections such as `fire.frp` disappear at expiry. On-demand and fused readings have no series history.
 
 In the production registry only `traffic.speed` retains history. Site speeds keep one day of raw readings. Lane and vehicle-class components only keep the latest. Hourly summaries retain count, range, mean and a 2 km/h histogram for 35 days by default. The daily retention setting applies only to properties configured for daily summaries.
@@ -70,7 +72,9 @@ Ingest drops a day of raw readings only after retention expires and the rollup h
 
 Use [the series API](api.md) to check what a client can read. Pass `next` back as `cursor` with the same query. Each page keeps the first page's resolution, even when the start of the range has aged out of raw history. Retention still applies at the time of each request, so a later page can be empty. A request for unsupported history returns HTTP 400.
 
-Every five minutes the sweep checks a batch of series, descriptors and credit receipts. An expired bulk reading or a speed series whose site has disappeared can be removed after the [history window](#revisions-and-lifecycle) once its samples, summaries and dependent measurements are gone. The sweep keeps descriptors while raw readings refer to them and keeps receipts used by current readings, descriptors, summaries, baselines or road profiles.
+A missing reading leaves a channel in place. If a complete flow poll reports a site and removes a channel from its inventory, ingest expires the channel's last reading unless the publisher gave it a deadline or the reading is still in the future. A partial poll cannot establish that a channel has gone.
+
+Every five minutes the sweep checks a batch of series, descriptors and credit receipts. An expired bulk reading, a speed series whose site has disappeared or a volume or occupancy channel at a vanished site can be removed after the [history window](#revisions-and-lifecycle) once its samples, summaries and dependent measurements are gone. The sweep keeps descriptors while raw readings refer to them and keeps receipts used by current readings, descriptors, summaries, baselines or road profiles.
 
 ### Speeds on road segments
 
@@ -78,7 +82,11 @@ Every five minutes ingest derives the speeds for maps and routing from the lates
 
 ### Write batches
 
-For a complete flow poll with stable IDs, ingest checks how many series the feed still reports for each property. If at least two new series replace more than half of the stored series for a property, ingest holds back the publication. Check the new and retained counts in the error against the publisher's station list. Repeating the same poll won't approve the change. Set [`renewsIds`](adding-feeds.md#updates-and-withdrawals) only if the publisher routinely assigns new IDs. Earlier readings still expire on schedule.
+Ingest checks each flow property separately for sites and their channels. For stable IDs it holds back a complete poll when at least two new series replace more than half of the previous population. The same check applies to replacements across the current UTC hour and the previous 24 hours, using the first complete inventory as the reference. Forecasts are excluded.
+
+The same period also limits new series to the reference count or two, whichever is greater. Ingest allows up to four revisions of the whole population and up to four times the first complete poll's metadata bytes, with a minimum byte allowance of 1 MiB per source. Partial polls count towards these limits. Before the first complete inventory, ingest uses the first counts available in the window. Adding series cannot take the source above the observation limit below.
+
+If ingest holds back a poll, check `observation_turnover` and compare the new and retained counts in the error with the publisher's station list. Repeating the same poll won't approve a mass rename. Set [`renewsIds`](adding-feeds.md#updates-and-withdrawals) only if the publisher routinely assigns new IDs. Earlier readings still expire on schedule.
 
 A poll can contain up to 100,000 records of a class and, by default, one million observations. An over-limit poll leaves the previous publication intact. [Write batch size](configuration.md) limits rows per bulk statement inside the transaction. Lower it on each affected process if large records exhaust PostgreSQL memory. Check that the poll still fits its interval. The setting doesn't bound bytes, index work or statements that send only IDs.
 

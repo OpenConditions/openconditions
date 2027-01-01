@@ -28,7 +28,11 @@ Where links overlap, the service splits the line at their endpoints and averages
 
 By default the primary derives profiles after the [scheduled road rebuild](configuration.md). Use `GET /segments/profiles.json?coverage=1` for historical speeds on measured stretches. The plain URL returns whole directed ways. The coverage view requires a positive free-flow speed. It adds `from_fraction`, `to_fraction` and `geometry` to partial profiles. The geometry is a list of longitude and latitude pairs in travel order. Match that line to the routing graph before applying the profile. A way ID alone can cover several edges.
 
-Read `hourly` from Sunday at midnight in the region's local time. Each of the 168 entries gives the median speed in km/h for that hour of the week. A null means there were fewer than 20 samples. The service keeps samples and contributor permissions separate for each stretch. A restricted hour withholds that stretch from the public response. When a site moves, the next derivation drops the history before the move and any hour shared by both locations. Point counters and reconstructed journey times do not supply historical speeds.
+If the response is empty, check that the graph is ready and that the primary finished deriving profiles for that graph. Both URLs withhold profiles while the graph is rebuilding or if `SEGMENT_REGIONS` differs from the active graph, including a change to a region's time zone.
+
+Read `hourly` from Sunday at midnight in the region's local time. Each of the 168 entries gives the median speed in km/h for that hour of the week. A null means there were fewer than 20 samples. The service keeps samples and contributor permissions separate for each stretch. A restricted hour withholds that stretch from the public response. When a site moves, the next derivation drops the history before the move and any hour shared by both locations. An hour also drops out if any sample came from a different location or lacks a recorded location. Point counters and reconstructed journey times do not supply historical speeds.
+
+Each sample counts once. For example, one hour with 12 fast readings outweighs two hours with four slow readings each. A change in polling interval can shift the median. Gaps contribute no samples and both occurrences of a repeated local hour count together. The minimum can come from a single day, even if the readings cover only part of an hour.
 
 ### Read speeds for routing
 
@@ -162,7 +166,7 @@ To stop, unset the variable and restart. The rows leave the routing feed at once
 
 A speed of 40 km/h might be normal for a city street and a queue on a motorway. The service compares the current speed with a free-flow speed for the same site. It uses a publisher's reference speed first, then an estimate from the site's own history, then a nearby OpenStreetMap speed limit if [fallback lookups](configuration.md#roads-and-crowd-reports) are enabled.
 
-The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. A site needs at least 30 moving samples. When a site moves, the estimate excludes earlier hours and any hour that spans the move. The service stops using the estimate when the site changes location or fewer than 30 training samples remain in the window. The separate weekly segment profiles describe typical speeds by local time.
+The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. A site needs at least 30 moving samples. Each counts once, with no minimum duration or number of days. When a site moves, the estimate excludes earlier hours and any hour that spans the move. Every sample in an eligible hour must have the site's current location. The service stops using the estimate when the site changes location or fewer than 30 training samples remain in the window. The separate weekly segment profiles describe typical speeds by local time.
 
 A publisher's declared traffic level takes precedence. Otherwise the ratio of measured to free-flow speed gives the level.
 
