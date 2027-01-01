@@ -72,7 +72,7 @@ function folded(
   return result.records;
 }
 
-/** The stream reads in pages of this size, and holds at most `STREAM_MAX` situations. */
+/** The stream reads in pages of this size, and follows at most `STREAM_MAX` situations. */
 const STREAM_PAGE = 5000;
 const STREAM_MAX = 20_000;
 
@@ -120,12 +120,12 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     return { at, records: folded(reply, q, egress(read.records, scope)), next: read.next };
   }
 
-  /** Every live situation a stream query matches now, as the public egress serves them, up to a cap. */
+  /** Every live situation a stream query matches now, as the public egress serves them; false past the cap. */
   function liveSituations(q: StreamQuery): StreamRequest["read"] {
     return (accept) =>
       ctx.snapshot(async ({ db }) => {
         const at = now();
-        let left = STREAM_MAX;
+        let left = deps.streamMaxSituations ?? STREAM_MAX;
         let cursor: string | null = null;
         do {
           const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
@@ -135,10 +135,11 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
             ...filtersOf(q),
             ...(cursor !== null ? { cursor } : {}),
           });
-          if (!accept(egress(read.records, "public"))) return;
+          if (!accept(egress(read.records, "public"))) return true;
           left -= read.records.length;
           cursor = read.next;
         } while (cursor !== null && left > 0);
+        return cursor === null;
       });
   }
 
@@ -269,29 +270,45 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     if (!q) return reply;
     const client = scopeOf(req) === "operator" ? undefined : clientKey(req);
     const filter = JSON.stringify(filtersOf(q));
+    const busy = (error: string) => reply.status(503).header("Retry-After", "30").send({ error });
     const refused = streams.refusal({ filter, client });
-    if (refused !== undefined) {
-      reply.header("Retry-After", "30");
-      return reply.status(503).send({ error: refused });
-    }
-    reply.hijack();
-    reply.raw.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-      // Later ticks may add sources, so no licence list up front; every
-      // record sent passes the same egress as the collections.
-      "X-Data-License": "public (withheld sources and licences left out)",
+    if (refused !== undefined) return busy(refused);
+    // The answer waits for the first read: only then is it known whether all of
+    // the selection can be followed.
+    return new Promise<FastifyReply>((answered) => {
+      const begin = () => {
+        reply.hijack();
+        answered(reply);
+      };
+      // A client that did not wait for it is answered nothing.
+      reply.raw.once("close", begin);
+      streams.open({
+        filter,
+        client,
+        output: reply.raw,
+        read: liveSituations(q),
+        begin: () => {
+          reply.raw.off("close", begin);
+          begin();
+          reply.raw.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-Accel-Buffering": "no",
+            // Later ticks may add sources, so no licence list up front; every
+            // record sent passes the same egress as the collections.
+            "X-Data-License": "public (withheld sources and licences left out)",
+          });
+        },
+        refuse: ({ reason, message }) => {
+          reply.raw.off("close", begin);
+          answered(
+            reason === "no_room" ? busy(message) : reply.status(413).send({ error: message }),
+          );
+        },
+        onError: (err) => req.log.error(err, "[stream] poll failed"),
+      });
     });
-    streams.open({
-      filter,
-      client,
-      output: reply.raw,
-      read: liveSituations(q),
-      onError: (err) => req.log.error(err, "[stream] poll failed"),
-    });
-    return reply;
   });
 
   app.get("/situations/:id", async (req, reply) => {

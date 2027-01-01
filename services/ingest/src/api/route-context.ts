@@ -171,6 +171,8 @@ export interface ApiRoutesDeps {
   registry: Registry;
   streamPollMs?: number;
   streamMaxConnections?: number;
+  /** The most situations a live stream follows; default 20,000. */
+  streamMaxSituations?: number;
   /** The clock an absent `at` and the series retention read; default the system clock. */
   now?: () => Date;
   /** Absent, no read fetches on-demand sources. */

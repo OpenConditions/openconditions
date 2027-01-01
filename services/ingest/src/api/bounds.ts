@@ -98,7 +98,7 @@ export const ROUTE_BOUNDS: Readonly<Record<string, RouteBound>> = {
   "/stream": {
     cost: 5,
     bounded:
-      "at most 20,000 situations; one snapshot for each filter, read by one poll at a time for all of them",
+      "at most 20,000 situations, else 413; one snapshot for each filter, read by one poll at a time for all of them",
   },
 
   "/features": {

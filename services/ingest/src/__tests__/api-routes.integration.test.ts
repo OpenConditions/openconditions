@@ -387,6 +387,42 @@ describe("GET /traff.xml and /datex2/situations.xml", () => {
 });
 
 describe("GET /stream", () => {
+  it("refuses more than it may follow, and ends one that grows past it without taking anything back", async () => {
+    const streaming = Fastify();
+    registerApiRoutes(streaming, sql, { registry, streamPollMs: 50, streamMaxSituations: 2 });
+    const address = await streaming.listen({ port: 0, host: "127.0.0.1" });
+    const box = "bbox=6.7,51.1,6.9,51.3";
+    try {
+      const write = (...locals: string[]) =>
+        writeSituations(
+          sql,
+          "de-autobahn-events",
+          locals.map((local) => at(local, 6.81, 51.2)),
+        );
+      await write("cap1", "cap2");
+      const res = await fetch(`${address}/stream?${box}`, { signal: AbortSignal.timeout(10_000) });
+      expect(res.headers.get("content-type")).toBe("text/event-stream");
+      const text = res.text();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await write("cap0", "cap1", "cap2");
+      // The connection ends by itself, or this would not.
+      const said = await text;
+      expect(said.match(/^event: \w+/gm)).toEqual([
+        "event: situation",
+        "event: situation",
+        "event: limit",
+      ]);
+      const refused = await fetch(`${address}/stream?${box}`);
+      expect([refused.status, await refused.json()]).toEqual([
+        413,
+        { error: expect.stringContaining("too many situations match") },
+      ]);
+    } finally {
+      await writeSituations(sql, "de-autobahn-events", []);
+      await streaming.close();
+    }
+  }, 15_000);
+
   it("sends the live situations, then what changed and what went", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("s1", 6.81, 51.2), at("s2", 6.82, 51.2)]);
     const streaming = Fastify();

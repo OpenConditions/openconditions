@@ -12,6 +12,22 @@ interface Entry {
   changedAt: number;
 }
 
+/** Why a selection cannot be followed, or no longer. */
+export interface StreamLimit {
+  /** More matches than one stream may hold, or the streams together hold as much as they may now. */
+  reason: "too_many" | "no_room";
+  message: string;
+}
+
+const TOO_MANY: StreamLimit = {
+  reason: "too_many",
+  message: "too many situations match; ask for a smaller area, fewer kinds or one source",
+};
+const NO_ROOM: StreamLimit = {
+  reason: "no_room",
+  message: "the live streams hold as much as they may",
+};
+
 /** A live stream that is asked for. */
 export interface StreamRequest {
   /** What is streamed: requests of the same share one snapshot and its polls. */
@@ -19,8 +35,15 @@ export interface StreamRequest {
   /** Who it counts for; the operator's count for nobody. */
   client: string | undefined;
   output: Writable;
-  /** Read one snapshot in pages, stopping as soon as accept returns false. */
-  read: (accept: (page: readonly Rec[]) => boolean) => Promise<void>;
+  /**
+   * Reads one snapshot in pages, stopping as soon as accept returns false.
+   * Returns false when it stopped by itself before the end.
+   */
+  read: (accept: (page: readonly Rec[]) => boolean) => Promise<boolean>;
+  /** Called once, before anything is written. */
+  begin?: () => void;
+  /** Called instead when nothing was written and nothing will be; the output is the caller's again. */
+  refuse?: (limit: StreamLimit) => void;
   onError: (error: unknown) => void;
 }
 
@@ -40,6 +63,11 @@ export interface RecordStreamsOptions {
  * ping. All streams of one filter go by one {@link Snapshot}, of which each only
  * keeps how far it is: a client that reads slowly holds no copy of anything, and
  * is sent what is current by the time it gets there.
+ *
+ * A `remove` says that a record is gone, so a selection is followed whole or not
+ * at all: one that does not fit is refused, and one that outgrows its place ends
+ * with a `limit` frame. Where all snapshots together are too much, the largest
+ * goes, and never one already followed for the sake of a new one.
  */
 export class RecordStreams {
   readonly #snapshots = new Map<string, Snapshot>();
@@ -71,7 +99,7 @@ export class RecordStreams {
       return `a client may open ${STREAMS_PER_CLIENT} live streams at once`;
     }
     if (!this.#snapshots.has(filter) && this.#bytes() >= this.#mostBytes) {
-      return "the live streams hold as much as they may";
+      return NO_ROOM.message;
     }
     return undefined;
   }
@@ -112,6 +140,31 @@ export class RecordStreams {
     return bytes;
   }
 
+  /** Whether `snapshot` may hold `bytes`, once larger ones than that made room for one that is followed. */
+  #roomFor(snapshot: Snapshot, bytes: number): boolean {
+    while (bytes + this.#bytes(snapshot) > this.#mostBytes) {
+      const [filter, largest] = [...this.#snapshots]
+        .filter(([, other]) => other !== snapshot)
+        .reduce<[string, Snapshot] | []>(
+          (most, other) => ((most[1]?.bytes ?? 0) >= other[1].bytes ? most : other),
+          [],
+        );
+      if (snapshot.polls === 0 || largest === undefined || largest.bytes <= bytes) return false;
+      this.#end(filter as string, largest, NO_ROOM);
+    }
+    return true;
+  }
+
+  /** Ends every stream of a snapshot and lets go of what it holds. */
+  #end(filter: string, snapshot: Snapshot, limit: StreamLimit): void {
+    this.#snapshots.delete(filter);
+    clearTimeout(snapshot.timer);
+    snapshot.entries.clear();
+    snapshot.removed.clear();
+    snapshot.bytes = 0;
+    for (const follower of snapshot.followers) follower.end(limit);
+  }
+
   /** Polls for a snapshot for as long as a stream goes by it. */
   async #follow(filter: string, snapshot: Snapshot): Promise<void> {
     const wanted = () => this.#snapshots.get(filter) === snapshot;
@@ -119,7 +172,10 @@ export class RecordStreams {
       if (!wanted()) return;
       const started = performance.now();
       try {
-        await snapshot.poll(this.#mostBytes - this.#bytes(snapshot), wanted);
+        const limit = await snapshot.poll((bytes) => this.#roomFor(snapshot, bytes), wanted);
+        if (limit !== undefined && wanted()) {
+          this.#end(filter, snapshot, this.#mostBytes < snapshot.asked ? TOO_MANY : limit);
+        }
       } catch (error) {
         for (const follower of snapshot.followers) {
           follower.request.onError(error);
@@ -147,17 +203,27 @@ class Snapshot {
   /** The polls that succeeded. */
   polls = 0;
   bytes = 0;
+  /** What the last poll would have taken, as far as it got. */
+  asked = 0;
   timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly read: StreamRequest["read"]) {}
 
-  /** Takes in what matches now, up to `mostBytes` of it, and tells the streams. */
-  async poll(mostBytes: number, wanted: () => boolean): Promise<void> {
+  /**
+   * Takes in what matches now and tells the streams. Returns what was in the way
+   * where that is not all of it: then nothing is taken in, since what was not
+   * read may hold as well as not.
+   */
+  async poll(
+    roomFor: (bytes: number) => boolean,
+    wanted: () => boolean,
+  ): Promise<StreamLimit | undefined> {
     const at = this.polls + 1;
     const seen = new Set<string>();
     const found: [string, Entry][] = [];
     let bytes = 0;
-    await this.read((page) => {
+    let room = true;
+    const whole = await this.read((page) => {
       if (!wanted()) return false;
       for (const record of page) {
         const id = String(record["id"]);
@@ -172,13 +238,17 @@ class Snapshot {
                 changedAt: at,
               };
         bytes += entry.frame.length;
-        if (bytes > mostBytes) return false;
+        room = roomFor(bytes);
+        if (!room) return false;
         seen.add(id);
         if (entry !== known) found.push([id, entry]);
       }
       return true;
     });
     if (!wanted()) return;
+    this.asked = bytes;
+    if (!room) return NO_ROOM;
+    if (!whole) return TOO_MANY;
     for (const id of this.entries.keys()) {
       if (seen.has(id)) continue;
       this.entries.delete(id);
@@ -202,6 +272,8 @@ class Follower {
   heard = 0;
   readonly client: string | undefined;
   readonly #cancellation = new AbortController();
+  #begun = false;
+  #limit: StreamLimit | undefined;
   #wake: () => void = () => {};
   #ended: () => void = () => {};
 
@@ -229,16 +301,27 @@ class Follower {
     this.#wake();
   }
 
+  /** Has the stream say what is in its way, once it is done with what it is at, and end. */
+  end(limit: StreamLimit): void {
+    this.#limit = limit;
+    this.#wake();
+  }
+
   stop = (): void => {
-    if (this.#closed) return;
+    if (this.#leave()) this.request.output.destroy();
+  };
+
+  /** Lets go of the connection; false when it did already. */
+  #leave(): boolean {
+    if (this.#closed) return false;
     this.#cancellation.abort();
     const { output } = this.request;
     output.off("close", this.stop);
     output.off("error", this.#fail);
-    output.destroy();
     this.#wake();
     this.#ended();
-  };
+    return true;
+  }
 
   #fail = (error: unknown): void => {
     if (this.#closed) return;
@@ -248,13 +331,26 @@ class Follower {
 
   async #run(): Promise<void> {
     while (!this.#closed) {
-      if (this.snapshot.polls > this.heard) await this.#catchUp();
+      if (this.#limit !== undefined) this.#sayLimit(this.#limit);
+      else if (this.snapshot.polls > this.heard) await this.#catchUp();
       else {
         await new Promise<void>((resolve) => {
           this.#wake = resolve;
         });
       }
     }
+  }
+
+  /** What was sent stays as it was sent: nothing is taken back for a limit. */
+  #sayLimit(limit: StreamLimit): void {
+    const { output, refuse } = this.request;
+    if (!this.#leave()) return;
+    if (!this.#begun && refuse !== undefined) {
+      refuse(limit);
+      return;
+    }
+    if (!this.#begun) this.request.begin?.();
+    output.end(sseFrame({ event: "limit", data: limit }));
   }
 
   /** Sends what changed up to the latest poll, and what changes meanwhile the next time. */
@@ -265,6 +361,10 @@ class Follower {
     let sent = 0;
     const isNew = (at: number) => at > from && at <= polls;
     const write = async (frame: string) => {
+      if (!this.#begun) {
+        this.#begun = true;
+        this.request.begin?.();
+      }
       sent += frame.length;
       if (this.request.output.write(frame)) return;
       await this.#drained(this.deadlineMs(sent) - (performance.now() - started));
@@ -278,7 +378,7 @@ class Follower {
       if (this.#closed) return;
       if (isNew(at)) await write(sseFrame({ event: "remove", data: { id } }));
     }
-    if (this.#closed) return;
+    if (this.#closed || this.#limit !== undefined) return;
     if (sent === 0) await write(": ping\n\n");
     this.heard = polls;
   }

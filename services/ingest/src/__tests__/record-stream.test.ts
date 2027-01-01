@@ -38,6 +38,7 @@ const finding = (...polls: (Rec[] | Error)[]) =>
     const found = polls.length > 1 ? polls.shift() : polls[0];
     if (found instanceof Error) throw found;
     accept(found ?? []);
+    return true;
   });
 
 const open: RecordStreams[] = [];
@@ -87,6 +88,7 @@ describe("a stream of records", () => {
     const { output, frames } = writer();
     const read = vi.fn<StreamRequest["read"]>(async (accept) => {
       accept(await first.promise);
+      return true;
     });
     streamsOf().open(request({ output, read }));
     await vi.advanceTimersByTimeAsync(100);
@@ -105,6 +107,7 @@ describe("a stream of records", () => {
     const { output, frames } = writer();
     const read = vi.fn<StreamRequest["read"]>(async (accept) => {
       accept(await pending.promise);
+      return true;
     });
     const streams = streamsOf();
     streams.open(request({ output, read }));
@@ -242,16 +245,100 @@ describe("what all streams may hold", () => {
       situation(`${prefix}${i}`, "h1", { text: "x".repeat(900) }),
     );
 
-  it("bounds each snapshot, and refuses another filter once it is reached", async () => {
-    const streams = streamsOf({ mostBytes: 5_500 });
-    const [one, two] = [writer(), writer()];
+  const limited = (frames: string[]) => frames.filter((f) => f.startsWith("event: limit"));
+  const removed = (frames: string[]) => frames.filter((f) => f.startsWith("event: remove"));
+  const refusing = () => {
+    const connection = { ...writer(), begin: vi.fn(), refuse: vi.fn() };
+    return connection;
+  };
+
+  it("refuses a selection that is more than one stream may follow, before it says anything", async () => {
+    for (const [read, reason] of [
+      [finding(records("a")), "too_many"],
+      // The reader stopped at its own cap: nobody knows what comes after.
+      [vi.fn<StreamRequest["read"]>(async (accept) => !accept([situation("a")])), "too_many"],
+    ] as const) {
+      const streams = streamsOf({ mostBytes: 5_500 });
+      const one = refusing();
+      streams.open(request({ ...one, read }));
+      await settle();
+      expect(one.refuse).toHaveBeenCalledWith(expect.objectContaining({ reason }));
+      expect([one.begin.mock.calls, one.frames, one.output.destroyed]).toEqual([[], [], false]);
+      expect([streams.size, streams.snapshots, vi.getTimerCount()]).toEqual([0, 0, 0]);
+    }
+  });
+
+  it("never takes back what may still hold: a stream that outgrows its place says so and ends", async () => {
+    const live = records("a").slice(0, 5);
+    const read = vi
+      .fn<StreamRequest["read"]>()
+      .mockImplementationOnce(async (accept) => accept(live))
+      // One more, and the cap now leaves out the last one, which still holds.
+      .mockImplementation(async (accept) => {
+        accept([live[0]!, situation("a00"), ...live.slice(1, 4)]);
+        return false;
+      });
+    const streams = streamsOf();
+    const one = { ...writer(), begin: vi.fn(), refuse: vi.fn() };
+    streams.open(request({ ...one, read }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(one.ids()).toHaveLength(5);
+    expect(removed(one.frames)).toEqual([]);
+    expect(limited(one.frames)).toEqual([expect.stringContaining('"reason":"too_many"')]);
+    expect(one.output.writableEnded).toBe(true);
+    expect(one.begin).toHaveBeenCalledTimes(1);
+    expect(one.refuse).not.toHaveBeenCalled();
+    expect([streams.size, streams.snapshots]).toEqual([0, 0]);
+  });
+
+  it("has no room for a new one at the cost of those followed, and asks it to come again", async () => {
+    const streams = streamsOf({ mostBytes: 12_000 });
+    const [one, two] = [writer(), refusing()];
     streams.open(request({ output: one.output, read: finding(records("a")) }));
     await settle();
-    expect(one.ids()).toHaveLength(5);
-    streams.open(request({ output: two.output, read: finding(records("b")), filter: "other" }));
+    streams.open(request({ ...two, read: finding(records("b")), filter: "other" }));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(two.refuse).toHaveBeenCalledWith(expect.objectContaining({ reason: "no_room" }));
+    expect(two.frames).toEqual([]);
+    expect(one.ids()).toHaveLength(10);
+    expect([...removed(one.frames), ...limited(one.frames)]).toEqual([]);
+  });
+
+  it("ends the largest where those followed grow past it, not the one that grew a little", async () => {
+    const streams = streamsOf({ mostBytes: 13_000 });
+    const [small, large] = [writer(), writer()];
+    const few = records("s").slice(0, 2);
+    const longer = [situation("s0", "h2", { text: "x".repeat(2_000) }), few[1]!];
+    streams.open(request({ output: small.output, read: finding(few, longer), filter: "small" }));
     await settle();
-    expect(two.ids()).toHaveLength(0);
-    expect(one.ids()).toHaveLength(5);
+    streams.open(request({ output: large.output, read: finding(records("l")), filter: "large" }));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(small.ids()).toEqual(["s0", "s1", "s0"]);
+    expect([...removed(small.frames), ...limited(small.frames)]).toEqual([]);
+    expect(large.ids()).toHaveLength(10);
+    expect(removed(large.frames)).toEqual([]);
+    expect(limited(large.frames)).toEqual([expect.stringContaining('"reason":"no_room"')]);
+    expect(streams.snapshots).toBe(1);
+  });
+
+  it("tells a slow stream as well, which then has nothing of the selection left to wait for", async () => {
+    const slow = writer(true);
+    const read = vi
+      .fn<StreamRequest["read"]>()
+      .mockImplementationOnce(async (accept) => accept(records("a")))
+      .mockImplementation(async () => false);
+    const streams = streamsOf();
+    streams.open(request({ output: slow.output, read }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(slow.ids()).toEqual(["a0"]);
+    expect(streams.snapshots).toBe(0);
+    for (let i = 0; i < 3; i++) {
+      slow.drain();
+      await settle();
+    }
+    expect(slow.ids()).toEqual(["a0"]);
+    expect(limited(slow.frames)).toHaveLength(1);
+    expect(streams.size).toBe(0);
   });
 
   it("reads for one filter at a time", async () => {
@@ -264,6 +351,7 @@ describe("what all streams may hold", () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         reading--;
         accept([]);
+        return true;
       };
       streams.open(request({ output: writer().output, read, filter: `f${i}` }));
     }

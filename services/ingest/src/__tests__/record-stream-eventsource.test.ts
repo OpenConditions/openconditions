@@ -56,7 +56,7 @@ async function serve(snapshots: Rec[][][]): Promise<{ url: string; requests: Inc
         read += 1;
         // The last snapshot of a connection ends it, so the client reconnects.
         if (read === reads.length) setTimeout(() => stop(), 50);
-        accept(records);
+        return accept(records);
       },
       onError: (error) => {
         throw error;
@@ -117,5 +117,36 @@ describe("public record stream through a WHATWG EventSource client", () => {
     ]);
     expect(requests[0]!.headers["last-event-id"]).toBeUndefined();
     expect(requests[1]!.headers["last-event-id"]).toBe(plain["id"]);
+  });
+
+  it("hears of a limit and stops where the next answer refuses the selection", async () => {
+    let asked = 0;
+    let reads = 0;
+    const server = createServer((_req, res) => {
+      streams.open({
+        filter: `limit-${++asked}`,
+        client: undefined,
+        output: res,
+        // It fits once, and from then on no more.
+        read: async (accept) => accept([plain]) && ++reads === 1,
+        begin: () =>
+          res.writeHead(200, { "Content-Type": "text/event-stream" }).write("retry: 1\n\n"),
+        refuse: ({ message }) => res.writeHead(413).end(message),
+        onError: () => {},
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const source = new EventSource(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/stream`,
+    );
+    sources.push(source);
+    const heard: string[] = [];
+    for (const type of ["situation", "remove", "limit"]) {
+      source.addEventListener(type, ({ data }) => heard.push(`${type} ${JSON.parse(data).reason}`));
+    }
+    await expect.poll(() => source.readyState, { timeout: 5_000 }).toBe(EventSource.CLOSED);
+    expect(heard).toEqual(["situation undefined", "limit too_many"]);
+    expect(asked).toBe(2);
   });
 });
