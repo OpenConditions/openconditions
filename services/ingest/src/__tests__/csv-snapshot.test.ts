@@ -16,9 +16,13 @@ describe("qualified CSV inventory publication", () => {
     ).toThrow(/qualification pending/);
   });
   test("unexpected empty and shortened inventories fail before publication", () => {
-    for (const value of ["", "id\n", "id\n1\n"]) {
+    for (const [value, refusal] of [
+      ["", /no header/],
+      ["id\n", /minimum/],
+      ["id\n1\n", /minimum/],
+    ] as const) {
       expect(() => inspectSnapshotCompleteness({ snapshot }, [Buffer.from(value)])).toThrow(
-        /minimum/,
+        refusal,
       );
     }
   });
