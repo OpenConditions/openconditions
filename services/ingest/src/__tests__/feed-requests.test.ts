@@ -1,4 +1,4 @@
-import type { SlotDescriptor } from "@openconditions/importer-contract";
+import { SLOT_MAY_DIFFER_IN, type SlotDescriptor } from "@openconditions/importer-contract";
 import { type CatalogFeed, endpointSchema } from "@openconditions/ingest-framework";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -9,7 +9,11 @@ import {
   requestDigest,
 } from "../acquisition/execution.js";
 import { nextApproval } from "../acquisition/plan.js";
-import { ENDPOINT_ASKS_NOTHING_BY, requestsOf } from "../acquisition/requests.js";
+import {
+  ENDPOINT_ASKS_NOTHING_BY,
+  requestsOf,
+  type SLOT_ASKS_NOTHING_BY,
+} from "../acquisition/requests.js";
 import {
   descriptionDigest,
   fingerprintOf,
@@ -18,6 +22,7 @@ import {
   reviewOf,
 } from "../acquisition/review.js";
 import { Operations } from "../importers/operations.js";
+import { ordinary } from "../importers/ordinary.js";
 import { SLOTS } from "../importers/registry.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { reviewLines } from "../ops/instance-text.js";
@@ -271,6 +276,189 @@ describe("what an endpoint asks for", () => {
     });
     expect(paged({ mode: "link", maxPages: 7 })["pages"]).toEqual({ mode: "link", maxPages: 7 });
   });
+});
+
+const ALL_FEEDS = [...REPO_CATALOG.feeds, ...REPO_CATALOG.discovered, ...REPO_CATALOG.disabled];
+
+/** A feed of each slot of the service; for the few without one, a plain feed of its format. */
+function feedOfSlot(key: string): CatalogFeed {
+  const [domain = "", format = ""] = key.split("/");
+  const own = ALL_FEEDS.find((feed) => feed.domain === domain && feed.format === format);
+  const { main } = sharedFeed("fr-irve-charging").endpoints;
+  return structuredClone(
+    own ?? { ...sharedFeed("fr-irve-charging"), domain, format, endpoints: { main: main! } },
+  );
+}
+
+describe("what a slot states", () => {
+  /** Another value of each field that is no part of what is asked. */
+  const OF_THE_ANSWERS: Record<keyof typeof SLOT_ASKS_NOTHING_BY, unknown> = {
+    id: "other",
+    family: "other",
+    target: "native",
+    kind: "other",
+    products: ["other"],
+    produces: { kinds: ["other"], properties: ["other"] },
+    outputs: { other: {} },
+    places: "other",
+    modes: ["other"],
+    roles: { main: { required: true }, other: { required: false } },
+    facts: { cadenceSec: "optional" },
+    state: { version: 99, reads: [99], maxBytes: 1 },
+    messageWindow: { role: "other" },
+    limits: { other: 1 },
+    lane: "other",
+    sourceFormats: ["other"],
+    completeness: { absence: "other" },
+    cellReach: 99,
+    transient: "other",
+    retention: { raw: "other" },
+    coherent: "other",
+    credits: "other",
+    claims: { scheme: "other" },
+    transactionalRoles: "other",
+    atomicCandidate: "other",
+    atomicMeasurements: "other",
+    reparseUnchanged: "other",
+    sourceClock: "other",
+    ordersReports: "other",
+  };
+  /** What a slot adds to the requests, as another image might. */
+  const OF_THE_REQUESTS: Record<
+    Exclude<keyof SlotDescriptor, keyof typeof SLOT_ASKS_NOTHING_BY>,
+    (slot: SlotDescriptor) => Partial<SlotDescriptor>
+  > = {
+    delivery: ({ delivery }) => ({ delivery: (delivery ? undefined : "generation") as never }),
+    pacing: ({ pacing }) => ({ pacing: (pacing ? undefined : "cache-lifetime") as never }),
+    shownWhile: ({ shownWhile }) => ({
+      shownWhile: (shownWhile ? undefined : "http-fresh") as never,
+    }),
+    alsoRequests: () => ({ alsoRequests: ["https://example.org/more"] }),
+    operations: ({ operations, acquisition }) => ({
+      operations: {
+        ...operations,
+        more: { url: "https://example.org/more", arguments: {}, most: 1 },
+      },
+      acquisition: { ...PLAN, ...acquisition },
+    }),
+    acquisition: ({ acquisition }) => ({
+      acquisition: { ...PLAN, ...acquisition, requests: (acquisition?.requests ?? 0) + 1 },
+    }),
+  };
+  const PLAN = {
+    name: "test",
+    rounds: 1,
+    requests: 1,
+    answerBytes: 1,
+    totalBytes: 1,
+    timeoutSec: 1,
+  };
+
+  it("is reviewed again in no slot for a field that is said to ask nothing", () => {
+    let agreed = 0;
+    for (const key of SLOTS.keys()) {
+      const was = bindings(feedOfSlot(key));
+      const slot = SLOTS.get(key)!;
+      const portable = slot.id === slot.family && ordinary(slot);
+      for (const [field, other] of Object.entries(OF_THE_ANSWERS)) {
+        redescribe(key, { [field]: other });
+        const now = bindings(feedOfSlot(key));
+        const where = `${key} ${field}`;
+        expect(now.review, where).toBe(was.review);
+        // What was fetched still stands, for whoever reads it now.
+        expect(now.requests, where).toBe(was.requests);
+        // A profile a release can choose still fences the work of the one before.
+        if (portable && !Object.hasOwn(SLOT_MAY_DIFFER_IN, field))
+          expect(now.execution, where).not.toBe(was.execution);
+        restores.pop()!();
+      }
+      if (portable) agreed++;
+      expect(bindings(feedOfSlot(key)), key).toEqual(was);
+    }
+    expect(agreed).toBeGreaterThan(0);
+  });
+
+  it("is reviewed again in every slot for a field that changes what is asked", () => {
+    for (const key of SLOTS.keys()) {
+      const feed = feedOfSlot(key);
+      // An endpoint that says more than its address takes no plan at all.
+      const planned = requestsOf(feed).plan !== undefined;
+      for (const [field, edit] of Object.entries(OF_THE_REQUESTS)) {
+        const slot = SLOTS.get(key)!;
+        const byEndpoint = slot.acquisition?.byEndpoint === true && !planned;
+        if (byEndpoint && (field === "operations" || field === "acquisition")) continue;
+        const was = bindings(feedOfSlot(key));
+        redescribe(key, edit(slot));
+        const now = bindings(feedOfSlot(key));
+        const where = `${key} ${field}`;
+        expect(now.review, where).not.toBe(was.review);
+        expect(now.requests, where).not.toBe(was.requests);
+        expect(now.execution, where).not.toBe(was.execution);
+        restores.pop()!();
+      }
+    }
+  });
+});
+
+it("is asked for again after any change of a feed's terms, uses, credentials or addresses", () => {
+  const flip = <T extends object>(of: T, name: string): T => ({
+    ...of,
+    [name]: !(of as Mutable)[name],
+  });
+  const review = (feed: CatalogFeed, accounts = {}) =>
+    descriptionDigest(reviewDescription(feed, REPO_CATALOG, accounts));
+  for (const shared of ALL_FEEDS) {
+    const feed = structuredClone(shared) as CatalogFeed;
+    const was = review(feed);
+    const { terms, requestLimits, acquisitionLimits } = feed;
+    const edits: Record<string, Partial<CatalogFeed>> = {
+      licence: { license: "other" },
+      "licence address": { licenseUrl: "https://example.org/licence" },
+      "terms address": { terms: { ...terms, url: "https://example.org/terms" } as never },
+      "terms revision": { terms: { ...terms, revision: "other" } as never },
+      notice: { terms: { ...terms, notice: "other" } as never },
+      "credit policy": { attributionPolicy: { other: true } as never },
+      restriction: { restricted: { other: true } as never },
+      "raw files": { rawRetention: feed.rawRetention === "none" ? undefined : "none" } as never,
+      "further fields": { extrasFederate: !feed.extrasFederate } as never,
+      access: { accessMode: feed.accessMode === "on_demand" ? "bulk" : "on_demand" } as never,
+      pace: { requestLimits: { ...requestLimits, perMinute: 7777 } },
+      "daily limit": { requestLimits: { ...requestLimits, perDay: 7777 } },
+      "poll limit": { acquisitionLimits: { ...acquisitionLimits, requests: 7777 } as never },
+      login: { auth: { kind: "bearer", credential: "other" } },
+      ...Object.fromEntries(
+        Object.keys(feed.rights).map((name) => [
+          `right ${name}`,
+          { rights: flip(feed.rights, name) },
+        ]),
+      ),
+      ...Object.fromEntries(
+        Object.keys(feed.permissions).map((name) => [
+          `use ${name}`,
+          { permissions: { ...feed.permissions, [name]: "other" } as never },
+        ]),
+      ),
+      ...Object.fromEntries(
+        Object.entries(feed.endpoints).flatMap(([role, endpoint]) => {
+          const { url, urls } = endpoint;
+          if (url === undefined && urls === undefined) return [];
+          const moved = url
+            ? { url: `${url}-moved` }
+            : { urls: [...urls!, "https://example.org/a"] };
+          return [
+            [
+              `address of ${role}`,
+              { endpoints: { ...feed.endpoints, [role]: { ...endpoint, ...moved } } },
+            ],
+          ];
+        }),
+      ),
+    };
+    for (const [what, edit] of Object.entries(edits)) {
+      expect(review({ ...feed, ...edit }), `${feed.id}: ${what}`).not.toBe(was);
+    }
+    expect(review(feed, { publisher: 2 }), `${feed.id}: account`).not.toBe(was);
+  }
 });
 
 it("says what else a format adds to how its feeds are asked", () => {

@@ -3,7 +3,6 @@ import {
   type OperationDescriptor,
   plannedBy,
   type SlotDescriptor,
-  slotAgreement,
 } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
@@ -12,7 +11,6 @@ import {
   listingRoles,
 } from "@openconditions/ingest-framework";
 import { slotOf } from "../domains.js";
-import { ordinary } from "../importers/ordinary.js";
 
 /**
  * Everything a feed asks for, compiled once from its definition and the slot of
@@ -66,8 +64,11 @@ export const ENDPOINT_ASKS_NOTHING_BY = {
   fanout: "what becomes of the other answers when one is missing",
 } as const satisfies Reasons<FeedEndpoint>;
 
-/** What a slot states that is no part of what its feeds ask for. */
-const SLOT_ASKS_NOTHING_BY = {
+/**
+ * What a slot states that is no part of what its feeds ask for. None of it moves a
+ * review. What of it a release can choose fences running work by the execution digest.
+ */
+export const SLOT_ASKS_NOTHING_BY = {
   id: "the definition names the format",
   family: "who reads the answers",
   target: "who reads the answers",
@@ -239,12 +240,7 @@ export function requestsOf(feed: CatalogFeed): FeedRequests {
   const searched = listingRoles(feed);
   const { operations: _operations, acquisition: _acquisition, alsoRequests, ...rest } = slot;
   const plan = planOf(slot, feed);
-  // An independently delivered format can choose between host profiles.
-  // Bind the same choice on a host that also ships the format itself.
-  const manner =
-    slot.id === slot.family && ordinary(slot)
-      ? { ordinary: slotAgreement(slot) }
-      : filled(without(rest, SLOT_ASKS_NOTHING_BY));
+  const manner = filled(without(rest, SLOT_ASKS_NOTHING_BY));
   return {
     endpoints: Object.fromEntries(
       Object.entries(feed.endpoints).map(([role, endpoint]) => [

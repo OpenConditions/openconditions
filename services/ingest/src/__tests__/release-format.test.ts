@@ -38,7 +38,8 @@ describe("a format delivered by one release", () => {
     const catalog = await releaseCatalog(release);
     const source = catalog.feeds.find((f) => f.id === "lu-bridge-events")!;
     expect(slotOf({ ...source })).toEqual(slot);
-    expect(requestsOf(source).manner).toMatchObject({ ordinary: { kind: "situations" } });
+    // How its answers are read is nothing an operator reviews.
+    expect(requestsOf(source).manner).toBeUndefined();
     expect(ordinaryDeclarations(release.manifest.artifacts, new Map([[key, slot]]))).toEqual([
       ordinary,
     ]);
@@ -82,7 +83,7 @@ describe("a format delivered by one release", () => {
     const source = catalog.feeds.find((f) => f.id === "fr-irve-charging")!;
     expect(slotOf(source)).toEqual(added);
     expect(largeSource(source)).toBe(true);
-    expect(requestsOf(source).manner).toEqual({ ordinary: slotAgreement(added) });
+    expect(requestsOf(source).manner).toBeUndefined();
     expect(ordinaryDeclarations(signed.manifest.artifacts, new Map([[family, added]]))).toEqual(
       signed.manifest.ordinary,
     );

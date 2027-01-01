@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { slotAgreement } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   feedAccounts,
@@ -6,6 +7,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
+import { ordinary } from "../importers/ordinary.js";
 import { HOST_PAIR } from "../releases/host.js";
 import { requestsOf } from "./requests.js";
 
@@ -88,8 +90,9 @@ const digests = new WeakMap<CatalogFeed, Digests>();
  * ({@link scheduleKey}): a poll under way finishes under the interval it began
  * with, and nothing it stores depends on the next one. What is derived from the
  * licence and terms is left out: the source's policy decides that. With the
- * definition goes the importer that decodes it, what is kept of its answers,
- * and for a format whose reader is told the interval, the interval as well.
+ * definition goes the importer that decodes it with the host profile it was
+ * built against, what is kept of its answers, and for a format whose reader is
+ * told the interval, the interval as well.
  */
 function digestsOf(feed: CatalogFeed): Digests {
   const known = digests.get(feed);
@@ -105,8 +108,12 @@ function digestsOf(feed: CatalogFeed): Digests {
   const requests = sha256({ ...definition, endpoints: answers });
   const slot = slotOf(feed);
   const told = slot.facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
+  // A format delivered on its own chooses between host profiles. Bind the same
+  // choice on a host that also ships the format itself.
+  const profile = slot.id === slot.family && ordinary(slot) ? slotAgreement(slot) : undefined;
   const reading = `${HOST_PAIR.execution}.${sha256({
     requests,
+    profile,
     importer: importerOf(feed),
     told,
     outputs: feed.outputs,
