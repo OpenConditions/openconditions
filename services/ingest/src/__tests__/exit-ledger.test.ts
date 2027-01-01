@@ -52,7 +52,6 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/federation/src/receive/items.ts": "what a peer sent, as it is stored here",
   "packages/federation/src/receive/landing.ts": "what a peer sent, as it is stored here",
   "packages/federation/src/receive/push.ts": "what a peer sent, as it is stored here",
-  "packages/federation/src/receive/schedule.ts": "when to check a peer for changes or withdrawal",
   "packages/storage/src/canonical-holding.ts": "which features are one, no record",
   "packages/storage/src/canonical-view.ts":
     "which features are one; a reader builds the canonical record of the members it may serve",
@@ -68,13 +67,14 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/storage/src/observation-revisions.ts": "the stored reading a poll replaces",
   "packages/storage/src/observation-rollup.ts": "the hours and days of a series' own history",
   "packages/storage/src/observation-series-end.ts": "the end of a source's own series",
+  "packages/storage/src/observation-turnover.ts":
+    "counts of active series for a source's turnover limits",
   "packages/storage/src/outbox-retention.ts": "retention of the journal",
   "packages/storage/src/publication.ts": EXIT,
   "packages/storage/src/published-rows.ts": "the removal of a source's own rows",
   "packages/storage/src/revision-retention.ts": "retention of past states",
   "packages/storage/src/source-policy.ts": EXIT,
   "packages/storage/src/sweep.ts": "the end of records that ran out",
-  "packages/storage/src/write-observations.ts": "the readings a poll replaces",
   "packages/storage/src/write-record.ts": "the stored record a single write replaces",
   "packages/storage/src/write-records.ts": "the stored record a poll replaces",
   "services/contributions-api/src/crowd.ts": EXIT,
