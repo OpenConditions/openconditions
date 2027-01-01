@@ -4,7 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eraseRecord } from "../erase.js";
 import { type LeftOutRecords, removeLeftOut } from "../left-out.js";
 import { pruneObservationMetadata } from "../observation-cleanup.js";
-import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
+import {
+  dropExpiredObservationPartitions,
+  ensureObservationPartitions,
+  retentionClasses,
+} from "../observation-partitions.js";
 import { overdueHistoryWork, rollupObservations } from "../observation-rollup.js";
 import { openSourcePublication } from "../publication.js";
 import { writeSnapshot, writeSnapshotIn } from "../write-records.js";
@@ -293,6 +297,81 @@ it("takes back what a clock that ran ahead closed, and shows the readings meanwh
   // And the hour is closed again when it is over, from all that was kept of it.
   await rollUp(day(8 * HOUR));
   expect((await summaries()).at(-1)).toMatchObject({ sample_count: 2, mean: 60 });
+});
+
+describe("an hour that is closed again after its day was dropped", () => {
+  const HOUR = 3_600_000;
+  const at = (ms: number) => new Date(Date.parse(NOW) + ms);
+  const close = (ms: number) =>
+    rollupObservations(sql, { registry, period: "hourly", now: at(ms) });
+  const poll = (...readings: [minute: number, value: number][]) =>
+    writeSnapshot(
+      sql,
+      SOURCE,
+      {
+        observations: readings.map(([minute, value]) =>
+          observationDraft(
+            "traffic.speed",
+            { type: "quantity", value, unit: "km/h" },
+            { at: `2026-10-01T16:${String(minute).padStart(2, "0")}:00Z`, aggregation: "mean" },
+          ),
+        ),
+      },
+      { ...writing, complete: false },
+    );
+  const summary = async () =>
+    (
+      await sql`SELECT sample_count AS n, mean FROM conditions.observation_rollup_hourly
+         WHERE hour_utc = '2026-10-01T16:00:00Z'`
+    )[0];
+
+  beforeEach(async () => {
+    await sql`TRUNCATE conditions.observation_rollup_hourly`;
+    const classes = retentionClasses(registry);
+    await poll([10, 40], [11, 50], [12, 60]);
+    // By a clock three days ahead the hour is over, and its day past its time.
+    await close(72 * HOUR);
+    expect(await summary()).toEqual({ n: 3, mean: 50 });
+    const { dropped } = await dropExpiredObservationPartitions(sql, {
+      now: at(72 * HOUR),
+      registry,
+    });
+    expect(dropped).toContain("observation_r1_d20261001");
+    await ensureObservationPartitions(sql, { classes, now: at(0) });
+    await close(0);
+  });
+
+  it("keeps its summary of more readings than came since", async () => {
+    await poll([30, 100]);
+    await close(8 * HOUR);
+    expect(await summary()).toEqual({ n: 3, mean: 50 });
+  });
+
+  it("takes as many or more, so that a correction counts", async () => {
+    await poll([30, 100], [31, 110], [32, 120]);
+    await close(8 * HOUR);
+    expect(await summary()).toEqual({ n: 3, mean: 110 });
+  });
+
+  it("begins anew with fewer where the history was removed meanwhile", async () => {
+    const left = { properties: new Set<string>(), components: false, situations: false };
+    await removeLeftOut(
+      sql,
+      SOURCE,
+      { ...left, history: true },
+      {
+        registry,
+        instanceId: "test.local",
+        now: () => NOW,
+        strip: (feature) => feature,
+        stands: async () => true,
+      },
+    );
+    expect(await summary()).toBeUndefined();
+    await poll([30, 100]);
+    await close(8 * HOUR);
+    expect(await summary()).toEqual({ n: 1, mean: 100 });
+  });
 });
 
 it("names a closing that was missed more than once", async () => {

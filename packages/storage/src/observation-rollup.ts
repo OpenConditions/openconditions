@@ -75,6 +75,12 @@ export function histogramPercentileKph(sql: postgres.Sql, frac: number) {
  * and bins in order within the period, so changing the scan order cannot
  * change the last bits of the result.
  *
+ * A period is only summarised a second time after a wrong clock had it closed. If its
+ * readings were dropped meanwhile, the few that came since do not take the place of the
+ * summary of them all: that gives way to one of as many readings or more, a
+ * correction's among them. What is removed for good goes with its summaries, so
+ * nothing stands in the way of a smaller one then.
+ *
  * Joined, an estimate of one row, which a day partition's last hours get when
  * they were written after its last analysis, made a nested loop of two
  * aggregates of every series.
@@ -135,7 +141,8 @@ export function rollupStatement(period: RollupPeriod): string {
      ${histogram ? "location_hash = excluded.location_hash, bins = excluded.bins, counts = excluded.counts," : ""}
      min = excluded.min, max = excluded.max, mean = excluded.mean,
      contributor_receipt_ids = excluded.contributor_receipt_ids,
-     lineage_complete = excluded.lineage_complete`;
+     lineage_complete = excluded.lineage_complete
+   WHERE excluded.sample_count >= ${table}.sample_count`;
 }
 
 /** The parameters of {@link rollupStatement}: the properties rolled up and the time range. */
