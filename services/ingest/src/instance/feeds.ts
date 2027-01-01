@@ -28,6 +28,8 @@ export interface FeedView {
   /** Whether the instance defines it itself. */
   own: boolean;
   cadenceSec: number;
+  /** `on_demand`: nothing polls it; a read asks for the area it needs. */
+  accessMode: NonNullable<CatalogFeed["accessMode"]>;
   /** The provider accounts it goes by. */
   accounts: string[];
   /** What it has no credentials to go by for. */
@@ -93,6 +95,7 @@ function views(ctx: InstanceContext, basis: Basis): Map<string, FeedDetail> {
             ...(feed.disabled ? { disabled: feed.disabled.reason } : {}),
             own: configuration.local.has(feed.id),
             cadenceSec: scheduleOf(feed).cadenceSec,
+            accessMode: feed.accessMode ?? "bulk",
             accounts: feedAccounts(feed),
             ...(gap ? { credentials: gap } : {}),
             ...(decision?.required ? { review: decision.required } : {}),

@@ -1,4 +1,5 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { FeedProblem, RoleReport } from "../authority/lease.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { readSourceOperationalStatus, type SourcePollOutcome } from "../pipeline/source-status.js";
@@ -34,6 +35,8 @@ interface FeedStatus {
   id: string;
   role: IngestRole;
   approved: boolean;
+  /** `on_demand`: its data is as old as the last read of it; absent where no release knows the feed. */
+  accessMode?: NonNullable<CatalogFeed["accessMode"]>;
   blocked?: FeedBlock;
   /** Work of it under way, and whether it is the work that is committed now. */
   running?: { since: string; role: IngestRole; current: boolean };
@@ -115,6 +118,9 @@ export async function readInstanceStatus(
   };
   const recovery = await recoveryStatus(ctx, basis, now);
   const polled = await readSourceOperationalStatus(ctx.sql);
+  const modes = new Map(
+    basis.installed?.catalog.feeds.map((feed) => [feed.id, feed.accessMode ?? "bulk"]),
+  );
   const installed = known(configuration.release);
   const previous = known(configuration.previousRelease);
   const staged = known(held.find((release) => release.staged)?.digest ?? null);
@@ -151,10 +157,12 @@ export async function readInstanceStatus(
       const problem = roles.get(role)?.report.problems?.[id];
       const waiting = roles.get(role)?.report.waiting?.[id];
       const data = polled.get(id);
+      const accessMode = modes.get(id);
       return {
         id,
         role,
         approved: approval?.review != null,
+        ...(accessMode ? { accessMode } : {}),
         ...(approval?.blocked ? { blocked: approval.blocked } : {}),
         ...(work
           ? {

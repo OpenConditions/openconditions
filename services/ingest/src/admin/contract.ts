@@ -55,6 +55,9 @@ const instant = z.iso.datetime();
 const revision = z.int().nonnegative();
 const feedId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const roleSchema = z.enum(INGEST_ROLES);
+const accessModeSchema = z
+  .enum(["bulk", "on_demand"])
+  .describe("bulk: polled on a schedule. on_demand: asked when a read needs its area");
 const usesSchema = z.array(z.enum(DATA_USES)).readonly();
 
 /** Who decides, and why. The API records `api:<actor>`. */
@@ -377,6 +380,9 @@ export const statusSchema = describes<InstanceStatus>()(
         id: z.string(),
         role: roleSchema,
         approved: z.boolean(),
+        accessMode: accessModeSchema
+          .optional()
+          .describe("on_demand: its data is as old as the last read that needed it"),
         blocked: z.enum(FEED_BLOCKS).optional(),
         running: z.object({ since: instant, role: roleSchema, current: z.boolean() }).optional(),
         problem: problemSchema.optional(),
@@ -439,6 +445,7 @@ const feedFields = {
   disabled: z.string().optional(),
   own: z.boolean(),
   cadenceSec: z.number(),
+  accessMode: accessModeSchema,
   accounts: z.array(z.string()),
   credentials: gapSchema.optional(),
   review: z.string().optional(),

@@ -1,3 +1,4 @@
+import { lockInstanceRevision } from "@openconditions/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { InvalidChange } from "../instance/configuration.js";
@@ -241,6 +242,29 @@ describe("a publisher's release", () => {
     // The same word again is no news.
     await t.operations.import(notice, WHO);
     expect(await revision()).toBe(2);
+  });
+
+  it("keeps the newest word of two that come in at once, whichever is written last", async () => {
+    t = await testInstance();
+    const older = await t.publisher.publish(testRelease(2, { files: slower }));
+    const newer = await t.publisher.publish(testRelease(3), { previous: older });
+    const imports: Promise<unknown>[] = [];
+    await t.sql.begin(async (tx) => {
+      await lockInstanceRevision(tx);
+      // Both are verified against what is known now, and wait for the lock in this order.
+      for (const bundle of [newer, older]) {
+        imports.push(t.operations.import(bundle, WHO));
+        await vi.waitFor(async () => {
+          const [waiting] = await t.sql<{ n: number }[]>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          expect(waiting?.n).toBe(imports.length);
+        }, 10_000);
+      }
+    });
+    await Promise.all(imports);
+    const { trust } = await t.operations.status();
+    expect(trust?.offered.map(({ sequence }) => sequence)).toEqual([3, 2]);
   });
 
   it("is staged by an import, and installs nothing", async () => {

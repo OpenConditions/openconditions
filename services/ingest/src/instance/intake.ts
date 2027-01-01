@@ -20,6 +20,7 @@ import {
   readTrustRoot,
   type TrustDecision,
   UntrustedRelease,
+  type VerifiedMetadata,
   verifyStoredTrust,
   verifyTrust,
 } from "../releases/trust.js";
@@ -148,8 +149,9 @@ export async function takeBundle(
     if (decision === undefined || !offered || !decision.releases.has(offered.sequence)) throw err;
   }
   const taken = fresh
-    ? await takeDecision(ctx, decision, who)
+    ? await takeDecision(ctx, decision, known, who)
     : { withdrawn: [] as string[], blocked: [] as string[] };
+  if (taken === undefined) return takeBundle(ctx, bundle, who);
   const summary: Intake = {
     publisher: decision.publisher,
     currentUntil: decisionExpiry(decision.metadata).toISOString(),
@@ -183,19 +185,22 @@ export async function takeBundle(
  * Keeps a verified decision, and stops what it takes back. Once any release that
  * was on offer is none by it, or a part of one is taken back, the instance is at
  * another revision: nothing decided on the word before is committed after it.
+ * Returns undefined, with nothing done, where the instance or what is known of
+ * its publisher (`known`) moved on meanwhile: the bundle is to be verified anew.
  */
 async function takeDecision(
   ctx: InstanceContext,
   decision: TrustDecision,
+  known: readonly VerifiedMetadata[],
   who: Actor,
-): Promise<Pick<Intake, "withdrawn" | "blocked">> {
+): Promise<Pick<Intake, "withdrawn" | "blocked"> | undefined> {
   // Read before the lock: which feeds rest on what follows from the installed release alone.
   const basis = await readBasis(ctx);
-  const taken = (await ctx.sql.begin(async (tx) => {
+  return ctx.sql.begin(async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
-    // Another release may have been installed meanwhile.
-    if (revision !== basis.revision.revision) return undefined;
-    const gone = listedReleases(await storedTrust(tx)).filter(
+    const stored = await storedTrust(tx);
+    if (revision !== basis.revision.revision || !isSameTrust(stored, known)) return undefined;
+    const gone = listedReleases(stored).filter(
       ({ sequence, digest }) => decision.releases.get(sequence)?.digest !== digest,
     );
     await storeTrust(tx, decision.metadata);
@@ -229,6 +234,9 @@ async function takeDecision(
       result: { blocked },
     });
     return { withdrawn, blocked };
-  })) as Pick<Intake, "withdrawn" | "blocked"> | undefined;
-  return taken ?? takeDecision(ctx, decision, who);
+  }) as Promise<Pick<Intake, "withdrawn" | "blocked"> | undefined>;
 }
+
+const isSameTrust = (a: readonly VerifiedMetadata[], b: readonly VerifiedMetadata[]): boolean =>
+  a.length === b.length &&
+  a.every(({ name, data }) => b.find((other) => other.name === name)?.data.equals(data));
