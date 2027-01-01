@@ -32,7 +32,7 @@ interface ExitRule {
  * from a peer the use its grant has to name. Nothing here sends alerts or routes
  * by received data: an operator's application that does reads it in SQL and says
  * so (`conditions.peer_situations(at, 'alerts')`).
-
+ *
  *  - `read`: the operator's own reads, which an application shows its users;
  *  - `share`: reads, streams, exports and tiles anyone may call;
  *  - `copy`: copies others keep, a peer's and the nightly archive's;
