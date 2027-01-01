@@ -1,6 +1,6 @@
 {
-  "id": "b7c2bcb6-3de9-4991-8934-f9c446139ce0",
-  "prevId": "a6111fcb-34b3-402d-9c46-84693b3d4ca6",
+  "id": "6061b091-cdf2-4168-9c29-053062f79a13",
+  "prevId": "c1414cb3-9ef7-497f-937a-eb868a2454ce",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -11426,6 +11426,12 @@
         },
         "last_skipped": {
           "name": "last_skipped",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unlicensed_sources": {
+          "name": "unlicensed_sources",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

@@ -1531,6 +1531,7 @@ CREATE TABLE "conditions"."source_status" (
 	"last_deleted" integer,
 	"last_rejected" integer,
 	"last_skipped" jsonb,
+	"unlicensed_sources" jsonb,
 	"last_duration_ms" integer,
 	"consecutive_failures" integer DEFAULT 0 NOT NULL,
 	"last_error" text,

@@ -1,5 +1,5 @@
 {
-  "id": "a6111fcb-34b3-402d-9c46-84693b3d4ca6",
+  "id": "c1414cb3-9ef7-497f-937a-eb868a2454ce",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -11426,6 +11426,12 @@
         },
         "last_skipped": {
           "name": "last_skipped",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unlicensed_sources": {
+          "name": "unlicensed_sources",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
