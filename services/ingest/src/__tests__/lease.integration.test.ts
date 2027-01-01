@@ -15,6 +15,7 @@ import {
 import { RoleTaken, takeRole } from "../authority/takeover.js";
 
 /** A process that acts on `revision` and runs no release. */
+const BROKEN = { code: "importer", message: "broken" } as const;
 const adoption = (revision: number) => ({ revision, release: null, report: {} });
 
 /** Short enough to wait out, in the proportions of the service's own. */
@@ -204,12 +205,12 @@ describe("a kept lease", () => {
     await kept.renew();
     // Told until the process acts on it.
     expect(seen).toEqual([2, 2]);
-    kept.adopted({ ...adoption(2), report: { problems: { "xx-feed": "broken" } } });
+    kept.adopted({ ...adoption(2), report: { problems: { "xx-feed": BROKEN } } });
     await kept.renew();
     expect(seen).toEqual([2, 2]);
     expect((await readRoleHolders(db.sql)).get("primary")).toMatchObject({
       adoptedRevision: 2,
-      report: { problems: { "xx-feed": "broken" } },
+      report: { problems: { "xx-feed": BROKEN } },
     });
     await expect(
       db.sql.begin((tx) => advanceInstanceRevision(tx, { expected: 0 })),

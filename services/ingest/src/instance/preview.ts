@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
+import { type FeedBlock, INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
 import {
   type ImporterArtifact,
   type SlotDescriptor,
@@ -138,6 +138,13 @@ export interface ReleasePreview {
   trust?: { offered: boolean; currentUntil?: string };
 }
 
+/** One thing a change takes away from a feed. */
+export interface Restriction {
+  id: string;
+  why: "terms" | "deselected" | FeedBlock;
+  what: string;
+}
+
 /** A change as an operator decides on it. Nothing in it is secret, and making it contacts nobody. */
 export interface Preview {
   /** The revision the change is made against. */
@@ -149,7 +156,7 @@ export interface Preview {
   /** The feeds the change does something to, and those that wait. */
   feeds: FeedPreview[];
   /** What is taken away first, and stays so even where the rest fails. */
-  restricts: { id: string; what: string }[];
+  restricts: Restriction[];
   blockers: Blocker[];
   /** The families each role runs anew. */
   preflight: Record<IngestRole, string[]>;
@@ -607,16 +614,21 @@ function restrictionsOf(
 ): Preview["restricts"] {
   const found: Preview["restricts"] = [];
   for (const [id, { tightened }] of next.policies) {
-    if (tightened && stored.policies.has(id)) found.push({ id, what: "its terms allow less" });
+    if (tightened && stored.policies.has(id)) {
+      found.push({ id, why: "terms", what: "its terms allow less" });
+    }
   }
   for (const [id, { review, blocked }] of stored.approvals) {
     if (review === null) continue;
     if (before.feeds.has(id) && !configuration.feeds.has(id)) {
-      found.push({ id, what: "it is deselected" });
-    } else if (!blocked && next.approvals.get(id)?.blocked) {
-      const why = next.approvals.get(id)?.blocked;
+      found.push({ id, why: "deselected", what: "it is deselected" });
+      continue;
+    }
+    const why = next.approvals.get(id)?.blocked;
+    if (!blocked && why) {
       found.push({
         id,
+        why,
         what: why === "unused" ? "it serves nothing it is collected for" : `it is ${why}`,
       });
     }

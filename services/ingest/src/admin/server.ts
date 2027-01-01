@@ -48,12 +48,13 @@ class Refused extends Error {
 /**
  * Whether a request carries what only a browser adds by itself: where it
  * comes from, or a cookie. Such a request acts with the authority of whoever has
- * the browser open, and this API knows none but its token's.
+ * the browser open, and this API knows none but its token's. `Sec-Fetch-Mode` alone
+ * is none of it: the `fetch` of Node.js sends it as well.
  */
 const fromBrowser = ({ headers }: FastifyRequest): boolean =>
   headers.origin !== undefined ||
   headers.cookie !== undefined ||
-  Object.keys(headers).some((name) => name.startsWith("sec-fetch-"));
+  Object.keys(headers).some((name) => name.startsWith("sec-fetch-") && name !== "sec-fetch-mode");
 
 /** Parsed as its schema has it. The refusal names the place, and nothing that was sent. */
 function parsed(schema: z.ZodType | undefined, given: unknown, where: string): unknown {

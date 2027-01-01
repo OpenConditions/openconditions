@@ -105,6 +105,8 @@ export function capacityLines(capacity: CapacityPreview, options: { feeds: boole
       line(`${lane} readers`, `up to ${bytes(most)} of heap for ${n} feed(s) (declared)`),
     ),
     ...(options.feeds ? ["", ...feeds.flatMap((feed) => [...feedLines(feed), ""])] : []),
-    ...(warnings.length > 0 ? ["Worth knowing:", ...warnings.map((what) => `  - ${what}`)] : []),
+    ...(warnings.length > 0
+      ? ["Worth knowing:", ...warnings.map(({ message }) => `  - ${message}`)]
+      : []),
   ];
 }

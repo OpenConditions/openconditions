@@ -1,5 +1,7 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
-import type { RoleReport } from "../authority/lease.js";
+import type { FeedProblem, RoleReport } from "../authority/lease.js";
+import type { CredentialGap } from "../credentials/source.js";
+import { readSourceOperationalStatus, type SourcePollOutcome } from "../pipeline/source-status.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, listedReleases } from "../releases/trust.js";
 import { type RecoveryStatus, recoveryStatus } from "../setup/recovery.js";
@@ -36,9 +38,16 @@ interface FeedStatus {
   /** Work of it under way, and whether it is the work that is committed now. */
   running?: { since: string; role: IngestRole; current: boolean };
   /** Why the process that should work for it does not. */
-  problem?: string;
+  problem?: FeedProblem;
   /** What credentials it waits for, as the process that should work for it sees them. */
-  waiting?: string;
+  waiting?: CredentialGap;
+  /** How its last poll ended and how current what it brought is; absent before the first. */
+  data?: {
+    lastOutcome?: SourcePollOutcome;
+    /** When its publisher last confirmed what is stored. */
+    confirmedAt?: string;
+    freshUntil?: string;
+  };
 }
 
 /** The instance as it is decided, as each process has taken it up, and as it runs. */
@@ -105,6 +114,7 @@ export async function readInstanceStatus(
     return release && { digest: release.digest, sequence: release.sequence, ...release.voucher };
   };
   const recovery = await recoveryStatus(ctx, basis, now);
+  const polled = await readSourceOperationalStatus(ctx.sql);
   const installed = known(configuration.release);
   const previous = known(configuration.previousRelease);
   const staged = known(held.find((release) => release.staged)?.digest ?? null);
@@ -140,6 +150,7 @@ export async function readInstanceStatus(
       const work = running.find(({ source }) => source === id);
       const problem = roles.get(role)?.report.problems?.[id];
       const waiting = roles.get(role)?.report.waiting?.[id];
+      const data = polled.get(id);
       return {
         id,
         role,
@@ -156,6 +167,15 @@ export async function readInstanceStatus(
           : {}),
         ...(problem === undefined ? {} : { problem }),
         ...(waiting === undefined ? {} : { waiting }),
+        ...(data
+          ? {
+              data: {
+                ...(data.lastOutcome ? { lastOutcome: data.lastOutcome } : {}),
+                ...(data.lastNetworkSuccessAt ? { confirmedAt: data.lastNetworkSuccessAt } : {}),
+                ...(data.freshnessDeadline ? { freshUntil: data.freshnessDeadline } : {}),
+              },
+            }
+          : {}),
       };
     }),
     ...(await lastExport(ctx, revision.revision)),

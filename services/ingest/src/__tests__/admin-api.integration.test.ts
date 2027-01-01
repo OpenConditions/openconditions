@@ -182,7 +182,9 @@ describe("the command line, a file and the API", () => {
   it("come to the same in every operation", async () => {
     await same("getStatus", ["status"]);
     await same("listFeeds", ["feeds"]);
-    await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
+    const unselected = await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
+    expect(unselected.choices.endpoints).toContainEqual({ role: "status", minCadenceSec: 600 });
+    expect(unselected.settings).toBeUndefined();
 
     const change = {
       feeds: { [IRVE]: { cadence: { status: 900 } }, [FUEL]: { role: "heavy" } },
@@ -205,6 +207,10 @@ describe("the command line, a file and the API", () => {
     await same("getDecision", ["decision", tokenOf(preview)], {
       path: `/decisions/${preview.digest}`,
     });
+    const chosen = await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
+    expect(chosen.settings).toMatchObject({ role: "primary", cadence: { status: 900 } });
+    // What may be chosen is the publisher's, whatever is chosen now.
+    expect(chosen.choices).toEqual(unselected.choices);
     const stale = { change: { feeds: { [IRVE]: null } }, expected: expected(preview), ...who };
     await same("pauseFeeds", ["pause", IRVE, ...why], { body: { ids: [IRVE], ...who } });
     await same("resumeFeeds", ["resume", IRVE, ...why], { body: { ids: [IRVE], ...who } });
@@ -229,7 +235,7 @@ describe("the command line, a file and the API", () => {
     const byFile = await same("previewChange", ["preview", "--file", file], {
       body: { configuration: edited },
     });
-    expect(byFile.restricts).toEqual([{ id: FUEL, what: "it is deselected" }]);
+    expect(byFile.restricts).toEqual([{ id: FUEL, why: "deselected", what: "it is deselected" }]);
     await same("applyChange", ["apply", "--file", file, "--preview", tokenOf(byFile), ...why], {
       body: { configuration: edited, expected: expected(byFile), ...who },
     });
@@ -381,6 +387,11 @@ describe("who may administer", () => {
       const answer = await call(a.app, a.id, "GET", "/status", { headers });
       expect([answer.statusCode, answer.json().error]).toEqual([403, "browser"]);
     }
+    // Node's own fetch says this much of itself, and is a server's.
+    const server = await call(a.app, a.id, "GET", "/status", {
+      headers: { "sec-fetch-mode": "cors" },
+    });
+    expect(server.statusCode).toBe(200);
     const preflight = await a.app.inject({
       method: "OPTIONS",
       url: "/admin/v1/apply",

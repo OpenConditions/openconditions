@@ -14,18 +14,18 @@ The administration API does what the [`instance` command](feeds.md#approve-feeds
 
 The API is off by default. It has its own port on primary ingest, and no path of the public API leads to it.
 
-| Variable                     | What to set                                                                                                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENCONDITIONS_ADMIN_PORT`  | A free port, for example `4190`. Empty turns the API off.                                                                                                       |
-| `OPENCONDITIONS_ADMIN_TOKEN` | At least 32 characters, for example from `openssl rand -hex 32`. Required with a port. It must differ from the operator and metrics tokens and the secrets key. |
-| `OPENCONDITIONS_ADMIN_HOST`  | `127.0.0.1` by default, which only the same host or container reaches. Set `0.0.0.0` if your server runs in another container of a private network.             |
+| Variable                     | What to set                                                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OPENCONDITIONS_ADMIN_PORT`  | A free port, for example `4101`. Empty turns the API off. Browsers and the `fetch` of Node.js refuse [some ports](https://fetch.spec.whatwg.org/#port-blocking), such as 4190. |
+| `OPENCONDITIONS_ADMIN_TOKEN` | At least 32 characters, for example from `openssl rand -hex 32`. Required with a port. It must differ from the operator and metrics tokens and the secrets key.                |
+| `OPENCONDITIONS_ADMIN_HOST`  | `127.0.0.1` by default, which only the same host or container reaches. Set `0.0.0.0` if your server runs in another container of a private network.                            |
 
 Use `OPENCONDITIONS_ADMIN_TOKEN_FILE` to read the token from a protected file. With Compose, put the port and address into `ingest.env` and [mount the token as a secret](compose.md#other-settings-and-feed-credentials). Do not publish the port and do not route a public proxy to it. Traffic to it is plain HTTP, so keep it on one host or a private network, or put TLS in front.
 
 Restart primary ingest. Ask for the status from a shell that can reach the listener.
 
 ```bash
-admin=http://127.0.0.1:4190/admin/v1
+admin=http://127.0.0.1:4101/admin/v1
 call() {
   curl -sS -H "Authorization: Bearer ${OPENCONDITIONS_ADMIN_TOKEN:?Set the administration token}" \
     -H "openconditions-instance: ${OPENCONDITIONS_INSTANCE_ID:?Set the instance id}" \
@@ -78,6 +78,8 @@ All paths start with `/admin/v1`.
 | [Log in](credentials.md#log-in-to-an-account) to an account | `POST /logins/{account}`, `POST /logins`, `POST /logins/{account}/import`              |
 | Repair, list decisions, keep the choices                    | `POST /repair`, `GET /decisions`, `GET /configuration`                                 |
 
+`GET /feeds/{id}` lists under `choices` what you can set for a feed, such as the outputs you can leave out and the shortest interval of each endpoint. `settings` holds what is set now. Messages are in English. To word them yourself, use the `code`, `why` or `reason` beside them.
+
 `GET /openapi.json` describes every request and answer. The [same document](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/admin-openapi.json) is in the repository for generating a client. Ignore fields you don't know, since answers can gain some. A change that would break a client gets another path than `/admin/v1`.
 
 Credentials only go in. No answer contains a credential, a provider token or the administration token. [Saving and restoring the setup](backup-restore-upgrade.md#save-the-setup) is not part of the API, because it needs the recovery key. Run it on the host.
@@ -86,17 +88,17 @@ Credentials only go in. No answer contains a credential, a provider token or the
 
 Refusals have the form `{"error": "<kind>", "message": "<text>"}`.
 
-| Status | Meaning                                                                                                                    |
-| -----: | -------------------------------------------------------------------------------------------------------------------------- |
-|    400 | A field is missing or malformed. The message names it without repeating what you sent.                                     |
-|    401 | The token is missing or wrong. The operator and metrics tokens don't work here.                                            |
-|    403 | The request comes from a browser. It carries a cookie, an `Origin` or a `Sec-Fetch` header. Call the API from your server. |
-|    404 | The path, feed, account or decision doesn't exist. The installed release defines which feeds and accounts there are.       |
-|    409 | `stale` asks for a new preview. `busy` means that another import is running.                                               |
-|    413 | The body is too large. The limit is 256 KiB, 4 MiB for a preview or apply and the size of a release for an import.         |
-|    421 | The `openconditions-instance` header is missing or names another instance.                                                 |
-|    422 | The instance can't do what you ask, for example because a credential field is unknown. The message says what to change.    |
-|    429 | More than 120 requests a minute, or more than 10 without a valid token. Wait for `Retry-After`.                            |
-|    502 | The publisher or provider that had to be asked didn't answer usefully.                                                     |
+| Status | Meaning                                                                                                                                                |
+| -----: | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|    400 | A field is missing or malformed. The message names it without repeating what you sent.                                                                 |
+|    401 | The token is missing or wrong. The operator and metrics tokens don't work here.                                                                        |
+|    403 | The request comes from a browser. It carries a cookie, an `Origin` or a `Sec-Fetch` header other than `Sec-Fetch-Mode`. Call the API from your server. |
+|    404 | The path, feed, account or decision doesn't exist. The installed release defines which feeds and accounts there are.                                   |
+|    409 | `stale` asks for a new preview. `busy` means that another import is running.                                                                           |
+|    413 | The body is too large. The limit is 256 KiB, 4 MiB for a preview or apply and the size of a release for an import.                                     |
+|    421 | The `openconditions-instance` header is missing or names another instance.                                                                             |
+|    422 | The instance can't do what you ask, for example because a credential field is unknown. The message says what to change.                                |
+|    429 | More than 120 requests a minute, or more than 10 without a valid token. Wait for `Retry-After`.                                                        |
+|    502 | The publisher or provider that had to be asked didn't answer usefully.                                                                                 |
 
 If nothing listens, check that the port is set on **primary** ingest. The [second process](ingest.md#a-second-ingest-process) has no administration API. A weak or reused token stops ingest at startup with a message that names the variable.

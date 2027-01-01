@@ -1,6 +1,7 @@
 import { coreLog, INGEST_ROLES, type IngestRole, type WorkRole } from "@openconditions/core/server";
 import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { CredentialGap } from "../credentials/source.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -43,12 +44,22 @@ export interface RoleHolder extends RoleOwner {
   report: RoleReport;
 }
 
+/** What keeps a process from working for a feed. */
+export interface FeedProblem {
+  /**
+   * `version`: this version of the service reads the feed otherwise than it is
+   * committed. `importer`: what reads it does not run here.
+   */
+  code: "version" | "importer";
+  message: string;
+}
+
 /** What a process says of itself beside the revision it acts on. */
 export interface RoleReport {
   /** The feeds it is to work for and does not, each with the reason. */
-  problems?: Record<string, string>;
+  problems?: Record<string, FeedProblem>;
   /** The feeds it would work for and has no credentials to go by for, each with the reason. */
-  waiting?: Record<string, string>;
+  waiting?: Record<string, CredentialGap>;
   /** Why it works for none at all. */
   halted?: string;
 }

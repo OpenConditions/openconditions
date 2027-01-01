@@ -85,7 +85,24 @@ export interface CapacityPreview {
   databaseBytes: number;
   limits: Capacity;
   /** What may not fit, or cannot be told to fit: it holds nothing up by itself. */
-  warnings: string[];
+  warnings: CapacityWarning[];
+}
+
+/** A limit a selection is measured against. */
+export type MeasuredLimit =
+  "downloadPerDay" | "databaseWritesPerDay" | "deviceWritesPerDay" | "databaseBytes";
+
+export interface CapacityWarning {
+  /**
+   * `may_exceed`: the most it can come to is past `limit`. `unknown`: part of it
+   * is, so nobody can say. `over_budget`: `feed` may ask more than its publisher
+   * allows. `beyond_area`: `feed` is fetched whole, however small the area.
+   * `no_limit`: `limit` is not declared, and nothing stops the instance before it has to.
+   */
+  code: "may_exceed" | "unknown" | "over_budget" | "beyond_area" | "no_limit";
+  limit?: MeasuredLimit;
+  feed?: string;
+  message: string;
 }
 
 const DAY_SEC = 86_400;
@@ -364,30 +381,35 @@ export function estimateCapacity(
 function measuresOf({ totals, limits, databaseBytes }: CapacityPreview) {
   const { databaseBytes: size, databaseWritesPerDay, deviceWritesPerDay, downloadPerDay } = limits;
   const all: {
+    name: MeasuredLimit;
     what: string;
     limit: number | undefined;
     total: Total;
     remedy: string;
   }[] = [
     {
+      name: "downloadPerDay",
       what: "downloads in a day",
       limit: downloadPerDay,
       total: totals.downloadPerDay,
       remedy: "select fewer feeds, lengthen intervals, or raise the limit",
     },
     {
+      name: "databaseWritesPerDay",
       what: "database writes in a day",
       limit: databaseWritesPerDay,
       total: totals.databaseWritesPerDay,
       remedy: "keep fewer outputs, lengthen intervals, or raise the limit",
     },
     {
+      name: "deviceWritesPerDay",
       what: "device writes in a day",
       limit: deviceWritesPerDay,
       total: totals.deviceWritesPerDay,
       remedy: "keep fewer outputs, lengthen intervals, or raise the limit",
     },
     {
+      name: "databaseBytes",
       what: "database size",
       limit: size === undefined ? undefined : size - reserveOf(limits),
       total: totals.storedBytes,
@@ -432,34 +454,53 @@ export function overCapacity(after: CapacityPreview, before: CapacityPreview): O
   return found;
 }
 
-function warningsOf(preview: CapacityPreview): string[] {
-  const measures = measuresOf(preview);
-  const tight = measures.flatMap(({ what, limit, total }) => {
-    if (total.high !== undefined) {
-      return total.high > limit && total.low <= limit ? [`${what} may go past the limit`] : [];
+function warningsOf(preview: CapacityPreview): CapacityWarning[] {
+  const tight = measuresOf(preview).flatMap(({ name, what, limit, total }): CapacityWarning[] => {
+    if (total.high === undefined) {
+      const message = `${what} cannot be told to stay within the limit: part of it is unknown`;
+      return [{ code: "unknown", limit: name, message }];
     }
-    return [`${what} cannot be told to stay within the limit: part of it is unknown`];
+    return total.high > limit && total.low <= limit
+      ? [{ code: "may_exceed", limit: name, message: `${what} may go past the limit` }]
+      : [];
   });
-  const overBudget = preview.feeds.flatMap(({ id, requestsPerDay: { low, high = low }, budget }) =>
-    budget?.perDay !== undefined && high > budget.perDay
-      ? [
-          `${id} may need ${Math.ceil(high)} requests a day, and its publisher allows ${budget.perDay}`,
-        ]
-      : [],
+  const overBudget = preview.feeds.flatMap(
+    ({ id, requestsPerDay: { low, high = low }, budget }): CapacityWarning[] =>
+      budget?.perDay !== undefined && high > budget.perDay
+        ? [
+            {
+              code: "over_budget",
+              feed: id,
+              message: `${id} may need ${Math.ceil(high)} requests a day, and its publisher allows ${budget.perDay}`,
+            },
+          ]
+        : [],
   );
-  const beyond = preview.feeds.flatMap(({ id, acquires }) =>
+  const beyond = preview.feeds.flatMap(({ id, acquires }): CapacityWarning[] =>
     acquires.area === "beyond"
       ? [
-          `${id} is fetched whole (${acquires.coverage.join(", ") || "its whole coverage"}), however small the area is` +
-            (acquires.insideArea === undefined
-              ? ""
-              : `: ${Math.round(acquires.insideArea * 100)}% of its places lie in it`),
+          {
+            code: "beyond_area",
+            feed: id,
+            message:
+              `${id} is fetched whole (${acquires.coverage.join(", ") || "its whole coverage"}), however small the area is` +
+              (acquires.insideArea === undefined
+                ? ""
+                : `: ${Math.round(acquires.insideArea * 100)}% of its places lie in it`),
+          },
         ]
       : [],
   );
-  const undeclared =
+  const undeclared: CapacityWarning[] =
     preview.limits.databaseBytes === undefined
-      ? ["no database size is declared, so nothing holds the instance before its disk is full"]
+      ? [
+          {
+            code: "no_limit",
+            limit: "databaseBytes",
+            message:
+              "no database size is declared, so nothing holds the instance before its disk is full",
+          },
+        ]
       : [];
   return [...tight, ...overBudget, ...beyond, ...undeclared];
 }

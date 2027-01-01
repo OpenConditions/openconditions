@@ -4,7 +4,7 @@ import type { InstanceRevision } from "@openconditions/storage";
 import { executionDigest, scheduleKey } from "../acquisition/execution.js";
 import { type AcquisitionPlan, planAcquisition } from "../acquisition/plan.js";
 import { type Approval, policiesOf } from "../acquisition/stored.js";
-import type { RoleReport } from "../authority/lease.js";
+import type { FeedProblem, RoleReport } from "../authority/lease.js";
 import type { Capacity } from "../capacity/limits.js";
 import { slotOf } from "../domains.js";
 import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
@@ -88,7 +88,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     policiesOf(stored),
   );
 
-  const problems: Record<string, string> = {};
+  const problems: Record<string, FeedProblem> = {};
   const families = new Map<string, string | undefined>();
   const runnable = async (feeds: AcquisitionPlan["bulk"]) => {
     const kept: AcquisitionPlan["bulk"] = [];
@@ -96,12 +96,17 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
       const approval = stored.approvals.get(feed.id);
       const family = familyOf(feed);
       if (!families.has(family)) families.set(family, await problemOf(ctx, release, family));
-      const problem =
-        approval?.execution !== executionDigest(feed) || approval.schedule !== scheduleKey(feed)
-          ? "this version of the service reads it otherwise than it is committed"
-          : families.get(family);
-      if (problem === undefined) kept.push(feed);
-      else problems[feed.id] = problem;
+      const broken = families.get(family);
+      if (
+        approval?.execution !== executionDigest(feed) ||
+        approval.schedule !== scheduleKey(feed)
+      ) {
+        problems[feed.id] = {
+          code: "version",
+          message: "this version of the service reads it otherwise than it is committed",
+        };
+      } else if (broken !== undefined) problems[feed.id] = { code: "importer", message: broken };
+      else kept.push(feed);
     }
     return kept;
   };
@@ -113,7 +118,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
   const waiting = Object.fromEntries(
     [...working.bulk, ...working.onDemand].flatMap(({ id }) => {
       const gap = plan.unprovided.get(id);
-      return gap === undefined ? [] : [[id, gap.message]];
+      return gap === undefined ? [] : [[id, gap]];
     }),
   );
   const halted =

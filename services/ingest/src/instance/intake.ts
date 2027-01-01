@@ -109,6 +109,17 @@ async function openCarried(
   };
 }
 
+/** The root the deployment trusts; throws where it has none, so nothing need be asked or read. */
+export async function requireTrustRoot({ env }: Pick<InstanceContext, "env">): Promise<Buffer> {
+  const root = await readTrustRoot(env);
+  if (root === undefined) {
+    throw new UntrustedRelease(
+      "this deployment trusts no publisher of importers: the image carries no trust root, and none is configured",
+    );
+  }
+  return root;
+}
+
 /**
  * Takes a publisher's bundle in, whichever way it came. Its metadata is
  * verified first, and what it takes back is in force at once, whatever becomes
@@ -124,12 +135,7 @@ export async function takeBundle(
   bundle: Bundle,
   who: Actor,
 ): Promise<Intake> {
-  const root = await readTrustRoot(ctx.env);
-  if (root === undefined) {
-    throw new UntrustedRelease(
-      "this deployment trusts no publisher of importers: the image carries no trust root, and none is configured",
-    );
-  }
+  const root = await requireTrustRoot(ctx);
   const known = await storedTrust(ctx.sql);
   let decision: TrustDecision | undefined;
   let fresh = true;

@@ -28,7 +28,7 @@ const MAX_CADENCE_SEC = 31 * 86_400;
 /** What a feed can be collected for, besides the peers that were granted it. */
 export const FEED_USES = ["display", "routing"] as const;
 
-const feedOptionsSchema = z.strictObject({
+export const feedOptionsSchema = z.strictObject({
   /** Fewer requests a minute than the catalogue allows. */
   perMinute: z.int().positive().optional(),
   /** Keep no raw file of the feed, although the catalogue would. */

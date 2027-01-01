@@ -347,11 +347,13 @@ export function statusLines(status: InstanceStatus): string[] {
       `${role}: ${live ? "running" : "not running"}, ` +
         (current ? "up to date" : `at revision ${adoptedRevision}`),
       ...line("halted", halted),
-      ...Object.entries(problems).flatMap(([id, problem]) => line("problem", `${id}: ${problem}`)),
+      ...Object.entries(problems).flatMap(([id, problem]) =>
+        line("problem", `${id}: ${problem.message}`),
+      ),
     ]),
     "",
     ...status.feeds.map(({ id, role, approved, blocked, running, waiting }) => {
-      const state = blocked ?? (approved ? (waiting ?? "approved") : "waits for a review");
+      const state = blocked ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";

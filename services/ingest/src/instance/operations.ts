@@ -67,7 +67,7 @@ import {
 } from "./decisions.js";
 import { exportOf } from "./export.js";
 import { type FeedDetail, type FeedView, feedDetail, feedViews } from "./feeds.js";
-import { type Intake, takeBundle } from "./intake.js";
+import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
 import { preflightRoles, tryRelease } from "./preflight.js";
 import { type Preset, presetOf } from "./presets.js";
 import { type Blocker, type Prepared, type Preview, prepare } from "./preview.js";
@@ -106,6 +106,7 @@ export class InstanceOperations {
    * never installed. This is the only operation that leaves the host.
    */
   async check(who: Actor): Promise<Intake> {
+    await requireTrustRoot(this.ctx);
     return takeBundle(this.ctx, await downloadBundle(this.ctx.env), who);
   }
 

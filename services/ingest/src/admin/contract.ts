@@ -17,13 +17,18 @@ import {
   type LoginStart,
   loginAnswerSchema,
 } from "../instance/accounts.js";
-import { changeSchema, configurationFileSchema } from "../instance/configuration.js";
+import {
+  changeSchema,
+  configurationFileSchema,
+  feedOptionsSchema,
+} from "../instance/configuration.js";
 import type { Decision } from "../instance/decisions.js";
 import type { FeedDetail, FeedView } from "../instance/feeds.js";
 import type { Intake } from "../instance/intake.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
 import type { InstanceStatus } from "../instance/status.js";
+import { POLL_OUTCOMES } from "../pipeline/source-status.js";
 
 /**
  * What the administration API takes and gives, once for the server, its
@@ -214,7 +219,20 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
     memory: z.array(z.object({ lane: laneSchema, feeds: count, bytes: z.number() })),
     databaseBytes: z.number(),
     limits: capacitySchema,
-    warnings: z.array(z.string()),
+    warnings: z.array(
+      z.object({
+        code: z
+          .enum(["may_exceed", "unknown", "over_budget", "beyond_area", "no_limit"])
+          .describe(
+            "may_exceed: the most it can come to is past `limit`. unknown: part of it is unknown. over_budget: `feed` may ask more than its publisher allows. beyond_area: `feed` is fetched whole, however small the area. no_limit: `limit` is not declared",
+          ),
+        limit: z
+          .enum(["downloadPerDay", "databaseWritesPerDay", "deviceWritesPerDay", "databaseBytes"])
+          .optional(),
+        feed: z.string().optional(),
+        message: z.string(),
+      }),
+    ),
   }),
 );
 export const costsSchema = z.object({
@@ -296,7 +314,13 @@ export const previewSchema = describes<Preview>()(
       }),
     ),
     restricts: z
-      .array(z.object({ id: z.string(), what: z.string() }))
+      .array(
+        z.object({
+          id: z.string(),
+          why: z.enum(["terms", "deselected", ...FEED_BLOCKS]),
+          what: z.string(),
+        }),
+      )
       .describe("Taken away first, and kept so even where the rest fails"),
     blockers: z.array(blockerSchema),
     preflight: z.object({ primary: z.array(z.string()), heavy: z.array(z.string()) }),
@@ -305,6 +329,14 @@ export const previewSchema = describes<Preview>()(
   }),
 );
 
+const problemSchema = z.object({
+  code: z
+    .enum(["version", "importer"])
+    .describe(
+      "version: this service reads the feed otherwise than it is committed. importer: what reads it does not run there",
+    ),
+  message: z.string(),
+});
 const knownRelease = z.object({
   digest,
   sequence: z.int(),
@@ -335,7 +367,7 @@ export const statusSchema = describes<InstanceStatus>()(
         adoptedRevision: revision,
         current: z.boolean(),
         release: digest.optional(),
-        problems: z.record(z.string(), z.string()),
+        problems: z.record(z.string(), problemSchema),
         halted: z.string().optional(),
       }),
     ),
@@ -346,8 +378,18 @@ export const statusSchema = describes<InstanceStatus>()(
         approved: z.boolean(),
         blocked: z.enum(FEED_BLOCKS).optional(),
         running: z.object({ since: instant, role: roleSchema, current: z.boolean() }).optional(),
-        problem: z.string().optional(),
-        waiting: z.string().optional(),
+        problem: problemSchema.optional(),
+        waiting: gapSchema.optional(),
+        data: z
+          .object({
+            lastOutcome: z.enum(POLL_OUTCOMES).optional(),
+            confirmedAt: instant
+              .optional()
+              .describe("When its publisher last confirmed what is stored"),
+            freshUntil: instant.optional(),
+          })
+          .optional()
+          .describe("How its last poll ended and how current its data is; absent before the first"),
       }),
     ),
     setup: z
@@ -407,6 +449,26 @@ export const feedDetailSchema = describes<FeedDetail>()(
     ...feedFields,
     description: descriptionSchema.optional(),
     changes: changesSchema.optional(),
+    choices: z
+      .object({
+        outputs: z
+          .array(z.object({ name: z.string(), title: z.string(), needs: z.array(z.string()) }))
+          .describe("The parts that can be left out; each is nothing without one of its `needs`"),
+        endpoints: z.array(z.object({ role: z.string(), minCadenceSec: z.number() })),
+        maxPerMinute: z.number().optional(),
+        keepsRaw: z.boolean(),
+      })
+      .optional()
+      .describe("The bounds of its settings, as its publisher and its importer have them"),
+    settings: z
+      .object({
+        role: roleSchema,
+        paused: z.boolean(),
+        cadence: z.record(z.string(), z.number()).readonly(),
+        options: feedOptionsSchema,
+      })
+      .optional()
+      .describe("What is set for it now; absent for a feed that is not selected"),
     kept: z
       .object({
         features: count,

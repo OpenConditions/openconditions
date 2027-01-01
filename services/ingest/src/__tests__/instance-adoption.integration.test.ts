@@ -132,6 +132,9 @@ it("a process of another version leaves out what it would read otherwise, and no
   const { plan, report } = await readRoleView(t.ctx, "primary");
   expect(plan.bulk.map(({ id }) => id)).toEqual([MINETUR]);
   expect(report.problems).toEqual({
-    [IRVE]: "this version of the service reads it otherwise than it is committed",
+    [IRVE]: {
+      code: "version",
+      message: "this version of the service reads it otherwise than it is committed",
+    },
   });
 });

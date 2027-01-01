@@ -109,7 +109,7 @@ describe("an update is tried by every process at work before it is installed", (
     const first = await view(new Map([["hazards/geonet", "no such instruction"]]));
     expect(first.plan.bulk).toEqual([]);
     expect(first.report.problems).toEqual({
-      [GEONET]: "hazards/geonet: no such instruction",
+      [GEONET]: { code: "importer", message: "hazards/geonet: no such instruction" },
     });
     expect((await view(new Map())).plan.bulk.map(({ id }) => id)).toEqual([GEONET]);
   });

@@ -32,7 +32,9 @@ openmapx ext install openconditions \
 
 In **Admin → System → Services**, check that `openconditions-ingest` and `openconditions-contributions-api` are healthy. Heavy ingest and federation start only if you enable them. OpenMapX supplies database roles, the [secrets key](identity.md) and service tokens. Local reads use operator access. [Check permissions](licensing.md) before showing or routing with the data.
 
-Review the feeds you want in the ingest container. Find its name with `docker ps` and set `INGEST` to it. The example reviews one Finnish road feed.
+Choose your feeds in **Admin → Data → OpenConditions**. The page shows the terms, requests and expected load of a feed before you approve it, takes credentials and installs importer updates. OpenMapX sets the port and token of the [administration API](administration-api.md) itself, so leave both alone. If the page says that it can't administer the service, it gives the reason.
+
+The same decisions can be made from the host, for example while the OpenMapX API is down. Find the container's name with `docker ps` and set `INGEST` to it. The example reviews one Finnish road feed.
 
 ```bash
 instance() { docker exec "${INGEST:?Set the ingest container name}" node dist/instance.js "$@"; }
@@ -41,7 +43,7 @@ instance preview --approve fi-digitraffic-events
 
 If you accept the terms and requests, run the `instance apply` command it prints with your reason. The feed is polled without a restart. The instance keeps the approval when you update the extension. A feed with changed terms or requests [waits for another review](feeds.md#when-a-feed-needs-another-review).
 
-For a keyed source, find the [account](feed-credentials.md) and enter its credentials with `instance credentials set <account> --reason "<why>"`. They are [stored encrypted and used without a restart](credentials.md). Instead, you can find the credential under the service's **Credentials**, set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. Use one of the two per account. The function above has no terminal, so add `-it` to `docker exec` when a command asks for a value.
+For a keyed source, open **Credentials** on the page, or find the [account](feed-credentials.md) and enter its credentials with `instance credentials set <account> --reason "<why>"`. They are [stored encrypted and used without a restart](credentials.md). Instead, you can find the credential under the service's **Credentials**, set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. Use one of the two per account. The function above has no terminal, so add `-it` to `docker exec` when a command asks for a value.
 
 ```bash
 openmapx services logs openconditions-ingest --tail 100

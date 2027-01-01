@@ -9,16 +9,18 @@ import { scrubFeedMessage } from "../feed-error.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
-export type SourcePollOutcome =
-  | "changed"
-  | "validated_unchanged"
-  | "complete_empty"
-  | "partial"
-  | "failed"
-  | "skipped_overlap"
-  | "missing_configuration"
+export const POLL_OUTCOMES = [
+  "changed",
+  "validated_unchanged",
+  "complete_empty",
+  "partial",
+  "failed",
+  "skipped_overlap",
+  "missing_configuration",
   /** The instance has no room for it: nothing was written, and what is stored goes stale. */
-  | "held";
+  "held",
+] as const;
+export type SourcePollOutcome = (typeof POLL_OUTCOMES)[number];
 
 interface PublicationFacts {
   activeEvents: number;

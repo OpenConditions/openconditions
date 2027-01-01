@@ -40,7 +40,7 @@ import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
 import { readApprovals } from "./acquisition/stored.js";
 import { parseBbox } from "./api/query.js";
 import { scopeOf } from "./api/scope.js";
-import { type ProcessHolder, readProcessHolders } from "./authority/lease.js";
+import { type ProcessHolder, type RoleReport, readProcessHolders } from "./authority/lease.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
 import {
   type BindingMetrics,
@@ -387,7 +387,7 @@ interface InstanceStatus {
     /** The importer release it runs, by its manifest's digest. */
     release?: string;
     /** The feeds it is to poll and cannot, with why. */
-    problems?: Record<string, string>;
+    problems?: RoleReport["problems"];
     /** Why it polls none at all. */
     halted?: string;
   }[];

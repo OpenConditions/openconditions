@@ -153,7 +153,7 @@ describe("what a selection takes to run", () => {
           acquires: { what: "source", coverage: ["FI"] },
         },
       ],
-      warnings: [expect.stringContaining("no database size is declared")],
+      warnings: [{ code: "no_limit", limit: "databaseBytes", message: expect.any(String) }],
     });
     // The instance grows between two looks, and the decision is still the same one.
     await t.sql`CREATE TABLE conditions.growth AS SELECT repeat('x', 100) AS x
