@@ -13,6 +13,9 @@ export interface ExitPolicy {
   duties: { shareAlike: boolean };
 }
 
+/** What a peer's grant can be for; what was received under one is there for those uses alone. */
+export type GrantedUse = "display" | "alerts" | "routing";
+
 interface ExitRule {
   /** Uses whose denial withholds the source; one left unsaid does not. */
   denied: readonly GatedUse[];
@@ -20,10 +23,16 @@ interface ExitRule {
   granted?: readonly GatedUse[];
   /** Whether share-alike withholds it: a mixed output cannot carry that duty. */
   shareAlike?: true;
+  /** The use a grant of a peer has to be for; absent from an exit nothing received takes. */
+  received?: GrantedUse;
 }
 
 /**
- * The ways a source's data leaves or is worked on:
+ * The ways a source's data leaves or is worked on, and for what was received
+ * from a peer the use its grant has to name. Nothing here sends alerts or routes
+ * by received data: an operator's application that does reads it in SQL and says
+ * so (`conditions.peer_situations(at, 'alerts')`).
+ *
  *  - `read`: the operator's own reads, which an application shows its users;
  *  - `share`: reads, streams, exports and tiles anyone may call;
  *  - `copy`: copies others keep, a peer's and the nightly archive's;
@@ -33,11 +42,21 @@ interface ExitRule {
  * Commercial use has none of its own: who calls is not known here.
  */
 export const SOURCE_EXITS = {
-  read: { denied: ["display"] },
-  share: { denied: ["display"], granted: ["redistribute"], shareAlike: true },
+  read: { denied: ["display"], received: "display" },
+  share: {
+    denied: ["display"],
+    granted: ["redistribute"],
+    shareAlike: true,
+    received: "display",
+  },
   copy: { denied: ["display", "retain"], granted: ["redistribute"], shareAlike: true },
-  derive: { denied: ["display", "derive"] },
-  share_derived: { denied: ["display"], granted: ["redistribute", "derive"], shareAlike: true },
+  derive: { denied: ["display", "derive"], received: "display" },
+  share_derived: {
+    denied: ["display"],
+    granted: ["redistribute", "derive"],
+    shareAlike: true,
+    received: "display",
+  },
   keep: { denied: ["retain"] },
 } as const satisfies Record<string, ExitRule>;
 
@@ -79,6 +98,25 @@ export const withheldFrom = (source: string, exit: SourceExit): string =>
 /** The exits a stored record of a source can take, and what each is for a record made out of its data. */
 const DERIVED_EXIT = { read: "derive", share: "share_derived", copy: "share_derived" } as const;
 export type RecordExit = keyof typeof DERIVED_EXIT;
+
+/** The exits what was received from peers can take. */
+type ReceivedExit = {
+  [E in SourceExit]: (typeof SOURCE_EXITS)[E] extends { received: GrantedUse } ? E : never;
+}[SourceExit];
+
+/** The use a grant has to be for to let what came under it take `exit`. */
+export const grantedUse = (exit: ReceivedExit): GrantedUse => SOURCE_EXITS[exit].received;
+
+/**
+ * The SQL condition under which what a received record states of its own rights
+ * lets it be worked into a product that takes `exit`. Its publisher's word on
+ * deriving travels with every record (`provenance.attribution.rights`), and this
+ * instance's catalogue need not know the source.
+ */
+export const receivedMayDerive = (provenance: string, exit: "derive" | "share_derived"): string => {
+  const stated = `${provenance} #>> '{attribution,rights,derived_redistribution}'`;
+  return exit === "derive" ? `${stated} IS DISTINCT FROM 'no'` : `${stated} = 'yes'`;
+};
 
 /**
  * Whether a record of a source that `withheld` closes exits to may not take

@@ -39,6 +39,8 @@ export interface TakenItem {
   digest: string;
   /** What names it among the rows of its table. */
   key: string;
+  /** The record as it was admitted: what an erasure is held against. */
+  record: Rec;
   row: Rec;
   series?: Rec;
 }
@@ -121,7 +123,7 @@ export function admitItem(
   const implausible = geometry === null ? [] : (ctx.implausible?.(geometry) ?? []);
   if (implausible.length > 0) return refuse(`implausible geometry: ${implausible.join(", ")}`);
   const canonical = jcs(record);
-  const taken = { at: item.at, version: item.version, id, digest: sha256Hex(canonical) };
+  const taken = { at: item.at, version: item.version, id, digest: sha256Hex(canonical), record };
   if (cls !== "observation")
     return { ok: true, item: { ...taken, ...recordRow(cls, record, from) } };
   const template = templateOf(record);

@@ -203,7 +203,7 @@ A webhook needs a bounded filter. Subscriptions last 30 days. Hourly upkeep crea
 
 ## Read what you receive in SQL
 
-The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They apply the grant, the chosen origin and the deadline of each record. Don't read the `peer_` tables directly, because they also hold records that no longer apply.
+The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They apply the grant, the chosen origin and the deadline of each record, and return only what the peer granted for display. Name another use as the second argument, as in `conditions.peer_readings(now(), 'alerts')`, when you read for that use. Don't read the `peer_` tables directly, because they also hold records that no longer apply.
 
 `conditions.peer_event` holds the ordered events and `conditions.peer_event_gap` the stretches the publisher couldn't give. They are history. Use the functions to find out what holds now. Received events are deleted after 37 days.
 
@@ -234,7 +234,8 @@ In a built checkout, use `pnpm --filter @openconditions/federation-api federatio
 | `origin <sourceId> <instanceId or local> [--alias <sourceId>]` | [Choose where a source comes from](#choose-or-switch-the-origin-of-a-source).                                                                                                                                                |
 | `block <instanceId> [--reason <text>]`                         | Stop signed exchange with this peer in both directions and hide everything received from it. Public access remains. The local block records `federation-admin` as the operator. Include a reference in the reason if needed. |
 | `blocked` or `unblock <instanceId>`                            | List blocks or lift one.                                                                                                                                                                                                     |
-| `erase <class> <recordId>`                                     | [Erase a situation, feature or offer](federation-gdpr.md). This removes content and revision history.                                                                                                                        |
+| `erase <class> <recordId>`                                     | [Erase a situation, feature or offer](federation-gdpr.md) with everything about it and keep it out from then on.                                                                                                             |
+| `lift <recordId>`                                              | End an erasure, so that the record may come back.                                                                                                                                                                            |
 
 ## Keys and rotation
 

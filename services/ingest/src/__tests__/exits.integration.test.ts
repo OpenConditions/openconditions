@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SOURCE_EXITS } from "@openconditions/core";
+import { type Grid, SOURCE_EXITS } from "@openconditions/core";
 import { SecretsKey } from "@openconditions/core/server";
 import {
   heldGrants,
@@ -14,6 +14,7 @@ import {
   readEvents,
   readOutbox,
   requestGrants,
+  Selection,
   switchAuthority,
   takeGrants,
 } from "@openconditions/federation";
@@ -32,6 +33,7 @@ import {
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
@@ -44,7 +46,13 @@ import { bindTravelTimeRoutes } from "../pipeline/travel-time-match.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { facilitiesRegistry, NOW, STATION, TWIN, writeFacilities } from "./helpers/facilities.js";
-import { bindSite, seedSpeedHour, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
+import {
+  bindSite,
+  seedSpeedHour,
+  siteKey,
+  writeSiteFeature,
+  writeSiteReadings,
+} from "./helpers/flow-series.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
 import { seedTravelTimeSource, writeRoutes } from "./helpers/travel-times.js";
@@ -55,6 +63,7 @@ import { seedTravelTimeSource, writeRoutes } from "./helpers/travel-times.js";
  * way exercises, apart from the rules the code goes by, and every route the
  * service answers has to be in it.
  */
+type SelectionInput = z.input<typeof Selection>;
 type Use = "display" | "redistribute" | "derive" | "retain";
 const USES: readonly Use[] = ["display", "redistribute", "derive", "retain"];
 
@@ -63,6 +72,9 @@ const PEER = "test.local";
 const EVENTS = "xx-exits-events";
 const FLOW = "xx-exits-flow";
 const TIMES = "xx-exits-traveltimes";
+const OFFERS = "nl-ndw-truck-parking";
+/** The site of the flow feed, its readings' subject. */
+const SITE = `oc:feature:${FLOW}:a`;
 const RECORD = `oc:situation:${EVENTS}:s1`;
 const QUEUE = `oc:situation:${FLOW}:a:congestion`;
 const TOKEN = "operator-token-of-the-exit-suite-0123456789";
@@ -117,6 +129,18 @@ const closure = (local: string, id: string, over: object = {}) =>
     },
     id,
   );
+
+/** Every use granted, as a record states it of itself. */
+const GRANTED = {
+  source_redistribution: "yes",
+  derived_redistribution: "yes",
+  commercial_use: "yes",
+  retention: "yes",
+  attribution_required: "no",
+  reviewed_at: NOW,
+  evidence_origin: "stored grant",
+  evidence_version: "1",
+};
 
 /** What a poll of the flow feed works out of its speeds. */
 const queue = () => ({
@@ -222,7 +246,21 @@ async function pulled(id: string): Promise<string> {
   return JSON.stringify([current.value.page, told]);
 }
 
-/** Lands the events source at the reader, as its federation service would. */
+/** What the reader asks of this instance: its events, and a flow feed's sites and readings. */
+const SHARED: readonly SelectionInput[] = [
+  { source: EVENTS, coverage: { situation: "current" } },
+  {
+    source: FLOW,
+    coverage: { feature: "current", observation: "current" },
+    properties: ["traffic.speed"],
+  },
+  { source: OFFERS, coverage: { offer: "current" } },
+];
+
+/** What the reader's own catalogue knows of them. */
+const CATALOGUE = [source(EVENTS, "events"), source(FLOW, "flow"), source(OFFERS, "parking")];
+
+/** Lands the shared sources at the reader, as its federation service would. */
 async function shareWithReader() {
   const receiver = {
     sql: reader.sql,
@@ -231,15 +269,22 @@ async function shareWithReader() {
     now: () => live,
     peerVersions: schemaVersions(registry),
   };
-  const selection = { source: EVENTS, coverage: { situation: "current" as const } };
-  const answer = await requestGrants(publisher(), INSTANCE, [selection]);
-  await takeGrants(receiver, PEER, [{ selection }], answer);
-  const [waiting] = await heldGrants(reader.sql, PEER);
-  const next = await nextPageRequest(receiver, waiting!);
-  const read = await readCurrentPage(publisher(), INSTANCE, next!.request);
-  if (!read.ok) throw new Error(JSON.stringify(read.refusal));
-  const page = JSON.parse(JSON.stringify(read.value.page)) as typeof read.value.page;
-  await landCurrentPage(receiver, next!.grant, next!.request, page);
+  const selections = SHARED.map((wanted) => Selection.parse(wanted));
+  const answer = await requestGrants(publisher(), INSTANCE, selections);
+  await takeGrants(
+    receiver,
+    PEER,
+    selections.map((selection) => ({ selection })),
+    answer,
+  );
+  for (const waiting of await heldGrants(reader.sql, PEER)) {
+    const next = await nextPageRequest(receiver, waiting);
+    const read = await readCurrentPage(publisher(), INSTANCE, next!.request);
+    if (!read.ok) throw new Error(JSON.stringify(read.refusal));
+    const page = JSON.parse(JSON.stringify(read.value.page)) as typeof read.value.page;
+    const landed = await landCurrentPage(receiver, next!.grant, next!.request, page);
+    if (landed.status !== "landed" || !landed.done) throw new Error(JSON.stringify(landed));
+  }
 }
 
 const archiveRows = async (file: string): Promise<string> => {
@@ -267,7 +312,7 @@ const keepANight = () =>
 
 /** What the kept files hold once what was withdrawn since has left them, as after every denial. */
 async function kept(): Promise<string> {
-  await pruneWithdrawnArchives(sql, nights, new Date().toISOString());
+  await pruneWithdrawnArchives(sql, nights);
   return archiveRows(join(nights, "archive-situation.parquet"));
 }
 
@@ -312,10 +357,15 @@ interface Exit {
   read: () => Promise<string>;
   /** What of a source's data that text then holds. */
   shows: string;
+  /** It gives out what a peer sent. */
+  received?: boolean;
 }
 
 const PUBLIC: readonly Use[] = ["display", "redistribute"];
 const PRIVATE: readonly Use[] = ["display"];
+
+/** The service of this instance, which received nothing. */
+const publishing = () => app;
 
 /** A route in both scopes. Answering 404 is showing nothing. */
 function route(
@@ -325,7 +375,7 @@ function route(
   {
     also = [],
     scopes = ["public", "operator"],
-    at = () => app,
+    at = publishing,
   }: {
     also?: readonly Use[];
     scopes?: readonly ("public" | "operator")[];
@@ -337,6 +387,7 @@ function route(
     name: `${path} for ${scope === "public" ? "anyone" : "the operator"} (${shows})`,
     uses: [...(scope === "public" ? PUBLIC : PRIVATE), ...also],
     shows,
+    received: at !== publishing,
     read: async () => {
       const res = await at().inject({ url, headers: scope === "operator" ? OPERATOR : {} });
       if (![200, 404].includes(res.statusCode)) throw new Error(`${url}: ${res.body}`);
@@ -346,6 +397,7 @@ function route(
 }
 
 const box = "bbox=5,51.9,5.3,52.1";
+const SPEEDS = `${box}&cellDeg=1&since=2026-01-01T00:00:00Z`;
 const everywhere = "bbox=5,48,10,53";
 const derivedToo = { also: ["derive"] as const };
 /** Routing evidence states every grant it rests on, and is not given where one of them is denied. */
@@ -390,6 +442,7 @@ const EXITS: readonly Exit[] = [
     "/observations/grid",
     `/observations/grid?property=parking.available&${everywhere}&cellDeg=5&since=2026-09-01T00:00:00Z`,
     "de-bw-mobidata-parking",
+    derivedToo,
   ),
   ...route(
     "/observations",
@@ -407,6 +460,17 @@ const EXITS: readonly Exit[] = [
     at: () => readerApp,
   }),
   ...route("/coverage", "/coverage", EVENTS, { at: () => readerApp }),
+  ...route("/features", "/features", SITE, { at: () => readerApp }),
+  ...route("/features", "/features?canonical=1", SITE, { at: () => readerApp }),
+  ...route("/features/:id", `/features/${enc(SITE)}`, SITE, { at: () => readerApp }),
+  ...route("/features", "/features?expand=latest", '"traffic.speed"', { at: () => readerApp }),
+  ...route("/offers", "/offers", OFFER, { at: () => readerApp }),
+  ...route("/offers/:id", `/offers/${enc(OFFER)}`, OFFER, { at: () => readerApp }),
+  ...route("/observations/latest", "/observations/latest", SITE, { at: () => readerApp }),
+  ...route("/observations/grid", `/observations/grid?property=traffic.speed&${SPEEDS}`, FLOW, {
+    ...derivedToo,
+    at: () => readerApp,
+  }),
   ...route("/segments/conditions.json", `/segments/conditions.json?${everywhere}`, RECORD, routing),
   ...route("/valhalla/exclusions.json", `/valhalla/exclusions.json?${everywhere}`, RECORD, routing),
   ...route("/segments.geojson", `/segments.geojson?${box}`, FLOW, derivedToo),
@@ -549,7 +613,9 @@ beforeAll(async () => {
       (source,last_success_at,last_network_success_at,freshness_deadline,updated_at,
        accepted_finished_at,accepted_cadence_sec,accepted_slowest_cadence_sec,accepted_freshness_window_sec)
     SELECT id, ${live}, ${live}, now() + interval '1 day', ${live}, ${live}, 60, 60, 86400
-      FROM conditions.source WHERE id IN (${EVENTS}, ${FLOW}, ${TIMES}) ON CONFLICT DO NOTHING`;
+      FROM conditions.source WHERE id IN (${EVENTS}, ${FLOW}, ${TIMES}, ${OFFERS})
+    ON CONFLICT (source) DO UPDATE SET accepted_finished_at = excluded.accepted_finished_at,
+      accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
   await bindSituation(sql, RECORD, {
     status: "exact",
     confidence: 0.9,
@@ -559,28 +625,28 @@ beforeAll(async () => {
   });
   // With no catalogue feed, routing reads the grant the record was stamped with.
   await sql`UPDATE conditions.situation
-    SET record = jsonb_set(record, '{provenance,attribution,rights}', ${sql.json({
-      source_redistribution: "yes",
-      derived_redistribution: "yes",
-      commercial_use: "yes",
-      retention: "yes",
-      attribution_required: "no",
-      reviewed_at: NOW,
-      evidence_origin: "stored grant",
-      evidence_version: "1",
-    })}) WHERE id = ${RECORD}`;
+    SET record = jsonb_set(record, '{provenance,attribution,rights}', ${sql.json(GRANTED)})
+    WHERE id = ${RECORD}`;
   await seedSpeeds();
+  // What its publisher states of deriving goes with every record of it.
+  await sql`UPDATE conditions.observation_latest
+    SET template = jsonb_set(template, '{provenance,attribution,rights}', ${sql.json(GRANTED)})
+    WHERE source_id = ${FLOW}`;
   // After the readings, whose complete poll holds no congestion.
   await writeSituations(sql, FLOW, [queue()]);
-  await syncSources(reader.sql, [source(EVENTS, "events")]);
+  const site = { type: "Point" as const, coordinates: [5.1, 52] as [number, number] };
+  await writeSiteFeature(sql, FLOW, "a", site, [{ ref: "A1" }], live);
+  await syncSources(reader.sql, CATALOGUE);
   await permitAll({});
-  await switchAuthority(reader.sql, {
-    sourceId: EVENTS,
-    aliases: [],
-    origin: PEER,
-    by: "test",
-    now: live,
-  });
+  for (const { source: sourceId } of SHARED) {
+    await switchAuthority(reader.sql, {
+      sourceId,
+      aliases: [],
+      origin: PEER,
+      by: "test",
+      now: live,
+    });
+  }
   await shareWithReader();
 
   const serve = (db: postgres.Sql, now: string) => {
@@ -646,6 +712,53 @@ it("hands what came from a peer on to nobody, whatever is granted", async () => 
   expect(JSON.stringify(sent)).not.toContain(RECORD);
   expect(await archived(reader.sql)).not.toContain(RECORD);
 }, 60_000);
+
+describe("what came from a peer under a grant", () => {
+  const received = EXITS.filter((exit) => exit.received);
+  const uses = (granted: readonly string[]) => reader.sql`
+    UPDATE conditions.peer_grant SET terms = jsonb_set(terms, '{uses}', ${reader.sql.json(granted)})`;
+
+  it("is shown by the exits of its use alone", async () => {
+    await permitAll({});
+    for (const granted of ["alerts", "routing"] as const) {
+      await uses([granted]);
+      expect(await showing(received), granted).toEqual([]);
+      // An application of the operator's that does just that reads it by naming the use.
+      const named = await reader.sql`
+        SELECT 1 FROM conditions.peer_situations(${live}, ${granted}) WHERE id = ${RECORD}`;
+      expect(named, granted).toHaveLength(1);
+    }
+    await uses(["display"]);
+    expect(await showing(received)).toEqual(received.map((exit) => exit.name));
+    expect(Object.values(SOURCE_EXITS).map((rule) => "received" in rule && rule.received)).toEqual(
+      // Read, shared, copied, worked into products, shared so, kept.
+      ["display", "display", false, "display", "display", false],
+    );
+  }, 60_000);
+
+  it("is counted with its credit, and only where it says itself that it may be worked into products", async () => {
+    await permitAll({});
+    const grid = async () => {
+      const url = `/observations/grid?property=traffic.speed&${SPEEDS}`;
+      return (await readerApp.inject({ url })).json() as Grid;
+    };
+    const [cell] = (await grid()).cell_contributors;
+    expect(cell).toMatchObject({ native_sources: [FLOW], lineage_complete: true });
+    expect(cell?.contributors).toEqual([expect.objectContaining({ sourceId: FLOW })]);
+    // Nothing here knows the source: its own word is all there is.
+    await reader.sql`DELETE FROM conditions.source WHERE id = ${FLOW}`;
+    const states = (stated: string) => reader.sql`
+      UPDATE conditions.peer_series SET template = jsonb_set(template,
+        '{provenance,attribution,rights,derived_redistribution}', to_jsonb(${stated}::text))`;
+    for (const stated of ["unknown", "no"]) {
+      await states(stated);
+      expect((await grid()).cells, stated).toEqual([]);
+    }
+    await states("yes");
+    expect((await grid()).cells).toHaveLength(1);
+    await syncSources(reader.sql, CATALOGUE);
+  }, 60_000);
+});
 
 describe.each(USES)("with %s denied", (use) => {
   it("every exit that exercises it shows nothing at once, and every other still does", async () => {

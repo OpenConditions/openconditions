@@ -391,7 +391,10 @@ CREATE TRIGGER reporter_strip_key BEFORE DELETE ON "conditions"."reporter"
 -- What is received from peers, as every reader of the present sees it. The
 -- functions below are the one place that decides whether a received record
 -- holds and until when: the APIs, the tiles, the exports and any other SQL
--- read them, never the tables. `at` is the instant asked about.
+-- read them, never the tables. `at` is the instant asked about, and `use` what
+-- the reader does with them: a grant names the uses it was given for, and what
+-- was received under it is there for those alone. A reader that says nothing
+-- displays them.
 CREATE FUNCTION "conditions".iso_instant(t timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT to_char(t AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 $$;
@@ -402,13 +405,14 @@ $$;
 -- so no choice is made between them. `states_until` and `records_until` are how
 -- long the publisher's last accepted poll of the source carries a state and any
 -- other record; null for a source nobody polls.
-CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz)
+CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, origin text, source_id text, baseline integer,
   expires_at timestamptz, states_until timestamptz, records_until timestamptz)
 LANGUAGE sql STABLE AS $$
   SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at, g.states_until, g.records_until
     FROM "conditions".peer_grant g
    WHERE g.state = 'current' AND g.expires_at > at
+     AND COALESCE(g.terms -> 'uses', '["display"]') ? use
      AND NOT EXISTS (SELECT 1 FROM "conditions".federation_blocklist b WHERE b.peer_id = g.origin)
      AND (g.source_id = 'crowd' OR EXISTS (
        SELECT 1 FROM "conditions".source_authority a
@@ -442,7 +446,7 @@ $$;
 --> statement-breakpoint
 -- The received situations, features and offers that hold at `at`. A record in
 -- several grants holds as long as the longest of them carries it.
-CREATE FUNCTION "conditions".peer_records(at timestamptz)
+CREATE FUNCTION "conditions".peer_records(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, class text, id text, instance_id text, source_id text, origin text,
   kind text, type text, subtype text, domain text, subject_id text, geom geometry, reach geometry,
   expires_at timestamptz, record jsonb)
@@ -457,7 +461,7 @@ LANGUAGE sql STABLE AS $$
               CASE WHEN r.record_origin <> 'crowd' THEN g.records_until END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
-       JOIN "conditions".peer_grants_in_force(at) g
+       JOIN "conditions".peer_grants_in_force(at, use) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
       WHERE m.class = r.class AND m.item = r.ref) held
    WHERE held.until > at
@@ -466,7 +470,7 @@ $$;
 -- The received readings that hold at `at`. A state without an end of its own
 -- stands as long as the source's last poll carries one, as it does at its
 -- publisher; a measurement is dated by itself, and no poll renews it.
-CREATE FUNCTION "conditions".peer_readings(at timestamptz)
+CREATE FUNCTION "conditions".peer_readings(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, instance_id text, source_id text, origin text, subject_key text,
   property text, qualifier_key text, subject_kind text, feature_id text, component_key text,
   effective_from timestamptz, value_num double precision, geom geometry, template jsonb,
@@ -485,14 +489,14 @@ LANGUAGE sql STABLE AS $$
               CASE WHEN s.polled_state AND d.valid_until IS NULL THEN g.states_until END,
               g.records_until, g.expires_at)) AS until
        FROM "conditions".peer_member m
-       JOIN "conditions".peer_grants_in_force(at) g
+       JOIN "conditions".peer_grants_in_force(at, use) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
       WHERE m.class = 'observation' AND m.item = s.ref) held
    WHERE held.until > at
 $$;
 --> statement-breakpoint
 -- The received situations with the columns of `situation` a reader filters by.
-CREATE FUNCTION "conditions".peer_situations(at timestamptz)
+CREATE FUNCTION "conditions".peer_situations(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   subtype text, domain text, geom geometry, reach geometry, severity text, validity_status text,
   valid_from timestamptz, valid_to timestamptz, expires_at timestamptz, record jsonb)
@@ -501,18 +505,18 @@ LANGUAGE sql STABLE AS $$
          p.record #>> '{severity,label}', p.record #>> '{validity,status}',
          (p.record #>> '{validity,start}')::timestamptz,
          (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
-    FROM "conditions".peer_records(at) p WHERE p.class = 'situation'
+    FROM "conditions".peer_records(at, use) p WHERE p.class = 'situation'
 $$;
 --> statement-breakpoint
-CREATE FUNCTION "conditions".peer_features(at timestamptz)
+CREATE FUNCTION "conditions".peer_features(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   domain text, geom geometry, expires_at timestamptz, record jsonb)
 LANGUAGE sql STABLE AS $$
   SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.expires_at, p.record
-    FROM "conditions".peer_records(at) p WHERE p.class = 'feature'
+    FROM "conditions".peer_records(at, use) p WHERE p.class = 'feature'
 $$;
 --> statement-breakpoint
-CREATE FUNCTION "conditions".peer_offers(at timestamptz)
+CREATE FUNCTION "conditions".peer_offers(at timestamptz, use text DEFAULT 'display')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   domain text, geom geometry, subject_id text, valid_from timestamptz, valid_to timestamptz,
   expires_at timestamptz, record jsonb)
@@ -520,7 +524,7 @@ LANGUAGE sql STABLE AS $$
   SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.subject_id,
          (p.record #>> '{validity,start}')::timestamptz,
          (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
-    FROM "conditions".peer_records(at) p WHERE p.class = 'offer'
+    FROM "conditions".peer_records(at, use) p WHERE p.class = 'offer'
 $$;
 --> statement-breakpoint
 -- A received series keeps its description out of line, and its reading in a
@@ -584,7 +588,8 @@ BEGIN
       "conditions"."observation_rollup_progress", "conditions"."source_status",
       "conditions"."source_poll_attempt", "conditions"."event_publication",
       "conditions"."secrets_key_check", "conditions"."instance_identity",
-      "conditions"."instance_recovery" TO openconditions_contributions;
+      "conditions"."instance_recovery", "conditions"."federation_tombstone"
+      TO openconditions_contributions;
     GRANT INSERT ON "conditions"."situation_revision" TO openconditions_contributions;
     GRANT SELECT, INSERT ON "conditions"."issuer_key", "conditions"."spent_token",
       "conditions"."report_evidence", "conditions"."sub_claim", "conditions"."contributor_receipt",
@@ -626,11 +631,15 @@ BEGIN
       TO openconditions_federation;
     -- What this instance publishes it only reads. The operator's erasure of a
     -- record of its own is what it writes: the record's end, and the canonical
-    -- view and fused rows without it, crowd readings re-keyed with them.
+    -- view and fused rows without it, crowd readings re-keyed with them. With
+    -- it goes what was worked out of it, and the revision moves on, so that
+    -- ingest frees the files: kept archives and raw payloads are its to write.
     GRANT SELECT, UPDATE ON conditions.situation, conditions.feature, conditions.offer
       TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.source_publication, conditions.binding_queue
       TO openconditions_federation;
+    GRANT UPDATE (snapshot) ON conditions.situation_revision, conditions.feature_revision,
+      conditions.offer_revision, conditions.federation_outbox TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.situation_revision, conditions.feature_revision,
       conditions.offer_revision, conditions.record_relation, conditions.situation_effect,
       conditions.feature_canonical TO openconditions_federation;
@@ -642,6 +651,18 @@ BEGIN
       TO openconditions_federation;
     GRANT SELECT (key_id, reputation_alpha, reputation_beta, corroborated_count),
       UPDATE (reputation_alpha, reputation_beta, corroborated_count) ON conditions.reporter
+      TO openconditions_federation;
+    GRANT SELECT, UPDATE, DELETE ON conditions.derivation_gate TO openconditions_federation;
+    GRANT SELECT, DELETE ON conditions.observation_rollup_hourly,
+      conditions.observation_rollup_daily, conditions.observation_revision,
+      conditions.record_binding, conditions.record_segment, conditions.sensor_segment,
+      conditions.sensor_match_failure, conditions.sensor_baseline, conditions.segment_observation,
+      conditions.segment_speed, conditions.segment_profile, conditions.travel_time_binding,
+      conditions.travel_time_speed TO openconditions_federation;
+    GRANT DELETE ON conditions.archive_file, conditions.federation_tombstone,
+      conditions.binding_queue TO openconditions_federation;
+    GRANT SELECT, INSERT (id, revision, restricted_revision),
+      UPDATE (revision, restricted_revision, updated_at) ON conditions.instance_state
       TO openconditions_federation;
   END IF;
 END;

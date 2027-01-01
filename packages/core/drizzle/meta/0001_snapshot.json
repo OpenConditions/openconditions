@@ -1,6 +1,6 @@
 {
-  "id": "b3b919ef-3ea4-409f-8607-0118d7ccbad5",
-  "prevId": "5ef012ae-922b-4904-bd72-7d2f56c8884b",
+  "id": "334b0de3-270a-4851-bc17-84fbaf35eb97",
+  "prevId": "aac24562-4f2b-44b2-909d-3de4ffc10964",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1832,6 +1832,25 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.derivation_gate": {
+      "name": "derivation_gate",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true
         }
       },
       "indexes": {},
@@ -7701,6 +7720,18 @@
           "notNull": true,
           "default": "''"
         },
+        "namespace": {
+          "name": "namespace",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "statement_hash": {
+          "name": "statement_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "reason": {
           "name": "reason",
           "type": "text",
@@ -7754,6 +7785,10 @@
         "federation_tombstone_reason_check": {
           "name": "federation_tombstone_reason_check",
           "value": "\"reason\" IN ('expired', 'withdrawn', 'superseded', 'cancelled', 'rights_revoked', 'rejected')"
+        },
+        "federation_tombstone_standing_check": {
+          "name": "federation_tombstone_standing_check",
+          "value": "\"conditions\".\"federation_tombstone\".\"peer_instance_id\" <> '' OR \"conditions\".\"federation_tombstone\".\"expires_at\" = 'infinity'"
         }
       },
       "isRLSEnabled": false

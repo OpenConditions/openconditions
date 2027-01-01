@@ -246,9 +246,10 @@ describe("a restore", () => {
     expect((await sql`SELECT key_id FROM conditions.block_list`)[0]).toEqual({
       key_id: "blocked-reporter",
     });
-    expect((await sql`SELECT count(*)::int AS n FROM conditions.federation_tombstone`)[0]).toEqual({
-      n: 1,
-    });
+    // An erasure stands as it did, and has no end either.
+    expect(
+      await sql`SELECT namespace, expires_at::text AS until FROM conditions.federation_tombstone`,
+    ).toEqual([{ namespace: INSTANCE, until: "infinity" }]);
     const [origin] = await sql`SELECT origin, generation::int FROM conditions.source_authority`;
     expect(origin).toEqual({ origin: PEER, generation: 2 });
     for (const empty of ["source_poll_attempt", "provider_account", "source_publication"]) {

@@ -77,7 +77,8 @@ export async function writeRecordIn(
   ctx: Omit<WriteContext, "complete">,
 ): Promise<WriteRecordResult> {
   const { tx } = publication;
-  const record = input.draft;
+  const erasures = await publication.erasures();
+  const record = erasures.withoutRelations(input.draft);
   const cls = record["class"] as RevisionedClass | "observation" | undefined;
   const id = typeof record["id"] === "string" ? record["id"] : undefined;
   if (cls !== "situation" && cls !== "feature" && cls !== "offer" && cls !== "observation") {
@@ -91,6 +92,7 @@ export async function writeRecordIn(
   const sourceId = sourceOf(record);
   const foreign = foreignDraft(record, cls, sourceId, ctx.instanceId);
   if (foreign !== undefined) return reject(cls, id, foreign);
+  if (erasures.concern(record)) return reject(cls, id, ERASED);
   if (cls === "observation") return writeObservation(publication, record, ctx, id);
 
   const [existing] = await tx.unsafe<
@@ -124,6 +126,7 @@ export async function writeRecordIn(
       revision: existing.revision,
     };
   }
+  if (existing === undefined && erasures.cover(record)) return reject(cls, id, ERASED);
   const result = sealRecord(ctx.registry, record, {
     instanceId: ctx.instanceId,
     revision: (existing?.revision ?? 0) + 1,
@@ -198,6 +201,9 @@ async function writeObservation(
   const status = counts.latest > 0 || counts.history > 0 ? "updated" : "unchanged";
   return { status, class: "observation", id: id ?? (record["id"] as string), revision: 1 };
 }
+
+/** Why a record the operator erased is not taken. */
+const ERASED = "what it is about was erased here";
 
 function reject(
   cls: RevisionedClass | "observation",

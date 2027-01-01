@@ -1,4 +1,5 @@
 import { CONTRIBUTOR_RECEIPT_VERSION, coreLog, withheldFrom } from "@openconditions/core";
+import { deriving } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   READING_LIFETIME_MIN,
@@ -632,8 +633,8 @@ export async function refreshSegmentSpeed(
   opts: { travelTimes?: boolean } = {},
 ): Promise<RefreshSegmentSpeedResult> {
   try {
-    const { written, measured, estimated, changed, travelTimes } = await sql.begin(
-      "isolation level repeatable read",
+    const { written, measured, estimated, changed, travelTimes } = await deriving(
+      sql,
       async (tx) => {
         // LOCK must precede the first snapshot-taking statement. A refresh
         // queued behind a binding swap must see the newly committed graph.
@@ -678,6 +679,7 @@ export async function refreshSegmentSpeed(
           travelTimes,
         };
       },
+      "isolation level repeatable read",
     );
     coreLog.info(
       `[ingest] segment-speed refresh: written ${written}, measured ${measured}, estimated ${estimated}, changed ${changed}` +

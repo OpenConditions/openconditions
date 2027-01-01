@@ -23,6 +23,7 @@ import {
 import { type Sql, writeBatches } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
 import { isLockTimeout } from "./db-timeouts.js";
+import { stopDerivations } from "./derivations.js";
 import {
   type CanonicalRow,
   type FusedScope,
@@ -522,6 +523,7 @@ export async function rekeyCrowdSeries(
     winners.set(key, { series: s, move });
   }
   if (drop.length > 0) {
+    await deleteSeriesHistory(await stopDerivations(tx), drop);
     const records = await removeRows<{ id: string }>(
       publication,
       CROWD_SOURCE_ID,
@@ -529,7 +531,6 @@ export async function rekeyCrowdSeries(
       drop,
       { ended: false, returning: "crowd_record_id AS id" },
     );
-    await deleteSeriesHistory(tx, drop);
     const ids = records.map((r) => r.id);
     await tx`
       DELETE FROM conditions.report_evidence

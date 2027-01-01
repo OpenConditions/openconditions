@@ -430,7 +430,7 @@ describe("GET /segments/conditions.json", () => {
     await withApp(async (app) => {
       const res = await app.inject({ method: "GET", url: AT_10 });
       expect(res.statusCode).toBe(200);
-      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
       expect(res.headers["x-data-license"]).toBe("CC0-1.0");
       const body = res.json() as ConditionsBody;
       expect(body).toMatchObject({

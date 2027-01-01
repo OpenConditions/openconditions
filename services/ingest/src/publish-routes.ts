@@ -3,7 +3,6 @@ import {
   type Contributor,
   derivedExit,
   noneOfWithheld,
-  type RoadConditionRoutingEvidence,
   readSegmentConditionRows,
   type Scope,
   type SegmentConditionRow,
@@ -40,6 +39,7 @@ import type { ReviewChange, ReviewDescription } from "./acquisition/review.js";
 import { readApprovals } from "./acquisition/stored.js";
 import { readBytes } from "./api/bounds.js";
 import { parseBbox } from "./api/query.js";
+import { mustRevalidate, registerRevalidation } from "./api/revalidation.js";
 import { scopeOf } from "./api/scope.js";
 import { type ProcessHolder, type RoleReport, readProcessHolders } from "./authority/lease.js";
 import type { FeedRunStatus, FeedStatusStore } from "./feed-status.js";
@@ -262,27 +262,6 @@ export function routingSpeedCsv(
   const measured = rows.filter((r) => !r.derived);
   const all = render([...measured, ...derived], Number.POSITIVE_INFINITY);
   return Buffer.byteLength(all.csv) > maxBytes ? render(measured, maxBytes) : all;
-}
-
-const DEADLINE_FIELDS = ["fresh_until", "expires_at", "valid_to", "next_transition_at"] as const;
-type Deadlines = Pick<RoadConditionRoutingEvidence, (typeof DEADLINE_FIELDS)[number]>;
-
-export function valhallaMaxAge(
-  conditions: readonly { routing_evidence: Deadlines }[],
-  evaluatedAt: Date,
-): number {
-  // Dense responses can exceed the argument limit of Math.min(...deadlines).
-  let earliest = Infinity;
-  for (const { routing_evidence: evidence } of conditions) {
-    for (const field of DEADLINE_FIELDS) {
-      const value = evidence[field];
-      if (value == null) continue;
-      const deadline = Date.parse(value);
-      if (Number.isFinite(deadline)) earliest = Math.min(earliest, deadline);
-    }
-  }
-  if (earliest === Infinity) return 0;
-  return Math.max(0, Math.min(90, Math.floor((earliest - evaluatedAt.getTime()) / 1000)));
 }
 
 /** First/last local hour (inclusive) of Valhalla's `constrained` window --
@@ -673,6 +652,7 @@ export function registerPublishRoutes(
   const limited = runner(sql, () => new ReadAllowance(readBytes()));
   const unlimited = runner(sql);
   const dbOf = (req: FastifyRequest) => (scopeOf(req) === "operator" ? unlimited : limited);
+  registerRevalidation(app);
 
   app.get("/valhalla/exclusions.json", async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
@@ -699,8 +679,7 @@ export function registerPublishRoutes(
       evaluatedAt,
     });
     reply.header("Content-Type", "application/json");
-    const maxAge = valhallaMaxAge(projected.conditions, evaluatedAt);
-    reply.header("Cache-Control", `public, max-age=${maxAge}`);
+    mustRevalidate(reply);
     const licenses = new Set(projected.conditions.map((c) => c.routing_evidence.source_license));
     reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
     return reply.send({ ...exclusions, routing_evidence: projected });
@@ -749,7 +728,7 @@ export function registerPublishRoutes(
       observedAt: row.observedAt instanceof Date ? row.observedAt.toISOString() : row.observedAt,
     }));
     reply.header("Content-Type", "application/geo+json");
-    reply.header("Cache-Control", "public, max-age=60");
+    mustRevalidate(reply);
     reply.header(
       "X-Data-License",
       capturedPermissionHeader(
@@ -814,8 +793,8 @@ export function registerPublishRoutes(
     if (served.length < rows.length)
       app.log.warn("speed feed too large for a router: travel times left out");
     reply.header("Content-Type", "text/csv");
-    // A cached response could outlive a travel time or its withdrawal.
-    reply.header("Cache-Control", travelTimes ? "private, no-store" : "public, max-age=60");
+    if (travelTimes) reply.header("Cache-Control", "private, no-store");
+    else mustRevalidate(reply);
     reply.header(
       "X-Data-License",
       capturedPermissionHeader(
@@ -973,7 +952,7 @@ export function registerPublishRoutes(
     );
 
     reply.header("Content-Type", "application/json");
-    reply.header("Cache-Control", "public, max-age=3600");
+    mustRevalidate(reply);
     reply.header(
       "X-Data-License",
       capturedPermissionHeader(
@@ -1014,7 +993,7 @@ export function registerPublishRoutes(
       evaluatedAt: new Date(),
     });
     reply.header("Content-Type", "application/json");
-    reply.header("Cache-Control", "public, max-age=60");
+    mustRevalidate(reply);
     const licenses = new Set(
       [...projected.conditions, ...(projected.scheduled_closures ?? [])].map(
         (c) => c.routing_evidence.source_license,

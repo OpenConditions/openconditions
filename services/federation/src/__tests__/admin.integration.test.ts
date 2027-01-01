@@ -71,7 +71,7 @@ describe("the federation admin command", () => {
     });
   });
 
-  it("erases a record held here once, and says when there is none", async () => {
+  it("erases a record held here once, keeps out one that is not, and lifts either", async () => {
     await storeSituation(sql, ownSituation("admin-erase"));
     const id = situationId("admin-erase");
     expect(await run("erase", "situation", id)).toEqual({ code: 0, lines: ["erased"] });
@@ -80,8 +80,16 @@ describe("the federation admin command", () => {
     expect(row?.tombstone_reason).toBe("rights_revoked");
     expect(await run("erase", "situation", id)).toEqual({ code: 0, lines: ["already erased"] });
     expect(await run("erase", "offer", "oc:offer:none:missing")).toEqual({
+      code: 0,
+      lines: ["nothing is held of it here: kept out from now on"],
+    });
+    expect(await run("lift", "oc:offer:none:missing")).toEqual({
+      code: 0,
+      lines: ["lifted: it may come back"],
+    });
+    expect(await run("lift", "oc:offer:none:missing")).toEqual({
       code: 1,
-      lines: ["not found"],
+      lines: ["no erasure of it stands here"],
     });
   });
 

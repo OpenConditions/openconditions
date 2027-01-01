@@ -60,6 +60,9 @@ export async function eraseReceivedHere(
        WHERE e.class = ${cls} AND e.record_id = ${id}
       ORDER BY 1`;
     for (const { origin } of held) await deleteReceived(tx, origin, cls, id);
+    // What peers sent about it goes too; the next pages leave it out.
+    await tx`DELETE FROM conditions.peer_series WHERE feature_id = ${id}`;
+    await tx`DELETE FROM conditions.peer_record WHERE subject_id = ${id}`;
     if (held.length > 0) await recordErasure(tx, id, now);
     return held.map((row) => row.origin);
   }) as Promise<string[]>;

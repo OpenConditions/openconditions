@@ -4,17 +4,27 @@
 // of them holds and until when. A source is read from one origin, so a list
 // never holds one source twice. History, series and rollups are this
 // instance's own and never read these.
+import { parseRecordId } from "@openconditions/model";
 import type { QueryRunner } from "./query-runner.js";
 import { binder } from "./record-filters.js";
+import { type GrantedUse, grantedUse } from "./source-exits.js";
 
 type Rec = Record<string, unknown>;
 
-/** The relation of the received records of a class that hold at `at` (a placeholder of a timestamptz). */
+const relation = (name: string) => (at: string, use: GrantedUse) =>
+  `conditions.${name}(${at}::timestamptz, '${use}')`;
+
+/**
+ * The relation of the received records of a class that hold at `at` (a
+ * placeholder of a timestamptz) and were granted for `use`
+ * ({@link grantedUse} of the exit they take).
+ */
 export const receivedRelation = {
-  situation: (at: string) => `conditions.peer_situations(${at}::timestamptz)`,
-  feature: (at: string) => `conditions.peer_features(${at}::timestamptz)`,
-  offer: (at: string) => `conditions.peer_offers(${at}::timestamptz)`,
-  observation: (at: string) => `conditions.peer_readings(${at}::timestamptz)`,
+  any: relation("peer_records"),
+  situation: relation("peer_situations"),
+  feature: relation("peer_features"),
+  offer: relation("peer_offers"),
+  observation: relation("peer_readings"),
 } as const;
 
 /**
@@ -37,6 +47,23 @@ function splitCursor(cursor: string | undefined): {
     ? { own: undefined, received: cursor.slice(RECEIVED.length) }
     : { own: cursor, received: undefined };
 }
+
+/** The highest id a series can have. */
+const MAX_REF = 2n ** 63n - 1n;
+const isRef = (value: string) => /^\d{1,19}$/.test(value) && BigInt(value) <= MAX_REF;
+const isId = (value: string) => !value.includes("\0") && parseRecordId(value) !== null;
+
+const isCursorOver =
+  (isPlace: (value: string) => boolean) =>
+  (cursor: string): boolean => {
+    const { own, received } = splitCursor(cursor);
+    return received === "" || isPlace(own ?? received ?? "");
+  };
+
+/** Whether `cursor` can be one a page of records was given out with. Anything else is not for the database to refuse. */
+export const isRecordCursor = isCursorOver(isId);
+/** The same of a page of latest readings. */
+export const isReadingCursor = isCursorOver(isRef);
 
 export interface Page<T> {
   rows: T[];
@@ -81,7 +108,7 @@ export async function readReceivedRecord(
   const params: unknown[] = [];
   const p = binder(params);
   const [row] = await db.execute<{ record: Rec }[]>(
-    `SELECT r.record FROM ${receivedRelation[cls](p(at.toISOString()))} r
+    `SELECT r.record FROM ${receivedRelation[cls](p(at.toISOString()), grantedUse("read"))} r
       WHERE r.id = ${p(id)} ORDER BY r.ref LIMIT 1`,
     params,
   );

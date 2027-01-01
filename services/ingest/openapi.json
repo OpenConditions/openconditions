@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenConditions",
     "version": "1.0.0",
-    "description": "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract."
+    "description": "Road conditions as model records, and the routing, speed and status products built from them. Collections come in pages: send `next` back as `cursor`, as it was, until it is null. What a cursor says is no part of this API. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract."
   },
   "components": {
     "securitySchemes": {
@@ -18,7 +18,7 @@
     "/situations": {
       "get": {
         "operationId": "listSituations",
-        "summary": "Live situations as records, one keyset page ordered by id: those current at `at`, or with `from` (and `to`) those whose validity overlaps the window, ended ones included. `simplify` thins each returned geometry for drawing.",
+        "summary": "Live situations as records, one page: those current at `at`, or with `from` (and `to`) those whose validity overlaps the window, ended ones included. `simplify` thins each returned geometry for drawing.",
         "parameters": [
           {
             "name": "bbox",
@@ -129,9 +129,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -236,7 +236,7 @@
     "/situations.geojson": {
       "get": {
         "operationId": "listSituationsGeoJson",
-        "summary": "Live situations as a GeoJSON FeatureCollection, one keyset page.",
+        "summary": "Live situations as a GeoJSON FeatureCollection, one page.",
         "parameters": [
           {
             "name": "bbox",
@@ -347,9 +347,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -449,7 +449,7 @@
     "/situations.jsonld": {
       "get": {
         "operationId": "listSituationsJsonLd",
-        "summary": "Live situations as GeoJSON-LD (schema.org and SOSA context), one keyset page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`.",
+        "summary": "Live situations as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`.",
         "parameters": [
           {
             "name": "bbox",
@@ -560,9 +560,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -1350,7 +1350,7 @@
     "/datex2/situations.xml": {
       "get": {
         "operationId": "listSituationsDatex",
-        "summary": "Live situations as a DATEX II v3 SituationPublication, one record per effect, one keyset page; `Link: rel=\"next\"` names the next. Not SRTI-profile-conformant.",
+        "summary": "Live situations as a DATEX II v3 SituationPublication, one record per effect, one page; `Link: rel=\"next\"` names the next. Not SRTI-profile-conformant.",
         "parameters": [
           {
             "name": "bbox",
@@ -1461,9 +1461,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -1690,7 +1690,7 @@
     "/situations/{id}": {
       "get": {
         "operationId": "getSituation",
-        "summary": "One situation, tombstoned or not (one past its `freshness.expiresAt` at `at` answers 404), with its evidence, the graph binding of its place (`binding`) and of each effect with a place or a direction of its own and of each ramp closure (`effectBindings`, by effect id). A binding is `{ status, confidence, directionMode, reason, boundAt }`; routing reads only `exact` and `likely`. `reason` (null when there is none) says why a location was not bound or was kept off routing, e.g. `no_candidates`, `conflicting_direction` (the stated direction contradicts the location; nothing bound) `direction_undecided` (one direction is stated but the geometry cannot tell which carriageway) or `no_slip_road` (a ramp closure whose path has no slip road; nothing bound).",
+        "summary": "One situation, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its evidence, the graph binding of its place (`binding`) and of each effect with a place or a direction of its own and of each ramp closure (`effectBindings`, by effect id). A binding is `{ status, confidence, directionMode, reason, boundAt }`; routing reads only `exact` and `likely`. `reason` (null when there is none) says why a location was not bound or was kept off routing, e.g. `no_candidates`, `conflicting_direction` (the stated direction contradicts the location; nothing bound) `direction_undecided` (one direction is stated but the geometry cannot tell which carriageway) or `no_slip_road` (a ramp closure whose path has no slip road; nothing bound).",
         "parameters": [
           {
             "name": "id",
@@ -1751,7 +1751,7 @@
     "/features": {
       "get": {
         "operationId": "listFeatures",
-        "summary": "Live features as records, one keyset page ordered by id (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
+        "summary": "Live features as records, one page (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
         "parameters": [
           {
             "name": "bbox",
@@ -1852,9 +1852,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -1902,7 +1902,7 @@
     "/features.geojson": {
       "get": {
         "operationId": "listFeaturesGeoJson",
-        "summary": "Live features as a GeoJSON FeatureCollection, one keyset page. `expand` takes components only: latest and offers are ignored.",
+        "summary": "Live features as a GeoJSON FeatureCollection, one page. `expand` takes components only: latest and offers are ignored.",
         "parameters": [
           {
             "name": "bbox",
@@ -2003,9 +2003,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -2048,7 +2048,7 @@
     "/features.jsonld": {
       "get": {
         "operationId": "listFeaturesJsonLd",
-        "summary": "Live features as GeoJSON-LD (schema.org and SOSA context), one keyset page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
+        "summary": "Live features as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
         "parameters": [
           {
             "name": "bbox",
@@ -2149,9 +2149,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -2194,7 +2194,7 @@
     "/features/{id}": {
       "get": {
         "operationId": "getFeature",
-        "summary": "One feature, tombstoned or not (one past its `freshness.expiresAt` at `at` answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
+        "summary": "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
         "parameters": [
           {
             "name": "id",
@@ -2267,7 +2267,7 @@
     "/offers": {
       "get": {
         "operationId": "listOffers",
-        "summary": "Live offers (tariffs) as records, one keyset page ordered by id. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
+        "summary": "Live offers (tariffs) as records, one page. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
         "parameters": [
           {
             "name": "bbox",
@@ -2359,9 +2359,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -2409,7 +2409,7 @@
     "/offers/{id}": {
       "get": {
         "operationId": "getOffer",
-        "summary": "One offer, tombstoned or not; one past its `freshness.expiresAt` answers 404.",
+        "summary": "One offer, tombstoned or not; one that was erased, or is past its `freshness.expiresAt`, answers 404.",
         "parameters": [
           {
             "name": "id",
@@ -2460,7 +2460,7 @@
     "/observations/latest": {
       "get": {
         "operationId": "listLatestObservations",
-        "summary": "The reading in effect of every matching series, one keyset page ordered by series (the cursor is a series id); `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
+        "summary": "The reading in effect of every matching series, one page; `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
         "parameters": [
           {
             "name": "bbox",
@@ -2565,10 +2565,10 @@
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^(\\d+|received:\\d*)$",
-              "description": "the `next` of the previous page"
+              "minLength": 1,
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",
@@ -2817,9 +2817,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "the `next` of the previous page"
+              "description": "opaque: the `next` of the previous page, sent back as it was"
             },
-            "description": "the `next` of the previous page"
+            "description": "opaque: the `next` of the previous page, sent back as it was"
           },
           {
             "name": "limit",

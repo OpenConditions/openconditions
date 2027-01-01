@@ -1,5 +1,6 @@
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
+import { deriving } from "./derivations.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -132,7 +133,8 @@ export function rollupParameters(
  * run walks from where the last one stopped (`observation_rollup_progress`),
  * or from the oldest reading still held, and records how far it got. Money
  * readings roll up by amount. Forecasts (the rows with an issue time) say
- * what was expected, not what was measured, and are left out.
+ * what was expected, not what was measured, and are left out. Each batch is a
+ * derivation ({@link deriving}): history removed meanwhile is not summarised.
  */
 export async function rollupObservations(
   sql: postgres.Sql,
@@ -161,7 +163,7 @@ export async function rollupObservations(
   let rows = 0;
   while (from < cutoff) {
     const to = Math.min(from + Math.max(BATCH_HOURS * HOUR_MS, step), cutoff);
-    rows += await sql.begin(async (tx) => {
+    rows += await deriving(sql, async (tx) => {
       const result = await tx.unsafe(
         rollupStatement(opts.period),
         rollupParameters(properties, new Date(from), new Date(to)),

@@ -23,13 +23,8 @@ import {
   publicRecords,
   withoutReporter,
 } from "@openconditions/ingest-framework";
-import {
-  featureSubjectKey,
-  NEAR_SCHEDULE_MS,
-  parseRecordId,
-  type Registry,
-} from "@openconditions/model";
-import { type FeedInfo, nextEffectTransition } from "@openconditions/publishers";
+import { featureSubjectKey, parseRecordId, type Registry } from "@openconditions/model";
+import type { FeedInfo } from "@openconditions/publishers";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { z } from "zod";
@@ -52,15 +47,6 @@ import { queryError, type StreamQuery } from "./query.js";
 import { scopeOf } from "./scope.js";
 
 export type Rec = Record<string, unknown>;
-
-/** The longest a collection may be cached: a feed refreshes within minutes. */
-export const MAX_CACHE_SECONDS = 90;
-
-/** Readings change every poll: a collection or series is cached this long. */
-export const OBSERVATION_CACHE_SECONDS = 30;
-
-/** A grid of readings changes with polls an hour apart and is costly to build. */
-export const GRID_CACHE_SECONDS = 60;
 
 export const FEED_INFO: FeedInfo = {
   attribution: "OpenConditions",
@@ -90,28 +76,6 @@ export function licensesOf(records: readonly Rec[], incomplete = false): string 
   return licenses.size > 0 ? [...licenses].sort().join(", ") : "none";
 }
 
-/**
- * Caches a response until its first effect changes state, at most
- * `MAX_CACHE_SECONDS`: a closure starting in a minute must not be served as
- * absent for longer than that.
- */
-export function cacheFor(reply: FastifyReply, records: readonly Rec[], at: Date): void {
-  const cutoff = at.getTime() + NEAR_SCHEDULE_MS;
-  const maxAgeMs = MAX_CACHE_SECONDS * 1000;
-  const nearby = Date.now() + maxAgeMs <= cutoff;
-  let next = nextEffectTransition(records, at, nearby ? cutoff : Infinity);
-  // The query instant can be historical, and the wall clock can advance during
-  // the scan. A miss only rules out changes up to the cutoff.
-  if (nearby && next === null && Date.now() + maxAgeMs > cutoff) {
-    next = nextEffectTransition(records, at);
-  }
-  const seconds =
-    next === null
-      ? MAX_CACHE_SECONDS
-      : Math.min(MAX_CACHE_SECONDS, Math.floor((Date.parse(next) - Date.now()) / 1000));
-  reply.header("Cache-Control", seconds > 0 ? `public, max-age=${seconds}` : "no-store");
-}
-
 /** The reader filters a collection or stream query names. */
 export function filtersOf(q: Omit<StreamQuery, "class" | "minSeverity"> & Partial<StreamQuery>) {
   return {
@@ -124,11 +88,6 @@ export function filtersOf(q: Omit<StreamQuery, "class" | "minSeverity"> & Partia
     ...(q.origin ? { origins: q.origin } : {}),
     ...(q.minSeverity ? { minSeverity: q.minSeverity } : {}),
   };
-}
-
-/** Features and offers change with their source's poll. */
-export function cacheRecords(reply: FastifyReply): void {
-  reply.header("Cache-Control", `public, max-age=${MAX_CACHE_SECONDS}`);
 }
 
 /**

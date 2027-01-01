@@ -1,7 +1,7 @@
 import { FUSED_SOURCE_IDS } from "@openconditions/model";
 import type { QueryRunner } from "./query-runner.js";
 import { ownOriginClause, receivedRelation } from "./received.js";
-import { recordScopeClauses, type Scope, scopeClauses } from "./record-filters.js";
+import { readUse, recordScopeClauses, type Scope, scopeClauses } from "./record-filters.js";
 
 /** What one country, subdivision, class, kind (or property) and access mode holds now. */
 export interface CoverageRow {
@@ -82,10 +82,10 @@ export async function readCoverage(
              SELECT r.record #>> '{location,admin,country}',
                     r.record #>> '{location,admin,subdivision}', r.class, r.kind, NULL, 'bulk',
                     r.source_id, NULL
-               FROM conditions.peer_records($1::timestamptz) r WHERE ${received}
+               FROM ${receivedRelation.any("$1", readUse(opts.scope))} r WHERE ${received}
              UNION ALL
              SELECT NULL, NULL, 'observation', 'observation', l.property, 'bulk', l.source_id, NULL
-               FROM ${receivedRelation.observation("$1")} l
+               FROM ${receivedRelation.observation("$1", readUse(opts.scope))} l
               WHERE ${scopeClauses("l", opts.scope).join(" AND ")}) c
        LEFT JOIN conditions.source_status ss ON ss.source = c.polled
       GROUP BY c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode

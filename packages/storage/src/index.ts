@@ -10,11 +10,18 @@ export {
 export * from "./canonical-view.js";
 export * from "./caps.js";
 export * from "./db-timeouts.js";
+export { deriving, holdDerivation, stopDerivations } from "./derivations.js";
+export * from "./erase.js";
 export * from "./federation-reconcile.js";
 export * from "./fused-rows.js";
 export * from "./instance-state.js";
 export * from "./latest-cache.js";
-export * from "./left-out.js";
+export {
+  type LeftOutRecords,
+  type RemovedCounts,
+  type RemoveLeftOutOptions,
+  removeLeftOut,
+} from "./left-out.js";
 export * from "./observation-partitions.js";
 export * from "./observation-rollup.js";
 export * from "./outbox-retention.js";

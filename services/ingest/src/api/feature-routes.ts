@@ -12,11 +12,11 @@ import {
 } from "@openconditions/core";
 import { readCanonical, readRecord } from "@openconditions/core/server";
 import { featuresToGeoJSON, featuresToJsonLd } from "@openconditions/publishers";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { FeatureListQuery, FeatureQuery, OfferListQuery } from "./query.js";
+import { mustRevalidate } from "./revalidation.js";
 import {
   type ApiContext,
-  cacheRecords,
   canonicalEgress,
   currentAt,
   egress,
@@ -24,7 +24,6 @@ import {
   FEED_INFO,
   filtersOf,
   licensesOf,
-  OBSERVATION_CACHE_SECONDS,
   parse,
   pointOf,
   type Rec,
@@ -108,15 +107,6 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       for (const [id, records] of offers) offers.set(id, shown(records));
     }
     return { latest, offers, served };
-  }
-
-  /** Readings change every poll; features and offers with their source's. */
-  function cacheExpanded(reply: FastifyReply, expand: Set<string>): void {
-    if (expand.has("latest")) {
-      reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);
-    } else {
-      cacheRecords(reply);
-    }
   }
 
   /**
@@ -217,7 +207,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       scope,
       at,
     });
-    cacheExpanded(reply, expand);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([...records, ...served]));
     return reply.send({
       records,
@@ -236,7 +226,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       const q = parse(FeatureListQuery, req.query, reply);
       if (!q) return reply;
       const { records, next } = await featurePage(q, "public", q.at ? new Date(q.at) : now());
-      cacheRecords(reply);
+      mustRevalidate(reply);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
       const info = { ...FEED_INFO, timestamp: now().toISOString() };
@@ -263,7 +253,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       scope,
       at,
     });
-    cacheExpanded(reply, expand);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record, ...served]));
     return reply.send({
       record,
@@ -304,7 +294,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       ...(q.cursor ? { cursor: q.cursor } : {}),
     });
     const records = egress(read.records, scope);
-    cacheRecords(reply);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
     return reply.send({ records, next: read.next, ...withCoverage(reply, coverage) });
   });
@@ -317,7 +307,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
     const [record] = egress(await servable(live, scope), scope);
     if (record === undefined) return reply.status(404).send({ error: "no such offer" });
-    cacheRecords(reply);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record]));
     return reply.send({ record });
   });

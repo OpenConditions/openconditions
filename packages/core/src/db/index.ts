@@ -29,12 +29,18 @@ export {
 export {
   ENDED_GRANT_TOLD_SEC,
   ERASURE_TOLD_SEC,
+  Erasures,
   erasureKeptUntil,
   GRANT_TTL_SEC,
+  liftErasure,
+  OPERATOR_ERASURE,
   recordErasure,
+  standingErasures,
+  statementDigest,
 } from "./erasures.js";
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
 export {
+  derivationGate,
   observationLatest,
   observationRollupDaily,
   observationRollupHourly,

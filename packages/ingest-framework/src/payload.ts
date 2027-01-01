@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -84,7 +83,9 @@ export function fsRawPayloadSink(opts: { dir: string; zstdLevel?: number }): Raw
       await mkdir(sourceDir, { recursive: true });
       const tmp = join(sourceDir, `.tmp-${randomUUID()}.zst`);
       const zstd = createZstdCompress({ params: { [zlib.ZSTD_c_compressionLevel]: level } });
-      const done = pipeline(zstd, createWriteStream(tmp));
+      // There once `begin` returns: whoever clears the directory finds it, and it lands nowhere then.
+      const file = await open(tmp, "wx");
+      const done = pipeline(zstd, file.createWriteStream());
       // Observed in commit/abort; this handler only keeps an early failure from
       // surfacing as an unhandled rejection before either runs.
       done.catch(() => {});

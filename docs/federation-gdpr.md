@@ -6,11 +6,11 @@ description: Handle erasure requests, check retained copies and agree on respons
 
 # Erase a record and notify peers
 
-When a verified request concerns a situation, feature or offer, use the federation admin command to remove the content from your instance. A record's normal expiry can leave it in history and backups. Sending a deletion to peers doesn't tell you whether they removed every copy.
+When a verified request concerns a situation, feature or offer, use the federation admin command to remove the content from your instance and keep it out. A record's normal expiry can leave it in history and backups. Sending a deletion to peers doesn't tell you whether they removed every copy.
 
 ## Before you erase anything
 
-1. Confirm the request and identify the full record ID, class and originating instance. Check provenance and `originChain` for upstream contacts. If a feed still supplies the content, arrange a correction at the source.
+1. Confirm the request and identify the full record ID, class and originating instance. Check provenance and `originChain` for upstream contacts. If a feed still supplies the content, arrange a correction at the source too. Your instance stops storing it, but the publisher goes on telling others.
 2. Identify other copies, including archives, mirrors, derived outputs and backups. If you hold another instance's record, contact its operator. The command below deletes what peers sent you under that ID and refuses it from then on. It won't erase the original.
 3. For a reporter key, use [reporter deletion](crowd-reporting-limitations.md#retention-and-deletion) separately. The command below doesn't accept observations or remove reporter keys. Investigate readings, logs and other retained data on their own terms.
 
@@ -18,14 +18,31 @@ When a verified request concerns a situation, feature or offer, use the federati
 
 Run `node dist/admin.js erase <class> <recordId>` with the [federation role and instance ID](federation-onboarding.md#operator-commands). Replace `<class>` with `situation`, `feature` or `offer`. Use the complete ID, including its namespace.
 
-The command returns `erased`, `already erased` or `erased what was received from <instanceId>`. A `not found` response exits nonzero. Check the class, instance, ID and any copies outside the database before closing the request.
+The command answers `erased`, `already erased`, `erased what was received from <instanceId>` or `nothing is held of it here: kept out from now on`. All four mean that the erasure stands. Check the ID for the last one, because a mistyped ID gives the same answer.
 
-- **Current record and revisions.** The operation removes the content and revision history. Until the [history sweep](storage.md) purges it, a lookup by ID can still show a stub with class, kind, identifiers, source, terms and a `rights_revoked` tombstone. An erased feature also leaves the combined feature view.
-- **Journal and peers.** Erasure removes prior create and update entries from the outbox. For records you publish, the journal retains the delete. A peer that was given the record reads the erasure at its next check, normally within five minutes, and before any other data. It deletes the record, its events and every copy under your grants. This also works after its grant ended, for 60 days. A peer can erase only copies it supplied. Signed delivery authenticates the exchange, without establishing what the recipient did afterwards.
-- **Repeat deliveries.** For 400 days, `conditions.federation_tombstone` retains a digest of the full record ID and the erasing peer's identity, if any. A local erasure blocks delivery of that ID from every peer. A peer erasure blocks redelivery from that peer, and lasts longer if the peer keeps sending the record. The sweep removes expired entries.
-- **Published files.** The next nightly [archive run](archive.md) rewrites affected dated files, also with `ARCHIVE_CRON=off`. Verify the result and replace any cached copies. Keep them offline if the rewrite fails.
+An erasure has no end. While it stands, your instance stores nothing of the record again, whether a feed, an on-demand answer, a peer or a restored file brings it. To allow the record back, run `node dist/admin.js lift <recordId>`. What its publisher still states returns with the next poll. What was deleted does not.
 
-Notify recipients through the channels agreed with each operator. Record whom you contacted, their replies and any remaining copies. Keep a protected log of decisions separate from the backup. **Repeat erasures after restoring an older database, before serving traffic.** A restore can bring back the record and lose the fact that blocked it. Follow the [restore procedure](backup-restore-upgrade.md).
+### What goes with the record
+
+- **The record and its past.** Its content, revisions and events go. Until the [history sweep](storage.md) purges it, the database keeps a row with class, kind, identifiers, source and terms, so that peers can be told. `GET /situations/<id>` and the other reads answer 404.
+- **What was about it or made from it.** Offers on an erased site go, and so do its readings with their history and summaries, its free-flow speed and its place on the road graph. Congestion derived from its readings goes as well. Segment speeds and profiles it contributed to are deleted and worked out again without it. Other records that refer to it stay without the reference, in their history and events too.
+- **Archive files.** The archive index is withdrawn with the erasure, so peers are offered no file that may hold the record. Ingest then takes it [out of every kept file](archive.md#erasures). Replace the copies at mirrors yourself.
+- **Raw files.** Ingest deletes every raw file of the record's source on [each volume](ingest.md#raw-payloads) and keeps no new ones while the erasure stands, because the publisher may send the record again. A few pollers build on documents they keep, such as the [JMA cache](jma-ingestion.md). Those stay as long as the poller needs them, and can contain the record.
+- **Peers.** For records you publish, the journal retains the delete. A peer that was given the record reads the erasure at its next check, normally within five minutes, and before any other data. It deletes the record, its events and every copy under your grants. This also works after its grant ended, for 60 days. A peer can erase only copies it supplied. Signed delivery authenticates the exchange, without establishing what the recipient did afterwards.
+
+Answers from the API ask caches to [check every time](api.md#reuse-an-answer). A proxy or tile server that ignores this can go on serving the record, so clear it.
+
+### How a record is recognised
+
+`conditions.federation_tombstone` keeps a digest of the full record ID and, for a situation with a place, a digest of what it said. It keeps the ID's namespace but never the ID or the content. Neither the log nor an export names an erased record.
+
+- A record with the erased ID stays out, also when its wording, kind or place changed.
+- A new situation of the same source under another ID stays out if it says exactly the same. One that stood beside the erased one before is another report and stays.
+- **A record with another ID and other words looks like a new one.** So does a site or an offer under another ID. If a publisher renumbers its records, check what it states now and erase the new ID as well.
+
+An erasure that a peer sent works differently. It blocks that peer from delivering the record again for 400 days, and longer if the peer keeps sending it.
+
+Notify recipients through the channels agreed with each operator. Record whom you contacted, their replies and any remaining copies. Keep a protected log of decisions separate from the backup. **Repeat erasures made after the backup when you restore an older database, before serving traffic.** The restore brings back such a record and has lost the decision. Erasures that the backup holds stand, and ingest applies them when it starts. Follow the [restore procedure](backup-restore-upgrade.md).
 
 ## Sample peering agreement
 

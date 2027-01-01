@@ -6,6 +6,7 @@ import type postgres from "postgres";
 import { registerFeatureRoutes } from "./feature-routes.js";
 import { registerObservationRoutes } from "./observation-routes.js";
 import { openApiDocument } from "./openapi.js";
+import { mustRevalidate, registerRevalidation } from "./revalidation.js";
 import { type ApiRoutesDeps, createApiContext } from "./route-context.js";
 import { scopeOf } from "./scope.js";
 import { registerSituationRoutes } from "./situation-routes.js";
@@ -49,6 +50,11 @@ export function registerApiRoutes(
   let taxonomy: ReturnType<typeof taxonomyOf> | undefined;
   let openApi: ReturnType<typeof openApiDocument> | undefined;
 
+  registerRevalidation(app);
+  // PostgreSQL keeps no text with a NUL in it, so nothing here has such a name.
+  app.addHook("onRequest", async (req, reply) => {
+    if (/%00/.test(req.url)) return reply.status(400).send({ error: "a request names no NUL" });
+  });
   registerSituationRoutes(app, ctx);
   registerFeatureRoutes(app, ctx);
   registerObservationRoutes(app, ctx);
@@ -70,7 +76,7 @@ export function registerApiRoutes(
   });
 
   app.get("/coverage", async (req, reply) => {
-    reply.header("Cache-Control", "public, max-age=300");
+    mustRevalidate(reply);
     const at = now();
     const coverage = await readCoverage(db, { scope: scopeOf(req), at });
     return reply.send({ generatedAt: at.toISOString(), coverage });
@@ -79,8 +85,8 @@ export function registerApiRoutes(
   // The list is the same in every scope; `scope` tells a consumer whether
   // the restricted sources it names are served to it.
   app.get("/sources", async (req, reply) => {
-    // It states what a consumer may do now: a cached copy could outlive a withdrawal.
-    reply.header("Cache-Control", "no-cache");
+    // It states what a consumer may do now.
+    mustRevalidate(reply);
     const at = now();
     const standings = await readSourceStandings(sql);
     return reply.send({

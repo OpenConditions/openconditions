@@ -17,6 +17,8 @@ const WRITERS: Record<string, string> = {
   "packages/storage/src/bulk.ts": "the statements published-rows.ts builds on",
   "packages/storage/src/canonical-view.ts": "a moved crowd reading, in a publication's write",
   "packages/storage/src/fused-rows.ts": "fused readings, which no source publishes",
+  "packages/storage/src/erase.ts":
+    "the traces of an erased record in tables of its name, none of these",
   "packages/storage/src/observation-rollup.ts": "the rollup tables, by name",
   "packages/storage/src/sweep.ts": "lapsed crowd evidence, in a publication's write, and reporters",
   "services/contributions-api/src/landing/land.ts": "a reviewer's flag",

@@ -144,7 +144,7 @@ describe("GET /segments.geojson", () => {
       const res = await app.inject({ method: "GET", url: `/segments.geojson?bbox=${BBOX}` });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/geo+json; charset=utf-8");
-      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
 
       const body = res.json() as {
         type: string;
@@ -219,7 +219,7 @@ describe("GET /segments/speed.csv", () => {
       const res = await app.inject({ method: "GET", url: "/segments/speed.csv" });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("text/csv");
-      expect(res.headers["cache-control"]).toBe("public, max-age=60");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
 
       const lines = res.body.split("\n");
       expect(lines[0]).toBe(
@@ -386,7 +386,7 @@ describe("GET /segments/profiles.json", () => {
       const res = await app.inject({ method: "GET", url: "/segments/profiles.json" });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toBe("application/json; charset=utf-8");
-      expect(res.headers["cache-control"]).toBe("public, max-age=3600");
+      expect(res.headers["cache-control"]).toBe("public, no-cache");
 
       const body = res.json() as {
         way_id: number | string;

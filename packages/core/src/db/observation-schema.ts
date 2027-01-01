@@ -221,3 +221,12 @@ export const observationRollupProgress = conditionsSchema.table("observation_rol
   period: text("period").primaryKey(),
   finalizedBefore: tstz("finalized_before").notNull(),
 });
+
+/**
+ * Holds no row. What works stored readings or records into something it stores
+ * later holds this table while it reads and writes, and what removes them for
+ * good waits for it to let go: see `derivations.ts` of the storage package.
+ */
+export const derivationGate = conditionsSchema.table("derivation_gate", {
+  id: smallint("id").primaryKey(),
+});

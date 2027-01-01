@@ -38,8 +38,9 @@ function assertRecordClass(cls: string): void {
 }
 
 /**
- * One stored record by id, tombstoned or not, as the record table holds it
- * (with its evidence summary when it has one); undefined when there is none.
+ * One stored record by id, ended or not, as the record table holds it (with
+ * its evidence summary when it has one); undefined when there is none, and for
+ * one that was erased: what is left of it is for the instance itself.
  */
 export async function readRecord(
   sql: postgres.Sql,
@@ -48,7 +49,8 @@ export async function readRecord(
 ): Promise<Rec | undefined> {
   assertRecordClass(cls);
   const [row] = await sql.unsafe<Rec[]>(
-    `SELECT record${EVIDENCE[cls]} FROM conditions.${cls} WHERE id = $1`,
+    `SELECT record${EVIDENCE[cls]} FROM conditions.${cls}
+      WHERE id = $1 AND tombstone_reason IS DISTINCT FROM 'rights_revoked'`,
     [id],
   );
   return row === undefined ? undefined : withEvidence(row);

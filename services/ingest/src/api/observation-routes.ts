@@ -8,13 +8,12 @@ import {
 import { type EgressRecord, isPublicRecord } from "@openconditions/ingest-framework";
 import type { FastifyInstance } from "fastify";
 import { GridQuery, LatestObservationQuery, SeriesQuery } from "./query.js";
+import { mustRevalidate } from "./revalidation.js";
 import {
   type ApiContext,
   addLicenses,
   egress,
-  GRID_CACHE_SECONDS,
   licensesOf,
-  OBSERVATION_CACHE_SECONDS,
   parse,
   subjectKeyOf,
   withCoverage,
@@ -56,7 +55,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       ...(q.cursor ? { cursor: q.cursor } : {}),
     });
     const records = egress(read.records, scope);
-    reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
     return reply.send({ records, next: read.next, ...withCoverage(reply, coverage) });
   });
@@ -84,7 +83,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
         return shown;
       },
     });
-    reply.header("Cache-Control", `public, max-age=${GRID_CACHE_SECONDS}`);
+    mustRevalidate(reply);
     reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "none");
     return reply.send(grid);
   });
@@ -131,6 +130,12 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
         error: `this ${read.property} series keeps no history; its reading in effect is at /observations/latest`,
       });
     }
+    if (read.status === "no_such_page") {
+      const message = "cursor is not the `next` of a page of this series";
+      return reply
+        .status(400)
+        .send({ error: "invalid query", issues: [{ path: "cursor", message }] });
+    }
     if (read.status === "no_rollup") {
       return reply.status(400).send({ error: `${read.property} keeps no ${q.resolution} rollup` });
     }
@@ -163,7 +168,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       ...(records ?? []),
       ...(rollups ?? []).flatMap((r) => r.provenance.map((provenance) => ({ provenance }))),
     ];
-    reply.header("Cache-Control", `public, max-age=${OBSERVATION_CACHE_SECONDS}`);
+    mustRevalidate(reply);
     reply.header(
       "X-Data-License",
       licensesOf(

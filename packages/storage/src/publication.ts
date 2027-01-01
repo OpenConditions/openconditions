@@ -1,5 +1,10 @@
 import { type SourceExit, withheldFrom } from "@openconditions/core";
-import { REVISIONED_CLASSES, type RevisionedClass } from "@openconditions/core/server";
+import {
+  type Erasures,
+  REVISIONED_CLASSES,
+  type RevisionedClass,
+  standingErasures,
+} from "@openconditions/core/server";
 import type postgres from "postgres";
 import { insertRows } from "./bulk.js";
 import {
@@ -46,6 +51,7 @@ interface SourceState {
  */
 export class SourcePublication {
   readonly #sources = new Map<string, SourceState | undefined>();
+  #erasures: Promise<Erasures> | undefined;
 
   private constructor(
     /** The publishing transaction. */
@@ -79,6 +85,16 @@ export class SourcePublication {
    */
   async includeCrowd(): Promise<void> {
     if (!this.#sources.has(CROWD_SOURCE_ID)) await this.#lock([CROWD_SOURCE_ID]);
+  }
+
+  /**
+   * What the operator erased, which decides what this transaction may store. An
+   * erasure takes the locks this publication holds, so none that concerns its
+   * sources comes in between.
+   */
+  erasures(): Promise<Erasures> {
+    this.#erasures ??= standingErasures(this.tx);
+    return this.#erasures;
   }
 
   async #state(sourceId: string): Promise<SourceState> {

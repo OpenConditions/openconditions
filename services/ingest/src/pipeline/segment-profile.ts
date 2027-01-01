@@ -1,5 +1,9 @@
 import { CONTRIBUTOR_RECEIPT_VERSION, noneWithheld } from "@openconditions/core";
-import { histogramPercentileKph, rollupRetentionDaysFromEnv } from "@openconditions/storage";
+import {
+  deriving,
+  histogramPercentileKph,
+  rollupRetentionDaysFromEnv,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { loadOsmRegions, type OsmRegion } from "./osm-import.js";
 
@@ -70,7 +74,8 @@ export async function deriveSegmentProfiles(
   const tzCase = regionTzCase(sql, regions);
   const median = histogramPercentileKph(sql, 0.5);
 
-  const result = await sql.begin(
+  const result = await deriving(
+    sql,
     (tx) => tx`
     WITH hours AS (
       SELECT ss.segment_id, ss.from_fraction, ss.to_fraction, l.source_id, h.bins, h.counts, h.contributor_receipt_ids,

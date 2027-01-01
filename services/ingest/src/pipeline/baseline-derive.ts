@@ -1,5 +1,5 @@
 import { CONTRIBUTOR_RECEIPT_VERSION, noneWithheld } from "@openconditions/core";
-import { histogramPercentileKph } from "@openconditions/storage";
+import { deriving, histogramPercentileKph } from "@openconditions/storage";
 import type postgres from "postgres";
 
 type Sql = postgres.Sql;
@@ -59,7 +59,8 @@ export async function deriveBaselines(
     const keys = sites.slice(i, i + batchSites).map((s) => s.subject_key);
     // The rollup is probed by series through its primary key: joined, a batch
     // of series could be planned as a scan of every site's hours.
-    const rows = await sql.begin(
+    const rows = await deriving(
+      sql,
       (tx) => tx<{ subject_key: string }[]>`
       WITH series AS MATERIALIZED (
         SELECT series_id, subject_key, source_id AS source FROM conditions.observation_latest

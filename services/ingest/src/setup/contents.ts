@@ -19,6 +19,8 @@ const KINDS = {
   json: z.unknown(),
   /** `timestamptz`, as an instant with an offset. */
   instant: z.iso.datetime(),
+  /** `timestamptz` that may have no end: an instant, or `infinity`. */
+  until: z.union([z.iso.datetime(), z.literal("infinity")]),
   /** `bytea`, as base64: sealed values stay sealed. */
   bytes: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/),
   list: z.array(z.string()),
@@ -214,15 +216,17 @@ export const SECTIONS = {
     columns: { actor: "json", peers: "json", noted_at: "instant" },
     order: "id",
   }),
-  /** Records erased for good, by the digest of their id. */
+  /** Records erased, this operator's until they are lifted, by digests. */
   erasures: section({
     table: "federation_tombstone",
     columns: {
       record_id_hash: "text",
       peer_instance_id: "text",
+      namespace: "text",
+      statement_hash: "text?",
       reason: "text",
       tombstoned_at: "instant",
-      expires_at: "instant",
+      expires_at: "until",
     },
     where: "expires_at > now()",
     order: "record_id_hash, peer_instance_id",
@@ -288,6 +292,10 @@ export type SetupContents = z.infer<typeof contentsSchema>;
 const encode = (kind: Kind, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
   if (kind === "instant") return (value as Date).toISOString();
+  if (kind === "until") {
+    const at = new Date(value as Date | string);
+    return Number.isNaN(at.getTime()) ? "infinity" : at.toISOString();
+  }
   if (kind === "bytes") return Buffer.from(value as Uint8Array).toString("base64");
   return kind === "int" ? Number(value) : value;
 };
@@ -315,6 +323,7 @@ const CASTS: Readonly<Record<Kind, string>> = {
   bool: "boolean",
   json: "jsonb",
   instant: "timestamptz",
+  until: "timestamptz",
   bytes: "bytea",
   list: "text[]",
 };

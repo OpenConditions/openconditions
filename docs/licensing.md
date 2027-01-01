@@ -22,14 +22,16 @@ Read the linked terms and evidence. Check each use separately, including display
 
 Each use is checked where it is exercised. Denying one takes effect at once:
 
-| Denied use     | What stops                                                                                                                      |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `display`      | Every read of the source, with operator access too, and everything worked out from it                                           |
-| `redistribute` | Public reads and exports, federation and the nightly archive                                                                    |
-| `derive`       | Fused readings, segment speeds, weekly profiles, free-flow speeds, derived congestion and routing outputs, for the operator too |
-| `retain`       | Raw files, the documents pollers resume from, past states, federation and the nightly archive                                   |
+| Denied use     | What stops                                                                                                                             |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `display`      | Every read of the source, with operator access too, and everything worked out from it                                                  |
+| `redistribute` | Public reads and exports, federation and the nightly archive                                                                           |
+| `derive`       | Fused readings, grids, segment speeds, weekly profiles, free-flow speeds, derived congestion and routing outputs, for the operator too |
+| `retain`       | Raw files, the documents pollers resume from, past states, federation and the nightly archive                                          |
 
 For public products of several sources `derive` also has to be granted on evidence. Commercial use is not checked, because OpenConditions doesn't know who calls it.
+
+What a peer sent follows the same table and the uses in its grant. A view shows only what was granted for display, and a grid counts only readings that may be worked into products, whoever measured them. Each output and the use it needs are listed in [the source](https://github.com/OpenConditions/openconditions/blob/main/packages/core/src/source-exits.ts).
 
 The [administration API](administration-api.md), previews and setup exports hold counts, settings and the rights in force. They never contain a record of a source, whatever its uses are.
 

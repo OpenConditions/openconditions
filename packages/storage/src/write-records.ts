@@ -112,6 +112,8 @@ export interface WriteSummary {
   counts: Record<RevisionedClass, ClassCounts>;
   observations: ObservationCounts;
   rejected: Rejection[];
+  /** Drafts left out because the operator erased what they are or are about: no fault of the poll. */
+  erased: number;
   /** Records whose stored revision changed (created, updated, restored, withdrawn). */
   changed: { class: RevisionedClass; id: string; revision: number }[];
   /** Wall-clock ms of each stage of the write that ran, in the order they ran. */
@@ -282,11 +284,13 @@ export async function writeSnapshotIn(
     }
   }
   if (ctx.atomicCandidate) await guardRetainedRights(tx, sourceId, drafts);
+  const erasures = await publication.erasures();
+  const revisions = ctx.observationRevisions?.filter(({ featureId }) => !erasures.names(featureId));
   const authority = await applyObservationRevisions(
     publication,
     sourceId,
     drafts.observations ?? [],
-    ctx,
+    revisions === undefined ? ctx : { ...ctx, observationRevisions: revisions },
   );
   drafts = { ...drafts, observations: authority.observations };
   const summary: WriteSummary = {
@@ -298,9 +302,11 @@ export async function writeSnapshotIn(
       unchanged: 0,
       outsideRetention: 0,
       pastRollup: 0,
+      erased: 0,
       ended: 0,
     },
     rejected: [],
+    erased: 0,
     changed: [],
     stepsMs: {},
   };
@@ -344,6 +350,7 @@ export async function writeSnapshotIn(
     { ...ctx, changedFeatures, stepsMs: summary.stepsMs },
     summary.rejected,
   );
+  summary.erased += summary.observations.erased;
   lap("readings");
   const unstated = ctx.statesComplete
     ? await endUnstatedSeries(publication, sourceId, drafts.observations ?? [], ctx)
@@ -434,11 +441,13 @@ async function writeClass(
     ).map((r) => [r.id, r]),
   );
 
+  const erasures = await publication.erasures();
   const sealed: { record: Rec; prev: Stored | undefined }[] = [];
   const expiryMoved: Rec[] = [];
   let handled = 0;
-  for (const draft of byId.values()) {
+  for (const stated of byId.values()) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
+    const draft = erasures.withoutRelations(stated);
     const id = typeof draft["id"] === "string" ? draft["id"] : undefined;
     const foreign = foreignDraft(draft, cls, sourceId, ctx.instanceId);
     if (foreign !== undefined) {
@@ -464,6 +473,10 @@ async function writeClass(
     if (prev !== undefined && unchanged(prev, hash)) {
       counts.unchanged++;
       if (expiryOf(draft) !== (prev.expires_at?.getTime() ?? null)) expiryMoved.push(draft);
+      continue;
+    }
+    if (prev === undefined ? erasures.cover(draft) : erasures.concern(draft)) {
+      summary.erased++;
       continue;
     }
     const result = sealRecord(ctx.registry, draft, {

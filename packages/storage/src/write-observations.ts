@@ -71,6 +71,7 @@ export async function writeObservationsIn(
     unchanged: 0,
     outsideRetention: 0,
     pastRollup: 0,
+    erased: 0,
     ended: 0,
   };
   if (drafts.length === 0) return counts;
@@ -78,6 +79,7 @@ export async function writeObservationsIn(
   const lap = stepTimer(ctx.stepsMs);
   const pending = new Map<string, PendingSeries>();
   const transient = new Map<string, Transient>();
+  const erasures = await publication.erasures();
   let handled = 0;
   for (const input of drafts) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
@@ -85,6 +87,10 @@ export async function writeObservationsIn(
     try {
       const foreign = foreignDraft(input, "observation", sourceId, ctx.instanceId);
       if (foreign !== undefined) throw new TypeError(foreign);
+      if (erasures.concern(input)) {
+        counts.erased++;
+        continue;
+      }
       // Its source's polling, read with it, is how long such a reading holds.
       const draft =
         input["validUntil"] !== undefined && validWhilePolled(ctx.registry, input)
