@@ -41,4 +41,12 @@ describe("JSON on the wire", () => {
     const text = '{"a":[{"b":{"c":1,"d":[],"c":2}}]}';
     expect(() => decodeJson(Buffer.from(text))).toThrow('"c" is named twice');
   });
+
+  it("writes text cut in the middle of a character with the mark for it, names too", () => {
+    const cut = "ok 😀".slice(0, 4);
+    expect(roundTrip({ text: cut, [cut]: [2 ** 53] })).toEqual({
+      text: "ok \ufffd",
+      "ok \ufffd": ["9007199254740992"],
+    });
+  });
 });

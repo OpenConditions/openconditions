@@ -15,6 +15,8 @@ import {
   FrameDecoder,
   type FrameKind,
   frameHeader,
+  InputBudget,
+  InputExceeded,
   type Invoke,
   MAX_CHUNK_BYTES,
   MAX_CONTROL_BYTES,
@@ -230,20 +232,19 @@ export class ImporterChild {
   }
 
   /**
-   * Runs one invocation. Any breach of the protocol, a timeout or an abort
-   * ends the child and rejects the whole answer; a decode the reader itself
-   * refused leaves it running.
+   * Runs one invocation. Its answer is one once the child was sent every input
+   * it is given whole, gave its result and settled the invocation ({@link Exchange}).
+   * Any breach of the protocol, a timeout, an abort or an input that cannot be
+   * sent whole ends the child and rejects the whole answer. A decode the reader
+   * itself refused leaves it running, and ends what it was still being sent.
    */
   async run(request: ChildRequest): Promise<ChildAnswer> {
-    const { invoke, bodies } = request;
+    const { invoke } = request;
     request.signal?.throwIfAborted();
-    const held = new Map<string, number>();
-    for (const [index, input] of invoke.inputs.entries()) {
-      if (input.delivery === "held" && !held.has(input.digest)) held.set(input.digest, index);
-    }
+    const budget = asInput(() => new InputBudget(invoke.inputs, invoke.limits));
     const exchange = new Exchange({
       invocation: invoke.invocation,
-      held: new Set(held.keys()),
+      inputs: invoke.inputs,
       classes: request.classes,
       limits: invoke.limits,
       windowBytes: WINDOW_BYTES,
@@ -256,7 +257,9 @@ export class ImporterChild {
       revisions: [],
       items: [],
     };
-    const credit = new Credit(WINDOW_BYTES);
+    const outlet = new Outlet(WINDOW_BYTES);
+    /** The inputs on their way. */
+    let sending: Promise<void> = Promise.resolve();
     /** Result bytes taken in and not yet given back as credit. */
     let taken = 0;
     this.#diagnosticBytes = 0;
@@ -273,6 +276,17 @@ export class ImporterChild {
         onAbort = () => reject(request.signal?.reason);
         request.signal?.addEventListener("abort", onAbort, { once: true });
 
+        /** What the invocation comes to once it is settled. */
+        let settle = () => {};
+        const ended = (outcome: () => void) => {
+          settle = outcome;
+          outlet.close();
+          // Asked after the read that held the result: what came with it came unasked.
+          queueMicrotask(() => {
+            exchange.settle();
+            void this.#message({ type: "settle", invocation: invoke.invocation });
+          });
+        };
         const giveBack = (bytes: number) => {
           taken += bytes;
           if (taken < WINDOW_BYTES / 2 || exchange.finished) return;
@@ -290,10 +304,11 @@ export class ImporterChild {
             const event = exchange.accept(childMessage(decodeJson(payload)), payload.length);
             switch (event.type) {
               case "need":
-                void this.#sendBodies(invoke, bodies, held, event.digests, credit).catch(reject);
+                sending = this.#sendInputs(event.inputs, request, { exchange, budget, outlet });
+                sending.catch(reject);
                 return;
               case "credit":
-                credit.add(event.bytes);
+                outlet.add(event.bytes);
                 return;
               case "records": {
                 const list = records[event.class];
@@ -301,28 +316,31 @@ export class ImporterChild {
                 giveBack(payload.length);
                 return;
               }
-              case "failed":
-                reject(
-                  new ReaderRefusal(
-                    event.failed.stage,
-                    scrubFeedMessage(event.failed.message),
-                    event.failed.referenceOutdated,
-                  ),
-                );
+              case "failed": {
+                const { stage, message, referenceOutdated } = event.failed;
+                const refusal = scrubFeedMessage(message);
+                ended(() => reject(new ReaderRefusal(stage, refusal, referenceOutdated)));
                 return;
+              }
               case "done":
-                // After what came with it: anything that follows a result voids it.
-                queueMicrotask(() => resolve(event.done));
+                ended(() => resolve(event.done));
+                return;
+              case "settled":
+                // Nothing may follow, in this read or a later one: see `#receive`.
+                this.#onFrame = undefined;
+                settle();
             }
           } catch (err) {
-            const broken = this.#named(err);
-            reject(new ImporterError("decode", broken.message));
-            if (exchange.finished) void this.kill(broken);
+            reject(new ImporterError("decode", this.#named(err).message));
           }
         };
         if (this.#lost !== undefined) this.#onLost(this.#lost);
         this.#message(invoke).catch(reject);
       });
+      // Whatever came with the last frame voids it.
+      if (this.#lost !== undefined) {
+        throw new ImporterError("decode", this.#named(this.#lost).message);
+      }
       return { done, records, artifacts: exchange.artifacts };
     } catch (err) {
       // The reader's own refusal is an answer; anything else leaves the child in no known state.
@@ -333,38 +351,41 @@ export class ImporterChild {
       if (onAbort) request.signal?.removeEventListener("abort", onAbort);
       this.#onFrame = undefined;
       this.#onLost = undefined;
-      credit.close();
+      outlet.close();
+      await sending.catch(() => undefined);
     }
   }
 
-  /** Sends the bodies asked for in the order asked, then every stream. */
-  async #sendBodies(
-    invoke: Invoke,
-    bodies: readonly InputBody[],
-    held: ReadonlyMap<string, number>,
-    digests: readonly string[],
-    credit: Credit,
+  /**
+   * Sends inputs one after another, each to its `end`, within the budget and
+   * the child's credit. It stops between two writes once the outlet is closed,
+   * and lets go of a body it has not read to its end.
+   */
+  async #sendInputs(
+    inputs: readonly number[],
+    { invoke, bodies }: ChildRequest,
+    { exchange, budget, outlet }: { exchange: Exchange; budget: InputBudget; outlet: Outlet },
   ): Promise<void> {
-    const wanted = digests.map((digest) => held.get(digest) as number);
-    const streams = [...invoke.inputs.entries()]
-      .filter(([, input]) => input.delivery === "stream")
-      .map(([index]) => index);
-    for (const index of [...wanted, ...streams]) {
+    for (const index of inputs) {
       const body = bodies[index];
+      if (body === undefined) throw new Error(`input ${index} has no body`);
+      const held = Buffer.isBuffer(body);
       const hash = createHash("sha256");
       let bytes = 0;
-      for await (const chunk of Buffer.isBuffer(body) ? [body] : (body as AsyncIterable<Buffer>)) {
+      for await (const chunk of outlet.through(held ? [body] : body)) {
+        // A held body was counted before the child was asked for anything.
+        if (!held) asInput(() => budget.sent(chunk.length));
         hash.update(chunk);
         bytes += chunk.length;
-        if (bytes > invoke.limits.inputBytes) {
-          throw new ImporterError("input", `the input exceeds ${invoke.limits.inputBytes} bytes`);
-        }
         for (let at = 0; at < chunk.length; at += MAX_CHUNK_BYTES) {
           const part = chunk.subarray(at, at + MAX_CHUNK_BYTES);
-          if (!(await credit.spend(part.length))) return;
+          if (!(await outlet.spend(part.length))) return;
           await this.#write(CHUNK_FRAME, part);
         }
       }
+      if (outlet.closed) return;
+      // Told before it is written: the child may answer before the write returns.
+      exchange.delivered(index);
       await this.#message({
         type: "end",
         invocation: invoke.invocation,
@@ -412,15 +433,17 @@ export class ImporterChild {
     });
   }
 
+  /** Between invocations the child owes nothing: a single byte then is a breach. */
   #receive(chunk: Buffer): void {
     if (this.#lost !== undefined) return;
+    const unasked = () =>
+      new ProtocolError("after_terminal", "sent something no invocation asked for");
     try {
       for (const { kind, payload } of this.#decoder.push(chunk)) {
-        if (this.#onFrame === undefined) {
-          throw new ProtocolError("after_terminal", "sent something no invocation asked for");
-        }
+        if (this.#onFrame === undefined) throw unasked();
         this.#onFrame(kind, payload);
       }
+      if (this.#onFrame === undefined && this.#decoder.midFrame) throw unasked();
     } catch (err) {
       void this.kill(err instanceof Error ? err : new Error(String(err)));
     }
@@ -471,11 +494,27 @@ export class ImporterChild {
 /** The reader answered that it cannot decode this: the child is fine. */
 class ReaderRefusal extends ImporterError {}
 
-/** What the host may still send, spent by frames and refilled as the child takes them in. */
-class Credit {
+/** Runs `take` and has what it finds too large count as an input that cannot be read. */
+function asInput<T>(take: () => T): T {
+  try {
+    return take();
+  } catch (err) {
+    throw err instanceof InputExceeded ? new ImporterError("input", err.message) : err;
+  }
+}
+
+/**
+ * What the host may still send, spent by frames and refilled as the child takes
+ * them in. Closing it ends whoever waits for credit, or for more of a body.
+ */
+class Outlet {
   #balance: number;
-  #closed = false;
   #wake: (() => void) | undefined;
+  closed = false;
+  #end = () => {};
+  readonly #ended = new Promise<undefined>((resolve) => {
+    this.#end = () => resolve(undefined);
+  });
 
   constructor(balance: number) {
     this.#balance = balance;
@@ -486,21 +525,42 @@ class Credit {
     this.#wake?.();
   }
 
-  /** The invocation ended: whoever still waits to send is told not to. */
   close(): void {
-    this.#closed = true;
+    this.closed = true;
+    this.#end();
     this.#wake?.();
   }
 
-  /** Waits for a positive balance and spends `bytes` of it; false once the invocation ended. */
+  /** Waits for a positive balance and spends `bytes` of it; false once it is closed. */
   async spend(bytes: number): Promise<boolean> {
-    while (this.#balance <= 0 && !this.#closed) {
+    while (this.#balance <= 0 && !this.closed) {
       await new Promise<void>((resolve) => {
         this.#wake = resolve;
       });
       this.#wake = undefined;
     }
     this.#balance -= bytes;
-    return !this.#closed;
+    return !this.closed;
+  }
+
+  /** The chunks of a body until it is closed, also where the body itself has stalled. */
+  async *through(body: AsyncIterable<Buffer> | Iterable<Buffer>): AsyncGenerator<Buffer> {
+    const chunks =
+      Symbol.asyncIterator in body ? body[Symbol.asyncIterator]() : body[Symbol.iterator]();
+    let whole = false;
+    try {
+      while (!this.closed) {
+        const next = await Promise.race([chunks.next(), this.#ended]);
+        if (next === undefined) return;
+        if (next.done) {
+          whole = true;
+          return;
+        }
+        yield next.value;
+      }
+    } finally {
+      // Not waited for: a stalled body lets go only once its source does.
+      if (!whole) void Promise.resolve(chunks.return?.()).catch(() => undefined);
+    }
   }
 }

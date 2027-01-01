@@ -1,22 +1,23 @@
 //! Serves a reader over the protocol until the host goes away: the handshake,
 //! one invocation at a time, and exactly one terminal message for each.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
-use crate::body::{self, Document};
+use crate::body::{self, Document, InputBudget};
 use crate::contain::Containment;
 use crate::error::{Broken, Code, Fault, broken};
 use crate::frames::{self, HEADER_BYTES, Kind, MAX_CHUNK_BYTES};
-use crate::messages::{Facts, HostMessage, Invoke, Limits, Mode, Operation, Use, host_message};
+use crate::messages::{Facts, HostMessage, Invoke, Mode, Operation, Use, host_message};
 use crate::output::{Batch, Class};
 use crate::{json, write};
 
-/// The longest failure message a host accepts, in UTF-16 units.
-const MESSAGE_UNITS: usize = 4096;
+/// The longest failure message a host accepts, in code points.
+const MESSAGE_CHARS: usize = 4096;
 
 /// A slot a reader serves. Lists are sorted as the artifact index sorts them.
 pub struct Slot {
@@ -176,7 +177,7 @@ impl<'a> Channel<'a> {
     fn spend(&mut self, bytes: usize) -> Result<(), Broken> {
         while self.credit <= 0 {
             match self.next()? {
-                Frame::Message(HostMessage::Credit { bytes }) => self.grant(bytes),
+                Frame::Message(HostMessage::Credit { bytes, .. }) => self.grant(bytes),
                 Frame::End => {
                     return Err(broken(
                         Code::MissingTerminal,
@@ -188,6 +189,36 @@ impl<'a> Channel<'a> {
         }
         self.credit -= bytes as i64;
         Ok(())
+    }
+
+    /// Ends the invocation its terminal message was sent of: drops what the host
+    /// was still sending up to its `settle`, and answers that. False once the
+    /// host has gone.
+    fn settle(&mut self) -> Result<bool, Broken> {
+        loop {
+            let of = match self.next()? {
+                Frame::End => return Ok(false),
+                Frame::Chunk => continue,
+                Frame::Message(HostMessage::Settle { invocation })
+                    if invocation == self.invocation =>
+                {
+                    self.message(|m| {
+                        m.text("type", "settled");
+                    })?;
+                    return Ok(true);
+                }
+                Frame::Message(
+                    HostMessage::End { invocation, .. } | HostMessage::Credit { invocation, .. },
+                ) => Some(invocation),
+                Frame::Message(_) => None,
+            };
+            if of.as_ref() != Some(&self.invocation) {
+                return Err(broken(
+                    Code::UnexpectedMessage,
+                    "the end of the invocation was due",
+                ));
+            }
+        }
     }
 
     fn artifact(&mut self, name: &str, data: &[u8]) -> Result<(), Broken> {
@@ -213,6 +244,9 @@ impl<'a> Channel<'a> {
 pub struct Job<'j, 'c> {
     channel: &'j mut Channel<'c>,
     invoke: &'j Invoke,
+    budget: &'j InputBudget,
+    /// Whether the document was read to its end, which every result rests on.
+    whole: Cell<bool>,
     main: Option<usize>,
     counts: Vec<(Class, u64)>,
 }
@@ -226,8 +260,17 @@ impl<'c> Job<'_, 'c> {
             self.channel,
             &self.invoke.inputs[main],
             main,
-            &self.invoke.limits,
+            self.budget,
+            &self.whole,
         )
+    }
+
+    /// The records written, by class; a fault where part of the document was left unread.
+    fn finish(self) -> Result<Vec<(Class, u64)>, Fault> {
+        if self.whole.get() {
+            return Ok(self.counts);
+        }
+        Err(Fault::Input("the document was not read to its end".into()))
     }
 
     /// Writes the records of one class as `write` adds them to the batches.
@@ -307,12 +350,13 @@ struct Tables<T> {
 }
 
 impl<T> Tables<T> {
-    fn get(&mut self, digest: &str) -> Option<Rc<T>> {
+    /// A table with the bytes it was decoded from.
+    fn get(&mut self, digest: &str) -> Option<(Rc<T>, usize)> {
         let at = self.held.iter().position(|(key, ..)| key == digest)?;
         let entry = self.held.remove(at);
-        let table = Rc::clone(&entry.1);
+        let found = (Rc::clone(&entry.1), entry.2);
         self.held.push(entry);
-        Some(table)
+        Some(found)
     }
 
     fn add(&mut self, digest: &str, table: Rc<T>, bytes: usize) {
@@ -368,16 +412,14 @@ pub fn serve<I: Importer>(
                 channel.credit = window;
                 channel.taken = 0;
                 run(importer, &mut channel, &mut tables, &invoke)?;
+                if !channel.settle()? {
+                    return Ok(());
+                }
             }
             Frame::Message(HostMessage::Auxiliary) => {
                 return Err(unexpected("this importer has no auxiliary operation"));
             }
-            // What was on its way when an invocation failed early.
-            Frame::Chunk | Frame::Message(HostMessage::End { .. } | HostMessage::Credit { .. }) => {
-            }
-            Frame::Message(HostMessage::Hello { .. }) => {
-                return Err(unexpected("a second handshake"));
-            }
+            Frame::Chunk | Frame::Message(_) => return Err(unexpected("an invocation was due")),
         }
     }
 }
@@ -424,12 +466,7 @@ fn run<I: Importer>(
         Err(Fault::Input(message)) => ("input", message),
         Err(Fault::Decode(message)) => ("decode", message),
     };
-    let mut units = 0;
-    let kept = message.chars().take_while(|c| {
-        units += c.len_utf16();
-        units <= MESSAGE_UNITS
-    });
-    let message: String = kept.collect();
+    let message: String = message.chars().take(MESSAGE_CHARS).collect();
     channel.result(|m| {
         m.text("type", "failed")
             .text("stage", stage)
@@ -443,12 +480,7 @@ fn decode<I: Importer>(
     tables: &mut Tables<I::Table>,
     invoke: &Invoke,
 ) -> Result<(), Fault> {
-    let Invoke {
-        slot,
-        inputs,
-        limits,
-        ..
-    } = invoke;
+    let Invoke { slot, inputs, .. } = invoke;
     let served = importer.slots().iter().find(|s| s.key == slot);
     let served = served.ok_or_else(|| Fault::Decode(format!("this importer has no {slot}")))?;
     let Operation::Decode { mode, decoder } = &invoke.operation else {
@@ -457,6 +489,7 @@ fn decode<I: Importer>(
     let main = inputs
         .iter()
         .position(|input| input.used_as == Use::Payload);
+    let budget = InputBudget::of(invoke)?;
     match mode {
         Mode::Reference => {
             let decoder = decoder.as_deref().unwrap_or_default();
@@ -467,10 +500,13 @@ fn decode<I: Importer>(
             let mut job = Job {
                 channel,
                 invoke,
+                budget: &budget,
+                whole: Cell::new(false),
                 main,
                 counts: Vec::new(),
             };
             let compiled = importer.compile(decoder, &mut job.document()?)?;
+            job.finish()?;
             channel.artifact("reference", &body::gzip(&compiled)?)?;
             done(channel, &[], &Skips::default())?;
         }
@@ -479,12 +515,14 @@ fn decode<I: Importer>(
             let mut wanted = Vec::new();
             for (index, input) in inputs.iter().enumerate() {
                 match (input.used_as, &input.held) {
-                    (Use::Reference, Some(held)) => {
-                        table = tables.get(&held.digest);
-                        if table.is_none() {
-                            wanted.push(index);
+                    (Use::Reference, Some(held)) => match tables.get(&held.digest) {
+                        // It takes as much as where it is decoded anew.
+                        Some((kept, bytes)) => {
+                            budget.decoded(index, bytes as u64)?;
+                            table = Some(kept);
                         }
-                    }
+                        None => wanted.push(index),
+                    },
                     (Use::Reference, None) => {
                         return Err(Fault::Input("a compiled input is held".into()));
                     }
@@ -493,7 +531,7 @@ fn decode<I: Importer>(
             }
             need(channel, invoke, &wanted, main)?;
             for index in wanted {
-                table = Some(open(importer, channel, tables, invoke, index, limits)?);
+                table = Some(open(importer, channel, tables, invoke, index, &budget)?);
             }
             let call = Call {
                 slot,
@@ -503,11 +541,13 @@ fn decode<I: Importer>(
             let mut job = Job {
                 channel,
                 invoke,
+                budget: &budget,
+                whole: Cell::new(false),
                 main,
                 counts: Vec::new(),
             };
             let skips = importer.stream(&call, table.as_deref(), &mut job)?;
-            let counts = job.counts;
+            let counts = job.finish()?;
             done(channel, &counts, &skips)?;
         }
         _ => {
@@ -546,11 +586,12 @@ fn open<I: Importer>(
     tables: &mut Tables<I::Table>,
     invoke: &Invoke,
     index: usize,
-    limits: &Limits,
+    budget: &InputBudget,
 ) -> Result<Rc<I::Table>, Fault> {
     let input = &invoke.inputs[index];
     let mut compiled = Vec::new();
-    let mut document = Document::open(channel, input, index, limits)?;
+    let whole = Cell::new(false);
+    let mut document = Document::open(channel, input, index, budget, &whole)?;
     while let Some(chunk) = document.read()? {
         compiled.extend_from_slice(chunk);
     }

@@ -7,7 +7,8 @@ import type { StreamTee } from "../raw/stream-tee.js";
  * Hands a body to `read` through the tee that digests it and may archive it.
  * The tee keeps what passed when the whole body did and the reader took all of
  * it, even if it then made nothing of it; a body that broke off, or that the
- * reader refused on the way, is dropped.
+ * reader refused on the way, is dropped. A result made of less than the whole
+ * body is none: its digest would name bytes the reader never saw.
  */
 export async function throughTee<T>(
   { tee, finish }: StreamTee,
@@ -35,6 +36,7 @@ export async function throughTee<T>(
   };
   try {
     const result = await read(chunks());
+    if (!whole) throw new Error("the document was answered for before it had come whole");
     return { result, payload: tee.digest() };
   } catch (err) {
     if (err instanceof ImporterError && err.stage === "input") whole = false;

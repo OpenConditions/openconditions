@@ -16,13 +16,11 @@ const STEP_BYTES = 16 * 1024;
 export async function* inflated(chunks: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
   const gunzip = createGunzip();
   let ready: Buffer[] = [];
-  let failed: Error | undefined;
   gunzip.on("data", (chunk: Buffer) => ready.push(chunk));
-  gunzip.on("error", (err) => {
-    failed = err;
-  });
+  // The write that fails is never called back: whoever waits for it is told here.
+  const failed = new Promise<never>((_, reject) => gunzip.on("error", reject));
+  failed.catch(() => {});
   const taken = (): Buffer[] => {
-    if (failed !== undefined) throw failed;
     const out = ready;
     ready = [];
     return out;
@@ -31,13 +29,14 @@ export async function* inflated(chunks: AsyncIterable<Buffer>): AsyncGenerator<B
     for await (const chunk of chunks) {
       for (let at = 0; at < chunk.length; at += STEP_BYTES) {
         const step = chunk.subarray(at, at + STEP_BYTES);
-        await new Promise<void>((resolve) => gunzip.write(step, () => resolve()));
+        const written = new Promise<void>((resolve) => gunzip.write(step, () => resolve()));
+        await Promise.race([written, failed]);
         yield* taken();
       }
     }
     const ended = once(gunzip, "close");
     gunzip.end();
-    await ended;
+    await Promise.race([ended, failed]);
     yield* taken();
   } finally {
     gunzip.destroy();

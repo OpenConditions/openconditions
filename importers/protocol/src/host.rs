@@ -2,40 +2,15 @@
 //! child's answer to the protocol. Tests run the shared vectors through it and
 //! drive a reader with it; no shipped binary has it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use sha2::{Digest, Sha256};
 
+use crate::contract::CHILD_MESSAGE;
 use crate::error::{Broken, Code, broken};
 use crate::json::{Json, Object};
-use crate::messages::{self, Fields, credit, short, text};
+use crate::messages::{Fields, Input, credit};
 use crate::write;
-
-const CLASSES: [&str; 6] = [
-    "situations",
-    "features",
-    "observations",
-    "offers",
-    "revisions",
-    "items",
-];
-const MODES: [&str; 5] = ["full", "status", "cell", "stream", "reference"];
-const CAPABILITIES: [&str; 6] = [
-    "status",
-    "stream",
-    "reference",
-    "plan",
-    "state",
-    "auxiliary",
-];
-const ARTIFACTS: [&str; 4] = ["status-index", "reference", "state", "progress"];
-const REASONS: [&str; 5] = [
-    "no_geometry",
-    "unknown_type",
-    "malformed",
-    "unsupported_version",
-    "unknown_value",
-];
 
 pub struct Group {
     pub shared: Option<Object>,
@@ -80,6 +55,9 @@ pub enum ChildMessage {
         stage: String,
         message: String,
     },
+    Settled {
+        invocation: String,
+    },
 }
 
 pub type Counts = BTreeMap<String, u64>;
@@ -91,223 +69,87 @@ fn invalid(what: &str) -> Broken {
     )
 }
 
-fn one_of(value: Json, name: &str, known: &[&str]) -> Result<String, Broken> {
-    let value = text(value, name)?;
-    if known.contains(&value.as_str()) {
-        Ok(value)
-    } else {
-        Err(invalid(name))
-    }
-}
-
-fn all_of(fields: &mut Fields, name: &str, known: &[&str]) -> Result<Vec<String>, Broken> {
-    let items = fields.list(name, usize::MAX)?;
-    items
-        .into_iter()
-        .map(|item| one_of(item, name, known))
+fn counts(object: Object) -> Counts {
+    let count = |value: &Json| match value {
+        Json::Number(n) => *n as u64,
+        _ => 0,
+    };
+    object
+        .0
+        .iter()
+        .map(|(name, value)| (name.clone(), count(value)))
         .collect()
 }
 
-fn members(value: Json, name: &str) -> Result<Object, Broken> {
-    match value {
-        Json::Object(object) => Ok(object),
-        _ => Err(invalid(name)),
-    }
-}
-
-fn counts(value: Json, name: &str, known: &[&str]) -> Result<Counts, Broken> {
-    let read = |(key, value): (String, Json)| {
-        if !known.contains(&key.as_str()) {
-            return Err(invalid(name));
-        }
-        Ok((key, messages::count(value, name, 1)?))
+fn group(value: Json) -> Group {
+    let mut fields = Fields::of(value);
+    let object = |value: Json| match value {
+        Json::Object(object) => Some(object),
+        _ => None,
     };
-    members(value, name)?.0.into_iter().map(read).collect()
+    Group {
+        shared: fields.take("shared").and_then(object),
+        items: fields
+            .list("items")
+            .into_iter()
+            .filter_map(object)
+            .collect(),
+    }
 }
 
 /// A decoded control payload as a child's message.
 pub fn child_message(value: Json) -> Result<ChildMessage, Broken> {
-    let mut fields = Fields::of(value, "its root")?;
-    let kind = fields.text("type")?;
-    if kind == "ready" {
-        return ready(fields);
-    }
-    let invocation = fields.short("invocation", 64)?;
-    let message = match kind.as_str() {
-        "need" => {
-            let digests = fields.list("digests", usize::MAX)?;
-            let digests = digests.into_iter().map(|d| text(d, "digests"));
-            ChildMessage::Need {
-                invocation,
-                digests: digests.collect::<Result<_, _>>()?,
-            }
-        }
+    CHILD_MESSAGE.hold(&value)?;
+    let mut fields = Fields::of(value);
+    let kind = fields.text("type");
+    let invocation = fields.text("invocation");
+    Ok(match kind.as_str() {
+        "ready" => ChildMessage::Ready {
+            artifact: fields.text("artifact"),
+        },
+        "need" => ChildMessage::Need {
+            invocation,
+            digests: fields
+                .list("digests")
+                .into_iter()
+                .filter_map(|digest| match digest {
+                    Json::Text(digest) => Some(digest),
+                    _ => None,
+                })
+                .collect(),
+        },
         "credit" => ChildMessage::Credit {
             invocation,
-            bytes: credit(fields.positive("bytes")?),
+            bytes: credit(fields.count("bytes")),
         },
-        "records" => {
-            let seq = fields.count("seq")?;
-            let class = one_of(fields.need("class")?, "class", &CLASSES)?;
-            let groups = fields.list("groups", usize::MAX)?;
-            let groups = groups.into_iter().map(group).collect::<Result<_, _>>()?;
-            ChildMessage::Records {
-                invocation,
-                seq,
-                class,
-                groups,
-            }
-        }
+        "records" => ChildMessage::Records {
+            invocation,
+            seq: fields.count("seq"),
+            class: fields.text("class"),
+            groups: fields.list("groups").into_iter().map(group).collect(),
+        },
         "artifact" => ChildMessage::Artifact {
             invocation,
-            seq: fields.count("seq")?,
-            name: one_of(fields.need("name")?, "name", &ARTIFACTS)?,
-            digest: fields.digest("digest")?,
-            bytes: fields.positive("bytes")?,
+            seq: fields.count("seq"),
+            name: fields.text("name"),
+            digest: fields.text("digest"),
+            bytes: fields.count("bytes"),
         },
-        "done" => {
-            let seq = fields.count("seq")?;
-            members(fields.need("facts")?, "facts")?;
-            let records = counts(fields.need("counts")?, "counts", &CLASSES)?;
-            let skips = counts(fields.need("skips")?, "skips", &REASONS)?;
-            fields.optional("inspection", members)?;
-            let state = fields.optional("state", members)?.is_some();
-            fields.optional("plan", plan)?;
-            ChildMessage::Done {
-                invocation,
-                seq,
-                counts: records,
-                skips,
-                state,
-            }
-        }
-        "failed" => {
-            let seq = fields.count("seq")?;
-            let stage = one_of(fields.need("stage")?, "stage", &["input", "decode"])?;
-            let message = fields.text("message")?;
-            if message.encode_utf16().count() > 4096 {
-                return Err(invalid("message"));
-            }
-            if fields
-                .take("referenceOutdated")
-                .is_some_and(|v| !matches!(v, Json::List(_)))
-            {
-                return Err(invalid("referenceOutdated"));
-            }
-            ChildMessage::Failed {
-                invocation,
-                seq,
-                stage,
-                message,
-            }
-        }
-        _ => return Err(invalid("type")),
-    };
-    fields.finish()?;
-    Ok(message)
-}
-
-/// The next requests, the end of them, or why the answers cannot be used.
-fn plan(value: Json, name: &str) -> Result<(), Broken> {
-    let mut step = Fields::of(value, name)?;
-    if let Some(finish) = step.take("finish") {
-        if finish != Json::Bool(true) {
-            return Err(invalid("finish"));
-        }
-    } else if let Some(reason) = step.take("refuse") {
-        short(reason, "refuse", 4096)?;
-    } else {
-        let operations = step.list("operations", 1024)?;
-        if operations.is_empty() {
-            return Err(invalid("operations"));
-        }
-        for operation in operations {
-            let mut operation = Fields::of(operation, "operations")?;
-            operation.short("operation", 64)?;
-            messages::arguments(operation.need("arguments")?)?;
-            operation.finish()?;
-        }
-    }
-    step.optional("read", |value, name| {
-        let Json::List(answers) = value else {
-            return Err(invalid(name));
-        };
-        for answer in answers {
-            let mut answer = Fields::of(answer, name)?;
-            answer.count("receipt")?;
-            answer.optional("id", |v, n| short(v, n, 1024))?;
-            answer.optional("publishedAt", messages::instant)?;
-            answer.optional("expiresAt", messages::instant)?;
-            answer.finish()?;
-        }
-        Ok(())
-    })?;
-    step.finish()
-}
-
-fn ready(mut fields: Fields) -> Result<ChildMessage, Broken> {
-    if fields.count("protocol")? != crate::frames::PROTOCOL_VERSION {
-        return Err(invalid("protocol"));
-    }
-    let artifact = fields.digest("artifact")?;
-    all_of(&mut fields, "capabilities", &CAPABILITIES)?;
-    for slot in fields.list("slots", usize::MAX)? {
-        let mut slot = Fields::of(slot, "slots")?;
-        slot.text("slot")?;
-        all_of(&mut slot, "modes", &MODES)?;
-        for decoder in slot.list("decoders", usize::MAX)? {
-            short(decoder, "decoders", 64)?;
-        }
-        if !matches!(slot.need("plan")?, Json::Bool(_)) {
-            return Err(invalid("plan"));
-        }
-        slot.optional("state", |value, name| {
-            let mut state = Fields::of(value, name)?;
-            state.positive("version")?;
-            let reads = state.list("reads", usize::MAX)?;
-            if reads.is_empty() {
-                return Err(invalid("reads"));
-            }
-            for version in reads {
-                messages::count(version, "reads", 1)?;
-            }
-            state.finish()
-        })?;
-        slot.finish()?;
-    }
-    fields.optional("auxiliary", |value, name| match value {
-        Json::List(keys) if !keys.is_empty() => keys
-            .into_iter()
-            .try_for_each(|key| text(key, name).map(drop)),
-        _ => Err(invalid(name)),
-    })?;
-    fields.optional("containment", |value, name| {
-        let mut containment = Fields::of(value, name)?;
-        for part in ["noNewPrivileges", "seccomp"] {
-            if containment.need(part)? != Json::Bool(true) {
-                return Err(invalid(part));
-            }
-        }
-        containment.count("landlock")?;
-        containment.finish()
-    })?;
-    fields.finish()?;
-    Ok(ChildMessage::Ready { artifact })
-}
-
-fn group(value: Json) -> Result<Group, Broken> {
-    let mut fields = Fields::of(value, "groups")?;
-    let shared = fields.optional("shared", members)?;
-    let items = fields.list("items", usize::MAX)?;
-    if items.is_empty() {
-        return Err(invalid("items"));
-    }
-    let items = items
-        .into_iter()
-        .map(|item| members(item, "items"))
-        .collect::<Result<_, _>>()?;
-    fields.finish()?;
-    Ok(Group { shared, items })
+        "done" => ChildMessage::Done {
+            invocation,
+            seq: fields.count("seq"),
+            counts: counts(fields.object("counts")),
+            skips: counts(fields.object("skips")),
+            state: fields.take("state").is_some(),
+        },
+        "failed" => ChildMessage::Failed {
+            invocation,
+            seq: fields.count("seq"),
+            stage: fields.text("stage"),
+            message: fields.text("message"),
+        },
+        _ => ChildMessage::Settled { invocation },
+    })
 }
 
 /// The ceilings an exchange is held to.
@@ -321,23 +163,45 @@ pub struct Limits {
 
 pub enum Event {
     None,
-    Need(Vec<String>),
+    /// The inputs to send now, by their places and in this order.
+    Need(Vec<usize>),
     Credit(i64),
-    Records { class: String, records: Vec<Object> },
-    Done { counts: Counts, skips: Counts },
-    Failed { stage: String, message: String },
+    Records {
+        class: String,
+        records: Vec<Object>,
+    },
+    Done {
+        counts: Counts,
+        skips: Counts,
+    },
+    Failed {
+        stage: String,
+        message: String,
+    },
+    Settled,
+}
+
+/// Where an invocation stands; the contract's `Exchange` says what each allows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Asked,
+    Fed,
+    Ended,
+    Settling,
+    Settled,
 }
 
 /// Holds one invocation's answer to the protocol.
 pub struct Exchange {
     invocation: String,
-    held: BTreeSet<String>,
+    inputs: Vec<Input>,
     classes: BTreeSet<String>,
     limits: Limits,
+    phase: Phase,
+    /// The inputs still to be sent whole, the next one first.
+    due: VecDeque<usize>,
     credit: i64,
     seq: u64,
-    needed: bool,
-    terminal: bool,
     output_bytes: u64,
     records: u64,
     counts: Counts,
@@ -348,19 +212,19 @@ pub struct Exchange {
 impl Exchange {
     pub fn new(
         invocation: &str,
-        held: impl IntoIterator<Item = String>,
+        inputs: Vec<Input>,
         classes: impl IntoIterator<Item = String>,
         limits: Limits,
     ) -> Exchange {
         Exchange {
             invocation: invocation.into(),
-            held: held.into_iter().collect(),
+            inputs,
             classes: classes.into_iter().collect(),
             credit: limits.window,
             limits,
+            phase: Phase::Asked,
+            due: VecDeque::new(),
             seq: 0,
-            needed: false,
-            terminal: false,
             output_bytes: 0,
             records: 0,
             counts: Counts::new(),
@@ -372,6 +236,23 @@ impl Exchange {
     /// Lets the child send `bytes` more.
     pub fn grant(&mut self, bytes: i64) {
         self.credit += bytes;
+    }
+
+    /// The host has sent the `end` of an input.
+    pub fn delivered(&mut self, input: usize) -> Result<(), Broken> {
+        if self.due.pop_front() != Some(input) {
+            return Err(broken(Code::OutOfOrder, "the end of an input out of turn"));
+        }
+        Ok(())
+    }
+
+    /// The host has sent `settle`.
+    pub fn settle(&mut self) -> Result<(), Broken> {
+        if self.phase != Phase::Ended {
+            return Err(broken(Code::UnexpectedMessage, "a settle before the end"));
+        }
+        self.phase = Phase::Settling;
+        Ok(())
     }
 
     pub fn chunk(&mut self, payload: &[u8]) -> Result<(), Broken> {
@@ -394,9 +275,12 @@ impl Exchange {
             | ChildMessage::Records { invocation, .. }
             | ChildMessage::Artifact { invocation, .. }
             | ChildMessage::Done { invocation, .. }
-            | ChildMessage::Failed { invocation, .. } => invocation,
+            | ChildMessage::Failed { invocation, .. }
+            | ChildMessage::Settled { invocation } => invocation,
         };
-        self.still_open()?;
+        if !matches!(message, ChildMessage::Settled { .. }) {
+            self.still_open()?;
+        }
         if *invocation != self.invocation {
             return Err(broken(
                 Code::WrongInvocation,
@@ -405,6 +289,13 @@ impl Exchange {
         }
         match message {
             ChildMessage::Ready { .. } => Ok(Event::None),
+            ChildMessage::Settled { .. } => {
+                if self.phase != Phase::Settling {
+                    return Err(broken(Code::UnexpectedMessage, "settled unasked"));
+                }
+                self.phase = Phase::Settled;
+                Ok(Event::Settled)
+            }
             ChildMessage::Need { digests, .. } => self.need(digests),
             ChildMessage::Credit { bytes, .. } => Ok(Event::Credit(bytes)),
             ChildMessage::Records {
@@ -447,7 +338,7 @@ impl Exchange {
                 ..
             } => {
                 self.next(seq)?;
-                self.settle(&counts, state)?;
+                self.finish(&counts, state)?;
                 Ok(Event::Done { counts, skips })
             }
             ChildMessage::Failed {
@@ -457,7 +348,7 @@ impl Exchange {
                 ..
             } => {
                 self.next(seq)?;
-                self.terminal = true;
+                self.phase = Phase::Ended;
                 Ok(Event::Failed { stage, message })
             }
         }
@@ -465,17 +356,17 @@ impl Exchange {
 
     /// The child's stream ended.
     pub fn end(&self) -> Result<(), Broken> {
-        if self.terminal {
+        if self.phase == Phase::Settled {
             return Ok(());
         }
         Err(broken(
             Code::MissingTerminal,
-            "the child ended without a result",
+            "the child ended before the invocation did",
         ))
     }
 
     fn still_open(&self) -> Result<(), Broken> {
-        if self.terminal {
+        if !matches!(self.phase, Phase::Asked | Phase::Fed) {
             return Err(broken(Code::AfterTerminal, "something after the result"));
         }
         Ok(())
@@ -501,15 +392,23 @@ impl Exchange {
     }
 
     fn need(&mut self, digests: Vec<String>) -> Result<Event, Broken> {
-        if self.needed {
+        if self.phase != Phase::Asked {
             return Err(broken(Code::UnexpectedMessage, "a second need"));
         }
-        self.needed = true;
+        self.phase = Phase::Fed;
         let distinct: BTreeSet<&String> = digests.iter().collect();
-        if distinct.len() != digests.len() || !distinct.iter().all(|d| self.held.contains(*d)) {
+        let held = |digest: &String| {
+            let named = |input: &Input| input.held.as_ref().is_some_and(|h| h.digest == *digest);
+            self.inputs.iter().position(named)
+        };
+        let wanted: Option<Vec<usize>> = digests.iter().map(held).collect();
+        let Some(mut due) = wanted.filter(|_| distinct.len() == digests.len()) else {
             return Err(invalid("a need of bytes twice, or of none the host holds"));
-        }
-        Ok(Event::Need(digests))
+        };
+        let streams = self.inputs.iter().enumerate();
+        due.extend(streams.filter(|(_, i)| i.held.is_none()).map(|(at, _)| at));
+        self.due = due.iter().copied().collect();
+        Ok(Event::Need(due))
     }
 
     fn batch(&mut self, class: String, groups: Vec<Group>) -> Result<Event, Broken> {
@@ -540,9 +439,15 @@ impl Exchange {
         Ok(Event::Records { class, records })
     }
 
-    fn settle(&mut self, counts: &Counts, state: bool) -> Result<(), Broken> {
-        if !self.needed || !self.open.is_empty() {
+    fn finish(&mut self, counts: &Counts, state: bool) -> Result<(), Broken> {
+        if self.phase == Phase::Asked || !self.open.is_empty() {
             return Err(broken(Code::UnexpectedMessage, "a result out of its place"));
+        }
+        if !self.due.is_empty() {
+            return Err(broken(
+                Code::IncompleteInput,
+                "a result before its inputs were sent whole",
+            ));
         }
         if *counts != self.counts {
             return Err(broken(Code::CountMismatch, "not the records that arrived"));
@@ -550,7 +455,7 @@ impl Exchange {
         if state != self.artifacts.contains_key("state") {
             return Err(invalid("a state without its bytes, or the reverse"));
         }
-        self.terminal = true;
+        self.phase = Phase::Ended;
         Ok(())
     }
 }

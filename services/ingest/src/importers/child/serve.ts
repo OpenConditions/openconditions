@@ -20,11 +20,15 @@ import {
   frameHeader,
   type HostMessage,
   hostMessage,
+  InputBudget,
+  InputExceeded,
   type InvocationInput,
   type Invoke,
   MAX_CHUNK_BYTES,
   type OutputFacts,
   PROTOCOL_VERSION,
+  ProtocolError,
+  type ProtocolErrorCode,
   type RecordClass,
   type ResultClass,
   type SnapshotInspection,
@@ -54,12 +58,18 @@ type SlotInvoke = Exclude<Invoke, AuxiliaryInvoke>;
 /** A body the reader was sent could not be read, as opposed to made records of. */
 class InputError extends Error {}
 
+/** The host itself broke the protocol: no answer of this process means anything to it any more. */
+class HostBreach extends ProtocolError {}
+
+const breach = (what: string, code: ProtocolErrorCode = "unexpected_message") =>
+  new HostBreach(code, what);
+
 /** Any failure of `read` as an {@link InputError}. */
 async function asInput<T>(read: () => T | Promise<T>): Promise<T> {
   try {
     return await read();
   } catch (err) {
-    throw new InputError(messageOf(err));
+    throw err instanceof HostBreach ? err : new InputError(messageOf(err));
   }
 }
 
@@ -81,12 +91,12 @@ class DecodedCache {
     return this.#held.has(digest);
   }
 
-  get(digest: string): unknown {
+  get(digest: string): { value: unknown; bytes: number } | undefined {
     const entry = this.#held.get(digest);
     if (entry === undefined) return undefined;
     this.#held.delete(digest);
     this.#held.set(digest, entry);
-    return entry.value;
+    return entry;
   }
 
   set(digest: string, value: unknown, bytes: number): void {
@@ -127,16 +137,20 @@ class Channel {
   }
 
   async #read(): Promise<HostMessage | Buffer | undefined> {
-    while (this.#frames.length === 0) {
-      const { done, value } = await this.#input.next();
-      if (done) {
-        this.#decoder.end();
-        return undefined;
+    try {
+      while (this.#frames.length === 0) {
+        const { done, value } = await this.#input.next();
+        if (done) {
+          this.#decoder.end();
+          return undefined;
+        }
+        this.#frames = this.#decoder.push(value);
       }
-      this.#frames = this.#decoder.push(value);
+      const { kind, payload } = this.#frames.shift() as Frame;
+      return kind === CHUNK_FRAME ? payload : hostMessage(decodeJson(payload));
+    } catch (err) {
+      throw err instanceof ProtocolError ? breach(err.message, err.code) : err;
     }
-    const { kind, payload } = this.#frames.shift() as Frame;
-    return kind === CHUNK_FRAME ? payload : hostMessage(decodeJson(payload));
   }
 
   /** Starts an invocation with full credit on both sides. */
@@ -149,15 +163,21 @@ class Channel {
   }
 
   /** The chunks of one input up to its `end`, their length and digest checked. */
-  async *body(input: InvocationInput, index: number, limit: number): AsyncGenerator<Buffer> {
+  async *body(
+    input: InvocationInput,
+    index: number,
+    budget: Pick<InputBudget, "sent">,
+  ): AsyncGenerator<Buffer> {
     const hash = createHash("sha256");
     let bytes = 0;
     for (;;) {
       const frame = await this.next();
-      if (frame === undefined) throw new Error("the host went away during a body");
+      if (frame === undefined) throw breach("the host went away during a body", "truncated_frame");
       if (Buffer.isBuffer(frame)) {
         bytes += frame.length;
-        if (bytes > limit) throw new Error(`the input exceeds ${limit} bytes`);
+        // A held body was counted whole beforehand, and may not turn out to be more.
+        if (input.delivery === "stream") budget.sent(frame.length);
+        else if (bytes > input.bytes) break;
         hash.update(frame);
         yield frame;
         this.#taken += frame.length;
@@ -171,15 +191,35 @@ class Channel {
         this.#credit += frame.bytes;
         continue;
       }
-      if (frame.type !== "end" || frame.input !== index || frame.invocation !== this.invocation) {
-        throw new Error(`a ${frame.type} where input ${index} was due`);
+      if (frame.type !== "end") throw breach(`a ${frame.type} where input ${index} was due`);
+      if (frame.input !== index || frame.invocation !== this.invocation) {
+        throw breach(`the end of input ${frame.input} where ${index} was due`, "out_of_order");
       }
       const digest = hash.digest("hex");
       const named = input.delivery === "held" ? input : frame;
-      if (frame.bytes !== bytes || named.bytes !== bytes || named.digest !== digest) {
-        throw new Error(`input ${index} is not the bytes the host names`);
-      }
+      if (frame.bytes !== bytes || named.bytes !== bytes || named.digest !== digest) break;
       return;
+    }
+    throw new Error(`input ${index} is not the bytes the host names`);
+  }
+
+  /**
+   * Ends the invocation its terminal message was sent of: drops what the host
+   * was still sending up to its `settle`, and answers that. False once the
+   * host has gone.
+   */
+  async settle(): Promise<boolean> {
+    for (;;) {
+      const frame = await this.next();
+      if (frame === undefined) return false;
+      if (Buffer.isBuffer(frame)) continue;
+      const { type } = frame;
+      if (type === "hello" || type === "invoke" || frame.invocation !== this.invocation) {
+        throw breach(`a ${type} where the end of invocation ${this.invocation} was due`);
+      }
+      if (type !== "settle") continue;
+      await this.message({ type: "settled", invocation: this.invocation });
+      return true;
     }
   }
 
@@ -194,7 +234,7 @@ class Channel {
   async credited(kind: FrameKind, payload: Buffer): Promise<void> {
     while (this.#credit <= 0) {
       const frame = await this.#read();
-      if (frame === undefined) throw new Error("the host went away during a result");
+      if (frame === undefined) throw breach("the host went away during a result");
       if (!Buffer.isBuffer(frame) && frame.type === "credit") this.#credit += frame.bytes;
       else this.#held.push(frame);
     }
@@ -222,8 +262,7 @@ class Inputs {
   readonly #channel: Channel;
   readonly #cache: DecodedCache;
   readonly #invoke: Invoke;
-  /** What the decoded bodies may still take. */
-  #decodedLeft: number;
+  readonly #budget: InputBudget;
   /** The held bodies by digest, and how many inputs still read each. */
   readonly #bodies = new Map<string, { data: Buffer; uses: number }>();
 
@@ -231,7 +270,7 @@ class Inputs {
     this.#channel = channel;
     this.#cache = cache;
     this.#invoke = invoke;
-    this.#decodedLeft = invoke.limits.decodedBytes;
+    this.#budget = new InputBudget(invoke.inputs, invoke.limits);
   }
 
   /**
@@ -239,7 +278,7 @@ class Inputs {
    * first payload is left for last and handed to it as it arrives.
    */
   async receive(read?: (chunks: AsyncIterable<Buffer>) => Promise<void>): Promise<void> {
-    const { inputs, limits, invocation } = this.#invoke;
+    const { inputs, invocation } = this.#invoke;
     const main = read === undefined ? -1 : inputs.findIndex(({ use }) => use === "payload");
     /** The first input of each body still to come, by digest. */
     const wanted = new Map<string, number>();
@@ -264,7 +303,7 @@ class Inputs {
     for (const [digest, index] of wanted) {
       const input = inputs[index] as InvocationInput;
       const chunks: Buffer[] = [];
-      for await (const chunk of this.#channel.body(input, index, limits.inputBytes)) {
+      for await (const chunk of this.#channel.body(input, index, this.#budget)) {
         chunks.push(chunk);
       }
       const body = this.#bodies.get(digest);
@@ -272,8 +311,18 @@ class Inputs {
     }
     if (read === undefined) return;
     if (last === undefined) throw new Error("no document to read");
-    const chunks = this.#channel.body(last, main, limits.inputBytes);
-    await read(this.#counted(last.encoding === "gzip" ? inflated(chunks) : chunks));
+    const chunks = this.#channel.body(last, main, this.#budget);
+    let whole = false;
+    const counted = async function* (this: Inputs): AsyncGenerator<Buffer> {
+      for await (const chunk of last.encoding === "gzip" ? inflated(chunks) : chunks) {
+        this.#budget.decoded(main, chunk.length);
+        yield chunk;
+      }
+      whole = true;
+    };
+    await read(counted.call(this));
+    // No answer may rest on part of a document: the host would refuse it too.
+    if (!whole) throw new Error("the document was not read to its end");
   }
 
   /** The inputs of one use, with their places. */
@@ -294,10 +343,10 @@ class Inputs {
         ? await gunzipAsync(held.data, {
             // A short result keeps the entire output chunk alive while the reader runs.
             chunkSize: Math.min(GUNZIP_CHUNK_BYTES, Math.max(64 * 1024, input.decodedBytes ?? 0)),
-            maxOutputLength: Math.max(1, this.#decodedLeft),
+            maxOutputLength: Math.max(1, this.#budget.room(index)),
           })
         : held.data;
-    this.#spend(decoded.length);
+    this.#budget.decoded(index, decoded.length);
     return decoded;
   }
 
@@ -316,25 +365,16 @@ class Inputs {
     read: (bytes: Buffer) => T,
   ): Promise<T> {
     if (input.delivery !== "held") throw new Error("an input kept between invocations is held");
-    if (this.#cache.has(input.digest)) return this.#cache.get(input.digest) as T;
+    const kept = this.#cache.get(input.digest);
+    if (kept !== undefined) {
+      // It takes as much as where it is decoded anew.
+      this.#budget.decoded(index, kept.bytes);
+      return kept.value as T;
+    }
     const bytes = await this.body(index);
     const value = read(bytes);
     this.#cache.set(input.digest, value, bytes.length);
     return value;
-  }
-
-  #spend(bytes: number): void {
-    this.#decodedLeft -= bytes;
-    if (this.#decodedLeft < 0) {
-      throw new Error(`the decoded input exceeds ${this.#invoke.limits.decodedBytes} bytes`);
-    }
-  }
-
-  async *#counted(chunks: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
-    for await (const chunk of chunks) {
-      this.#spend(chunk.length);
-      yield chunk;
-    }
   }
 }
 
@@ -381,8 +421,8 @@ class Service {
   async run(artifact: string): Promise<void> {
     const hello = await this.#channel.next();
     if (hello === undefined) return;
-    if (Buffer.isBuffer(hello) || hello.type !== "hello") throw new Error("a handshake was due");
-    if (hello.artifact !== artifact) throw new Error("the host expects another artifact");
+    if (Buffer.isBuffer(hello) || hello.type !== "hello") throw breach("a handshake was due");
+    if (hello.artifact !== artifact) throw breach("the host expects another artifact");
     const slots = servedSlots(this.#importer);
     const auxiliary = Object.keys(this.#importer.auxiliary).sort();
     await this.#channel.message({
@@ -396,13 +436,15 @@ class Service {
     for (;;) {
       const frame = await this.#channel.next();
       if (frame === undefined) return;
-      // What was on its way when an invocation failed early.
-      if (Buffer.isBuffer(frame) || frame.type === "end" || frame.type === "credit") continue;
-      if (frame.type !== "invoke") throw new Error(`a ${frame.type} where an invocation was due`);
+      if (Buffer.isBuffer(frame) || frame.type !== "invoke") {
+        const what = Buffer.isBuffer(frame) ? "chunk" : frame.type;
+        throw breach(`a ${what} where an invocation was due`);
+      }
       this.#channel.open(frame.invocation, hello.limits.windowBytes);
       this.#outdated = new Set();
       if (frame.operation === "auxiliary") await this.#auxiliary(frame);
       else await this.#invoke(frame);
+      if (!(await this.#channel.settle())) return;
     }
   }
 
@@ -438,11 +480,14 @@ class Service {
         skips: {},
       });
     } catch (err) {
-      await this.#fail("decode", err);
+      await this.#fail(err);
     }
   }
 
-  async #fail(stage: FailureStage, err: unknown): Promise<void> {
+  async #fail(err: unknown): Promise<void> {
+    if (err instanceof HostBreach) throw err;
+    const unread = err instanceof InputError || err instanceof InputExceeded;
+    const stage: FailureStage = unread ? "input" : "decode";
     await this.#channel.message({
       type: "failed",
       invocation: this.#channel.invocation,
@@ -467,7 +512,7 @@ class Service {
       const result = await this.#decode(invoke, reader, feed);
       await this.#send(invocation, result, () => this.#importer.drainSkips(feed.id));
     } catch (err) {
-      await this.#fail(err instanceof InputError ? "input" : "decode", err);
+      await this.#fail(err);
     } finally {
       this.#importer.drainSkips(feed.id);
     }
@@ -568,12 +613,14 @@ class Service {
             document = stream(feed, await this.#context(invoke, inputs));
           } catch (err) {
             refused = err;
-            return;
+            throw err;
           }
           for await (const chunk of chunks) document.write(chunk);
         }),
-      );
-      if (document === undefined) throw refused ?? unserved();
+      ).catch((err: unknown) => {
+        throw refused ?? err;
+      });
+      if (document === undefined) throw unserved();
       return this.#output(invoke, document.close());
     }
 
@@ -725,5 +772,13 @@ export async function serve(importer: Importer): Promise<void> {
   const artifact = createHash("sha256")
     .update(readFileSync(fileURLToPath(import.meta.url)))
     .digest("hex");
-  await new Service(importer, new Channel(process.stdin, process.stdout)).run(artifact);
+  await serveOver(importer, artifact, process.stdin, process.stdout);
 }
+
+/** Serves `importer` as the artifact of that digest until `input` ends; throws on a breach of the protocol. */
+export const serveOver = (
+  importer: Importer,
+  artifact: string,
+  input: Readable,
+  output: Writable,
+): Promise<void> => new Service(importer, new Channel(input, output)).run(artifact);

@@ -5,6 +5,9 @@ export const PROTOCOL_VERSION = 1;
 export const MAX_CONTROL_BYTES = 16 * 1024 * 1024;
 export const MAX_CHUNK_BYTES = 1024 * 1024;
 
+/** How deep the values of a message may nest: deeper than any record or feed definition does. */
+export const MAX_JSON_DEPTH = 64;
+
 /**
  * The credit each side starts an invocation with, in payload bytes. A side may
  * send a credited frame while its balance is positive, and the frame may take
@@ -28,6 +31,7 @@ export type ProtocolErrorCode =
   | "out_of_order"
   | "unexpected_message"
   | "after_terminal"
+  | "incomplete_input"
   | "missing_terminal"
   | "over_credit"
   | "limit_exceeded"

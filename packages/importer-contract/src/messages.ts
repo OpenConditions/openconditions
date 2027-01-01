@@ -66,11 +66,14 @@ export function capabilitiesOf(
   });
 }
 
-/** The ceilings of one invocation, in bytes unless said otherwise. */
+/**
+ * The ceilings of one invocation, in bytes unless said otherwise, each of all
+ * of it together. {@link InputBudget} says how the two of its inputs count.
+ */
 export const invocationLimitsSchema = z.strictObject({
   /** Input bodies as sent. */
   inputBytes: z.int().positive(),
-  /** Input bodies after their encoding is undone. */
+  /** Inputs after their encoding is undone. */
   decodedBytes: z.int().positive(),
   /** Record batches as sent. */
   outputBytes: z.int().positive(),
@@ -253,12 +256,19 @@ const creditSchema = z.strictObject({
   bytes: z.int().positive(),
 });
 
+/**
+ * The host has the child's `done` or `failed` and sends nothing more of the
+ * invocation, be it in the middle of a body.
+ */
+const settleSchema = z.strictObject({ type: z.literal("settle"), invocation });
+
 /** What a host sends. */
 export const hostMessageSchema = z.discriminatedUnion("type", [
   helloSchema,
   invokeSchema,
   endSchema,
   creditSchema,
+  settleSchema,
 ]);
 
 export type HostMessage = z.infer<typeof hostMessageSchema>;
@@ -364,6 +374,13 @@ const failedSchema = z.strictObject({
   referenceOutdated: z.array(roleSchema).optional(),
 });
 
+/**
+ * The child has read up to the `settle`, and this is its last frame of the
+ * invocation: what it sent before makes up its answer, and any byte after it,
+ * before the next `invoke`, ends it.
+ */
+const settledSchema = z.strictObject({ type: z.literal("settled"), invocation });
+
 /** What a child sends. */
 export const childMessageSchema = z.discriminatedUnion("type", [
   readySchema,
@@ -373,6 +390,7 @@ export const childMessageSchema = z.discriminatedUnion("type", [
   artifactSchema,
   doneSchema,
   failedSchema,
+  settledSchema,
 ]);
 
 export type ChildMessage = z.infer<typeof childMessageSchema>;
