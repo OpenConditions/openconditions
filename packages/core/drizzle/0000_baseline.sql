@@ -399,7 +399,9 @@ CREATE TABLE "conditions"."observation_rollup_hourly" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."observation_rollup_progress" (
 	"period" text PRIMARY KEY NOT NULL,
-	"finalized_before" timestamp with time zone NOT NULL
+	"finalized_before" timestamp with time zone,
+	"closing_before" timestamp with time zone,
+	"epoch" integer DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."observation_turnover" (
@@ -1646,6 +1648,8 @@ CREATE TABLE "conditions"."source" (
 	"fusion_withheld" text[],
 	"fusion_tier" text,
 	"fusion_licenses" text,
+	"fusion_stale" boolean,
+	"fusion_fresh_since" timestamp with time zone,
 	"cadence_sec" integer NOT NULL,
 	"freshness_window_sec" integer NOT NULL,
 	"raw_retention" text,

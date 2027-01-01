@@ -1,6 +1,6 @@
 {
-  "id": "6061b091-cdf2-4168-9c29-053062f79a13",
-  "prevId": "c1414cb3-9ef7-497f-937a-eb868a2454ce",
+  "id": "614eab34-db86-49f5-8b95-caa708458bd4",
+  "prevId": "25b0783d-3ae5-4f0f-8131-fea3cb39f617",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3012,7 +3012,20 @@
           "name": "finalized_before",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "closing_before": {
+          "name": "closing_before",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {},
@@ -12133,6 +12146,18 @@
         "fusion_licenses": {
           "name": "fusion_licenses",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fusion_stale": {
+          "name": "fusion_stale",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fusion_fresh_since": {
+          "name": "fusion_fresh_since",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
