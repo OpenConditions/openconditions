@@ -12,10 +12,15 @@ type Tx = postgres.TransactionSql;
 /** How long after the first trial in a row without a measurement the next one waits, and the longest it does. */
 const FIRST_RETRY_SEC = 600;
 const LONGEST_RETRY_SEC = 86_400;
+/** For closures, warnings and other events, which people rely on once their publisher is back. */
+const LONGEST_EVENTS_RETRY_SEC = 3600;
 
-/** Each wait is three times the one before: ten minutes, half an hour, and a day from the sixth on. */
-export const trialDelaySec = (failures: number): number =>
-  Math.min(LONGEST_RETRY_SEC, FIRST_RETRY_SEC * 3 ** Math.max(0, failures - 1));
+/** Each wait is three times the one before, from ten minutes up to a day, or to an hour for `events`. */
+export const trialDelaySec = (failures: number, events = false): number =>
+  Math.min(
+    events ? LONGEST_EVENTS_RETRY_SEC : LONGEST_RETRY_SEC,
+    FIRST_RETRY_SEC * 3 ** Math.max(0, failures - 1),
+  );
 
 export const QUALIFICATION_STATES = [
   /** It was not measured as it is read now: its next poll is a trial. */
@@ -121,13 +126,13 @@ export class Trial {
     private readonly measures: boolean,
   ) {}
 
-  /** `measures`: it asks for what says how things stand, and can come to a measurement. */
+  /** `measures`: it asks for what says how things stand, and can come to a measurement. `events`: see {@link trialDelaySec}. */
   static async begin(
     sql: postgres.Sql,
     permit: WorkPermit,
     reading: string,
     row: Qualification | undefined,
-    measures: boolean,
+    { measures, events }: { measures: boolean; events: boolean },
   ): Promise<Trial> {
     const same = isSame(row, reading, permit);
     const before = {
@@ -141,7 +146,7 @@ export class Trial {
         INSERT INTO conditions.storage_qualification AS q
           (source_id, reading, role, generation, attempt_id, failures, retry_at)
         VALUES (${permit.sourceId}, ${reading}, ${permit.role}, ${permit.generation}, ${permit.attemptId},
-                ${failures}, clock_timestamp() + make_interval(secs => ${trialDelaySec(failures)}))
+                ${failures}, clock_timestamp() + make_interval(secs => ${trialDelaySec(failures, events)}))
         ON CONFLICT (source_id) DO UPDATE SET reading = excluded.reading, role = excluded.role,
           generation = excluded.generation, attempt_id = excluded.attempt_id,
           failures = excluded.failures, retry_at = excluded.retry_at,

@@ -8,7 +8,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { readBy } from "../acquisition/execution.js";
+import { readBy, readingDigest } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { pollSpace } from "../capacity/poll.js";
@@ -126,7 +126,35 @@ it("waits ten minutes, then ever longer up to a day", () => {
     DAY,
     DAY,
   ]);
+  // Warnings come first: once their publisher is back, nobody waits a day for them.
+  expect([1, 2, 3, 4, 40].map((n) => trialDelaySec(n, true) / 60)).toEqual([10, 30, 60, 60, 60]);
 });
+
+it.each([
+  ["nz-geonet-quakes", 60],
+  ["ar-smn-alerts", 60],
+  [feed.id, DAY],
+])(
+  "lets %s wait %i minutes at most, however often its trial failed",
+  async (id, minutes) => {
+    const { sql } = db;
+    const src = repoFeed(id);
+    await syncSources(sql, [src]);
+    await approveFeed(sql, src);
+    const at = new Date().toISOString();
+    const admitted = await admitWork(await testAuthority(sql), { feed: src, purpose: "poll", at });
+    if (!("permit" in admitted)) throw new Error(admitted.refused.reason);
+    await sql`INSERT INTO conditions.storage_qualification
+      (source_id, reading, role, generation, failures, retry_at)
+    VALUES (${id}, ${readingDigest(src)}, 'primary', 1, 9, now())`;
+    await pollSpace(await testStorage(sql), sql, src, admitted.permit);
+    const [waits] = await sql`
+    SELECT failures, round(extract(epoch FROM retry_at - now()) / 60)::int AS minutes
+      FROM conditions.storage_qualification WHERE source_id = ${id}`;
+    expect(waits).toEqual({ failures: 10, minutes });
+  },
+  120_000,
+);
 
 it("tries an updated reader again by itself after its publisher was busy", async () => {
   const w = await worker();

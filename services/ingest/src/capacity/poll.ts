@@ -260,6 +260,7 @@ export async function pollSpace(
     asks = row.unfinished ? [] : due.filter((role) => !confirming.includes(role));
     if (asks.length === 0) throw await untilRetry(sql, feed.id, row.failures, row.retryAt);
   }
+  const events = workOf(feed) === "events";
   const work = large ? "bulk" : workOf(feed);
   const capacity = await currentLimits(sql);
   if (sample && row?.overLimit) {
@@ -267,7 +268,7 @@ export async function pollSpace(
     if (over) throw waits(reasonOf(over), trialOver(over));
     await clearOverLimit(sql, feed.id);
   }
-  if (limitsDays(capacity) && workOf(feed) !== "events") {
+  if (limitsDays(capacity) && !events) {
     const { us, peakMemoryBytes } = await counters();
     const reads = { cpu: us !== undefined, memory: peakMemoryBytes !== undefined };
     const over = waitsForDay(feed.id, await dayUseOf(guard, sql), capacity, reads);
@@ -309,7 +310,7 @@ export async function pollSpace(
     if (factsOf(feed).retention.acquisition === "disk")
       raw = await guard.admit("readings", "raw", reserved * 2);
     const measures = asks.some((role) => confirming.includes(role));
-    if (trial) attempt = await Trial.begin(sql, permit, reading, row, measures);
+    if (trial) attempt = await Trial.begin(sql, permit, reading, row, { measures, events });
     else if (sample)
       await sql.begin(async (tx) =>
         checkSpace(tx, capacity, (await otherGrowth(tx, feed.id)) + sample.growthBytes),
