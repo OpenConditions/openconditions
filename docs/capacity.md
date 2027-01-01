@@ -52,7 +52,7 @@ Each figure is a range with its source in parentheses.
 
 Database writes count the database's write-ahead log while a poll is stored. Other work at the same time is included, so the low end is closer to the feed's own share. Device writes stay unknown until you [measure them](#measure-your-own-hardware). Memory is the most that the readers of each size may use together.
 
-Most publishers offer one file for their whole area. Tell the instance which area you need, as west, south, east and north, and the preview names the feeds that fetch more than that. Nothing is filtered by the area.
+Most publishers offer one file for their whole area. Tell the instance which area you need, as west, south, east and north, and the preview names the feeds that fetch more than that. The area does not filter the download. The preview reports a feed as inside only when its declared bounds fit. The percentage counts current records that lie entirely inside the area. It stays unknown if any record lacks a location. Even 100% says nothing about where the next incident will be.
 
 ```bash
 instance preview --area 4.7,52.2,5.1,52.5

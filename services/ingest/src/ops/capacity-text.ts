@@ -52,10 +52,19 @@ function feedLines(feed: FeedCost): string[] {
     ...(budget?.perMinute === undefined ? [] : [`${count(budget.perMinute)} a minute`]),
     ...(budget?.perDay === undefined ? [] : [`${count(budget.perDay)} a day`]),
   ];
+  const extent = {
+    inside: "within the requested area",
+    beyond: "extends beyond the requested area",
+    unknown: "extent relative to the requested area unknown",
+  };
   const share =
-    acquires.insideArea === undefined
+    acquires.area === undefined
       ? ""
-      : `, ${Math.round(acquires.insideArea * 100)}% of its places in the area`;
+      : `, ${extent[acquires.area]}, ${
+          acquires.insideArea === undefined
+            ? "local share unknown"
+            : `${Math.round(acquires.insideArea * 100)}% of current records entirely inside`
+        }`;
   return [
     `${feed.id}:`,
     line(

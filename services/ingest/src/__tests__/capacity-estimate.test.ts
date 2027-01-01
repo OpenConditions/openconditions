@@ -116,7 +116,14 @@ describe("what a feed takes to run", () => {
         ctx({ area }),
       ).acquires;
     expect(cost(0.04)).toMatchObject({ what: "source", area: "beyond", insideArea: 0.04 });
-    expect(cost(1)).toMatchObject({ area: "inside" });
+    expect(cost(1)).toMatchObject({ area: "unknown", insideArea: 1 });
+    expect(cost(0)).toMatchObject({ area: "beyond", insideArea: 0 });
+    const bounded = (bbox: typeof area) => {
+      const feed = { ...whole, coverage: { ...whole.coverage, bbox } };
+      return feedCost(feed, feed, { ...MEASURED, insideArea: 1 }, ROWS, ctx({ area })).acquires;
+    };
+    expect(bounded([4, 51, 6, 53])).toMatchObject({ area: "beyond", insideArea: 1 });
+    expect(bounded([5.01, 52.01, 5.19, 52.19])).toMatchObject({ area: "inside", insideArea: 1 });
     expect(cost()).toMatchObject({ area: "unknown" });
     const cells = repoFeed("de-tankerkoenig-fuel");
     expect(feedCost(cells, undefined, undefined, ROWS, ctx({ area })).acquires.what).toBe("cell");

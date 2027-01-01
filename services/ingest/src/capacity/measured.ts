@@ -31,7 +31,7 @@ export interface FeedMeasured {
   records: number;
   /** Of them, the situations derived from its readings. */
   derived: number;
-  /** The share of its places within the area the instance is for; absent without either. */
+  /** Share of records fully in the requested area. Unknown if any record has no location. */
   insideArea?: number;
 }
 
@@ -104,7 +104,7 @@ export async function readMeasured(
   >`
     SELECT r.source_id AS id, count(*)::int AS records, count(r.geom)::int AS placed,
            count(*) FILTER (WHERE r.derived)::int AS derived,
-           count(*) FILTER (WHERE r.geom && ${box})::int AS inside
+           count(*) FILTER (WHERE ST_CoveredBy(r.geom, ${box}))::int AS inside
       FROM (SELECT source_id, geom, false AS derived FROM conditions.feature
              WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL
             UNION ALL
@@ -152,7 +152,9 @@ export async function readMeasured(
         series: series.filter((s) => s.id === id).map(({ id: _, ...count }) => count),
         records: held?.records ?? 0,
         derived: held?.derived ?? 0,
-        ...(area && held && held.placed > 0 ? { insideArea: held.inside / held.placed } : {}),
+        ...(area && held && held.placed > 0 && held.placed === held.records
+          ? { insideArea: held.inside / held.placed }
+          : {}),
       },
     ];
   });

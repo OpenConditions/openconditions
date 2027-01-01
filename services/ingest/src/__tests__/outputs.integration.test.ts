@@ -190,10 +190,11 @@ describe("what a poll took", () => {
       polls: 6,
       requests: { low: 1, mean: 1, high: 1 },
       walBytes: { low: expect.any(Number) },
-      // Three sites and the queue one of them derives, which lies where its site does.
+      // One point and its queue fit. The other point lies outside and
+      // the line from 5.001 to 5.099 crosses the eastern limit at 5.06.
       records: 4,
       derived: 1,
-      insideArea: 0.75,
+      insideArea: 0.5,
       series: [
         { property: "traffic.los", component: false, series: 1 },
         { property: "traffic.speed", component: false, series: 3 },
@@ -205,6 +206,11 @@ describe("what a poll took", () => {
     expect(rows.latest).toBeGreaterThan(100);
     expect(rows.sample).toBeGreaterThan(10);
     expect(databaseBytes).toBeGreaterThan(1e6);
+
+    const share = async () =>
+      (await readMeasured(sql, [FLOW], [5, 51.9, 5.06, 52.1])).feeds.get(FLOW)?.insideArea;
+    await sql`UPDATE conditions.situation SET geom = NULL WHERE source_id = ${FLOW}`;
+    expect(await share()).toBeUndefined();
   }, 120_000);
 });
 

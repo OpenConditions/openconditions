@@ -260,8 +260,10 @@ function acquiresOf(
     bbox[1] >= area[1] &&
     bbox[2] <= area[2] &&
     bbox[3] <= area[3];
+  // An observed record can disprove a boundary. Even a full day of local
+  // records cannot establish a boundary for the next document.
   const standing =
-    within || inside === 1 ? "inside" : bbox || inside !== undefined ? "beyond" : "unknown";
+    inside !== undefined && inside < 1 ? "beyond" : within ? "inside" : bbox ? "beyond" : "unknown";
   return {
     what,
     coverage: [...places],
@@ -562,7 +564,7 @@ function warningsOf(preview: CapacityPreview): CapacityWarning[] {
               `${id} is fetched whole (${acquires.coverage.join(", ") || "its whole coverage"}), however small the area is` +
               (acquires.insideArea === undefined
                 ? ""
-                : `: ${Math.round(acquires.insideArea * 100)}% of its places lie in it`),
+                : `: ${Math.round(acquires.insideArea * 100)}% of current records lie entirely inside it`),
           },
         ]
       : [],
