@@ -1,6 +1,6 @@
 {
-  "id": "f4509d05-ef82-4d3e-8bd3-f09c05a68ee5",
-  "prevId": "89845380-ec30-4821-81a0-f42831a8d840",
+  "id": "c519556e-a5d7-477a-a431-4b3625bb101b",
+  "prevId": "a9097a5e-6fc5-41b5-9563-abd5e7408562",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -414,6 +414,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "accepted_attempt_id": {
+          "name": "accepted_attempt_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "requests": {
           "name": "requests",
@@ -3317,6 +3323,20 @@
           "primaryKey": false,
           "notNull": true
         },
+        "history_revision": {
+          "name": "history_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "dependency_revision": {
+          "name": "dependency_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "epoch": {
           "name": "epoch",
           "type": "uuid",
@@ -3412,6 +3432,39 @@
           "method": "btree",
           "concurrently": false
         },
+        "peer_event_place_idx": {
+          "name": "peer_event_place_idx",
+          "columns": [
+            {
+              "expression": "grant_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "epoch",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "class",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "peer_event_journalled_at_idx": {
           "name": "peer_event_journalled_at_idx",
           "columns": [
@@ -3449,6 +3502,8 @@
           "name": "peer_event_pkey",
           "columns": [
             "grant_ref",
+            "history_revision",
+            "dependency_revision",
             "epoch",
             "version",
             "ordinal"
@@ -3482,6 +3537,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "history_revision": {
+          "name": "history_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "epoch": {
           "name": "epoch",
@@ -3555,6 +3617,7 @@
           "name": "peer_event_gap_pkey",
           "columns": [
             "grant_ref",
+            "history_revision",
             "epoch",
             "after_version",
             "after_ordinal",
@@ -3757,6 +3820,27 @@
           "primaryKey": false,
           "notNull": true
         },
+        "history_revision": {
+          "name": "history_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "dependency_revision": {
+          "name": "dependency_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "mark_revision": {
+          "name": "mark_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "event_version": {
           "name": "event_version",
           "type": "bigint",
@@ -3780,6 +3864,20 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": false
+        },
+        "controls_pending": {
+          "name": "controls_pending",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false,
+          "default": false
+        },
+        "control_revision": {
+          "name": "control_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "walked_at": {
           "name": "walked_at",
@@ -3910,6 +4008,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "mark_revision": {
+          "name": "mark_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "position": {
           "name": "position",
           "type": "bigint",
@@ -3951,6 +4056,7 @@
           "name": "peer_mark_pkey",
           "columns": [
             "grant_ref",
+            "mark_revision",
             "class",
             "position"
           ]
@@ -3993,6 +4099,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "shared_version": {
+          "name": "shared_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "renewed_version": {
           "name": "renewed_version",
@@ -4066,6 +4178,34 @@
           "isUnique": false,
           "with": {},
           "method": "btree",
+          "concurrently": false
+        },
+        "peer_member_deadline_idx": {
+          "name": "peer_member_deadline_idx",
+          "columns": [
+            {
+              "expression": "grant_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "baseline",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "\"conditions\".\"peer_member\".\"shared_version\" IS NOT NULL AND \"conditions\".\"peer_member\".\"expires_at\" IS NOT NULL",
           "concurrently": false
         }
       },
@@ -7984,6 +8124,37 @@
           "value": "\"conditions\".\"federation_journal\".\"singleton\""
         }
       },
+      "isRLSEnabled": false
+    },
+    "conditions.federation_journal_offer": {
+      "name": "federation_journal_offer",
+      "schema": "conditions",
+      "columns": {
+        "audience": {
+          "name": "audience",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sources": {
+          "name": "sources",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reset_xid": {
+          "name": "reset_xid",
+          "type": "xid8",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "conditions.federation_nonce": {

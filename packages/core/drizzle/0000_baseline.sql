@@ -55,6 +55,7 @@ CREATE TABLE "conditions"."instance_state" (
 CREATE TABLE "conditions"."provider_account" (
 	"key" text PRIMARY KEY NOT NULL,
 	"opened_at" timestamp with time zone NOT NULL,
+	"accepted_attempt_id" bigint,
 	"requests" integer DEFAULT 0 NOT NULL,
 	"bytes" bigint DEFAULT 0 NOT NULL,
 	"not_before" timestamp with time zone,
@@ -441,6 +442,8 @@ CREATE TABLE "conditions"."federation_settings" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_event" (
 	"grant_ref" bigint NOT NULL,
+	"history_revision" bigint DEFAULT 1 NOT NULL,
+	"dependency_revision" bigint DEFAULT 0 NOT NULL,
 	"epoch" uuid NOT NULL,
 	"version" bigint NOT NULL,
 	"ordinal" integer NOT NULL,
@@ -453,7 +456,7 @@ CREATE TABLE "conditions"."peer_event" (
 	"received_at" timestamp with time zone NOT NULL,
 	"reason" text,
 	"record" jsonb,
-	CONSTRAINT "peer_event_pkey" PRIMARY KEY("grant_ref","epoch","version","ordinal"),
+	CONSTRAINT "peer_event_pkey" PRIMARY KEY("grant_ref","history_revision","dependency_revision","epoch","version","ordinal"),
 	CONSTRAINT "peer_event_operation_check" CHECK ("conditions"."peer_event"."operation" IN ('create', 'update', 'exit', 'delete')),
 	CONSTRAINT "peer_event_shape_check" CHECK (("conditions"."peer_event"."operation" IN ('create', 'update')) = ("conditions"."peer_event"."record" IS NOT NULL)
         AND ("conditions"."peer_event"."operation" = 'delete') = ("conditions"."peer_event"."reason" IS NOT NULL)),
@@ -462,6 +465,7 @@ CREATE TABLE "conditions"."peer_event" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_event_gap" (
 	"grant_ref" bigint NOT NULL,
+	"history_revision" bigint DEFAULT 1 NOT NULL,
 	"epoch" uuid NOT NULL,
 	"after_version" bigint NOT NULL,
 	"after_ordinal" integer NOT NULL,
@@ -470,7 +474,7 @@ CREATE TABLE "conditions"."peer_event_gap" (
 	"reason" text NOT NULL,
 	"class" text DEFAULT '' NOT NULL,
 	"noted_at" timestamp with time zone NOT NULL,
-	CONSTRAINT "peer_event_gap_pkey" PRIMARY KEY("grant_ref","epoch","after_version","after_ordinal","reason","class")
+	CONSTRAINT "peer_event_gap_pkey" PRIMARY KEY("grant_ref","history_revision","epoch","after_version","after_ordinal","reason","class")
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_grant" (
@@ -502,10 +506,15 @@ CREATE TABLE "conditions"."peer_grant" (
 	"offers_until" timestamp with time zone,
 	"records_until" timestamp with time zone,
 	"expires_at" timestamp with time zone NOT NULL,
+	"history_revision" bigint DEFAULT 1 NOT NULL,
+	"dependency_revision" bigint DEFAULT 1 NOT NULL,
+	"mark_revision" bigint DEFAULT 1 NOT NULL,
 	"event_version" bigint,
 	"event_ordinal" integer,
 	"control_version" bigint,
 	"control_ordinal" integer,
+	"controls_pending" boolean DEFAULT false,
+	"control_revision" bigint DEFAULT 0 NOT NULL,
 	"walked_at" timestamp with time zone,
 	"answered_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -527,10 +536,11 @@ CREATE TABLE "conditions"."peer_history" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_mark" (
 	"grant_ref" bigint NOT NULL,
+	"mark_revision" bigint DEFAULT 1 NOT NULL,
 	"position" bigint NOT NULL,
 	"version" bigint NOT NULL,
 	"class" text NOT NULL,
-	CONSTRAINT "peer_mark_pkey" PRIMARY KEY("grant_ref","class","position"),
+	CONSTRAINT "peer_mark_pkey" PRIMARY KEY("grant_ref","mark_revision","class","position"),
 	CONSTRAINT "peer_mark_class_check" CHECK ("class" IN ('feature', 'situation', 'observation', 'offer'))
 );
 --> statement-breakpoint
@@ -539,6 +549,7 @@ CREATE TABLE "conditions"."peer_member" (
 	"item" bigint NOT NULL,
 	"position" bigint NOT NULL,
 	"body_version" bigint NOT NULL,
+	"shared_version" bigint,
 	"renewed_version" bigint,
 	"expires_at" timestamp with time zone,
 	"baseline" integer NOT NULL,
@@ -1036,6 +1047,12 @@ CREATE TABLE "conditions"."federation_journal" (
 	"database_oid" bigint,
 	"system_identifier" bigint,
 	CONSTRAINT "federation_journal_singleton_check" CHECK ("conditions"."federation_journal"."singleton")
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."federation_journal_offer" (
+	"audience" text PRIMARY KEY NOT NULL,
+	"sources" text[],
+	"reset_xid" "xid8"
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."federation_nonce" (
@@ -1691,10 +1708,12 @@ CREATE INDEX "federation_grant_closed_at_idx" ON "conditions"."federation_grant"
 CREATE INDEX "federation_grant_audience_selection_hash_idx" ON "conditions"."federation_grant" USING btree ("audience","selection_hash");--> statement-breakpoint
 CREATE INDEX "federation_grant_source_id_idx" ON "conditions"."federation_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE INDEX "peer_event_class_record_id_idx" ON "conditions"."peer_event" USING btree ("class","record_id");--> statement-breakpoint
+CREATE INDEX "peer_event_place_idx" ON "conditions"."peer_event" USING btree ("grant_ref","epoch","class","position");--> statement-breakpoint
 CREATE INDEX "peer_event_journalled_at_idx" ON "conditions"."peer_event" USING btree ("journalled_at");--> statement-breakpoint
 CREATE INDEX "peer_grant_source_id_idx" ON "conditions"."peer_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "peer_member_grant_ref_class_position_key" ON "conditions"."peer_member" USING btree ("grant_ref","class","position");--> statement-breakpoint
 CREATE INDEX "peer_member_class_item_idx" ON "conditions"."peer_member" USING btree ("class","item");--> statement-breakpoint
+CREATE INDEX "peer_member_deadline_idx" ON "conditions"."peer_member" USING btree ("grant_ref","baseline","expires_at") WHERE "conditions"."peer_member"."shared_version" IS NOT NULL AND "conditions"."peer_member"."expires_at" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "peer_record_class_record_id_idx" ON "conditions"."peer_record" USING btree ("class","record_id");--> statement-breakpoint
 CREATE INDEX "peer_record_reach_idx" ON "conditions"."peer_record" USING gist ("reach");--> statement-breakpoint
 CREATE INDEX "peer_record_subject_id_idx" ON "conditions"."peer_record" USING btree ("subject_id") WHERE "conditions"."peer_record"."subject_id" IS NOT NULL;--> statement-breakpoint
