@@ -72,11 +72,13 @@ async function poll(cycle: number, now = cycle): Promise<void> {
     complete: true,
     now: new Date(cycleTime(now)).toISOString(),
   };
-  const { latest } = await publishSources(sql, [SOURCE], (publication) =>
+  const { latest, history } = await publishSources(sql, [SOURCE], (publication) =>
     writeObservationsIn(publication, SOURCE, drafts, ctx, rejected),
   );
   expect(rejected).toEqual([]);
   expect(latest).toBe(cycle === now ? READINGS : 0);
+  // Every poll must keep one historical speed per site, except for an exact replay.
+  expect(history).toBe(cycle === now ? READINGS / indices.length : 0);
 }
 
 /** The bytes of log a reading leaves in `work`; the server is this test's own, so nothing else is in them. */

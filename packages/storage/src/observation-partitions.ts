@@ -152,11 +152,18 @@ export async function admitHistory(
     // Before the first closure only test for data in those expired partitions.
     const before = dayStart(now - DROP_SLACK_MS) - days * DAY_MS;
     const frontier = held.get(period);
+    // Plan this probe with its actual cutoff. A generic plan opens every
+    // hourly partition, logging catalog page images after a checkpoint even
+    // when no partition can contain a reading this old.
     const blocked =
       frontier === undefined
         ? (
-            await tx`SELECT 1 FROM conditions.observation
-           WHERE retention_days = ${days} AND phenomenon_start < ${new Date(before)} LIMIT 1`
+            await tx.unsafe(
+              `SELECT 1 FROM conditions.observation
+                WHERE retention_days = $1 AND phenomenon_start < $2 LIMIT 1`,
+              [days, new Date(before)],
+              { prepare: false },
+            )
           ).length > 0
         : frontier < before;
     if (blocked) {
