@@ -187,7 +187,7 @@ export async function stillHeld(
  * Voids what a grant's holder has read under it: everything of it is hidden by
  * this commit, and shown again only once it has been read whole anew.
  */
-export async function voidBaseline(tx: Tx, ref: number, reason: string): Promise<void> {
+async function voidBaseline(tx: Tx, ref: number, reason: string): Promise<void> {
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'pending', reason = ${reason}, baseline = baseline + 1, base = NULL,

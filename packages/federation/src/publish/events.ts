@@ -44,7 +44,7 @@ interface RecordFacts {
  * Whether a record of the class with these facts was in a selection: `in`,
  * `out`, or `unclear` when only the record itself would tell.
  */
-export function factsStanding(
+function factsStanding(
   cls: RecordClass,
   facts: RecordFacts | null,
   selection: Selection,

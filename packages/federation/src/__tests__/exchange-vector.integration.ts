@@ -39,7 +39,7 @@ interface Held {
   until: string;
 }
 
-export interface Step {
+interface Step {
   name: string;
   /** The clock of both. */
   at: string;
@@ -65,7 +65,7 @@ export interface ExchangeVector {
 }
 
 const AMSTERDAM: [number, number, number, number] = [4.7, 52.2, 5.1, 52.5];
-export const SELECTIONS: Selection[] = [
+const SELECTIONS: Selection[] = [
   { source: EVENTS, coverage: { situation: "events" }, kinds: ["incident"], area: AMSTERDAM },
   {
     source: FLOW,

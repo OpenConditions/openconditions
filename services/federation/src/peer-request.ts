@@ -52,7 +52,7 @@ export interface PeerRequestContext {
 }
 
 /** Common route inputs. The inbox alone adds a failure hook when verifying. */
-export interface PeerRouteContext
+interface PeerRouteContext
   extends Pick<PeerRequestContext, "peers" | "baseUrl" | "nonceStore" | "mtlsContextFor"> {
   sql: postgres.Sql;
   /** Injectable clock (ISO 8601). */

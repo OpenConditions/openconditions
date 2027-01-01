@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type Json, ProtocolError, Subscriber } from "./independent-consumer.js";
+import { type Json, ProtocolError, Subscriber, selectionName } from "./independent-consumer.js";
 
 /**
  * Whether the document and the vectors are enough to build a subscriber: one
@@ -68,6 +68,15 @@ function follow(upTo: number, check = false): Subscriber {
 
 it("follows a source through all that happens to it, by the document alone", () => {
   follow(Number.POSITIVE_INFINITY, true);
+});
+
+it("names a selection as its grant will", () => {
+  const { selections } = JSON.parse(
+    readFileSync(new URL("./vectors/pull.json", import.meta.url), "utf8"),
+  ) as { selections: { selection: Json; hash: string }[] };
+  expect(selections.map(({ selection }) => selectionName(selection))).toEqual(
+    selections.map(({ hash }) => hash),
+  );
 });
 
 describe("an answer the document has it refuse", () => {

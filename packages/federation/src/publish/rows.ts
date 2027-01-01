@@ -178,7 +178,7 @@ export interface ScanQuery {
 }
 
 /** A row a page has something to say of. */
-export interface ScannedRow {
+interface ScannedRow {
   at: number;
   unit: number;
   version: number;
