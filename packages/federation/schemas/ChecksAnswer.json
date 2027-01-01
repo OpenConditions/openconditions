@@ -68,17 +68,8 @@
           },
           "reason": {
             "type": "string",
-            "enum": [
-              "denied",
-              "withdrawn",
-              "expired",
-              "released",
-              "unknown",
-              "generation",
-              "epoch",
-              "rebuilding",
-              "token"
-            ]
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z_]*$"
           },
           "version": {
             "type": "integer",

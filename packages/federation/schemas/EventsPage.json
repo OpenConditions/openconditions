@@ -379,14 +379,8 @@
               },
               "reason": {
                 "type": "string",
-                "enum": [
-                  "expired",
-                  "withdrawn",
-                  "superseded",
-                  "cancelled",
-                  "rights_revoked",
-                  "rejected"
-                ]
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z_]*$"
               }
             },
             "required": [
@@ -410,13 +404,8 @@
         "properties": {
           "reason": {
             "type": "string",
-            "enum": [
-              "retention",
-              "window",
-              "not_journalled",
-              "unproven",
-              "oversize"
-            ]
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z_]*$"
           },
           "after": {
             "type": "object",

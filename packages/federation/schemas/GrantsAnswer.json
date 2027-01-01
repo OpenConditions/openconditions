@@ -196,14 +196,8 @@
             "properties": {
               "refused": {
                 "type": "string",
-                "enum": [
-                  "unknown_source",
-                  "not_published",
-                  "guarantee_unsupported",
-                  "events_not_journalled",
-                  "use_unsupported",
-                  "invalid_selection"
-                ]
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z_]*$"
               },
               "detail": {
                 "type": "string",

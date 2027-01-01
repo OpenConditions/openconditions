@@ -430,7 +430,7 @@ Keep asking under a grant that ended, at least every five minutes, for as long a
 | `withdrawn` | The rights to the source are gone                | Hide it at once and delete all of it, events included.         |
 | `unknown`   | The publisher knows no such grant                | The same, since nobody can tell you of erasures in it any more |
 
-A grant can first be released and later withdrawn. Act on the later reason too.
+Treat an end for any other reason like `denied`. A grant can first be released and later withdrawn. Act on the later reason too.
 
 If the grant itself prevents a read, the publisher sends a signed `409` with a `GrantRefusal`, whose `status` and `reason` mean the same as in a check. A [delivery limit](#9-limits-and-errors) can prevent a read even when the grant is valid. `503` with `Retry-After` on a page means too many of your own pages are waiting. The reference service makes one page per peer at a time and gives the peers turns, so ask for the next page once you have the last. Any pull route can also answer `503` with `Retry-After: 1` if what may leave the publisher changed while the answer was made. Send the same request again.
 

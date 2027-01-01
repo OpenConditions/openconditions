@@ -28,6 +28,7 @@ import {
   MAX_SELECTIONS,
   MESSAGE_MAX_BYTES,
   type ProductsPage,
+  type RefusalReason,
 } from "../contract/messages.js";
 import {
   admittedEvidence,
@@ -642,7 +643,7 @@ export type Resolved =
   | {
       ok: false;
       status: GrantRefusal["status"];
-      reason: GrantRefusal["reason"];
+      reason: RefusalReason;
       /** The grant concerned, when it is the asker's: what it held under it is still subject to erasures. */
       grant?: GrantRow;
       source?: PublishedSource;
@@ -740,7 +741,7 @@ export type Envelope = Awaited<ReturnType<typeof envelope>>;
 export function refusal(
   head: Envelope,
   grant: string,
-  { status, reason }: { status: GrantRefusal["status"]; reason: GrantRefusal["reason"] },
+  { status, reason }: { status: GrantRefusal["status"]; reason: RefusalReason },
 ): GrantRefusal {
   return {
     type: "GrantRefusal",

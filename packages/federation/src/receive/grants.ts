@@ -20,7 +20,6 @@ import {
 import {
   eventClassesOf,
   PROTOCOL_VERSION,
-  type Refusal,
   Selection,
   selectionHash,
 } from "../contract/selection.js";
@@ -369,7 +368,7 @@ export interface WantedSource {
 
 export type GrantOutcome = { source: string; selectionHash: string } & (
   | { status: "held" | "taken" | "renewed" | "replaced"; ref: number }
-  | { status: "refused"; reason: Refusal; detail: string }
+  | { status: "refused"; reason: string; detail: string }
   /** The source is this instance's own or another peer's: the operator has to choose. */
   | { status: "conflict"; reason: "collected_here" | "other_origin"; by: string }
   | { status: "malformed"; detail: string }

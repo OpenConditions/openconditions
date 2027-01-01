@@ -3,10 +3,9 @@ import {
   MAX_INSTANCE_ID_LENGTH,
   RECORD_CLASSES,
   RECORD_ID_MAX_BYTES,
-  TOMBSTONE_REASONS,
 } from "@openconditions/model";
 import { z } from "zod";
-import { PROTOCOL_VERSION, REFUSALS, Selection, SourceId, USES } from "./selection.js";
+import { PROTOCOL_VERSION, Selection, SourceId, USES } from "./selection.js";
 
 /**
  * Every message of the pull contract. The schemas are the contract: the JSON
@@ -74,6 +73,15 @@ const Token = z
   .regex(/^[A-Za-z0-9_-]+$/);
 /** The requester's own name for one walk. */
 const WalkId = z.uuid();
+/**
+ * Why something is so, in an answer. What to do follows from what it comes
+ * with, never from a reason alone, so a publisher can add one and a receiver
+ * that does not know it loses nothing.
+ */
+const Reason = z
+  .string()
+  .max(64)
+  .regex(/^[a-z][a-z_]*$/);
 /** A record as its schema has it; admission validates it against the registry. */
 const RecordBody = z.record(z.string(), z.unknown());
 
@@ -205,7 +213,8 @@ export const GrantsAnswer = answer("GrantsAnswer", {
       z.union([
         z.object({ granted: Grant }),
         z.object({
-          refused: z.enum(REFUSALS),
+          /** One of {@link REFUSALS}, or a later one. */
+          refused: Reason,
           detail: z.string().max(500),
           withdrawnThrough: Count.optional(),
         }),
@@ -226,12 +235,15 @@ export const END_REASONS = [
   "unknown",
 ] as const;
 export type EndReason = (typeof END_REASONS)[number];
+/** What this build states of a grant it gives no data for. */
+export type RefusalReason = EndReason | "generation" | "epoch" | "rebuilding" | "token";
 
 /** Where a grant stands when it is not answered with data. */
 export const GrantRefusal = answer("GrantRefusal", {
   grant: GrantId,
   status: z.enum(["stale", "ended", "pending", "invalid"]),
-  reason: z.enum([...END_REASONS, "generation", "epoch", "rebuilding", "token"]),
+  /** One of {@link END_REASONS} with `ended`. An end for any other reason is as `denied`. */
+  reason: Reason,
   retryAfterSec: z.int().min(1).optional(),
 });
 export type GrantRefusal = z.output<typeof GrantRefusal>;
@@ -497,8 +509,10 @@ export const GAP_REASONS = [
   "oversize",
 ] as const;
 
+export type GapReason = (typeof GAP_REASONS)[number];
+
 export const EventGap = z.object({
-  reason: z.enum(GAP_REASONS),
+  reason: Reason,
   after: EventPosition,
   through: EventPosition,
   class: Class.optional(),
@@ -524,7 +538,8 @@ export const PeerEvent = z.discriminatedUnion("operation", [
   z.object({ ...eventHead, operation: z.literal("create"), record: RecordBody }),
   z.object({ ...eventHead, operation: z.literal("update"), record: RecordBody }),
   z.object({ ...eventHead, operation: z.literal("exit") }),
-  z.object({ ...eventHead, operation: z.literal("delete"), reason: z.enum(TOMBSTONE_REASONS) }),
+  /** One of the model's tombstone reasons, or a later one, which reads as `withdrawn`. */
+  z.object({ ...eventHead, operation: z.literal("delete"), reason: Reason }),
 ]);
 export type PeerEvent = z.output<typeof PeerEvent>;
 

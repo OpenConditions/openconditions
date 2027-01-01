@@ -17,6 +17,14 @@ import {
   TOMBSTONE_REASONS,
 } from "@openconditions/model";
 
+type TombstoneReason = (typeof TOMBSTONE_REASONS)[number];
+
+/** Why a record ended, in the model's vocabulary. A peer on a later one may say what this build does not know. */
+export const tombstoneReason = (reason: unknown): TombstoneReason =>
+  (TOMBSTONE_REASONS as readonly unknown[]).includes(reason)
+    ? (reason as TombstoneReason)
+    : "withdrawn";
+
 /** What one entry of a pushed page says, once its shape is checked. */
 export type InboundEntry = {
   sourceId: string;
@@ -28,7 +36,7 @@ export type InboundEntry = {
   position: number;
 } & (
   | { operation: "create" | "update"; recordId: string; record: Record<string, unknown> }
-  | { operation: "delete"; recordId: string; reason: (typeof TOMBSTONE_REASONS)[number] }
+  | { operation: "delete"; recordId: string; reason: TombstoneReason }
   /** The webhook filter no longer covers the position. A current grant still may. */
   | { operation: "exit"; recordId: string }
   /** The record at the place is erased; which it was is not said. */
@@ -98,9 +106,7 @@ export function readInboundEntry(
   }
   if (operation === "delete") {
     if (e["record"] !== undefined) return refuse("a delete carries no record");
-    const reason = (TOMBSTONE_REASONS as readonly unknown[]).includes(e["reason"])
-      ? (e["reason"] as (typeof TOMBSTONE_REASONS)[number])
-      : "withdrawn";
+    const reason = tombstoneReason(e["reason"]);
     return { ok: true, entry: { ...head, recordId, operation, reason } };
   }
   if (operation === "create" || operation === "update") {

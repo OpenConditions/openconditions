@@ -9,7 +9,7 @@ import {
 } from "@openconditions/core";
 import { jcs, type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
-import { admitFederatedRecord } from "../admit.js";
+import { admitFederatedRecord, tombstoneReason } from "../admit.js";
 import type { PeerEvent } from "../contract/messages.js";
 import { type PublishedRecord, projectRecord } from "../contract/project.js";
 import type { Selection } from "../contract/selection.js";
@@ -194,7 +194,7 @@ export function admitEvent(
     id,
     revision,
     at: event.journalledAt,
-    reason: operation === "delete" ? event.reason : null,
+    reason: operation === "delete" ? tombstoneReason(event.reason) : null,
   };
   if (operation === "exit" || operation === "delete") {
     return { ok: true, event: { ...taken, record: null } };

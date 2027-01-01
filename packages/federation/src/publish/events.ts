@@ -8,6 +8,7 @@ import {
   type EventPosition,
   type EventsPage,
   type EventsRequest,
+  type GapReason,
   LAST_ORDINAL,
   PAGE_MAX_BODY_BYTES,
   type PeerEvent,
@@ -214,7 +215,7 @@ export async function readEvents(
       }
       const told = await tell(row, meaning, records, grant, source);
       if (told === undefined) continue;
-      const gap = (reason: EventGap["reason"]): EventGap => ({
+      const gap = (reason: GapReason): EventGap => ({
         reason,
         after: before(at),
         through: at,

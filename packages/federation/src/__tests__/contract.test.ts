@@ -5,6 +5,7 @@ import { boxStanding, meetsArea } from "../contract/area.js";
 import {
   answersNames,
   ChecksAnswer,
+  CONTRACT_MESSAGES,
   CurrentPage,
   CurrentRequest,
   contractSchemas,
@@ -399,4 +400,84 @@ it("rejects checks that give two decisions about the same grant", () => {
       results: [first, { ...first, status: "ended", reason: "withdrawn" }],
     }).success,
   ).toBe(false);
+});
+
+describe("a reason a later publisher may give", () => {
+  const id = "3865d556-48fd-46db-83a8-84622a61ddda";
+  const at = "2026-10-01T10:00:00Z";
+  const head = {
+    protocol: "0.4",
+    origin: "a.example.org",
+    audience: "b.example.org",
+    history: { epoch: id, startedAt: at },
+  };
+  const place = { version: 7, ordinal: 1 };
+  const messages = (reason: string) => [
+    {
+      type: "ChecksAnswer",
+      ...head,
+      checkedAt: at,
+      results: [
+        { grant: id, status: "ended", reason, controls: false, events: false },
+        {
+          grant: "3865d556-48fd-46db-83a8-84622a61dddb",
+          status: "changed",
+          controls: false,
+          events: false,
+        },
+      ],
+    },
+    { type: "GrantRefusal", ...head, grant: id, status: "stale", reason },
+    {
+      type: "GrantsAnswer",
+      ...head,
+      budget: { pages: 1, walks: 1 },
+      results: [{ refused: reason, detail: "" }],
+    },
+    {
+      type: "EventsPage",
+      ...head,
+      grant: id,
+      generation: 1,
+      epoch: id,
+      source: "nl-ndw-events",
+      after: null,
+      through: place,
+      events: [
+        {
+          at: place,
+          class: "situation",
+          position: 1,
+          id: "oc:situation:nl-ndw-events:x",
+          revision: 1,
+          journalledAt: at,
+          operation: "delete",
+          reason,
+        },
+      ],
+      gaps: [{ reason, after: { version: 0, ordinal: 0 }, through: place }],
+      more: false,
+    },
+  ];
+  const accepted = (reason: string) =>
+    messages(reason).map(
+      (message) =>
+        CONTRACT_MESSAGES[message.type as keyof typeof CONTRACT_MESSAGES].safeParse(message)
+          .success,
+    );
+
+  it("leaves the rest of the answer readable", () => {
+    expect(accepted("moved_elsewhere")).toEqual([true, true, true, true]);
+  });
+
+  it.each(["", "Not a code", "x".repeat(65)])("is a short code, and not %j", (reason) => {
+    expect(accepted(reason)).toEqual([false, false, false, false]);
+  });
+
+  it("does not stretch to a status, which says what to do", () => {
+    const [answer] = messages("denied") as Record<string, unknown>[];
+    const [first] = answer!["results"] as object[];
+    const moved = { ...answer, results: [{ ...first, status: "moved" }] };
+    expect(CONTRACT_MESSAGES.ChecksAnswer.safeParse(moved).success).toBe(false);
+  });
 });

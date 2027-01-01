@@ -455,14 +455,8 @@
                   "properties": {
                     "refused": {
                       "type": "string",
-                      "enum": [
-                        "unknown_source",
-                        "not_published",
-                        "guarantee_unsupported",
-                        "events_not_journalled",
-                        "use_unsupported",
-                        "invalid_selection"
-                      ]
+                      "maxLength": 64,
+                      "pattern": "^[a-z][a-z_]*$"
                     },
                     "detail": {
                       "type": "string",
@@ -534,17 +528,8 @@
           },
           "reason": {
             "type": "string",
-            "enum": [
-              "denied",
-              "withdrawn",
-              "expired",
-              "released",
-              "unknown",
-              "generation",
-              "epoch",
-              "rebuilding",
-              "token"
-            ]
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z_]*$"
           },
           "retryAfterSec": {
             "type": "integer",
@@ -722,17 +707,8 @@
                 },
                 "reason": {
                   "type": "string",
-                  "enum": [
-                    "denied",
-                    "withdrawn",
-                    "expired",
-                    "released",
-                    "unknown",
-                    "generation",
-                    "epoch",
-                    "rebuilding",
-                    "token"
-                  ]
+                  "maxLength": 64,
+                  "pattern": "^[a-z][a-z_]*$"
                 },
                 "version": {
                   "type": "integer",
@@ -1682,14 +1658,8 @@
                     },
                     "reason": {
                       "type": "string",
-                      "enum": [
-                        "expired",
-                        "withdrawn",
-                        "superseded",
-                        "cancelled",
-                        "rights_revoked",
-                        "rejected"
-                      ]
+                      "maxLength": 64,
+                      "pattern": "^[a-z][a-z_]*$"
                     }
                   },
                   "required": [
@@ -1713,7 +1683,8 @@
               "properties": {
                 "reason": {
                   "type": "string",
-                  "enum": ["retention", "window", "not_journalled", "unproven", "oversize"]
+                  "maxLength": 64,
+                  "pattern": "^[a-z][a-z_]*$"
                 },
                 "after": {
                   "type": "object",
@@ -1917,9 +1888,12 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
+                },
+                "referred": {
+                  "type": "boolean"
                 }
               },
-              "required": ["at", "kind", "class", "position"]
+              "required": ["at", "kind", "class", "position", "referred"]
             }
           },
           "through": {
