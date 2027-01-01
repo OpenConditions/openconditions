@@ -37,7 +37,7 @@ Use the decoded bytes from [the original poll](ingest.md#raw-payloads). If the a
 
 ## Read the report
 
-1. Compare `counts.parsed` with `selected`, `valid` and `publicEligible` under `counts`. Several source rows can form one situation. Check `accounting`, `rejectedByParser`, `snapshot` and `truncatedBySource` where available. An empty parse can indicate malformed input. Check the bytes and the snapshot contract before assuming the publisher withdrew every incident.
+1. Compare `counts.parsed` with `selected`, `valid` and `publicEligible` under `counts`. Several source rows can form one situation. Check `accounting`, `rejectedByParser`, `snapshot` and `truncatedBySource` where available. Input without the list its format holds stops the inspection with an error. An empty parse can still mean that every record was skipped. Check the bytes and the snapshot contract before assuming the publisher withdrew every incident.
 2. Compare each `draft` with `validation`. Invalid drafts stay in the report. Valid ones have a `canonicalPreview` with synthetic instance, revision and recording time. Check direction, geometry origin and each effect's own location. Coordinate order alone cannot establish travel direction.
 3. Check `effectStates` at the chosen time and `projection.public` for [rights restrictions](licensing.md). A refusal here can leave exporter diagnostics empty. Only public-eligible previews reach `exports`.
 

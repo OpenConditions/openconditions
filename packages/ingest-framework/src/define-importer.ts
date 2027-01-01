@@ -7,6 +7,7 @@ import {
   type SkipCounts,
   slotKeySchema,
 } from "@openconditions/importer-contract";
+import { accountedDecode } from "./answers.js";
 import type { Cell } from "./catalog/cells.js";
 import type {
   AnsweredRequest,
@@ -47,7 +48,11 @@ export interface PlanContext extends ParseContext {
   progress?: unknown;
 }
 
-/** How a reader decodes one slot, by mode. Every function is pure: its result is all it does. */
+/**
+ * How a reader decodes one slot, by mode. Every function is pure: its result is
+ * all it does. `full`, `cell` and `status` account for every body they are
+ * handed: see `readList` and `accountFor`.
+ */
 export interface SlotReader<F extends ReaderFeed = ReaderFeed> {
   /** One poll's payloads as record drafts; throws when a payload cannot be read. */
   full?(feed: F, payloads: FeedPayloads, ctx: ParseContext): ParseOutput;
@@ -107,9 +112,36 @@ export interface Importer {
 }
 
 /**
+ * A slot's decodes, each refusing a result that leaves a body it was handed out
+ * of account. A reader with a plan reads the plan's answers instead, and nothing
+ * of its format ends by being absent.
+ */
+function accountable<F extends ReaderFeed>(slot: string, reader: SlotReader<F>): SlotReader<F> {
+  const { full, cell, status } = reader;
+  return {
+    ...reader,
+    ...(full && {
+      full: (feed, payloads, ctx) =>
+        ctx.answers === undefined
+          ? accountedDecode(slot, payloads, () => full(feed, payloads, ctx))
+          : full(feed, payloads, ctx),
+    }),
+    ...(cell && {
+      cell: (feed, payloads, ctx) =>
+        accountedDecode(slot, payloads, () => cell(feed, payloads, ctx)),
+    }),
+    ...(status && {
+      status: (feed, payloads, ctx, index) =>
+        accountedDecode(slot, payloads, () => status(feed, payloads, ctx, index)),
+    }),
+  };
+}
+
+/**
  * Binds decode functions to slot keys, and readers to the keys of auxiliary
  * operations. Transport-free: the package reads nothing but what it is handed
- * and reaches nothing.
+ * and reaches nothing. A decode fails unless its reader accounted for every
+ * body, so an answer nobody could read never passes for an empty list.
  */
 export function defineImporter<F extends ReaderFeed>(definition: {
   family: string;
@@ -123,8 +155,11 @@ export function defineImporter<F extends ReaderFeed>(definition: {
     if (Object.keys(reader).length === 0) throw new Error(`${family}: ${slot} binds no decoder`);
   }
   for (const key of Object.keys(auxiliary)) slotKeySchema.parse(key);
+  const held = Object.fromEntries(
+    Object.entries(slots).map(([slot, reader]) => [slot, accountable(slot, reader)]),
+  );
   // A domain's readers take its own feed type, whose extra fields its feed shape checked.
-  return { family, slots: slots as Importer["slots"], auxiliary, drainSkips: drainSkipped };
+  return { family, slots: held as Importer["slots"], auxiliary, drainSkips: drainSkipped };
 }
 
 const READER_MODES = ["full", "status", "cell", "stream"] as const satisfies readonly DecodeMode[];

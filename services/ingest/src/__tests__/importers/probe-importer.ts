@@ -1,4 +1,5 @@
 import {
+  accountFor,
   defineImporter,
   emptyParseOutput,
   type ParseOutput,
@@ -83,6 +84,7 @@ export default defineImporter({
     "fuel/minetur": {
       full: (feed, payloads) => {
         const [body] = payloads["main"] ?? [];
+        if (body) accountFor(body);
         return obey(feed.id, JSON.parse(body?.toString("utf8") ?? "{}") as Order);
       },
       reference: { table: wholeText((text) => new Map([["text", text]])) },

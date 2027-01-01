@@ -134,7 +134,10 @@ describe("offline feed inspection", () => {
     await expect(inspectFeed(feed, [Buffer.alloc(32 * 1024 * 1024 + 1)], at)).rejects.toThrow(
       "32 MiB",
     );
-    expect((await inspectFeed(feed, [Buffer.from("broken JSON")], at)).warnings).toContain(
+    await expect(inspectFeed(feed, [Buffer.from("broken JSON")], at)).rejects.toThrow("JSON");
+    // Every record skipped gives as little as a list of none.
+    const unplaced = Buffer.from('{"value":[{"Type":"Accident"}]}');
+    expect((await inspectFeed(feed, [unplaced], at)).warnings).toContain(
       "empty_parse_is_not_proof_of_empty_source",
     );
     await expect(

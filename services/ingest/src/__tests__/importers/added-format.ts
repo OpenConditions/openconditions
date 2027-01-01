@@ -1,4 +1,5 @@
 import {
+  accountFor,
   defineImporter,
   emptyParseOutput,
   type FeedPayloads,
@@ -15,7 +16,13 @@ import { occupancyDrafts, type ParkingReaderFeed, siteDraft } from "@openconditi
  */
 
 const lines = (bodies: readonly Buffer[] = []) =>
-  bodies.flatMap((body) => body.toString("utf8").split("\n").filter(Boolean));
+  bodies.flatMap((body) => {
+    const text = body.toString("utf8");
+    // Each list ends in a line break, the one way to tell a cut one.
+    if (!text.endsWith("\n")) throw new Error("the list of car parks is cut");
+    accountFor(body);
+    return text.split("\n").filter(Boolean);
+  });
 
 function states(
   feed: ParkingReaderFeed,
