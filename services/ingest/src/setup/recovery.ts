@@ -25,6 +25,7 @@ import { type Basis, type InstanceContext, readBasis, selectUnder } from "../ins
 import { commitPrepared } from "../instance/commit.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
+import { type ArchiveReadiness, archiveRecovery } from "../pipeline/archive-recovery.js";
 import { JMA_DAILY_BYTES } from "../pipeline/jma-answers.js";
 import { type SetupNeeds, stillNeeded } from "./restore.js";
 import { recoveryTrial } from "./trial.js";
@@ -282,27 +283,9 @@ export interface RecoveryStatus {
   lost: { what: string; until?: string }[];
 }
 
-/** One feed that never comes back keeps the others' archives waiting no longer than this. */
-const ARCHIVE_WAIT_DAYS = 7;
-
-type ArchiveReadiness = "waiting" | "partial" | "ready";
-
 /** Wait for the selected bulk feeds, then report a partial archive if any are still missing. */
 export async function archiveReadiness(sql: postgres.Sql): Promise<ArchiveReadiness> {
-  const [row] = await sql<{ state: ArchiveReadiness }[]>`
-    SELECT CASE
-      WHEN conditions.instance_is_held() THEN 'waiting'
-      WHEN NOT EXISTS (
-        SELECT 1 FROM conditions.source_approval a
-          JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
-         WHERE a.review IS NOT NULL AND (a.blocked IS NULL OR a.blocked = 'recovering')
-           AND NOT EXISTS (SELECT 1 FROM conditions.accepted_after_restore() fresh
-                            WHERE fresh.source = a.source_id)
-      ) THEN 'ready'
-      WHEN r.resumed_at <= now() - make_interval(days => ${ARCHIVE_WAIT_DAYS}) THEN 'partial'
-      ELSE 'waiting'
-    END AS state FROM conditions.instance_recovery r`;
-  return row?.state ?? "ready";
+  return (await archiveRecovery(sql))?.state ?? "ready";
 }
 
 function lostOf(

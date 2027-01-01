@@ -102,7 +102,7 @@ export async function settle(target: string): Promise<void> {
 }
 
 /** Makes `name` another name of `file`, in one step for whoever reads it. */
-export async function nameAs(file: string, name: string): Promise<void> {
+async function nameAs(file: string, name: string): Promise<void> {
   const temp = temporaryName(name);
   await link(file, temp);
   await rename(temp, name);

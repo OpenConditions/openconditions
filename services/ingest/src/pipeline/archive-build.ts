@@ -35,7 +35,6 @@ import {
   exclusively,
   freeArchives,
   latestName,
-  nameAs,
   newestNight,
   pruneOldNights,
   removeLeftovers,
@@ -43,6 +42,7 @@ import {
   sha256Of,
   temporaryName,
 } from "./archive-files.js";
+import { archiveRecovery } from "./archive-recovery.js";
 
 type Sql = postgres.Sql;
 
@@ -244,7 +244,11 @@ async function reconcileArchives(sql: Sql, dir: string, built?: Built): Promise<
       rows += freed.rows;
       if (!freed.whole) return rows;
     }
-    const files = await listingOf(dir, await publicationChoice(sql));
+    const recovery = await archiveRecovery(sql);
+    const files =
+      recovery && recovery.state !== "ready"
+        ? []
+        : await listingOf(dir, await publicationChoice(sql, recovery?.restored));
     const states = withdrawn.digest === undefined ? [] : (await archiveStates(dir)).values();
     const notes = [...states].map(noteOf);
     const settled = await sql.begin(async (tx) => {
@@ -274,12 +278,16 @@ interface ListedFile {
   builtAt: string;
 }
 
-/** A restored night cannot prove authority by its timestamp. A return to local
- * collection is a new choice even if the same peer supplied it before. */
-async function publicationChoice(sql: Sql | postgres.TransactionSql): Promise<string | undefined> {
+/** Only a build from this recovery and this choice of origins can be listed.
+ * Neither a file's date nor a poll after the build proves its coverage. */
+async function publicationChoice(
+  sql: Sql | postgres.TransactionSql,
+  restored: string | undefined,
+): Promise<string | undefined> {
   const rows = await sql`
     SELECT source_id, generation, origin, chosen_at FROM conditions.source_authority
      ORDER BY source_id COLLATE "C"`;
+  if (restored !== undefined) return sha256Hex(JSON.stringify({ rows, restored }));
   return rows.length ? sha256Hex(JSON.stringify(rows)) : undefined;
 }
 
@@ -291,7 +299,8 @@ async function listingOf(dir: string, authority: string | undefined): Promise<Li
   const files = await Promise.all(
     [...night].map(async ([recordClass, file]) => {
       const build = await archiveBuild(file).catch(() => undefined);
-      if (build?.builtAt === undefined || build.authority !== authority) return undefined;
+      if (build?.builtAt === undefined || build.partial || build.authority !== authority)
+        return undefined;
       const { builtAt } = build;
       const [{ size }, sha256] = await Promise.all([stat(file), sha256Of(file)]);
       return { recordClass, fileName: path.basename(file), sha256, bytes: size, builtAt };
@@ -346,7 +355,7 @@ interface WrittenArchive extends ListedFile {
 class ArchiveOutdated extends Error {}
 
 /**
- * Puts the night's files in place and lists them as the archive a peer fetches,
+ * Puts the night's files in place and lists a complete night for peers,
  * unless a use was withdrawn or a record erased since the build began
  * ({@link stillAt}). The stable names move last, each in one step, once every
  * dated file exists.
@@ -356,6 +365,7 @@ async function putInPlace(
   dir: string,
   files: readonly WrittenArchive[],
   restrictedRevision: number,
+  partial: boolean,
 ): Promise<void> {
   await sql.begin(async (tx) => {
     if (!(await stillAt(tx, restrictedRevision))) {
@@ -363,19 +373,21 @@ async function putInPlace(
     }
     const placeOf = ({ fileName }: ListedFile) => path.join(dir, fileName);
     for (const file of files) await rename(file.temp, placeOf(file));
-    for (const file of files) {
-      await nameAs(placeOf(file), path.join(dir, latestName(file.recordClass)));
-    }
-    await list(tx, files);
+    // The federation manifest has no way to report missing feeds. A partial
+    // night gets dated files only, even if the last feed returned mid-build.
+    const listed = partial ? [] : files;
+    await alignLatest(dir, listed);
+    await list(tx, listed);
   });
 }
 
 /**
  * Builds the nightly static archive: one GeoParquet file per record class
  * (`archive-<class>-YYYY-MM-DD.parquet`), the live situations, features and
- * offers and the latest reading of every series, and points the class's
- * stable name (`archive-<class>.parquet`) at it, and notes the dated files
- * with their SHA-256 as the archive peers fetch (`archive_file`). All four
+ * offers and the latest reading of every series. A complete build gets
+ * stable names (`archive-<class>.parquet`) and a listing with SHA-256
+ * digests for peers (`archive_file`). After restore a build waits for
+ * approved feeds for up to seven days, then omits unconfirmed feeds. All four
  * read one repeatable-read snapshot. The writer applies the published view
  * (`publishedRecords`: no peer's copies, on-demand answers, fused rows or
  * sources withheld from copies, nothing tombstoned or out of date, crowd records only once
@@ -399,7 +411,9 @@ export async function buildDailyArchive(
   const registry = deps.registry ?? productionRegistry();
   const build = async () => {
     await mkdir(dir, { recursive: true });
-    const { result, built } = await buildCurrent(sql, dir, registry, nowIso, deps.progress);
+    const current = await buildCurrent(sql, dir, registry, nowIso, deps.progress);
+    if (!current) return null;
+    const { result, built } = current;
     for (const cls of ARCHIVE_CLASSES) {
       coreLog.info(`[archive] wrote ${result[cls].path} (${result[cls].bytes} bytes)`);
     }
@@ -433,7 +447,7 @@ async function buildCurrent(
   registry: Registry,
   now: string,
   progress?: ArchiveBuildDeps["progress"],
-): Promise<{ result: ArchiveBuildResult; built: Built }> {
+): Promise<{ result: ArchiveBuildResult; built: Built } | null> {
   for (let attempt = 1; ; attempt++) {
     const temporary: string[] = [];
     try {
@@ -450,9 +464,11 @@ async function buildCurrent(
           recordWithheld(withheld.get(sourceId) ?? [], origin, "copy"),
       };
       const files: WrittenArchive[] = [];
-      await sql.begin("isolation level repeatable read read only", async (tx) => {
+      const state = await sql.begin("isolation level repeatable read read only", async (tx) => {
+        const recovery = await archiveRecovery(tx);
+        if (recovery?.state === "waiting") return recovery.state;
         // Nothing stored is erased, but the files are what leaves here: they are held to it again.
-        const authority = await publicationChoice(tx);
+        const authority = await publicationChoice(tx, recovery?.restored);
         const erasures = await standingErasures(tx);
         const erased = (record: ArchivableRecord) => erasures.concern(record);
         const [cut] = await tx<{ marker: string }[]>`
@@ -472,6 +488,7 @@ async function buildCurrent(
           await writeRecordArchive(cls, pages(), now, writer, {
             ...opts,
             erased,
+            recovery,
             ...(cut && { generation: cut.marker }),
             ...(authority && { authority }),
           });
@@ -481,8 +498,10 @@ async function buildCurrent(
           const sha256 = await sha256Of(temp);
           files.push({ temp, recordClass: cls, fileName, sha256, bytes: size, builtAt: now });
         }
+        return recovery?.state ?? "ready";
       });
-      await putInPlace(sql, dir, files, restrictedRevision);
+      if (state === "waiting") return null;
+      await putInPlace(sql, dir, files, restrictedRevision, state === "partial");
       const result = Object.fromEntries(
         files.map(({ recordClass, fileName, bytes }) => [
           recordClass,

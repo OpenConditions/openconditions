@@ -3,13 +3,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { contentHash } from "@openconditions/model";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
+import { fileWriter } from "hyparquet-writer";
 import { describe, expect, it } from "vitest";
 import {
   type ArchivableRecord,
+  archiveBuild,
+  pruneRecordArchive,
   publishedRecords,
   readRecordArchive,
   recordArchiveBuffer,
   recordArchiveColumns,
+  writeRecordArchive,
 } from "../record-archive.js";
 
 const NOW = "2026-10-01T12:00:00Z";
@@ -63,6 +67,55 @@ const crowd = (state: string, expiresAt = "2026-10-01T13:00:00Z") =>
   });
 
 describe("the archive of model records", () => {
+  it("writes only confirmed features after restore and keeps the partial marker through erasure", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "oc-partial-"));
+    try {
+      const file = path.join(dir, "night.parquet");
+      const rewritten = path.join(dir, "pruned.parquet");
+      const feature = (sourceId: string) =>
+        record({
+          class: "feature",
+          kind: "measurement_site",
+          lifecycle: "operational",
+          id: `oc:feature:${sourceId}:1`,
+          provenance: { ...record().provenance, sourceId },
+        });
+      async function* pages() {
+        yield [feature("missing"), feature("back")];
+      }
+      const recovery = { confirmed: new Set(["back"]), partial: true };
+      await writeRecordArchive("feature", pages(), NOW, fileWriter(file), { recovery });
+      const rows = [];
+      for await (const page of readRecordArchive(file)) rows.push(...page);
+      expect(rows.map((row) => row["id"])).toEqual(["oc:feature:back:1"]);
+      // A feed outside the approved set does not hold up the build, but
+      // its unconfirmed records still cannot enter a complete archive.
+      expect(
+        publishedRecords("feature", [feature("missing")], NOW, {
+          recovery: { ...recovery, partial: false },
+        }),
+      ).toEqual([]);
+      expect(await archiveBuild(file)).toMatchObject({ partial: true });
+      expect(
+        await pruneRecordArchive(
+          "feature",
+          file,
+          () => "drop",
+          () => fileWriter(rewritten),
+        ),
+      ).toBe(1);
+      expect(await archiveBuild(rewritten)).toMatchObject({ builtAt: NOW, partial: true });
+      // The crowd has no poll. Its normal evidence and expiry checks still apply.
+      expect(
+        publishedRecords("situation", [crowd("corroborated"), crowd("pending"), record()], NOW, {
+          recovery,
+        }),
+      ).toMatchObject([{ id: "oc:situation:oc.example.org:abc" }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("mirrors only what a peer could receive and what is still current", () => {
     const kept = publishedRecords(
       "situation",

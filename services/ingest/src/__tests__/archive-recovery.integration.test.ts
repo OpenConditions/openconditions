@@ -1,0 +1,123 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { holdRestored, releaseHold, sealInstanceId } from "@openconditions/core/server";
+import { archiveBuild, readRecordArchive } from "@openconditions/publishers";
+import type { FastifyInstance } from "fastify";
+import type postgres from "postgres";
+import { expect, it, onTestFinished } from "vitest";
+import { buildDailyArchive, pruneWithdrawnArchives } from "../pipeline/archive-build.js";
+import { archiveReadiness } from "../setup/recovery.js";
+import { seedFlowSource, writeSiteFeature } from "./helpers/flow-series.js";
+import { useTestSql } from "./helpers/integration-sql.js";
+import { succeededAt } from "./helpers/source-status.js";
+
+let sql: postgres.Sql;
+useTestSql((client) => {
+  sql = client;
+});
+
+/** Exercise the anonymous route against the build's actual index without compiling the sibling service here. */
+async function publicOutbox() {
+  const service = join(import.meta.dirname, "../../../federation/src");
+  const { build } = await import(join(service, "server.ts"));
+  const { peerSettingsEnv } = await import(join(service, "__tests__/actor-fixtures.ts"));
+  const env = peerSettingsEnv();
+  await sealInstanceId(sql, env.OPENCONDITIONS_INSTANCE_ID);
+  const app: FastifyInstance = await build({ sql, env, logger: false });
+  onTestFinished(() => app.close());
+  // A pruned journal position puts the first anonymous page beyond its live window.
+  await sql`UPDATE conditions.federation_journal SET pruned_xid = '3'::xid8, pruned_seq = 1`;
+  return async () => {
+    const res = await app.inject({ method: "GET", url: "/peer/outbox" });
+    expect(res.statusCode, res.body).toBe(200);
+    const page = res.json();
+    expect(page.beyondWindow).toBe(true);
+    return page.archive;
+  };
+}
+
+async function ids(file: string) {
+  const result: unknown[] = [];
+  for await (const page of readRecordArchive(file)) result.push(...page.map((r) => r["id"]));
+  return result;
+}
+
+it("keeps dated partial files and advertises only a new complete build after restore", async () => {
+  const outputDir = await mkdtemp(join(tmpdir(), "oc-recovery-archive-"));
+  onTestFinished(() => rm(outputDir, { recursive: true, force: true }));
+  const discover = await publicOutbox();
+  const latest = join(outputDir, "archive-feature.parquet");
+  const night = (day: number) =>
+    buildDailyArchive(sql, { outputDir, now: () => new Date(Date.UTC(2026, 8, day, 3)) });
+  const before = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const sources = ["nl-back", "nl-missing"];
+  const both = ["oc:feature:nl-back:site", "oc:feature:nl-missing:site"];
+  for (const source of sources) {
+    await seedFlowSource(sql, source);
+    await writeSiteFeature(
+      sql,
+      source,
+      "site",
+      { type: "Point", coordinates: [4.9, 52.4] },
+      [{ ref: "A1" }],
+      before,
+    );
+    await succeededAt(sql, source, before);
+    await sql`INSERT INTO conditions.source_approval (source_id, review, reviewed, execution, schedule)
+      VALUES (${source}, 'approved', '{}', 'test', 'test')`;
+  }
+  const original = (await night(1))!.feature.path;
+  expect(await ids(original)).toEqual(both);
+  expect(await discover()).toBeDefined();
+
+  await holdRestored(sql);
+  expect(await archiveReadiness(sql)).toBe("waiting");
+  await sql.begin((tx) => releaseHold(tx));
+  await sql`UPDATE conditions.source_status SET accepted_finished_at = now() WHERE source = 'nl-back'`;
+  expect(await discover()).toBeUndefined();
+  await pruneWithdrawnArchives(sql, outputDir);
+  await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await night(2)).toBeNull();
+  await sql`UPDATE conditions.instance_recovery SET restored_at = now() - interval '9 days',
+    resumed_at = now() - interval '8 days'`;
+  await sql`UPDATE conditions.source_status SET accepted_records_at = accepted_finished_at,
+    accepted_finished_at = now() WHERE source = 'nl-missing'`;
+  expect(await archiveReadiness(sql)).toBe("partial");
+  const partial = (await night(10))!.feature.path;
+  expect(await ids(partial)).toEqual([both[0]]);
+  expect(await archiveBuild(partial)).toMatchObject({ partial: true });
+  expect(await discover()).toBeUndefined();
+  await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
+
+  await sql`UPDATE conditions.source_status SET accepted_finished_at = now(), accepted_records_at = NULL
+    WHERE source = 'nl-missing'`;
+  expect(await archiveReadiness(sql)).toBe("ready");
+  // Neither restarting ingest nor a later poll can make a partial build complete.
+  await pruneWithdrawnArchives(sql, outputDir);
+  expect(await discover()).toBeUndefined();
+  await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
+  const full = (await night(11))!.feature.path;
+  expect(await ids(latest)).toEqual(both);
+  expect((await discover()).files.feature).toEqual({
+    url: expect.stringContaining(`/${basename(full)}`),
+    bytes: (await stat(full)).size,
+    sha256: createHash("sha256")
+      .update(await readFile(full))
+      .digest("hex"),
+  });
+  expect(await ids(original)).toEqual(both);
+  expect(await ids(partial)).toEqual([both[0]]);
+
+  // Even when every feed returns before the next scan, the previous
+  // recovery's complete file is dated history, not this restore's build.
+  await holdRestored(sql);
+  await sql.begin((tx) => releaseHold(tx));
+  await sql`UPDATE conditions.source_status SET accepted_finished_at = now()`;
+  expect(await archiveReadiness(sql)).toBe("ready");
+  await pruneWithdrawnArchives(sql, outputDir);
+  expect(await discover()).toBeUndefined();
+  await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await ids(full)).toEqual(both);
+}, 60_000);

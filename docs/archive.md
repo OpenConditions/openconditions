@@ -19,7 +19,9 @@ The job runs at 03:30 in the process time zone (UTC in the image). It reads all 
 
 Check the ingest log for four `[archive] wrote` lines and any failures to remove old nights or erased records. A write failure leaves the scheduler running, so `GET /status` cannot confirm a successful export. Check permissions and free space on the primary volume if the build fails.
 
-When you [change a source’s origin](federation-onboarding.md#choose-or-switch-the-origin-of-a-source), the instance withdraws the archive listing. Ingest removes the old stable links when it next checks the files. Earlier dated files remain available under the usual retention and erasure rules. Wait for a new build and check the four files before pointing a mirror at them. An instance that receives a source from a peer leaves it out of new archives. If you switch back to local collection, the source must finish its first full poll before it can appear again.
+When you [change a source’s origin](federation-onboarding.md#choose-or-switch-the-origin-of-a-source), the instance withdraws the archive listing. Ingest removes the old stable links when it next checks the files. Earlier dated files remain available under the usual retention and erasure rules. Wait for a new build and check the four files before pointing a mirror at them. An instance that receives a source from a peer leaves it out of new archives. If you switch back to local collection, every approved local bulk feed for that source must finish a full poll before the source can appear again. An alias used only by the peer needs no local poll.
+
+After a [restore](backup-restore-upgrade.md#check-archived-copies), the nightly job waits up to seven days after resume for every approved bulk feed to return. If some feeds are still missing, ingest logs a warning and writes dated files with `openconditions:archive_partial=true` in the Parquet metadata. Only feeds read in full since the restore and eligible crowd reports can appear. Ingest leaves the stable names and federation listing empty until it builds a complete set. Keep earlier dated files separate from the new snapshot.
 
 Query the latest files as `openconditions_ingest`.
 
@@ -29,7 +31,7 @@ FROM conditions.archive_file
 ORDER BY record_class;
 ```
 
-Expect four rows with the same recent `built_at`. Verify the served files against their byte counts and SHA-256 digests. Dates in filenames use UTC. Ingest replaces each stable name, such as `archive-feature.parquet`, after writing all four dated files. The links change one at a time. Use the dated files in the query when you need a matching set.
+For a complete build, expect four rows with the same recent `built_at`. Verify the served files against their byte counts and SHA-256 digests. Dates in filenames use UTC. Ingest replaces each stable name, such as `archive-feature.parquet`, after writing all four dated files. The links change one at a time. Use the dated files in the query when you need a matching set.
 
 ## Files and columns
 

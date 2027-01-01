@@ -1,3 +1,4 @@
+import { CROWD_SOURCE_ID } from "@openconditions/core";
 import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
 import {
   contentHash,
@@ -64,6 +65,8 @@ function current(r: ArchivableRecord, now: string): boolean {
 }
 
 export interface ArchiveOptions {
+  /** After a restore only these feeds answered in full in the export snapshot. */
+  recovery?: { confirmed: ReadonlySet<string>; partial: boolean };
   /** Whether a source opted in to sharing its allow-listed extras (the source registry's `extrasFederate`). */
   federateExtras?: (sourceId: string) => boolean;
   /** Whether the records of an origin of a source are withheld from copies (`recordWithheld`). */
@@ -92,6 +95,12 @@ export function publishedRecords<T extends ArchivableRecord>(
   const kept = records.filter((r) => {
     if (r.class !== cls || !federationEligible(r) || r.tombstone !== undefined) return false;
     if ((r.provenance.originChain?.length ?? 0) > 0) return false;
+    if (
+      opts.recovery &&
+      r.provenance.sourceId !== CROWD_SOURCE_ID &&
+      !opts.recovery.confirmed.has(r.provenance.sourceId)
+    )
+      return false;
     if (opts.withheld?.(r.provenance.sourceId, r.provenance.origin)) return false;
     if (opts.erased?.(r)) return false;
     const crowd =
@@ -285,7 +294,12 @@ export function recordArchiveBuffer(
     nullable: c.nullable ?? false,
     data: rows.map(c.get),
   }));
-  return new Uint8Array(parquetWriteBuffer({ columnData, kvMetadata: [GEO_METADATA] }));
+  return new Uint8Array(
+    parquetWriteBuffer({
+      columnData,
+      kvMetadata: archiveMetadata({ partial: opts.recovery?.partial }),
+    }),
+  );
 }
 
 /** The instant a file states its build began at, as `archive_file` notes it. */
@@ -295,17 +309,34 @@ const GENERATION = "openconditions:archive_generation";
 
 /** The publishing choices in force at the original build, independent of later erasures. */
 const AUTHORITY = "openconditions:archive_authority";
+/** A later successful poll cannot fill a gap in an earlier file. */
+const PARTIAL = "openconditions:archive_partial";
 
 const ROW_GROUP_SIZE = 1000;
+
+interface ArchiveMetadata {
+  builtAt?: string;
+  generation?: string;
+  authority?: string;
+  partial?: boolean;
+}
+
+function archiveMetadata({ builtAt, generation, authority, partial }: ArchiveMetadata) {
+  return [
+    GEO_METADATA,
+    ...(builtAt === undefined ? [] : [{ key: BUILT_AT, value: builtAt }]),
+    ...(generation === undefined ? [] : [{ key: GENERATION, value: generation }]),
+    ...(authority === undefined ? [] : [{ key: AUTHORITY, value: authority }]),
+    ...(partial ? [{ key: PARTIAL, value: "true" }] : []),
+  ];
+}
 
 /** Writes rows already in a class's archive columns, one bounded row group at a time. */
 async function writeArchiveRows(
   cls: RecordClass,
   rows: AsyncIterable<Record<string, unknown>>,
-  builtAt: string | undefined,
   writer: Writer,
-  generation?: string,
-  authority?: string,
+  metadata: ArchiveMetadata,
 ): Promise<void> {
   await parquetWriteRows({
     writer,
@@ -316,12 +347,7 @@ async function writeArchiveRows(
       nullable: c.nullable ?? false,
     })),
     rowGroupSize: ROW_GROUP_SIZE,
-    kvMetadata: [
-      GEO_METADATA,
-      ...(builtAt === undefined ? [] : [{ key: BUILT_AT, value: builtAt }]),
-      ...(generation === undefined ? [] : [{ key: GENERATION, value: generation }]),
-      ...(authority === undefined ? [] : [{ key: AUTHORITY, value: authority }]),
-    ],
+    kvMetadata: archiveMetadata(metadata),
   });
 }
 
@@ -348,7 +374,12 @@ export async function writeRecordArchive(
       }
     }
   }
-  await writeArchiveRows(cls, rows(), now, writer, opts.generation, opts.authority);
+  await writeArchiveRows(cls, rows(), writer, {
+    builtAt: now,
+    generation: opts.generation,
+    authority: opts.authority,
+    partial: opts.recovery?.partial,
+  });
 }
 
 /** The most rows a row group of an archive file read here may hold. */
@@ -437,6 +468,7 @@ export async function archiveBuild(filePath: string) {
   return {
     builtAt: stated?.find(({ key }) => key === BUILT_AT)?.value,
     authority: stated?.find(({ key }) => key === AUTHORITY)?.value,
+    partial: stated?.some(({ key, value }) => key === PARTIAL && value === "true") ?? false,
   };
 }
 
@@ -499,7 +531,7 @@ export async function pruneRecordArchive(
       }
     }
   }
-  const { builtAt, authority } = await archiveBuild(filePath);
-  await writeArchiveRows(cls, rows(), builtAt, writer(), generation, authority);
+  const build = await archiveBuild(filePath);
+  await writeArchiveRows(cls, rows(), writer(), { ...build, generation });
   return changes.size;
 }

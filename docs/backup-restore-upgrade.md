@@ -235,11 +235,11 @@ Check the returned key and status before issuing `COMMIT;`. An absent reporter n
 
 #### Check archived copies
 
-Federation advertises files from `conditions.archive_file` without checking the disk. Restoring the database also restores that index, even if you lost every file. Keep the files private and [compare the four dated files with the index](archive.md#nightly-build).
+Federation advertises files from `conditions.archive_file` without checking the disk. The backup includes that index, but placing the restored database on hold clears it. Keep the files private and confirm the index is empty.
 
-If files are missing, you cannot verify the set or you plan to run without an archive, run `DELETE FROM conditions.archive_file;` as `openconditions_ingest` on the **restored target only**. This withdraws the manifest until a successful build replaces it. It does nothing to copies on disk or at mirrors. With `ARCHIVE_CRON=off`, no build will run.
+If the index still contains rows, run `DELETE FROM conditions.archive_file;` as `openconditions_ingest` on the **restored target only**. This withdraws the manifest until a [complete build](archive.md#nightly-build) replaces it. It does nothing to copies on disk or at mirrors. With `ARCHIVE_CRON=off`, no build will run.
 
-When ingest starts, it looks into every file it has not checked in this state, and takes out the [erased records](archive.md#erasures) the restored database knows of. So replay the later erasures first. It lists the files again afterwards. Mirrors are yours to check against your log. Withhold any copy that still contains erased data.
+When ingest starts, it looks into every file it has not checked in this state, and takes out the [erased records](archive.md#erasures) the restored database knows of. So replay the later erasures first. Earlier dated files stay under the usual retention rules. Mirrors are yours to check against your log. Withhold any copy that still contains erased data.
 
 #### Restore local state and check the provider cooldown
 

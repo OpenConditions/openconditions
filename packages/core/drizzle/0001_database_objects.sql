@@ -484,6 +484,8 @@ BEGIN
     DELETE FROM conditions.instance_recovery;
     INSERT INTO conditions.instance_recovery (origin, exported_at, exported_revision, report)
     VALUES ('database', since, base, jsonb_strip_nulls(jsonb_build_object('backup', backup)));
+    -- Dated files survive, but the restored listing is not a current snapshot.
+    DELETE FROM conditions.archive_file;
     PERFORM conditions.reset_received(now());
     UPDATE conditions.source_approval SET generation = generation + 1, updated_at = now(),
       blocked = CASE WHEN blocked = 'unused' THEN blocked ELSE 'recovering' END
