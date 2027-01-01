@@ -10,6 +10,7 @@ import type { z } from "zod";
 import { DenialRefused } from "../acquisition/deny.js";
 import { bearerOf, tokenVerifier } from "../api/bearer.js";
 import { JobRefused } from "../authority/auxiliary.js";
+import { CommitUnknown } from "../authority/known-commit.js";
 import { scrubFeedMessage } from "../feed-error.js";
 import { InvalidChange, malformedAt } from "../instance/configuration.js";
 import type { Actor } from "../instance/decisions.js";
@@ -89,6 +90,13 @@ function namesOf({ query, body }: { query: unknown; body: unknown }): string[] {
 /** What a failure is answered with; an unknown one says nothing of itself. */
 function refusalOf(error: unknown, route: AdminRoute | undefined): Refused {
   if (error instanceof Refused) return error;
+  if (error instanceof CommitUnknown) {
+    return new Refused(
+      500,
+      "internal",
+      "The database did not confirm the decision. Look it up by request name.",
+    );
+  }
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof NotFound) return new Refused(404, "not_found", message);
   if (error instanceof StalePreview || error instanceof StaleRevisionError) {
@@ -270,7 +278,8 @@ export function createAdminServer({
       onResponse: async (req, reply) => {
         if (route.method === "GET") return;
         const by = actors.get(req);
-        const outcome = reply.statusCode < 400 ? "done" : "refused";
+        const outcome =
+          reply.statusCode < 400 ? "done" : reply.statusCode === 500 ? "unconfirmed" : "refused";
         coreLog.info(
           `[admin] ${route.operationId}${by ? ` by ${by}` : ""}: ${outcome} (${reply.statusCode})`,
         );

@@ -1,6 +1,7 @@
 import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
 import { createAdminServer } from "../admin/server.js";
+import { CommitUnknown } from "../authority/known-commit.js";
 import type { InstanceOperations } from "../instance/operations.js";
 
 it("reserves one intake across uploads and checks until disconnect cancels the download", async () => {
@@ -77,6 +78,38 @@ it("reserves one intake across uploads and checks until disconnect cancels the d
     expect(await post(false)).toBe(200);
   } finally {
     stop.abort();
+    await app.close();
+  }
+});
+
+it.each(["check", "import"])("leaves an uncertain %s decision open for lookup", async (method) => {
+  const token = "test".repeat(10);
+  const lost = async () => {
+    throw new CommitUnknown("uncertain");
+  };
+  const app = createAdminServer({
+    instanceId: "example.org",
+    token,
+    operations: { check: lost, import: lost } as unknown as InstanceOperations,
+  });
+  try {
+    const file = method === "import";
+    const request = "unknown-0123456789";
+    const response = await app.inject({
+      method: "POST",
+      url: file
+        ? `/admin/v1/import?actor=test&reason=fixture&request=${request}`
+        : "/admin/v1/check",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "openconditions-instance": "example.org",
+        "content-type": file ? "application/octet-stream" : "application/json",
+      },
+      payload: file ? "file" : JSON.stringify({ actor: "test", reason: "fixture", request }),
+    });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toMatchObject({ error: "internal" });
+  } finally {
     await app.close();
   }
 });
