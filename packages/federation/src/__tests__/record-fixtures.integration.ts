@@ -15,6 +15,7 @@ import {
   retentionClasses,
   storeEvidence,
   syncEventPublication,
+  syncSources,
   writeRecord,
 } from "@openconditions/storage";
 import { ensurePostgis } from "@openconditions/test-database";
@@ -36,6 +37,33 @@ export const WRITTEN_AT = "2026-10-01T10:00:05.000Z";
 
 /** The write context of this instance at `now`. */
 export const writeCtx = (now = WRITTEN_AT) => ({ registry, instanceId: INSTANCE, now });
+
+export function source(
+  id: string,
+  product: "events" | "flow" | "parking",
+  options: { restricted?: boolean; extrasFederate?: boolean } = {},
+) {
+  return {
+    id,
+    domain: product === "parking" ? "parking" : "roads",
+    format: "datex2",
+    product,
+    tier: "authoritative",
+    country: "NL",
+    operator: "Test",
+    license: "CC0-1.0",
+    attribution: "Test",
+    restricted: options.restricted ?? false,
+    cadenceSec: 60,
+    freshnessWindowSec: 600,
+    ...(options.extrasFederate === undefined
+      ? {}
+      : {
+          extrasAllow: ["situationRecordExtension"],
+          extrasFederate: options.extrasFederate,
+        }),
+  };
+}
 
 export async function startDatabase(): Promise<{
   sql: postgres.Sql;
@@ -66,6 +94,12 @@ export async function startDatabase(): Promise<{
       classes: retentionClasses(registry),
       now: new Date(FETCHED_AT),
     });
+    await syncSources(sql, [
+      source("nl-ndw-events", "events"),
+      source("nl-rws", "events"),
+      source("nl-ndw-flow", "flow"),
+      source("de-parking", "parking"),
+    ]);
     await syncEventPublication(sql, REVISIONED_CLASSES);
     return {
       sql,

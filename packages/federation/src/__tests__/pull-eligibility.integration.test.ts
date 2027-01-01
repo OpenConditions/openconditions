@@ -4,8 +4,9 @@
  */
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Place } from "../contract/index.js";
-import { readCurrentPage } from "../publish/index.js";
+import { type Place, PROTOCOL_VERSION } from "../contract/index.js";
+import { readOutbox, wirePage } from "../outbox.js";
+import { readCurrentPage, readEvents } from "../publish/index.js";
 import {
   A,
   B,
@@ -128,6 +129,32 @@ describe("the two sides of an ordered event", () => {
       "unproven",
       "unproven",
     ]);
+  });
+
+  it("supersedes a prior grant and resets the public cursor without identifying a withheld delete", async () => {
+    await setPermissions(publisher.sql, EVENTS, { derive: "yes" });
+    await poll(publisher, EVENTS, clock.now, { situations: [derived("private")] });
+    await exchange.ask([{ source: EVENTS, coverage: { situation: "events" } }]);
+    const old = await exchange.grant(EVENTS);
+    const held = await readOutbox(publisher.sql, {});
+    expect(held.orderedItems).toMatchObject([{ recordId: `oc:situation:${EVENTS}:private` }]);
+    await poll(publisher, EVENTS, clock.advance(10), { situations: [] });
+    await setPermissions(publisher.sql, EVENTS, { derive: "no" });
+    const answer = await readEvents(exchange.publisher, B, {
+      type: "EventsRequest",
+      protocol: PROTOCOL_VERSION,
+      origin: A,
+      audience: B,
+      grant: old.grant_id,
+      generation: old.generation,
+      epoch: old.epoch,
+    });
+    expect(answer.ok).toBe(false);
+    expect(JSON.stringify(answer)).not.toContain("private");
+    const page = wirePage(await readOutbox(publisher.sql, { after: held.highWaterMark }));
+    expect(page).toMatchObject({ orderedItems: [], gap: { reason: "restricted", reset: true } });
+    expect(JSON.stringify(page)).not.toContain("private");
+    expect(page.highWaterMark).not.toBe(held.highWaterMark);
   });
 
   it("proves prior membership from the line when its box overlaps the grant", async () => {

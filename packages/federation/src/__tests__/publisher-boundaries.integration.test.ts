@@ -4,6 +4,7 @@ import {
   eraseRecord,
   pruneOutbox,
   publishSources,
+  reconcileFederation,
   sweepRecords,
   syncEventPublication,
 } from "@openconditions/storage";
@@ -14,6 +15,7 @@ import { ensureJournalEpoch } from "../journal.js";
 import { readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
 import { readEvents, requestGrants } from "../publish/index.js";
+import { publicationPermit } from "../publish/permit.js";
 import {
   A,
   B,
@@ -296,7 +298,7 @@ it("reports a move as a filtered end without naming an outside cancellation", as
   });
   expect(page.orderedItems.map((i) => [i.operation, i.recordId])).toEqual([
     ["create", id],
-    ["delete", id],
+    ["exit", id],
   ]);
   expect(page.orderedItems[1]?.record).toBeUndefined();
 });
@@ -384,4 +386,62 @@ it("schedules the reset gap without waiting for another publication", async () =
     expect.objectContaining({ reason: "retention" }),
   );
   expect((await exchange.check()).answer.results[0]?.events).toBe(false);
+});
+
+it("reports a nonidentifying withdrawal to holders and new readers, then resumes after a lift", async () => {
+  await write();
+  const first = await readOutbox(a.sql, {});
+  expect(first.orderedItems).toMatchObject([{ operation: "create", recordId: id }]);
+  await transition(true);
+  await reconcileFederation(a.sql);
+  const old = await readOutbox(a.sql, { after: first.highWaterMark });
+  const fresh = await readOutbox(a.sql, {});
+  for (const page of [old, fresh]) {
+    expect(page).toMatchObject({ orderedItems: [], gap: { reason: "restricted", reset: true } });
+    expect(JSON.stringify(page)).not.toContain(id);
+    expect(page.highWaterMark).not.toBe(first.highWaterMark);
+  }
+  expect(fresh.highWaterMark).toBe(old.highWaterMark);
+  await transition(false);
+  await reconcileFederation(a.sql);
+  const resumed = await readOutbox(a.sql, { after: old.highWaterMark });
+  expect(resumed.orderedItems).toMatchObject([{ operation: "create", recordId: id }]);
+  expect(resumed).not.toHaveProperty("gap");
+});
+
+it("keeps erasures reachable while a source is pending cleanup", async () => {
+  await poll(a, EVENTS, clock.now, {
+    situations: [closure("one", clock.now), closure("two", clock.now)],
+  });
+  await erase();
+  await a.sql`UPDATE conditions.source SET pending_removal='{}' WHERE id=${EVENTS}`;
+  const held = await readOutbox(a.sql, {});
+  expect(held).toMatchObject({ orderedItems: [], gap: { reset: true } });
+  expect(JSON.stringify(held)).not.toContain("oc:situation:");
+  const next = await readOutbox(a.sql, { after: held.highWaterMark });
+  expect(next.orderedItems).toMatchObject([{ operation: "erase" }]);
+  await a.sql`UPDATE conditions.source SET pending_removal=NULL WHERE id=${EVENTS}`;
+  const repaired = await readOutbox(a.sql, {});
+  expect(repaired.orderedItems).toMatchObject([
+    { operation: "create", recordId: `oc:situation:${EVENTS}:two` },
+    { operation: "erase" },
+  ]);
+});
+
+it("holds an already prepared journal page when the class is disabled", async () => {
+  await write();
+  const { valid, ...permit } = await publicationPermit(a.sql);
+  expect((await readOutbox(a.sql, permit)).orderedItems).toHaveLength(1);
+  await syncEventPublication(a.sql, []);
+  expect(await valid()).toBe(false);
+  const disabled = await readOutbox(a.sql, {});
+  expect(disabled).toMatchObject({ orderedItems: [], gap: { reason: "restricted", reset: true } });
+  expect(JSON.stringify(disabled)).not.toContain(id);
+  await poll(a, EVENTS, clock.advance(10), { situations: [] });
+  const end = await readOutbox(a.sql, { after: disabled.highWaterMark });
+  expect(end.orderedItems).toMatchObject([{ operation: "delete", recordId: id }]);
+  await syncEventPublication(a.sql, ["situation"]);
+  const reactivated = await readOutbox(a.sql, {});
+  expect(reactivated).toMatchObject({ orderedItems: [], gap: { reset: true } });
+  expect(reactivated.highWaterMark).toBe(disabled.highWaterMark);
 });

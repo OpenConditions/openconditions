@@ -19,6 +19,7 @@ import {
   answerUnder,
   eventWindowOf,
   type GrantRow,
+  mayIdentify,
   type PublishedSource,
   type PublisherContext,
   refusal,
@@ -321,7 +322,7 @@ async function tell(
   const prior = row.before;
   if (prior === null && row.operation === "delete") return "unproven";
   let was = factsStanding(row.record_class, prior, grant.selection);
-  if (was !== "out" && recordWithheld(source.withheld, prior?.origin, "copy")) {
+  if (was !== "out" && !mayIdentify(source, prior?.origin)) {
     if (!record) return "unproven";
     was = "out";
   }
