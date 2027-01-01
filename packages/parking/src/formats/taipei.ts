@@ -129,7 +129,8 @@ function document(
 }
 const categories: readonly {
   total: string;
-  available: string;
+  /** Its free count; the charging bays have none. */
+  available?: string;
   vehicleType: AreaInput["vehicleType"];
   userGroup: AreaInput["userGroup"];
 }[] = [
@@ -148,7 +149,21 @@ const categories: readonly {
     vehicleType: "any",
     userGroup: "family",
   },
+  { total: "CHARGINGSTATION", vehicleType: "any", userGroup: "ev_charging" },
 ];
+
+/**
+ * How many charging sockets a site lists with a state (充電中 charging,
+ * 待機中 standby). Standby says nothing of whether the bay is free, and a
+ * site has no reading of a socket, so each is counted as an unread value.
+ */
+function socketStates(live: XmlObject | undefined): number {
+  return xmlNodeToArray(live?.["CHARGESTATION"])
+    .flatMap((station) => xmlNodeToArray(object(station)["SCOKETSTATUSLIST"]))
+    .flatMap((list) => xmlNodeToArray(object(list)["SPOT_STATUS"]))
+    .filter((state) => text(state) !== undefined).length;
+}
+
 /** Pure XML join. Reserved categories overlap vehicle totals; heavy motorcycles remain raw only. */
 export function parseTaipei(
   feed: ParkingReaderFeed,
@@ -181,7 +196,8 @@ export function parseTaipei(
     const live = status.rows.get(id);
     const areas: AreaInput[] = categories.flatMap((c) => {
       const capacity = count(row[c.total]);
-      return capacity === undefined && count(live?.[c.available]) === undefined
+      const available = c.available === undefined ? undefined : count(live?.[c.available]);
+      return capacity === undefined && available === undefined
         ? []
         : [
             {
@@ -209,7 +225,7 @@ export function parseTaipei(
         address: { text: text(row["ADDRESS"]), city: "臺北市", country: "TW" },
         tariffText: text(row["PAYEX"]),
         openingHoursText: text(row["SERVICETIME"]),
-        notes: `TYPE=${text(row["TYPE"]) ?? "unknown"}; ${text(row["SUMMARY"]) ?? ""}`,
+        notes: text(row["SUMMARY"]),
         areas,
         entrances,
       },
@@ -217,7 +233,9 @@ export function parseTaipei(
     );
     draft["provenance"] = { ...(draft["provenance"] as object), sourceUpdatedAt: sites.at };
     out.features.push(draft);
+    recordSkipped(feed.id, "unknown_value", socketStates(live));
     for (const c of categories) {
+      if (c.available === undefined) continue;
       const value = count(live?.[c.available]);
       if (value === undefined) {
         const raw = text(live?.[c.available]);

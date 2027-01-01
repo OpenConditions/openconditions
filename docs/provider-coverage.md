@@ -67,7 +67,7 @@ Each sign and its display expire within 15 minutes of verification. Intermediary
 
 ## Taipei off-street parking
 
-`tw-tpe-pma-parking` joins the daily inventory with five-minute availability from [Taipei's off-street register](https://data.gov.tw/dataset/128435). Some sites have no live counts. A car count covers only cars. Motorcycle and bus counts are separate. Disabled and family spaces overlap the vehicle categories, so **do not sum the five counts**. Heavy motorcycles cannot be distinguished reliably and are omitted. Zero means zero. Negative or impossible values give no reading.
+`tw-tpe-pma-parking` joins the daily inventory with five-minute availability from [Taipei's off-street register](https://data.gov.tw/dataset/128435). Some sites have no live counts. A car count covers only cars. Motorcycle and bus counts are separate. Disabled and family spaces overlap the vehicle categories, so **do not sum the five counts**. Charging bays have a total without a free count, because a socket on standby can still have a car in front of it. Heavy motorcycles cannot be distinguished reliably and are omitted. Zero means zero. Negative or impossible values give no reading.
 
 `UPDATETIME` describes the publication in Asia/Taipei. Individual counters may have updated earlier. Availability expires after 30 minutes at most. A repeated or older timestamp, even with a successful download, cannot renew it. Inventory must be less than two days old. Missing sites and categories retain their earlier records subject to expiry. A missing count says nothing about whether the site is open.
 

@@ -1,3 +1,4 @@
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { parkingDomain } from "../descriptor.js";
 import { parseTaipei, taipeiTime, twd97ToWgs84 } from "../formats/taipei.js";
@@ -28,6 +29,25 @@ describe("Taipei XML", () => {
       offersComplete: false,
       statesComplete: false,
     });
+  });
+  it("publishes the charging bays as an area and counts the sockets' states", () => {
+    drainSkipped("tw-tpe-pma-parking");
+    const out = parseTaipei(feed(), payloads(), parseContext(now));
+    const bays = (id: string) => {
+      const site = out.features.find((f) => String(f["id"]).endsWith(`:${id}`));
+      const components = (site?.["components"] ?? []) as { details: Record<string, unknown> }[];
+      return components.find((c) => c.details["userGroup"] === "ev_charging")?.details["capacity"];
+    };
+    expect(["TPE0001", "TPE0002", "TPE0006", "TPE0201U03", "TPE0004"].map(bays)).toEqual([
+      0, 7, 10, 3, 1,
+    ]);
+    // Ten sockets at one site and three at another, charging or on standby.
+    expect(drainSkipped("tw-tpe-pma-parking")).toEqual({ unknown_value: 13 });
+    expect(JSON.stringify(out.observations)).not.toContain("ev_charging");
+    // The summary as the register writes it, without a code of its own before it.
+    expect(out.features[0]?.["description"]).toEqual([
+      { lang: "zh-Hant", text: expect.stringMatching(/^\u5927\u578b\u8eca:0\u683c/) },
+    ]);
   });
   it("uses a strict Taipei clock independent of process timezone", () => {
     expect(taipeiTime("Sat Nov 07 16:10:00 CST 2026")).toBe("2026-11-07T08:10:00.000Z");
@@ -146,7 +166,7 @@ it("interprets CST under other process timezones", () => {
   }
 });
 
-it("maps all five categories and overlapping reserved counts exactly", () => {
+it("maps all five counted categories, the charging bays and overlapping reserved counts exactly", () => {
   const p = payloads();
   const tags = ["TOTALCAR", "TOTALMOTOR", "TOTALBUS", "Pregnancy_First", "Handicap_First"];
   let xml = p.sites[0]!.toString();
@@ -170,6 +190,7 @@ it("maps all five categories and overlapping reserved counts exactly", () => {
     ["bus", "any", 20],
     ["any", "disabled", 20],
     ["any", "family", 20],
+    ["any", "ev_charging", 0],
   ]);
   expect(out.observations.map((o) => o["result"])).toEqual(
     [17, 4, 3, 2, 1].map((value) => ({ type: "count", value })),
