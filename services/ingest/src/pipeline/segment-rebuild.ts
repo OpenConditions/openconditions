@@ -35,6 +35,8 @@ interface SegmentRebuildSteps {
 }
 
 export interface RunSegmentRebuildDeps {
+  /** Recheck a growing graph before each subsequent write stage. */
+  recheck?: () => Promise<void>;
   fetch: typeof fetch;
   /** What the extract downloads have to pass, which open a transport of their own. */
   gate?: DispatchGate;
@@ -115,6 +117,7 @@ export async function runSegmentRebuild(
     coreLog.error("[ingest] segment-rebuild: osm-import failed:", err);
   }
 
+  await deps.recheck?.();
   let built = 0;
   let buildComplete = false;
   let graphReady = false;
@@ -128,6 +131,7 @@ export async function runSegmentRebuild(
     coreLog.error("[ingest] segment-rebuild: segment-build failed:", err);
   }
 
+  await deps.recheck?.();
   let encoded = 0;
   try {
     const result = await encodeStep(sql);
@@ -136,6 +140,7 @@ export async function runSegmentRebuild(
     coreLog.error("[ingest] segment-rebuild: openlr-encode failed:", err);
   }
 
+  await deps.recheck?.();
   let matched = 0;
   try {
     const result = await matchStep(sql);
@@ -147,6 +152,7 @@ export async function runSegmentRebuild(
     coreLog.error("[ingest] segment-rebuild: sensor-match failed:", err);
   }
 
+  await deps.recheck?.();
   let rebound = 0;
   try {
     if (!graphReady) throw new Error("active graph generation was not recorded");

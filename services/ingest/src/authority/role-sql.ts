@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import type { Allocation } from "../capacity/reservations.js";
 import { knownCommit } from "./known-commit.js";
 import type { WorkAuthority } from "./lease.js";
 import { guardRole } from "./permit.js";
@@ -19,6 +20,7 @@ const ONE_SNAPSHOT = /\b(repeatable read|serializable)\b/i;
 export function underRole(
   sql: postgres.Sql,
   authority: Pick<WorkAuthority, "owner" | "assured" | "store">,
+  allocation?: Allocation,
 ): postgres.Sql {
   type Run = (tx: postgres.TransactionSql) => unknown;
   const begin = async (...args: [Run] | [string, Run]) => {
@@ -30,6 +32,7 @@ export function underRole(
     };
     if (!authority.assured) throw inDoubt();
     const write = async (tx: postgres.TransactionSql) => {
+      await allocation?.hold(tx);
       const result = await run(tx);
       await guardRole(tx, authority.owner, ONE_SNAPSHOT.test(options) ? authority.store : tx);
       // Lost by this process's own clock, it stays lost whatever the database's says later.

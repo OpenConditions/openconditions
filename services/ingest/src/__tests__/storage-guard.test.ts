@@ -203,8 +203,24 @@ it("aborts every request of a fan-out if a streaming storage recheck fails", asy
 });
 
 describe("a raw file", () => {
+  it("shares the archive volume while capturing and releases even a failed write", async () => {
+    const volume = { free: 300_000, reserve: 100_000, volume: "same-device" };
+    rooms = { raw: volume, archive: volume };
+    await guard.look();
+    const capture = vi.fn(async () => {
+      await expect(guard.admit("export", "archive", 170_000)).rejects.toThrow(NoRoom);
+      throw new Error("failed capture");
+    });
+    const guarded = guardedArchive({ capture } as never, guard);
+    await expect(guarded.capture({} as never, Buffer.alloc(32_000), {} as never)).rejects.toThrow(
+      "failed capture",
+    );
+    expect(capture).toHaveBeenCalledOnce();
+    await guard.look();
+    expect(guard.places().map(({ free }) => free)).toEqual([300_000, 300_000]);
+  });
   it("is dropped in the middle of its stream, and the poll goes on", async () => {
-    rooms = { raw: { free: 2_000_100, reserve: 1_000_000 } };
+    rooms = { raw: { free: 2_004_296, reserve: 1_000_000 } };
     await guard.look();
     const written: number[] = [];
     const finished: unknown[] = [];
@@ -224,6 +240,8 @@ describe("a raw file", () => {
     await guarded.finish({} as never, writer!, { sha256: "x" } as never);
     expect(finished).toEqual([undefined]);
     // While it stays short, none is begun.
+    rooms = { raw: { free: 1_999_999, reserve: 1_000_000 } };
+    await guard.look();
     expect(await guarded.writer({} as never)).toBeUndefined();
     await guarded.capture({} as never, Buffer.alloc(1), {} as never);
     expect(archive.capture).not.toHaveBeenCalled();

@@ -247,6 +247,12 @@ export class StorageGuard {
     }));
   }
 
+  /** A synchronous optional stream must reserve its whole allowance before opening. */
+  captureRoom(): number {
+    const room = this.#rooms.get("raw");
+    return room ? Math.max(0, Math.floor(room.free - BEGINS.tight * room.reserve)) : 0;
+  }
+
   /** Counts what was written since the last look, so a stream is stopped while it runs, not after. */
   wrote(place: Place, bytes: number): void {
     const room = this.#rooms.get(place);
@@ -305,7 +311,10 @@ export class StorageGuard {
             if (this.#now() - started > FRESH_MS)
               throw new NoRoom("held: stale storage measurement", size);
             const room = rooms[place];
-            if (room) this.#seen.set(place, this.#now());
+            for (const key of PLACES) {
+              if (rooms[key]) this.#seen.set(key, this.#now());
+              else if (rooms[key] === undefined) this.#seen.delete(key);
+            }
             if (room === null || (room === undefined && place !== "database")) {
               throw new NoRoom(`held: nobody could look at the room of the ${place}`, size);
             }

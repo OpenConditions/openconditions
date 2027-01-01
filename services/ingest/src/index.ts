@@ -288,6 +288,7 @@ async function boot() {
         // One connection is left to reads of what is stored, where there is more than one.
         databaseTurns: new Gate(Math.max(1, resolveIngestPoolLimits().api - 1)),
         held: () => guard.holds("demand"),
+        storage: guard,
       },
     });
   }

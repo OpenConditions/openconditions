@@ -21,6 +21,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { StorageGuard } from "../capacity/guard.js";
 import { SearchBudget } from "../on-demand/budget.js";
 import { InFlight, shutdown } from "../shutdown.js";
 import { approveFeed, lazyAuthority, testAuthority } from "./helpers/authority.js";
@@ -73,6 +74,7 @@ const TWO_CELLS = "8,49,8.2,49.1";
 function harness(
   operator: string,
   opts: {
+    storage?: StorageGuard;
     deadlineMs?: number;
     feed?: CatalogFeed;
     pool?: postgres.Sql;
@@ -98,6 +100,7 @@ function harness(
       authority,
       catalog: { feeds: [feed] },
       fetch: opts.fetch ?? up.fetch,
+      ...(opts.storage ? { storage: opts.storage } : {}),
       ...(opts.credentials ? heldFor([feed], opts.credentials) : {}),
       lookup: fakeLookup,
       deadlineMs: opts.deadlineMs ?? 5000,
@@ -145,6 +148,22 @@ const partial = (id: string, reason: string, more: object = {}) => ({
 const STALE = { stale: true };
 
 describe("on-demand read-through", () => {
+  test("reserves storage before a cell claim and releases it after publication", async () => {
+    let free = 1_000;
+    const storage = new StorageGuard(async () => ({ database: { free, reserve: 100 } }));
+    const h = harness("reserved", { storage });
+    try {
+      const box = "8,49,8.1,49.1";
+      await h.features(box);
+      expect(await h.outcomes()).toEqual([]);
+      free = 10e9;
+      expect((await h.features(box)).records.length).toBeGreaterThan(0);
+      await storage.look();
+      expect(storage.places()[0]?.free).toBe(free);
+    } finally {
+      await h.app.close();
+    }
+  });
   test.each(["transport", "parser"])(
     "redacts %s failures without changing last-good rows or backoff",
     async (stage) => {

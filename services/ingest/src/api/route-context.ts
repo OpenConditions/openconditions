@@ -164,6 +164,7 @@ interface OnDemandReads {
   /** See {@link ReadThroughDeps}. */
   databaseTurns?: ReadThroughDeps["databaseTurns"];
   held?: ReadThroughDeps["held"];
+  storage?: ReadThroughDeps["storage"];
 }
 
 export interface ApiRoutesDeps {
@@ -329,6 +330,7 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
             ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),
             ...(reads.databaseTurns ? { databaseTurns: reads.databaseTurns } : {}),
             ...(reads.held ? { held: reads.held } : {}),
+            ...(reads.storage ? { storage: reads.storage } : {}),
             ...(reads.demand
               ? {
                   demand: {

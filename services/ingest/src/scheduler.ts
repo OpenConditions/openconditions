@@ -14,6 +14,7 @@ import { underRole } from "./authority/role-sql.js";
 import { NoRoom, type StorageGuard } from "./capacity/guard.js";
 import { guardedArchive } from "./capacity/guarded-archive.js";
 import { heldPoll } from "./capacity/held-polls.js";
+import { MIB, workingSet } from "./capacity/sizing.js";
 import type { CredentialSource } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
@@ -438,16 +439,15 @@ export function startScheduler(
     }
   });
   /** Whether a large job of the role has the room it needs; one that has not runs once there is. */
-  const hasRoom = async (name: string, job: Cron, ...needs: RoomNeed) => {
+  const reserveJob = async (name: string, job: Cron, ...needs: RoomNeed) => {
     withoutRoom.delete(name);
     try {
-      await guard?.admit(...needs);
-      return true;
+      return await guard?.admit(...needs);
     } catch (err) {
       if (!(err instanceof NoRoom)) throw err;
       coreLog.error(`[scheduler] ${name}: ${err.message}; it runs once there is room`);
       withoutRoom.set(name, { needs, job });
-      return false;
+      return false as const;
     }
   };
 
@@ -591,10 +591,13 @@ export function startScheduler(
         );
       }
       // Withdrawn records leave the kept files whether or not a new one is built.
-      if (
-        readiness === "waiting" ||
-        !(await hasRoom("archive build", archiveJob, "export", "archive", await lastArchiveBytes()))
-      ) {
+      const margin = 32 * MIB;
+      const estimate = readiness === "waiting" ? 0 : (await lastArchiveBytes()) + margin;
+      const claim =
+        readiness === "waiting"
+          ? false
+          : await reserveJob("archive build", archiveJob, "export", "archive", estimate);
+      if (claim === false) {
         await pruneWithdrawnArchives(maintenanceSql, archiveDir());
         return;
       }
@@ -603,9 +606,21 @@ export function startScheduler(
           "[scheduler] building a partial archive: some feeds have not returned seven days after resume",
         );
       }
-      // buildDailyArchive is itself best-effort (swallows an unwritable dir);
-      // this guard covers a read/serialize failure so it never crashes cron.
-      await buildDailyArchive(maintenanceSql);
+      try {
+        let checked = 0;
+        let next = 0;
+        const built = await buildDailyArchive(maintenanceSql, {
+          async progress(bytes) {
+            if (!claim || (bytes < next && performance.now() - checked < 5000)) return;
+            await claim.resize(Math.max(margin, estimate - bytes));
+            checked = performance.now();
+            next = bytes + 8 * MIB;
+          },
+        });
+        if (!built) await pruneWithdrawnArchives(maintenanceSql, archiveDir());
+      } finally {
+        await claim?.release();
+      }
     });
     coreLog.info(`[scheduler] registered nightly static-archive build (${archiveCron})`);
     jobs.push(archiveJob);
@@ -644,21 +659,36 @@ export function startScheduler(
 
   if (segmentCron) {
     const segmentJob: Cron = schedulerJob(segmentCron, "segment rebuild", async () => {
-      if (!(await hasRoom("segment rebuild", segmentJob, "rebuild"))) return;
-      const counts = await runJob(jobDeps, { name: "@road-graph" }, ({ fetch, gate }) =>
-        runSegmentRebuild(maintenanceSql, {
-          fetch,
-          gate,
-          now: () => new Date().toISOString(),
-          overpassUrl: overpassUrls(),
-        }),
-      );
-      if (!counts) return;
-      coreLog.info(
-        `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
-          `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
-      );
-      if (afterRebuild && counts.graphReady) await deriveProfiles();
+      const graphBytes = async () => {
+        const [row] = await maintenanceSql<
+          { bytes: string }[]
+        >`SELECT pg_total_relation_size('conditions.osm_road')
+          +pg_total_relation_size('conditions.road_segment') AS bytes`;
+        return workingSet(Math.max(16 * MIB, Number(row?.bytes))).total;
+      };
+      const claim = guard
+        ? await reserveJob("segment rebuild", segmentJob, "rebuild", "database", await graphBytes())
+        : undefined;
+      if (claim === false) return;
+      try {
+        const counts = await runJob(jobDeps, { name: "@road-graph" }, ({ fetch, gate }) =>
+          runSegmentRebuild(claim ? underRole(maintenancePool, authority, claim) : maintenanceSql, {
+            ...(claim ? { recheck: async () => claim.resize(await graphBytes()) } : {}),
+            fetch,
+            gate,
+            now: () => new Date().toISOString(),
+            overpassUrl: overpassUrls(),
+          }),
+        );
+        if (!counts) return;
+        coreLog.info(
+          `[scheduler] segment rebuild: imported ${counts.imported}, built ${counts.built}, ` +
+            `encoded ${counts.encoded}, matched ${counts.matched}, rebound ${counts.rebound}`,
+        );
+        if (afterRebuild && counts.graphReady) await deriveProfiles();
+      } finally {
+        await claim?.release();
+      }
     });
     coreLog.info(`[scheduler] registered weekly segment rebuild (${segmentCron})`);
     jobs.push(segmentJob);
