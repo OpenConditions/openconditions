@@ -24,6 +24,7 @@ import {
   attributionStamp,
   changedSituations,
   logRejections,
+  type Published,
   publishFeatures,
   publishFlows,
   publishReadings,
@@ -33,7 +34,7 @@ import {
 } from "./publish.js";
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
-import type { PollContext, RunResult } from "./run-types.js";
+import { liveChangesBase, type PollContext, type RunResult } from "./run-types.js";
 
 /** Fails a poll whose whole snapshot is held back, keeping the last good publication. */
 function failHeldBack(poll: PollContext, error: string): Promise<RunResult> {
@@ -122,6 +123,28 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
     incompleteAcquisition: poll.incomplete !== undefined,
     ...(poll.session ? { session: poll.session } : {}),
   };
+}
+
+/** A new changes cursor needs a successful catch-up or a list that can end absent states. */
+function readingInput(poll: PollContext, skipped: SkipCounts, whole: boolean, rejected: number) {
+  const input = {
+    ...publicationInput(poll, skipped),
+    rejected: rejected + skippedRecords(skipped),
+  };
+  const pending = poll.deps.roles?.unaccepted;
+  if (!pending) return input;
+  let changesCovered: boolean | undefined;
+  for (const role of Object.keys(poll.src.endpoints)) {
+    const base = liveChangesBase(poll.src, role);
+    if (!base || (!pending[base] && !pending[role])) continue;
+    changesCovered =
+      input.statesConfirmed &&
+      !input.incompleteAcquisition &&
+      input.rejected === 0 &&
+      (!pending[base] || whole);
+    if (!changesCovered) break;
+  }
+  return { ...input, changesCovered };
 }
 
 /** The event or flow publication has committed and closed its attempt. */
@@ -541,8 +564,7 @@ async function finishFeaturePoll(
       output,
       ...(completeness.readings === "covered" ? { covered: { stated: parse.covered } } : {}),
       ...(slot.claims ? { claims: slot.claims } : {}),
-      rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
-      ...publicationInput(poll, skipped),
+      ...readingInput(poll, skipped, whole.states, parse.rejected ?? 0),
       whole,
       offersLeftOut: poll.offersLeftOut,
       atomicCoherence: slot.coherent === true,
@@ -558,7 +580,7 @@ async function finishFeaturePoll(
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
-  const settlement = settleReadings(poll, summary);
+  const settlement = settleReadings(poll, published);
 
   const durationMs = Date.now() - poll.start;
   coreLog.info(
@@ -606,8 +628,7 @@ export async function finishStatusPoll(
       atomicCandidate: poll.atomicCandidate,
       observationRevisions: output.observationRevisions,
       atomicCoherence: slotOf(src).coherent === true,
-      rejected: output.rejected + skippedRecords(skipped),
-      ...publicationInput(poll, skipped),
+      ...readingInput(poll, skipped, statesComplete, output.rejected),
       ...(poll.warning ? { warning: poll.warning } : {}),
     });
     poll.attempt.closed = true;
@@ -618,7 +639,7 @@ export async function finishStatusPoll(
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
-  const settlement = settleReadings(poll, summary);
+  const settlement = settleReadings(poll, published);
 
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;
@@ -643,11 +664,14 @@ export async function finishStatusPoll(
   };
 }
 
-/** Validators and the paged base move together. A withheld list must be fetched again. */
-function settleReadings(poll: PollContext, summary: WriteSummary): Pick<RunResult, "withheld"> {
+/** Validators and the paged base move together. An incomplete list must be fetched again. */
+function settleReadings(
+  poll: PollContext,
+  { summary, outcome }: Published,
+): Pick<RunResult, "withheld"> {
   const { withheld } = summary.observations;
   if (withheld !== undefined) return { withheld };
-  poll.acceptFetch?.();
+  if (outcome !== "partial") poll.acceptFetch?.();
   return {};
 }
 

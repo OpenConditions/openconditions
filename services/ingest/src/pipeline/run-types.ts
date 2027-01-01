@@ -451,6 +451,14 @@ export function liveRoles(src: CatalogFeed): string[] {
   return dataRoles(src).filter((role) => roles[role]?.status === true);
 }
 
+/** A whole list whose live states this role can bring up to date from a supplied instant. */
+export function liveChangesBase(src: CatalogFeed, role: string): string | undefined {
+  if (!src.endpoints[role]?.changesSince) return undefined;
+  const { roles } = slotOf(src);
+  const base = roles[role]?.accumulatesSince;
+  return roles[role]?.status && base && roles[base]?.states === "whole" ? base : undefined;
+}
+
 /**
  * The roles of a feed that state what is current: those of live states, and where
  * the format reads none apart, the required ones at the feed's own interval. A
@@ -509,8 +517,8 @@ export function partsAnswered(
   const readings = new Set(live);
   const now = Date.parse(at);
   for (const role of live) {
-    const base = specs[role]?.accumulatesSince;
-    if (!base || specs[base]?.states !== "whole" || !src.endpoints[role]?.changesSince) continue;
+    const base = liveChangesBase(src, role);
+    if (!base) continue;
     if (roles.lastFetchedAt[base] === now) readings.delete(role);
     else if (roles.lastFetchedAt[role] === now && retainedAt(roles, base) !== undefined)
       readings.delete(base);

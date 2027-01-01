@@ -396,7 +396,7 @@ async function publishedEvidence() {
   return page.value.page.evidence;
 }
 
-it.each(["withheld list", "failed second page"])(
+it.each(["withheld list", "malformed list", "failed second page"])(
   "replays scheduled changes after a %s without spending the hourly interval again",
   async (failure) => {
     await approveFeed(db.sql, feed);
@@ -422,7 +422,12 @@ it.each(["withheld list", "failed second page"])(
     const { fetch } = liveOnly((since, url) => {
       if (!since) {
         hourly.push(minute);
-        const items = minute === 60 && !lostPage ? listed.slice(0, 2) : listed;
+        const items =
+          minute !== 60 || lostPage
+            ? listed
+            : failure === "withheld list"
+              ? listed.slice(0, 2)
+              : [...listed.slice(0, 5), { uid: listed[5]!.uid }];
         return Response.json({ items, total_count: items.length });
       }
       if (url.searchParams.has("page")) {
@@ -497,7 +502,10 @@ it.each(["withheld list", "failed second page"])(
       expect(secondPage).toBe(true);
       expect(rejected.error).toContain("503");
     } else {
-      expect(rejected).toMatchObject({ outcome: "partial", withheld: 4 });
+      expect(rejected).toMatchObject({
+        outcome: "partial",
+        ...(failure === "withheld list" ? { withheld: 4 } : { rejected: 1 }),
+      });
       expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("partial");
       const [status] = await db.sql`
         SELECT last_outcome, last_network_success_at FROM conditions.source_status

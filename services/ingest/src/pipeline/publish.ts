@@ -282,6 +282,8 @@ interface PublicationInput {
   /** Whether the roles that state what is current have answered; default they have. */
   statesConfirmed?: boolean;
   incompleteAcquisition?: boolean;
+  /** Present when replacing a live list or its accumulated changes. */
+  changesCovered?: boolean;
 }
 
 /** Opens a poll's publication, a session's only while the state it was made from stands. */
@@ -303,28 +305,39 @@ async function openPublication(
   return publication;
 }
 
+// A withheld shrink leaves omitted series open. A rejected change leaves
+// a gap. Neither can advance the cursor or the deadline of all readings.
+function acceptsReadings(input: PublicationInput, summary: WriteSummary): boolean {
+  if (summary.observations.withheld !== undefined) return false;
+  return (
+    input.changesCovered === undefined || (input.changesCovered && summary.rejected.length === 0)
+  );
+}
+
 /** Closes it with its attempt, a session's with the state it came to. */
 async function closePublication(
   tx: postgres.TransactionSql,
-  { session, poll, statesConfirmed, incompleteAcquisition }: PublicationInput,
+  input: PublicationInput,
   terminal: AttemptTerminal,
   summary: WriteSummary,
   completeWindow = false,
 ): Promise<void> {
+  const { session, poll, statesConfirmed, incompleteAcquisition } = input;
+  const accepted = acceptsReadings(input, summary);
   await session?.commit(tx);
   await spentBy(poll.permit).storage?.finish(
     tx,
     terminal,
     statesConfirmed !== false &&
       !incompleteAcquisition &&
-      summary.observations.withheld === undefined &&
+      accepted &&
       summary.observations.pastRollup === 0 &&
       summary.observations.outsideRetention === 0 &&
       (completeWindow ||
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
-  if (summary.observations.withheld === undefined && poll.replacements?.length) {
+  if (accepted && poll.replacements?.length) {
     terminal.acceptedPolls = poll.replacements;
   }
   await guardEffects(tx, poll.permit, terminal);
@@ -363,16 +376,18 @@ async function endStated(
 type PublicationOutcome = Extract<SourcePollOutcome, "changed" | "complete_empty" | "partial">;
 
 /** A committed publication of features or readings. */
-interface Published {
+export interface Published {
   summary: WriteSummary;
   counts: PublicationCounts;
   outcome: PublicationOutcome;
 }
 
-// Until the shrink is confirmed, the omitted series remain open. The poll
-// committed what it saw but cannot give all those series a new deadline.
-function publicationOutcome(summary: WriteSummary, empty = false): PublicationOutcome {
-  if (summary.observations.withheld !== undefined) return "partial";
+function publicationOutcome(
+  input: PublicationInput,
+  summary: WriteSummary,
+  empty = false,
+): PublicationOutcome {
+  if (!acceptsReadings(input, summary)) return "partial";
   return empty ? "complete_empty" : "changed";
 }
 
@@ -721,7 +736,7 @@ export async function publishFlows(
       deleted: f.withdrawn + s.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    const outcome = publicationOutcome(summary);
+    const outcome = publicationOutcome(input, summary);
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
     await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
@@ -880,7 +895,7 @@ export async function publishFeatures(
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
         complete: { feature: whole.features, offer: kept === undefined && whole.offers },
-        statesComplete: whole.states,
+        statesComplete: whole.states && input.changesCovered !== false,
         latestCache: cache,
       },
     );
@@ -928,7 +943,7 @@ export async function publishFeatures(
       deleted: f.withdrawn + o.withdrawn,
       rejected: input.rejected + summary.rejected.length,
     };
-    const outcome = publicationOutcome(summary, output.features.length === 0);
+    const outcome = publicationOutcome(input, summary, output.features.length === 0);
     const terminal = await recordPublication(
       tx,
       src,
@@ -983,7 +998,7 @@ export async function publishReadings(
       {
         ...writeContext(input),
         complete: false,
-        statesComplete: input.statesComplete,
+        statesComplete: input.statesComplete && input.changesCovered !== false,
         latestCache: cache,
         atomicCandidate: input.atomicCandidate === true,
         observationRevisions: input.observationRevisions,
@@ -1008,7 +1023,7 @@ export async function publishReadings(
       deleted: 0,
       rejected: input.rejected + summary.rejected.length,
     };
-    const outcome = publicationOutcome(summary);
+    const outcome = publicationOutcome(input, summary);
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
     await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
