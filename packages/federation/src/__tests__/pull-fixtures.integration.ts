@@ -532,8 +532,10 @@ export class Exchange {
 
   async controls(sourceId?: string) {
     const results = [];
-    for (const held of await this.grants(true)) {
-      if (sourceId !== undefined && held.source_id !== sourceId) continue;
+    for (const { ref } of await this.grants(true)) {
+      // An erasure told under one grant is taken note of in the others of its source.
+      const held = (await this.grants(true)).find((g) => g.ref === ref);
+      if (held === undefined || (sourceId ?? held.source_id) !== held.source_id) continue;
       const request = wire(ControlsRequest, controlsRequest(this.receiver, held));
       const read = await readControls(this.publisher, this.receiver.localInstanceId, request);
       if (read.ok) this.#heardOf(request, read.value);

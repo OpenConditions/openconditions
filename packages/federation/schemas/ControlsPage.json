@@ -91,13 +91,17 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "referred": {
+            "type": "boolean"
           }
         },
         "required": [
           "at",
           "kind",
           "class",
-          "position"
+          "position",
+          "referred"
         ]
       }
     },

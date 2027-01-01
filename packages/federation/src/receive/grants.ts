@@ -260,6 +260,18 @@ export async function voidBaseline(tx: Tx, ref: number | number[], reason: strin
      WHERE ref = ANY(${typeof ref === "number" ? [ref] : ref}::bigint[]) AND state <> 'closed'`;
 }
 
+/**
+ * Hides grants whose bodies may name what was erased, until a walk from the
+ * base each has, if any, or a check that finds nothing changed since then: both
+ * say by themselves what stands. What was asked for before counts no more.
+ */
+export async function hideUntilRead(tx: Tx, refs: readonly number[], reason: string) {
+  await tx`
+    UPDATE conditions.peer_grant
+       SET state = 'pending', reason = ${reason}, walk = NULL, control_revision = control_revision + 1
+     WHERE ref = ANY(${refs as number[]}::bigint[]) AND state <> 'closed'`;
+}
+
 /** An answer of an installation that another one of the same instance has replaced. */
 export class ReplacedInstallation extends Error {}
 
@@ -838,7 +850,7 @@ async function takeStanding(
   }
   if (held.state === "closed") return "nothing";
   if (status === "pending") {
-    if (held.state !== "pending" || held.walk !== null)
+    if (held.state !== "pending" || held.walk !== null || held.base !== null)
       await voidBaseline(tx, held.ref, reason ?? "pending");
     return "nothing";
   }
@@ -964,6 +976,10 @@ export async function takeChecks(
            WHERE ref = ${held.ref}`;
       }
       await takeEvidence(tx, held.ref, result.evidence, true);
+      // Hidden for an erasure, and as it was asked about after it: see hideUntilRead.
+      if (held.state === "pending" && held.control_revision === grant.control_revision) {
+        await tx`UPDATE conditions.peer_grant SET state = 'current', reason = NULL WHERE ref = ${held.ref}`;
+      }
     });
     if (todo.controls || todo.walk || todo.events || todo.grant) due.push(todo);
   }

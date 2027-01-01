@@ -96,6 +96,8 @@ export const eventPublication = conditionsSchema.table(
  * erased record stood among the source's rows of its class, and never which
  * record it was. Whoever was given the record was given its position with it,
  * so a position tells its holder what to delete and tells nobody else a name.
+ * `referred` says that another record named it, in what holds or in an event:
+ * who does not know the position then has to suppose that it holds that one.
  * Kept until no grant that stood then is answered any more.
  */
 export const federationErasure = conditionsSchema.table(
@@ -106,6 +108,7 @@ export const federationErasure = conditionsSchema.table(
     ordinal: integer("ordinal").notNull(),
     position: bigint("position", { mode: "number" }).notNull(),
     erasedAt: tstz("erased_at").notNull().defaultNow(),
+    referred: boolean("referred").notNull(),
     recordClass: text("record_class").notNull(),
   },
   (t) => [

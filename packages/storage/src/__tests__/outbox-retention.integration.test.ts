@@ -88,8 +88,8 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
     ] as const) {
       await sql`
         INSERT INTO conditions.federation_erasure
-          (source_id, version, ordinal, record_class, position, erased_at)
-        VALUES ('s', ${position}, 1, 'situation', ${position}, ${daysAgo(age)})`;
+          (source_id, version, ordinal, record_class, position, referred, erased_at)
+        VALUES ('s', ${position}, 1, 'situation', ${position}, false, ${daysAgo(age)})`;
     }
     await pruneOutbox(sql, { now: NOW });
     const left = await sql<{ position: string }[]>`

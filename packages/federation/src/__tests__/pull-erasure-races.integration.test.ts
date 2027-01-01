@@ -1,6 +1,6 @@
 import { eraseRecordWithOrigins, readInstanceRevision } from "@openconditions/storage";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
 import { readControls, readEvents } from "../publish/index.js";
 import {
@@ -505,7 +505,9 @@ it.each(["feature", "observation"] as const)(
           history: answer.value.history,
           through: at,
           more: false,
-          controls: [{ kind: "erase", at, class: cls, position: Number(place?.position) }],
+          controls: [
+            { kind: "erase", at, class: cls, position: Number(place?.position), referred: true },
+          ],
         }),
       ).toMatchObject({ status: "landed" });
     }
@@ -519,80 +521,139 @@ it.each(["feature", "observation"] as const)(
   },
 );
 
-it("quarantines only dependent event bodies on an unknown erasure until authorized replay", async () => {
-  const link = closure("link", clock.now, {
-    relations: [{ ref: { class: "situation", id: ERASED }, relation: "related" }],
-  });
-  await poll(a, EVENTS, clock.advance(1), { situations: [link] });
-  await exchange.round();
-  const grant = await exchange.grant(EVENTS);
-  const linked = () =>
-    b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE record_id LIKE '%:link'`;
-  expect(await linked()).toHaveLength(1);
-  const entry = {
-    sourceId: EVENTS,
-    sourceEpoch: grant.epoch,
-    version: (grant.event_version ?? 0) + 1,
-    operation: "erase",
-    recordClass: "situation",
-    position: 100001,
+describe("the erasure of a record outside the selection", () => {
+  const FAR = `oc:situation:${EVENTS}:far`;
+  const NEAR = `oc:situation:${EVENTS}:near`;
+  const AMSTERDAM = {
+    source: EVENTS,
+    coverage: { situation: "events" as const },
+    area: [4.7, 52.2, 5.1, 52.5] as [number, number, number, number],
   };
-  await landPushedPage(exchange.receiver, A, { orderedItems: [entry] });
-  expect((await exchange.grant(EVENTS)).event_version).toBeNull();
-  await exchange.walk(EVENTS);
-  expect(await linked()).toEqual([]);
-  expect(
-    await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE operation = 'delete'`,
-  ).toHaveLength(2);
-  expect(
-    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:link'`,
-  ).toHaveLength(1);
-  await exchange.events(EVENTS);
-  expect(await linked()).toHaveLength(1);
-  expect((await reclaimReceived(b.sql, { now: clock.now, batch: 1 })).events).toBe(1);
-  expect(await linked()).toHaveLength(1);
-  expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`).toHaveLength(5);
-});
+  const publishBoth = (near: Record<string, unknown> = {}) =>
+    poll(a, EVENTS, clock.now, {
+      situations: [
+        closure("far", clock.now, { lon: 6.5, lat: 53.2 }),
+        closure("near", clock.now, near),
+        closure("plain", clock.now),
+      ],
+    });
+  const refers = { relations: [{ ref: { class: "situation", id: FAR }, relation: "related" }] };
+  const eraseFar = () =>
+    eraseRecordWithOrigins(
+      a.sql,
+      { class: "situation", id: FAR },
+      { registry, instanceId: A, now: clock.advance(5) },
+    );
+  const names = async () =>
+    [...(await shown(b, "situation", clock.now)).keys()].map((id) => id.split(":").at(-1)).sort();
+  const history = async () =>
+    (
+      await b.sql`SELECT operation, split_part(record_id, ':', 4) AS name, record
+        FROM conditions.peer_events(${clock.now}) ORDER BY version, ordinal`
+    ).map((e) => `${e["operation"]} ${e["name"]}`);
 
-it("holds a readings-only scope on an unknown feature erase until a fresh baseline", async () => {
-  await poll(a, FLOW, clock.now, {
-    features: [site("one", clock.now)],
-    observations: [speed("one", 30, clock.now)],
+  it("changes nothing where no other record named it", async () => {
+    await exchange.ask([AMSTERDAM]);
+    clock.advance(5);
+    await publishBoth();
+    await exchange.round();
+    const before = { names: await names(), history: await history() };
+    expect(before.names).toEqual(["near", "plain"]);
+    const { ref, base, event_version } = await exchange.grant(EVENTS);
+    const { restrictedRevision } = await readInstanceRevision(b.sql);
+    await eraseFar();
+    const { due } = await exchange.check();
+    expect(due).toContainEqual(expect.objectContaining({ ref, controls: true }));
+    const [told] = await exchange.controls();
+    expect(told!.page.controls).toMatchObject([{ class: "situation", referred: false }]);
+    expect({ names: await names(), history: await history() }).toEqual(before);
+    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "current", base, event_version });
+    expect((await readInstanceRevision(b.sql)).restrictedRevision).toBe(restrictedRevision);
+    await exchange.round();
+    expect((await exchange.check()).due).toEqual([]);
   });
-  await exchange.ask([
-    { source: FLOW, properties: ["traffic.speed"], coverage: { observation: "current" } },
-  ]);
-  await exchange.walk(FLOW);
-  expect((await shown(b, "observation", clock.now)).size).toBe(1);
-  const old = await exchange.fetchPage(FLOW);
-  if (!old.answer.ok) throw new Error("refused");
-  const [row] = await a.sql<
-    { position: string }[]
-  >`SELECT position FROM conditions.feature WHERE source_id=${FLOW}`;
-  const entry = {
-    sourceId: FLOW,
-    sourceEpoch: old.held.epoch,
-    version: old.answer.value.version + 1,
-    operation: "erase",
-    recordClass: "feature",
-    position: Number(row?.position),
-  };
-  const push = () => landPushedPage(exchange.receiver, A, { orderedItems: [entry] });
-  await eraseRecordWithOrigins(
-    a.sql,
-    { class: "feature", id: `oc:feature:${FLOW}:one` },
-    { registry, instanceId: A, now: clock.now },
-  );
-  expect((await push()).skipped).toEqual([]);
-  const pending = await exchange.grant(FLOW);
-  expect(pending).toMatchObject({ state: "pending", base: null });
-  expect((await shown(b, "observation", clock.now)).size).toBe(0);
-  expect(await exchange.land(old.held, old.request, old.answer.value)).toEqual({ status: "stale" });
-  await push();
-  expect((await exchange.grant(FLOW)).baseline).toBe(pending.baseline);
-  await exchange.walk(FLOW);
-  expect((await exchange.grant(FLOW)).state).toBe("current");
-  expect((await shown(b, "observation", clock.now)).size).toBe(0);
+
+  it("hides the selection until what changed was read where another record named it", async () => {
+    await exchange.ask([AMSTERDAM]);
+    clock.advance(5);
+    await publishBoth(refers);
+    await exchange.round();
+    expect(await names()).toEqual(["near", "plain"]);
+    const all = await history();
+    const { base, base_version } = await exchange.grant(EVENTS);
+    // A walk that began before the erasure proves nothing about it.
+    const old = await exchange.fetchPage(EVENTS);
+    if (!old.answer.ok) throw new Error("refused");
+    await eraseFar();
+    await exchange.check();
+    const [told] = await exchange.controls();
+    expect(told!.page.controls).toMatchObject([{ class: "situation", referred: true }]);
+    expect(await names()).toEqual([]);
+    expect(await exchange.land(old.held, old.request, old.answer.value)).toEqual({
+      status: "stale",
+    });
+    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "pending", base, walk: null });
+    const { request } = await exchange.fetchPage(EVENTS);
+    expect(request.base).toBe(base);
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages[0]!.baseVersion).toBe(base_version);
+    expect(await names()).toEqual(["near", "plain"]);
+    expect((await shown(b, "situation", clock.now)).get(NEAR)).not.toHaveProperty("relations");
+    // Events of other records are kept. Those that could name it are told again without it.
+    expect(await history()).not.toContain("create near");
+    expect(await history()).toContain("create plain");
+    await exchange.events(EVENTS);
+    expect((await history()).filter((e) => e === "create near")).toHaveLength(1);
+    expect(await history()).toEqual(expect.arrayContaining(all));
+    await reclaimReceived(b.sql, { now: clock.now });
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_event WHERE record::text LIKE ${`%${FAR}%`}
+        UNION ALL SELECT 1 FROM conditions.peer_record WHERE record::text LIKE ${`%${FAR}%`}`,
+    ).toEqual([]);
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
+  it("shows a hidden selection again when a check finds nothing changed since", async () => {
+    await exchange.ask([AMSTERDAM]);
+    await publishBoth(refers);
+    await exchange.round();
+    await b.sql`UPDATE conditions.peer_grant SET state = 'pending', reason = 'erasure'
+                 WHERE state = 'current'`;
+    expect(await names()).toEqual([]);
+    expect((await exchange.check()).due).toEqual([]);
+    expect(await names()).toEqual(["near", "plain"]);
+  });
+
+  it("deletes the readings of a feature the grant does not have, and hides no others", async () => {
+    await poll(a, FLOW, clock.now, {
+      features: [site("one", clock.now), site("two", clock.now)],
+      observations: [speed("one", 30, clock.now), speed("two", 40, clock.now)],
+    });
+    await exchange.ask([
+      { source: FLOW, properties: ["traffic.speed"], coverage: { observation: "current" } },
+    ]);
+    await exchange.round();
+    const values = async () =>
+      [...(await shown(b, "observation", clock.now)).values()].map(
+        (o) => (o["result"] as { value: number }).value,
+      );
+    expect((await values()).sort()).toEqual([30, 40]);
+    const old = await exchange.fetchPage(FLOW);
+    if (!old.answer.ok) throw new Error("refused");
+    await eraseRecordWithOrigins(
+      a.sql,
+      { class: "feature", id: `oc:feature:${FLOW}:one` },
+      { registry, instanceId: A, now: clock.advance(5) },
+    );
+    await exchange.check();
+    await exchange.controls();
+    expect(await values()).toEqual([40]);
+    expect(await exchange.land(old.held, old.request, old.answer.value)).toEqual({
+      status: "stale",
+    });
+    await exchange.walk(FLOW);
+    expect(await values()).toEqual([40]);
+  });
 });
 
 it("never pairs a completed walk or event request with a later cursor", async () => {
@@ -651,7 +712,15 @@ it("drops a bodyless exit before the current record that was derived from the er
         history: answer.history,
         through: at,
         more: false,
-        controls: [{ kind: "erase", at, class: "situation", position: Number(event.position) }],
+        controls: [
+          {
+            kind: "erase",
+            at,
+            class: "situation",
+            position: Number(event.position),
+            referred: false,
+          },
+        ],
       },
       { deferDisposal: true },
     ),
@@ -969,7 +1038,13 @@ it("suppresses a known site at commit and resumes bounded disposal while another
     through: at,
     more: false,
     controls: [
-      { kind: "erase" as const, at, class: "feature" as const, position: Number(event.position) },
+      {
+        kind: "erase" as const,
+        at,
+        class: "feature" as const,
+        position: Number(event.position),
+        referred: false,
+      },
     ],
   };
   const other = await startInstance("other.example.org", clock);

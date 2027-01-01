@@ -190,7 +190,7 @@ Look for `de-autobahn-events of de.example.org granted` in the log. The last com
 de-autobahn-events from de.example.org: current, 412 records, read 2026-09-06T10:02:11.000Z, source polled 2026-09-06T10:01:40.000Z
 ```
 
-`pending` means the subscriber is waiting for a complete read. This can happen on first contact, while a publisher rebuilds a source, or after a page was refused. The grant's records and events stay hidden until the read succeeds. Once `received` shows `current`, check for a known record in your [read API](api.md).
+`pending` means the subscriber is waiting for a read. This can happen on first contact, while a publisher rebuilds a source, or after an erasure that other records may have referred to. The grant's records and events stay hidden until the read succeeds. Once `received` shows `current`, check for a known record in your [read API](api.md).
 
 If the log says `refused` or `not read`, act on the reason it gives. `refused (not_published)` can mean that the source hasn't published anything yet. The service asks again after a minute, and after ten minutes for other refusals. If it says `capabilities of … not refreshed`, compare both pins, the public URL and proxy path, and the clocks.
 

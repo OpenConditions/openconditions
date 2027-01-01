@@ -9,10 +9,10 @@ import { disposeBatch } from "./disposal.js";
 import { rememberPlaces } from "./erasures.js";
 import {
   type HeldGrant,
+  hideUntilRead,
   lockGrant,
   lockSourceGrants,
   type ReceiverContext,
-  voidBaseline,
 } from "./grants.js";
 import { dropOrphans, later, lockErasures, lockReceived } from "./landing.js";
 import { shownUntil } from "./schedule.js";
@@ -44,6 +44,8 @@ export interface ErasedPlace {
   class: RecordClass;
   position: number;
   version: number;
+  /** Another record named it, which may be held here though this one is not. */
+  referred: boolean;
 }
 
 /**
@@ -97,23 +99,24 @@ export async function eraseAt(
       ) e`;
   const ids = [...new Set(held.map((row) => row.id))];
   for (const id of ids) await recordErasure(tx, id, now, grant.origin);
-  if (
-    fresh.some(
-      (p) =>
-        p.class !== "observation" &&
-        !held.some((h) => h.class === p.class && Number(h.position) === p.position),
-    )
-  ) {
+  const unknown = fresh.some(
+    (p) =>
+      p.referred &&
+      p.class !== "observation" &&
+      !held.some((h) => h.class === p.class && Number(h.position) === p.position),
+  );
+  if (unknown) {
     // The event key lets us fence possible references without inspecting all
     // retained bodies. Independent events, including cancellations, survive.
-    await voidBaseline(tx, refs, "erasure");
+    await hideUntilRead(tx, refs, "erasure");
     await tx`UPDATE conditions.peer_grant g
       SET dependency_revision = dependency_revision + 1, event_version = NULL, event_ordinal = NULL
       WHERE g.ref = ANY(${refs}::bigint[]) AND EXISTS (
         SELECT FROM conditions.peer_event e WHERE e.grant_ref = g.ref
           AND e.history_revision = g.history_revision AND e.dependency_revision = g.dependency_revision)`;
   }
-  await suppressReceived(tx, [grant.origin], ids);
+  // An erasure of what this instance neither holds nor may have a reference to changes nothing here.
+  if (unknown || ids.length > 0) await suppressReceived(tx, [grant.origin], ids);
   return ids.length;
 }
 
@@ -170,7 +173,12 @@ export async function landControlsPage(
     const erased = await eraseAt(
       tx,
       held,
-      page.controls.map((c) => ({ class: c.class, position: c.position, version: c.at.version })),
+      page.controls.map(({ class: cls, position, at, referred }) => ({
+        class: cls,
+        position,
+        version: at.version,
+        referred,
+      })),
       now,
     );
     await tx`

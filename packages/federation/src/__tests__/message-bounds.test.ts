@@ -210,6 +210,7 @@ const LARGEST: Record<ContractMessage, object> = {
       kind: "erase",
       class: "observation",
       position: MOST,
+      referred: false,
     }),
     through: position,
     more: false,

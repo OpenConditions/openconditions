@@ -4157,7 +4157,8 @@
             },
             "kind": "erase",
             "class": "situation",
-            "position": 1006
+            "position": 1006,
+            "referred": true
           }
         ],
         "through": {

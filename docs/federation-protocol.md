@@ -403,14 +403,14 @@ Keep events as history, and not for ever. The reference subscriber shows and kee
 
 ### Erasures and denial
 
-Read controls before any page. Each one names the `class` and `position` of a record that was erased, and nothing else. Controls cover the source, including classes outside the selection. An `observation` control names a series position. It can reach a subscriber that receives readings alone.
+Read controls before any page. Each one names the `class` and `position` of a record that was erased, and never which record it was. `referred` says whether another record of the source named it, now or in an event. What is about an erased record, such as its readings and offers, has controls of its own. Controls cover the source, including classes outside the selection. An `observation` control names a series position. It can reach a subscriber that receives readings alone.
 
 For each control, in the transaction that saves `through`, do the following.
 
 1. Remember the erased position with its publisher, source, epoch and class even if you have never seen the record. Keep it across completed walks and renewed grants.
 2. Look for its ID in current records, readings and events under every grant of that source from the publisher, including grants that ended.
 3. If you find the ID, keep its digest. Immediately remove from all reads the record, its events, the readings and offers about it and whatever was derived from it. Take the relation to it out of the `relations` of every other record and event you hold, and keep the rest of them. Invalidate cached results. If you change the stored copies in batches, save the cleanup work in this transaction too.
-4. If you can't identify an erased parent, hide the affected grants and read the source again in full. Discard history that could still refer to the parent and request those events again.
+4. If you find no ID and `referred` is false, there is nothing else to do. If it is true, you may hold a record that names the erased one and can't tell which. Hide the affected grants, keep their bases and give up a walk under way. Read what changed since the base, or learn from a check that nothing did, and show them again. Discard events with a `subject`, `relations` or `derivedFrom` and request the events from the beginning.
 
 A message is signed, and no record in it by itself. What you keep is what your own checks made of a record, so you can take a relation out as you take out a reporter. The record's `contentHash` covered the relation. Work it out again or drop it. The publisher takes the relation out of its own records and events too, at the same version and ordinal for events, so there is nothing to ask for again.
 

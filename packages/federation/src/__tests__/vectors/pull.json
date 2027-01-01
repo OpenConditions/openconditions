@@ -968,7 +968,8 @@
               "ordinal": 1
             },
             "kind": "erase",
-            "class": "situation"
+            "class": "situation",
+            "referred": false
           }
         ],
         "through": {
@@ -1103,7 +1104,8 @@
             },
             "kind": "erase",
             "class": "situation",
-            "position": 1006
+            "position": 1006,
+            "referred": false
           }
         ],
         "through": {

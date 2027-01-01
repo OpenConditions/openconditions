@@ -168,7 +168,14 @@ async function erase(ctx: PageContext, grant: HeldGrant, entry: Erasure): Promis
     await lockSourceGrants(tx, grant);
     await lockErasures(tx);
     const { recordClass, position, version } = entry;
-    return (await eraseAt(tx, grant, [{ class: recordClass, position, version }], ctx.now())) > 0;
+    return (
+      (await eraseAt(
+        tx,
+        grant,
+        [{ class: recordClass, position, version, referred: true }],
+        ctx.now(),
+      )) > 0
+    );
   });
 }
 

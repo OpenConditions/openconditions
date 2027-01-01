@@ -170,6 +170,29 @@ describe("an erased record", () => {
     expect(await told()).toEqual(before);
   });
 
+  it("tells peers whether anything they were given named it", async () => {
+    const to = { relations: [{ ref: { class: "situation", id }, relation: "related" }] };
+    const referred = async () =>
+      (await sql`SELECT referred FROM conditions.federation_erasure`).map((r) => r["referred"]);
+    await poll(EVENTS, { situations: [draft, other] }, T0);
+    await erase();
+    expect(await referred()).toEqual([false]);
+
+    await sql`TRUNCATE conditions.situation, conditions.federation_erasure,
+      conditions.federation_tombstone, conditions.federation_outbox CASCADE`;
+    await poll(EVENTS, { situations: [draft, { ...other, ...to }] }, T0);
+    await erase();
+    expect(await referred()).toEqual([true]);
+
+    // Only an event still names it: the record itself no longer does.
+    await sql`TRUNCATE conditions.situation, conditions.federation_erasure,
+      conditions.federation_tombstone, conditions.federation_outbox CASCADE`;
+    await poll(EVENTS, { situations: [draft, { ...other, ...to }] }, T0);
+    await poll(EVENTS, { situations: [draft, other] }, "2026-10-01T10:02:00.000Z");
+    await erase();
+    expect(await referred()).toEqual([true]);
+  });
+
   it("cannot be stored by a writer that does not ask", async () => {
     await poll(EVENTS, { situations: [draft] }, T0);
     const [stored] = (await sql.begin((tx) => loadRecords(tx, EVENTS, "situation", [id]))).values();

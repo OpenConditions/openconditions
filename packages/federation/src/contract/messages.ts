@@ -546,13 +546,15 @@ export type ControlsRequest = z.output<typeof ControlsRequest>;
  * record whose content is to be deleted, its events included, and never taken
  * again. It is told to everyone whose grant covers the class: whoever holds
  * the record was given its position with it, and a position nobody gave it
- * tells a receiver nothing.
+ * tells a receiver nothing. `referred`: another record of the source named
+ * the erased one, which a receiver that does not know the position may hold.
  */
 export const Control = z.object({
   at: EventPosition,
   kind: z.literal("erase"),
   class: Class,
   position: RowPosition,
+  referred: z.boolean(),
 });
 export type Control = z.output<typeof Control>;
 

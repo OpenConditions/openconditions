@@ -137,7 +137,7 @@ function talk(source: string, over: Json = {}) {
         at(now),
       );
     },
-    erase(position: number, version: number, now: number) {
+    erase(position: number, version: number, now: number, referred = true) {
       const request = subscriber.askForErasures(source);
       subscriber.take(
         request,
@@ -145,7 +145,7 @@ function talk(source: string, over: Json = {}) {
           type: "ControlsPage",
           ...head,
           ...about(request),
-          controls: [{ at: { version, ordinal: 1 }, class: "situation", position }],
+          controls: [{ at: { version, ordinal: 1 }, class: "situation", position, referred }],
           through: { version, ordinal: 2147483647 },
           more: false,
         },
@@ -282,6 +282,30 @@ it("lets history end 37 days after it happened, however often the grant is renew
   expect(subscriber.holds(at(37 * DAY + 1))).toHaveLength(1);
 });
 
+it("shows nothing an hour after the last answer, and all of it with the next one", () => {
+  const { subscriber, grant, page, quiet, erase } = talk("crowd");
+  const report = situation("crowd", "report", { evidence: { state: "corroborated" } });
+  const shown = (now: number) => subscriber.holds(at(now)).map((r) => r.says);
+  grant(0);
+  page({ intervals: [{ through: 9, items: [{ at: 1, version: 1, record: report }] }] }, 0);
+  quiet(300);
+  // The record has no end of its own. Renewing the grant is no answer to a check.
+  grant(3000);
+  expect(shown(3899)).toEqual(["report"]);
+  expect(shown(3900)).toEqual([]);
+  const { base } = subscriber.check()["checks"][0];
+  expect(base).toBe("base-1");
+  quiet(9000);
+  expect(shown(9000)).toEqual(["report"]);
+  // One that announces an erasure counts from when the last was read.
+  quiet(12_000, true);
+  expect(shown(12_600)).toEqual([]);
+  erase(7, 2, 12_700, false);
+  quiet(12_701);
+  expect(shown(16_300)).toEqual(["report"]);
+  expect(shown(16_301)).toEqual([]);
+});
+
 describe("an erased record that others name", () => {
   const erased = situation(ROADS, "erased");
   const naming = situation(ROADS, "other", {
@@ -319,6 +343,21 @@ describe("an erased record that others name", () => {
     expect(created!.record).toEqual(without);
     expect(subscriber.gaps(at(11))).toEqual([]);
     expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 3, ordinal: LAST });
+  });
+
+  it("hides nothing for a position nobody named, and everything until a check for one that was", () => {
+    const { subscriber, erase, quiet } = caughtUp();
+    const held = () => subscriber.holds(at(13)).map((r) => r.says);
+    expect(held()).toEqual(["erased"]);
+    erase(7, 4, 10, false);
+    expect(held()).toEqual(["erased"]);
+    const before = subscriber.check()["checks"];
+    erase(8, 5, 11, true);
+    expect(held()).toEqual([]);
+    // The base is still good: the next answer that finds it so shows everything again.
+    expect(subscriber.check()["checks"][0].base).toBe(before[0].base);
+    quiet(12);
+    expect(held()).toEqual(["erased"]);
   });
 
   it("takes the relation out of a page that was written before the erasure", () => {

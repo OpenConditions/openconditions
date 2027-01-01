@@ -544,6 +544,7 @@ it("does not revive an erased position whose first body arrives after the push",
   const subscriber = follow(index);
   const { pushed, at } = vector.steps[index]!;
   const incoming = pushed!["orderedItems"][1];
+  const { base } = subscriber.page(incoming.sourceId);
   const erase = {
     operation: "erase",
     version: incoming.version + 1,
@@ -555,7 +556,9 @@ it("does not revive an erased position whose first body arrives after the push",
   subscriber.pushed({ orderedItems: [erase] }, at);
   subscriber.pushed(pushed!, at);
   expect(subscriber.holds(at).some((r) => r.id === incoming.recordId)).toBe(false);
-  expect(subscriber.page(incoming.sourceId)["base"]).toBeUndefined();
+  // Hidden until the changes since the last finished walk are read, and no more than those.
+  expect(subscriber.holds(at).filter((r) => r.source === incoming.sourceId)).toEqual([]);
+  expect(subscriber.page(incoming.sourceId)["base"]).toBe(base);
 });
 
 it("retains a shorter limit from a check that crossed a walk", () => {

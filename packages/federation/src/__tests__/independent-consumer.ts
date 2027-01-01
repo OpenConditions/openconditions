@@ -327,6 +327,8 @@ export class Subscriber {
   readonly #erasedPlaces = new Set<string>();
   /** Local request metadata. A page sent before an erasure cannot land even after repair. */
   readonly #issued = new WeakMap<Json, { baseline: number; controls: number }>();
+  /** How far the erasures of each grant were read when a check was sent. */
+  readonly #asked = new WeakMap<Json, Map<string, number>>();
   readonly #resets = new Map<string, { tx: bigint; seq: number }>();
   readonly #switching = new Map<string, string[]>();
   /** When each exact body or event arrived, which outlives every grant it came under. */
@@ -411,7 +413,12 @@ export class Subscriber {
       ...(g.controlsTo ? { controls: g.controlsTo } : {}),
       ...(g.eventsTo ? { events: g.eventsTo } : {}),
     }));
-    return this.#message("ChecksRequest", { checks });
+    const request = this.#message("ChecksRequest", { checks });
+    this.#asked.set(
+      request,
+      new Map([...this.grants.values()].map((g) => [g.grant, g.controlRevision])),
+    );
+    return request;
   }
 
   page(source: string | Json): Json {
@@ -691,6 +698,9 @@ export class Subscriber {
         g.baseVersion = result["version"];
       }
       this.#hear(g, result["evidence"], true);
+      // Nothing changed since the base, and the erasure it was hidden for would have.
+      if (g.state === "pending" && this.#asked.get(request)?.get(g.grant) === g.controlRevision)
+        g.state = "current";
     }
   }
 
@@ -988,7 +998,7 @@ export class Subscriber {
     }
     must(!last || !later(last, page["through"]), "control cursor went backwards");
     for (const control of page["controls"] as Json[])
-      this.#eraseAt(asked, control["class"], control["position"]);
+      this.#eraseAt(asked, control["class"], control["position"], control["referred"]);
     asked.controlsTo = page["through"];
     asked.controls = page["more"] ? "drain" : "clear";
     if (!page["more"]) asked.answered = ms(now);
@@ -1033,7 +1043,7 @@ export class Subscriber {
   }
 
   /** Both channels erase the same position. Only a control page advances controlsTo. */
-  #eraseAt(source: Grant, cls: string, at: number) {
+  #eraseAt(source: Grant, cls: string, at: number, referred: boolean) {
     const place = key(cls, at);
     const position = this.#position(source, place);
     if (this.#erasedPlaces.has(position)) return;
@@ -1047,9 +1057,13 @@ export class Subscriber {
       g.missing = g.missing.filter((p) => key(p.class, p.at) !== place);
     }
     for (const id of ids) this.#erased.add(id);
-    if (!ids.size && cls !== "observation") {
+    // Another record named one this subscriber never knew. It may hold that one, and cannot tell which.
+    if (!ids.size && cls !== "observation" && referred) {
       for (const g of affected) {
-        if (g.state !== "ended") this.#void(g);
+        if (g.state !== "ended") {
+          g.state = "pending";
+          delete g.walk;
+        }
         const kept = g.events.filter(
           ({ record }) =>
             !record?.["subject"] && !record?.["relations"] && !record?.["provenance"]?.derivedFrom,
@@ -1082,7 +1096,7 @@ export class Subscriber {
         if (g.selection["source"] !== entry["sourceId"] || g.epoch !== entry["sourceEpoch"])
           continue;
         if (operation === "erase") {
-          this.#eraseAt(g, cls, position);
+          this.#eraseAt(g, cls, position, true);
           break;
         }
         if (g.state === "ended" || g.until <= ms(now)) continue;

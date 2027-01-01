@@ -57,9 +57,15 @@ export async function readControls(
     }
     const after = controlsFrom(grant, request.after);
     const rows = await tx<
-      { version: string; ordinal: number; record_class: RecordClass; position: string }[]
+      {
+        version: string;
+        ordinal: number;
+        record_class: RecordClass;
+        position: string;
+        referred: boolean;
+      }[]
     >`
-      SELECT e.version::text AS version, e.ordinal, e.record_class, e.position::text AS position
+      SELECT e.version::text AS version, e.ordinal, e.record_class, e.position::text AS position, e.referred
         FROM conditions.federation_erasure e
        WHERE e.source_id = ${grant.source_id}
          AND (e.version, e.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
@@ -77,6 +83,7 @@ export async function readControls(
         kind: "erase",
         class: row.record_class,
         position: Number(row.position),
+        referred: row.referred,
       })),
       through:
         last === undefined

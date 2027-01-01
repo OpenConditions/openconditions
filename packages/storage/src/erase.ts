@@ -271,15 +271,17 @@ async function dropReferences(
 
 /**
  * Takes the relations to the erased `ids` out of every earlier revision and
- * event of `sources`. An event is not deleted for naming one: what it says of
- * its own record, its end among it, is told nowhere else.
+ * event of `sources`, and says whether any event had one. An event is not
+ * deleted for it: what it says of its own record, its end among it, is told
+ * nowhere else.
  */
 async function dropPastReferences(
   publication: SourcePublication,
   sources: readonly string[],
   ids: readonly string[],
-): Promise<void> {
+): Promise<boolean> {
   const { tx } = publication;
+  let told = false;
   const erasures = await publication.erasures();
   for (const { table, id, n, source } of [
     ...REVISIONED_CLASSES.map((cls) => ({
@@ -295,6 +297,7 @@ async function dropPastReferences(
         WHERE ${relatesTo("t.snapshot", "$1")} AND ${source} = ANY($2::text[])`,
       [ids as string[], sources as string[]],
     );
+    told ||= table === "federation_outbox" && past.length > 0;
     const without = past.map((row) => ({
       ...row,
       snapshot: erasures.withoutRelations(row.snapshot),
@@ -308,6 +311,7 @@ async function dropPastReferences(
       );
     }
   }
+  return told;
 }
 
 /** Ends and removes all of a holding, in the publication of its sources. */
@@ -318,6 +322,13 @@ async function removeHolding(
   holding: Holding,
   ctx: EraseContext,
 ): Promise<void> {
+  const current = new Set(holding.records.map((row) => row.id));
+  const historical = holding.history.filter((row) => !current.has(row.id));
+  const erased = [...new Set([...ids, ...current, ...historical.map((row) => row.id)])];
+  const relating = [...namespacesOf(erased), ...holding.referring.map((row) => row.source_id)];
+  const told = await dropPastReferences(publication, [...new Set(relating)], erased);
+  // What is about an erased record is erased by places of its own. Only what stays can still name it.
+  publication.referred = told || holding.referring.length > 0;
   for (const [sourceId, rows] of bySource(holding.series)) {
     const series = rows.map((row) => row.id);
     await publication.erasePositions(sourceId, "observation", series.map(Number));
@@ -325,8 +336,6 @@ async function removeHolding(
     await deleteSeriesHistory(tx, series);
     await removeRows(publication, sourceId, "observation_latest", series, { ended: false });
   }
-  const current = new Set(holding.records.map((row) => row.id));
-  const historical = holding.history.filter((row) => !current.has(row.id));
   for (const [sourceId, rows] of bySource(historical)) {
     for (const cls of REVISIONED_CLASSES) {
       await publication.eraseRecords(
@@ -336,7 +345,6 @@ async function removeHolding(
       );
     }
   }
-  const erased = [...new Set([...ids, ...current, ...historical.map((row) => row.id)])];
   for (const [sourceId, rows] of bySource(holding.records)) {
     for (const cls of REVISIONED_CLASSES) {
       const of = rows.filter((row) => row.class === cls).map((row) => row.id);
@@ -356,8 +364,6 @@ async function removeHolding(
   for (const [sourceId, rows] of bySource(holding.referring)) {
     await dropReferences(publication, sourceId, rows, erased, ctx);
   }
-  const relating = [...namespacesOf(erased), ...holding.referring.map((row) => row.source_id)];
-  await dropPastReferences(publication, [...new Set(relating)], erased);
 }
 
 /** Another source was found to hold something of the record once the locks were held. */

@@ -61,6 +61,11 @@ const placesOf = (rows: readonly { position: string }[]): number[] =>
 export class SourcePublication {
   readonly #sources = new Map<string, SourceState | undefined>();
   #erasures: Promise<Erasures> | undefined;
+  /**
+   * Whether another record refers, or an event says it did, to what this
+   * transaction erases. Who erases without having looked leaves it at yes.
+   */
+  referred = true;
 
   private constructor(
     /** The publishing transaction. */
@@ -317,8 +322,8 @@ export class SourcePublication {
     const state = await this.#state(sourceId);
     await this.#take(sourceId, state);
     await this.tx`
-      INSERT INTO conditions.federation_erasure (source_id, version, ordinal, record_class, position)
-      SELECT ${sourceId}, ${state.version}, ${state.erasures} + e.ordinal, ${cls}, e.position
+      INSERT INTO conditions.federation_erasure (source_id, version, ordinal, record_class, position, referred)
+      SELECT ${sourceId}, ${state.version}, ${state.erasures} + e.ordinal, ${cls}, e.position, ${this.referred}
         FROM unnest(${places}::bigint[]) WITH ORDINALITY AS e(position, ordinal)`;
     state.erasures += places.length;
   }
