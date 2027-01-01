@@ -331,9 +331,9 @@ export const previewSchema = describes<Preview>()(
 
 const problemSchema = z.object({
   code: z
-    .enum(["version", "importer"])
+    .enum(["version", "slot", "importer"])
     .describe(
-      "version: this service reads the feed otherwise than it is committed. importer: what reads it does not run there",
+      "version: this service reads the feed otherwise than it is committed. slot: the installed release was built against another description of its format. importer: what reads it does not run there",
     ),
   message: z.string(),
 });

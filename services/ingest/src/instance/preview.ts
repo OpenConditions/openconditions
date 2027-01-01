@@ -1,11 +1,6 @@
 import { createHash } from "node:crypto";
 import { type FeedBlock, INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
-import {
-  type ImporterArtifact,
-  type SlotDescriptor,
-  slotAgreement,
-  slotKey,
-} from "@openconditions/importer-contract";
+import { type ImporterArtifact, slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { executionDigest, scheduleOf } from "../acquisition/execution.js";
@@ -29,7 +24,7 @@ import type { CapacityPreview } from "../capacity/estimate.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { domainOf, factsOf, slotOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
-import { SLOTS } from "../importers/registry.js";
+import { slotMismatch } from "../importers/registry.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
 import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from "./basis.js";
@@ -792,13 +787,12 @@ function slotProblem(view: ReleaseView, slot: string): Omit<Blocker, "feed"> | u
       remedy: "deselect or pause the feed, or run the service on a platform the release supports",
     };
   }
-  const described = jcs(view.release.manifest.slots[slot] ?? {});
-  if (described !== jcs(slotAgreement(SLOTS.get(slot) as SlotDescriptor))) {
-    return {
-      code: "slot_mismatch",
-      message: `release ${sequence} was built against another description of ${slot} than this service has`,
-      remedy: "install a release made for this service's version, or the matching service",
-    };
-  }
-  return undefined;
+  const mismatch = slotMismatch(view.release.manifest, slot);
+  return mismatch === undefined
+    ? undefined
+    : {
+        code: "slot_mismatch",
+        message: mismatch,
+        remedy: "install a release made for this service's version, or the matching service",
+      };
 }

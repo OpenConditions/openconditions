@@ -51,7 +51,7 @@ import { createAdoption, createPreflightResponder } from "./instance/adoption.js
 import { openInstance } from "./instance/context.js";
 import { InstanceOperations } from "./instance/operations.js";
 import { settleInstance } from "./instance/settle.js";
-import { type RoleView, readRoleView } from "./instance/view.js";
+import { logReport, type RoleView, readRoleView } from "./instance/view.js";
 import { startMemTelemetry } from "./mem.js";
 import {
   createMetricsServer,
@@ -354,6 +354,7 @@ async function boot() {
       void instance.cache.keep(new Set(digests)).catch(() => {});
     };
     adopted(view);
+    logReport(view.report);
     lease.adopted({
       revision: view.revision.revision,
       release: view.release.digest,

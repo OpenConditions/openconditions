@@ -1,6 +1,7 @@
 import { readInstanceRevision } from "@openconditions/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Adoption } from "../authority/lease.js";
+import { SLOTS } from "../importers/registry.js";
 import { createAdoption } from "../instance/adoption.js";
 import { type RoleView, readRoleView } from "../instance/view.js";
 import {
@@ -123,6 +124,31 @@ describe("a process that follows the instance", () => {
     );
   });
 });
+
+it.each(["primary", "heavy"] as const)(
+  "a %s process that describes a format otherwise than the installed release does leaves its feeds out",
+  async (role) => {
+    t = await testInstance();
+    await t.apply({ feeds: { [IRVE]: { role }, [MINETUR]: { role } }, release: { pinned: true } });
+    expect((await readRoleView(t.ctx, role)).report).toEqual({});
+    // Another build of the service, to which what a payload leaves out means something else.
+    const known = SLOTS.get("fuel/minetur")!;
+    const get = SLOTS.get.bind(SLOTS);
+    vi.spyOn(SLOTS, "get").mockImplementation((slot) =>
+      slot === "fuel/minetur"
+        ? { ...known, completeness: { ...known.completeness, absence: "kept" } }
+        : get(slot),
+    );
+    const { plan, report } = await readRoleView(t.ctx, role);
+    expect(plan.bulk.map(({ id }) => id)).toEqual([IRVE]);
+    expect(report.problems).toEqual({
+      [MINETUR]: {
+        code: "slot",
+        message: expect.stringContaining("another description of fuel/minetur"),
+      },
+    });
+  },
+);
 
 it("a process of another version leaves out what it would read otherwise, and nothing else", async () => {
   t = await testInstance();
