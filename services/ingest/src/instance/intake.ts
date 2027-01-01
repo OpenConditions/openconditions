@@ -207,7 +207,7 @@ async function takeDecision(
     const withdrawn = await storeWithdrawals(tx, decision.withdrawn);
     if (withdrawn.length + gone.length === 0) return { withdrawn, blocked: [] };
     const rests = basis.installed
-      ? withdrawnFrom(basis.installed.release, new Map(withdrawn.map((digest) => [digest, ""])))
+      ? withdrawnFrom(basis.installed, new Map(withdrawn.map((digest) => [digest, ""]))).feed
       : () => false;
     const ids = (basis.installed?.catalog.feeds ?? []).filter(rests).map(({ id }) => id);
     const rows = await tx<{ source_id: string }[]>`

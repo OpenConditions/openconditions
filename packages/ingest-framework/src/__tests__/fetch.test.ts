@@ -38,6 +38,7 @@ function cataloguedFeed(
 ): { feed: CatalogFeed; opts: FetchOptions } {
   const resolver: CatalogResolver = {
     id: `res-${id}`,
+    family: "registries",
     snapshotPath: "/nonexistent.json",
     snapshot: [],
     resolve: async () =>
@@ -274,7 +275,13 @@ describe("fetchEndpoint — catalog fan-out", () => {
 
   it("hands the resolver the parent, whose main endpoint names the registry", async () => {
     const resolve = vi.fn(async (): Promise<ChildFeed[]> => []);
-    const resolver: CatalogResolver = { id: "parented", snapshotPath: "/x", snapshot: [], resolve };
+    const resolver: CatalogResolver = {
+      id: "parented",
+      family: "registries",
+      snapshotPath: "/x",
+      snapshot: [],
+      resolve,
+    };
     const feed = makeFeed(
       "parented",
       { url: "https://registry.test/index" },
@@ -301,6 +308,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
   it("fans out the children's urls of the requested role", async () => {
     const resolver: CatalogResolver = {
       id: "roles",
+      family: "registries",
       snapshotPath: "/nonexistent.json",
       snapshot: [],
       resolve: async (): Promise<ChildFeed[]> => [
@@ -340,6 +348,7 @@ describe("fetchEndpoint — catalog fan-out", () => {
   it("applies catalog.filter to the resolved children, fetching only the matches", async () => {
     const resolver: CatalogResolver = {
       id: "filtered-registry",
+      family: "registries",
       snapshotPath: "/nonexistent.json",
       snapshot: [],
       resolve: async () => [

@@ -388,6 +388,7 @@ describe("lintCatalog", () => {
     const registry = testDomainWith([
       {
         id: "registry",
+        family: "registries",
         snapshotPath: "/unused",
         snapshot: [
           {
@@ -543,7 +544,13 @@ describe("lintCatalog", () => {
 
   test("a catalogue parent's endpoints cannot follow or impersonate", () => {
     const registry = testDomainWith([
-      { id: "registry", snapshotPath: "/unused", snapshot: [], resolve: async () => [] },
+      {
+        id: "registry",
+        family: "registries",
+        snapshotPath: "/unused",
+        snapshot: [],
+        resolve: async () => [],
+      },
     ]);
     const parent = def({
       operator: "reg",
@@ -689,7 +696,13 @@ describe("lintCatalog", () => {
     });
     const domain = (snapshot: ChildFeed[]) =>
       testDomainWith([
-        { id: "registry", snapshotPath: "/unused", snapshot, resolve: async () => [] },
+        {
+          id: "registry",
+          family: "registries",
+          snapshotPath: "/unused",
+          snapshot,
+          resolve: async () => [],
+        },
       ]);
     const parent = (approvedChildren?: string[]) =>
       def({ operator: "reg", catalog: { resolver: "registry", approvedChildren } });

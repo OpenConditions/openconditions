@@ -64,7 +64,7 @@ To keep the installed release whatever the image carries, add `--pin` to a previ
 
 ## When a release is withdrawn
 
-A publisher can withdraw a release or a single importer, for instance after finding a security problem. The next `instance check` or import stops the affected feeds at once, even if the same bundle also brings a new release. `instance status` lists the withdrawal with its reason and the feeds as `withdrawn`. Their records stay until they expire.
+A publisher can withdraw a release or a single importer, for instance after finding a security problem. The next `instance check` or import stops the affected feeds at once, even if the same bundle also brings a new release. Within seconds, each running process also ends what runs the withdrawn code and starts it for nothing else, whether that is a poll, the import of roads or a command you run. `instance status` lists the withdrawal with its reason and the feeds as `withdrawn`. Their records stay until they expire.
 
 Install a release without the withdrawn part. Its feeds continue under the approvals they have. Check regularly or subscribe to the repository's releases if you run published importers, because a server learns of a withdrawal only when it checks or imports.
 

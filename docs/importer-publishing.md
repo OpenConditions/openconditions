@@ -76,7 +76,7 @@ The scheduled run signs the timestamp again twice a month. If it fails, servers 
 
 ## Withdraw a release or an importer
 
-Run the workflow with `withdraw`, the full digest and a reason operators can act on. To withdraw a whole release, use its manifest digest. To withdraw one importer or file in every release that has it, use the digest from the manifest. A withdrawal cannot be taken back. Publish a fixed release under the next number, and announce the withdrawal. Servers learn of it only when they check or import.
+Run the workflow with `withdraw`, the full digest and a reason operators can act on. To withdraw a whole release, use its manifest digest. To withdraw one importer or file in every release that has it, use the digest from the manifest. That stops the feeds that rest on it: those the importer reads or whose registry it reads, those a region's file defines and those a registry snapshot lists. Any other file, such as `feeds/credentials.jsonc`, may be part of every feed, so withdrawing it stops the whole release. A withdrawal cannot be taken back. Publish a fixed release under the next number, and announce the withdrawal. Servers learn of it only when they check or import.
 
 ## Replace a key
 

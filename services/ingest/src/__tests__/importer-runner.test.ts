@@ -746,6 +746,7 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
   const install = (into: string, ...artifacts: InstalledArtifact[]): ArtifactSource => {
     for (const { path, file } of artifacts) writeFileSync(join(into, file), readFileSync(path));
     return releaseArtifacts({
+      digest: createHash("sha256").update(into).digest("hex"),
       manifest: { artifacts: artifacts.map(({ path: _, ...artifact }) => artifact) },
       locate: async (artifact) => ({ ...artifact, path: join(into, artifact.file) }),
     });
@@ -826,10 +827,11 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     const locate = vi.fn(async () => probe);
     locate.mockRejectedValueOnce(new Error("no space left"));
     const { path: _, ...listed } = probe;
-    const source = releaseArtifacts({ manifest: { artifacts: [listed] }, locate });
+    const digest = "a".repeat(64);
+    const source = releaseArtifacts({ digest, manifest: { artifacts: [listed] }, locate });
     await expect(source.current("fuel/registers")).rejects.toThrow("no space left");
-    expect(await source.current("fuel/registers")).toBe(probe);
-    expect(await source.current("fuel/registers")).toBe(probe);
+    expect(await source.current("fuel/registers")).toEqual({ ...probe, release: digest });
+    expect(await source.current("fuel/registers")).toEqual({ ...probe, release: digest });
     expect(locate).toHaveBeenCalledTimes(2);
   });
 
@@ -847,6 +849,52 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     );
     await expect(order(runner, { do: "nothing" })).rejects.toThrow(/is native/);
     expect(runner.children().small).toEqual([]);
+  });
+
+  it("run nowhere once they are refused, and a child at work on one ends", async () => {
+    const runner = runnerOf(install(into, probe, other));
+    const again = runner.with(install(into, probe, other));
+    const { pid } = await order(runner, { do: "nothing" });
+    await crossing(runner);
+    const kept = runner.children().small.find(({ family }) => family === "border/waits")?.pid;
+    const artifact = await runner.artifact("fuel/registers");
+    const working = expect(order(runner, { do: "hang" })).rejects.toThrow(ImporterError);
+    await vi.waitFor(() => expect(runner.children().small).toHaveLength(2));
+    runner.refuse([probe.digest]);
+    await working;
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(/ESRCH/));
+    // Whoever asks, from whatever source, and with what was resolved before.
+    for (const late of [runner, again]) {
+      await expect(late.artifact("fuel/registers")).rejects.toThrow(/was withdrawn/);
+      await expect(late.probe(artifact)).rejects.toThrow(/was withdrawn/);
+      await expect(
+        late.run(artifact, {
+          lane: "small",
+          bytes: 0,
+          invoke: {} as never,
+          bodies: [],
+          classes: new Set(),
+        }),
+      ).rejects.toThrow(/was withdrawn/);
+    }
+    // What was not taken back goes on where it is.
+    await crossing(again);
+    expect(runner.children().small).toEqual([{ family: "border/waits", pid: kept }]);
+  });
+
+  it("run nowhere once their release is refused, and run on as part of another", async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "importers-other-release-"));
+    try {
+      const runner = runnerOf(install(into, probe));
+      const next = runner.with(install(elsewhere, probe));
+      const { pid } = await order(runner, { do: "nothing" });
+      const { release } = await runner.artifact("fuel/registers");
+      runner.refuse([release as string]);
+      await expect(runner.artifact("fuel/registers")).rejects.toThrow(/was withdrawn/);
+      expect((await order(next, { do: "nothing" })).pid).not.toBe(pid);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("say what they serve when they are tried, and leave no child behind", async () => {
@@ -908,6 +956,7 @@ describe("what a reader is asked and answers", { timeout: 60_000 }, () => {
       with: () => runner,
       probe: run,
       children: () => ({ small: [], large: [], stream: [] }),
+      refuse: () => {},
       close: async () => {},
     };
     let sent = 0;

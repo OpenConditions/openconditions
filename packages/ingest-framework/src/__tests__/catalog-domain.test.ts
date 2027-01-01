@@ -18,6 +18,7 @@ const domain = (id: string, ...slots: SlotDescriptor[]) =>
 
 const resolver = (id: string): CatalogResolver => ({
   id,
+  family: "registries",
   snapshotPath: "/unused",
   snapshot: [],
   resolve: async () => [],

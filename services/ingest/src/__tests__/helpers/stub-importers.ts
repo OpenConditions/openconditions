@@ -157,6 +157,7 @@ export function stubImporters(domain: StubDomain): ImporterRunner {
       };
     },
     children: () => ({ small: [], large: [], stream: [] }),
+    refuse: () => {},
     close: async () => {},
   };
   return runner;

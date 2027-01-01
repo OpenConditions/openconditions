@@ -70,7 +70,11 @@ export function memoryRelease(
   const files = Object.entries(parts.files ?? {}).map(([path, text]) => {
     const bytes = Buffer.from(text);
     contents.set(path, bytes);
-    const use = path.startsWith("snapshots/") ? "resolver-snapshot" : "catalogue";
+    const use = path.startsWith("snapshots/")
+      ? "resolver-snapshot"
+      : path.startsWith("notices/")
+        ? "notice"
+        : "catalogue";
     return { path, use, digest: sha256(bytes), bytes: bytes.length };
   });
   const served = parts.readers.flatMap(({ slots }) => slots.map(({ slot }) => slot));

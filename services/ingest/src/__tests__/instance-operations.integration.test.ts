@@ -442,6 +442,44 @@ describe("a publisher's release", () => {
     );
   });
 
+  it("of which a file is withdrawn stops what rests on it, its importers too where that is all", async () => {
+    const shared = "feeds/credentials.jsonc";
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const release = testRelease(2, { files: { ...slower, [shared]: '{ "credentials": {} }' } });
+    const bundle = await t.publisher.publish(release);
+    await t.operations.import(bundle, WHO);
+    await t.apply({ release: { digest: release.digest } });
+    const digestOf = (path: string) =>
+      release.manifest.files.find((file) => file.path === path)?.digest as string;
+    const refused = new Set<string>();
+    vi.spyOn(t.ctx.importers, "refuse").mockImplementation((digests) => {
+      for (const digest of digests) refused.add(digest);
+    });
+
+    const one = await t.publisher.publish(undefined, {
+      previous: bundle,
+      withdraw: [withdrawal(digestOf(irveFile))],
+    });
+    expect(await t.operations.import(one, WHO)).toMatchObject({ blocked: [IRVE] });
+    expect((await readRoleView(t.ctx, "primary")).plan.bulk.map(({ id }) => id)).toEqual([MINETUR]);
+    expect(refused).toEqual(new Set([digestOf(irveFile)]));
+    // A release that has the same file is not installed either.
+    const same = testRelease(3, { files: slower });
+    const third = await t.publisher.publish(same, { previous: one });
+    await t.operations.import(third, WHO);
+    const { blockers } = await t.operations.preview({ release: { digest: same.digest } });
+    expect(blockers).toMatchObject([{ code: "withdrawn" }]);
+
+    const all = await t.publisher.publish(undefined, {
+      previous: third,
+      withdraw: [withdrawal(digestOf(shared))],
+    });
+    expect(await t.operations.import(all, WHO)).toMatchObject({ blocked: [MINETUR] });
+    expect((await readRoleView(t.ctx, "primary")).plan.bulk).toEqual([]);
+    expect(refused).toContain(release.digest);
+  });
+
   it("for another platform alone leaves the feeds it reads out, by name", async () => {
     t = await testInstance();
     await t.approve(IRVE);

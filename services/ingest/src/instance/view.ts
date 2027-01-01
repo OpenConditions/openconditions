@@ -66,8 +66,14 @@ async function problemOf(
  * image's own, which ran when that was built: what keeps it from running now is the
  * host, and no feed's reader would fare better.
  */
-async function hostProblem({ image, importers }: InstanceContext): Promise<string | undefined> {
-  const own = image.manifest.artifacts.find(({ target }) => target === "node");
+async function hostProblem(
+  { image, importers }: InstanceContext,
+  withdrawals: ReadonlyMap<string, string>,
+): Promise<string | undefined> {
+  // One that was withdrawn says nothing of the host: it runs nowhere.
+  const own = withdrawals.has(image.digest)
+    ? undefined
+    : image.manifest.artifacts.find((a) => a.target === "node" && !withdrawals.has(a.digest));
   if (own === undefined || ran.has(own.digest)) return undefined;
   const problem = await tryRelease(importers, image, [own.family]);
   if (problem === undefined) ran.add(own.digest);
@@ -92,7 +98,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
   const halted =
     installed === undefined
       ? (basis.unreadable ?? "no importer release is installed yet")
-      : await hostProblem(ctx);
+      : await hostProblem(ctx, basis.withdrawals);
   const selection = selectUnder(ctx, role, view, configuration, basis);
   const none = (approval: Approval): Approval => ({ ...approval, review: null, delegated: false });
   const approvals = new Map(

@@ -35,7 +35,15 @@ const child = (
 function domainWith(snapshot: readonly ChildFeed[]): IngestDomain {
   return withResolvers(
     defineDomain({ id: "roads", products: ["events"], feedShape: {}, slots: [] }),
-    [{ id: "test-catalog", snapshotPath: "/unused", snapshot, resolve: async () => [] }],
+    [
+      {
+        id: "test-catalog",
+        family: "registries",
+        snapshotPath: "/unused",
+        snapshot,
+        resolve: async () => [],
+      },
+    ],
   );
 }
 
@@ -255,7 +263,13 @@ describe("resolveWithSnapshot", () => {
     const snap = await snapshotPath();
     await writeFile(snap, "[]\n");
     const resolve = vi.fn(async () => [child("live", true)]);
-    const resolver: CatalogResolver = { id: "r", snapshotPath: snap, snapshot: [], resolve };
+    const resolver: CatalogResolver = {
+      id: "r",
+      family: "registries",
+      snapshotPath: snap,
+      snapshot: [],
+      resolve,
+    };
     const out = await resolveWithSnapshot(resolver, parent, interpret, fakeFetch);
     expect(resolve).toHaveBeenCalledWith(parent, fakeFetch, interpret);
     expect(out.map((f) => f.qualifier)).toEqual(["live"]);
@@ -267,6 +281,7 @@ describe("resolveWithSnapshot", () => {
     const snap = await snapshotPath();
     const resolver: CatalogResolver = {
       id: "r",
+      family: "registries",
       snapshotPath: snap,
       snapshot: [child("snap", true)],
       resolve: async () => [child("live", true)],
@@ -281,6 +296,7 @@ describe("resolveWithSnapshot", () => {
   it("falls back to the vendored snapshot when the live resolve throws", async () => {
     const resolver: CatalogResolver = {
       id: "r",
+      family: "registries",
       snapshotPath: await snapshotPath(),
       snapshot: [child("snap", true)],
       resolve: async () => {
@@ -296,6 +312,7 @@ describe("resolveWithSnapshot", () => {
   it("returns [] and logs when the live resolve fails and the snapshot is empty", async () => {
     const resolver: CatalogResolver = {
       id: "r",
+      family: "registries",
       snapshotPath: await snapshotPath(),
       snapshot: [],
       resolve: async () => {
@@ -317,6 +334,7 @@ describe("registryResolver", () => {
   };
   const resolver = registryResolver({
     id: "r",
+
     snapshotPath: "/unused",
     snapshot: [],
     operation,

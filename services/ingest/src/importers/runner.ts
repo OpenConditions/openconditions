@@ -64,6 +64,12 @@ export interface ImporterRunner {
   with(artifacts: ArtifactSource): ImporterRunner;
   /** Starts an artifact once and returns what it serves; throws where it cannot run here. */
   probe(artifact: InstalledArtifact): Promise<Pick<ImporterChild, "served" | "auxiliary">>;
+  /**
+   * From now on runs nothing of these digests, each an artifact's or a whole
+   * release's, whoever asks and from whatever source: the children that run
+   * any of it end, and what they were doing fails. Nothing undoes it.
+   */
+  refuse(digests: Iterable<string>): void;
   /** Ends every child; what is under way or still to come fails. */
   close(): Promise<void>;
 }
@@ -81,10 +87,13 @@ class LanePool {
   #live = 0;
   readonly #places: Places;
   #closed = false;
+  /** Throws for an artifact that may not run any more. */
+  readonly #admit: (artifact: InstalledArtifact) => void;
 
-  constructor(size: LaneSize, idleMs: number) {
+  constructor(size: LaneSize, idleMs: number, admit: (artifact: InstalledArtifact) => void) {
     this.#size = size;
     this.#idleMs = idleMs;
+    this.#admit = admit;
     this.#places = new Places(size.active, size.reserved);
   }
 
@@ -111,6 +120,15 @@ class LanePool {
     }
   }
 
+  /** Ends the children `gone` names, at work or idle. */
+  end(gone: (artifact: InstalledArtifact) => boolean): void {
+    for (const entry of this.#idle.filter(({ child }) => gone(child.artifact))) {
+      void this.#drop(entry);
+    }
+    // The job of one at work fails with it, and gives its place back.
+    for (const child of this.#children) if (gone(child.artifact)) void child.kill();
+  }
+
   async close(): Promise<void> {
     this.#closed = true;
     this.#places.close(closedError());
@@ -120,6 +138,7 @@ class LanePool {
 
   /** The family's warm child, or a new one in place of the longest idle. */
   async #take(artifact: InstalledArtifact): Promise<ImporterChild> {
+    this.#admit(artifact);
     // A replaced artifact's child has nothing left to do.
     const stale = this.#idle.filter(
       ({ child }) =>
@@ -148,9 +167,13 @@ class LanePool {
         heapMb: this.#size.heapMb,
         log: (line) => coreLog.warn(`[importer] ${artifact.family}: ${line}`),
       });
-      if (this.#closed) {
+      try {
+        // Either may have come about while it started.
+        if (this.#closed) throw closedError();
+        this.#admit(artifact);
+      } catch (err) {
         await child.kill();
-        throw closedError();
+        throw err;
       }
       this.#children.add(child);
       return child;
@@ -206,16 +229,28 @@ export function createImporterRunner(opts: {
 }): ImporterRunner {
   const layout = opts.layout ?? laneLayout();
   const idleMs = opts.idleMs ?? IDLE_MS;
+  /** What no child is started from any more: artifacts and whole releases, by digest. */
+  const refused = new Set<string>();
+  const isRefused = ({ digest, release }: InstalledArtifact) =>
+    refused.has(digest) || (release !== undefined && refused.has(release));
+  const admit = (artifact: InstalledArtifact) => {
+    if (!isRefused(artifact)) return;
+    throw new ImporterError(
+      "decode",
+      `the importer ${artifact.family} ${artifact.digest.slice(0, 12)} was withdrawn by its publisher`,
+    );
+  };
   const lanes: Readonly<Record<Lane, LanePool>> = {
-    small: new LanePool(layout.small, idleMs),
-    large: new LanePool(layout.large, idleMs),
-    stream: new LanePool(layout.stream, idleMs),
+    small: new LanePool(layout.small, idleMs, admit),
+    large: new LanePool(layout.large, idleMs, admit),
+    stream: new LanePool(layout.stream, idleMs, admit),
   };
   const turns = new Turns();
   const log = (family: string) => (line: string) => coreLog.warn(`[importer] ${family}: ${line}`);
   /** The native artifacts that ran contained here, by digest. */
   const contained = new Set<string>();
   const probe = async (artifact: InstalledArtifact) => {
+    admit(artifact);
     await verifyArtifact(artifact);
     const heapMb = layout.small.heapMb;
     const child = await ImporterChild.start(artifact, { heapMb, log: log(artifact.family) });
@@ -232,6 +267,7 @@ export function createImporterRunner(opts: {
   };
   const artifactOf = (artifacts: ArtifactSource) => async (family: string) => {
     const artifact = await artifacts.current(family);
+    admit(artifact);
     await activate(artifact);
     return artifact;
   };
@@ -239,6 +275,11 @@ export function createImporterRunner(opts: {
     artifact: artifactOf(opts.artifacts),
     with: (artifacts) => ({ ...runner, artifact: artifactOf(artifacts) }),
     probe,
+    refuse: (digests) => {
+      const before = refused.size;
+      for (const digest of digests) refused.add(digest);
+      if (refused.size > before) for (const lane of Object.values(lanes)) lane.end(isRefused);
+    },
     run: async (artifact, { invoke, bodies, classes, signal, interactive, ...job }) => {
       const lane = laneOf(job.lane, job.bytes, layout);
       const weight = { bytes: job.bytes, large: lane === "large" || isLarge(job.bytes, layout) };

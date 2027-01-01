@@ -8,6 +8,7 @@ import { releaseContents, UnsupportedRelease } from "@openconditions/importer-co
 import {
   type Catalog,
   type CatalogFeed,
+  catalogResolverFor,
   InvalidCatalog,
   type LocalFeed,
 } from "@openconditions/ingest-framework";
@@ -17,7 +18,7 @@ import { familyImporters, type RequestedFeed, selectionOf } from "../acquisition
 import { readState, type StoredState } from "../acquisition/stored.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
 import { type HeldCredentials, readHeld } from "../credentials/source.js";
-import { slotOf } from "../domains.js";
+import { domainOf, slotOf } from "../domains.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { releaseCatalog } from "../releases/catalog.js";
 import type { Release, ReleaseVoucher } from "../releases/release.js";
@@ -180,9 +181,12 @@ export async function readBasis(ctx: InstanceContext): Promise<Basis> {
     roles: await readProcessHolders(tx),
   }));
   const { release } = facts.configuration;
+  // Whoever works by the instance from here on runs nothing of what was taken back.
+  ctx.importers.refuse(facts.withdrawals.keys());
   if (release === null) return { ...facts, installed: undefined };
   try {
     const installed = await viewOf(await resolveRelease(ctx, release), facts.configuration);
+    if (withdrawnFrom(installed, facts.withdrawals).whole) ctx.importers.refuse([release]);
     return { ...facts, installed };
   } catch (err) {
     return { ...facts, installed: undefined, unreadable: (err as Error).message };
@@ -199,28 +203,69 @@ export async function readKeptStates(sql: Sql): Promise<KeptState[]> {
   }));
 }
 
+/** What a withdrawal leaves of a release. */
+export interface Withdrawn {
+  /** Whether nothing of it is to be used any more, its importers included. */
+  whole: boolean;
+  /** Whether a feed rests on something that was taken back. */
+  feed: (feed: CatalogFeed) => boolean;
+}
+
+/** The feed whose registry lists a child, as the catalogue has it; the feed itself for any other. */
+const listedBy = ({ sources, disabled }: Catalog, feed: CatalogFeed): CatalogFeed =>
+  [...sources, ...disabled].find(({ id }) => id === feed.parentSourceId) ?? feed;
+
+/** Everything of a release one feed is made of: the readers' families and the files, by path. */
+function partsOf(catalog: Catalog, feed: CatalogFeed): { families: string[]; files: string[] } {
+  const listing = listedBy(catalog, feed);
+  const registry =
+    listing.catalog && catalogResolverFor(listing, domainOf(listing).resolvers ?? []);
+  return {
+    families: [
+      `${feed.domain}/${slotOf(feed).family}`,
+      ...(registry ? [`${listing.domain}/${registry.family}`] : []),
+    ],
+    files: [
+      `feeds/${listing.domain}/${listing.region}.jsonc`,
+      ...(registry ? [`snapshots/${registry.id}.json`] : []),
+    ],
+  };
+}
+
 /**
- * Whether a feed rests on something its publisher took back: the release
- * itself, an importer of its family, or the file that defines it.
+ * What of a release is out since its publisher took a digest back: the release
+ * itself, an importer, or a file. A file that no feed is known to rest on may
+ * be part of any of them, as the shared credentials and settings are, and takes the
+ * whole release with it. An importer is refused wherever it is run, whether or
+ * not it is a feed's ({@link ImporterRunner.refuse}).
  */
 export function withdrawnFrom(
-  { manifest, digest }: Pick<Release, "manifest" | "digest">,
+  { release: { manifest, digest }, catalog }: ReleaseView,
   withdrawals: ReadonlyMap<string, string>,
-): (feed: CatalogFeed) => boolean {
-  if (withdrawals.size === 0) return () => false;
-  if (withdrawals.has(digest)) return () => true;
+): Withdrawn {
+  const taken = releaseContents({ artifacts: [], files: manifest.files }).filter((file) =>
+    withdrawals.has(file.digest),
+  );
   const families = new Set(
     manifest.artifacts.filter((a) => withdrawals.has(a.digest)).map(({ family }) => family),
   );
-  const files = new Set(
-    releaseContents(manifest)
-      .filter((content) => withdrawals.has(content.digest))
-      .map(({ path }) => path),
-  );
-  return (feed) =>
-    families.has(`${feed.domain}/${slotOf(feed).family}`) ||
-    files.has(`feeds/${feed.domain}/${feed.region}.jsonc`) ||
-    (feed.catalog !== undefined && files.has(`snapshots/${feed.catalog.resolver}.json`));
+  const whole = { whole: true, feed: () => true };
+  if (withdrawals.has(digest)) return whole;
+  if (taken.length + families.size === 0) return { whole: false, feed: () => false };
+  const files = new Set(taken.map(({ path }) => path));
+  const every = [...catalog.sources, ...catalog.feeds, ...catalog.disabled];
+  const known = new Set(every.flatMap((feed) => partsOf(catalog, feed).files));
+  if (taken.some(({ path }) => !known.has(path))) return whole;
+  return {
+    whole: false,
+    feed: (feed) => {
+      const parts = partsOf(catalog, feed);
+      return (
+        parts.families.some((family) => families.has(family)) ||
+        parts.files.some((file) => files.has(file))
+      );
+    },
+  };
 }
 
 /** The selection one release comes to under a configuration. */
@@ -245,7 +290,7 @@ export function selectUnder(
     catalog: view.catalog,
     importers: familyImporters(view.release.manifest),
     stored: basis.stored,
-    withdrawn: withdrawnFrom(view.release, basis.withdrawals),
+    withdrawn: withdrawnFrom(view, basis.withdrawals).feed,
     unused: unused ?? (({ id }) => basis.stored.approvals.get(id)?.blocked === "unused"),
     recovering: basis.recovery?.resumedAt === null,
     keeper: ctx,

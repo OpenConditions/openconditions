@@ -276,6 +276,7 @@ describe("loadCatalog", () => {
     const domain = testDomainWith([
       {
         id: "registry",
+        family: "registries",
         snapshotPath: "/unused",
         snapshot: [child("a", true), child("b", false)],
         resolve: async () => [],
@@ -305,6 +306,7 @@ describe("loadCatalog", () => {
     const domain = testDomainWith([
       {
         id: "registry",
+        family: "registries",
         snapshotPath: "/unused",
         resolve: async () => [],
         snapshot: [

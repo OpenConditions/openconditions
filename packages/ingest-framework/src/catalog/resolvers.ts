@@ -35,6 +35,8 @@ export type InterpretRegistry = <T>(
  * resolved set is serialisable into the snapshot it falls back to.
  */
 export interface CatalogResolver {
+  /** The importer family that reads the registry. */
+  family: string;
   id: string;
   /** Absolute path to the vendored snapshot; a live success refreshes it where the file exists. */
   snapshotPath: string;
@@ -90,6 +92,7 @@ export function registryResolver<T>(definition: {
   const { operation, children, ...resolver } = definition;
   return {
     ...resolver,
+    family: operation.family,
     async resolve(parent, fetchFn, interpret) {
       const registry = registryUrl(parent, resolver.id);
       const res = await fetchFn(registry);

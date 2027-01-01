@@ -7,8 +7,8 @@ import {
   sha256Schema,
 } from "@openconditions/importer-contract";
 
-/** An artifact as its release lists it, and where its file is. */
-export type InstalledArtifact = ImporterArtifact & { path: string };
+/** An artifact as its release lists it, where its file is and, where it is of one, which release. */
+export type InstalledArtifact = ImporterArtifact & { path: string; release?: string };
 
 /**
  * The platform whose native readers this host can run and contain; undefined
@@ -72,6 +72,7 @@ export function artifactFor(
 
 /** The artifacts of a release, each located when it is first asked for. */
 export function releaseArtifacts(release: {
+  digest: string;
   manifest: { artifacts: readonly ImporterArtifact[] };
   locate(artifact: ImporterArtifact): Promise<InstalledArtifact>;
 }): ArtifactSource {
@@ -82,7 +83,9 @@ export function releaseArtifacts(release: {
       const known = located.get(artifact.digest);
       if (known !== undefined) return known;
       // One that failed is looked for again: what it lacked may have been repaired.
-      const locating = release.locate(artifact);
+      const locating = release
+        .locate(artifact)
+        .then((found) => ({ ...found, release: release.digest }));
       located.set(artifact.digest, locating);
       locating.catch(() => located.delete(artifact.digest));
       return locating;

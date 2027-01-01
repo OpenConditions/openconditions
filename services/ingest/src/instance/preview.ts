@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type FeedBlock, INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
-import { type ImporterArtifact, slotKey } from "@openconditions/importer-contract";
+import { type ImporterArtifact, releaseContents, slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { executionDigest, scheduleOf } from "../acquisition/execution.js";
@@ -663,7 +663,7 @@ function releaseBlockers(
   const { manifest, digest, voucher } = target.release;
   const name = `release ${manifest.sequence}`;
   const blockers: Blocker[] = [];
-  const taken = [digest, ...manifest.artifacts.map((a) => a.digest)].find((d) =>
+  const taken = [digest, ...releaseContents(manifest).map((part) => part.digest)].find((d) =>
     withdrawals.has(d),
   );
   if (taken !== undefined) {

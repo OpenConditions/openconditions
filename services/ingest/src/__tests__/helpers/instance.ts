@@ -117,6 +117,7 @@ export function tryingRunner(
       return { served: artifact.slots, auxiliary: artifact.auxiliary ?? [] };
     },
     run: unused,
+    refuse: () => {},
     children: () => ({ small: [], large: [], stream: [] }),
     close: async () => {},
   };
