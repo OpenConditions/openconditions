@@ -58,6 +58,7 @@ jq --argjson change "$change" '{change: $change, expected: {revision, digest},
 - HTTP 409 with `stale` means that something else changed since the preview. Preview again and show the new one.
 - If you lose the answer, send the same request again. It returns the decision already made, a `restricted` one as well, and applies nothing twice. While a `restricted` change is still being tried, its only blocker is `undecided`. Ask for the decision again later.
 - A new importer release can need your approval of its code. The preview lists it under `release.code`. Send its publisher and digests under `code`, and allow a minute for the answer, since each ingest process tries the importers first.
+- A change can cost more than anyone can tell. The preview lists this under `capacity.uncertain`. Show it to the operator and send `uncertainCost: true` if they accept it. The record of the decision keeps what was accepted.
 
 `actor` is the person your server has authenticated. The instance records it as `api:<actor>` with the reason, beside the decisions made on the command line. Read them with `GET /decisions`.
 

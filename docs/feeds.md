@@ -59,7 +59,7 @@ Every change works the same way. Combine options in one preview to have them tak
 | `--deselect <feed>`                     | Ends the approval. Records already stored stay until they expire. Selecting the feed again needs a new review.                             |
 | `--cadence <feed>.<endpoint>=<seconds>` | Asks less often than the catalogue, for example `--cadence fi-digitraffic-events.main=600`. `default` goes back. It cannot ask more often. |
 | `--per-minute <feed>=<number>`          | Sends fewer requests a minute than the publisher allows.                                                                                   |
-| `--no-raw <feed>`                       | Keeps no [raw files](ingest.md#raw-payloads) of the feed.                                                                                  |
+| `--no-raw <feed>`                       | Keeps no [raw files](ingest.md#raw-payloads) of the feed. Its endpoints are asked no more often than with them.                            |
 | `--outputs <feed>=<name>,...`           | Keeps only [these parts of its data](capacity.md#keep-only-what-you-need). `all` keeps everything.                                         |
 | `--role <feed>=heavy`                   | Has the [second process](ingest.md#a-second-ingest-process) poll it. `primary` takes it back.                                              |
 | `--define <file>`                       | Adds or replaces [a feed of your own](configuration.md#catalogue-overrides).                                                               |

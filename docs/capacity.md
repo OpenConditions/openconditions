@@ -34,7 +34,7 @@ The download stays the same size. A site's speed is still weighted over all its 
 
 ### Collect a feed for routing only
 
-By default a feed is collected for whatever it can serve. To poll a feed only if routing can use it, run `instance preview --uses <feed>=routing`. If routing takes nothing from the feed, it is not polled, and the preview says why. For example, a counter that measures at a single point gives no speed for a stretch of road. The feed's status is then `unused`. Some formats can hold both kinds of place. Such a feed is polled first and checked again with your next change or the next start of ingest. A feed that a peer holds a grant for is polled in any case. `--uses <feed>=all` takes the limit back.
+By default a feed is collected for whatever it can serve. To poll a feed only if routing can use it, run `instance preview --uses <feed>=routing`. If routing takes nothing from the feed, it is not polled, and the preview says why. For example, a counter that measures at a single point gives no speed for a stretch of road. The feed's status is then `unused`. Some formats can hold both kinds of place. Such a feed is polled first and checked again with your next change or the next start of ingest. A grant a [federation peer](federation-onboarding.md) holds for such a feed changes nothing. A peer receives a part of what you collect for yourself, so the preview and `instance status` say that the grant brings it nothing new. To collect the feed for peers as well, run `--uses <feed>=display` or `--uses <feed>=all`, which takes the limit back.
 
 ## See what a selection takes
 
@@ -77,7 +77,15 @@ instance preview --limit database=200GB --limit downloads=50GB
 | `device-factor`   | Bytes the disk receives for each byte of log, as you measured it.                          |
 | `downloads`       | Downloads in a day.                                                                        |
 
-An apply that adds load is refused if even the low end of the range passes a limit. It is also refused if it adds a feed while the database is already inside its reserve. You can always remove feeds or outputs. If only the high end passes a limit, or part of the total is unknown, the preview warns you and lets you decide. `--limit <name>=none` removes a limit.
+An apply that adds load is refused if even the low end of the range passes a limit. It is also refused if it adds a feed while the database is already inside its reserve. You can always remove feeds or outputs. `--limit <name>=none` removes a limit.
+
+Some costs nobody can tell in advance. The preview lists them under `To accept, or to try with less first`, and an apply is refused until you accept them. This happens in three cases.
+
+- A new feed brings a lot of data and has never been stored here. Feeds of traffic measurements always count as such.
+- One change adds ten or more new feeds whose writes and storage are unknown.
+- The high end of a total passes a limit you declared, and the change raises it.
+
+Start with fewer feeds or outputs and look at the costs after a day. If you accept the risk, add `--accept-uncertain-cost`, which the printed command already contains. The record of the decision keeps what you accepted. Other unknown costs stay a warning.
 
 ## When space runs out
 
@@ -89,9 +97,13 @@ An apply that adds load is refused if even the low end of the range passes a lim
 | Less than the reserve      | Polls of readings, facilities and prices                                             |
 | Less than half the reserve | Polls of road events, warnings and other situations                                  |
 
-Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. If a large download turns out not to fit, ingest drops it and fetches it again once it does.
+If ingest cannot read the free space of a place for 90 seconds, it treats that place as having less than two reserves and begins no large write there. Polls that were running carry on.
+
+Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. If a large download turns out not to fit, ingest drops it and fetches it again once it does. An archive or rebuild that found no room runs as soon as there is some.
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
+
+**These checks cover free space, downloads and writes.** An apply compares the estimates with the limits you declared. While it runs, ingest enforces the size of the database and the space on its own volumes. It does not stop work when a day's downloads or writes pass their limit. It does not judge processor load, the memory of PostgreSQL, temporary files, or the room that the write-ahead log, a vacuum or a recovery needs. Leave room for those yourself.
 
 To make room, narrow outputs, deselect feeds or shorten [retention](configuration.md#storage-and-retention). PostgreSQL reuses the space of deleted rows and rarely gives it back to the disk, so the reported size may stay the same. Raise the limit if the disk has room. For alerts, see [storage pressure](monitoring.md#metrics).
 
