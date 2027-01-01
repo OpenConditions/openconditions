@@ -531,6 +531,9 @@ describe("external-ID generated representation experiment", () => {
     );
     expect(first.rejected).toEqual([]);
     expect(await sql`SELECT snapshot FROM conditions.feature_revision`).toHaveLength(1);
+    const [created] = await sql`
+      SELECT position, snapshot FROM conditions.federation_outbox WHERE operation = 'create'`;
+    expect(created?.["snapshot"]).toMatchObject({ externalIds: draft["externalIds"] });
     await publishSources(sql, ["nl-ndw-flow"], (publication) =>
       moveDeadlines(publication, "nl-ndw-flow", "feature", [
         { key: draft["id"] as string, expiresAt: "2026-10-03T10:00:00.000Z" },
@@ -564,9 +567,12 @@ describe("external-ID generated representation experiment", () => {
         await sql`SELECT external_ids,record ? 'externalIds' AS has_ids,geom IS NULL AS no_geometry FROM conditions.feature`
       )[0],
     ).toEqual({ external_ids: null, has_ids: false, no_geometry: true });
+    // Only the position remains so a peer can erase its copy without receiving the ID again.
     expect(
-      await sql`SELECT snapshot FROM conditions.federation_outbox WHERE operation <> 'delete'`,
-    ).toEqual([]);
+      await sql`SELECT operation, position, record_id, snapshot FROM conditions.federation_outbox`,
+    ).toEqual([
+      { operation: "erase", position: created?.["position"], record_id: null, snapshot: null },
+    ]);
     expect(await sql`SELECT snapshot FROM conditions.feature_revision`).toEqual([]);
     const restored = await publishSources(sql, ["nl-ndw-flow"], (publication) =>
       writeSnapshotIn(publication, "nl-ndw-flow", { features: [draft] }, context(LATER)),
