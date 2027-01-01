@@ -112,7 +112,7 @@ If PostgreSQL reports `too many connections for role`, check `pg_stat_activity` 
 
 ## Databases of earlier releases
 
-The schema starts from one baseline, and there is no path to it from a database that 0.12.0 or an earlier release created. Ingest stops at such a database with `relation already exists` and leaves it as it was. Keep the old database, [prepare an empty one](#preparing-a-standalone-database) and set the instance up there. Use the same [instance ID and secrets key](identity.md) if you keep the instance's name.
+The schema starts from one baseline, and there is no path to it from a database that 0.12.0 or an earlier release created. Ingest stops at such a database with `unsupported migration history in conditions` and leaves it as it was. `cannot initialize a nonempty conditions schema` means that something else already made tables there. Keep the old database, [prepare an empty one](#preparing-a-standalone-database) and set the instance up there. Use the same [instance ID and secrets key](identity.md) if you keep the instance's name.
 
 Bootstrap also refuses a database whose migration journal is newer than its own build. Use an image at least as new as the database.
 

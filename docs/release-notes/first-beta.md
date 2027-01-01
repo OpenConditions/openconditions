@@ -1,6 +1,6 @@
 # Start the first beta with an empty database
 
-This release replaces the database layout, the way feeds are selected and the federation protocol. It upgrades no installation of 0.12.0 or earlier. With an older database ingest stops at start because its tables already exist, and leaves the database as it was.
+This release replaces the database layout, the way feeds are selected and the federation protocol. It upgrades no installation of 0.12.0 or earlier. With an older database ingest stops at start with `unsupported migration history in conditions` and leaves the database as it was.
 
 1. Keep a backup of the old database if you still need its records. They can't be imported.
 2. Create an empty database and [prepare it](../database-migrations.md#preparing-a-standalone-database). You can keep the [instance ID and secrets key](../identity.md).

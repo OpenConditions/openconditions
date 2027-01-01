@@ -112,7 +112,10 @@ export async function runMigrations(
       const [postgis] = await tx`SELECT 1 FROM pg_extension WHERE extname = 'postgis'`;
       if (!postgis) throw new Error(POSTGIS_MISSING);
       const applied = await history(tx, files);
-      if (applied === undefined) throw new Error("unsupported migration history in conditions");
+      if (applied === undefined)
+        throw new Error(
+          "unsupported migration history in conditions: another release made this database, and this one cannot upgrade it. Keep the database and set the instance up in an empty one",
+        );
       if (applied === 0) {
         if (authorizeStopped) throw new Error("no installed schema to migrate");
         const [occupied] = await tx`
