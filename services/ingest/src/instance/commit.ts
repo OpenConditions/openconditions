@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PolicyTransition } from "@openconditions/ingest-framework";
 import {
   advanceInstanceRevision,
@@ -11,6 +12,7 @@ import { movedApprovals, movedPolicies } from "../acquisition/plan.js";
 import {
   type Approval,
   generationAfter,
+  NEVER_APPROVED,
   readApprovals,
   writeApprovals,
 } from "../acquisition/stored.js";
@@ -22,6 +24,7 @@ import { type Configuration, writeConfiguration } from "./configuration.js";
 import { readStandings } from "./consumers.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
 import { configurationDifferences } from "./difference.js";
+import { retainedInventory } from "./material.js";
 import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./preview.js";
 
 /**
@@ -82,6 +85,11 @@ export async function commitRestrictions(
   const tightened = isTrusted(preview)
     ? new Map(movedPolicies(stored, next).filter(([, step]) => step.tightened))
     : new Map<string, PolicyTransition>();
+  // A new declaration can tighten one use and restore another. Only the
+  // restriction survives a failed trial. Restoration needs the final approval.
+  if (next.restoring && tightened.has(next.restoring.id)) {
+    tightened.set(next.restoring.id, next.restoring.restricted);
+  }
   const ended = new Set([...tightened.keys()]);
   const blocked = new Map<string, Approval>();
   for (const [id, approval] of stored.approvals) {
@@ -102,7 +110,9 @@ export async function commitRestrictions(
       const after = next.approvals.get(id);
       // The one the change gives again starts from the epoch this one ends with.
       if (prior?.review != null) return [[id, { ...prior, ...gone, epoch: prior.epoch + 1 }]];
-      return tightened.has(id) && after ? [[id, { ...after, ...gone }]] : [];
+      return tightened.has(id) && after
+        ? [[id, { ...(prior ?? NEVER_APPROVED), ...gone, epoch: after.epoch }]]
+        : [];
     }),
     ...[...blocked].filter(([id]) => !ended.has(id)),
   ];
@@ -192,6 +202,16 @@ async function assertStillDecided(
   basis: Basis,
   prepared: Prepared,
 ): Promise<void> {
+  const { restoring } = prepared.next;
+  if (
+    restoring &&
+    (!basis.inventory ||
+      !isDeepStrictEqual(basis.inventory, await retainedInventory(tx, restoring.id)))
+  ) {
+    throw new StaleRevisionError(
+      `the scope of the retained material of ${restoring.id} changed: preview the change again`,
+    );
+  }
   const [unreadable] = unreadableStates(await readKeptStates(tx), prepared);
   if (unreadable !== undefined) {
     throw new StaleRevisionError(`${unreadable.message}: preview the change again`);

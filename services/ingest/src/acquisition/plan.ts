@@ -25,7 +25,13 @@ import {
   shownDescription,
 } from "./review.js";
 import type { Selection } from "./selection.js";
-import { type Approval, generationAfter, NEVER_APPROVED, type StoredState } from "./stored.js";
+import {
+  type Approval,
+  generationAfter,
+  NEVER_APPROVED,
+  policiesOf,
+  type StoredState,
+} from "./stored.js";
 
 /** Ends the review of a held feed: its evidence covers the material already retained. */
 const RETAINED = "+retained";
@@ -108,6 +114,8 @@ export interface NextState {
   approvals: Map<string, Approval>;
   /** The policy of every source the catalogue describes; a source it no longer names keeps its own. */
   policies: Map<string, PolicyTransition>;
+  /** The transition without the one restoration, for review and the restriction-only commit. */
+  restoring?: { id: string; restricted: PolicyTransition; review: string };
 }
 
 /**
@@ -155,6 +163,8 @@ export interface FeedDecision {
  */
 export interface HeldUse extends PolicyHold {
   reason: PolicyReason;
+  /** When the current restriction took effect, where it is already stored. */
+  since?: string;
 }
 
 /** What one process may ask of publishers, and who answers for the rest. */
@@ -192,6 +202,7 @@ export interface AcquisitionPlan {
 export function nextState(selection: Selection, stored: StoredState): NextState {
   const approvals = new Map<string, Approval>();
   const policies = new Map<string, PolicyTransition>();
+  const next: NextState = { approvals, policies };
   const steps = policySteps(selection.catalog, stored);
   const ids = new Set([...stored.approvals.keys(), ...steps.keys(), ...selection.requested.keys()]);
   for (const id of ids) {
@@ -204,7 +215,11 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
       candidate && requested ? { fingerprint: candidate.fingerprint, ...requested } : undefined,
       step && demandOf(step),
     );
-    if (step) policies.set(id, restores ? step.restored() : step);
+    if (step && restores && review !== null) {
+      if (next.restoring) throw new Error("only one feed may be restored");
+      next.restoring = { id, restricted: step, review: `${reviewOf(epoch, review)}${RETAINED}` };
+      policies.set(id, step.restored());
+    } else if (step) policies.set(id, step);
     const before = prior ?? NEVER_APPROVED;
     if (review !== null && candidate) {
       const work = {
@@ -225,7 +240,7 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
       approvals.set(id, { ...before, epoch, review: null, delegated: false, blocked: null });
     }
   }
-  return { approvals, policies };
+  return next;
 }
 
 /** The approvals of `next` that `stored` does not hold as they are. */
@@ -266,6 +281,22 @@ export function policySteps(catalog: Catalog, stored: StoredState): Map<string, 
       return [id, { ...transitionPolicy(event), restored }];
     }),
   );
+}
+
+/**
+ * An emergency denial uses no catalogue. Compare it with the installed definitions
+ * before offering any review, without changing the grants in force.
+ */
+export function currentPolicies(
+  catalog: Catalog,
+  stored: StoredState,
+): Map<string, StandingPolicy> {
+  const policies = policiesOf(stored);
+  for (const [id, { policy }] of policySteps(catalog, stored)) {
+    const standing = policies.get(id);
+    if (standing && policy.hold) policies.set(id, { ...standing, hold: policy.hold });
+  }
+  return policies;
 }
 
 /** What a policy change asks of the review of its source. */

@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { reviewOf } from "../acquisition/review.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { verifyArtifact } from "../importers/artifacts.js";
 import { createPreflightResponder } from "../instance/adoption.js";
@@ -19,6 +20,7 @@ import {
   tryingRunner,
   WHO,
 } from "./helpers/instance.js";
+import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 let t: TestInstance;
 const ends: (() => void)[] = [];
@@ -137,6 +139,57 @@ describe("what a change takes away", () => {
     '"terms": {',
     '"terms": { "redistribution": false,',
   );
+
+  it("uses the same retained review when another use is restricted first", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    const release = testRelease(2, { files: { [irveFile]: stricter } });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = {
+      release: { digest: release.digest },
+      feeds: { [IRVE]: { retained: true as const } },
+    };
+    const preview = await t.operations.preview(change);
+    const review = preview.feeds[0]?.review;
+    expect(review).toMatch(/\+retained$/);
+    expect(await t.apply(change)).toMatchObject({
+      outcome: "committed",
+      review: { feeds: [{ id: IRVE, review, retained: preview.feeds[0]?.retained }] },
+    });
+    const approval = await approvalOf(IRVE);
+    expect(review).toBe(`${reviewOf(approval!.epoch, approval!.review!)}+retained`);
+  });
+
+  it("does not restore a held use in the early transaction that restricts another", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    const before = await approvalOf(IRVE);
+    const release = testRelease(2, { files: { [irveFile]: stricter } });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    t.ctx.importers = tryingRunner(new Map([["charging/irve", "broken"]]));
+    const change = {
+      release: { digest: release.digest },
+      feeds: { [IRVE]: { retained: true as const } },
+    };
+    const outcome = await t.apply(change);
+    expect(outcome).toMatchObject({ outcome: "restricted" });
+    expect(blockersOf(outcome)).toMatchObject([{ code: "preflight" }]);
+    const [row] = await t.sql`SELECT effective_policy -> 'permissions' AS permissions
+      FROM conditions.source WHERE id = ${IRVE}`;
+    expect(row?.["permissions"]).toMatchObject({ display: "no", redistribute: "no" });
+    expect(await approvalOf(IRVE)).toEqual({ ...before, epoch: before!.epoch + 1 });
+    t.ctx.importers = tryingRunner();
+    expect(await t.apply(change)).toMatchObject({ outcome: "committed" });
+    const [repaired] = await t.sql`SELECT effective_policy -> 'permissions' AS permissions
+      FROM conditions.source WHERE id = ${IRVE}`;
+    expect(repaired?.["permissions"]).toMatchObject({ display: "yes", redistribute: "no" });
+    expect(await approvalOf(IRVE)).toMatchObject({
+      epoch: before!.epoch + 1,
+      review: expect.any(String),
+    });
+  });
 
   it("is in force before the rest is tried, and stays so when that fails", async () => {
     t = await testInstance();
@@ -324,6 +377,114 @@ describe("a denial", () => {
       SELECT effective_policy #>> '{permissions,redistribute}' AS redistribute
         FROM conditions.source WHERE id = ${IRVE}`;
     expect(source?.["redistribute"]).toBe("yes");
+  });
+
+  it("never lifts two holds in one decision, including directly embedded markers", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, GEONET);
+    await t.operations.deny({ ...WHO, ids: [IRVE, GEONET], uses: ["display"] });
+    const marked = { retained: true as const };
+    const change = { feeds: { [IRVE]: marked, [GEONET]: marked } };
+    const waiting = await t.operations.preview({ feeds: { [IRVE]: {}, [GEONET]: {} } });
+    expect(waiting.feeds.map(({ actions }) => actions)).toEqual([["wait"], ["wait"]]);
+    await expect(t.operations.preview(change)).rejects.toThrow(/one feed/);
+    await expect(t.operations.apply({ ...WHO, change, expected: waiting })).rejects.toThrow(
+      /one feed/,
+    );
+    await t.apply({ feeds: { [IRVE]: marked } });
+    expect(await approvalOf(IRVE)).toMatchObject({ review: expect.any(String) });
+    expect(await approvalOf(GEONET)).toMatchObject({ review: null });
+  });
+
+  it("suppresses ordinary reviews immediately after denial and refuses a spent retained review", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["redistribute"] });
+    const feed = await t.operations.feed(IRVE);
+    expect(feed?.review).toBeUndefined();
+    expect(feed?.held).toMatchObject({
+      reason: "operator",
+      uses: ["redistribute"],
+      since: expect.any(String),
+    });
+    const role = await readRoleView(t.ctx, "primary");
+    expect(role.plan.decisions.get(IRVE)?.required).toBeUndefined();
+    const change = { feeds: { [IRVE]: { retained: true as const } } };
+    const expected = await t.operations.preview(change);
+    const review = expected.feeds[0]!.review!;
+    expect(review).toMatch(/\+retained$/);
+    const unmarked = await t.operations.preview({ feeds: { [IRVE]: { review } } });
+    expect(unmarked.feeds).toMatchObject([{ actions: ["wait"] }]);
+    expect(unmarked.feeds[0]?.review).toBeUndefined();
+    await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    await expect(t.operations.apply({ ...WHO, change, expected })).rejects.toThrow(/revision/);
+    const stale = await t.operations.preview({ feeds: { [IRVE]: { review, retained: true } } });
+    expect(stale.feeds).toMatchObject([
+      { actions: ["wait"], held: { uses: ["display", "redistribute"] } },
+    ]);
+    expect(stale.feeds[0]?.review).toBeUndefined();
+    expect(await approvalOf(IRVE)).toMatchObject({ review: null });
+  });
+
+  it("counts only this feed's allowed uses, independent of subscribers and their coverage", async () => {
+    const file = "feeds/hazards/nz.jsonc";
+    const localOnly = CATALOGUE[file]!.replace('"terms": {', '"terms": { "redistribution": false,');
+    t = await testInstance({ image: testRelease(1, { files: { [file]: localOnly } }) });
+    await t.approve(GEONET);
+    await writeSituations(t.sql, GEONET, [situationDraft("local", {}, GEONET)]);
+    await t.operations.deny({ ...WHO, ids: [GEONET], uses: ["display"] });
+    const repair = { feeds: { [GEONET]: { retained: true as const } } };
+    const before = await t.operations.preview(repair);
+    await t.sql`INSERT INTO conditions.federation_subscription
+      (id, peer_id, filter, delivery_mode, status, created_at, updated_at) VALUES
+      ('one', 'same', '{}', 'pull', 'active', now(), now()),
+      ('two', 'same', '{"bbox":[-50,-40,-49,-39]}', 'sse', 'active', now(), now()),
+      ('three', 'other', '{}', 'webhook', 'push_disabled', now(), now())`;
+    await t.sql`INSERT INTO conditions.federation_blocklist (peer_id, created_by)
+      VALUES ('other', 'test')`;
+    const preview = await t.operations.preview(repair);
+    expect(preview.digest).toBe(before.digest);
+    expect(preview.feeds[0]?.retained).toEqual({
+      kept: { features: 0, situations: 1, offers: 0, readings: 0, rawFiles: 0, fused: 0 },
+      before: { read: 0, share: 0, copy: 0 },
+      after: { read: 1, share: 0, copy: 0 },
+    });
+    expect((await t.operations.feed(GEONET))?.kept).toEqual(preview.feeds[0]?.retained?.kept);
+  });
+
+  it("excludes withdrawn records and counts derived and on-demand uses independently", async () => {
+    t = await testInstance();
+    await t.approve(GEONET);
+    const drafts = ["one", "derived", "demand", "both", "gone"].map((id) =>
+      situationDraft(id, {}, GEONET),
+    );
+    await writeSituations(t.sql, GEONET, drafts);
+    await t.sql`UPDATE conditions.situation SET
+      origin = CASE WHEN source_record_id IN ('derived','both') THEN 'derived' ELSE 'feed' END,
+      access_mode = CASE WHEN source_record_id IN ('demand','both') THEN 'on_demand' ELSE 'bulk' END
+      WHERE source_id = ${GEONET}`;
+    await t.sql`UPDATE conditions.situation SET tombstone_reason = 'withdrawn', tombstoned_at = now()
+      WHERE source_id = ${GEONET} AND source_record_id = 'gone'`;
+    await t.operations.deny({ ...WHO, ids: [GEONET], uses: ["derive"] });
+    const preview = await t.operations.preview({ feeds: { [GEONET]: { retained: true } } });
+    expect(preview.feeds[0]?.retained).toMatchObject({
+      kept: { situations: 4 },
+      before: { read: 2, share: 2, copy: 1 },
+      after: { read: 4, share: 4, copy: 2 },
+    });
+  });
+
+  it("does not accept a larger retained scope that arrived during reader preflight", async () => {
+    t = await testInstance();
+    await t.approve(GEONET);
+    await t.operations.deny({ ...WHO, ids: [GEONET], uses: ["display"] });
+    t.ctx.importers = tryingRunner(new Map(), async () => {
+      await writeSituations(t.sql, GEONET, [situationDraft("late", {}, GEONET)]);
+    });
+    const result = await t.apply({ feeds: { [GEONET]: { retained: true } } });
+    expect(result.outcome).toBe("refused");
+    expect(blockersOf(result)[0]?.message).toContain("retained");
+    expect(await approvalOf(GEONET)).toMatchObject({ review: null });
   });
 });
 

@@ -5,7 +5,7 @@ import type { CredentialGap } from "../credentials/source.js";
 import type { AccountStanding } from "../instance/accounts.js";
 import type { Difference } from "../instance/difference.js";
 import type { FeedDetail, FeedView } from "../instance/feeds.js";
-import type { RetainedMaterial } from "../instance/material.js";
+import type { RetainedImpact, RetainedMaterial } from "../instance/material.js";
 import type {
   Blocker,
   FeedPreview,
@@ -65,7 +65,10 @@ export function reviewLines(description: ReviewDescription, gap?: CredentialGap)
     ...line("terms", [terms["termsUrl"], terms["revision"]].filter(Boolean).join(" revision ")),
     ...line("notice", terms["notice"] as string | undefined),
     ...line("rights", permissions.map(([use, grant]) => `${use} ${grant}`).join(", ")),
-    ...line("public API", terms["restricted"] ? "withholds its records" : "serves its records"),
+    ...line(
+      "public API",
+      terms["restricted"] ? "restricted by the declaration" : "permitted by the declaration",
+    ),
     ...line(
       "access",
       area
@@ -109,10 +112,14 @@ const HEADLINES: Record<FeedPreview["actions"][number], string> = {
 };
 
 /** One feed of a preview with everything its operator decides on. */
-function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
+function feedLines(feed: FeedPreview): string[] {
   const { interval, held, state_version: state } = feed;
+  const heading = (action: FeedPreview["actions"][number]) =>
+    action === "end" && held && feed.state === "not_selected"
+      ? "deselect, keep the restriction"
+      : HEADLINES[action];
   return [
-    `${feed.id}: ${feed.actions.map((action) => HEADLINES[action]).join(", ")}`,
+    `${feed.id}: ${feed.actions.map(heading).join(", ")}`,
     ...line("polled by", feed.role),
     ...line("review", feed.review),
     ...(feed.changes ?? []).flatMap(({ field, was, now }) =>
@@ -135,7 +142,7 @@ function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
       : []),
     ...(feed.description ? reviewLines(feed.description, feed.credentials) : []),
     ...line("waits", feed.credentials?.message),
-    ...(held ? heldLines(held, material) : []),
+    ...(held ? heldLines(held, feed.retained?.kept, feed.retained) : []),
   ];
 }
 
@@ -161,27 +168,39 @@ function outputLines({ kept, adds, removes, ends, peers, stored }: OutputsPrevie
   ];
 }
 
-function heldLines(held: HeldUse, material?: RetainedMaterial): string[] {
+function heldLines(held: HeldUse, material?: RetainedMaterial, impact?: RetainedImpact): string[] {
   const uses = [...held.uses, ...(held.shareAlike ? ["use without share-alike"] : [])].join(", ");
   return [
     ...line("held back", `${uses}: ${HOLD_REASONS[held.reason]}`),
+    ...line("since", held.since),
     ...(material
       ? [
           ...line(
             "kept here",
             `${material.features} features, ${material.situations} situations, ` +
-              `${material.offers} offers, ${material.readings} readings, ${material.rawFiles} raw files`,
-          ),
-          ...line(
-            "would show",
-            `those records again in the public API and exports, ${material.fused} fused readings` +
-              (material.subscriptions > 0
-                ? `, and a copy at each of ${material.subscriptions} subscribed peers`
-                : ""),
+              `${material.offers} offers, ${material.readings} latest readings, ${material.rawFiles} raw files, ${material.fused} fused readings`,
           ),
         ]
       : []),
-    ...line("restore", "only if its evidence covers this material as well: --retained <feed>"),
+    ...(impact
+      ? [
+          ...line("restore", `${uses} for stored material under the reviewed terms`),
+          ...line(
+            "policy",
+            "record counts before -> after approval, excluding raw files and fused readings",
+          ),
+          ...line("operator", `${impact.before.read} -> ${impact.after.read}`),
+          ...line("public", `${impact.before.share} -> ${impact.after.share}`),
+          ...line(
+            "copies",
+            `${impact.before.copy} -> ${impact.after.copy} for archives and federation`,
+          ),
+          ...line(
+            "limits",
+            "record rights, validity and peer grants still apply. Peer delivery is unknown.",
+          ),
+        ]
+      : line("restore", "only if its evidence covers this material as well: --retained <feed>")),
   ];
 }
 
@@ -230,7 +249,6 @@ const differenceLine = ({ part, feed, setting, was, now }: Difference): string =
 /** A preview in full, without how to apply it. */
 export function previewLines(
   preview: Preview,
-  material: ReadonlyMap<string, RetainedMaterial> = new Map(),
   options: { feeds: boolean } = { feeds: false },
 ): string[] {
   const { release, feeds, restricts, blockers, pin, capacity, differences, unchanged } = preview;
@@ -243,7 +261,7 @@ export function previewLines(
     ...(pin === undefined
       ? []
       : [`A newer image ${pin ? "leaves the release alone" : "installs its release"}.`, ""]),
-    ...feeds.flatMap((feed) => [...feedLines(feed, material.get(feed.id)), ""]),
+    ...feeds.flatMap((feed) => [...feedLines(feed), ""]),
     ...(restricts.length > 0
       ? [
           "Taken away first, and kept so even where the rest fails:",

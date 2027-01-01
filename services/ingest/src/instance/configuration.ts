@@ -26,6 +26,7 @@ type Sql = postgres.Sql | postgres.TransactionSql;
  */
 
 const FEED_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const retainedIdsSchema = z.array(z.string().regex(FEED_ID)).length(1);
 
 /** A day's feed can be made to come once a month; longer than that is switching it off. */
 const MAX_CADENCE_SEC = 31 * 86_400;
@@ -106,6 +107,12 @@ const feedChangeSchema = z.strictObject({
 
 export type FeedChange = z.infer<typeof feedChangeSchema>;
 
+const retainedEntries = (feeds: Record<string, FeedChange | null>) =>
+  Object.entries(feeds).filter(([, feed]) => feed?.retained);
+
+/** The one acknowledgement in a validated change, if any. */
+export const retainedFeed = (change: Change) => retainedEntries(change.feeds ?? {})[0]?.[0];
+
 const localFeedSchema = z.strictObject({
   domain: z.string().max(40),
   region: z.string().max(10),
@@ -124,7 +131,13 @@ const releaseChangeSchema = z.strictObject({
 export const changeSchema = z.strictObject({
   release: releaseChangeSchema.optional(),
   /** Selects, sets and approves feeds; null deselects one. */
-  feeds: z.record(z.string().regex(FEED_ID), feedChangeSchema.nullable()).optional(),
+  feeds: z
+    .record(z.string().regex(FEED_ID), feedChangeSchema.nullable())
+    .refine((feeds) => {
+      const entries = retainedEntries(feeds);
+      return entries.length <= 1 && entries[0]?.[1]?.approve !== false;
+    }, "only one feed may be approved for retained use")
+    .optional(),
   /** Defines feeds of the instance's own; null removes one. */
   local: z.record(z.string().regex(FEED_ID), localFeedSchema.nullable()).optional(),
   /** Declares what the instance may take up; null takes a limit back. */
@@ -199,22 +212,26 @@ export function changeTo(current: Configuration, file: ConfigurationFile): Chang
 }
 
 /**
- * The same change, whose reviews cover the material kept of `ids` as well: the one
- * thing that is added to it. Throws {@link InvalidChange} for a feed it does not approve.
+ * Bind the separate acknowledgement to one approval. Reject a second marker
+ * before merging the two request forms, even if they name the same feed.
  */
 export function retaining(change: Change, ids: readonly string[]): Change {
   if (ids.length === 0) return change;
-  const feeds = { ...change.feeds };
-  for (const id of ids) {
-    const feed = feeds[id];
-    if (feed == null || feed.approve === false) {
-      throw new InvalidChange(
-        `${id}: the change does not approve it, so nothing that is held back of it can be restored`,
-      );
-    }
-    feeds[id] = { ...feed, retained: true };
+  const [id] = ids;
+  if (
+    !id ||
+    !retainedIdsSchema.safeParse(ids).success ||
+    retainedEntries(change.feeds ?? {}).length
+  ) {
+    throw new InvalidChange("name one feed for retained use, once");
   }
-  return { ...change, feeds };
+  const feed = change.feeds?.[id];
+  if (feed == null || feed.approve === false) {
+    throw new InvalidChange(
+      `${id}: the change does not approve it, so nothing that is held back of it can be restored`,
+    );
+  }
+  return { ...change, feeds: { ...change.feeds, [id]: { ...feed, retained: true } } };
 }
 
 /** A change that cannot be made, whatever anyone approves. */

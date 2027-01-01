@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withheldExits } from "@openconditions/core";
 import { type FeedBlock, INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
 import { type ImporterArtifact, releaseContents, slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
@@ -39,12 +40,13 @@ import {
 import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
 import { type FeedStanding, outputsGranted, servesNothing } from "./consumers.js";
 import { configurationDifferences, type Difference } from "./difference.js";
+import { type RetainedImpact, retainedImpact } from "./material.js";
 
 /** What a change does to one feed. */
 type FeedAction =
   /** Its publisher may be contacted from now on, under the review shown. */
   | "approve"
-  /** Its approval ends; what is kept of it stays. */
+  /** Its approval or selection ends. What is kept of it stays. */
   | "end"
   /** It is selected and waits for a review. */
   | "wait"
@@ -87,6 +89,8 @@ export interface FeedPreview {
   changes?: ReviewChange[];
   /** What is held back of the material kept, which only `retained` restores. */
   held?: HeldUse;
+  /** Counts for the single approval of retained material, bound to this preview. */
+  retained?: RetainedImpact;
   /** What the feed has no credentials to go by for, by name; it waits for them without a request. */
   credentials?: CredentialGap;
   /** The seconds between polls, before and after, and how long its data then lapses in between. */
@@ -442,7 +446,7 @@ const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | un
   plan?.catalog.feeds.find((feed) => feed.id === id);
 
 function feedPreview(
-  { stored, kept, installed, standings }: Basis,
+  { stored, kept, installed, standings, inventory, configuration }: Basis,
   id: string,
   { before, plan, next, target, selection, unused }: Comparison,
 ): FeedPreview | undefined {
@@ -455,7 +459,10 @@ function feedPreview(
   const actions: FeedAction[] = [];
   if (approved && was?.review == null) actions.push("approve");
   else if (approved && was !== undefined && was.epoch !== now?.epoch) actions.push("approve");
-  if (!approved && was?.review != null) actions.push("end");
+  // A replacement file can drop a selected feed whose approval has already
+  // ended. Keep the restriction visible even though there is no review to end.
+  const dropped = decision?.held && !decision.requested && configuration.feeds.has(id);
+  if (!approved && (was?.review != null || dropped)) actions.push("end");
   if (!approved && decision?.requested) actions.push("wait");
   if (approved && was?.review != null) {
     if (now?.blocked && !was.blocked) actions.push("pause");
@@ -473,17 +480,29 @@ function feedPreview(
   const state = slot === undefined ? undefined : stateOf(target, slot);
   const held = kept.find(({ sourceId }) => sourceId === id);
   const reads = held && state && (actions.includes("replace") || installed === undefined);
+  const restoring = next.restoring?.id === id ? next.restoring : undefined;
+  const standing = stored.policies.get(id);
+  const hold = restoring?.restricted.policy.hold ?? decision?.held;
+  const review = restoring?.review ?? decision?.required;
+  const after = next.policies.get(id);
   return {
     id,
     actions,
     state: decision?.state ?? "unknown",
     role: selection.workerFeeds.has(id) ? "heavy" : "primary",
-    ...(shown && decision?.required ? { review: decision.required } : {}),
+    ...(shown && review ? { review } : {}),
     ...(shown && decision?.description ? { description: decision.description } : {}),
     ...(shown && was !== undefined && Object.keys(was.reviewed).length > 0
       ? { changes: reviewChanges(was.reviewed, decision?.description ?? {}) }
       : {}),
-    ...(decision?.held ? { held: decision.held } : {}),
+    ...(hold && standing
+      ? {
+          held: { ...hold, reason: standing.policy.reason, since: standing.since.toISOString() },
+        }
+      : {}),
+    ...(restoring && standing && after && inventory?.id === id
+      ? { retained: retainedImpact(inventory, standing.withheld, withheldExits(after.policy)) }
+      : {}),
     ...(unprovided ? { credentials: unprovided } : {}),
     ...(feed && approved ? intervalOf(feed, prior, was !== undefined) : {}),
     ...(feed ? outputsOf(feed, was?.review == null ? undefined : prior, standings?.get(id)) : {}),

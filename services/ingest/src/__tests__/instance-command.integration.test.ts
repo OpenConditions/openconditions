@@ -113,6 +113,52 @@ describe("instance", () => {
     expect((await instance("preview", "--approve", "xx-*")).err).toMatch(/matches no feed/);
   });
 
+  it("takes one literal retained feed, even when a pattern would match only one", async () => {
+    const file = join(directory, "retained.json");
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: "openconditions-configuration/1",
+        feeds: { [IRVE]: {}, "es-minetur-fuel": {} },
+      }),
+    );
+    for (const args of [
+      ["--retained", "*"],
+      ["--retained", "fr-irve-*"],
+      ["--retained", IRVE, "--retained", IRVE],
+      ["--retained", IRVE, "es-minetur-fuel"],
+      ["--file", file, "--retained", IRVE, "--retained", "es-minetur-fuel"],
+      ["--retained", IRVE, "--deselect", IRVE],
+    ]) {
+      const { code, err, out } = await instance("preview", ...args);
+      expect({ code, err, out: out.slice(0, 40) }, args.join(" ")).toMatchObject({
+        code: 2,
+        err: expect.stringMatching(/--retained/),
+        out: "",
+      });
+    }
+  });
+
+  it("preserves the restriction and compares retained outputs on the printed approval", async () => {
+    expect((await instance("deny", IRVE, "--use", "redistribute", "--reason", "check")).code).toBe(
+      0,
+    );
+    const waiting = await instance("preview", "--approve", IRVE);
+    expect(waiting.out).toContain("held back");
+    expect(waiting.out).not.toContain("kept here");
+    expect(waiting.out).not.toContain("+retained");
+    const { out } = await instance("preview", "--retained", IRVE);
+    expect(out).toMatch(/held back +redistribute: an operator denied it/);
+    expect(out).toMatch(/since +\d{4}-\d\d-\d\dT/);
+    expect(out).toMatch(/review +r1\.\d+\.[0-9a-f]{20}\+retained/);
+    expect(out).toContain("0 features, 0 situations");
+    expect(out).toContain("0 -> 0");
+    expect(out).not.toContain("subscribed peers");
+    const args = printed(out);
+    expect(args).toContain("--retained");
+    expect(await instance(...args)).toMatchObject({ code: 0 });
+  });
+
   it("imports a bundle, and runs its code only for who names the publisher and each digest", async () => {
     await instance(...printed((await instance("preview", "--approve", IRVE)).out));
     const { image } = await openInstance(db.sql, INSTANCE, SecretsKey.parse(TEST_SECRETS_KEY), env);

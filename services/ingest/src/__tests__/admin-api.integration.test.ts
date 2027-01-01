@@ -9,9 +9,12 @@ import {
   type TestDatabase,
 } from "@openconditions/test-database";
 import type { FastifyInstance, InjectOptions } from "fastify";
+import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ADMIN_ROUTES } from "../admin/routes.js";
 import { createAdminServer } from "../admin/server.js";
+import { registerApiRoutes } from "../api/routes.js";
+import { registerScope } from "../api/scope.js";
 import { openInstance } from "../instance/context.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
@@ -396,6 +399,93 @@ it("tells OpenMapX to discard cached answers after a single record is erased", a
   expect(after.restricted).toBe(after.revision);
 });
 
+it("shows a held feed through opt in, opt out and a fresh approval, with the same scope as the CLI", async () => {
+  const { app, id, db, cli } = await instance("repair.example.org");
+  const source = "fi-digitraffic-events";
+  const who = { actor: "admin", reason: "checked the licence" };
+  const post = (path: string, body: object) => call(app, id, "POST", path, { body });
+  const plain = { change: { feeds: { [source]: {} } } };
+  const repair = { ...plain, retained: [source] };
+  const preview = async (input: object) => {
+    const response = await post("/preview", input);
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json();
+  };
+  const apply = (input: object, { revision, digest }: { revision: number; digest: string }) =>
+    post("/apply", { ...input, ...who, expected: { revision, digest }, uncertainCost: true });
+  const reader = Fastify();
+  closing.push(() => reader.close());
+  registerScope(reader, OPERATOR);
+  registerApiRoutes(reader, db.sql, { registry });
+  const visible = async () =>
+    (await reader.inject({ url: `/situations?source=${source}` })).json().records.length;
+
+  expect((await apply(plain, await preview(plain))).json().outcome).toBe("committed");
+  await writeSituations(db.sql, source, [situationDraft("one", {}, source)]);
+  await writeSituations(db.sql, "nl-ndw-events", [situationDraft("other", {}, "nl-ndw-events")]);
+  expect(await visible()).toBe(1);
+  await post("/deny", { ...who, ids: [source], uses: ["redistribute"] });
+  expect(await visible()).toBe(0);
+  const [row] = await db.sql`SELECT effective_since FROM conditions.source WHERE id = ${source}`;
+  const held = {
+    uses: ["redistribute"],
+    reason: "operator",
+    since: row!["effective_since"].toISOString(),
+  };
+  const waiting = await preview(plain);
+  expect(waiting.feeds).toMatchObject([{ id: source, actions: ["wait"], held }]);
+  expect(waiting.feeds[0]).not.toHaveProperty("review");
+  expect(waiting.feeds[0]).not.toHaveProperty("retained");
+  const replacement = await preview({
+    configuration: { format: "openconditions-configuration/1", feeds: {} },
+  });
+  expect(replacement.feeds).toMatchObject([
+    { id: source, actions: ["end"], state: "not_selected", held },
+  ]);
+  expect(replacement.feeds[0]).not.toHaveProperty("review");
+  const consent = await preview(repair);
+  expect(consent.feeds).toMatchObject([
+    {
+      id: source,
+      actions: ["approve"],
+      held,
+      review: expect.stringMatching(/^r1\.\d+\.[0-9a-f]{20}\+retained$/),
+      retained: {
+        kept: { situations: 1, features: 0, offers: 0, readings: 0, rawFiles: 0, fused: 0 },
+        before: { read: 1, share: 0, copy: 0 },
+        after: { read: 1, share: 1, copy: 1 },
+      },
+    },
+  ]);
+  expect((await preview(plain)).digest).toBe(waiting.digest);
+  expect((await apply(plain, consent)).statusCode).toBe(409);
+  expect((await apply(repair, waiting)).statusCode).toBe(409);
+  const shown = await cli("preview", "--retained", source);
+  expect(JSON.parse(shown.out).feeds).toEqual(consent.feeds);
+
+  // A change in the material under review alone invalidates consent.
+  await writeSituations(db.sql, source, [
+    situationDraft("one", {}, source),
+    situationDraft("two", {}, source),
+  ]);
+  expect((await apply(repair, consent)).statusCode).toBe(409);
+  const fresh = await preview(repair);
+  expect(fresh.feeds[0].retained.after).toEqual({ read: 2, share: 2, copy: 2 });
+  expect(await visible()).toBe(0);
+  const accepted = (await apply(repair, fresh)).json();
+  expect(accepted.outcome).toBe("committed");
+  expect(accepted.review.feeds[0]).toMatchObject({
+    held,
+    review: fresh.feeds[0].review,
+    retained: fresh.feeds[0].retained,
+  });
+  expect(await visible()).toBe(2);
+  expect((await apply(repair, fresh)).json()).toEqual(accepted);
+  const mixed = { ...repair, change: fresh.change };
+  expect((await apply(mixed, fresh)).statusCode).toBe(400);
+  expect((await preview(repair)).unchanged).toBe(true);
+}, 60_000);
+
 describe("who may administer", () => {
   let a: Instance;
   let b: Instance;
@@ -564,6 +654,31 @@ describe("who may administer", () => {
       422,
       expect.stringContaining("the change does not approve it"),
     ]);
+  });
+
+  it("refuses bulk, repeated and mixed retained consent on preview and apply", async () => {
+    const feeds = { [IRVE]: {}, [FUEL]: {} };
+    const change = { feeds };
+    const configuration = { format: "openconditions-configuration/1", feeds };
+    const marked = { feeds: { ...feeds, [IRVE]: { retained: true } } };
+    for (const input of [
+      { change, retained: ["*"] },
+      { change, retained: [IRVE, FUEL] },
+      { change, retained: [IRVE, IRVE] },
+      { configuration, retained: [IRVE, FUEL] },
+      { configuration: { ...configuration, ...marked }, retained: [FUEL] },
+      { change: marked, retained: [FUEL] },
+      { change: marked, retained: [IRVE] },
+      { change: { feeds: { [IRVE]: { retained: true }, [FUEL]: { retained: true } } } },
+      { change: { feeds: { [IRVE]: { retained: true, approve: false } } } },
+    ]) {
+      const expected = { revision: 1, digest: "0".repeat(64) };
+      for (const path of ["/preview", "/apply"]) {
+        const body = path === "/preview" ? input : { ...input, ...who, expected };
+        const refused = await call(a.app, a.id, "POST", path, { body });
+        expect([400, 422], JSON.stringify(body)).toContain(refused.statusCode);
+      }
+    }
   });
 
   it("may send so much a minute, and guess far less", async () => {

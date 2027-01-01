@@ -1,9 +1,14 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { scheduleOf } from "../acquisition/execution.js";
-import { type FeedState, type HeldUse, planAcquisition } from "../acquisition/plan.js";
+import {
+  currentPolicies,
+  type FeedState,
+  type HeldUse,
+  planAcquisition,
+} from "../acquisition/plan.js";
 import type { ReviewChange, ReviewDescription } from "../acquisition/review.js";
-import { type Approval, policiesOf } from "../acquisition/stored.js";
+import type { Approval } from "../acquisition/stored.js";
 import { feedAccounts } from "../credentials/requirements.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { factsOf } from "../domains.js";
@@ -79,13 +84,18 @@ function views(ctx: InstanceContext, basis: Basis): Map<string, FeedDetail> {
     throw new InvalidChange(basis.unreadable ?? "no importer release is installed yet");
   }
   const selection = selectUnder(ctx, "primary", installed, configuration, basis);
-  const plan = planAcquisition(selection, stored.approvals, policiesOf(stored));
+  const plan = planAcquisition(
+    selection,
+    stored.approvals,
+    currentPolicies(selection.catalog, stored),
+  );
   const { feeds, disabled } = plan.catalog;
   return new Map(
     [...feeds, ...disabled]
       .sort((a, b) => (a.id < b.id ? -1 : 1))
       .map((feed): [string, FeedDetail] => {
         const decision = plan.decisions.get(feed.id);
+        const since = stored.policies.get(feed.id)?.since;
         const blocked = selection.blocked.get(feed.id);
         const gap = plan.unprovided.get(feed.id);
         return [
@@ -109,7 +119,9 @@ function views(ctx: InstanceContext, basis: Basis): Map<string, FeedDetail> {
             accounts: feedAccounts(feed),
             ...(gap ? { credentials: gap } : {}),
             ...(decision?.required ? { review: decision.required } : {}),
-            ...(decision?.held ? { held: decision.held } : {}),
+            ...(decision?.held
+              ? { held: { ...decision.held, ...(since ? { since: since.toISOString() } : {}) } }
+              : {}),
             ...(decision?.description ? { description: decision.description } : {}),
             ...(decision?.changes ? { changes: decision.changes } : {}),
           },

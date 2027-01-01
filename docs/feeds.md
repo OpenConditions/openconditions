@@ -73,7 +73,9 @@ The approval covers the licence and rights, the terms address, notices, publishe
 
 `instance status` lists a feed that stopped as `waits for a review`. Preview it again with `--approve` to see what changed, then apply. Going back to an older release does not bring an ended approval back.
 
-If the instance holds back a use of records it already has, for instance after a denial, the preview says so under `held back`. Approve such a feed with `--retained <feed>` only if your evidence covers the stored material as well.
+If the preview says `held back`, check which uses the instance withholds, why and since when. An ordinary approval leaves the restriction in place. If your evidence covers the stored material as well, run `instance preview --retained <feed>` with one exact feed ID. Patterns and repeated `--retained` options are refused.
+
+Look for a review ending in `+retained`. Compare how many stored records the feed's terms allow operators and the public to read before and after approval, and how many could go into archives or to peers. Individual records can still have restrictions or expire. The counts cannot tell you which peers will receive a copy. If you accept the change, run the printed apply command and check the feed with `instance status`.
 
 ### Keep the selection in a file
 
@@ -118,7 +120,7 @@ curl -fsS "$base/observations/latest?source=fi-fintraffic-flow&property=traffic.
 
 `acquisition` is `approved` for a feed the instance may contact. `review_required` means the feed is selected and its approval is missing, belongs to other terms or has ended. `paused`, `withdrawn` and `unused` feeds keep their approval and stand still, `withdrawn` because [its importer was withdrawn](importer-releases.md#when-a-release-is-withdrawn) and `unused` because [nothing you collect it for](capacity.md#collect-a-feed-for-routing-only) can use it. A `lastOutcome` of `held` means that the instance [has no room](capacity.md#when-space-runs-out). For a feed another process polls, `worker.credentials` tells you whether that process has its keys, while `missingCredentials` describes the primary.
 
-With the operator token, a feed that failed also has `lastError`, the text of its last failure. Each selected feed has a `review` with its terms and requests, the code of the review it needs and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` names the feeds that wait for your review and `selection.blocked` the ones that stand still. Approve them with the [`instance` command](#approve-feeds).
+With the operator token, a feed that failed also has `lastError`, the text of its last failure. A selected feed's `review` shows its terms, requests and what changed. Add `?review=<id>` to read it for a feed you have not selected. `selection.waiting` lists ordinary review codes. Feeds in `selection.held` need a [review of stored material](#when-a-feed-needs-another-review) and have no ordinary code. `selection.blocked` lists feeds that stand still.
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${OPENCONDITIONS_OPERATOR_TOKEN:?Set the operator token}" \
