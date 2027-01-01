@@ -54,7 +54,7 @@ Two holders, one after the other, check the key IDs, the thresholds and the publ
 ## Publish a release
 
 1. In a pull request, raise `sequence` in [`services/ingest/importer-release.json`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/importer-release.json) above the last published number. For each feed or slot removed since the last publication, add one `retirements` entry with `kind` (`feed` or `slot`), `id` and `reason`. Use the full slot key, such as `charging/irve`, for a reader or auxiliary operation. If you give a `replacement`, it must exist in the new release and have the same kind. Review and signing check the list even when the previous release was withdrawn. Merge it and wait for the full qualification of `main`.
-2. Run the [Importer release workflow](https://github.com/OpenConditions/openconditions/blob/main/.github/workflows/importer-release.yml) on `main` with `review`. The x64 and arm64 Linux jobs each build the release, check the feed IDs against the bundled catalogue and run the importer fixtures on the built packages. The workflow compares both builds. Check the Core patch and revisions, manifest digest, changed files and retirements in the summary.
+2. Run the [Importer release workflow](https://github.com/OpenConditions/openconditions/blob/main/.github/workflows/importer-release.yml) on `main` with `review`. Set `host` to the product tag of the installed Core you support. The workflow resolves the tag to a commit on the history of `main`. Two independent Linux x64 machines each build both native targets. The workflow compares every file, then tests the same release against the tagged host on Linux x64 and arm64. Check both test jobs and compare the host commit, Core patch and revisions, manifest digest, changed files and retirements in the summary.
 3. Compare the digest with a build of your own if you can. Use an x64 Linux machine, the same commit and `OPENCONDITIONS_SOURCE_COMMIT` set to its full SHA.
 
    ```bash
@@ -64,13 +64,16 @@ Two holders, one after the other, check the key IDs, the thresholds and the publ
      pnpm --filter @openconditions/ingest run importer-release build "$(mktemp -d)"
    ```
 
-4. Run the workflow with `publish` for the same commit. It builds and describes the release again and then waits. Approve the `importer-release` environment only if the digest is the one you reviewed.
+4. Run the workflow with `publish` for the same commit and product tag. It repeats the checks and waits for approval. Approve the `importer-release` environment only if the host commit and manifest digest match your review.
+5. Check the result on an empty instance with `instance check` and `instance preview --release staged`. [Record what was published](#record-a-publication).
 
-The signing job checks that digest again, signs and cannot write to the repository. Another job without a key verifies the bundle from the first root on, keeps it as an asset of the release `importers-<number>` and puts it on the `importers` branch. On an empty instance, confirm with `instance check` and `instance preview --release staged`. If a run stops in between, rerun its failed jobs. They continue with the bundle that was signed.
+Signing checks the manifest and the previous branch commit again. The signing job cannot write to the repository. A job without signing keys verifies the signed file from the first root and compares its contents with the second build. It updates the `importers` branch and creates the source tag `importers-<number>` together. The release is available to servers at that point. The job then uploads the same file to a draft release, compares the downloaded copy and publishes the archive.
 
-5. [Record what was published](#record-a-publication).
+If publication stops after signing, rerun the failed jobs of that run within seven days, before the artifacts expire. The retry checks the signed file, branch and tag before resuming the draft. If the retained file differs, stop and investigate. Never replace a numbered asset. If another publication changed the branch, review the new state before proceeding.
 
-Ship a service image from the same commit if the release needs a newer service. A server with an older one refuses it with an explanation.
+If a tag exists but the branch is missing, stop publication. Restore the last verified branch commit from your backup under the branch ruleset. Compare its bundle with your publication record and any later signed decisions before resuming. A numbered asset alone can omit renewals and withdrawals. Keep a backup of the current branch after each change.
+
+If the importers need a newer Core, release that product first. Use its tag for the review and publication.
 
 Raise `sequence` also before a product release if importers or feeds changed since the last published number. A server that installed the published release keeps it when an image brings other contents under the same number.
 
@@ -80,13 +83,30 @@ The workflow supports one Core line. For a new host patch, bump the version in `
 
 To support an earlier importer release on a new patch, add its `sequence`, exact manifest SHA-256 `digest` and new host `pair` to [`services/ingest/importer-pins.json`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/importer-pins.json). Use the same fields for `pair` as for one entry in `testedHosts`. Update every retained entry when the host changes. Both native CI jobs must pass with the archived bundles. An empty list means the patch accepts only releases that name it. A compatibility entry grants no approval and cannot undo a withdrawal.
 
+CI takes each release's test ledger and fixture files from its protected source tag. The feeds named in the tests must come from the archived catalogue. The tag must match the commit in the pinned manifest. Keep every supported tag and asset. Add fixtures for new formats in the same commit as the reader and record removed identities in `retirements`. A new format must also work on the tagged host. For example, an ordinary reader added after the product release has to load through an existing host template.
+
+## Prepare an older release for offline use
+
+For a restore that needs a particular digest in one file, get the [current branch bundle](importer-releases.md#get-a-release) and the numbered archive. Start from a current checkout of `main` with the project's reviewed public roots and publication record. Use absolute paths to both files and a new output path. For example, with release 12 and a transfer directory in `$transfer`, run
+
+```bash
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm turbo run build --filter=@openconditions/importer-contract... --filter=@openconditions/model...
+pnpm --silent --filter @openconditions/ingest run importer-release offline \
+  "$transfer/openconditions-importers.bundle" \
+  --archive "$transfer/openconditions-importers-12.bundle" \
+  --out "$transfer/restore-12.bundle"
+```
+
+The command needs no signing key. It checks the current signatures and publication record and takes only the exact manifest and contents still offered. It refuses a withdrawn part or a missing file. The result carries the current root history, expiry and withdrawals. Confirm the reported number, carry the new file to the server and compare the digest with the intended pin when importing or restoring. If the command refuses the archive, transfer the current branch bundle anyway so the server can learn of withdrawals.
+
 ## Record a publication
 
 Every publication and every withdrawal ends with a summary that holds the new content of `services/ingest/trust/published.json`. Compare its withdrawals and its version with what you meant to publish, then merge it in a pull request. To make the content yourself, run `tool record <bundle>` with the [published bundle](importer-releases.md#get-a-release). Until it is merged, the scheduled renewal fails and says that the version is not recorded.
 
 ## Renew the signatures
 
-The scheduled run signs the timestamp again twice a month. If it fails, servers keep polling, but after 60 days `instance check` refuses the expired bundle. Run the workflow with `refresh` after fixing the cause. The list of releases itself is valid for 400 days and is signed again by every publication or withdrawal.
+Twice a month the scheduled run renews the snapshot and timestamp on the `importers` branch. Numbered archives remain unchanged. If it fails, servers keep polling, but after 60 days `instance check` refuses the expired bundle. Run the workflow with `refresh` after fixing the cause. The list of releases itself is valid for 400 days and is signed again by every publication or withdrawal.
 
 ## Withdraw a release or an importer
 

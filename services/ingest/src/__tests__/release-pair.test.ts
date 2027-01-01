@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseRelease, UnsupportedRelease } from "@openconditions/importer-contract";
@@ -8,7 +8,12 @@ import { feedIdsOf, releaseCatalog } from "../releases/catalog.js";
 import { assertMatrix, readPins } from "../releases/host.js";
 import { HOST_SUPPORT, hostSupport } from "../releases/release.js";
 import { CATALOGUE } from "./helpers/instance.js";
-import { checkCatalogue, pinDirectory, qualificationRelease } from "./helpers/qualify.js";
+import {
+  checkCatalogue,
+  pinDirectory,
+  qualificationLedger,
+  qualificationRelease,
+} from "./helpers/qualify.js";
 import { memoryRelease, servedBy, TestPublisher } from "./helpers/releases.js";
 
 it("requalifies a pin by its exact manifest on one later patch, without qualifying a rebuild or another host", () => {
@@ -97,4 +102,32 @@ it("never falls back to checkout fixtures for an unknown or ambiguous release", 
   await expect(qualificationRelease({ OPENCONDITIONS_QUALIFY_RELEASE: "" })).rejects.toThrow(
     /name one/,
   );
+});
+
+it("requires the archived release's exact ledger revision, even for an otherwise valid archive", async ({
+  onTestFinished,
+}) => {
+  const release = memoryRelease(7, {
+    readers: [
+      { family: "charging/irve", code: Buffer.from("one"), slots: servedBy("charging/irve") },
+    ],
+  });
+  const root = await mkdtemp(join(tmpdir(), "oc-fixtures-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const fixtures = join(root, "services/ingest/src/__tests__/ledger");
+  await mkdir(fixtures, { recursive: true });
+  await writeFile(
+    join(fixtures, "ledger.ts"),
+    'export const SLOT_LEDGER = {"charging/irve":{kind:"features"}}; export const AUXILIARY_LEDGER={}; export const OTHER_DECODERS={};',
+  );
+  await writeFile(join(root, "revision"), "f".repeat(40));
+  const env = { OPENCONDITIONS_QUALIFY_PIN: "7", OPENCONDITIONS_QUALIFY_FIXTURES: root };
+  await expect(qualificationLedger(release, { OPENCONDITIONS_QUALIFY_PIN: "7" })).rejects.toThrow(
+    /fixtures/,
+  );
+  await expect(qualificationLedger(release, env)).rejects.toThrow(/revision/);
+  await writeFile(join(root, "revision"), "0".repeat(40));
+  const archive = await qualificationLedger(release, env);
+  expect(Object.keys(archive.SLOT_LEDGER)).toEqual(["charging/irve"]);
+  expect(Object.keys(archive.AUXILIARY_LEDGER)).toEqual([]);
 });

@@ -329,6 +329,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          # The protected tag of each supported pin supplies its ledger and fixtures.
+          fetch-depth: 0
           persist-credentials: false
 
       # The version, components and targets are those of importers/rust-toolchain.toml.
@@ -386,7 +388,9 @@ jobs:
             [[ "$sequence" =~ ^[1-9][0-9]{0,8}$ ]] || exit 1
             gh release download "importers-$sequence" --repo OpenConditions/openconditions \
               --pattern "openconditions-importers-$sequence.bundle" --output "$RUNNER_TEMP/pin-$sequence.bundle" < /dev/null
-            GH_TOKEN="" OPENCONDITIONS_QUALIFY_PIN="$sequence" \
+            fixtures="$RUNNER_TEMP/fixtures-$sequence"
+            bash scripts/importer-fixtures.sh "refs/tags/importers-$sequence" "$fixtures" < /dev/null
+            GH_TOKEN="" OPENCONDITIONS_QUALIFY_PIN="$sequence" OPENCONDITIONS_QUALIFY_FIXTURES="$fixtures" \
               pnpm exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts < /dev/null
           done < "$RUNNER_TEMP/sequences"
 

@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   artifactPath,
+  decodeJson,
   hostKey,
   releaseContents,
+  releaseManifestSchema,
   sha256Schema,
   type Withdrawal,
 } from "@openconditions/importer-contract";
@@ -32,6 +34,7 @@ const USAGE = `usage: publish-release build <directory>
        publish-release refresh --previous <bundle> --out <bundle>
        publish-release verify <bundle> [--release <directory>]
        publish-release record <bundle>
+       publish-release offline <current> --archive <numbered-bundle> --out <new-file>
        publish-release create-root --publisher <name> --version <n> --threshold <n>
                                    --root-key <public.pem>... --release-key <public.pem>
                                    --timestamp-key <public.pem> --out <root.json>
@@ -53,6 +56,7 @@ const parse = () =>
     options: {
       out: one,
       previous: one,
+      archive: one,
       release: one,
       reason: one,
       roots: one,
@@ -163,6 +167,45 @@ async function verify(path: string, roots: string, directory: string | undefined
   return [...lines, `holds release ${sequence} as it was reviewed`];
 }
 
+/**
+ * A restore may take just one file. Keep the current decision and all its roots,
+ * taking only the exact manifest and named content from a numbered archive.
+ * No signing key or importer code is involved.
+ */
+async function offline(current: Bundle, archive: Bundle, roots: string): Promise<Bundle> {
+  const trusted = await readRoots(roots);
+  assertPublished(current, trusted);
+  assertStands(current, await readRecord(roots));
+  const decision = await verifyTrust(trusted[0] as Buffer, [], current);
+  const releases = [...archive.targets].filter(([name]) => name.startsWith("releases/"));
+  const [entry] = releases;
+  if (!entry || releases.length !== 1) throw new Error("an archive must carry exactly one release");
+  const [name, bytes] = entry;
+  const sequence = Number(/^releases\/(\d+)\.json$/.exec(name)?.[1]);
+  const offered = decision.releases.get(sequence);
+  if (!offered) throw new Error(`the publisher no longer offers release ${sequence}`);
+  assertContent(name, bytes, offered);
+  const manifest = releaseManifestSchema.parse(decodeJson(bytes));
+  if (manifest.sequence !== sequence) throw new Error("archive sequence mismatch");
+  const withdrawn = new Set(decision.withdrawn.map(({ digest }) => digest));
+  if (withdrawn.has(offered.digest)) throw new Error(`release ${sequence} was withdrawn`);
+  const content = new Map<string, Buffer>();
+  for (const part of releaseContents(manifest)) {
+    if (withdrawn.has(part.digest)) throw new Error(`${part.path} was withdrawn`);
+    const data = archive.content.get(part.digest);
+    if (!data) throw new Error(`the archive lacks ${part.path}`);
+    assertContent(part.path, data, part);
+    content.set(part.digest, data);
+  }
+  const withdrawals = current.targets.get("withdrawals.json");
+  if (!withdrawals) throw new Error("the current bundle has no withdrawals");
+  const targets = new Map([
+    [name, bytes],
+    ["withdrawals.json", withdrawals],
+  ]);
+  return { metadata: current.metadata, targets, content };
+}
+
 async function run(): Promise<string[]> {
   const { values, positionals } = parse();
   const [command, subject] = positionals;
@@ -241,6 +284,13 @@ async function run(): Promise<string[]> {
     }
     case "verify":
       return verify(need(subject, "the bundle"), roots, values.release);
+    case "offline": {
+      const current = await readBundleFile(need(subject, "the current bundle"));
+      const archive = await readBundleFile(need(values.archive, "--archive"));
+      const transfer = await offline(current, archive, roots);
+      await writeFile(need(values.out, "--out"), await encodeBundle(transfer), { flag: "wx" });
+      return [`wrote ${values.out} with release ${manifestOf(transfer)?.sequence}`];
+    }
     case "record": {
       const path = need(subject, "the bundle");
       await verify(path, roots, undefined);

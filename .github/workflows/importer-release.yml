@@ -7,6 +7,10 @@ on:
         required: true
         type: choice
         options: [review, publish, withdraw, refresh]
+      host:
+        description: Product release tag of the installed Core to qualify (required for review and publish)
+        required: false
+        type: string
       digest:
         description: The digest to withdraw
         required: false
@@ -39,7 +43,8 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (inputs.operation == 'review' || inputs.operation == 'publish')
     name: build (${{ matrix.copy }})
-    runs-on: ${{ matrix.copy == 'second' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    # Cross-compile both targets twice on the same builder architecture.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       matrix:
@@ -83,6 +88,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      replaces: ${{ steps.published.outputs.commit }}
+      host: ${{ steps.host.outputs.commit }}
       digest: ${{ steps.describe.outputs.digest }}
       sequence: ${{ steps.describe.outputs.sequence }}
     steps:
@@ -90,6 +97,20 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
+      - name: Pin the released Core
+        id: host
+        env:
+          PRODUCT: ${{ inputs.host }}
+        run: |
+          if ! [[ "$PRODUCT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Name the product tag of the installed Core, such as v1.2.3." >&2
+            exit 1
+          fi
+          commit=$(git rev-parse --verify "refs/tags/$PRODUCT^{commit}")
+          git merge-base --is-ancestor "$commit" HEAD
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Qualify on product $PRODUCT ($commit)." >> "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -108,7 +129,15 @@ jobs:
           name: release-second
           path: ${{ runner.temp }}/second
       - name: Compare the two builds
-        run: diff --recursive "$RUNNER_TEMP/first" "$RUNNER_TEMP/second"
+        run: |
+          cd "$RUNNER_TEMP"
+          {
+            echo 'SHA-256 of both manifests and native targets'
+            echo '```text'
+            sha256sum {first,second}/release.json {first,second}/importers/*.linux-{x64,arm64}-static
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          diff --recursive first second
       - name: Fetch what is published
         id: published
         run: |
@@ -122,24 +151,83 @@ jobs:
             previous=(--previous "$RUNNER_TEMP/published.bundle" $ROTATED)
           fi
           pnpm --silent --filter @openconditions/ingest run importer-release \
-            describe "$RUNNER_TEMP/first" "${previous[@]}" | tee "$RUNNER_TEMP/description.txt"
+            describe "$RUNNER_TEMP/first" "${previous[@]}" > "$RUNNER_TEMP/description.txt"
+          cat "$RUNNER_TEMP/description.txt"
           { echo '```text'; cat "$RUNNER_TEMP/description.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           digest=$(sha256sum "$RUNNER_TEMP/first/release.json" | cut -d' ' -f1)
           sequence=$(jq -r .sequence "$RUNNER_TEMP/first/release.json")
           { echo "digest=$digest"; echo "sequence=$sequence"; } >> "$GITHUB_OUTPUT"
+  # Both CPUs exercise the very same x64-built files on Core from the product tag.
+  qualify:
+    needs: review
+    name: released Core (${{ matrix.cpu }})
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.review.outputs.host }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Build the host dependencies and its Linux launcher
+        env:
+          HOST: ${{ needs.review.outputs.host }}
+          CPU: ${{ matrix.cpu }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HOST"
+          test "$(node -p process.arch)" = "$CPU"
+          (cd importers && rustup toolchain install)
+          importers/build.sh "linux-$CPU-static"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm turbo run build --output-logs=errors-only --filter=@openconditions/ingest^...
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: candidate
+      - name: Bring only the test harness and fixtures to the host
+        run: |
+          tests=services/ingest/src/__tests__
+          cp "candidate/$tests/slot-ledger.test.ts" "$tests/"
+          cp "candidate/$tests/helpers/"{ledger-run,qualify}.ts "$tests/helpers/"
+          (cd candidate && bash scripts/importer-fixtures.sh "$GITHUB_SHA" "$RUNNER_TEMP/fixtures")
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-first
+          path: ${{ runner.temp }}/release
+      - name: Exercise the reviewed bytes
+        env:
+          OPENCONDITIONS_NATIVE_IMPORTERS: required
+          REVIEWED: ${{ needs.review.outputs.digest }}
+        run: |
+          actual=$(sha256sum "$RUNNER_TEMP/release/release.json")
+          test "${actual%% *}" = "$REVIEWED"
+          # The artifact download drops executable permissions.
+          chmod +x "$RUNNER_TEMP/release/importers/"*.linux-*-static
+          OPENCONDITIONS_QUALIFY_RELEASE="$RUNNER_TEMP/release" \
+            OPENCONDITIONS_QUALIFY_FIXTURES="$RUNNER_TEMP/fixtures" \
+            pnpm exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts
   # The only job with the release key. It builds no importer and cannot write to the repository.
   sign:
-    needs: review
+    needs: [review, qualify]
     if: >-
       !cancelled() && github.repository == 'OpenConditions/openconditions' && github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
-      ((inputs.operation == 'publish' && needs.review.result == 'success') ||
+      ((inputs.operation == 'publish' && needs.review.result == 'success' && needs.qualify.result == 'success') ||
       inputs.operation == 'withdraw')
     environment: importer-release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       replaces: ${{ steps.published.outputs.commit }}
+      signed: ${{ steps.signature.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,8 +256,16 @@ jobs:
         if: inputs.operation == 'publish'
         env:
           REVIEWED: ${{ needs.review.outputs.digest }}
-        run: echo "$REVIEWED  $RUNNER_TEMP/release/release.json" | sha256sum --check --strict
+          BEFORE: ${{ needs.review.outputs.replaces }}
+          CURRENT: ${{ steps.published.outputs.commit }}
+        run: |
+          if [ "$BEFORE" != "$CURRENT" ]; then
+            echo "The publication changed after review. Review again." >&2
+            exit 1
+          fi
+          echo "$REVIEWED  $RUNNER_TEMP/release/release.json" | sha256sum --check --strict
       - name: Sign
+        id: signature
         env:
           OPERATION: ${{ inputs.operation }}
           DIGEST: ${{ inputs.digest }}
@@ -188,6 +284,8 @@ jobs:
           fi
           pnpm --silent --filter @openconditions/ingest run importer-release \
             "${command[@]}" "${previous[@]}" --out "$RUNNER_TEMP/importers.bundle"
+          digest=$(sha256sum "$RUNNER_TEMP/importers.bundle" | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundle
@@ -206,6 +304,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       replaces: ${{ steps.published.outputs.commit }}
+      signed: ${{ steps.signature.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,12 +325,15 @@ jobs:
           commit=$(node scripts/importer-branch.mjs fetch "$RUNNER_TEMP/published.bundle")
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Sign
+        id: signature
         if: steps.published.outputs.commit != ''
         env:
           IMPORTER_TIMESTAMP_KEY: ${{ secrets.IMPORTER_TIMESTAMP_KEY }}
         run: |
           pnpm --silent --filter @openconditions/ingest run importer-release \
             refresh --previous "$RUNNER_TEMP/published.bundle" --out "$RUNNER_TEMP/importers.bundle"
+          digest=$(sha256sum "$RUNNER_TEMP/importers.bundle" | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - if: steps.published.outputs.commit != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -274,12 +376,26 @@ jobs:
           name: release-second
           path: ${{ runner.temp }}/release
       - name: Verify it
+        env:
+          SIGNED: ${{ needs.sign.outputs.signed || needs.refresh.outputs.signed }}
         run: |
+          actual=$(sha256sum "$RUNNER_TEMP/bundle/importers.bundle")
+          test "${actual%% *}" = "$SIGNED"
           release=()
           if [ -d "$RUNNER_TEMP/release" ]; then release=(--release "$RUNNER_TEMP/release"); fi
           pnpm --silent --filter @openconditions/ingest run importer-release \
             verify "$RUNNER_TEMP/bundle/importers.bundle" "${release[@]}"
-      # An asset nobody can replace, to carry to a server that is offline.
+      - name: Publish it to every server
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLACES: ${{ needs.sign.outputs.replaces || needs.refresh.outputs.replaces }}
+          SEQUENCE: ${{ needs.review.outputs.sequence }}
+        run: |
+          gh auth setup-git
+          tag=()
+          if [ -n "$SEQUENCE" ]; then tag=("$SEQUENCE" "$GITHUB_SHA"); fi
+          node scripts/importer-branch.mjs push "$RUNNER_TEMP/bundle/importers.bundle" "$REPLACES" "${tag[@]}"
+      # The branch and tag are already visible together. Resume only this exact archive.
       - name: Keep the release
         if: inputs.operation == 'publish'
         env:
@@ -287,22 +403,25 @@ jobs:
           SEQUENCE: ${{ needs.review.outputs.sequence }}
           DIGEST: ${{ needs.review.outputs.digest }}
         run: |
-          asset="$RUNNER_TEMP/openconditions-importers-$SEQUENCE.bundle"
+          tag="importers-$SEQUENCE"
+          name="openconditions-importers-$SEQUENCE.bundle"
+          asset="$RUNNER_TEMP/$name"
           cp "$RUNNER_TEMP/bundle/importers.bundle" "$asset"
-          if gh release view "importers-$SEQUENCE" > /dev/null 2>&1; then
-            gh release download "importers-$SEQUENCE" --pattern '*.bundle' --output "$RUNNER_TEMP/kept"
-            cmp "$RUNNER_TEMP/kept" "$asset"
-          else
-            gh release create "importers-$SEQUENCE" "$asset" --target "$GITHUB_SHA" --latest=false \
+          if ! state=$(gh release view "$tag" --json isDraft,assets); then
+            gh release create "$tag" --verify-tag --draft --latest=false \
               --title "Importers $SEQUENCE" --notes "Release manifest \`$DIGEST\`."
+            state=$(gh release view "$tag" --json isDraft,assets)
           fi
-      - name: Publish it to every server
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPLACES: ${{ needs.sign.outputs.replaces || needs.refresh.outputs.replaces }}
-        run: |
-          gh auth setup-git
-          node scripts/importer-branch.mjs push "$RUNNER_TEMP/bundle/importers.bundle" "$REPLACES"
+          if jq -e '.isDraft and (.assets | length == 0)' <<< "$state" > /dev/null; then
+            gh release upload "$tag" "$asset"
+          else
+            jq -e --arg name "$name" '[.assets[].name] == [$name]' <<< "$state" > /dev/null
+          fi
+          gh release download "$tag" --pattern "$name" --output "$RUNNER_TEMP/kept"
+          cmp "$RUNNER_TEMP/kept" "$asset"
+          if jq -e '.isDraft' <<< "$state" > /dev/null; then
+            gh release edit "$tag" --draft=false --latest=false
+          fi
       # Until it is on record, no renewal signs it again.
       - name: Say what to record
         if: needs.sign.result == 'success'

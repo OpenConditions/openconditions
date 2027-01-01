@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { testDirectory } from "./test-directory.js";
@@ -9,8 +9,13 @@ interface Step {
   name?: string;
   run?: string;
   uses?: string;
+  with?: Record<string, unknown>;
 }
 interface Job {
+  "runs-on"?: string;
+  needs?: string | string[];
+  if?: string;
+  strategy?: { matrix: Record<string, string[]> };
   environment?: string;
   permissions?: Record<string, string>;
   steps: Step[];
@@ -31,7 +36,10 @@ function runStep(
   const program = join(temp, opts.program);
   writeFileSync(program, `#!/bin/sh\n${opts.script}\n`);
   chmodSync(program, 0o755);
-  for (const file of opts.files ?? []) writeFileSync(join(temp, file), "");
+  for (const file of opts.files ?? []) {
+    mkdirSync(dirname(join(temp, file)), { recursive: true });
+    writeFileSync(join(temp, file), "");
+  }
   const output = join(temp, "output");
   writeFileSync(output, "");
   const step = workflow.jobs[job]?.steps.find((entry) => entry.name === name);
@@ -93,8 +101,8 @@ describe("the importer release workflow", () => {
     const names = workflow.jobs.publish?.steps.flatMap(({ name }) => name ?? []);
     expect(names?.slice(-4)).toEqual([
       "Verify it",
-      "Keep the release",
       "Publish it to every server",
+      "Keep the release",
       "Say what to record",
     ]);
     const summary = runStep("publish", "Say what to record", {
@@ -112,7 +120,7 @@ describe("the importer release workflow", () => {
         env,
         files,
         program: "pnpm",
-        script: `shift 5; for arg in "$@"; do printf '[%s]' "$arg"; done`,
+        script: `touch "$RUNNER_TEMP/importers.bundle"; shift 5; for arg in "$@"; do printf '[%s]' "$arg"; done`,
       }).stdout;
     const out = "[--out][$TEMP/importers.bundle]";
     const previous = "[--previous][$TEMP/published.bundle]";
@@ -149,22 +157,63 @@ it("reruns each supported archive on a patch and stops on a failed qualification
   const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as { jobs: { native: Job } };
   const script = ci.jobs.native.steps.find((s) => s.name === "Qualify supported importer pins")!
     .run!;
-  const temp = testDirectory("importer-pins-");
-  const run = (fail: string) =>
-    spawnSync(
+  const run = (fail: string) => {
+    const temp = testDirectory("importer-pins-");
+    const env = {
+      PATH: process.env.PATH,
+      RUNNER_TEMP: temp,
+      FAIL: fail,
+      HOME: temp,
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: temp, env });
+    git("init", "-q");
+    mkdirSync(join(temp, "scripts"));
+    copyFileSync("scripts/importer-fixtures.sh", join(temp, "scripts/importer-fixtures.sh"));
+    for (const sequence of [8, 10, 11]) {
+      for (const path of [
+        "services/ingest/src/__tests__/ledger/ledger.ts",
+        "packages/roads/src/__tests__/fixtures/fixture.json",
+      ]) {
+        mkdirSync(join(temp, dirname(path)), { recursive: true });
+        writeFileSync(join(temp, path), String(sequence));
+      }
+      git("add", "services", "packages");
+      git(
+        "-c",
+        "user.name=Tests",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "-qm",
+        String(sequence),
+      );
+      git("tag", `importers-${sequence}`);
+    }
+    return spawnSync(
       "bash",
       [
         "-ec",
         `
    jq() { printf '8\\n10\\n11\\n'; }
    gh() { echo "$1 $2 $3"; }
-   pnpm() { echo "$OPENCONDITIONS_QUALIFY_PIN $*"; [ "$OPENCONDITIONS_QUALIFY_PIN" != "$FAIL" ]; }
+   pnpm() {
+     echo "$OPENCONDITIONS_QUALIFY_PIN $*"
+     local fixtures="$OPENCONDITIONS_QUALIFY_FIXTURES"
+     test "$(cat "$fixtures/revision")" = "$(git rev-parse "importers-$OPENCONDITIONS_QUALIFY_PIN")"
+     test "$(cat "$fixtures/services/ingest/src/__tests__/ledger/ledger.ts")" = "$OPENCONDITIONS_QUALIFY_PIN"
+     test "$(cat "$fixtures/packages/roads/src/__tests__/fixtures/fixture.json")" = "$OPENCONDITIONS_QUALIFY_PIN"
+     [ "$OPENCONDITIONS_QUALIFY_PIN" != "$FAIL" ]
+   }
    ${script}`,
       ],
-      { env: { PATH: process.env.PATH, RUNNER_TEMP: temp, FAIL: fail }, encoding: "utf8" },
+      { cwd: temp, env, encoding: "utf8" },
     );
-  expect(run("10").status).not.toBe(0);
-  expect(run("10").stdout).not.toContain("importers-11");
+  };
+  const failed = run("10");
+  expect(failed.status).not.toBe(0);
+  expect(failed.stdout).toContain("release download importers-10");
+  expect(failed.stdout).not.toContain("importers-11");
   const all = run("");
   expect(all.status).toBe(0);
   for (const sequence of [8, 10, 11]) {
@@ -173,4 +222,125 @@ it("reruns each supported archive on a patch and stops on a failed qualification
       `${sequence} exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts`,
     );
   }
+});
+
+it("binds the approval to the observed predecessor, including the empty first one", () => {
+  const check = (before: string, current: string) =>
+    runStep("sign", "Hold it to what was reviewed", {
+      program: "sha256sum",
+      script: "exit 0",
+      env: { BEFORE: before, CURRENT: current },
+    }).status;
+  expect(check("", "")).toBe(0);
+  expect(check("a", "a")).toBe(0);
+  expect(check("", "b")).not.toBe(0);
+  expect(check("a", "")).not.toBe(0);
+  expect(check("a", "b")).not.toBe(0);
+});
+
+it("checks the exact signed file again before any publication", () => {
+  const digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  const verify = (hash: string) =>
+    runStep("publish", "Verify it", {
+      program: "pnpm",
+      script: "exit 0",
+      files: ["bundle/importers.bundle"],
+      env: { SIGNED: hash },
+    }).status;
+  expect(verify(digest)).toBe(0);
+  expect(verify("b".repeat(64))).not.toBe(0);
+});
+
+it("compares independent x64 builds, then gates signing on the same release running on both CPUs of a pinned host", () => {
+  const { build, review, qualify, sign } = workflow.jobs;
+  expect(build?.["runs-on"]).toBe("ubuntu-24.04");
+  expect(build?.strategy?.matrix.copy).toEqual(["first", "second"]);
+  expect(review?.needs).toBe("build");
+  expect(qualify?.needs).toBe("review");
+  expect(qualify?.strategy?.matrix.cpu).toEqual(["x64", "arm64"]);
+  expect(qualify?.["runs-on"]).toContain("ubuntu-24.04-arm");
+  expect(
+    qualify?.steps.find((s) => s.uses?.startsWith("actions/download-artifact"))?.with?.name,
+  ).toBe("release-first");
+  expect(qualify?.steps.find((s) => s.uses?.startsWith("actions/checkout"))?.with?.ref).toBe(
+    `\${{ needs.review.outputs.host }}`,
+  );
+  expect(sign?.needs).toContain("qualify");
+  expect(sign?.if).toContain("needs.qualify.result == 'success'");
+  const run = (digest: string) =>
+    runStep("qualify", "Exercise the reviewed bytes", {
+      program: "pnpm",
+      script: 'echo "$OPENCONDITIONS_QUALIFY_RELEASE $OPENCONDITIONS_QUALIFY_FIXTURES"; exit 7',
+      files: ["release/release.json", "release/importers/reader.linux-x64-static"],
+      env: { REVIEWED: digest },
+    });
+  const result = run("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  expect(result.stdout).toContain("$TEMP/release $TEMP/fixtures");
+  expect(result.status).toBe(7);
+  expect(run("b".repeat(64)).stdout).not.toContain("$TEMP/release $TEMP/fixtures");
+});
+
+it("resolves the selected product tag to its immutable ancestor before running any host code", () => {
+  const cwd = testDirectory("importer-host-");
+  const env = {
+    PATH: process.env.PATH,
+    HOME: cwd,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GITHUB_OUTPUT: "output",
+    GITHUB_STEP_SUMMARY: "summary",
+  };
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  const commit = () =>
+    git(
+      "-c",
+      "user.name=Tests",
+      "-c",
+      "user.email=test@example.test",
+      "commit",
+      "-qm",
+      "Source",
+      "--allow-empty",
+    );
+  git("init", "-q");
+  commit();
+  const tagged = git("rev-parse", "HEAD");
+  git("tag", "v1.2.3");
+  commit();
+  const script = workflow.jobs.review!.steps.find(({ name }) => name === "Pin the released Core")!
+    .run!;
+  const run = (product: string) =>
+    spawnSync("bash", ["-ec", script], { cwd, env: { ...env, PRODUCT: product } });
+  for (const ref of ["", "HEAD", "main", tagged, "v1.2.4"]) expect(run(ref).status).not.toBe(0);
+  expect(run("v1.2.3").status).toBe(0);
+  expect(readFileSync(join(cwd, "output"), "utf8")).toBe(`commit=${tagged}\n`);
+});
+
+it("reports both builds by target and stops on changed native bytes even with the same manifest", () => {
+  const cwd = testDirectory("importer-agree-");
+  const summary = join(cwd, "summary");
+  const env = { PATH: process.env.PATH, RUNNER_TEMP: cwd, GITHUB_STEP_SUMMARY: summary };
+  const script = workflow.jobs.review!.steps.find(({ name }) => name === "Compare the two builds")!
+    .run!;
+  for (const build of ["first", "second"]) {
+    mkdirSync(join(cwd, build, "importers"), { recursive: true });
+    writeFileSync(join(cwd, build, "release.json"), "same");
+    writeFileSync(join(cwd, build, "importers", "reader.linux-x64-static"), "other target");
+    writeFileSync(join(cwd, build, "importers", "reader.linux-arm64-static"), "agreed");
+  }
+  const run = () => spawnSync("bash", ["-ec", script], { cwd, env });
+  expect(run().status).toBe(0);
+  const report = readFileSync(summary, "utf8");
+  for (const name of [
+    "release.json",
+    "importers/reader.linux-arm64-static",
+    "importers/reader.linux-x64-static",
+  ]) {
+    const hashes = report.split("\n").filter((line) => line.endsWith(`/${name}`));
+    expect(hashes).toHaveLength(2);
+    expect(hashes[0]).toContain(`first/${name}`);
+    expect(hashes[1]).toBe(hashes[0]?.replace("first/", "second/"));
+  }
+  writeFileSync(join(cwd, "second", "importers", "reader.linux-arm64-static"), "another CPU");
+  expect(run().status).not.toBe(0);
 });
