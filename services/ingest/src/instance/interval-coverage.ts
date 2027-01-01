@@ -84,7 +84,9 @@ export async function withIntervalCoverage(
       FROM starts s LEFT JOIN conditions.source_evidence e ON e.source = s.id
      ORDER BY s.id, s.part`;
   const byFeed = new Map<string, IntervalCoverage[]>();
-  for (const { id, part, deadline, earliest, checked } of rows) {
+  for (const { id, part, deadline: counted, earliest, checked } of rows) {
+    // Nobody ever answered for a part that lapsed in 1970.
+    const deadline = counted && counted.getTime() > Date.parse("2000-01-01") ? counted : null;
     const from = earliest && earliest < checked ? checked : earliest;
     const gap = deadline && from && deadline > checked ? from.getTime() - deadline.getTime() : 0;
     const coverage = byFeed.get(id) ?? [];

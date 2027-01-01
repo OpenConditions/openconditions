@@ -366,11 +366,18 @@ describe("what one poll makes of a source's parts", () => {
   });
 
   it("remembers a register that answered before the states ever did", async () => {
-    const answered = (main: boolean) => ({ readings: { status: !main }, records: { main } });
+    const answered = (main: boolean) => ({
+      readings: { status: !main },
+      offers: { main },
+      records: { main },
+    });
     await poll({ ...register, answered: answered(true) });
-    expect(await standing(db.sql, SOURCE)).toBeUndefined();
+    // It stands by its own acceptance. How things are nobody has said yet.
+    const alone = await standing(db.sql, SOURCE);
+    expect(alone).toMatchObject({ offers: 2880, records: 2880 });
+    expect(alone.readings).toBeLessThan(0);
     await poll({ answered: answered(false) });
-    expect(await standing(db.sql, SOURCE)).toMatchObject({ readings: 30, records: 2880 });
+    expect(await standing(db.sql, SOURCE)).toEqual({ readings: 30, offers: 2880, records: 2880 });
   });
 
   it("renews no part the sweep ended until it is published again", async () => {
