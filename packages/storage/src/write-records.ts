@@ -17,6 +17,7 @@ import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { confirmSource, publishSources, type SourcePublication } from "./publication.js";
 import { type Deadline, endRecords, moveDeadlines, upsertRecords } from "./published-rows.js";
 import { ERASURE_REASON, type RecordChange } from "./record-events.js";
+import { foreignDraft } from "./record-ownership.js";
 import { componentRows, effectRows, expiryOf, relationRows, rowOf } from "./record-rows.js";
 import { stepTimer } from "./steps.js";
 import {
@@ -473,18 +474,12 @@ async function writeClass(
   for (const draft of byId.values()) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
     const id = typeof draft["id"] === "string" ? draft["id"] : undefined;
-    const owner = (draft["provenance"] as Rec | undefined)?.["sourceId"];
-    if (draft["class"] !== cls || owner !== sourceId) {
+    const foreign = foreignDraft(draft, cls, sourceId, ctx.instanceId);
+    if (foreign !== undefined) {
       summary.rejected.push({
         class: cls,
         id,
-        issues: [
-          {
-            path: [],
-            code: "custom",
-            message: `a ${cls} draft of source ${sourceId} is expected`,
-          },
-        ],
+        issues: [{ path: [], code: "custom", message: foreign }],
       });
       continue;
     }
@@ -519,7 +514,7 @@ async function writeClass(
 
   await moveDeadlines(publication, sourceId, cls, expiryMoved.map(deadlineOf));
   const changedIds = sealed.filter((s) => s.prev && !s.prev.tombstoned).map((s) => s.record["id"]);
-  const previous = await loadRecords(tx, cls, changedIds as string[]);
+  const previous = await loadRecords(tx, sourceId, cls, changedIds as string[]);
   const revisions: Rec[] = [];
   for (const { record, prev } of sealed) {
     const id = record["id"] as string;
@@ -570,13 +565,19 @@ export function revisionRow(
   };
 }
 
-/** Stored records by id, ended ones too, each with its evidence when it has some. */
-export async function loadRecords(tx: Sql, cls: RevisionedClass, ids: readonly string[]) {
+/** Stored records of a source by id, ended ones too, each with its evidence when it has some. */
+export async function loadRecords(
+  tx: Sql,
+  sourceId: string,
+  cls: RevisionedClass,
+  ids: readonly string[],
+) {
   if (ids.length === 0) return new Map<string, Rec>();
   const record = cls === "situation" ? "conditions.federation_situation_snapshot(r)" : "r.record";
   const rows = await tx.unsafe<{ id: string; record: Rec }[]>(
-    `SELECT r.id, ${record} AS record FROM conditions.${cls} r WHERE r.id = ANY($1::text[])`,
-    [ids as string[]],
+    `SELECT r.id, ${record} AS record FROM conditions.${cls} r
+      WHERE r.id = ANY($1::text[]) AND r.source_id = $2`,
+    [ids as string[], sourceId],
   );
   return new Map(rows.map((r) => [r.id, r.record]));
 }
@@ -743,7 +744,7 @@ function erasedStub(record: Rec): Rec {
  * Tombstones stored records of one source: a new revision whose record carries the
  * tombstone (content unchanged, so the content hash stays), the row marked,
  * and the effect and relation rows removed so nothing joins a record that no
- * longer exists. A feature keeps its component rows for its history.
+ * longer exists. Ids of another source's records are left alone. A feature keeps its component rows for its history.
  *
  * An erasure (`rights_revoked`) also removes the record's revision history
  * and its earlier events: the erased content must not outlive the erasure
@@ -761,7 +762,9 @@ export async function tombstoneRecords(
 ): Promise<void> {
   if (ids.length === 0) return;
   const { tx } = publication;
-  const previous = await loadRecords(tx, cls, ids);
+  const previous = await loadRecords(tx, sourceId, cls, ids);
+  ids = [...previous.keys()];
+  if (ids.length === 0) return;
   const erased = reason === ERASURE_REASON;
   const revisions: Rec[] = [];
   const bindings: { id: string; revision: number }[] = [];

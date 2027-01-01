@@ -82,6 +82,8 @@ export interface BulkClauses {
   conflict?: string;
   /** Further assignments of an update, after its columns. */
   set?: string;
+  /** What a row an update finds by its key, aliased `t`, must be like besides. */
+  where?: string;
   /** What comes back of each row written, comma separated. */
   returning?: string;
 }
@@ -130,7 +132,7 @@ export async function updateIn<R extends Record<string, unknown> = Record<string
   key: ColumnSpec,
   columns: readonly ColumnSpec[],
   rows: readonly Record<string, unknown>[],
-  { constants = {}, set = "", returning = "" }: BulkClauses = {},
+  { constants = {}, set = "", where = "", returning = "" }: BulkClauses = {},
 ): Promise<Written<R>> {
   const all = [key, ...columns];
   const assignments = [
@@ -151,7 +153,7 @@ export async function updateIn<R extends Record<string, unknown> = Record<string
     const result = await sql.unsafe<R[]>(
       `UPDATE conditions.${table} t SET ${assignments}
          FROM jsonb_to_recordset($1::text::jsonb) AS r(${defs})
-        WHERE t.${key.name} = r.${key.name}
+        WHERE t.${key.name} = r.${key.name} ${where === "" ? "" : `AND ${where}`}
        ${back ? `RETURNING ${back}` : ""}`,
       [JSON.stringify(batch)],
     );

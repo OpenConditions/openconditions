@@ -20,6 +20,9 @@ import type { SourcePublication } from "./publication.js";
 
 type Rec = Record<string, unknown>;
 
+/** A source id as an SQL literal. */
+const literal = (sourceId: string) => `'${sourceId.replaceAll("'", "''")}'`;
+
 /** The columns a change stamps, all three on a new row. */
 const stamps = (version: number) => ({
   publication_version: version,
@@ -40,7 +43,19 @@ const recordSelection = (row: string) =>
 const reselected = (table: string, version: number, changed: string) =>
   `selection_version = CASE WHEN ${changed} THEN ${version} ELSE ${table}.selection_version END`;
 
-/** Inserts or replaces whole records of one source and class. */
+/**
+ * Refuses a write that met a row of another source, whatever the drafts said of
+ * themselves: nothing of the transaction stays.
+ */
+function assertOwn(written: { count: number }, rows: number, table: string, sourceId: string) {
+  if (written.count !== rows) {
+    throw new Error(
+      `${rows - written.count} ${table} row(s) written for ${sourceId} are another source's`,
+    );
+  }
+}
+
+/** Inserts or replaces whole records of one source and class, and never one of another source. */
 export async function upsertRecords(
   publication: SourcePublication,
   sourceId: string,
@@ -50,13 +65,15 @@ export async function upsertRecords(
 ): Promise<void> {
   if (rows.length === 0) return;
   const moved = `${recordSelection(cls)} IS DISTINCT FROM ${recordSelection("excluded")}`;
-  await publication.write(sourceId, (version) =>
+  const written = await publication.write(sourceId, (version) =>
     insertInto(publication.tx, cls, columns, rows, {
       constants: stamps(version),
       conflict: `${upsertClause(["id"], columns)}, publication_version = ${version},
-        ${reselected(cls, version, moved)}`,
+        ${reselected(cls, version, moved)}
+        WHERE ${cls}.source_id = excluded.source_id`,
     }),
   );
+  assertOwn(written, rows.length, cls, sourceId);
 }
 
 const TOMBSTONE_COLUMNS: ColumnSpec[] = [
@@ -76,12 +93,14 @@ export async function endRecords(
   erased: boolean,
 ): Promise<void> {
   if (rows.length === 0) return;
-  await publication.write(sourceId, (version) =>
+  const written = await publication.write(sourceId, (version) =>
     updateIn(publication.tx, cls, { name: "id", type: "text" }, TOMBSTONE_COLUMNS, rows, {
       constants: { publication_version: version, selection_version: version },
+      where: `t.source_id = ${literal(sourceId)}`,
       ...(erased ? { set: "geom = NULL" } : {}),
     }),
   );
+  assertOwn(written, rows.length, cls, sourceId);
 }
 
 /** A record or series and the instant it now lapses at, null for never. */
@@ -120,10 +139,10 @@ export async function moveDeadlines(
                 deadline_version = ${version}
            FROM (SELECT x.key, x.expires_at::timestamptz AS expires_at, x.expires_at AS expires_text
                    FROM jsonb_to_recordset($1::text::jsonb) AS x(key ${type}, expires_at text)) n
-          WHERE r.${key} = n.key
+          WHERE r.${key} = n.key AND r.source_id = $2
             AND (r.expires_at IS DISTINCT FROM n.expires_at
               OR r.${json} #>> '{freshness,expiresAt}' IS DISTINCT FROM n.expires_text)`,
-        [JSON.stringify(batch.map((d) => ({ key: d.key, expires_at: d.expiresAt })))],
+        [JSON.stringify(batch.map((d) => ({ key: d.key, expires_at: d.expiresAt }))), sourceId],
       );
       count += moved.count;
     }
@@ -227,6 +246,7 @@ export function updateSeries<R extends Rec>(
   return publication.write(sourceId, (version) =>
     updateIn<R>(publication.tx, "observation_latest", SERIES_ID, columns, rows, {
       constants: { publication_version: version },
+      where: `t.source_id = ${literal(sourceId)}`,
       returning,
     }),
   );

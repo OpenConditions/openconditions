@@ -18,6 +18,7 @@ import { SERIES_PER_SLICE, writeSeries } from "./observation-series-write.js";
 import { writeTransient } from "./observation-transient.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import type { SourcePublication } from "./publication.js";
+import { foreignDraft } from "./record-ownership.js";
 import { stepTimer } from "./steps.js";
 import type { Rejection } from "./write-records.js";
 
@@ -82,9 +83,8 @@ export async function writeObservationsIn(
     if (++handled % RECORDS_PER_TURN === 0) await pause();
     const id = typeof input["id"] === "string" ? input["id"] : undefined;
     try {
-      if ((input["provenance"] as Rec | undefined)?.["sourceId"] !== sourceId) {
-        throw new TypeError(`an observation draft of source ${sourceId} is expected`);
-      }
+      const foreign = foreignDraft(input, "observation", sourceId, ctx.instanceId);
+      if (foreign !== undefined) throw new TypeError(foreign);
       // Its source's polling, read with it, is how long such a reading holds.
       const draft =
         input["validUntil"] !== undefined && validWhilePolled(ctx.registry, input)

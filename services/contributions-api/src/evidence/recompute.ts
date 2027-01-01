@@ -56,7 +56,9 @@ export async function recomputeEvidence(
   now: string,
 ): Promise<EvidenceResult | null> {
   const { tx } = publication;
-  const before = (await loadRecords(tx, "situation", [situationId])).get(situationId);
+  const before = (await loadRecords(tx, CROWD_SOURCE_ID, "situation", [situationId])).get(
+    situationId,
+  );
   if (before === undefined || originOf(before) !== "crowd") return null;
   const rules = crowdRulesFor(registry, {
     class: "situation",

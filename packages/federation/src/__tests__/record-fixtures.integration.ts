@@ -296,7 +296,8 @@ export async function setEvidence(
     corroborations,
   };
   await publishSources(sql, [CROWD_SOURCE_ID], async (publication) => {
-    const load = async () => (await loadRecords(publication.tx, "situation", [id])).get(id);
+    const load = async () =>
+      (await loadRecords(publication.tx, CROWD_SOURCE_ID, "situation", [id])).get(id);
     const before = await load();
     await storeEvidence(
       publication,

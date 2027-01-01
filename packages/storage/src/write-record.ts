@@ -11,6 +11,7 @@ import { insertRows } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { publishSources, type SourcePublication } from "./publication.js";
 import { moveDeadlines } from "./published-rows.js";
+import { foreignDraft } from "./record-ownership.js";
 import { expiryOf } from "./record-rows.js";
 import { writeObservationsIn } from "./write-observations.js";
 import {
@@ -87,6 +88,9 @@ export async function writeRecordIn(
       issues: [{ path: ["class"], code: "custom", message: "not a record class" }],
     };
   }
+  const sourceId = sourceOf(record);
+  const foreign = foreignDraft(record, cls, sourceId, ctx.instanceId);
+  if (foreign !== undefined) return reject(cls, id, foreign);
   if (cls === "observation") return writeObservation(publication, record, ctx, id);
 
   const [existing] = await tx.unsafe<
@@ -99,11 +103,10 @@ export async function writeRecordIn(
     }[]
   >(
     `SELECT content_hash, revision, tombstoned_at IS NOT NULL AS tombstoned, record, expires_at
-       FROM conditions.${cls} WHERE id = $1`,
-    [id ?? ""],
+       FROM conditions.${cls} WHERE id = $1 AND source_id = $2`,
+    [id ?? "", sourceId],
   );
 
-  const sourceId = sourceOf(record);
   let hash: string;
   try {
     hash = contentHash(record);
@@ -156,7 +159,7 @@ async function storeOne(
   ctx: Omit<WriteContext, "complete">,
 ): Promise<void> {
   const sourceId = sourceOf(sealed);
-  const previous = await loadRecords(publication.tx, cls, [sealed["id"] as string]);
+  const previous = await loadRecords(publication.tx, sourceId, cls, [sealed["id"] as string]);
   await storeRecords(publication, sourceId, cls, [sealed], ctx.registry, previous);
   if (cls !== "feature") return;
   await updateCanonicalView(
@@ -196,6 +199,10 @@ async function writeObservation(
   return { status, class: "observation", id: id ?? (record["id"] as string), revision: 1 };
 }
 
-function reject(cls: RevisionedClass, id: string | undefined, message: string): WriteRecordResult {
+function reject(
+  cls: RevisionedClass | "observation",
+  id: string | undefined,
+  message: string,
+): WriteRecordResult {
   return { status: "rejected", class: cls, id, issues: [{ path: [], code: "custom", message }] };
 }
