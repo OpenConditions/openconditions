@@ -68,10 +68,16 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
   const { basis, prepared, accepts = {} } = change;
   const { preview } = prepared;
   const refusal = (blockers: readonly Blocker[]) => ({ blockers, restricted: preview.restricts });
-  const restricted = await commitRestrictions(ctx.sql, basis, prepared, {
-    ...change.record,
-    result: refusal([...(change.blockers ?? []), ...preview.blockers, UNDECIDED]),
-  });
+  const restricted = await commitRestrictions(
+    ctx.sql,
+    basis,
+    prepared,
+    {
+      ...change.record,
+      result: refusal([...(change.blockers ?? []), ...preview.blockers, UNDECIDED]),
+    },
+    ctx.env,
+  );
   const refuse = async (blockers: readonly Blocker[], stale = false): Promise<Activated> => ({
     blockers,
     restricted:
@@ -102,6 +108,9 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
         "the instance changed while the change was being tried: preview the change again",
       );
     }
+    if (last.prepared.preview.blockers.length) return await refuse(last.prepared.preview.blockers);
+    const unapproved = unapprovedCode(last.prepared.preview, accepts.code);
+    if (unapproved.length) return await refuse(unapproved);
     const result = {
       waiting: trial.waiting,
       restricted: preview.restricts,

@@ -285,22 +285,34 @@ export async function storedTrust(sql: Sql): Promise<VerifiedMetadata[]> {
   const rows = await sql<
     { name: TrustMetadata; version: string; data: Buffer; expires_at: Date }[]
   >`SELECT name, version, data, expires_at FROM conditions.importer_trust`;
-  return rows.map(({ name, version, data, expires_at: expiresAt }) => ({
-    name,
-    version: Number(version),
-    data,
-    expiresAt,
-  }));
+  return rows.map(({ name, version, data, expires_at: expiresAt }) => {
+    const metadata = { name, version: Number(version), data, expiresAt };
+    if (name !== "root") return metadata;
+    const [current, ...rotations] = z
+      .array(z.string())
+      .min(1)
+      .parse(JSON.parse(data.toString("utf8")))
+      .map((text) => Buffer.from(text, "base64"));
+    if (!current) throw new Error("the trusted root was lost");
+    return { ...metadata, data: current, rotations };
+  });
 }
 
 export async function storeTrust(
   tx: postgres.TransactionSql,
   metadata: readonly VerifiedMetadata[],
 ): Promise<void> {
-  for (const { name, version, data, expiresAt } of metadata) {
+  for (const { name, version, data, expiresAt, rotations } of metadata) {
+    // Keep the entire signed rotation chain in the root row, including in a setup export.
+    const bytes =
+      name === "root"
+        ? Buffer.from(
+            JSON.stringify([data, ...(rotations ?? [])].map((root) => root.toString("base64"))),
+          )
+        : data;
     await tx`
       INSERT INTO conditions.importer_trust (name, version, data, expires_at)
-      VALUES (${name}, ${version}, ${data}, ${expiresAt})
+      VALUES (${name}, ${version}, ${bytes}, ${expiresAt})
       ON CONFLICT (name) DO UPDATE SET version = excluded.version, data = excluded.data,
         expires_at = excluded.expires_at, verified_at = now()`;
   }

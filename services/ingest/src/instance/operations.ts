@@ -14,7 +14,7 @@ import type { Capacity } from "../capacity/limits.js";
 import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
-import { listedReleases } from "../releases/trust.js";
+import { verifiedOffers } from "../releases/trust.js";
 import { type ExportedSetup, exportSetup } from "../setup/export.js";
 import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
 import {
@@ -224,11 +224,12 @@ export class InstanceOperations {
     const read = await readBasis(this.ctx);
     const basis = { ...read, standings: await standingsFor(this.ctx.sql, read, change) };
     const target = await this.#target(basis, change);
-    const offers = new Map(
-      listedReleases(basis.trust).map(({ sequence, digest }) => [sequence, { digest, bytes: 0 }]),
-    );
+    const offers =
+      target.release.digest === basis.configuration.release
+        ? undefined
+        : await verifiedOffers(this.ctx.env, basis.trust, target.release.voucher);
     const prepared = prepare(this.ctx, basis, change, target, {
-      offers,
+      ...(offers ? { offers } : {}),
       ...(accepted ? { accepted } : {}),
     });
     return { basis, prepared, preview: prepared.preview };

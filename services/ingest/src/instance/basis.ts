@@ -94,6 +94,7 @@ export interface Basis {
   roles: ReadonlyMap<IngestRole, ProcessHolder>;
   /** Set where the installation was restored from a setup export. */
   recovery?: InstanceRecovery;
+  recoverySequence?: number;
 }
 
 const IMAGE: ReleaseVoucher = { origin: "image" };
@@ -168,18 +169,29 @@ export async function viewOf(
  * states and the roles.
  */
 export async function readBasis(ctx: InstanceContext): Promise<Basis> {
-  const facts = await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => ({
-    recovery: await readRecovery(tx),
-    revision: await readInstanceRevision(tx),
-    configuration: await readConfiguration(tx),
-    stored: await readState(tx),
-    held: await heldReleases(tx, ctx.secretsKey),
-    withdrawals: await readWithdrawals(tx),
-    trust: await storedTrust(tx),
-    kept: await readKeptStates(tx),
-    credentials: await readHeld(tx),
-    roles: await readProcessHolders(tx),
-  }));
+  const facts = await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => {
+    const recovery = await readRecovery(tx);
+    const configuration = await readConfiguration(tx);
+    const [pin] =
+      configuration.release === null && configuration.pinned && recovery?.resumedAt === null
+        ? await tx<
+            { sequence: number | null }[]
+          >`SELECT (report #>> '{pin,sequence}')::int AS sequence FROM conditions.instance_recovery`
+        : [];
+    return {
+      recovery,
+      ...(pin?.sequence ? { recoverySequence: pin.sequence } : {}),
+      revision: await readInstanceRevision(tx),
+      configuration,
+      stored: await readState(tx),
+      held: await heldReleases(tx, ctx.secretsKey),
+      withdrawals: await readWithdrawals(tx),
+      trust: await storedTrust(tx),
+      kept: await readKeptStates(tx),
+      credentials: await readHeld(tx),
+      roles: await readProcessHolders(tx),
+    };
+  });
   const { release } = facts.configuration;
   // Whoever works by the instance from here on runs nothing of what was taken back.
   ctx.importers.refuse(facts.withdrawals.keys());

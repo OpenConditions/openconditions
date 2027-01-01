@@ -275,7 +275,9 @@ export function prepare(
     differences,
     ...(release ? { release } : {}),
     feeds,
-    restricts: restrictionsOf(basis, target, next, configuration),
+    restricts: restrictionsOf(basis, target, next, configuration).filter(
+      ({ why }) => why !== "terms" || isTrusted({ blockers }),
+    ),
     blockers,
     preflight: familiesToTry(installed, target, plan, before),
     ...(configuration.pinned === basis.configuration.pinned ? {} : { pin: configuration.pinned }),
@@ -679,12 +681,12 @@ function restrictionsOf(
 }
 
 /** Whether what a target's catalogue says may take anything away: only a release that is trusted. */
-export const isTrusted = ({ blockers }: Preview): boolean =>
+export const isTrusted = ({ blockers }: Pick<Preview, "blockers">): boolean =>
   !blockers.some(({ code }) => ["withdrawn", "not_offered", "trust_expired"].includes(code));
 
 function releaseBlockers(
   ctx: Pick<InstanceContext, "image">,
-  { installed, trust, withdrawals }: Basis,
+  { installed, trust, withdrawals, held, configuration, recoverySequence }: Basis,
   change: Change,
   target: ReleaseView,
   preview: ReleasePreview | undefined,
@@ -704,27 +706,37 @@ function releaseBlockers(
       remedy: "install a release without it",
     });
   }
-  const older = installed !== undefined && manifest.sequence < installed.release.manifest.sequence;
+  const previous =
+    installed?.release.manifest.sequence ??
+    held.find((entry) => entry.digest === configuration.release)?.sequence ??
+    recoverySequence;
+  const older =
+    previous === undefined
+      ? configuration.release !== null || configuration.pinned
+      : manifest.sequence < previous;
   if (older && change.release?.downgrade !== true) {
     blockers.push({
       code: "older_release",
-      message: `${name} is older than the installed release ${installed.release.manifest.sequence}`,
+      message:
+        previous === undefined
+          ? "the previous release number is unknown"
+          : `${name} is older than release ${previous}`,
       remedy: "ask for a downgrade where going back is what you want",
     });
   }
   // What the image carries came with the image; anything else has to be on offer still.
   if (voucher.origin === "publisher" && digest !== ctx.image.digest) {
-    if (preview.trust?.offered !== true) {
-      blockers.push({
-        code: "not_offered",
-        message: `${voucher.publisher} does not offer ${name} any more`,
-        remedy: "check for, or import, the current release",
-      });
-    } else if (older && decisionExpiry(trust) <= now) {
+    if (trust.length && decisionExpiry(trust) <= now) {
       blockers.push({
         code: "trust_expired",
         message: `what is known here of ${voucher.publisher} was current until ${decisionExpiry(trust).toISOString()}`,
-        remedy: "check for, or import, a current bundle before going back",
+        remedy: "check for, or import, a current bundle",
+      });
+    } else if (preview.trust?.offered !== true) {
+      blockers.push({
+        code: "not_offered",
+        message: `the current trust root does not verify an offer of ${name} by ${voucher.publisher}`,
+        remedy: "check for, or import, the current release",
       });
     }
   }
