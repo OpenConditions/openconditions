@@ -98,6 +98,7 @@ describe("cameras-openconditions", () => {
     const { cameras, partial } = await provider.searchCameras(BBOX);
 
     expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "camera",
       canonical: 1,
@@ -509,7 +510,10 @@ describe("cameras-openconditions", () => {
     assert.isNotNull(camera);
 
     expect(http.calls).toHaveLength(1);
-    expect(http.calls[0]?.options?.params).toEqual({ expand: "components,latest" });
+    expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
+      expand: "components,latest",
+    });
     expect(camera).toMatchObject({
       id,
       name: "Tie 7 Loviisa Itä",

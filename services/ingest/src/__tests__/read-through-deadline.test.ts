@@ -4,6 +4,7 @@ import { type CellOutcome, wantCell } from "../on-demand/fetch-cell.js";
 import { readThrough } from "../on-demand/read-through.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { interactive } from "./helpers/on-demand.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../on-demand/fetch-cell.js", () => ({ wantCell: vi.fn() }));
@@ -31,7 +32,7 @@ test("the read deadline covers slow ledgers and already-running fetches together
         bbox: [13.438, 52.528, 13.443, 52.533],
         class: "feature",
         kinds: ["fuel_station"],
-        scope: "operator",
+        ...interactive(...feeds),
       },
       {
         authority: stubAuthority(),

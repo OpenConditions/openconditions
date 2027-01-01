@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   AtQuery,
   CifsQuery,
+  FeatureExportQuery,
   FeatureListQuery,
   FeatureQuery,
   GridQuery,
@@ -44,8 +45,11 @@ const RecordId = z
   );
 
 /** How a JSON collection reads on-demand sources through, appended to its summary. */
+const ACQUISITION =
+  " Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition.";
 const ON_DEMAND =
-  " A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.";
+  ACQUISITION +
+  " An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.";
 
 /** The record API: every route here is registered by `registerApiRoutes`. */
 export const API_ROUTES: readonly ApiRoute[] = [
@@ -162,7 +166,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     operationId: "listFeaturesGeoJson",
     summary:
       "Live features as a GeoJSON FeatureCollection, one page. `expand` takes components only: latest and offers are ignored.",
-    query: FeatureListQuery,
+    query: FeatureExportQuery,
     produces: ["application/geo+json"],
     alwaysPublic: true,
   },
@@ -171,7 +175,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     operationId: "listFeaturesJsonLd",
     summary:
       "Live features as GeoJSON-LD (schema.org and SOSA context), one page. Each feature's `id` is its record's `https://openconditions.org/id/` IRI; the record id stays in `properties.id`. `expand` takes components only: latest and offers are ignored.",
-    query: FeatureListQuery,
+    query: FeatureExportQuery,
     produces: ["application/ld+json"],
     alwaysPublic: true,
   },
@@ -179,7 +183,9 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/features/{id}",
     operationId: "getFeature",
     summary:
-      "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
+      "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature." +
+      ACQUISITION +
+      " An interactive lookup can refresh each expired on-demand member from its own source and cell within one search budget. When present, `coverage` reports the result even on a 404. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
     query: FeatureQuery,
     params: { id: RecordId },
     produces: ["application/json"],
@@ -444,7 +450,7 @@ const traffSubscription = {
 };
 
 /** The record API's version: it changes with the API, not with each release of the service. */
-const API_VERSION = "1.0.0";
+const API_VERSION = "1.1.0";
 
 /**
  * The OpenAPI 3.1 document of the record API and the routing, speed and
@@ -512,7 +518,7 @@ export function openApiDocument() {
           type: "http",
           scheme: "bearer",
           description:
-            "The instance's `OPENCONDITIONS_OPERATOR_TOKEN`: grants the operator scope and skips the rate limiter.",
+            "The instance's `OPENCONDITIONS_OPERATOR_TOKEN`: grants operator scope and skips the public HTTP rate limit. Interactive searches still have request budgets.",
         },
       },
     },

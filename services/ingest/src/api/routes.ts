@@ -30,14 +30,10 @@ export const recordRouterOptions = { maxParamLength: RECORD_ID_MAX_BYTES };
  * scope withholds nothing. The emitters (`/situations.geojson`,
  * `/situations.jsonld`, `/traff.xml`, `/traff/comaps.xml`, `/datex2/situations.xml`, `/stream`,
  * `/features.geojson`, `/features.jsonld`) always read in the public scope.
- * A crowd reporter's key is stripped in every scope. With `onDemand`, a
- * `/features`, `/observations/latest` or `/offers` read with a bbox first
- * fetches the stale cells of the on-demand sources it touches (`readThrough`)
- * and reports their `coverage`; the GeoJSON and JSON-LD variants never fetch.
- * A single situation, feature or offer past its expiry is not served, as the
- * collections do not list it; a `/features/{id}` read whose on-demand record
- * (or member) expired fetches that record's cell from its own source again
- * first, and answers 404 only when the record is still not current.
+ * A crowd reporter's key is stripped in every scope. Reads use stored data.
+ * Only explicit operator searches of the JSON feature, offer and latest
+ * observation collections or an expired feature detail can request a refresh.
+ * Each search names the sources it may contact separately from its filters.
  */
 export function registerApiRoutes(
   app: FastifyInstance,

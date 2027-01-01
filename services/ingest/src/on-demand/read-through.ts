@@ -1,17 +1,18 @@
-import { coreLog, type Scope } from "@openconditions/core";
+import { coreLog } from "@openconditions/core";
 import {
   type Catalog,
   type CatalogFeed,
+  type Cell,
   cellCount,
   cellsCovering,
 } from "@openconditions/ingest-framework";
 import type { KindClass, Registry } from "@openconditions/model";
-import { readSourceStandings } from "@openconditions/storage";
 import type postgres from "postgres";
 import { isPermitted } from "../acquisition/permit.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import type { InFlight } from "../shutdown.js";
+import { mayAcquire, type ReadAccess } from "./access.js";
 import { type DemandBudget, SearchBudget } from "./budget.js";
 import { type CellInterest, type CellOutcome, type FetchCellDeps, wantCell } from "./fetch-cell.js";
 import { cellState, readLedger } from "./ledger.js";
@@ -79,20 +80,23 @@ export interface OnDemandCoverage {
 }
 
 /** What a read asks for: the area, the class it lists, and the kinds, properties or domain it filters by. */
-export interface ReadThroughQuery {
+export interface ReadThroughQuery extends ReadAccess {
   bbox: BBox;
   /** The class of the records the read lists. */
   class: "feature" | "offer" | "observation";
   kinds?: readonly string[];
   properties?: readonly string[];
   domain?: string;
-  /** Only these sources, when the read names any. */
-  sources?: readonly string[];
-  /** The instant the read is for; one in the past reads storage only. */
-  at?: Date;
-  /** Who the read is for: a public read never fetches a restricted source. */
-  scope: Scope;
 }
+
+/** Each expired feature supplies its own source and point. Never fetch the box between members. */
+export interface ExpiredFeature {
+  source: string;
+  kind: string;
+  point: [number, number];
+}
+
+type DetailRefresh = ReadAccess & { expired: readonly ExpiredFeature[] };
 
 export interface ReadThroughDeps extends FetchCellDeps {
   /** Why sources, by id, have no credentials to go by now. */
@@ -147,7 +151,11 @@ const LISTED_KIND_CLASSES = {
  * its kinds or properties is one of those, and its domain is the registry
  * domain of one of them. A read naming none of them fetches nothing.
  */
-function answers(feed: CatalogFeed, q: ReadThroughQuery, registry: Registry): boolean {
+function answers(
+  feed: CatalogFeed,
+  q: Pick<ReadThroughQuery, "class" | "kinds" | "properties" | "domain">,
+  registry: Registry,
+): boolean {
   const produces = slotOf(feed).produces;
   if (produces === undefined) return false;
   if (q.kinds === undefined && q.properties === undefined && q.domain === undefined) return false;
@@ -179,17 +187,41 @@ interface CellRead {
 /** What one source's part of a read came to: its report now, or its cells. */
 type Plan = { id: string; report: OnDemandShortfall } | { id: string; cells: CellRead[] };
 
+function areasFor(
+  feed: CatalogFeed,
+  q: ReadThroughQuery | DetailRefresh,
+  registry: Registry,
+  box: BBox,
+): BBox[] {
+  if ("expired" in q) {
+    return q.expired.flatMap(({ source, kind, point: [lon, lat] }) => {
+      if (source !== feed.id || !answers(feed, { class: "feature", kinds: [kind] }, registry))
+        return [];
+      const area = clip([lon, lat, lon, lat], box);
+      return area ? [area] : [];
+    });
+  }
+  const area = clip(q.bbox, box);
+  return area && answers(feed, q, registry) ? [area] : [];
+}
+
+/** One cell limit per source, including a canonical detail with several expired members. */
+function cellsFor(areas: BBox[], within: BBox, cellDeg: number, limit: number): Cell[] | undefined {
+  const cells = new Map<string, Cell>();
+  for (const area of areas) {
+    if (cellCount(area, cellDeg, within) > limit) return undefined;
+    for (const cell of cellsCovering(area, cellDeg, within)) {
+      cells.set(cell.id, cell);
+      if (cells.size > limit) return undefined;
+    }
+  }
+  return [...cells.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 /**
- * Brings the on-demand sources a bbox read touches up to date before it is
- * answered from storage. A source takes part when the operator approved it, it
- * is visible in
- * the read's scope (a public read leaves a restricted source out, even one
- * it names: the reader withholds its records, so fetching them would spend
- * its quota for nothing and coverage would name it), among the read's
- * `sources` if it names any, its `coverage.bbox` meets the read's area and
- * it produces records of the read's class that the read asks for (see
- * `answers`); with none, or for a
- * read of a past instant, the answer is undefined and nothing is fetched.
+ * One explicit operator search, with a single deadline and budget across its sources and cells.
+ * Stored reads return before looking at any ledger, joining work or reserving requests.
+ * The product, instance approval and caller's permission must all cover a lookup.
  * For each:
  * - a source whose credentials are missing is not fetched
  *   (`missing_configuration`); it is listed with that reason but does not make
@@ -211,22 +243,19 @@ type Plan = { id: string; report: OnDemandShortfall } | { id: string; cells: Cel
 export async function readThrough(
   sql: postgres.Sql,
   catalog: Pick<Catalog, "feeds">,
-  q: ReadThroughQuery,
+  q: ReadThroughQuery | DetailRefresh,
   deps: ReadThroughDeps,
 ): Promise<OnDemandCoverage | undefined> {
   const now = deps.now();
-  // What a source said in the past is not fetched now.
-  if (q.at !== undefined && q.at < now) return undefined;
-  const candidates = catalog.feeds.flatMap((feed) => {
+  const sources = catalog.feeds.flatMap((feed) => {
     if (feed.accessMode !== "on_demand" || feed.onDemand === undefined || feed.disabled) return [];
-    if (!isPermitted(feed)) return [];
-    if (q.sources !== undefined && !q.sources.includes(feed.id)) return [];
-    const bbox = feed.coverage.bbox;
-    const area = bbox && clip(q.bbox, bbox);
-    if (!bbox || area === undefined || !answers(feed, q, deps.registry)) return [];
-    return [{ feed, area, within: bbox, onDemand: feed.onDemand }];
+    if (!isPermitted(feed) || !mayAcquire(q, feed.id)) return [];
+    const within = feed.coverage.bbox;
+    if (!within) return [];
+    const areas = areasFor(feed, q, deps.registry, within);
+    return areas.length ? [{ feed, areas, within, onDemand: feed.onDemand }] : [];
   });
-  if (candidates.length === 0) return undefined;
+  if (sources.length === 0) return undefined;
 
   // One deadline for planning and fetching. A late ledger must not start new
   // work after the response, but already-started fetches can still publish.
@@ -241,22 +270,13 @@ export async function readThrough(
     new SearchBudget(deps.maxRequests);
   let plans: Plan[];
   try {
-    const sources =
-      q.scope === "operator"
-        ? candidates
-        : await publicSources(sql, candidates, (work) => Promise.race([track(work), deadline]));
-    if (sources.length === 0) return undefined;
     plans = await Promise.all(
-      sources.map(async ({ feed, area, within, onDemand }): Promise<Plan> => {
+      sources.map(async ({ feed, areas, within, onDemand }): Promise<Plan> => {
         const id = feed.id;
         if (deps.unprovided?.has(id)) return { id, report: "missing_configuration" };
-        if (cellCount(area, onDemand.cellDeg, within) > onDemand.maxCellsPerRead) {
-          return { id, report: "too_many_cells" };
-        }
         try {
-          const cells = cellsCovering(area, onDemand.cellDeg, within).sort((a, b) =>
-            a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-          );
+          const cells = cellsFor(areas, within, onDemand.cellDeg, onDemand.maxCellsPerRead);
+          if (!cells) return { id, report: "too_many_cells" };
           const reading = readLedger(
             sql,
             id,
@@ -277,7 +297,7 @@ export async function readThrough(
                 const waitMs = (entry?.retryAt?.getTime() ?? 0) - now.getTime();
                 return { ...read, outcome: "failed", waitSec: Math.ceil(waitMs / 1000) };
               }
-              const interest = wantCell(sql, feed, cell, deps, budget);
+              const interest = wantCell(sql, feed, cell, deps, budget, q);
               read.interest = interest;
               if (interest.waitSec !== undefined) read.waitSec = interest.waitSec;
               void track(
@@ -322,28 +342,6 @@ export async function readThrough(
   // long the client waits or far it zooms in, so it is listed but is no gap.
   const partial = reports.some((r) => !r.complete && r.reason !== "missing_configuration");
   return { partial, sources: reports };
-}
-
-/**
- * The sources a public read may ask: none the instance withholds from the public
- * now, which an operator can decide while the service runs. None at all when
- * that cannot be read in time.
- */
-async function publicSources<T extends { feed: CatalogFeed }>(
-  sql: postgres.Sql,
-  sources: readonly T[],
-  inTime: <R>(work: Promise<R>) => Promise<R | undefined>,
-): Promise<T[]> {
-  const open = sources.filter(({ feed }) => !feed.restricted);
-  if (open.length === 0) return [];
-  const standings = await inTime(
-    readSourceStandings(
-      sql,
-      open.map(({ feed }) => feed.id),
-    ),
-  );
-  if (standings === undefined) return [];
-  return open.filter(({ feed }) => !standings.get(feed.id)?.withheld.includes("share"));
 }
 
 /** What a source's cells came to, the shortfall a reader can do most about first. */

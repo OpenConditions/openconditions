@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenConditions",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Road conditions as model records, and the routing, speed and status products built from them. Collections come in pages: send `next` back as `cursor`, as it was, until it is null. What a cursor says is no part of this API. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract."
   },
   "components": {
@@ -10,7 +10,7 @@
       "operatorToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The instance's `OPENCONDITIONS_OPERATOR_TOKEN`: grants the operator scope and skips the rate limiter."
+        "description": "The instance's `OPENCONDITIONS_OPERATOR_TOKEN`: grants operator scope and skips the public HTTP rate limit. Interactive searches still have request budgets."
       }
     }
   },
@@ -1751,7 +1751,7 @@
     "/features": {
       "get": {
         "operationId": "listFeatures",
-        "summary": "Live features as records, one page (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
+        "summary": "Live features as records, one page (the limit counts features); `canonical=1` serves one feature per cluster of linked features under its canonical id. Components only with `expand=components`; `expand=latest` adds `latest` (each feature's readings in effect, by feature id) and `expand=offers` adds `offers` (each feature's live offers, by feature id). A reading is `{ property, componentKey?, qualifiers?, result, phenomenonTime, validUntil?, source, provenance, contributors? }`; `provenance` is the captured credit snapshot `{ sourceId, attribution, upstream?, mergedSources?: [{ source, recordId, attribution, upstream? }] }`, containing no reporter, raw references or private evidence; it is independent of feature and catalogue metadata. A fused reading lists the sources it was fused from in `contributors`. The operator reads `@fused`, the fusion of every source; the public scope reads a fusion of public sources only: `@fused` when every contributor is public, else `@fused-public`, and none when no contributor is public. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.",
         "parameters": [
           {
             "name": "bbox",
@@ -1866,6 +1866,28 @@
               "minimum": 1,
               "maximum": 5000
             }
+          },
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
           }
         ],
         "security": [
@@ -2194,7 +2216,7 @@
     "/features/{id}": {
       "get": {
         "operationId": "getFeature",
-        "summary": "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
+        "summary": "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive lookup can refresh each expired on-demand member from its own source and cell within one search budget. When present, `coverage` reports the result even on a 404. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
         "parameters": [
           {
             "name": "id",
@@ -2206,6 +2228,28 @@
               "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
             },
             "description": "The full record ID (at most 512 UTF-8 bytes before URL encoding). Encode it as one path segment."
+          },
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
           },
           {
             "name": "at",
@@ -2267,8 +2311,30 @@
     "/offers": {
       "get": {
         "operationId": "listOffers",
-        "summary": "Live offers (tariffs) as records, one page. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
+        "summary": "Live offers (tariffs) as records, one page. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.",
         "parameters": [
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
+          },
           {
             "name": "bbox",
             "in": "query",
@@ -2460,8 +2526,30 @@
     "/observations/latest": {
       "get": {
         "operationId": "listLatestObservations",
-        "summary": "The reading in effect of every matching series, one page; `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way. A read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. A read without `bbox`, for a past `at`, or with a `cursor` never fetches; `source` limits the sources fetched.",
+        "summary": "The reading in effect of every matching series, one page; `canonical=1` serves fused readings where several sources or the crowd report a property: `@fused`, fused from every source, for the operator; in public scope a fusion of public sources only (`@fused` when every contributor is public, else `@fused-public`). `source=@fused` and `source=@fused-public` follow the request's scope the same way. Reads default to stored data. Only an authenticated operator GET with `acquisition=interactive` and an explicit `acquireSource` list can contact approved on-demand sources. This can disclose the area to publishers. Public, routing and history reads use stored data. An explicit `at` always disables acquisition. An interactive read with `bbox` and a kind, property or domain an on-demand source produces, of the records this route lists, first fetches that source's stale grid cells inside its coverage, within its request limits, waiting up to `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS` (default 3000); the response then carries `coverage: { partial, sources: [{ id, complete, reason?, action?, retryAfterSec?, empty?, stale? }] }`, `reason` one of `too_many_cells`, `limited`, `failed`, `deadline`, `unavailable` (this process may not ask the publisher now), `capped` (the publisher cut its answer), `partial` (some of its records could not be used) or `missing_configuration`. `action` names what would help where something does: ask for a `smaller_area`, `wait` (`retryAfterSec` seconds where that is known), `retry` at once, or have the `operator` configure the source. `empty` marks a source that answered and has nothing in the area, `stale` one whose earlier answer for part of it expired and was not renewed. `partial` is true when a source that could answer fell short; a source missing its configuration is listed with its reason but does not make the answer partial. An answer with `coverage` is not cached. Queries without `bbox` or with `cursor` or `since` never fetch. The `source` result filter can narrow acquisition. The allowlist never filters stored results. Coverage reports only sources that took part in the search.",
         "parameters": [
+          {
+            "name": "acquisition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "stored",
+              "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+              "type": "string",
+              "enum": ["stored", "interactive"]
+            },
+            "description": "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area."
+          },
+          {
+            "name": "acquireSource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+              "type": "string"
+            },
+            "description": "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results."
+          },
           {
             "name": "bbox",
             "in": "query",

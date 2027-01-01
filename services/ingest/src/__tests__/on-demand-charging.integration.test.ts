@@ -232,7 +232,7 @@ describe("on-demand charging", () => {
         getFeatures(
           ocmApp,
           TOKEN,
-          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1",
+          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1&acquisition=interactive&acquireSource=ocm-charging",
           operator,
         );
       const body = await readLuxembourg(true);

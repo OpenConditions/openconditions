@@ -30,6 +30,7 @@ import { logRejections, stampAttribution } from "../pipeline/publish.js";
 import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
 import { turnGroup } from "../pipeline/run-types.js";
 import { upsertSourceStatus } from "../pipeline/source-status.js";
+import { mayAcquire, type ReadAccess } from "./access.js";
 import type { SearchBudget } from "./budget.js";
 import { placedRecords } from "./cell-area.js";
 import { Gate } from "./gate.js";
@@ -166,8 +167,10 @@ export function wantCell(
   cell: Cell,
   deps: FetchCellDeps,
   budget: SearchBudget,
+  access: ReadAccess,
 ): CellInterest {
   assertPermitted(feed);
+  if (!mayAcquire(access, feed.id)) return settled("unavailable");
   // The same cell read another way is other work, whoever wants it.
   const key = `${feed.id}|${executionDigest(feed)}|${cell.id}`;
   let flight = flights.get(key);

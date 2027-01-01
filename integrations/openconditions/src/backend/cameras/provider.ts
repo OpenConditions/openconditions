@@ -19,10 +19,9 @@ const EXPAND = "components,latest";
  * A `cameras` provider backed by the OpenConditions feature API: canonical
  * `camera` features (read by kind; their records sit in the roads domain)
  * with their views and current stills. A camera OpenConditions linked across
- * sources lists every member's views. On-demand sources (OpenStreetMap,
- * Windy) are fetched by OpenConditions as the read asks for them, and their
- * records expire, so a searched camera is opened from a fresh read of the box
- * around it.
+ * sources lists every member's views.
+ * When stored records expire, a camera's cluster can change. Reopen
+ * a searched camera by reading the stored features around its last position.
  *
  * It fails closed on the live source list (`sources`), as the other place
  * providers do: until the first list arrives it serves no camera, and after

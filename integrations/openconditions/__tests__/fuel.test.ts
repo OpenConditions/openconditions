@@ -98,6 +98,7 @@ describe("fuel-stations-openconditions", () => {
     const { stations, partial } = await provider.searchStations(BBOX);
 
     expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "fuel_station",
       canonical: 1,
@@ -243,7 +244,7 @@ describe("fuel-stations-openconditions", () => {
   });
 
   test("an excluded source's readings are dropped", async () => {
-    const { provider } = providerWith(listing(clone(featuresResponse)));
+    const { provider, http } = providerWith(listing(clone(featuresResponse)));
 
     const [station] = (await provider.searchStations(BBOX, { excludedSourceIds: ["osm-fuel"] }))
       .stations;
@@ -259,6 +260,11 @@ describe("fuel-stations-openconditions", () => {
       excludedSourceIds: ["osm-fuel", "de-tankerkoenig-fuel"],
     });
     expect(none.stations).toEqual([]);
+    // A user's exclusions stay in the extension. The server sees the same stored query.
+    expect(http.calls).toHaveLength(2);
+    expect(http.calls[0]?.options?.params?.acquisition).toBe("stored");
+    expect(http.calls[1]?.options?.params).toEqual(http.calls[0]?.options?.params);
+    expect(JSON.stringify(http.calls)).not.toContain("osm-fuel");
   });
 
   test("maps a @fused-public reading like a fused one", async () => {
@@ -555,7 +561,10 @@ describe("fuel-stations-openconditions", () => {
     assert.isNotNull(station);
 
     expect(http.calls).toHaveLength(1);
-    expect(http.calls[0]?.options?.params).toEqual({ expand: "components,latest" });
+    expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
+      expand: "components,latest",
+    });
     expect(station).toMatchObject({
       id: TK_MEMBER,
       brand: "TotalEnergies",
@@ -635,6 +644,7 @@ describe("fuel-stations-openconditions", () => {
     const station = await provider.getStation(TK_MEMBER);
 
     expect(station).toMatchObject({ id: TK_MEMBER, brand: "TotalEnergies" });
+    expect(http.calls.every((c) => c.options?.params?.acquisition === "stored")).toBe(true);
     expect(http.calls.map((c) => c.method)).toEqual(["get", "getResponse"]);
   });
 

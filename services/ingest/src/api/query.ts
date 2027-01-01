@@ -239,7 +239,7 @@ const expand = (what: string) =>
     .optional();
 
 /** Query of a feature collection: filters, the canonical view, expansions, and the page. */
-export const FeatureListQuery = z.strictObject({
+export const FeatureExportQuery = z.strictObject({
   ...SituationFilters.pick({
     bbox: true,
     kind: true,
@@ -260,10 +260,28 @@ export const FeatureListQuery = z.strictObject({
   limit,
 });
 
+export type FeatureExportQuery = z.output<typeof FeatureExportQuery>;
+
+/** Only interactive JSON reads can ask an approved source for new data. */
+const acquisitionFields = {
+  acquisition: z
+    .enum(["stored", "interactive"])
+    .default("stored")
+    .describe(
+      "Use stored data by default. Only an authenticated operator may request an interactive lookup, with acquireSource and permission to disclose the area.",
+    ),
+  acquireSource: list
+    .describe(
+      "Comma-separated exact source IDs the caller permits this search to contact. Omitted or empty permits none. This never filters stored results.",
+    )
+    .optional(),
+};
+export const FeatureListQuery = FeatureExportQuery.extend(acquisitionFields);
 export type FeatureListQuery = z.output<typeof FeatureListQuery>;
 
 /** Query of one feature: the instant its readings and offers are current at, and expansions. */
 export const FeatureQuery = z.strictObject({
+  ...acquisitionFields,
   at: at("readings and offers"),
   expand: expand("A single feature always carries its components."),
 });
@@ -272,6 +290,7 @@ export type FeatureQuery = z.output<typeof FeatureQuery>;
 
 /** Query of an offer collection: filters, the instant offers are valid at, and the page. */
 export const OfferListQuery = z.strictObject({
+  ...acquisitionFields,
   ...SituationFilters.pick({
     bbox: true,
     kind: true,
@@ -297,6 +316,7 @@ const minConfidence = z
 
 /** Query of the latest readings: filters, the canonical view, and the page (keyed by series). */
 export const LatestObservationQuery = z.strictObject({
+  ...acquisitionFields,
   bbox: bbox.optional(),
   property: list.describe("comma-separated property codes").optional(),
   domain: z.string().min(1).describe("only properties of this domain").optional(),

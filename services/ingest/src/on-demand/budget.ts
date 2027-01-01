@@ -126,7 +126,7 @@ export class DemandBudget {
     }
   }
 
-  /** The budget of one read of `address`; the operator's reads, which stand for many people, have no caller. */
+  /** The budget of one read. HTTP callers, including operator servers, share a bucket per address. */
   forRead(address: string | undefined, requests?: number): SearchBudget {
     const caller = address === undefined ? undefined : this.#caller(address);
     const now = this.#now;

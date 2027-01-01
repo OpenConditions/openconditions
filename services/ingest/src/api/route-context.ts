@@ -29,8 +29,10 @@ import type { WorkAuthority } from "../authority/lease.js";
 import { aside } from "../client-bounds.js";
 import type { CredentialGap, CredentialSource } from "../credentials/source.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { isInteractive, type ReadAccess } from "../on-demand/access.js";
 import type { DemandBudget } from "../on-demand/budget.js";
 import {
+  type ExpiredFeature,
   type OnDemandCoverage,
   type ReadThroughDeps,
   type ReadThroughQuery,
@@ -40,7 +42,12 @@ import { ReadAllowance, runner } from "../query-runner.js";
 import { clientKey } from "../rate-limit.js";
 import type { InFlight } from "../shutdown.js";
 import { readBytes } from "./bounds.js";
-import { queryError, type StreamQuery } from "./query.js";
+import {
+  type FeatureListQuery,
+  type LatestObservationQuery,
+  queryError,
+  type StreamQuery,
+} from "./query.js";
 import { scopeOf } from "./scope.js";
 
 export type Rec = Record<string, unknown>;
@@ -247,9 +254,9 @@ export function parse<S extends z.ZodType>(
   return undefined;
 }
 
-/** What a read asks of the on-demand sources; with a `cursor` it asks nothing. */
-type OnDemandRequest = Partial<Omit<ReadThroughQuery, "scope" | "class">> &
-  Pick<ReadThroughQuery, "class"> & { cursor?: string | undefined };
+/** Pass the parsed query intact so no route drops an acquisition restriction. */
+type OnDemandRequest = Partial<FeatureListQuery & LatestObservationQuery>;
+type Target = ReadThroughQuery["class"] | readonly ExpiredFeature[];
 
 /** Shared database, clock, scope, and on-demand read helpers for all record API route groups. */
 export interface ApiContext {
@@ -257,7 +264,11 @@ export interface ApiContext {
   db: QueryRunner;
   deps: ApiRoutesDeps;
   now: () => Date;
-  readOnDemand: (req: FastifyRequest, q: OnDemandRequest) => Promise<OnDemandCoverage | undefined>;
+  readOnDemand: (
+    req: FastifyRequest,
+    q: OnDemandRequest,
+    target: Target,
+  ) => Promise<OnDemandCoverage | undefined>;
   servable: (records: readonly Rec[], scope: Scope, opts?: { past?: boolean }) => Promise<Rec[]>;
   withheldFeatures: (featureIds: readonly string[], scope: Scope) => Promise<Set<string>>;
   readCurrent: (cls: RevisionedClass, id: string, at: Date) => Promise<Rec | undefined>;
@@ -267,35 +278,42 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
   const db = runner(sql, () => new ReadAllowance(readBytes()));
   const now = deps.now ?? (() => new Date());
 
-  /**
-   * Fetches the stale cells of the on-demand sources a bbox read touches
-   * before it reads storage; undefined when the read has no bbox or no
-   * on-demand source applies, or it is a later page: the first one asked for the
-   * whole area. Never fails the read: a fault of the
-   * read-through itself is logged and the read answers from storage, as partial.
-   */
+  /** A failed refresh never blocks the stored read. Report its coverage as incomplete. */
   async function readOnDemand(
     req: FastifyRequest,
     q: OnDemandRequest,
+    target: Target,
   ): Promise<OnDemandCoverage | undefined> {
     const reads = deps.onDemand;
-    const { bbox } = q;
-    if (reads === undefined || bbox === undefined || q.cursor !== undefined) return undefined;
+    if (!reads || req.method !== "GET") return undefined;
+    const access: ReadAccess = {
+      scope: scopeOf(req),
+      acquisition: q.acquisition,
+      acquireSource: q.acquireSource,
+      sources: q.source,
+      origins: q.origin,
+      at: q.at,
+      since: q.since,
+      cursor: q.cursor,
+    };
+    if (!isInteractive(access)) return undefined;
+    const area =
+      typeof target !== "string"
+        ? { expired: target }
+        : q.bbox && {
+            bbox: q.bbox,
+            class: target,
+            ...(q.kind ? { kinds: q.kind } : {}),
+            ...(q.property ? { properties: q.property } : {}),
+            ...(q.domain ? { domain: q.domain } : {}),
+          };
+    if (!area) return undefined;
     try {
       return await aside(req, () =>
         readThrough(
           sql,
           reads.catalog,
-          {
-            bbox,
-            class: q.class,
-            scope: scopeOf(req),
-            ...(q.kinds ? { kinds: q.kinds } : {}),
-            ...(q.properties ? { properties: q.properties } : {}),
-            ...(q.domain ? { domain: q.domain } : {}),
-            ...(q.sources ? { sources: q.sources } : {}),
-            ...(q.at ? { at: q.at } : {}),
-          },
+          { ...access, ...area },
           {
             fetch: reads.fetch,
             now,
@@ -315,8 +333,7 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
               ? {
                   demand: {
                     budget: reads.demand,
-                    // The operator's server reads for everyone behind it.
-                    ...(scopeOf(req) === "public" ? { caller: clientKey(req) } : {}),
+                    caller: clientKey(req),
                   },
                 }
               : {}),

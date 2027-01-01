@@ -34,7 +34,7 @@ Add a service when you need its particular job.
 
 ## What a client sees
 
-The operator [approves each feed](feeds.md) before the server contacts its publisher. Some approved sources answer only when a client asks for data in an area. In that case the server may send the provider a request for the surrounding area. A cached result or a public export can differ from an operator's current view.
+The operator [approves each feed](feeds.md) before the server contacts its publisher. Public reads and routing use stored records. An [interactive operator search](api.md#when-a-read-contacts-a-publisher) can send the surrounding area to approved on-demand providers named for that search. A cached result or a public export can differ from an operator's current view.
 
 A publisher can change a report, withdraw it or stop answering. Check [freshness and coverage](api.md#check-coverage) before treating an empty result as evidence that a road is open. An instance can store records that it [cannot redistribute](licensing.md).
 

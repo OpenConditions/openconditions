@@ -8,6 +8,7 @@ import { takeCellTokens } from "../on-demand/limits.js";
 import { readThrough } from "./helpers/authority.js";
 import { heldFor } from "./helpers/credentials.js";
 import {
+  interactive,
   onDemandFeed,
   readThroughDeps,
   registry,
@@ -62,7 +63,7 @@ describe("on-demand request limits", () => {
       readThrough(
         sql,
         { feeds: [feed] },
-        { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], scope: "public" },
+        { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
         readThroughDeps(up.fetch, 5000, { now: () => clock.now }),
       );
     const fetchedCells = async () =>
@@ -136,7 +137,7 @@ describe("on-demand request limits", () => {
     const coverage = await readThrough(
       sql,
       { feeds: [feed] },
-      { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], scope: "public" },
+      { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
       readThroughDeps(up.fetch, 5000),
     );
     // Three requests a minute: the first cell's two, and none left for a second cell.
@@ -204,7 +205,7 @@ describe("on-demand request limits", () => {
       readThrough(
         sql,
         { feeds: [feed] },
-        { bbox: [8, 49, 8.1, 49.1], class: "feature", domain: "fuel", scope: "public" },
+        { bbox: [8, 49, 8.1, 49.1], class: "feature", domain: "fuel", ...interactive(feed) },
         readThroughDeps(up.fetch, 5000, heldFor([feed], values)),
       );
     // Listed with its reason, yet no gap: waiting or zooming in never helps it.
@@ -223,7 +224,7 @@ describe("on-demand request limits", () => {
       await readThrough(
         sql,
         { feeds: [feed, limitedFeed] },
-        { bbox: THREE_CELLS, class: "feature", domain: "fuel", scope: "public" },
+        { bbox: THREE_CELLS, class: "feature", domain: "fuel", ...interactive(feed, limitedFeed) },
         readThroughDeps(limitedUp.fetch, 5000, heldFor([feed, limitedFeed], {})),
       ),
     ).toEqual({
@@ -257,7 +258,7 @@ describe("on-demand request limits", () => {
       readThrough(
         sql,
         { feeds: [feed] },
-        { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], scope: "public" },
+        { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
         { ...readThroughDeps(up.fetch, 5000), importers },
       );
     const expected = { id: feed.id, complete: false, reason: "unavailable", action: "wait" };

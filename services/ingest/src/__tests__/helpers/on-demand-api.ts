@@ -87,6 +87,11 @@ export function useOnDemandApi({
       return db.sql;
     },
     get: <T extends FeaturePage = FeaturePage>(url: string, operator: boolean) =>
-      getFeatures<T>(app, token, url, operator),
+      getFeatures<T>(
+        app,
+        token,
+        `${url}${url.includes("?") ? "&" : "?"}acquisition=interactive&acquireSource=${feeds.map((f) => f.id).join(",")}`,
+        operator,
+      ),
   };
 }

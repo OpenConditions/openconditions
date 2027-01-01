@@ -17,7 +17,7 @@ import { updateFintrafficNativeBaselines } from "../pipeline/fintraffic-native.j
 import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
 import { runSource } from "../pipeline/run.js";
 import { startScheduler } from "../scheduler.js";
-import { fakeLookup, registry } from "./helpers/on-demand.js";
+import { fakeLookup, interactive, registry } from "./helpers/on-demand.js";
 import { reviewables, type Selecting, selecting } from "./helpers/selection.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
@@ -130,9 +130,16 @@ describe("an unapproved feed", () => {
       }),
     ).toThrow(AcquisitionRefused);
     const cell = { id: "0.1/23/488", west: 2.3, south: 48.8, east: 2.4, north: 48.9 };
-    expect(() => wantCell(out.sql, feedOf("osm-charging"), cell, deps, new SearchBudget())).toThrow(
-      AcquisitionRefused,
-    );
+    expect(() =>
+      wantCell(
+        out.sql,
+        feedOf("osm-charging"),
+        cell,
+        deps,
+        new SearchBudget(),
+        interactive({ id: "osm-charging" }),
+      ),
+    ).toThrow(AcquisitionRefused);
     await expect(
       updateFintrafficNativeBaselines(out.sql, feedOf("fi-fintraffic-flow"), {
         ...deps,
@@ -149,7 +156,7 @@ describe("a search of Paris", () => {
     bbox: [2.351, 48.851, 2.352, 48.852],
     class: "feature",
     kinds: ["charging_site"],
-    scope: "operator",
+    ...interactive({ id: "osm-charging" }),
     ...over,
   });
   const read = (feeds: readonly CatalogFeed[], out: ReturnType<typeof outside>, q = search()) =>

@@ -12,6 +12,7 @@ import { closeAbandonedAttempts } from "../authority/permit.js";
 import { readThrough, runSource, testAuthority } from "./helpers/authority.js";
 import {
   fakeLookup,
+  interactive,
   LIST_FORMAT,
   onDemandFeed,
   readThroughDeps,
@@ -115,7 +116,12 @@ describe("work whose end could not be stored", () => {
       readThrough(
         pool,
         { feeds: [feed] },
-        { bbox: [8, 49, 8.1, 49.1], class: "feature", kinds: ["fuel_station"], scope: "public" },
+        {
+          bbox: [8, 49, 8.1, 49.1],
+          class: "feature",
+          kinds: ["fuel_station"],
+          ...interactive(feed),
+        },
         readThroughDeps(fetch, 3000, { now: () => clock.now }),
       );
     const losing = (async (...args: Parameters<typeof fetch>) => {

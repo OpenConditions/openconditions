@@ -12,6 +12,10 @@ OpenMapX can route without OpenConditions. Install the extension if you want obs
 | Your own feeds, reports, traffic-flow tiles or federation          | [Local services](#run-local-services)      |
 | Public observations from a trusted operator without running ingest | [Remote reads](#read-another-servers-data) |
 
+The extension in this checkout requests stored data for both local and remote reads, including searches, later pages and opening a result. Its pinned OpenMapX SDK provides result exclusions but cannot tell the extension which searches and publishers the user authorised. Even with a local operator token, the extension cannot start an [interactive lookup](api.md#when-a-read-contacts-a-publisher). An expired result may disappear until a trusted client refreshes it.
+
+For local-only use, keep `remoteEndpoint` empty and avoid loading external media such as camera images. A remote OpenConditions server receives the query even with `acquisition=stored`. Loading an image can also contact its host separately.
+
 Run the commands as the instance owner in the OpenMapX instance directory with its API running. Check `openmapx ext preview --help` for `--skip-service`. If it's missing, see [older hosts](#older-hosts).
 
 ## Run local services

@@ -148,7 +148,15 @@ describe("the OpenAPI document", () => {
     expect(names("/observations")).toEqual(
       expect.arrayContaining(["subject", "property", "qualifiers", "from", "to", "resolution"]),
     );
-    expect(names("/features/{id}")).toEqual(["id", "at", "expand"]);
+    for (const route of [...API_ROUTES, ...PUBLISH_ROUTES]) {
+      const allows = ["/features", "/features/{id}", "/observations/latest", "/offers"].includes(
+        route.path,
+      );
+      for (const parameter of ["acquisition", "acquireSource"]) {
+        expect(names(route.path)?.includes(parameter), route.path).toBe(allows);
+      }
+    }
+    expect(names("/features/{id}")).toEqual(expect.arrayContaining(["id", "at", "expand"]));
     expect(names("/offers/{id}")).toEqual(["id"]);
   });
 

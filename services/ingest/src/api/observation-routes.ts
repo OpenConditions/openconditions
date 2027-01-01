@@ -31,15 +31,7 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
     const q = parse(LatestObservationQuery, req.query, reply);
     if (!q) return reply;
     const scope = scopeOf(req);
-    const coverage = await readOnDemand(req, {
-      bbox: q.bbox,
-      class: "observation",
-      properties: q.property,
-      domain: q.domain,
-      sources: q.source,
-      at: q.at ? new Date(q.at) : undefined,
-      cursor: q.cursor,
-    });
+    const coverage = await readOnDemand(req, q, "observation");
     const read = await listLatestObservations(db, deps.registry, {
       scope,
       at: q.at ? new Date(q.at) : now(),

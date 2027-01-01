@@ -6,12 +6,24 @@ import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
-import { DemandBudget } from "../on-demand/budget.js";
+import { registerScope } from "../api/scope.js";
+import { FeedStatusStore } from "../feed-status.js";
+import { DemandBudget, SearchBudget } from "../on-demand/budget.js";
+import { wantCell } from "../on-demand/fetch-cell.js";
 import { Gate } from "../on-demand/gate.js";
 import { readThrough } from "../on-demand/read-through.js";
+import { registerPublishRoutes } from "../publish-routes.js";
 import { InFlight } from "../shutdown.js";
 import { approveFeed, testAuthority } from "./helpers/authority.js";
-import { onDemandFeed, readThroughDeps, registry, START, upstream } from "./helpers/on-demand.js";
+import { REPO_CATALOG } from "./helpers/catalog.js";
+import {
+  interactive,
+  onDemandFeed,
+  readThroughDeps,
+  registry,
+  START,
+  upstream,
+} from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
   const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
@@ -47,7 +59,7 @@ async function searcher(feeds: CatalogFeed[], fetch: typeof globalThis.fetch) {
     readThrough(
       sql,
       { feeds },
-      { bbox: area, class: "feature", kinds: ["fuel_station"], scope: "public" },
+      { bbox: area, class: "feature", kinds: ["fuel_station"], ...interactive(...feeds) },
       { ...readThroughDeps(fetch, 5000), authority, inFlight, ...over },
     );
   return { search, inFlight, authority };
@@ -69,6 +81,252 @@ const shortfall = (id: string, reason: string, more: object = {}) => ({
   complete: false,
   reason,
   ...more,
+});
+
+const TOKEN = "operator-token-of-the-demand-search-suite-01";
+const OPERATOR = { authorization: `Bearer ${TOKEN}` };
+
+describe("permission to contact a publisher", () => {
+  test("public, stored and continuation reads cannot start work through the planner", async () => {
+    const feed = onDemandFeed("intent");
+    const up = upstream();
+    const { authority, inFlight } = await searcher([feed], up.fetch);
+    const deps = { ...readThroughDeps(up.fetch, 5000), authority, inFlight };
+    const query = { ...interactive(feed), bbox: ONE, class: "feature" as const, domain: "fuel" };
+    for (const change of [
+      { scope: "public" as const },
+      { acquisition: "stored" as const },
+      { acquireSource: [] },
+      { acquireSource: ["other"] },
+      { cursor: "opaque" },
+      { at: START },
+      { since: START },
+    ]) {
+      expect(
+        await readThrough(sql, { feeds: [feed] }, { ...query, ...change }, deps),
+      ).toBeUndefined();
+      await inFlight.done;
+      expect(up.calls).toEqual([]);
+    }
+    const cell = { id: "0.1/80/490", west: 8, south: 49, east: 8.1, north: 49.1 };
+    for (const access of [
+      { ...query, scope: "public" as const },
+      { ...query, acquisition: "stored" as const },
+      { ...query, acquireSource: ["other"] },
+    ]) {
+      const denied = wantCell(sql, feed, cell, deps, new SearchBudget(), access);
+      expect(await denied.outcome).toBe("unavailable");
+      denied.leave();
+    }
+    expect(up.calls).toEqual([]);
+    expect(await traces(feed)).toEqual(NOTHING);
+    expect(await readThrough(sql, { feeds: [feed] }, query, deps)).toMatchObject({
+      partial: false,
+    });
+    expect(up.calls).toHaveLength(1);
+  });
+
+  test("an expired cluster shares one budget across permitted members and deduplicates cells", async () => {
+    const a = onDemandFeed("cluster-a");
+    const b = onDemandFeed("cluster-b");
+    const c = onDemandFeed("cluster-c");
+    const feeds = [a, b, c];
+    const up = upstream();
+    const { authority, inFlight } = await searcher(feeds, up.fetch);
+    const expired = [a, a, b, c].map((feed) => ({
+      source: feed.id,
+      kind: "fuel_station",
+      point: [8.05, 49.05] as [number, number],
+    }));
+    const coverage = await readThrough(
+      sql,
+      { feeds },
+      { ...interactive(a, b), expired },
+      { ...readThroughDeps(up.fetch, 5000), authority, inFlight, maxRequests: 1 },
+    );
+    await inFlight.done;
+    expect(coverage?.sources.map((s) => s.id)).toEqual([a.id, b.id]);
+    expect(coverage?.partial).toBe(true);
+    expect(up.calls).toHaveLength(1);
+    expect(await traces(c)).toEqual(NOTHING);
+  });
+
+  test("a member lookup does not refresh its neighbours, and a cluster may only refresh named sources", async () => {
+    const a = onDemandFeed("neighbour-a");
+    const b = onDemandFeed("neighbour-b");
+    const feeds = [a, b];
+    const up = upstream();
+    const { authority, inFlight } = await searcher(feeds, up.fetch);
+    let time = START;
+    const app = Fastify();
+    registerScope(app, TOKEN);
+    registerApiRoutes(app, sql, {
+      registry,
+      now: () => time,
+      onDemand: { ...readThroughDeps(up.fetch, 5000), authority, inFlight, catalog: { feeds } },
+    });
+    const read = async (path: string, allowed: string) => {
+      const response = await app.inject({
+        url: `${path}&acquisition=interactive&acquireSource=${allowed}`,
+        headers: OPERATOR,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      await inFlight.done;
+      return response.json();
+    };
+    try {
+      const both = `${a.id},${b.id}`;
+      const page = await read(
+        "/features?kind=fuel_station&bbox=8.4,49.4,8.5,49.5&canonical=1",
+        both,
+      );
+      expect(page.records).toHaveLength(1);
+      expect(up.calls).toHaveLength(2);
+      const detail = `/features/${encodeURIComponent(page.records[0].id)}?expand=latest`;
+      const member = `/features/${encodeURIComponent("oc:feature:" + a.id + ":s8.4_49.4")}?expand=latest`;
+      time = new Date(START.getTime() + 901000);
+      const one = await read(member, both);
+      expect(one.coverage.sources).toEqual([{ id: a.id, complete: true }]);
+      expect(up.calls.slice(2).map((u) => u.pathname)).toEqual(["/neighbour-a"]);
+      time = new Date(START.getTime() + 1802000);
+      const cluster = await read(detail, b.id);
+      expect(cluster.canonical.memberIds).toEqual(["oc:feature:" + b.id + ":s8.4_49.4"]);
+      expect(up.calls.slice(3).map((u) => u.pathname)).toEqual(["/neighbour-b"]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("a public source is readable without granting the right to refresh it", async () => {
+    const feed = onDemandFeed("audience", { requestLimits: { perDay: 20 } });
+    const up = upstream();
+    const { authority, inFlight } = await searcher([feed], up.fetch);
+    const demand = new DemandBudget({ callerPerMinute: 1, instancePerMinute: 10 }, () => 0);
+    const app = Fastify();
+    registerScope(app, TOKEN);
+    registerApiRoutes(app, sql, {
+      registry,
+      now: () => START,
+      onDemand: {
+        ...readThroughDeps(up.fetch, 5000),
+        authority,
+        inFlight,
+        catalog: { feeds: [feed] },
+        demand,
+      },
+    });
+    registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
+    const query = `bbox=${ONE}&source=${feed.id}`;
+    const allow = `acquisition=interactive&acquireSource=${feed.id}`;
+    const features = `/features?kind=fuel_station&${query}`;
+    const latest = `/observations/latest?property=fuel.price&${query}`;
+    const offers = `/offers?kind=energy_tariff&${query}`;
+    const get = async (
+      url: string,
+      operator = true,
+      status = 200,
+      method: "HEAD" | "GET" = "GET",
+    ) => {
+      const res = await app.inject({ url, method, ...(operator ? { headers: OPERATOR } : {}) });
+      expect(res.statusCode, res.body).toBe(status);
+      await inFlight.done;
+      return res;
+    };
+    try {
+      for (const path of [features, latest, offers]) {
+        await get(path, false);
+        expect(up.calls).toEqual([]);
+        await get(path);
+        await get(`${path}&${allow}`, false);
+        await get(`${path}&acquisition=stored&acquireSource=${feed.id}`);
+        await get(`${path}&acquireSource=${feed.id}`);
+        await get(`${path}&acquisition=interactive`);
+        await get(`${path}&acquisition=interactive&acquireSource=`);
+        await get(`${path}&acquisition=interactive&acquireSource=*`);
+        await get(`${path}&${allow}&at=${START.toISOString()}`);
+        await get(`${path}&${allow}&at=2026-10-04T00:00:00Z`);
+        await get(`${path}&${allow}&at=2026-10-01T00:00:00Z`);
+        await get(`${path}&${allow}&origin=federation`);
+        await get(`${path}&${allow}`, true, 200, "HEAD");
+        await get(`${path}&${allow}&acquisition=stored`, true, 400);
+        await get(`${path}&${allow}&acquireSource=more`, true, 400);
+        await get(`${path}&acquisition=unknown`, true, 400);
+      }
+      await get(`${latest}&${allow}&since=2026-10-01T00:00:00Z`);
+      await get(`/history/feature/missing?${query}&${allow}`, true, 404);
+      await get(
+        `/observations/grid?${query}&property=fuel.price&cellDeg=0.1&since=2026-10-01T00:00:00Z`,
+      );
+      for (const route of [
+        "/segments/conditions.json",
+        "/valhalla/exclusions.json",
+        "/segments.geojson",
+      ]) {
+        await get(`${route}?${query}&${allow}`);
+      }
+      expect(up.calls).toEqual([]);
+      expect(await traces(feed)).toEqual(NOTHING);
+      expect(demand.callers).toBe(0);
+      expect(
+        await sql`SELECT 1 FROM conditions.on_demand_quota WHERE source_id = ${feed.id}`,
+      ).toHaveLength(0);
+
+      const first = await get(`${features}&${allow}`);
+      expect(first.json().records).toHaveLength(1);
+      expect(up.calls).toHaveLength(1);
+      for (const operator of [false, true]) {
+        expect((await get(`${features}&acquisition=stored`, operator)).json().records).toEqual(
+          first.json().records,
+        );
+      }
+      // A caller's minute limits operator searches too, even over another API.
+      const other = await get(`${latest.replace(String(ONE), String(FOUR))}&${allow}`);
+      expect(other.json().coverage.sources).toMatchObject([{ reason: "limited" }]);
+      expect(up.calls).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test("only the acquisition allowlist can authorize work, and it never hides stored results", async () => {
+    const a = onDemandFeed("allowed-a");
+    const b = onDemandFeed("allowed-b");
+    const feeds = [a, b];
+    const up = upstream();
+    const { authority, inFlight } = await searcher(feeds, up.fetch);
+    const app = Fastify();
+    registerScope(app, TOKEN);
+    registerApiRoutes(app, sql, {
+      registry,
+      now: () => START,
+      onDemand: { ...readThroughDeps(up.fetch, 5000), authority, inFlight, catalog: { feeds } },
+    });
+    const get = async (path: string, allowed: string, extra = "") => {
+      const response = await app.inject({
+        url: `${path}&bbox=${ONE}&acquisition=interactive&acquireSource=${allowed}${extra}`,
+        headers: OPERATOR,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      await inFlight.done;
+      return response.json();
+    };
+    try {
+      const offers = "/offers?kind=energy_tariff";
+      const prices = "/observations/latest?property=fuel.price";
+      await get(offers, a.id, `&source=${b.id}`);
+      expect(up.calls).toEqual([]);
+      const one = await get(offers, a.id);
+      expect(one.coverage.sources).toEqual([{ id: a.id, complete: true }]);
+      expect(up.calls.map((u) => u.pathname)).toEqual(["/allowed-a"]);
+      expect(await traces(b)).toEqual(NOTHING);
+      const both = await get(prices, b.id, `&source=${a.id},${b.id}`);
+      expect(up.calls.map((u) => u.pathname)).toEqual(["/allowed-a", "/allowed-b"]);
+      expect(both.records).toHaveLength(2);
+      expect(both.coverage.sources).toEqual([{ id: b.id, complete: true }]);
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe("what one search may cost", () => {
@@ -176,7 +434,7 @@ describe("what one search may cost", () => {
     const wide = await readThrough(
       counted,
       { feeds: [feed] },
-      { bbox: FOUR, class: "feature", kinds: ["fuel_station"], scope: "public" },
+      { bbox: FOUR, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
       { ...readThroughDeps(up.fetch, 5000), authority: await testAuthority(sql), databaseTurns },
     );
     await inFlight.done;
@@ -197,6 +455,7 @@ describe("what one search may cost", () => {
       logger: { ...requestLog, stream: { write: (line: string) => void lines.push(line) } },
     });
     await approveFeed(sql, feed);
+    registerScope(app, TOKEN);
     registerApiRoutes(app, sql, {
       registry,
       now: () => START,
@@ -212,13 +471,14 @@ describe("what one search may cost", () => {
     });
     try {
       const res = await app.inject({
-        url: `/features?kind=fuel_station&source=${feed.id}&bbox=8.4321,49.1234,8.4322,49.1235`,
+        headers: OPERATOR,
+        url: `/features?acquisition=interactive&acquireSource=${feed.id}&kind=fuel_station&source=${feed.id}&bbox=8.4321,49.1234,8.4322,49.1235`,
         remoteAddress: "203.0.113.77",
       });
       expect(res.json()).toMatchObject({
         coverage: { partial: true, sources: [{ reason: "failed", action: "wait" }] },
       });
-      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.headers["cache-control"]).toBe("private, no-store");
       const [status] = await sql<{ last_error: string }[]>`
         SELECT last_error FROM conditions.source_status WHERE source = ${feed.id}`;
       const said = [...lines, status!.last_error].join("\n");
@@ -238,6 +498,7 @@ describe("what one search may cost", () => {
     const up = upstream();
     await approveFeed(sql, feed);
     const app = Fastify();
+    registerScope(app, TOKEN);
     registerApiRoutes(app, sql, {
       registry,
       now: () => START,
@@ -248,21 +509,29 @@ describe("what one search may cost", () => {
       },
     });
     try {
-      const page = async (area: Area, cursor?: string) => {
-        const res = await app.inject({
-          url: `/features?kind=fuel_station&source=${feed.id}&limit=1&bbox=${area}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-        });
-        expect(res.statusCode, res.body).toBe(200);
-        return { headers: res.headers, ...(res.json() as { next?: string; records: object[] }) };
-      };
-      const first = await page([8, 49, 8.2, 49.1]);
-      expect(up.calls).toHaveLength(2);
-      expect(first.headers["cache-control"]).toBe("no-store");
-      expect(first.next).toBeDefined();
-      // Even over an area whose other cells were never asked for.
-      const second = await page(FOUR, first.next);
-      expect(second.records).toHaveLength(1);
-      expect(up.calls).toHaveLength(2);
+      for (const path of [
+        "/features?kind=fuel_station",
+        "/offers?kind=energy_tariff",
+        "/observations/latest?property=fuel.price",
+      ]) {
+        const page = async (area: Area, cursor?: string) => {
+          const res = await app.inject({
+            headers: OPERATOR,
+            url: `${path}&acquisition=interactive&acquireSource=${feed.id}&source=${feed.id}&limit=1&bbox=${area}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+          });
+          expect(res.statusCode, res.body).toBe(200);
+          expect(res.headers["cache-control"]).toBe("private, no-store");
+          return res.json();
+        };
+        const first = await page([8, 49, 8.2, 49.1]);
+        expect(up.calls).toHaveLength(2);
+        expect(first.next).toBeTruthy();
+        // Even over an area whose other cells were never asked for.
+        const second = await page(FOUR, first.next);
+        expect(second.records).toHaveLength(1);
+        expect(second.coverage).toBeUndefined();
+        expect(up.calls).toHaveLength(2);
+      }
     } finally {
       await app.close();
     }

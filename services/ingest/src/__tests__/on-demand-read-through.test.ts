@@ -3,7 +3,7 @@ import type postgres from "postgres";
 import { describe, expect, test, vi } from "vitest";
 import { readThrough } from "../on-demand/read-through.js";
 import { heldFor } from "./helpers/credentials.js";
-import { onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
+import { interactive, onDemandFeed, readThroughDeps, upstream } from "./helpers/on-demand.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("@openconditions/ingest-framework", async (importOriginal) => {
@@ -46,7 +46,7 @@ describe("on-demand read-through limits", () => {
     const coverage = await readThrough(
       sql,
       { feeds: [feed] },
-      { bbox: WORLD, class: "feature", kinds: ["fuel_station"], scope: "operator" },
+      { bbox: WORLD, class: "feature", kinds: ["fuel_station"], ...interactive(feed) },
       { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
     );
     expect(performance.now() - started).toBeLessThan(500);
@@ -71,6 +71,7 @@ describe("on-demand read-through limits", () => {
         class: "feature",
         kinds: ["fuel_station"],
         sources: [feed.id],
+        ...interactive(feed),
         scope: "public",
       },
       { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
@@ -100,7 +101,12 @@ describe("on-demand read-through limits", () => {
       const coverage = readThrough(
         sql,
         { feeds },
-        { bbox: [8, 49, 8.3, 49.1], class: "feature", kinds: ["fuel_station"], scope: "operator" },
+        {
+          bbox: [8, 49, 8.3, 49.1],
+          class: "feature",
+          kinds: ["fuel_station"],
+          ...interactive(...feeds),
+        },
         { ...readThroughDeps(up.fetch, 3000, heldFor(feeds, {})), authority: stubAuthority() },
       );
       return { coverage, queries, up };
@@ -135,7 +141,7 @@ describe("on-demand read-through limits", () => {
       const coverage = readThrough(
         sql,
         { feeds: [feed] },
-        { bbox: [8, 49, 8.1, 49.1], class: "offer", scope: "operator", ...q },
+        { bbox: [8, 49, 8.1, 49.1], class: "offer", ...interactive(feed), ...q },
         { ...readThroughDeps(up.fetch, 3000), authority: stubAuthority() },
       );
       return { coverage, queries, up };

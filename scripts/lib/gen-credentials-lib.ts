@@ -225,7 +225,7 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_OPERATOR_TOKEN: {
     title: "Operator token",
     description:
-      "Bearer token granting the operator scope (restricted sources, no rate limit); at least 32 characters, or the service fails boot. Under OpenMapX the extension generates and shares this value with the OpenConditions integration and data-manager's road-conditions-feed capability; standalone, set the same token on every operator client. Unset, callers read in the public scope and receive none of the restricted sources, those whose licence or terms keep their records from public redistribution: Tankerkönig (DE), E-Control (AT) and OpenStreetMap fuel stations, OpenStreetMap, BNLS (FR) and Mobidrom Park+Ride (DE) car parks, and OpenStreetMap, Open Charge Map and NAP Slovenija charge points.",
+      "Operator token for restricted reads and explicit interactive searches of approved feeds. It bypasses the public HTTP allowance. Publisher request limits still apply. The service refuses a token shorter than 32 characters. Under OpenMapX the extension generates and shares this value with the OpenConditions integration and data-manager's road-conditions-feed capability; standalone, set the same token on every operator client. Unset, callers read in the public scope and receive none of the restricted sources, those whose licence or terms keep their records from public redistribution: Tankerkönig (DE), E-Control (AT) and OpenStreetMap fuel stations, OpenStreetMap, BNLS (FR) and Mobidrom Park+Ride (DE) car parks, and OpenStreetMap, Open Charge Map and NAP Slovenija charge points.",
     secret: true,
   },
   SEGMENT_REGIONS: {
@@ -395,19 +395,19 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: {
     title: "On-demand read deadline (ms)",
     description:
-      "How long a read waits for its on-demand fetches before it answers from storage. Empty: 3000.",
+      "How long an interactive search waits for on-demand sources before answering from storage. Defaults to 3000.",
     default: "",
   },
   OPENCONDITIONS_ON_DEMAND_CALLER_PER_MINUTE: {
     title: "On-demand requests per caller",
     description:
-      "How many requests to publishers the reads of one public caller may cause in a minute. Empty: 256.",
+      "Publisher requests per minute for interactive searches from one client address. Defaults to 256.",
     default: "",
   },
   OPENCONDITIONS_ON_DEMAND_PER_MINUTE: {
     title: "On-demand requests of the instance",
     description:
-      "How many requests to publishers all reads of the instance together may cause in a minute. Empty: 1024.",
+      "Publisher requests per minute across all interactive searches on this ingest process. Defaults to 1024.",
     default: "",
   },
   OPENCONDITIONS_IMPORTER_ORIGIN: {

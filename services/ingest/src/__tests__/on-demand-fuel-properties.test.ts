@@ -23,6 +23,8 @@ test.each([
           properties: [property],
           sources: [source],
           scope: "operator",
+          acquisition: "interactive",
+          acquireSource: [source],
         },
         {
           authority: stubAuthority(),
