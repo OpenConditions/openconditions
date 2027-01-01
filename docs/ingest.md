@@ -19,6 +19,8 @@ If a large feed keeps missing polls (`skipped_overlap`) or delays others, check 
 
 Each process holds a lease on its role in the database and renews it every few seconds. A second process for the same role normally exits before HTTP startup. If startup stalls, the process stops renewing its lease after 15 minutes. Keep both processes on the same release, database, [identity and key](identity.md) and provider settings. Give each its **own** raw cache and writable volume. Check the [connection budget](database-migrations.md#connection-budget).
 
+For a poll that crossed an update, check `conditions.source_poll_attempt.build`. In a packaged image it records the Core version and a SHA-256 digest of the ingest JavaScript files. A compatible build change lets the poll finish. A change to how the feed is read ends the old attempt as `superseded`.
+
 ### Assign the feeds
 
 On a new installation, wait for the primary to become healthy. Then start the worker. It waits without work until you give it a feed.

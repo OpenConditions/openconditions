@@ -1,8 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { coreLog } from "@openconditions/core/server";
-import { type DispatchGate, FRAMEWORK_VERSION } from "@openconditions/ingest-framework";
+import type { DispatchGate } from "@openconditions/ingest-framework";
 import { isLockTimeout } from "@openconditions/storage";
 import type postgres from "postgres";
+import { CORE_BUILD } from "./build.js";
 import { workGate } from "./dispatch.js";
 import { knownCommit } from "./known-commit.js";
 import type { RoleOwner, WorkAuthority } from "./lease.js";
@@ -90,7 +91,7 @@ async function decided({ store, owner }: WorkAuthority, decide: Decide): Promise
   let admission: Admission | undefined;
   try {
     return await knownCommit(store, async (tx) => {
-      admission = await decide(tx, owner, { build: FRAMEWORK_VERSION });
+      admission = await decide(tx, owner, { build: CORE_BUILD });
       return admission;
     });
   } catch (err) {
