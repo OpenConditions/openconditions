@@ -351,12 +351,37 @@ describe("complete image matrix evidence", () => {
     if (kind === "missing-seal") delete d["runtime.json"].checks.sealedInstanceId;
     if (kind === "wrong-seal") d["runtime.json"].checks.sealedInstanceId = "other.example.org";
     if (kind === "failed-cleanup") d["runtime.json"].cleanup[0].absent = false;
-    if (kind === "stale-db") d["scanner-db.json"].NextUpdate = "2026-10-26T20:00:00Z";
+    if (kind === "stale-db") d["scanner-db.json"].UpdatedAt = "2026-10-23T19:00:00Z";
     if (kind === "empty-coverage") d["scan.json"].Results = [];
     if (kind === "empty-package-inventory") d["scan.json"].Results[0].Packages = [];
     for (const [name, value] of Object.entries(d)) put(join(f.root, name), JSON.stringify(value));
     expect(verify(f.root).status).toBe(1);
   });
+});
+
+it("accepts a vulnerability DB its publisher did not renew for up to three days, and says so", () => {
+  const f = reports();
+  const scanned = Date.parse((f.data["scan.json"] as { CreatedAt: string }).CreatedAt);
+  const db = (ageHours: number) => {
+    const updated = scanned - ageHours * 3_600_000;
+    put(
+      join(f.root, "scanner-db.json"),
+      JSON.stringify({
+        Version: 2,
+        UpdatedAt: new Date(updated).toISOString(),
+        NextUpdate: new Date(updated + 86_400_000).toISOString(),
+      }),
+    );
+    return verify(f.root);
+  };
+  expect(db(23)).toMatchObject({ status: 0, stderr: "" });
+  const old = db(71);
+  expect(old.status, old.stderr).toBe(0);
+  expect(old.stderr).toContain("::warning::");
+  expect(JSON.parse(old.stdout)).toBeTruthy();
+  expect(db(73)).toMatchObject({ status: 1 });
+  // One from after the scan is none it can have used.
+  expect(db(-1)).toMatchObject({ status: 1 });
 });
 
 describe("matrix artifact readback", () => {
