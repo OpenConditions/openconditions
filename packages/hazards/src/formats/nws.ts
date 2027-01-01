@@ -216,8 +216,8 @@ function zoneShapes(
  * upgraded one's ended as superseded, and an alert is grouped with the
  * others of its VTEC event; `expires` and `ends` stay in the details. An
  * alert with no geometry of its own is placed at the union of the shapes of
- * its affected zones, as far as the zones role holds them; the zones are
- * kept as the location's external references either way.
+ * its affected zones; with some of them alone its extent is unknown. The zones
+ * are kept as the location's external references either way.
  * A feature that is no alert is skipped as `malformed`. A publisher error
  * document, which carries no alert collection, fails the parse.
  */
@@ -232,9 +232,12 @@ export function parseNws(
   const geometryOf = (area: CapArea): DerivedShape | undefined => {
     // Even an empty shell was supplied by NWS and blocks zone fallback.
     if (area.polygon?.length) return undefined;
-    const found = (area.zones ?? []).flatMap((id) => shapes.get(id) ?? []);
+    const zones = area.zones ?? [];
+    const found = zones.flatMap((id) => shapes.get(id) ?? []);
     const geometry: Geometry | null = unionPolygons(found);
-    return geometry === null ? undefined : { geometry, origin: "derived" };
+    return geometry === null
+      ? undefined
+      : { geometry, origin: "derived", partial: found.length < zones.length };
   };
   return capOutput(
     decoded.flatMap((d) => d.alerts),

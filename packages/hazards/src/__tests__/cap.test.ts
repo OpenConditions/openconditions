@@ -195,7 +195,10 @@ describe("the cap format: shapes for areas named only by warn cell", () => {
     expect(sealFailures(out.situations)).toEqual([]);
     const [warning] = out.situations as [RecordDraft];
     // 501000005 and 501000001 are in the trimmed layer; 501000002, Helgoland, is not.
-    expect(locationOf(warning)).toMatchObject({ geometryOrigin: "derived" });
+    expect(locationOf(warning)).toMatchObject({
+      geometryOrigin: "derived",
+      fuzziness: "extent_unknown",
+    });
     expect(locationOf(warning).geometry!.type).toBe("MultiPolygon");
     expect(locationOf(warning).admin!.geocodes).toContainEqual({
       scheme: "warncellid",

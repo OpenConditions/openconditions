@@ -50,9 +50,9 @@ const LAKE_GROUPS: ReadonlyMap<string, readonly string[]> = new Map([
 /**
  * The shape of an area CAP names only by warn cell: the union of the shapes
  * the `areas` role gives its `WARNCELLID` codes (derived, simplified once). A
- * lake group the layers give no shape stands for its members; a member they
- * lack adds nothing. Undefined without the role, so a feed without it pays
- * nothing.
+ * lake group the layers give no shape stands for its members; a cell they
+ * lack leaves the shape partial. Undefined without the role, so a feed
+ * without it pays nothing.
  */
 function warnCellGeometry(
   sourceId: string,
@@ -75,8 +75,11 @@ function warnCellGeometry(
           : [],
       ),
     );
-    const geometry = unionPolygons([...ids].flatMap((id) => cells.shapeOf(id) ?? []));
-    return geometry === null ? undefined : { geometry, origin: "derived" };
+    const found = [...ids].flatMap((id) => cells.shapeOf(id) ?? []);
+    const geometry = unionPolygons(found);
+    return geometry === null
+      ? undefined
+      : { geometry, origin: "derived", partial: found.length < ids.size };
   };
 }
 

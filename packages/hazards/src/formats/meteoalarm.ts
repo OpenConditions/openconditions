@@ -142,11 +142,10 @@ let hrCounties: Map<string, Geometry | null> | undefined;
  * Croatian land areas carry EMMA ids its geocode file does not have and NUTS
  * 2021 level-3 codes its alias file does not list, so they are drawn from the
  * State Geodetic Administration's outlines the hazards package carries
- * (`pnpm tsx scripts/gen-hr-county-shapes.ts` refreshes them). Check the code
- * type because EMMA `HR031` is Zagreb and NUTS3 `HR031` is Primorje-Gorski Kotar.
+ * (`pnpm tsx scripts/gen-hr-county-shapes.ts` refreshes them). The code is a
+ * NUTS3 one: EMMA `HR031` is Zagreb and NUTS3 `HR031` is Primorje-Gorski Kotar.
  */
-function croatianCounty(name: string, value: string): Geometry | null {
-  if (name !== "NUTS3") return null;
+function croatianCounty(value: string): Geometry | null {
   const known = hrCounties?.get(value);
   if (known !== undefined) return known;
   const county = hrSnapshot.counties.find((c) => c.nuts3 === value);
@@ -165,7 +164,8 @@ function croatianCounty(name: string, value: string): Geometry | null {
  * (NUTS, Irish FIPS 10-4, Czech CISORP, DWD's warn cells) takes the shapes of
  * the EMMA regions MeteoAlarm's alias table gives that code. A Croatian area
  * neither resolves takes its county's outline from DGU, credited in the
- * location's `locationTable`; any other area keeps its geocodes alone.
+ * location's `locationTable`; any other area keeps its geocodes alone. Where
+ * only some of a warning's regions have a shape, its extent is unknown.
  *
  * A warning is served for at most three minutes after the poll that read it
  * (`freshness.expiresAt` is the earlier of its `expires` and that), because
@@ -211,22 +211,25 @@ export function parseMeteoAlarm(
     );
     // The EMMA ids an area names win; its other codes count only without them,
     // and a Croatian county's outline only when MeteoAlarm's files know neither.
-    const emma = codes.flatMap((c) => (c.name === "EMMA_ID" ? (shapeOf(c.value) ?? []) : []));
-    const found =
-      emma.length > 0
-        ? emma
-        : codes.flatMap((c) =>
-            (emmaAliases().get(`${c.name}:${c.value}`) ?? []).flatMap((id) => shapeOf(id) ?? []),
-          );
-    if (found.length === 0) {
-      const county = codes.flatMap((c) => croatianCounty(c.name, c.value) ?? []);
-      const geometry = unionPolygons(county);
-      return geometry === null
-        ? undefined
-        : { geometry, origin: "derived", table: HR_COUNTY_TABLE };
+    const emma = codes.flatMap((c) => (c.name === "EMMA_ID" ? [c.value] : []));
+    const aliased = codes.flatMap((c) => emmaAliases().get(`${c.name}:${c.value}`) ?? []);
+    for (const regions of [emma, aliased]) {
+      const found = regions.flatMap((id) => shapeOf(id) ?? []);
+      const geometry = unionPolygons(found);
+      if (geometry !== null)
+        return { geometry, origin: "derived", partial: found.length < regions.length };
     }
+    const counties = codes.filter((c) => c.name === "NUTS3");
+    const found = counties.flatMap((c) => croatianCounty(c.value) ?? []);
     const geometry = unionPolygons(found);
-    return geometry === null ? undefined : { geometry, origin: "derived" };
+    return geometry === null
+      ? undefined
+      : {
+          geometry,
+          origin: "derived",
+          partial: found.length < counties.length,
+          table: HR_COUNTY_TABLE,
+        };
   };
 
   const horizon = Date.parse(ctx.fetchedAt) + SERVE_WINDOW_MS;

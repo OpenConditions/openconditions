@@ -44,6 +44,7 @@ const locationOf = (s: RecordDraft) =>
     geometry: { type: string; coordinates: unknown[] } | null;
     geometryOrigin: string;
     extent: string;
+    fuzziness: string;
     admin?: { country: string; geocodes: { scheme: string; code: string }[] };
     locationTable?: Record<string, unknown>;
   };
@@ -196,6 +197,7 @@ describe("the meteoalarm format over the captured feeds", () => {
     // EI26 is IE006, the one Irish region in the trimmed file.
     expect(locationOf(warning)).toMatchObject({
       geometryOrigin: "derived",
+      fuzziness: "extent_unknown",
       admin: { country: "IE" },
     });
     const schemes = locationOf(warning).admin!.geocodes;
@@ -213,7 +215,11 @@ describe("the meteoalarm format over the captured feeds", () => {
     expect(found.country).toBe("CZ");
     expect(found.geocodes).toContainEqual({ scheme: "cisorp", code: "3104" });
     expect(found.geocodes).toContainEqual({ scheme: "emma_id", code: "CZ03104" });
-    expect(locationOf(first).geometryOrigin).toBe("derived");
+    // The trimmed file holds CZ03104 but not CZ03105, which the warning names too.
+    expect(locationOf(first)).toMatchObject({
+      geometryOrigin: "derived",
+      fuzziness: "extent_unknown",
+    });
     const without = parse({ alerts: [fixture("meteoalarm-czechia.json")] }, NOW);
     expect(locationOf(without.situations[0]!).geometry).toBeNull();
   });
@@ -234,6 +240,7 @@ describe("the meteoalarm format over the captured feeds", () => {
     expect(locationOf(city)).toMatchObject({
       geometryOrigin: "derived",
       extent: "area",
+      fuzziness: "exact",
       admin: {
         country: "HR",
         geocodes: [
@@ -266,7 +273,10 @@ describe("the meteoalarm format over the captured feeds", () => {
       { alerts: [fixture("meteoalarm-austria.json")], geocodes: geocodes() },
       AUSTRIA_AT,
     );
-    expect(locationOf(out.situations[0]!).geometryOrigin).toBe("derived");
+    expect(locationOf(out.situations[0]!)).toMatchObject({
+      geometryOrigin: "derived",
+      fuzziness: "exact",
+    });
     expect(locationOf(out.situations[0]!).locationTable).toBeUndefined();
   });
 

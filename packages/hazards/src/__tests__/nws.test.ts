@@ -51,6 +51,7 @@ const locationOf = (s: RecordDraft) =>
     geometry: { type: string; coordinates: number[][][] | number[][][][] } | null;
     geometryOrigin: string;
     extent: string;
+    fuzziness: string;
     admin?: { country: string; geocodes: { scheme: string; code: string }[] };
   };
 const kind = (s: RecordDraft) => [s["type"], s["subtype"]].filter(Boolean).join(".");
@@ -371,11 +372,13 @@ describe("the nws format: zone shapes", () => {
     expect(polygons[1]![0]![0]).toEqual(zoneRing("nws-zone-county-FLC079.json")[0]);
   });
 
-  test("with the county zone missing it holds the forecast zone only", () => {
+  test("with the county zone missing it holds the forecast zone only, as part of the area", () => {
     const { c } = watch();
+    expect(place(c, zones()).location.fuzziness).toBe("exact");
     const { location } = place(c, [fixture("nws-zone-forecast-FLZ019.json")]);
     expect(location.geometryOrigin).toBe("derived");
     expect(location.geometry!.type).toBe("Polygon");
+    expect(location.fuzziness).toBe("extent_unknown");
   });
 
   test("a zone that answered 404 contributes nothing and does not fail the poll", () => {

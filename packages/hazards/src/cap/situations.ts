@@ -37,6 +37,8 @@ export interface ShapeTable {
 export interface DerivedShape {
   geometry: Geometry;
   origin: "derived";
+  /** The area names places whose shape the format does not hold: the hazard reaches further than this one. */
+  partial?: boolean;
   /** Set when the shape is a third party's rather than the alert publisher's, whose licence asks for credit. */
   table?: ShapeTable;
 }
@@ -170,16 +172,20 @@ const optional = (key: string, value: unknown) => (value === undefined ? {} : { 
  * code-only area is derived, since it is unioned and simplified from a
  * table, and a supplied shape from a third party's table brings that table's
  * credit; an area with only codes and no
- * supplied shape has no geometry. Undefined when a shape CAP gives does not
+ * supplied shape has no geometry, and where others have one the geometry is
+ * partial. Undefined when a shape CAP gives does not
  * read (a position out of range, an open ring): the hazard is skipped.
  */
 function capGeometry(
   areas: readonly CapArea[],
   geometryOf: CapSituationOptions["geometryOf"],
-): { geometry: Geometry | null; derived: boolean; table?: ShapeTable } | undefined {
+):
+  | { geometry: Geometry | null; derived: boolean; partial: boolean; table?: ShapeTable }
+  | undefined {
   const polygons: Position[][][] = [];
   const shapes: Geometry[] = [];
   let derived = false;
+  let partial = false;
   let table: ShapeTable | undefined;
   for (const a of areas) {
     const holes: Position[][] = [];
@@ -212,6 +218,7 @@ function capGeometry(
     }
     if (own.length > 0 || circles.length > 0) continue;
     const supplied = geometryOf?.(a);
+    partial ||= supplied === undefined || supplied.partial === true;
     if (supplied === undefined) continue;
     derived = true;
     // A location credits one table; no format draws an area from two.
@@ -236,7 +243,12 @@ function capGeometry(
       : all.length === 1
         ? firstGeometry
         : { type: "GeometryCollection", geometries: all };
-  return { geometry, derived, ...optional("table", table) };
+  return {
+    geometry,
+    derived,
+    partial: partial && geometry !== null,
+    ...optional("table", table),
+  };
 }
 
 function capLocation(
@@ -277,7 +289,7 @@ function capLocation(
     // epicentre, is a point.
     extent: shape.geometry?.type === "Point" ? "point" : "area",
     geometryOrigin: shape.geometry === null ? "none" : shape.derived ? "derived" : "source",
-    fuzziness: "exact",
+    fuzziness: shape.partial ? "extent_unknown" : "exact",
     ...(country === undefined
       ? {}
       : { admin: geocodes.length > 0 ? { country, geocodes } : { country } }),
