@@ -44,7 +44,8 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { writeBatchSizeFromEnv } from "@openconditions/storage";
 import postgres from "postgres";
 import { resolveFederationSettings } from "./config.js";
-import { federationPoolOptions } from "./db.js";
+import { federationPoolOptions, pullPools } from "./db.js";
+import { disableExchange } from "./disable-exchange.js";
 import { implausibleGeometry } from "./geometry.js";
 import { outboxFloorIso } from "./outbox-window.js";
 import { PeerBook } from "./peer-book.js";
@@ -115,7 +116,10 @@ async function boot() {
   // Requests and batched crons only: a statement past 30 s or a lock wait past
   // 10 s fails rather than holding one of the pool's connections. Startup
   // parameters, as the database and role may be shared with another application.
-  const sql = postgres(url, federationPoolOptions(process.env));
+  const options = federationPoolOptions(process.env);
+  const pools = settings.enabled && settings.peers.length > 0 ? pullPools(options) : undefined;
+  const sql = postgres(url, pools?.api ?? options);
+  const controlSql = pools ? postgres(url, pools.control) : sql;
   // The ingest service migrates; this service only reads the version it reached.
   await waitForSchemaVersion(sql, {
     timeoutMs: schemaWaitMs,
@@ -152,6 +156,14 @@ async function boot() {
 
   // All periodic and retry timers are owned by one scheduler closed in `close()`.
   const scheduler = createManagedScheduler();
+
+  if (!settings.enabled) {
+    const cleanup = () => disableExchange(sql, new Date().toISOString());
+    await cleanup();
+    scheduler.every("reclaim", RECLAIM_CYCLE_MS, cleanup, {
+      onError: (err) => coreLog.error("[federation-api] disabled cleanup failed:", err),
+    });
+  }
 
   // Key upkeep: the instance key is rotated well before it expires, the new
   // one endorsed by the old so peers follow it. Once at boot, before the app
@@ -238,6 +250,7 @@ async function boot() {
           fetchImpl: egress,
           partOf,
           floorFor,
+          findPeer: (id) => peers.find(id),
           backoff,
           busy,
         });
@@ -504,14 +517,18 @@ async function boot() {
   // closed here so it is on record as ended.
   if (settings.enabled) {
     const { secretsKey, actor } = settings;
+    const cursor = {};
     const closeGrants = async () => {
-      const closed = await closeLapsedGrants({
-        sql,
-        key: secretsKey,
-        origin: actor.instanceId,
-        now: () => new Date().toISOString(),
-        offerTo: (audience) => offerOf(peers.find(audience)),
-      });
+      const closed = await closeLapsedGrants(
+        {
+          sql,
+          key: secretsKey,
+          origin: actor.instanceId,
+          now: () => new Date().toISOString(),
+          offerTo: (audience) => offerOf(peers.find(audience)),
+        },
+        cursor,
+      );
       if (closed > 0) coreLog.info(`[federation-api] ${closed} grants of peers ended`);
     };
     scheduler.every("grants", GRANTS_CYCLE_MS, closeGrants, {
@@ -526,6 +543,7 @@ async function boot() {
   // any peer answers.
   if (settings.enabled) {
     const egress = peerFetch(settings);
+    const controlFetch = peerFetch(settings);
     const now = () => new Date().toISOString();
     const log = {
       info: (line: string) => coreLog.info(`[federation-api] ${line}`),
@@ -557,7 +575,9 @@ async function boot() {
           sql,
           registry: productionRegistry(),
           localInstanceId: settings.actor.instanceId,
-          signingKey: () => loadSigningKey(sql, settings.secretsKey, now()),
+          controlSql,
+          controlFetch,
+          signingKey: (pool) => loadSigningKey(pool, settings.secretsKey, now()),
           fetchImpl: egress,
           nonceStore,
           now,
@@ -565,6 +585,18 @@ async function boot() {
           log,
         },
         receive,
+      );
+      scheduler.every(
+        `control:${instanceId}`,
+        1000,
+        async () => {
+          const peer = [...peers.forExchange("all")].find((p) => p.instanceId === instanceId);
+          if (peer) await pull.controlRound(peer);
+        },
+        {
+          onError: (err) =>
+            coreLog.error(`[federation-api] control check of ${instanceId} failed:`, err),
+        },
       );
       const name = `pull:${instanceId}`;
       const round = async () => {
@@ -624,6 +656,7 @@ async function boot() {
     scheduler.close();
     await closeServer(app);
     // A statement whose client is gone ends with its connection.
+    if (controlSql !== sql) await controlSql.end({ timeout: 5 });
     await sql.end({ timeout: 5 });
     await lock.release();
   };

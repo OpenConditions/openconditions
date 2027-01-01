@@ -351,6 +351,7 @@ export async function takeGrants(
   origin: string,
   wanted: readonly WantedSource[],
   answer: GrantsAnswer,
+  _restrictedRevision?: number,
 ): Promise<GrantOutcome[]> {
   const now = ctx.now();
   return ctx.sql.begin(async (tx) => {

@@ -5,6 +5,7 @@
 
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { disableExchange } from "../disable-exchange.js";
 import type { PeerPull } from "../peer-pull.js";
 import { situationDraft } from "./ndw-fixtures.js";
 import {
@@ -145,4 +146,71 @@ it("leaves a peer alone for an hour at most, whatever it asks for", async () => 
   net.fetchFrom = () => async () =>
     new Response(null, { status: 429, headers: { "retry-after": "99999999" } });
   expect(await b.pull(A).round(known())).toBe(3_600_000);
+});
+
+it("lands erasures while a current response is stalled", async () => {
+  const pull = b.pull(A);
+  await pull.round(known());
+  expect(await holdsErased()).toBe(true);
+  ahead += 63;
+  const pause = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((ready) => {
+      resolve = ready;
+    });
+    return { resolve, promise };
+  };
+  const stalled = pause();
+  const release = pause();
+  net.tamper = async ({ path }) => {
+    if (path === "/peer/current") {
+      stalled.resolve();
+      await release.promise;
+    }
+    return undefined;
+  };
+  const data = pull.round(known());
+  try {
+    await Promise.race([
+      stalled.promise,
+      data.then(() => {
+        throw new Error("no current request");
+      }),
+    ]);
+    await erase();
+    ahead += CHECK_SEC;
+    await pull.controlRound(known());
+    expect(await holdsErased()).toBe(false);
+  } finally {
+    release.resolve();
+    await data;
+  }
+});
+
+it("retires stored peer grants when exchange is disabled, without another request", async () => {
+  await b.pull(A).round(known());
+  expect(await holdsErased()).toBe(true);
+  const sent = asked.length;
+  await disableExchange(b.sql, clock.now());
+  expect(await walked()).toBe(0);
+  expect(await holdsErased()).toBe(false);
+  await disableExchange(a.sql, clock.now());
+  expect(await a.sql`SELECT id FROM conditions.federation_grant WHERE closed_at IS NULL`).toEqual(
+    [],
+  );
+  expect(asked).toHaveLength(sent);
+});
+
+it("releases a selection that cannot survive a single lost check", async () => {
+  const at = clock.now();
+  const expiresAt = new Date(Date.parse(at) + 145_000).toISOString();
+  await poll(a, EVENTS, at, {
+    situations: [{ ...situationDraft("tight"), freshness: { fetchedAt: at, expiresAt } }],
+  });
+  await b.pull(A).round(known());
+  expect(await walked()).toBe(0);
+  expect(
+    await b.sql`SELECT ref FROM conditions.peer_grant WHERE state='closed' AND reason='released'`,
+  ).toHaveLength(WALKS);
+  expect(b.log.some((line) => line.includes("cannot survive one lost answer"))).toBe(true);
 });

@@ -8,8 +8,23 @@
  * for its next poll.
  */
 
+import type postgres from "postgres";
+import { closeGrants } from "./authority.js";
+import type { HeldGrant } from "./grants.js";
+
+/** Only release the exact grant the completed walk made the deadline known for. */
+export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, now: string) {
+  await sql.begin(async (tx) => {
+    const [held] = await tx`SELECT 1 FROM conditions.peer_grant WHERE ref=${grant.ref}
+   AND grant_id=${grant.grant_id} AND generation=${grant.generation} AND epoch=${grant.epoch}
+   AND state='current' AND deadline_at=${grant.deadline_at} FOR UPDATE`;
+    if (held) await closeGrants(tx, [grant.ref], "released", now);
+  });
+}
+
 /** Never more often than this for one grant. */
-const MIN_SLOT_SEC = 10;
+export const MIN_SLOT_SEC = 8;
+export const CONTROL_TIMEOUT_MS = 2000;
 
 /** Never less often than this, however slow the source: how long a denial may wait. */
 export const MAX_QUIET_SEC = 300;
@@ -33,17 +48,17 @@ export interface Overheads {
   waitingPages: number;
 }
 
-/** What the schedule allows for. A page already asked for is let finish, and no more than one. */
+/** Model assumptions only. Checks have a separate path and a bounded request timeout. */
 export const OVERHEADS: Overheads = {
   skewSec: 30,
   jitterSec: 2,
-  serviceSec: 1,
-  roundTripSec: 0.2,
-  waitingPages: 1,
+  serviceSec: 3,
+  roundTripSec: CONTROL_TIMEOUT_MS / 1000,
+  waitingPages: 0,
 };
 
 const fixedDelay = (o: Overheads) =>
-  o.skewSec + o.jitterSec + o.serviceSec + o.roundTripSec * (1 + o.waitingPages);
+  SETTLE_SEC + o.skewSec + o.jitterSec + o.serviceSec + o.roundTripSec * (2 + o.waitingPages);
 
 /**
  * The longest a poll's word takes to reach a reader when its first check just
@@ -93,11 +108,11 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
   const slotSec =
     margin === null
       ? relaxed
-      : Math.min(relaxed, Math.max(MIN_SLOT_SEC, (margin - fixedDelay(o)) / 2));
+      : Math.min(relaxed, Math.max(MIN_SLOT_SEC, Math.ceil((margin - fixedDelay(o)) / 2) - 1));
   return {
     at: soonest(expected > now ? expected : now + slotSec * 1000, clock.boundary),
     slotSec,
-    keepsDeadline: margin === null || worstDelaySec(slotSec, o) <= margin,
+    keepsDeadline: margin === null || worstDelaySec(slotSec, o) < margin,
   };
 }
 

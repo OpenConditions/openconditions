@@ -45,3 +45,26 @@ export function federationLockPoolOptions(): postgres.Options<
     connection: { application_name: "openconditions-federation-lock" },
   };
 }
+
+/** One connection remains available to outgoing checks while data and maintenance are busy. */
+export function pullPools(options: ReturnType<typeof federationPoolOptions>) {
+  const max = options.max ?? FEDERATION_POOL_DEFAULTS.api;
+  if (max < 2)
+    throw new Error(
+      "Federation pull needs OPENCONDITIONS_DB_POOL_MAX of at least 2 for control traffic",
+    );
+  return {
+    api: { ...options, max: max - 1 },
+    control: {
+      ...options,
+      max: 1,
+      connect_timeout: 2,
+      connection: {
+        ...options.connection,
+        application_name: "openconditions-federation-control",
+        statement_timeout: 2000,
+        lock_timeout: 500,
+      },
+    },
+  };
+}
