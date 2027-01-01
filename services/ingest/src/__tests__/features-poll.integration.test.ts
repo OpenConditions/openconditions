@@ -704,6 +704,8 @@ describe("features poll with a slow endpoint", () => {
     expect((await h.tick(0)).error).toBeUndefined();
     expect(await h.prices()).toEqual(["1.700"]);
 
+    const [base] = await sql<{ finished: Date }[]>`
+      SELECT accepted_finished_at AS finished FROM conditions.source_status WHERE source = ${h.feed.id}`;
     h.answer.sitesFails = true;
     h.answer.price = "1.800";
     h.requested.length = 0;
@@ -722,7 +724,7 @@ describe("features poll with a slow endpoint", () => {
     const [carried] = await sql<{ records: Date; offers: Date }[]>`
       SELECT records_until AS records, offers_until AS offers
         FROM conditions.source_evidence WHERE source = ${h.feed.id}`;
-    expect(carried?.records.toISOString()).toBe(at(2 * DAY));
+    expect(carried?.records.getTime()).toBe(base!.finished.getTime() + 2 * DAY);
     expect((await h.lastAttempt()).error).toMatch(/^sites: .*ECONNRESET.* \(held payload used\)$/);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]).toContainEqual({ feed: h.feed.id, role: "sites" });

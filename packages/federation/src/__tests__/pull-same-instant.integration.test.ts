@@ -311,7 +311,11 @@ describe("the end a poll gives what it carries", () => {
       { observations: [speed("s1", 81, clock.now)] },
       { complete: false },
     );
-    await a.sql`UPDATE conditions.source_status SET accepted_records_at = ${whole} WHERE source = ${FLOW}`;
+    // The status poll ran under a longer base interval. Neither instance
+    // may use it for the old catalogue, whose original cap is one hour.
+    await a.sql`UPDATE conditions.source_status
+      SET accepted_records_at = ${whole}, accepted_records_cadence_sec = accepted_slowest_cadence_sec,
+          accepted_slowest_cadence_sec = 7200 WHERE source = ${FLOW}`;
     await exchange.round();
     const sites = async (instance: Instance, at: string) =>
       (

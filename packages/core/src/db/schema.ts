@@ -58,10 +58,11 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * has one row, and a partial answer renews nothing. A source is asked in parts,
  * and a poll that asked for its live states alone says nothing of its records:
  * `accepted_readings_at`, `accepted_offers_at` and `accepted_records_at` are when
- * every part that states readings, offers or anything else last answered, each
- * null while that is the accepted poll itself. `conditions.source_evidence`
- * turns them into how long what is stored stands. `fresh_since` is when the source last came back after its window had
- * lapsed, null while it never did.
+ * every part that states readings, offers or anything else last answered.
+ * Each keeps its original intervals. Null uses the accepted poll itself.
+ * The Unix epoch with zero intervals marks a part no poll has yet confirmed.
+ * `conditions.source_evidence` turns these into deadlines. `fresh_since`
+ * marks a return after the readings' freshness window lapsed.
  */
 export const sourceStatus = conditionsSchema.table(
   "source_status",
@@ -80,6 +81,10 @@ export const sourceStatus = conditionsSchema.table(
     acceptedReadingsAt: timestamp("accepted_readings_at", { withTimezone: true }),
     acceptedOffersAt: timestamp("accepted_offers_at", { withTimezone: true }),
     acceptedRecordsAt: timestamp("accepted_records_at", { withTimezone: true }),
+    acceptedReadingsCadenceSec: integer("accepted_readings_cadence_sec"),
+    acceptedReadingsFreshnessWindowSec: integer("accepted_readings_freshness_window_sec"),
+    acceptedOffersCadenceSec: integer("accepted_offers_cadence_sec"),
+    acceptedRecordsCadenceSec: integer("accepted_records_cadence_sec"),
     acceptedCadenceSec: integer("accepted_cadence_sec"),
     acceptedSlowestCadenceSec: integer("accepted_slowest_cadence_sec"),
     acceptedFreshnessWindowSec: integer("accepted_freshness_window_sec"),
@@ -131,11 +136,14 @@ export const sourceEvidence = conditionsSchema
   .as(sql`
     SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
            COALESCE(s.accepted_readings_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,
+             + make_interval(secs => GREATEST(1800,
+                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
            COALESCE(s.accepted_offers_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,
+             + make_interval(secs => GREATEST(3600,
+                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,
            COALESCE(s.accepted_records_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until
+             + make_interval(secs => GREATEST(3600,
+                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until
       FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL`);
 
 /**

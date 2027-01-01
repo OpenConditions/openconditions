@@ -362,8 +362,9 @@ async function refreshCanonical(
            l.evidence_state, s.tier, s.withheld,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
              AND (ss.accepted_finished_at IS NULL
-               OR ss.accepted_finished_at <= ${ctx.now}::timestamptz
-                    - make_interval(secs => ss.accepted_freshness_window_sec)), false) AS stale
+               OR COALESCE(ss.accepted_readings_at, ss.accepted_finished_at) <= ${ctx.now}::timestamptz
+                    - make_interval(secs => COALESCE(ss.accepted_readings_freshness_window_sec,
+                                                    ss.accepted_freshness_window_sec))), false) AS stale
       FROM conditions.observation_latest l
       LEFT JOIN conditions.source s ON s.id = l.source_id
       LEFT JOIN conditions.source_status ss ON ss.source = l.source_id
@@ -767,11 +768,12 @@ export async function refreshFlippedFusions(
 ): Promise<number> {
   // Each source dated by its last accepted success, as fusion and read validity date it.
   const flipped = await sql<{ source: string }[]>`
-    SELECT source FROM conditions.source_status
-     WHERE accepted_finished_at + make_interval(secs => accepted_freshness_window_sec)
-             > ${opts.from}::timestamptz
-       AND accepted_finished_at + make_interval(secs => accepted_freshness_window_sec)
-             <= ${opts.to}::timestamptz
+    SELECT source FROM (
+      SELECT source, COALESCE(accepted_readings_at, accepted_finished_at)
+          + make_interval(secs => COALESCE(accepted_readings_freshness_window_sec,
+                                           accepted_freshness_window_sec)) AS deadline
+        FROM conditions.source_status
+    ) timings WHERE deadline > ${opts.from}::timestamptz AND deadline <= ${opts.to}::timestamptz
     UNION
     SELECT source FROM conditions.source_status
      WHERE fresh_since > ${opts.from}::timestamptz AND fresh_since <= ${opts.to}::timestamptz`;

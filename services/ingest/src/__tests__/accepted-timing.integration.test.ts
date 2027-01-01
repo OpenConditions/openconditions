@@ -3,7 +3,9 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { sweepRecords, syncSources, writeSnapshot } from "@openconditions/storage";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
-import { scheduleKey, scheduleOf } from "../acquisition/execution.js";
+import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
+import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
+import { createRoleState, partsAnswered, rolesDue } from "../pipeline/run-types.js";
 import { recordAttempt } from "../pipeline/source-status.js";
 import { asPoll, openAttempt, recordPoll } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -199,6 +201,112 @@ describe("what a source's last accepted success promised", () => {
 });
 
 describe("a feed of several intervals", () => {
+  const irve = (main: number) =>
+    withSettings(repoFeed("fr-irve-charging"), { ...DEFAULT_SETTINGS, cadence: { main } });
+
+  const evidence = async (id: string) => {
+    const [row] = await sql<{ polled: Date; readings: Date; offers: Date; records: Date }[]>`
+      SELECT polled_at AS polled, readings_until AS readings, offers_until AS offers,
+             records_until AS records FROM conditions.source_evidence WHERE source = ${id}`;
+    return row!;
+  };
+
+  it.each([
+    [86400, 172800],
+    [172800, 86400],
+  ])("keeps the original base and tariff deadlines through a %i to %i edit", async (from, to) => {
+    const feed = irve(from);
+    const next = irve(to);
+    expect(executionDigest(next)).toBe(executionDigest(feed));
+    const roles = createRoleState();
+    const start = Date.now();
+    const poll = async (minute: number, current: typeof feed, failed = false) => {
+      const now = start + minute * 60_000;
+      const at = new Date(now).toISOString();
+      const due = rolesDue(current, roles, now);
+      if (!failed) {
+        for (const role of due) roles.lastFetchedAt[role] = now;
+      }
+      await recordPoll(
+        sql,
+        current,
+        {
+          outcome: failed ? "failed" : "validated_unchanged",
+          freshnessWindowSec: current.freshnessWindowSec,
+          attemptAt: at,
+          answered: partsAnswered(current, roles, at),
+        },
+        scheduleOf(current),
+      );
+      return due;
+    };
+    expect(await poll(0, feed)).toEqual(["main", "status", "tariffs"]);
+    const whole = await evidence(feed.id);
+    expect(whole.records.getTime() - whole.polled.getTime()).toBe(2 * from * 1000);
+    expect(whole.offers).toEqual(whole.records);
+    expect(await poll(10, next)).toEqual(["status"]);
+    const live = await evidence(feed.id);
+    expect(live.readings.getTime()).toBeGreaterThan(whole.readings.getTime());
+    expect(live).toMatchObject({ offers: whole.offers, records: whole.records });
+    await poll(20, next, true);
+    expect(await evidence(feed.id)).toEqual(live);
+
+    // After a restart a status can answer with no role clocks for the base.
+    roles.lastFetchedAt = { status: start + 30 * 60_000 };
+    const at = new Date(start + 30 * 60_000).toISOString();
+    await recordPoll(
+      sql,
+      next,
+      {
+        outcome: "validated_unchanged",
+        attemptAt: at,
+        freshnessWindowSec: next.freshnessWindowSec,
+        answered: partsAnswered(next, roles, at),
+      },
+      scheduleOf(next),
+    );
+    expect(await evidence(feed.id)).toMatchObject({ offers: whole.offers, records: whole.records });
+
+    await poll(3 * 1440, next);
+    const renewed = await evidence(feed.id);
+    expect(renewed.records.getTime() - renewed.polled.getTime()).toBe(2 * to * 1000);
+    expect(renewed.offers).toEqual(renewed.records);
+  });
+
+  it("does not grant a first deadline for a part that never answered", async () => {
+    const feed = irve(86400);
+    await recordPoll(
+      sql,
+      feed,
+      {
+        outcome: "validated_unchanged",
+        freshnessWindowSec: feed.freshnessWindowSec,
+        answered: { offers: null, records: null },
+      },
+      scheduleOf(feed),
+    );
+    const first = await evidence(feed.id);
+    expect(first.readings > first.polled).toBe(true);
+    expect(first.offers <= first.polled).toBe(true);
+    expect(first.records <= first.polled).toBe(true);
+  });
+
+  it("holds the original reading window when only another part answers", async () => {
+    await success(timing(1800));
+    const whole = await evidence(SOURCE);
+    await recordPoll(
+      sql,
+      SOURCE,
+      {
+        outcome: "validated_unchanged",
+        freshnessWindowSec: 900,
+        answered: { readings: null },
+      },
+      timing(600),
+    );
+    expect((await evidence(SOURCE)).readings).toEqual(whole.readings);
+  });
+
   it("states its shortest and its slowest, and what changes them", () => {
     const feed = repoFeed("fr-irve-charging");
     const { cadenceSec, slowestCadenceSec } = scheduleOf(feed);
