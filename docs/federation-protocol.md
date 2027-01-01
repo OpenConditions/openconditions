@@ -452,21 +452,21 @@ The journal is the publisher's one ordered record of situations across all its s
 
 ### Cursors
 
-A cursor is `"<txid>.<seq>"`. Encode each number in decimal without leading zeros. The transaction fence `txid` ranges from 0 to 2⁶⁴ − 1. The entry sequence number ranges from 0 to 2⁵³ − 1. Start at `"0.0"`. Compare `txid` numerically first, then `seq`. For example, `"1000.14"` precedes `"1001.11"`. See [cursor examples](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json).
+A cursor is an opaque string of at most 64 characters. Store the one you were given and send it back unchanged as `after`. Don't read, compare or make one, since its form can change without a new protocol version. Leave `after` out to start at the beginning. An entry's own `seq` and `txid` belong to the cursor and say nothing else.
 
-The cursor preserves `version` and `ordinal` order within each source, including across page boundaries. It does not establish a time order between sources. A publisher assigns the fence while it holds the source lock and serves an entry only when no open transaction can insert an earlier one. Even a transaction elsewhere on the database server can delay publication. Check [journal lag](federation-onboarding.md#journal-lag) if the cursor stops advancing.
+The cursor preserves `version` and `ordinal` order within each source, including across page boundaries. It does not establish a time order between sources. A publisher serves an entry only when no open transaction can insert an earlier one. Even a transaction elsewhere on the database server can delay publication. Check [journal lag](federation-onboarding.md#journal-lag) if the cursor stops advancing.
 
 After handling any [gap](#journal-gaps), save each page's `highWaterMark` and use it as `after` next time. It identifies the last entry scanned, even when the filter excluded that entry. With nothing new settled it usually equals the requested cursor. A page outside the live window can advance it further. A wider filter won't replay earlier entries.
 
 ### Epochs
 
-Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. The new journal begins empty and says nothing of what was in the one before, its deletes and erasures included. Every source gets a new epoch too, so grants are issued again and subscribers read each source from the beginning.
+Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and pushes from the beginning again. The new journal begins empty and says nothing of what was in the one before, its deletes and erasures included. Every source gets a new epoch too, so grants are issued again and subscribers read each source from the beginning.
 
 For a cursor beyond the journal, the publisher returns `cursorAhead: true`, no entries and the requested cursor as `highWaterMark`. A reader MUST save the epoch with its cursor and follow these rules.
 
 1. Record the epoch on the first valid page. Reject missing or malformed epochs.
-2. At `"0.0"`, treat `cursorAhead` as a publisher error. If only the epoch differs, store it and apply the page.
-3. At any other cursor, if the epoch changes or `cursorAhead` is true, discard the page, save the new epoch and restart at `"0.0"`.
+2. If you sent no `after`, treat `cursorAhead` as a publisher error. If only the epoch differs, store it and apply the page.
+3. If you sent one and the epoch changes or `cursorAhead` is true, discard the page, save the new epoch and start again without `after`.
 
 Delete what you keep of the former epoch when you restart. Nobody can tell you about erasures in it any more. Use a grant to learn what holds.
 
@@ -487,7 +487,7 @@ Host: publisher.example
 
 | Parameter                            | Value                                                                             |
 | ------------------------------------ | --------------------------------------------------------------------------------- |
-| `after`                              | Cursor, default `"0.0"`                                                           |
+| `after`                              | Cursor of the last page. The beginning if absent.                                 |
 | `limit`                              | Entries read per page. Minimum 1, default 100, capped at 500.                     |
 | `bbox`                               | `west,south,east,north`, four numbers                                             |
 | `classes`                            | Comma-separated list of `feature`, `situation`, `offer`                           |
@@ -535,7 +535,7 @@ On a `beyondWindow` page with `next`, keep the last scanned cursor. Without `nex
 
 ### Entries
 
-Every entry has `seq` (a number), `txid` (a decimal string), `operation`, `recordClass` and `createdAt` (when it was journalled, ISO 8601). `sourceId`, `sourceEpoch`, `version` and `ordinal` give its place among the changes of its source, as in the [events](#events) of a grant. `position` is where the record stands among the source's records of its class. Keep it with what you store.
+Every entry has `operation`, `recordClass` and `createdAt` (when it was journalled, ISO 8601). `sourceId`, `sourceEpoch`, `version` and `ordinal` give its place among the changes of its source, as in the [events](#events) of a grant. `position` is where the record stands among the source's records of its class. Keep it with what you store.
 
 | `operation`        | Further fields                                                                                                                                                                                                       |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -659,7 +659,7 @@ event: journal
 data: {"epoch":"3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93","cursor":"7315.42"}
 ```
 
-Compare `epoch` and `cursor` with your saved position. If the requested cursor was ahead, the event adds `"cursorAhead":true`, sets `cursor` to `"0.0"` and starts from the beginning. On an epoch change reconnect from the start and follow the [epoch rules](#epochs).
+Compare `epoch` and `cursor` with your saved position. If the requested cursor was ahead, the event adds `"cursorAhead":true`, names a cursor before the first entry and starts from the beginning. On an epoch change reconnect from the start and follow the [epoch rules](#epochs).
 
 Each subsequent event has its cursor as the event ID. For example, this event retracts a situation.
 
@@ -735,8 +735,6 @@ Version record schemas separately as `<key>@<major>.<minor>`. Use a new minor fo
 
 Use these JSON files to check a peer in any language. [exchange.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/exchange.json) is a complete conversation that takes a source from its first read through changes, ends, a late push, an erasure, silence and a replaced history to the loss of its rights. Its UUIDs and tokens are stand-ins. Compare them and read nothing into them. The repository's [test subscriber](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/independent-consumer.ts) follows it in one file without using any of the service's code.
 
-For the parts below it, start with [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json). Decode `1000.14` to transaction ID `1000` and sequence `14`. Reject `01.2` because the transaction ID has a leading zero.
-
 The [reference tests](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/protocol-vectors.test.ts) use these files. Check the reason for each refusal. The wording can differ. Never deploy the public test key from RFC 9421 Appendix B.1.4.
 
 | File                                                                                                                                            | What to check                                                                                                                                                                                                                          |
@@ -746,7 +744,6 @@ The [reference tests](https://github.com/OpenConditions/openconditions/blob/main
 | [signing.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json)               | Reproduce both `signatureBase` values and signed `headers` using `key` and the exact UTF-8 bytes of `response.body`. Verify at `created + 1`. Reject the response with a different request URL or at `expires + 31`.                   |
 | [content-digest.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json) | Match `contentDigest` against the UTF-8 bytes of each `body`. An extra space must invalidate the digest.                                                                                                                               |
 | [multibase.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/multibase.json)           | Convert `publicKeyRawHex` to `publicKeyMultibase` and back.                                                                                                                                                                            |
-| [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json)               | Decode each `valid` string in `wire` to `txid` and `seq`, then encode it again. Reject `invalid` strings. Sort by transaction ID and sequence numerically to reproduce `ascending`.                                                    |
 | [page.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json)                     | Read every entry in `page.orderedItems`. Accept changes from `publisherInstanceId` and refuse the same records from another instance.                                                                                                  |
 | [exchange.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/exchange.json)             | Follow `steps` in order as the `subscriber` of `publisher`. At `at`, send each `request` exactly as given, take the `answer` or the `pushed` page, and show what `holds` lists until the instant in `until`. Keep what `events` lists. |
 | [convergence.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/convergence.json)       | Branch from `exchange.json` after the step named by `after`. Deliver `beforeAnswer` while the request is in flight. Compare the visible headlines, base version and retained events and gaps after each step.                          |
