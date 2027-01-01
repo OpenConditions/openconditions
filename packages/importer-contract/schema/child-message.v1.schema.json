@@ -317,16 +317,21 @@
         "facts": {
           "type": "object",
           "properties": {
-            "snapshotQualified": {
-              "type": "boolean"
+            "qualification": {
+              "type": "string",
+              "enum": [
+                "unqualified",
+                "reviewed",
+                "census"
+              ]
             },
-            "nswRfsOrdering": {
+            "clocks": {
               "type": "object",
               "properties": {
                 "published": {
                   "type": "string"
                 },
-                "incidents": {
+                "items": {
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -356,7 +361,7 @@
               },
               "required": [
                 "published",
-                "incidents"
+                "items"
               ],
               "additionalProperties": false
             },
@@ -557,13 +562,9 @@
             "truncated": {
               "type": "boolean"
             },
-            "smn": {
+            "bulletin": {
               "type": "object",
               "properties": {
-                "partial": {
-                  "type": "boolean",
-                  "const": true
-                },
                 "accepted": {
                   "type": "integer",
                   "minimum": 0,
@@ -594,8 +595,9 @@
                   "items": {
                     "type": "object",
                     "properties": {
-                      "variant": {
-                        "type": "string"
+                      "message": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       },
                       "reason": {
                         "type": "string"
@@ -606,7 +608,7 @@
                       }
                     },
                     "required": [
-                      "variant",
+                      "message",
                       "reason",
                       "references"
                     ],
@@ -616,12 +618,12 @@
                 "suppress": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                   }
                 }
               },
               "required": [
-                "partial",
                 "accepted",
                 "terminal",
                 "retained",
@@ -631,13 +633,6 @@
                 "suppress"
               ],
               "additionalProperties": false
-            },
-            "qualifiedFeatureSnapshot": {
-              "type": "boolean"
-            },
-            "featureSnapshotComplete": {
-              "type": "boolean",
-              "const": true
             },
             "referenceOutdated": {
               "type": "array",

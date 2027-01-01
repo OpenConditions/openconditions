@@ -35,9 +35,9 @@ import type { Compiled } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
+import type { MessageWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
-import type { SmnWindow } from "./smn-messages.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
 export type Sql = postgres.Sql;
@@ -235,7 +235,7 @@ export interface AttemptStatusState {
 
 /** What the poll's last stages share once its payloads are parsed. */
 export interface PollContext {
-  smnWindow?: SmnWindow;
+  window?: MessageWindow;
   src: CatalogFeed;
   deps: RunDeps;
   attempt: PollAttempt;

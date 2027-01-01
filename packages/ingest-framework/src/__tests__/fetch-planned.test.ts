@@ -17,7 +17,7 @@ const arFeed = (requestLimits?: CatalogFeed["requestLimits"]) =>
     domain: "hazards",
     format: "cap",
     requestLimits,
-    endpoints: { alerts: { url: indexUrl, smnRss: "ar", cadenceSec: 180 } },
+    endpoints: { alerts: { url: indexUrl, plan: "ar", cadenceSec: 180 } },
   });
 
 /** A plan in the place of the reader's: the listing, then every address it names. */

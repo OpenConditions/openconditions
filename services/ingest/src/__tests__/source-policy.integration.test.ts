@@ -62,7 +62,7 @@ beforeEach(async () => {
     conditions.instance_identity, conditions.situation, conditions.situation_revision,
     conditions.situation_effect, conditions.federation_outbox, conditions.federation_subscription,
     conditions.raw_payload, conditions.raw_purge, conditions.archive_file,
-    conditions.jma_download, conditions.smn_cap_message,
+    conditions.jma_download, conditions.bulletin_message,
     conditions.archive_erasure, conditions.source_poll_attempt, conditions.ingest_role_lease CASCADE`;
   await sealInstanceId(sql, INSTANCE);
   await sql`
@@ -377,7 +377,7 @@ describe("raw files that may be kept no longer", () => {
     await published();
     for (const id of [FEED, OTHER]) {
       await sql`INSERT INTO conditions.jma_download VALUES (${`https://jma.example/${id}`}, ${id}, '{}')`;
-      await sql`INSERT INTO conditions.smn_cap_message
+      await sql`INSERT INTO conditions.bulletin_message
         (source_id, identifier, body, retrieval, retain_until)
         VALUES (${id}, 'm', ${Buffer.from("<alert/>")}, '{}', now() + interval '1 day')`;
     }
@@ -385,7 +385,7 @@ describe("raw files that may be kept no longer", () => {
     expect(await sql`SELECT source_id FROM conditions.jma_download`).toEqual([
       { source_id: OTHER },
     ]);
-    expect(await sql`SELECT source_id FROM conditions.smn_cap_message`).toEqual([
+    expect(await sql`SELECT source_id FROM conditions.bulletin_message`).toEqual([
       { source_id: OTHER },
     ]);
   });

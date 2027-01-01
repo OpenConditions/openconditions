@@ -1,5 +1,10 @@
 import { type DomainDescriptor, defineDomain } from "@openconditions/ingest-framework/importer";
-import { SMN_ACQUISITION, SMN_MESSAGES, SMN_OPERATIONS } from "./cap/smn-operations.js";
+import {
+  isReviewedIndex,
+  SMN_ACQUISITION,
+  SMN_MESSAGES,
+  SMN_OPERATIONS,
+} from "./cap/smn-operations.js";
 import { hazardsFeedShape } from "./feed-schema.js";
 import { GEONET_ACQUISITION, GEONET_OPERATIONS } from "./geonet/operations.js";
 import { JMA_ACQUISITION, JMA_OPERATIONS, JMA_STATE_BYTES } from "./jma/operations.js";
@@ -186,11 +191,17 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
     },
   ],
   lintFeed: (feed) => {
-    const mode = feed.endpoints["alerts"]?.smnRss;
-    if (mode === "acp" && !feed.disabled)
+    const plan = feed.endpoints["alerts"]?.plan;
+    if (plan === "acp" && !feed.disabled)
       return ["SMN ACP requires a real active CAP capture before activation"];
-    if (mode && (feed.format !== "cap" || feed.snapshot))
+    if (plan && (feed.format !== "cap" || feed.snapshot))
       return ["SMN RSS requires rolling CAP acquisition without complete-snapshot authority"];
     return [];
+  },
+  refuseFeed: ({ endpoints }) => {
+    const { alerts } = endpoints;
+    return alerts?.plan === undefined || isReviewedIndex(alerts)
+      ? undefined
+      : "SMN: a plan reads the official index it was reviewed for alone";
   },
 });

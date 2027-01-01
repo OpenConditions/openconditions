@@ -6,7 +6,7 @@ import type {
 } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { HazardsReaderFeed } from "../feed-schema.js";
-import { SMN_MESSAGE_ROOT } from "./smn-operations.js";
+import { isSmnPlan, SMN_MESSAGE_ROOT, type SmnPlan } from "./smn-operations.js";
 import { readCapXml } from "./xml.js";
 
 const parser = new XMLParser({
@@ -16,7 +16,7 @@ const parser = new XMLParser({
 });
 
 /** The messages one of SMN's two reviewed RSS indexes lists, by their names; none of another directory. */
-export function smnMessageNames(body: Buffer, kind: "ar" | "acp", at: number): string[] {
+export function smnMessageNames(body: Buffer, kind: SmnPlan, at: number): string[] {
   const text = body.toString("utf8");
   if (
     body.length > 1024 * 1024 ||
@@ -82,8 +82,8 @@ export function planSmn(
   answers: readonly AnsweredRequest[],
   ctx: PlanContext,
 ): PlanDecision {
-  const kind = feed.endpoints["alerts"]?.smnRss;
-  if (kind === undefined) throw new Error("SMN: the feed names no RSS index");
+  const kind = feed.endpoints["alerts"]?.plan;
+  if (!isSmnPlan(kind)) throw new Error("SMN: the feed names no RSS index");
   const [first] = answers;
   if (first === undefined) return { operations: [{ operation: "index", arguments: {} }] };
   if (first.operation === "message") return { finish: true, read: answers.map(messageOf) };

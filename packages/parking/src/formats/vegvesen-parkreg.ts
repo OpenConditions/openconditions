@@ -127,6 +127,6 @@ export function parseVegvesenParkreg(
     };
     out.features.push(draft);
   }
-  out.featureSnapshotComplete = true;
+  out.qualification = "census";
   return out;
 }

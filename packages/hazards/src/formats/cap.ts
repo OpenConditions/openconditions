@@ -106,13 +106,10 @@ export function parseCap(
   let firstError: unknown;
   for (const body of bodies) {
     try {
-      if (
-        feed.endpoints?.["alerts"]?.smnRss &&
-        XMLValidator.validate(body.toString("utf8")) !== true
-      )
+      if (feed.endpoints?.["alerts"]?.plan && XMLValidator.validate(body.toString("utf8")) !== true)
         throw new Error("SMN: malformed CAP XML");
-      const alert = readCapXml(body, Boolean(feed.endpoints?.["alerts"]?.smnRss));
-      if (feed.endpoints?.["alerts"]?.smnRss) {
+      const alert = readCapXml(body, Boolean(feed.endpoints?.["alerts"]?.plan));
+      if (feed.endpoints?.["alerts"]?.plan) {
         const rawReferences = (alert.references ?? "").trim();
         if (
           rawReferences &&
@@ -140,7 +137,7 @@ export function parseCap(
       }
       alerts.push(alert);
     } catch (error) {
-      if (feed.endpoints?.["alerts"]?.smnRss) throw error;
+      if (feed.endpoints?.["alerts"]?.plan) throw error;
       firstError ??= error;
       const reason = error instanceof CapReadError ? error.reason : "malformed";
       undecoded[reason] = (undecoded[reason] ?? 0) + 1;
@@ -148,7 +145,7 @@ export function parseCap(
   }
   if (bodies.length > 0 && alerts.length === 0) throw firstError;
   const geometryOf = warnCellGeometry(payloads["areas"]);
-  if (feed.endpoints?.["alerts"]?.smnRss) return smnOutput(alerts, bodies, feed, ctx.fetchedAt);
+  if (feed.endpoints?.["alerts"]?.plan) return smnOutput(alerts, bodies, feed, ctx.fetchedAt);
   return capOutput(alerts, feed, {
     fetchedAt: ctx.fetchedAt,
     undecoded,

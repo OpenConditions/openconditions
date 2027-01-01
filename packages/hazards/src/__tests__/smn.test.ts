@@ -110,6 +110,14 @@ it("enforces ACP qualification and refuses complete-snapshot authority in catalo
       snapshot: { completeness: "complete" },
     }),
   ).toEqual(["SMN RSS requires rolling CAP acquisition without complete-snapshot authority"]);
+  const feed = catalogFeed("ar-smn-alerts");
+  const { alerts } = feed.endpoints;
+  const asking = (over: object) =>
+    hazardsDomain.refuseFeed?.({ ...feed, endpoints: { alerts: { ...alerts!, ...over } } });
+  expect(asking({})).toBeUndefined();
+  for (const over of [{ url: "https://example.org/AR.php" }, { plan: "acp" }, { plan: "other" }]) {
+    expect(asking(over)).toMatch(/official index/);
+  }
 });
 
 it("admits the selected CAP licence and denies unknown, NC and share-alike own/upstream rights", async () => {
@@ -172,8 +180,8 @@ it("projects every independent captured variant without fabricating reference au
       terminal: 8,
       accepted: 33,
     });
-    expect(out.smn).toMatchObject({ partial: true, expired: 8, withheld: 0 });
-    expect(out.smn?.diagnostics).toHaveLength(41);
+    expect(out.bulletin).toMatchObject({ expired: 8, withheld: 0 });
+    expect(out.bulletin?.diagnostics).toHaveLength(41);
     for (const s of out.situations) {
       expect(s["relations"]).toBeUndefined();
       expect(s["groupId"]).toBeUndefined();
@@ -210,8 +218,8 @@ it("resolves only unique exact tuples and withholds ambiguous effects and affect
     ]) {
       const out = parse(alerts);
       expect(out.situations).toHaveLength(kind === "Update" ? 1 : 0);
-      expect(out.smn?.withheld).toBe(0);
-      expect(out.smn?.diagnostics).toHaveLength(1);
+      expect(out.bulletin?.withheld).toBe(0);
+      expect(out.bulletin?.diagnostics).toHaveLength(1);
       if (kind === "Update") expect(out.situations[0]!["relations"]).toHaveLength(1);
     }
     for (const alerts of [
@@ -220,19 +228,19 @@ it("resolves only unique exact tuples and withholds ambiguous effects and affect
     ]) {
       const out = parse(alerts);
       expect(out.situations).toEqual([]);
-      expect(out.smn?.withheld).toBe(3);
+      expect(out.bulletin?.withheld).toBe(3);
       expect(out.records?.terminal).toBe(0);
-      expect(out.smn?.diagnostics.some((d) => d.reason === "ambiguous-lifecycle")).toBe(true);
+      expect(out.bulletin?.diagnostics.some((d) => d.reason === "ambiguous-lifecycle")).toBe(true);
     }
     const missing = parse([body, action(kind, `${sender},MISSING,${sent}`, kind === "Update")]);
     expect(missing.situations).toHaveLength(kind === "Update" ? 2 : 1);
-    expect(missing.smn?.withheld).toBe(kind === "Cancel" ? 1 : 0);
+    expect(missing.bulletin?.withheld).toBe(kind === "Cancel" ? 1 : 0);
     const multiple = parse([
       body,
       action(kind, `${tuple} ${sender},MISSING,${sent}`, kind === "Update"),
     ]);
     expect(multiple.situations).toHaveLength(kind === "Update" ? 1 : 0);
-    expect(multiple.smn?.withheld).toBe(kind === "Cancel" ? 2 : 0);
+    expect(multiple.bulletin?.withheld).toBe(kind === "Cancel" ? 2 : 0);
     const wrongSender = parse([
       body,
       action(kind, `other@sender,${id},${sent}`, kind === "Update"),

@@ -22,8 +22,8 @@ test("excludes the official planned burn while retaining wildfire publication an
   expect(out.records).toMatchObject({ inputCount: 16, accepted: 11, terminal: 5 });
   expect(out.situations).toHaveLength(11);
   expect(out.situations.map((s) => s["id"])).not.toContain("oc:situation:au-nsw-rfs-alerts:684916");
-  expect(out.nswRfsOrdering!.incidents).toHaveLength(16);
-  expect(out.nswRfsOrdering!.incidents).toEqual(
+  expect(out.clocks!.items).toHaveLength(16);
+  expect(out.clocks!.items).toEqual(
     expect.arrayContaining([expect.objectContaining({ id: "684916" })]),
   );
   expect(out.situationsComplete).toBe(false);

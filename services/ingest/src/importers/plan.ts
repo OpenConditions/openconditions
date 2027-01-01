@@ -64,6 +64,8 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
   const key = slotKey(domain.id, slot.id);
   const acquisition = plannedBy(slot, feed);
   if (acquisition === undefined) throw new Error(`feed ${feed.id} is not acquired by a plan`);
+  const refusal = domain.refuseFeed?.(feed);
+  if (refusal !== undefined) throw new Error(refusal);
   const facts = factsFor(slot, request.facts, "full");
   const importer = await runner.artifact(`${domain.id}/${slot.family}`);
   if (importer.slots.find((served) => served.slot === key)?.plan !== true) {

@@ -10,8 +10,8 @@ import { expect, it, onTestFinished } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { checkWindow, openWindow } from "../pipeline/message-window.js";
 import { createRoleState } from "../pipeline/run.js";
-import { checkSmnWindow, smnMessages } from "../pipeline/smn-messages.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
@@ -98,7 +98,7 @@ it("publishes all independent current captured variants as partial scope with lo
     expect(result.error).toBeUndefined();
     expect(calls).toHaveLength(42);
     const durable =
-      await db.sql`SELECT identifier, variant, body, retrieval, retain_until FROM conditions.smn_cap_message WHERE source_id=${feed.id} ORDER BY variant`;
+      await db.sql`SELECT identifier, variant, body, retrieval, retain_until FROM conditions.bulletin_message WHERE source_id=${feed.id} ORDER BY variant`;
     expect(durable).toHaveLength(41);
     for (const m of messages) {
       const row = durable.find((r) => Buffer.from(r.body).equals(m.body));
@@ -107,9 +107,8 @@ it("publishes all independent current captured variants as partial scope with lo
       expect(row?.retrieval.fetchId).toBeGreaterThan(0);
     }
     const decision =
-      await db.sql`SELECT decision FROM conditions.smn_cap_decision WHERE source_id=${feed.id}`;
+      await db.sql`SELECT decision FROM conditions.bulletin_decision WHERE source_id=${feed.id}`;
     expect(decision[0]!.decision).toMatchObject({
-      partial: true,
       accepted: 33,
       expired: 8,
       terminal: 8,
@@ -123,7 +122,7 @@ it("publishes all independent current captured variants as partial scope with lo
     expect(new Set(rows.map((r) => r.id)).size).toBe(33);
     const status =
       await db.sql`SELECT last_error FROM conditions.source_status WHERE source=${feed.id}`;
-    expect(status[0]!.last_error).toContain("SMN partial");
+    expect(status[0]!.last_error).toContain("partial bulletin");
     for (const m of messages) {
       const a = readCapXml(m.body, true);
       const r = rows.find((r) => r.id.endsWith(m.capture.sha256));
@@ -168,7 +167,7 @@ it("publishes all independent current captured variants as partial scope with lo
       expect(JSON.stringify(r)).toContain("LicenseRef-CC-BY-2.5-AR");
     }
     expect(await db.sql`SELECT 1 FROM conditions.observation`).toHaveLength(0);
-    const staleWindow = await smnMessages(db.sql, feed, SMN_WINDOW, [], at);
+    const staleWindow = await openWindow(db.sql, feed, SMN_WINDOW, [], at);
     await parser.close();
     parser = testImporters();
     const replay = await replayPoll(db, registry, feed, parser, fetch);
@@ -176,12 +175,12 @@ it("publishes all independent current captured variants as partial scope with lo
     await expect(
       db.sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${feed.id}))`;
-        await checkSmnWindow(tx, feed.id, staleWindow, at);
+        await checkWindow(tx, feed.id, staleWindow, at);
       }),
-    ).rejects.toThrow("concurrent bulletin changed");
+    ).rejects.toThrow("changed by another poll");
     expect(replay.durationMs).toBeLessThan(120000);
     const replayed =
-      await db.sql`SELECT identifier,variant,body,retrieval,retain_until FROM conditions.smn_cap_message WHERE source_id=${feed.id} ORDER BY variant`;
+      await db.sql`SELECT identifier,variant,body,retrieval,retain_until FROM conditions.bulletin_message WHERE source_id=${feed.id} ORDER BY variant`;
     expect(replayed.map((r) => ({ ...r, retrieval: null }))).toEqual(
       durable.map((r) => ({ ...r, retrieval: null })),
     );
@@ -253,7 +252,7 @@ for (const order of [
     const rows = () =>
       db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     const durable = () =>
-      db.sql`SELECT identifier, body, retain_until FROM conditions.smn_cap_message WHERE source_id=${feed.id} ORDER BY identifier, variant`;
+      db.sql`SELECT identifier, body, retain_until FROM conditions.bulletin_message WHERE source_id=${feed.id} ORDER BY identifier, variant`;
     try {
       registerScope(app, "test-operator-token-351-collision");
       registerApiRoutes(app, db.sql, { registry, now: () => new Date(at), catalog: REPO_CATALOG });
@@ -317,7 +316,7 @@ for (const order of [
       expect(await durable()).toHaveLength(3);
       expect(await rows()).toHaveLength(0);
       const decision =
-        await db.sql`SELECT decision FROM conditions.smn_cap_decision WHERE source_id=${feed.id}`;
+        await db.sql`SELECT decision FROM conditions.bulletin_decision WHERE source_id=${feed.id}`;
       expect(decision[0]!.decision).toMatchObject({ withheld: 3, terminal: 0, accepted: 0 });
       expect(
         decision[0]!.decision.diagnostics.some(
@@ -333,7 +332,7 @@ for (const order of [
       expect((await tick()).error).toBeDefined();
       expect(await durable()).toEqual(all);
       expect(
-        await db.sql`SELECT decision FROM conditions.smn_cap_decision WHERE source_id=${feed.id}`,
+        await db.sql`SELECT decision FROM conditions.bulletin_decision WHERE source_id=${feed.id}`,
       ).toEqual(decision);
       expect(conditional.slice(-2)).toEqual(["v3", "v3"]);
     } finally {
@@ -353,12 +352,12 @@ it("bounds variants by count and combined original/provenance bytes before publi
       Buffer.concat([original, Buffer.from(`<!-- synthetic ${n} -->`)]),
     );
     await expect(
-      smnMessages(db.sql, feed, SMN_WINDOW, variants.map(bulletinOf), at),
+      openWindow(db.sql, feed, SMN_WINDOW, variants.map(bulletinOf), at),
     ).rejects.toThrow("budget exceeded");
-    expect(await db.sql`SELECT body FROM conditions.smn_cap_message`).toHaveLength(0);
+    expect(await db.sql`SELECT body FROM conditions.bulletin_message`).toHaveLength(0);
     const oversized = Buffer.alloc(32 * 1024 * 1024 + 1, 32);
-    await db.sql`INSERT INTO conditions.smn_cap_message(source_id,identifier,body,retrieval,retain_until) VALUES (${feed.id},'synthetic-budget',${oversized},${db.sql.json({ source: feed.id })},'2026-11-15T23:13:22Z')`;
-    await expect(smnMessages(db.sql, feed, SMN_WINDOW, [], at)).rejects.toThrow("budget exceeded");
+    await db.sql`INSERT INTO conditions.bulletin_message(source_id,identifier,body,retrieval,retain_until) VALUES (${feed.id},'synthetic-budget',${oversized},${db.sql.json({ source: feed.id })},'2026-11-15T23:13:22Z')`;
+    await expect(openWindow(db.sql, feed, SMN_WINDOW, [], at)).rejects.toThrow("budget exceeded");
   } finally {
     await db.close();
   }
@@ -390,9 +389,9 @@ it.each(["severity", "grouped-event"])(
         { headers: { etag: version } },
       )) as typeof globalThis.fetch;
     const tick = () => replayPoll(db, registry, feed, parser, fetch);
-    const originals = () => db.sql`SELECT * FROM conditions.smn_cap_message ORDER BY variant`;
+    const originals = () => db.sql`SELECT * FROM conditions.bulletin_message ORDER BY variant`;
     const rows = () => db.sql`SELECT id,record,tombstoned_at FROM conditions.situation ORDER BY id`;
-    const decisions = () => db.sql`SELECT * FROM conditions.smn_cap_decision`;
+    const decisions = () => db.sql`SELECT * FROM conditions.bulletin_decision`;
     const app = Fastify();
     try {
       registerScope(app, "synthetic-expired-malformed");

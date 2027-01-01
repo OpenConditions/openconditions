@@ -258,7 +258,7 @@ test("non-withdrawing GeoFA inventory expires at the earlier static TTL or Copen
     },
     parseContext(at),
   );
-  expect(out.qualifiedFeatureSnapshot).toBe(false);
+  expect(out.qualification).toBe("unqualified");
   expect(out.features[0]?.["freshness"]).toEqual({
     fetchedAt: at,
     expiresAt: "2026-10-25T23:00:00.000Z",
@@ -473,5 +473,5 @@ test("acquired pages keep the Danish order of their ids, across pages too", () =
 
 test("a publication that may withdraw nothing says so itself", () => {
   const out = parseAcquired([collection([row()], "EPSG:4326")]);
-  expect(out).toMatchObject({ qualifiedFeatureSnapshot: false, featuresComplete: false });
+  expect(out).toMatchObject({ qualification: "unqualified", featuresComplete: false });
 });

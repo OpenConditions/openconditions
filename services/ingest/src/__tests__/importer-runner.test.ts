@@ -855,7 +855,7 @@ describe("what a reader is asked and answers", { timeout: 60_000 }, () => {
         expect(seen, `${feed.id} ${field}`).not.toHaveProperty(field);
       }
       for (const endpoint of Object.values(seen["endpoints"] as object)) {
-        expect(Object.keys(endpoint).filter((k) => !["geofa", "smnRss"].includes(k))).toEqual([]);
+        expect(Object.keys(endpoint).filter((k) => !["geofa", "plan"].includes(k))).toEqual([]);
       }
     }
     expect(sent).toBeGreaterThan(200);

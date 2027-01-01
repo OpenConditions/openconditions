@@ -23,6 +23,7 @@ import {
 import type { ImporterRunner } from "../importers/runner.js";
 import { WorkTurn } from "../importers/work-turn.js";
 import { plainPayloads } from "./facts.js";
+import { type MessageWindow, openWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import { finishPoll, finishStatusPoll } from "./run-finish.js";
 import {
@@ -34,7 +35,6 @@ import {
   type RunDeps,
   type RunResult,
 } from "./run-types.js";
-import { type SmnWindow, smnMessages } from "./smn-messages.js";
 
 export interface ParseRolesInput {
   src: CatalogFeed;
@@ -51,7 +51,7 @@ export interface ParseRolesInput {
   facts: Facts;
   bulletin?: readonly BulletinMessage[];
   /** The context of the poll's last stages, its payloads decoded by the reader of that digest. */
-  buildPollContext: (decodedBy: string, smnWindow?: SmnWindow) => PollContext;
+  buildPollContext: (decodedBy: string, window?: MessageWindow) => PollContext;
   failFetch: (err: unknown) => Promise<RunResult>;
   failParse: (err: unknown) => Promise<RunResult>;
 }
@@ -163,12 +163,12 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
         ),
       ),
     );
-  let smnWindow: SmnWindow | undefined;
-  let smnPayloads: FeedPayloads | undefined;
+  let window: MessageWindow | undefined;
+  let windowed: FeedPayloads | undefined;
   if (bulletin !== undefined && slot.messageWindow !== undefined) {
     const { role } = slot.messageWindow;
     try {
-      smnWindow = await smnMessages(
+      window = await openWindow(
         deps.sql,
         src,
         slot.messageWindow,
@@ -176,12 +176,12 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
         attempt.at,
         attempt.id,
       );
-      smnPayloads = { ...(await buffersOf(roles)), [role]: smnWindow.parseBodies };
+      windowed = { ...(await buffersOf(roles)), [role]: window.parseBodies };
     } catch (err) {
       return failFetch(err);
     }
   }
-  const payloads = smnPayloads ? plainPayloads(smnPayloads) : latest(roles);
+  const payloads = windowed ? plainPayloads(windowed) : latest(roles);
   let decoded: DecodeResult;
   try {
     decoded = await decode(importers, {
@@ -203,7 +203,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
   }
   if (deps.roles) delete deps.roles.statusIndex;
   steps.lap("parse");
-  const poll = buildPollContext(decoded.importer, smnWindow);
+  const poll = buildPollContext(decoded.importer, window);
   if (!listed) poll.statesComplete = false;
   const inspection: SnapshotInspection | undefined = decoded.inspection;
   const { statusIndex } = decoded;

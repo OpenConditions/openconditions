@@ -34,6 +34,7 @@ import { runGeonet } from "./geonet.js";
 import type { HeldDocument } from "./held-document.js";
 import { runJma } from "./jma-run.js";
 import { fetchStreamedBody, streamFeed } from "./measured-data.js";
+import type { MessageWindow } from "./message-window.js";
 import { PollSteps } from "./poll-steps.js";
 import { writeModel } from "./publish.js";
 import { loadReference, referenceOutdated } from "./reference.js";
@@ -53,7 +54,6 @@ import {
   rolesDue,
   type Sql,
 } from "./run-types.js";
-import type { SmnWindow } from "./smn-messages.js";
 import { recordAttempt, type SourceStatusUpdate, upsertSourceStatus } from "./source-status.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
@@ -390,11 +390,6 @@ async function runAttempt(
   const env = deps.env ?? process.env;
   const fetchFor = (role: string) => feedFetch(src, { ...deps, env }, role);
   // Nothing is asked of a publisher whose answer could not be decoded.
-  if (slot.acquisitionBlocked) {
-    const error = slot.acquisitionBlocked;
-    await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
-    return { count: 0, durationMs: Date.now() - start, error };
-  }
   let reader: string;
   try {
     reader = await importerOf(importers, src);
@@ -447,7 +442,7 @@ async function runAttempt(
     warning?: string;
     statesComplete: boolean;
     offersLeftOut: boolean;
-    smnWindow?: SmnWindow;
+    window?: MessageWindow;
   }): PollContext => ({
     src,
     deps,
@@ -467,7 +462,7 @@ async function runAttempt(
     statesComplete: opts.statesComplete,
     offersLeftOut: opts.offersLeftOut,
     atomicCandidate: slot.atomicCandidate === true,
-    ...(opts.smnWindow ? { smnWindow: opts.smnWindow } : {}),
+    ...(opts.window ? { window: opts.window } : {}),
   });
 
   if (slot.modes.includes("stream")) {
@@ -556,14 +551,14 @@ async function runAttempt(
     reference,
     facts,
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
-    buildPollContext: (decodedBy, smnWindow) =>
+    buildPollContext: (decodedBy, window) =>
       buildPollContext({
         captureEvidence: fetched.captureEvidence,
         acceptFetch: () => fetched.acceptFetch(decodedBy),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         statesComplete: fetched.statesComplete,
         offersLeftOut: fetched.offersLeftOut,
-        ...(smnWindow ? { smnWindow } : {}),
+        ...(window ? { window } : {}),
       }),
     failFetch,
     failParse,

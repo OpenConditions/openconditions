@@ -734,6 +734,22 @@ CREATE TABLE "conditions"."block_list" (
 	"created_by" text NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."bulletin_decision" (
+	"source_id" text PRIMARY KEY NOT NULL,
+	"decided_at" timestamp with time zone NOT NULL,
+	"decision" jsonb NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."bulletin_message" (
+	"source_id" text NOT NULL,
+	"identifier" text NOT NULL,
+	"variant" text GENERATED ALWAYS AS (encode(sha256(body), 'hex')) STORED NOT NULL,
+	"retrieval" jsonb NOT NULL,
+	"body" "bytea" NOT NULL,
+	"retain_until" timestamp with time zone NOT NULL,
+	CONSTRAINT "bulletin_message_pkey" PRIMARY KEY("source_id","variant")
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."federation_blocklist" (
 	"peer_id" text PRIMARY KEY NOT NULL,
 	"reason" text,
@@ -885,16 +901,6 @@ CREATE TABLE "conditions"."issuer_key" (
 	CONSTRAINT "issuer_key_private_key_check" CHECK (("private_key_ciphertext" IS NULL) = ("private_key_iv" IS NULL) AND ("private_key_iv" IS NULL) = ("private_key_tag" IS NULL) AND octet_length("private_key_iv") = 12 AND octet_length("private_key_tag") = 16)
 );
 --> statement-breakpoint
-CREATE TABLE "conditions"."nsw_rfs_clock" (
-	"source_id" text NOT NULL,
-	"incident_id" text NOT NULL,
-	"sent" text NOT NULL,
-	"published" text NOT NULL,
-	"content" text NOT NULL,
-	"expiry" text NOT NULL,
-	CONSTRAINT "nsw_rfs_clock_pkey" PRIMARY KEY("source_id","incident_id")
-);
---> statement-breakpoint
 CREATE TABLE "conditions"."observation_revision" (
 	"source_id" text NOT NULL,
 	"feature_id" text NOT NULL,
@@ -947,6 +953,16 @@ CREATE TABLE "conditions"."osm_road" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."public_license_policy" (
 	"license" text PRIMARY KEY NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."report_clock" (
+	"source_id" text NOT NULL,
+	"item_id" text NOT NULL,
+	"sent" text NOT NULL,
+	"published" text NOT NULL,
+	"content" text NOT NULL,
+	"expiry" text NOT NULL,
+	CONSTRAINT "report_clock_pkey" PRIMARY KEY("source_id","item_id")
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."reporter" (
@@ -1109,22 +1125,6 @@ CREATE TABLE "conditions"."sensor_segment" (
 	"matched_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "sensor_segment_pkey" PRIMARY KEY("subject_key","segment_id"),
 	CONSTRAINT "sensor_segment_extent_check" CHECK (0 <= "conditions"."sensor_segment"."from_fraction" AND "conditions"."sensor_segment"."from_fraction" <= "conditions"."sensor_segment"."to_fraction" AND "conditions"."sensor_segment"."to_fraction" <= 1)
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."smn_cap_decision" (
-	"source_id" text PRIMARY KEY NOT NULL,
-	"decided_at" timestamp with time zone NOT NULL,
-	"decision" jsonb NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."smn_cap_message" (
-	"source_id" text NOT NULL,
-	"identifier" text NOT NULL,
-	"variant" text GENERATED ALWAYS AS (encode(sha256(body), 'hex')) STORED NOT NULL,
-	"retrieval" jsonb NOT NULL,
-	"body" "bytea" NOT NULL,
-	"retain_until" timestamp with time zone NOT NULL,
-	CONSTRAINT "smn_cap_message_pkey" PRIMARY KEY("source_id","variant")
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."source_poll_attempt" (

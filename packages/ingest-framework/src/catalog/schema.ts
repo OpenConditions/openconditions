@@ -338,8 +338,14 @@ export const endpointSchema = z
       .optional(),
     /** Fetched once per item of another role's payload; the `url` names it as `{item}`. */
     each: eachSchema.optional(),
-    /** Reviewed SMN RSS-to-CAP acquisition; not a generic cross-directory walk. */
-    smnRss: z.enum(["ar", "acp"]).optional(),
+    /**
+     * The plan by which the format's reader acquires the role, where the format
+     * has one for some of its feeds alone. The host still makes every request.
+     */
+    plan: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]*$/)
+      .optional(),
     /**
      * The response is a zip archive: the role's payloads are its entries whose
      * name matches `entries` (all without it), in name order, at most
@@ -407,13 +413,9 @@ export const endpointSchema = z
   })
   .strict()
   .superRefine((e, ctx) => {
-    if (e.smnRss) {
-      const expected =
-        e.smnRss === "ar"
-          ? "https://ssl.smn.gob.ar/CAP/AR.php"
-          : "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml";
+    if (e.plan !== undefined) {
       if (
-        e.url !== expected ||
+        e.url === undefined ||
         e.urls ||
         e.each ||
         e.follow ||
@@ -424,7 +426,7 @@ export const endpointSchema = z
       )
         ctx.addIssue({
           code: "custom",
-          message: "smnRss requires its official index URL and no other acquisition mode",
+          message: "plan requires a url and no other acquisition mode",
         });
     }
     if (e.each) {

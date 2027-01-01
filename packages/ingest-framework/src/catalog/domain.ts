@@ -30,8 +30,8 @@ export interface DomainDescriptor {
   lintFeed?(feed: FeedDefinition): string[];
   /**
    * Why a feed's responses may not be decoded: its requests are not the ones
-   * its source was qualified for. The host asks before every decode, since a
-   * reader is not shown how the feed is fetched.
+   * its source was qualified for. The host asks before every decode and every
+   * plan, since a reader is not shown how the feed is fetched.
    */
   refuseFeed?(feed: CatalogFeed): string | undefined;
 }

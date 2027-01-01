@@ -25,7 +25,7 @@ const READER_FIELDS = [
 ] as const satisfies readonly (keyof CatalogFeed)[];
 
 /** What a reader sees of an endpoint: that the feed has the role, and how its answer is arranged. */
-export type ReaderEndpoint = Pick<FeedEndpoint, "geofa" | "smnRss">;
+export type ReaderEndpoint = Pick<FeedEndpoint, "geofa" | "plan">;
 
 /**
  * A feed as its reader sees it: the public fields and, in a domain's own type,
@@ -47,9 +47,9 @@ export function readerFeed(feed: CatalogFeed, domain: DomainDescriptor): ReaderF
       ),
     ),
     endpoints: Object.fromEntries(
-      Object.entries(feed.endpoints).map(([role, { geofa, smnRss }]) => [
+      Object.entries(feed.endpoints).map(([role, { geofa, plan }]) => [
         role,
-        { ...(geofa ? { geofa } : {}), ...(smnRss ? { smnRss } : {}) },
+        { ...(geofa ? { geofa } : {}), ...(plan ? { plan } : {}) },
       ]),
     ),
   } as ReaderFeed;

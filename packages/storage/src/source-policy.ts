@@ -49,7 +49,7 @@ export async function sourcesWithMaterial(sql: Sql, ids: readonly string[]): Pro
         OR EXISTS (SELECT 1 FROM conditions.offer r WHERE r.source_id = s.id)
         OR EXISTS (SELECT 1 FROM conditions.observation_latest r WHERE r.source_id = s.id)
         OR EXISTS (SELECT 1 FROM conditions.jma_download r WHERE r.source_id = s.id)
-        OR EXISTS (SELECT 1 FROM conditions.smn_cap_message r WHERE r.source_id = s.id)
+        OR EXISTS (SELECT 1 FROM conditions.bulletin_message r WHERE r.source_id = s.id)
         OR EXISTS (SELECT 1 FROM conditions.raw_payload r
                     WHERE r.source_id = s.id AND r.evicted_at IS NULL)`;
   return new Set(rows.map((r) => r.id));
@@ -135,6 +135,6 @@ export async function requestRawPurges(tx: postgres.TransactionSql): Promise<voi
     DELETE FROM conditions.jma_download d USING conditions.source s
      WHERE s.id = d.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
   await tx`
-    DELETE FROM conditions.smn_cap_message m USING conditions.source s
+    DELETE FROM conditions.bulletin_message m USING conditions.source s
      WHERE s.id = m.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
 }

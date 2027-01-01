@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 /** Tables and functions that hold a source's data or what was made of it. */
 const HOLDS =
-  /\b(?:FROM|JOIN)\s+"?conditions"?\."?(?:situation|feature|offer|observation|observation_latest|segment_speed|segment_observation|segment_profile|sensor_baseline|travel_time_speed|feature_canonical|(?:situation|feature|offer)_revision|observation_rollup_(?:hourly|daily)|federation_outbox|archive_file|peer_\w+|raw_payload|jma_download|smn_cap_message|importer_checkpoint|\$\{[^}]+\})\b/;
+  /\b(?:FROM|JOIN)\s+"?conditions"?\."?(?:situation|feature|offer|observation|observation_latest|segment_speed|segment_observation|segment_profile|sensor_baseline|travel_time_speed|feature_canonical|(?:situation|feature|offer)_revision|observation_rollup_(?:hourly|daily)|federation_outbox|archive_file|peer_\w+|raw_payload|jma_download|bulletin_message|importer_checkpoint|\$\{[^}]+\})\b/;
 
 const TESTS_EXITS =
   /noneWithheld|noneOfWithheld|recordMayTake|recordWithheld|withheldFrom|[sS]copeClauses?\b|recordFilterClauses|currentReadingClauses|feedWithheld|\.withheld\b/;
@@ -112,7 +112,8 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/segment-speed.ts": EXIT,
   "services/ingest/src/pipeline/sensor-match.ts":
     "where a station lies on the graph; the speeds check",
-  "services/ingest/src/pipeline/smn-messages.ts": "the documents a source's own polls resume from",
+  "services/ingest/src/pipeline/message-window.ts":
+    "the documents a source's own polls resume from",
   "services/ingest/src/pipeline/speed-coverage.ts": EXIT,
   "services/ingest/src/pipeline/speed-ways.ts": EXIT,
   "services/ingest/src/pipeline/travel-time-match.ts":

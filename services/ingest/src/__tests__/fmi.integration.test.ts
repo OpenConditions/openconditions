@@ -11,7 +11,6 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { permitAcquisition } from "../acquisition/permit.js";
 import { registerApiRoutes } from "../api/routes.js";
-import { slotOf } from "../domains.js";
 import { createRoleState } from "../pipeline/run.js";
 import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -56,8 +55,6 @@ const get = async (path: string) => {
 };
 beforeAll(async () => {
   expect(feed.disabled).toBeUndefined();
-  const format = slotOf(feed);
-  expect(format.acquisitionBlocked).toBeUndefined();
   db = await createTestDatabase();
   await ensureObservationPartitions(db.sql, {
     classes: retentionClasses(registry),

@@ -19,7 +19,7 @@ it("refuses a decode that leaves out the clocks its slot has to state, before an
   const result = await finishPoll(
     poll,
     slotOf(src),
-    { ...emptyParseOutput(), snapshotQualified: true, situationsComplete: true },
+    { ...emptyParseOutput(), qualification: "reviewed", situationsComplete: true },
     { heldPayload: true, skipped: {} },
   );
   expect(result).toMatchObject({ outcome: "failed", error: expect.stringMatching(/clocks/) });

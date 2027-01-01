@@ -135,8 +135,8 @@ export interface OperationDescriptor {
 export interface AcquisitionDescriptor {
   /** What the errors of the acquisition call the publisher. */
   name: string;
-  /** Only a feed one of whose endpoints has this option is acquired by plan; unset, every feed is. */
-  endpointOption?: "smnRss";
+  /** Only a feed one of whose endpoints has a `plan` is acquired by it; unset, every feed is. */
+  byEndpoint?: true;
   /** How many times a poll may ask the reader for its next step. */
   rounds: number;
   /** Requests as sent, retries included. */
@@ -304,8 +304,6 @@ export interface SlotDescriptor {
   lane?: Lane;
   /** Source formats its records may name besides the slot's own and its decoders'. */
   sourceFormats?: readonly string[];
-  /** Why no worker may acquire the format until its source is qualified. */
-  acquisitionBlocked?: string;
   /** Set where the modes, the roles and the acquisition do not tell; see `Delivery`. */
   delivery?: "generation";
   completeness?: Partial<CompletenessFacts>;
@@ -341,9 +339,8 @@ export interface SlotDescriptor {
   /** Retained responses must be decoded and their publisher clock validated even after HTTP 304. */
   sourceClock?: true;
   /**
-   * Every decode states the publisher's own clocks (`nswRfsOrdering`), which
-   * the publication holds against those of earlier polls; one without them is
-   * refused.
+   * Every decode states the publisher's own `clocks`, which the publication
+   * holds against those of earlier polls; one without them is refused.
    */
   ordersReports?: true;
   /** What the service asks the publisher for besides the feed's endpoints, which an operator reviews with them. */
@@ -358,11 +355,9 @@ export function plannedBy(
   slot: SlotDescriptor,
   feed: { endpoints: Readonly<Record<string, object>> },
 ): AcquisitionDescriptor | undefined {
-  const option = slot.acquisition?.endpointOption;
-  return option === undefined ||
-    Object.values(feed.endpoints).some((endpoint) => Object.hasOwn(endpoint, option))
-    ? slot.acquisition
-    : undefined;
+  const { acquisition } = slot;
+  const planned = Object.values(feed.endpoints).some((endpoint) => Object.hasOwn(endpoint, "plan"));
+  return acquisition?.byEndpoint && !planned ? undefined : acquisition;
 }
 
 /** The URLs a plan may ask for that no endpoint of its feed names, as the descriptor writes them. */

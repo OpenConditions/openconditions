@@ -80,9 +80,6 @@ export interface ObservationRevision {
   suppressed: boolean;
 }
 
-/** Trusted native RFS clocks; never populated from catalogue or payload configuration. */
-export type NswRfsOrdering = NonNullable<OutputFacts["nswRfsOrdering"]>;
-
 /** The records of a decode and what it states about them. */
 export interface DecodedRecords extends OutputFacts {
   situations: RecordDraft[];

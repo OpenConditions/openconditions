@@ -7,6 +7,21 @@ import type {
 /** Where SMN keeps the CAP messages its warnings index lists. */
 export const SMN_MESSAGE_ROOT = "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/";
 
+/** The RSS indexes SMN's rights and contents were reviewed for, by the plan that reads each. */
+const SMN_INDEXES = {
+  ar: "https://ssl.smn.gob.ar/CAP/AR.php",
+  acp: "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml",
+} as const;
+
+export type SmnPlan = keyof typeof SMN_INDEXES;
+
+export const isSmnPlan = (plan: string | undefined): plan is SmnPlan =>
+  plan !== undefined && Object.hasOwn(SMN_INDEXES, plan);
+
+/** Whether an endpoint asks the very index its plan was reviewed for. */
+export const isReviewedIndex = ({ plan, url }: { plan?: string; url?: string }): boolean =>
+  isSmnPlan(plan) && url === SMN_INDEXES[plan];
+
 export const SMN_OPERATIONS: Readonly<Record<string, OperationDescriptor>> = {
   index: { role: "alerts", arguments: {}, most: 1 },
   message: {
@@ -18,7 +33,7 @@ export const SMN_OPERATIONS: Readonly<Record<string, OperationDescriptor>> = {
 
 export const SMN_ACQUISITION: AcquisitionDescriptor = {
   name: "SMN",
-  endpointOption: "smnRss",
+  byEndpoint: true,
   rounds: 3,
   requests: 257,
   answerBytes: 1024 * 1024,

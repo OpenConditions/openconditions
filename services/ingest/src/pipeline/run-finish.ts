@@ -228,10 +228,10 @@ async function finishEventPoll(
   skipped: SkipCounts,
 ): Promise<RunResult> {
   const { src, deps } = poll;
-  if (slot.ordersReports && parse.nswRfsOrdering === undefined) {
+  if (slot.ordersReports && parse.clocks === undefined) {
     return fail(poll, "failed", "its reader left out the publisher's clocks; nothing was stored");
   }
-  if (parse.snapshotQualified === false) {
+  if (parse.qualification === "unqualified") {
     return fail(
       poll,
       "failed",
@@ -299,12 +299,12 @@ async function finishEventPoll(
   try {
     published = await publishSituations(deps.sql, src, {
       situations,
-      ...(poll.smnWindow ? { smnWindow: poll.smnWindow, smnDecision: parse.smn } : {}),
+      ...(poll.window ? { window: poll.window, bulletin: parse.bulletin } : {}),
       situationsComplete:
         slotFacts(slot).completeness.absence !== "kept" && (parse.situationsComplete ?? true),
       sourcePublishedAt: parse.situationsPublishedAt,
       atomicCandidate: poll.atomicCandidate,
-      nswRfsOrdering: parse.nswRfsOrdering,
+      clocks: parse.clocks,
       ...(unlocatableSituations
         ? {
             unlocatable: unlocatableSituations,
@@ -504,9 +504,9 @@ async function finishFeaturePoll(
     byReview &&
     parse.featuresComplete === false &&
     Object.values(src.endpoints).some(({ geofa }) => geofa?.nonWithdrawing === true);
-  if (byReview && !parse.qualifiedFeatureSnapshot && !nonWithdrawing)
+  if (byReview && parse.qualification !== "reviewed" && !nonWithdrawing)
     return fail(poll, "failed", "publication qualification required");
-  if (parse.featureSnapshotComplete && poll.warning !== undefined) {
+  if (parse.qualification === "census" && poll.warning !== undefined) {
     return fail(
       poll,
       "failed",
@@ -516,8 +516,8 @@ async function finishFeaturePoll(
   if (
     heldPayload &&
     parse.features.length === 0 &&
-    !parse.featureSnapshotComplete &&
-    !(byReview && parse.qualifiedFeatureSnapshot) &&
+    parse.qualification !== "census" &&
+    !(byReview && parse.qualification === "reviewed") &&
     parse.featuresComplete !== true
   ) {
     // Records read and refused point at a changed field; none refused, at a

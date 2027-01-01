@@ -10,7 +10,7 @@
       "endpoints": {
         "alerts": {
           "url": "https://ssl.smn.gob.ar/CAP/AR.php",
-          "smnRss": "ar",
+          "plan": "ar",
           "cadenceSec": 180,
         },
       },
@@ -38,7 +38,7 @@
       "endpoints": {
         "alerts": {
           "url": "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml",
-          "smnRss": "acp",
+          "plan": "acp",
           "cadenceSec": 180,
         },
       },

@@ -76,7 +76,7 @@ test("a non-string ride flag is counted and leaves the area type intact", () => 
   records[0].aktivVersjon.innfartsparkering = ["JA"];
   const out = parse(records);
   expect(out.features[0]?.["type"]).toBe("on_street");
-  expect(out.featureSnapshotComplete).toBe(true);
+  expect(out.qualification).toBe("census");
   expect(drainSkipped(feed().id)).toEqual({ unknown_value: 1 });
 });
 
@@ -118,7 +118,7 @@ test("partial and unqualified snapshots have no write authority, qualified empty
   const unqualified = { ...catalogFeed("no-vegvesen-parking"), parkreg: { qualified: false } };
   expect(parkingDomain.refuseFeed?.(unqualified)).toMatch(/not been qualified/);
   expect(parkingDomain.refuseFeed?.(feed())).toBeUndefined();
-  expect(parse([], []).featureSnapshotComplete).toBe(true);
+  expect(parse([], []).qualification).toBe("census");
 });
 
 test("EV and disabled subsets overlap rather than adding spaces, with a per-subset bound", () => {
@@ -166,6 +166,6 @@ test("absent capacities remain unknown without losing a valid inventory site", (
     });
     expect(out.features[0]?.["details"]).not.toHaveProperty("capacityTotal");
     expect(sealFailures(out.features)).toEqual([]);
-    expect(out.featureSnapshotComplete).toBe(true);
+    expect(out.qualification).toBe("census");
   }
 });

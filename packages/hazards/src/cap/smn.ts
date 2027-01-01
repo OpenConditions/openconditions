@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { emptyParseOutput } from "@openconditions/ingest-framework/importer";
 import { capReferences } from "@openconditions/model-hazards";
-import { type HazardsFeed, situationId } from "../records.js";
+import type { HazardsFeed } from "../records.js";
 import { capOutput } from "./accounting.js";
 import { capDrafts } from "./situations.js";
 import type { CapAlert } from "./types.js";
@@ -26,7 +26,8 @@ export function smnOutput(
   const replaced = new Set<string>();
   const withheld = new Set<string>();
   const targets = new Map<string, string[]>();
-  const diagnostics: NonNullable<ReturnType<typeof emptyParseOutput>["smn"]>["diagnostics"] = [];
+  const diagnostics: NonNullable<ReturnType<typeof emptyParseOutput>["bulletin"]>["diagnostics"] =
+    [];
   for (const [id, a] of variants) {
     if (a.status !== "Actual" || !["Update", "Cancel"].includes(a.msgType)) continue;
     const refs = capReferences(a.references ?? "");
@@ -35,7 +36,7 @@ export function smnOutput(
     const missing = matches.some((m) => m.length === 0) || refs.length === 0;
     if (ambiguous || missing)
       diagnostics.push({
-        variant: id,
+        message: id,
         reason: ambiguous ? "ambiguous-lifecycle" : "missing-predecessor",
         references: refs,
       });
@@ -59,7 +60,7 @@ export function smnOutput(
       if (next === undefined) break;
       if (next === id) {
         withheld.add(id);
-        diagnostics.push({ variant: id, reason: "cyclic-lifecycle", references: [] });
+        diagnostics.push({ message: id, reason: "cyclic-lifecycle", references: [] });
         break;
       }
       if (seen.has(next)) continue;
@@ -126,21 +127,14 @@ export function smnOutput(
     unlocatableRecords: [],
     situationRecords: Object.fromEntries(out.situations.map((s) => [String(s["id"]), 1])),
   };
-  out.smn = {
-    partial: true,
+  out.bulletin = {
     accepted: out.situations.length,
     terminal,
     retained: variants.size,
     expired,
     withheld: withheldCount,
     diagnostics,
-    suppress: [
-      ...new Set(
-        [...suppress]
-          .map((id) => situationId(feed, id))
-          .concat([...variants.values()].map((a) => situationId(feed, a.identifier))),
-      ),
-    ],
+    suppress: [...suppress],
   };
   return out;
 }

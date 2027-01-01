@@ -401,12 +401,12 @@ describe("schema conventions", () => {
         FROM information_schema.columns
        WHERE table_schema = 'conditions' AND (table_name, column_name) IN
          (('jma_budget', 'day'), ('segment_observation', 'confidence_score'),
-          ('segment_observation', 'confidence'), ('smn_cap_message', 'retrieval'))
+          ('segment_observation', 'confidence'), ('bulletin_message', 'retrieval'))
        ORDER BY 1`;
     expect(columns).toEqual([
+      { column: "bulletin_message.retrieval", type: "jsonb", default: null },
       { column: "jma_budget.day", type: "date", default: null },
       { column: "segment_observation.confidence_score", type: "double precision", default: null },
-      { column: "smn_cap_message.retrieval", type: "jsonb", default: null },
     ]);
   }, 30_000);
 });

@@ -121,7 +121,7 @@ export function parseGeofa(
   if (q && (q.count !== features.length || q.sha256 !== geofaDigest(features)))
     throw new Error("GeoFA: unqualified publication");
   const nonWithdrawing = feed.endpoints?.["main"]?.geofa?.nonWithdrawing === true;
-  out.qualifiedFeatureSnapshot = q !== undefined && !nonWithdrawing;
+  out.qualification = q !== undefined && !nonWithdrawing ? "reviewed" : "unqualified";
   if (nonWithdrawing) out.featuresComplete = false;
   // GeoFA's requested EPSG:4326 GeoJSON is longitude/latitude (CRS84 axes).
   // Missing declarations need acquisition evidence bound to these exact bytes,

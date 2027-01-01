@@ -195,7 +195,6 @@ async function checkFeed(
   let slot: ReturnType<typeof slotOf>;
   try {
     slot = slotOf(feed);
-    if (slot.acquisitionBlocked) throw new Error(slot.acquisitionBlocked);
   } catch (err) {
     return result("error", errorText(err));
   }

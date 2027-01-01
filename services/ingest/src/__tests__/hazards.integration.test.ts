@@ -1816,12 +1816,12 @@ it("retains newer instructions against fresh-window source clock rollback throug
   etag = '"ordering-refused"';
   delete h.roles.lastFetchedAt["alerts"];
   const b = await h.poll(later(T, 61));
-  expect(b.error).toMatch(/RFS.*ordering/);
+  expect(b.error).toMatch(/an answer of .* after one of/);
   const after = await read();
 
   expect(after).toEqual(before);
   const durable = async () =>
-    sql`SELECT * FROM conditions.nsw_rfs_clock WHERE source_id = ${h.feed.id} ORDER BY incident_id`;
+    sql`SELECT * FROM conditions.report_clock WHERE source_id = ${h.feed.id} ORDER BY item_id`;
   const rows = async () =>
     sql`SELECT record, revision, expires_at, tombstoned_at FROM conditions.situation WHERE source_id = ${h.feed.id} ORDER BY id`;
   const receipt = await durable();
@@ -1841,7 +1841,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   ]) {
     body = candidate;
     delete h.roles.lastFetchedAt["alerts"];
-    expect((await h.poll(later(T, 62))).error).toMatch(/RFS ordering/);
+    expect((await h.poll(later(T, 62))).error).toMatch(/an answer of|conflicting item/);
     expect(await rows()).toEqual(records);
     expect(await durable()).toEqual(receipt);
     expect(await read()).toEqual(before);
@@ -1867,7 +1867,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   const stable = await durable();
   body = body.replace(/<expires>[^<]+/, "<expires>2026-11-11T20:10:30+11:00");
   delete restarted.roles.lastFetchedAt["alerts"];
-  expect((await restarted.poll(later(T, 65))).error).toMatch(/RFS ordering/);
+  expect((await restarted.poll(later(T, 65))).error).toMatch(/an answer of|conflicting item/);
   expect(await durable()).toEqual(stable);
   body = advanced(body, "2026-11-09T20:10:45+11:00");
   delete restarted.roles.lastFetchedAt["alerts"];
@@ -1896,7 +1896,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   const commit = async (output: typeof olderParsed) =>
     publishSituations(sql, h.feed, {
       situations: output.situations.map((d) => stampAttribution(d, h.feed, new Date(at))),
-      nswRfsOrdering: output.nswRfsOrdering,
+      clocks: output.clocks,
       situationsComplete: false,
       rejected: 0,
       poll: await pollOf(sql, h.feed, at),
@@ -1922,7 +1922,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
     advanced(body.replaceAll("20:10:00+11:00", "20:11:30+11:00"), "2026-11-09T20:11:45+11:00"),
   );
   invalid.situations[0]!["kind"] = "invalid-kind";
-  await expect(commit(invalid)).rejects.toThrow(/model rejected/);
+  await expect(commit(invalid)).rejects.toThrow(/rejected record refuses/);
   expect(await durable()).toEqual(newestClock);
   expect(await rows()).toEqual(newestRows);
   await endAttempts(sql, h.feed.id);
@@ -1937,7 +1937,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
   await sql`DELETE FROM conditions.situation WHERE source_id = ${h.feed.id}`;
   body = advanced(original, "2026-11-09T20:11:00+11:00");
   const afterSweep = harness("au-nsw-rfs-alerts", () => new Response(body));
-  expect((await afterSweep.poll(later(T, 67))).error).toMatch(/RFS ordering/);
+  expect((await afterSweep.poll(later(T, 67))).error).toMatch(/an answer of|conflicting item/);
   expect(await afterSweep.live()).toEqual([]);
   // Fully validated expired dispositions retain their own newer incident clock.
   const expired = newer
@@ -1963,6 +1963,6 @@ it("retains newer instructions against fresh-window source clock rollback throug
   expect(await durable()).toEqual(terminalClock);
   body = advanced(original.replace(first, newer), "2026-11-09T20:12:00+11:00");
   delete afterSweep.roles.lastFetchedAt["alerts"];
-  expect((await afterSweep.poll(later(T, 70))).error).toMatch(/RFS ordering/);
+  expect((await afterSweep.poll(later(T, 70))).error).toMatch(/an answer of|conflicting item/);
   expect(await durable()).toEqual(terminalClock);
 });

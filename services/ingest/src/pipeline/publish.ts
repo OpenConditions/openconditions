@@ -35,20 +35,22 @@ import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authorit
 import { slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
 import { dropUnheldRefs, keepStoredOffers } from "./kept-offers.js";
-import { checkNswRfsOrdering } from "./nsw-rfs-ordering.js";
+import {
+  checkDecision,
+  checkWindow,
+  type MessageWindow,
+  storeDecision,
+  storeWindow,
+  suppressedRecords,
+} from "./message-window.js";
 import {
   describeConflict,
   describeConflicts,
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./ownership.js";
+import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
-import {
-  checkSmnDecision,
-  checkSmnWindow,
-  type SmnWindow,
-  storeSmnMessages,
-} from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
 
@@ -316,12 +318,13 @@ export async function publishSituations(
   src: Pick<CatalogFeed, "id" | "freshnessWindowSec">,
   input: PublicationInput & {
     situations: readonly RecordDraft[];
-    smnWindow?: SmnWindow;
-    smnDecision?: ParseOutput["smn"];
+    /** The messages a rolling bulletin's poll was decoded from, and what was decided on them. */
+    window?: MessageWindow;
+    bulletin?: ParseOutput["bulletin"];
     situationsComplete?: boolean;
     sourcePublishedAt?: string;
     atomicCandidate?: boolean;
-    nswRfsOrdering?: ParseOutput["nswRfsOrdering"];
+    clocks?: ParseOutput["clocks"];
     unlocatable?: readonly string[];
     /** Local ids of the records behind `unlocatable`; a stored effect's id begins with its record's. */
     unlocatableRecords?: readonly string[];
@@ -329,7 +332,7 @@ export async function publishSituations(
 ): Promise<{ summary: WriteSummary; outcome: PublicationOutcome }> {
   const situations = input.situations;
   const ids = situations.map((d) => String(d["id"]));
-  const outcome: PublicationOutcome = input.smnDecision
+  const outcome: PublicationOutcome = input.bulletin
     ? "partial"
     : situations.length === 0 && input.situationsComplete !== false
       ? "complete_empty"
@@ -350,7 +353,7 @@ export async function publishSituations(
         repeated = Date.parse(published) === last;
       }
     }
-    if (input.nswRfsOrdering) await checkNswRfsOrdering(tx, src.id, input.nswRfsOrdering);
+    if (input.clocks) await advanceClocks(tx, src.id, input.clocks);
     const unlocatable = input.unlocatable ?? [];
     const records = input.unlocatableRecords ?? [];
     // A stored situation is kept when this poll drops it whole, or when it
@@ -370,42 +373,31 @@ export async function publishSituations(
           `(${unlocatable.length} unlocatable in source ${src.id})`,
       );
     }
-    if (input.smnWindow) {
-      if (!input.smnDecision) throw new Error("SMN: missing partial decision");
-      checkSmnDecision(src.id, input.smnWindow, input.smnDecision);
-      await checkSmnWindow(tx, src.id, input.smnWindow, input.now);
+    const { window, bulletin } = input;
+    if (window) {
+      if (!bulletin) throw new Error("bulletin: its reader decided nothing on its messages");
+      checkDecision(window, bulletin);
+      await checkWindow(tx, src.id, window, input.now);
     }
     const context = {
       ...writeContext(input),
       atomicCandidate: input.atomicCandidate === true,
-      complete: input.smnWindow
+      complete: window
         ? false
         : { feature: true, situation: input.situationsComplete ?? true, offer: true },
     };
     const summary = await writeSnapshotIn(publication, src.id, { situations }, context);
-    if (input.smnDecision) {
-      const held = await tx<
-        { id: string }[]
-      >`SELECT id FROM conditions.situation WHERE source_id=${src.id} AND tombstoned_at IS NULL AND NOT id = ANY(${ids}::text[]) AND (id = ANY(${input.smnDecision.suppress}::text[]) OR EXISTS (SELECT 1 FROM unnest(${input.smnDecision.suppress}::text[]) AS s(id) WHERE left(conditions.situation.id,length(s.id)+1)=s.id || '#'))`;
-      await tombstoneRecords(
-        publication,
-        src.id,
-        "situation",
-        held.map((r) => r.id),
-        "withdrawn",
-        context,
-        summary,
-      );
-      summary.counts.situation.withdrawn += held.length;
-    }
-    if (input.smnWindow) {
+    if (window && bulletin) {
       if (summary.rejected.length > 0)
-        throw new Error("SMN: canonical rejection refuses the entire bulletin");
-      await storeSmnMessages(tx, src.id, input.smnWindow.messages, input.now);
-      await tx`INSERT INTO conditions.smn_cap_decision (source_id,decided_at,decision) VALUES (${src.id},${input.now}::timestamptz,${tx.json(JSON.parse(JSON.stringify(input.smnDecision)))}) ON CONFLICT (source_id) DO UPDATE SET decided_at=excluded.decided_at,decision=excluded.decision`;
+        throw new Error("bulletin: a rejected record refuses all of its messages");
+      const held = await suppressedRecords(tx, src.id, bulletin, ids);
+      await tombstoneRecords(publication, src.id, "situation", held, "withdrawn", context, summary);
+      summary.counts.situation.withdrawn += held.length;
+      await storeWindow(tx, src.id, window.messages, input.now);
+      await storeDecision(tx, src.id, bulletin, input.now);
     }
-    if (input.nswRfsOrdering && summary.rejected.length > 0)
-      throw new Error("RFS ordering: model rejected incident; poll rolled back");
+    if (input.clocks && summary.rejected.length > 0)
+      throw new Error("a rejected record refuses the whole answer its clocks are of");
     const [liveRow] = await tx<{ live: number }[]>`
       SELECT count(*)::int AS live FROM conditions.situation
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
@@ -422,9 +414,9 @@ export async function publishSituations(
       attemptId: input.poll.id,
       ...(input.skipped ? { skipped: input.skipped } : {}),
       ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
-      ...(input.smnDecision
+      ...(bulletin
         ? {
-            error: `SMN partial: expired=${input.smnDecision.expired}, withheld=${input.smnDecision.withheld}, unresolved=${input.smnDecision.diagnostics.length}`,
+            error: `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`,
           }
         : {}),
       publication: {

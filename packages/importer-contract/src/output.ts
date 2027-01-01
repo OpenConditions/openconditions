@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { instantSchema } from "./facts.js";
+import { instantSchema, sha256Schema } from "./facts.js";
 
 const count = z.int().nonnegative();
 
@@ -79,13 +79,24 @@ export type SnapshotInspection = z.infer<typeof snapshotInspectionSchema>;
  * and one left out grants nothing.
  */
 export const outputFactsSchema = z.strictObject({
-  /** False when the provider's current-snapshot contract is not qualified: the last good publication stays. */
-  snapshotQualified: z.boolean().optional(),
-  /** The native clocks of an NSW RFS answer. */
-  nswRfsOrdering: z
+  /**
+   * What the answer is of the publication its source was qualified for:
+   *
+   * - `unqualified`: not the one, so the last good publication stays.
+   * - `reviewed`: the very one an operator reviewed. Shrink guards still apply.
+   * - `census`: one that proves itself to be everything there is, an answer of
+   *   nothing included. It needs every role of the poll.
+   */
+  qualification: z.enum(["unqualified", "reviewed", "census"]).optional(),
+  /**
+   * The publisher's own clocks, as it writes them: of the whole answer, and of
+   * each item it holds. The host refuses an answer older than one it accepted
+   * and an item that changed while its clock stood still.
+   */
+  clocks: z
     .strictObject({
       published: z.string(),
-      incidents: z.array(
+      items: z.array(
         z.strictObject({
           id: z.string(),
           sent: z.string(),
@@ -163,10 +174,13 @@ export const outputFactsSchema = z.strictObject({
   unplaced: count.optional(),
   /** The publisher cut its answer at a result cap: records past it are missing. */
   truncated: z.boolean().optional(),
-  /** A rolling SMN bulletin: explicit decisions, never absence authority. */
-  smn: z
+  /**
+   * What was decided on each message of a rolling bulletin: explicit decisions,
+   * never absence authority. A record is named after the digest of the message
+   * it is made from, and `suppress` takes back those of the messages it names.
+   */
+  bulletin: z
     .strictObject({
-      partial: z.literal(true),
       accepted: count,
       terminal: count,
       retained: count,
@@ -174,18 +188,14 @@ export const outputFactsSchema = z.strictObject({
       withheld: count,
       diagnostics: z.array(
         z.strictObject({
-          variant: z.string(),
+          message: sha256Schema,
           reason: z.string(),
           references: z.array(z.unknown()),
         }),
       ),
-      suppress: z.array(z.string()),
+      suppress: z.array(sha256Schema),
     })
     .optional(),
-  /** Exact reviewed feature publication verified by its parser. Shrink guards still apply. */
-  qualifiedFeatureSnapshot: z.boolean().optional(),
-  /** The format independently qualified the entire feature snapshot, including an empty one. */
-  featureSnapshotComplete: z.literal(true).optional(),
   /** Reference roles whose table lacks something the payload names, such as a newer site revision. */
   referenceOutdated: z.array(z.string()).optional(),
 });

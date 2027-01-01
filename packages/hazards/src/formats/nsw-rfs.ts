@@ -217,15 +217,15 @@ export function parseNswRfs(
   const objects = root.filter((n) => "contentObject" in n);
   if (objects.length === 0) throw new Error("RFS: unqualified empty generation");
   if (objects.length > 2000) throw new Error("RFS: incident limit");
-  const ordering: NonNullable<ParseOutput["nswRfsOrdering"]> = { published, incidents: [] };
+  const clocks: NonNullable<ParseOutput["clocks"]> = { published, items: [] };
   const out: ParseOutput = {
     situations: [],
     features: [],
     observations: [],
     offers: [],
     situationsComplete: false,
-    snapshotQualified: feed.rfsCurrentSnapshotQualified === true,
-    nswRfsOrdering: ordering,
+    qualification: feed.rfsCurrentSnapshotQualified === true ? "reviewed" : "unqualified",
+    clocks,
   };
   let duplicates = 0;
   const seen = new Map<string, string>();
@@ -427,7 +427,7 @@ export function parseNswRfs(
     for (const info of semantic.info ?? []) delete info.expires;
     const hash = (value: unknown) =>
       createHash("sha256").update(JSON.stringify(value)).digest("hex");
-    ordering.incidents.push({
+    clocks.items.push({
       id: incidentId,
       sent: alert.sent,
       content: hash(semantic),

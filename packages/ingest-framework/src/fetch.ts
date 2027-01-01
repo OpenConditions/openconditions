@@ -252,7 +252,7 @@ async function fetchRole(
     });
   }
 
-  if (endpoint.smnRss) {
+  if (endpoint.plan !== undefined) {
     if (opts.planned === undefined) {
       throw new Error(`${feed.id}: ${role} is acquired by its reader's plan alone`);
     }

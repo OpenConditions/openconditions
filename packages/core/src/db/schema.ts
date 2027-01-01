@@ -1157,9 +1157,9 @@ export const importerCheckpoint = conditionsSchema.table(
   ],
 );
 
-/** Durable CAP message window for SMN's rolling indexes, committed with publication. */
-export const smnCapMessage = conditionsSchema.table(
-  "smn_cap_message",
+/** The messages of a rolling bulletin that still count, committed with the publication made from them. */
+export const bulletinMessage = conditionsSchema.table(
+  "bulletin_message",
   {
     sourceId: text("source_id").notNull(),
     identifier: text("identifier").notNull(),
@@ -1168,29 +1168,31 @@ export const smnCapMessage = conditionsSchema.table(
     body: bytea("body").notNull(),
     retainUntil: timestamp("retain_until", { withTimezone: true }).notNull(),
   },
-  (t) => [primaryKey({ name: "smn_cap_message_pkey", columns: [t.sourceId, t.variant] })],
+  (t) => [primaryKey({ name: "bulletin_message_pkey", columns: [t.sourceId, t.variant] })],
 );
 
-/** The bounded latest SMN projection decision, committed with originals and public records. */
-export const smnCapDecision = conditionsSchema.table("smn_cap_decision", {
+/** What was last decided on a bulletin's messages, committed with them and the public records. */
+export const bulletinDecision = conditionsSchema.table("bulletin_decision", {
   sourceId: text("source_id").primaryKey(),
   decidedAt: timestamp("decided_at", { withTimezone: true }).notNull(),
   decision: jsonb("decision").notNull(),
 });
 
-/** RFS publisher clocks survive record expiry and bounded revision retention.
- * No automatic pruning: forgetting an incident would permit its stale revival.
- * Empty incident id holds the distribution high-water, not absence authority.
+/**
+ * A publisher's own clocks as last accepted. They survive the expiry of their
+ * records and are never pruned: an item forgotten could come back in an older
+ * state. The empty item id holds the clock of the whole answer, which says
+ * nothing of what an answer leaves out.
  */
-export const nswRfsClock = conditionsSchema.table(
-  "nsw_rfs_clock",
+export const reportClock = conditionsSchema.table(
+  "report_clock",
   {
     sourceId: text("source_id").notNull(),
-    incidentId: text("incident_id").notNull(),
+    itemId: text("item_id").notNull(),
     sent: text("sent").notNull(),
     published: text("published").notNull(),
     content: text("content").notNull(),
     expiry: text("expiry").notNull(),
   },
-  (t) => [primaryKey({ name: "nsw_rfs_clock_pkey", columns: [t.sourceId, t.incidentId] })],
+  (t) => [primaryKey({ name: "report_clock_pkey", columns: [t.sourceId, t.itemId] })],
 );

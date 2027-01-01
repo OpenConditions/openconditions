@@ -139,19 +139,17 @@ it("seals the researched wind and duplicate-vertex Zonda polygons, then expires 
 });
 
 it("refuses a stale durable window after another worker commits", async () => {
-  const { smnMessages, checkSmnWindow, storeSmnMessages } = await import(
-    "../pipeline/smn-messages.js"
-  );
+  const { checkWindow, openWindow, storeWindow } = await import("../pipeline/message-window.js");
   const source = { ...feed, id: "ar-smn-concurrency-alerts" };
   const now = "2026-11-07T15:48:00Z";
-  const first = await smnMessages(db.sql, source, SMN_WINDOW, [bulletinOf(Buffer.from(cap))], now);
-  const stale = await smnMessages(db.sql, source, SMN_WINDOW, [], now);
+  const first = await openWindow(db.sql, source, SMN_WINDOW, [bulletinOf(Buffer.from(cap))], now);
+  const stale = await openWindow(db.sql, source, SMN_WINDOW, [], now);
   await db.sql.begin(async (tx) => {
-    await checkSmnWindow(tx, source.id, first, now);
-    await storeSmnMessages(tx, source.id, first.messages, now);
+    await checkWindow(tx, source.id, first, now);
+    await storeWindow(tx, source.id, first.messages, now);
   });
-  await expect(db.sql.begin((tx) => checkSmnWindow(tx, source.id, stale, now))).rejects.toThrow(
-    "concurrent bulletin changed",
+  await expect(db.sql.begin((tx) => checkWindow(tx, source.id, stale, now))).rejects.toThrow(
+    "changed by another poll",
   );
 });
 
@@ -181,7 +179,7 @@ it("retains both hazards, exact durable bytes and validators after a malformed s
   const live = () =>
     db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${source.id} AND tombstoned_at IS NULL ORDER BY id`;
   const durable = () =>
-    db.sql`SELECT identifier, body FROM conditions.smn_cap_message WHERE source_id=${source.id} ORDER BY identifier, variant`;
+    db.sql`SELECT identifier, body FROM conditions.bulletin_message WHERE source_id=${source.id} ORDER BY identifier, variant`;
   expect((await tick()).error).toBeUndefined();
   expect(parser.children().small).toHaveLength(1);
   const before = await live();
@@ -212,13 +210,12 @@ it("retains both hazards, exact durable bytes and validators after a malformed s
 });
 
 it("holds a decision to the window it was made on", async () => {
-  const { checkSmnDecision, smnMessages } = await import("../pipeline/smn-messages.js");
+  const { checkDecision, openWindow } = await import("../pipeline/message-window.js");
   const body = Buffer.from(cap);
   const digest = createHash("sha256").update(body).digest("hex");
   const source = { ...feed, id: "ar-smn-decision-alerts" };
-  const window = await smnMessages(db.sql, source, SMN_WINDOW, [bulletinOf(body)], clock);
+  const window = await openWindow(db.sql, source, SMN_WINDOW, [bulletinOf(body)], clock);
   const decision = (suppress: string[], retained = 1) => ({
-    partial: true as const,
     accepted: 1,
     terminal: 0,
     retained,
@@ -228,11 +225,9 @@ it("holds a decision to the window it was made on", async () => {
     suppress,
   });
   const check = (suppress: string[], retained?: number) => () =>
-    checkSmnDecision(source.id, window, decision(suppress, retained));
-  const own = [digest, id].map((name) => `oc:situation:${source.id}:${name}`);
-  expect(check(own)).not.toThrow();
-  expect(check([`oc:situation:${source.id}:another`])).toThrow("which no message names");
-  expect(check(own.map((name) => name.replace(source.id, feed.id)))).toThrow("no message names");
+    checkDecision(window, decision(suppress, retained));
+  expect(check([digest])).not.toThrow();
+  expect(check(["0".repeat(64)])).toThrow("which no message is");
   expect(check([], 0)).toThrow("leaves out messages");
 });
 
@@ -247,7 +242,7 @@ it("keeps no message and asks for nothing once its source may keep no files", as
       : new Response(cap),
   );
   const tick = () => pollSmn(source, fetch, () => "2026-11-07T15:48:00Z");
-  const kept = () => db.sql`SELECT 1 FROM conditions.smn_cap_message WHERE source_id=${source.id}`;
+  const kept = () => db.sql`SELECT 1 FROM conditions.bulletin_message WHERE source_id=${source.id}`;
   expect((await tick()).error).toBeUndefined();
   expect(await kept()).toHaveLength(1);
   await db.sql`UPDATE conditions.source

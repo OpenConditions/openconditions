@@ -379,12 +379,9 @@
                   ],
                   "additionalProperties": false
                 },
-                "smnRss": {
+                "plan": {
                   "type": "string",
-                  "enum": [
-                    "ar",
-                    "acp"
-                  ]
+                  "pattern": "^[a-z][a-z0-9-]*$"
                 },
                 "unzip": {
                   "type": "object",
