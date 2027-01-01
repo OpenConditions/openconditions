@@ -322,7 +322,7 @@ describe("each keep and held payload age", () => {
         detail: {
           url: "https://example.test/each-keep/stations/{item}",
           cadenceSec: 30,
-          each: { role: "sites", records: "stations", field: "id", keepSec: 60 },
+          each: { role: "sites", records: "stations", field: "id", keepSec: 90 },
         },
       },
       (url) =>
@@ -345,7 +345,9 @@ describe("each keep and held payload age", () => {
 
     ids = ["b"];
     h.requested.length = 0;
-    await h.tick(55_000);
+    expect(await h.tick(55_000)).toMatchObject({ notDue: true });
+    expect(h.requested).toEqual([]);
+    expect((await h.tick(70_000)).error).toBeUndefined();
     expect(details()).toEqual([]);
     expect([...(h.roles.items["detail"]?.keys() ?? [])]).toEqual([
       "https://example.test/each-keep/stations/b",
@@ -354,11 +356,11 @@ describe("each keep and held payload age", () => {
 
     // Past keepSec (kept since the first poll) the item is asked again.
     h.requested.length = 0;
-    await h.tick(70_000);
+    expect((await h.tick(100_000)).error).toBeUndefined();
     expect(details()).toEqual(["https://example.test/each-keep/stations/b"]);
     // A fresh new item alongside a still-kept one is acquired independently.
     ids = ["b", "c"];
-    expect((await h.tick(85_000)).error).toBeUndefined();
+    expect((await h.tick(130_000)).error).toBeUndefined();
     expect(await h.liveFeatures()).toEqual(["b", "c"]);
   }, 60_000);
 

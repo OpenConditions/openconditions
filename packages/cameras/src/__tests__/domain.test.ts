@@ -261,6 +261,15 @@ test("a format with its own parser reads no mapping, only the image hosts", () =
     lint(
       feed({
         format: "overpass",
+        accessMode: "on_demand",
+        onDemand: { cellDeg: 1, ttlSec: 86400, maxCellsPerRead: 32, probe: [11, 47] },
+        coverage: { bbox: [-180, -90, 180, 90] },
+        endpoints: {
+          main: {
+            url: "https://example.org/cameras?bbox={west},{south},{east},{north}",
+            cadenceSec: 86400,
+          },
+        },
         layout: undefined,
         ...(cameras === undefined ? { cameras: undefined } : { cameras }),
       }),

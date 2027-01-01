@@ -368,6 +368,10 @@ describe("a crowd reading on the canonical car park", () => {
     expect((await shown())?.fused_from).toEqual([id]);
 
     const lapse = "2026-10-01T23:00:00.000Z";
+    // Keep the sites published through the sweep. The last feed readings are
+    // still stale, so only expiry of the reports should change the fused row.
+    for (const source of ["de-bw-mobidata-charging", "de-bw-parkapi", "osm"])
+      await polled(sql, source, "2026-10-01T22:30:00.000Z");
     const counts = await sweepRecords(sql, {
       registry,
       instanceId: INSTANCE,
@@ -376,6 +380,7 @@ describe("a crowd reading on the canonical car park", () => {
       historyDays: 90,
     });
     // This report and the register's, which moved with its charge point.
+    expect(counts.orphaned).toBe(0);
     expect(counts.crowdExpired).toBe(2);
     const [row] = await sql`
       SELECT evidence_state FROM conditions.observation_latest WHERE crowd_record_id = ${id}`;
