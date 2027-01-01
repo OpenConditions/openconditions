@@ -13,15 +13,11 @@ const coreDrizzle = fileURLToPath(new URL("../../packages/core/drizzle", import.
 const bundledDrizzle = fileURLToPath(new URL("./dist/drizzle", import.meta.url));
 
 export default defineConfig({
-  // federation/tombstone gives the federation service's admin command the
-  // operator's erasure. dts is emitted only for the subpaths.
-  entry: ["src/index.ts", "src/main.ts", "src/federation/tombstone.ts", "src/contrib.ts"],
+  // dts is emitted only for the subpath.
+  entry: ["src/index.ts", "src/main.ts", "src/contrib.ts"],
   format: ["esm"],
   dts: {
-    entry: {
-      "federation/tombstone": "src/federation/tombstone.ts",
-      contrib: "src/contrib.ts",
-    },
+    entry: { contrib: "src/contrib.ts" },
   },
   sourcemap: true,
   clean: true,

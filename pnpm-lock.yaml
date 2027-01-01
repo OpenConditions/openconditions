@@ -1567,9 +1567,6 @@ importers:
       '@openconditions/contrib-core':
         specifier: workspace:*
         version: link:../../packages/contrib-core
-      '@openconditions/contributions-api':
-        specifier: workspace:*
-        version: link:../contributions-api
       '@openconditions/core':
         specifier: workspace:*
         version: link:../../packages/core

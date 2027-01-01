@@ -183,14 +183,9 @@ const TRUTH_PATHS = [
   "packages/federation/src/record-filter.ts",
 ];
 
-const TRUTH_DIRECTORIES = [
-  "evidence",
-  "reputation",
-  "landing",
-  "subclaim",
-  "reviewer",
-  "federation",
-].map((area) => `services/contributions-api/src/${area}/`);
+const TRUTH_DIRECTORIES = ["evidence", "reputation", "landing", "subclaim", "reviewer"].map(
+  (area) => `services/contributions-api/src/${area}/`,
+);
 
 const isIntegrationFile = (path: string): boolean =>
   path.endsWith(".integration.ts") || path.endsWith(".integration.test.ts");

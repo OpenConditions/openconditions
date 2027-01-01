@@ -6,10 +6,6 @@
   "type": "module",
   "private": true,
   "exports": {
-    "./federation/tombstone": {
-      "types": "./dist/federation/tombstone.d.ts",
-      "import": "./dist/federation/tombstone.js"
-    },
     "./contrib": {
       "types": "./dist/contrib.d.ts",
       "import": "./dist/contrib.js"

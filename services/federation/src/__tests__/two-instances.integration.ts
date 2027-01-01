@@ -6,14 +6,13 @@
  * into the publisher is noted in a timeline as it happens, which alone says
  * what the receiver has to show. Test-only.
  */
-import { eraseRecord } from "@openconditions/contributions-api/federation/tombstone";
 import {
   ensureJournalEpoch,
   reclaimReceived,
   reconcileGrants,
   switchAuthority,
 } from "@openconditions/federation";
-import { reconcileFederation, sweepRecords } from "@openconditions/storage";
+import { eraseRecord, reconcileFederation, sweepRecords } from "@openconditions/storage";
 import { copyTestDatabase, setPermissions, type TestDatabase } from "@openconditions/test-database";
 import type { PeerPull } from "../peer-pull.js";
 import { PublisherTimeline, type Selected, type Standing } from "./publisher-timeline.js";

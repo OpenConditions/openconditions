@@ -24,10 +24,6 @@
  */
 import { pathToFileURL } from "node:url";
 import {
-  eraseRecordWithOrigins,
-  liftRecord,
-} from "@openconditions/contributions-api/federation/tombstone";
-import {
   coreLog,
   type RevisionedClass,
   resolveInstanceId,
@@ -45,7 +41,7 @@ import {
 import { requireCredential } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { reconcileFederation } from "@openconditions/storage";
+import { eraseRecordWithOrigins, liftRecord, reconcileFederation } from "@openconditions/storage";
 import postgres from "postgres";
 
 const USAGE = `usage: federation-admin block <instanceId> [--reason <text>]

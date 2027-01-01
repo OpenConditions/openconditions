@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@openconditions/contrib-core": "workspace:*",
-    "@openconditions/contributions-api": "workspace:*",
     "@openconditions/core": "workspace:*",
     "@openconditions/federation": "workspace:*",
     "@openconditions/ingest-framework": "workspace:*",

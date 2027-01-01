@@ -1,4 +1,5 @@
 import {
+  eraseRecord,
   publishSources,
   syncEventPublication,
   tombstoneRecords,
@@ -7,7 +8,6 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import { eraseRecord } from "../federation/tombstone.js";
 import { INSTANCE, registry, seedFeedSituation } from "./crowd-fixtures.integration.js";
 import { draftOf, fuelRecords, fuelStation } from "./facility-fixtures.integration.js";
 

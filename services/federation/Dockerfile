@@ -61,7 +61,6 @@ COPY packages/model-roads/package.json packages/model-roads/
 COPY packages/model-vehicles/package.json packages/model-vehicles/
 COPY packages/model-weather/package.json packages/model-weather/
 COPY services/ingest/package.json services/ingest/
-COPY services/contributions-api/package.json services/contributions-api/
 COPY services/federation/package.json services/federation/
 
 # Production runtime dependencies only (fastify, postgres — everything else is
@@ -109,7 +108,6 @@ COPY packages/model-roads/ packages/model-roads/
 COPY packages/model-vehicles/ packages/model-vehicles/
 COPY packages/model-weather/ packages/model-weather/
 COPY services/ingest/ services/ingest/
-COPY services/contributions-api/ services/contributions-api/
 COPY services/federation/ services/federation/
 # `...` builds the federation service's workspace dependencies first
 # (topological), so tsup can inline their freshly built dist into the bundle.

@@ -1,6 +1,7 @@
 import { type SubClaimType, signReport, signSubClaim } from "@openconditions/contrib-core";
 import {
   ensureObservationPartitions,
+  eraseRecord,
   retentionClasses,
   syncSources,
   writeSnapshot,
@@ -16,7 +17,6 @@ import {
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { applyCorroboration } from "../evidence/corroborate.js";
-import { eraseRecord } from "../federation/tombstone.js";
 import { landReport } from "../landing/land.js";
 import { landObservationReport } from "../landing/observation.js";
 import { applyExternalResolution } from "../reputation/resolve.js";
