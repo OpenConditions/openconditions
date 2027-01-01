@@ -351,8 +351,7 @@ async function boot() {
       view = next;
       removeWhatIsLeftOut(next);
       useArtifacts(releaseArtifacts(next.release));
-      const digests = next.release.manifest.artifacts.map(({ digest }) => digest);
-      void instance.cache.keep(new Set(digests)).catch(() => {});
+      void instance.cache.tidy(sql).catch(() => {});
     };
     adopted(view);
     logReport(view.report);

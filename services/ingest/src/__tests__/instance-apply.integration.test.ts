@@ -1,5 +1,8 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { verifyArtifact } from "../importers/artifacts.js";
 import { createPreflightResponder } from "../instance/adoption.js";
 import type { Decision } from "../instance/decisions.js";
 import { readRoleView } from "../instance/view.js";
@@ -192,6 +195,29 @@ describe("what a change takes away", () => {
     expect(
       await t.sql`SELECT outcome FROM conditions.instance_decision WHERE preview = ${expected.digest}`,
     ).toEqual([{ outcome: "committed" }]);
+  });
+
+  it("leaves the importers of the rest where they are tried from", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    t.ctx.importers = tryingRunner(new Map(), async (artifact) => {
+      // The service takes up what was taken away, and tidies up after itself.
+      await t.ctx.cache.tidy(t.sql);
+      await verifyArtifact(artifact);
+    });
+    const change = { release: { digest: release.digest }, feeds: { [MINETUR]: null } };
+    expect((await t.apply(change)).outcome).toBe("committed");
+
+    // Once no release that is held has it, its file goes.
+    const files = () => readdir(join(t.directory, "importers"));
+    expect(await files()).toHaveLength(1);
+    await t.sql`
+      UPDATE conditions.instance_state SET release = previous_release, previous_release = NULL`;
+    await t.sql`DELETE FROM conditions.importer_release WHERE digest = ${release.digest}`;
+    await t.ctx.cache.tidy(t.sql);
+    expect(await files()).toEqual([]);
   });
 
   it("is not believed of a release its publisher took back", async () => {
