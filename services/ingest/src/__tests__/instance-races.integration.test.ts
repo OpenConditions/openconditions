@@ -405,7 +405,12 @@ describe("an operator's command", () => {
     t = await testInstance();
     const feed = (await readRoleView(t.ctx, "primary")).plan.catalog.feeds[0]!;
     const work = commandWork(t.sql, "other.example.org", "test", vi.fn() as never);
-    await expect(work(feed, async () => "ran")).rejects.toThrow(/other\.example\.org/);
+    const run = vi.fn(async () => "ran");
+    await expect(work(feed, run)).rejects.toMatchObject({
+      name: "InstanceIdMismatchError",
+      message: expect.stringContaining(`"other.example.org" differs from "${INSTANCE}"`),
+    });
+    expect(run).not.toHaveBeenCalled();
   });
 });
 
