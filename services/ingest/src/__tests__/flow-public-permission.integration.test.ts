@@ -109,6 +109,26 @@ it("withholds captured restricted upstream speed and its propagated estimate fro
   }
 });
 
+it("hides speeds and estimates while an input source has a pending removal", async () => {
+  await seedSpeed("a", [{ publisher: "Authority", license: "CC-BY-4.0" }]);
+  await writeSensorObservations(sql, () => NOW);
+  await fuseSegmentSpeed(sql, () => NOW);
+  await propagateSegmentSpeed(sql);
+  const app = Fastify();
+  registerPublishRoutes(app, sql, new FeedStatusStore(), REPO_CATALOG);
+  try {
+    const [tile] = await sql`SELECT conditions.segment_flow(8,131,84,'{}'::json) AS mvt`;
+    expect(mvtProperties(tile!.mvt).map((feature) => feature.current_kph)).toEqual([40, 40]);
+    await sql`UPDATE conditions.source SET pending_removal =
+      '{"properties":["traffic.speed"],"components":false,"situations":true,"history":true}'
+      WHERE id='native'`;
+    await expectPublicSpeedWithheld(app);
+  } finally {
+    await sql`UPDATE conditions.source SET pending_removal = NULL WHERE id='native'`;
+    await app.close();
+  }
+});
+
 it("uses exact acquired permission IDs and reevaluates the current classifier without catalogue credit inference", async () => {
   await seedSpeed("a", [
     { publisher: "Authority", license: "CC-BY-4.0" },

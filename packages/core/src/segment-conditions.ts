@@ -1,6 +1,6 @@
 import type { Attribution, Effect, RoutingRights, Validity } from "@openconditions/model";
 import type { LineString } from "geojson";
-import { standingClauses } from "./live-rows.js";
+import { selectionSettled, standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 
 /** Effect kinds that constrain where or how a vehicle may drive. */
@@ -170,6 +170,7 @@ export async function readSegmentConditionRows(
           WHERE r.record_class = 'situation' AND r.record_id = b.record_id
             AND r.effect_id = b.effect_id) seg ON true
       WHERE ${standingClauses("situation", "s", "now()").join(" AND ")} AND s.domain = 'roads'
+        AND ${selectionSettled("s")}
         AND (e.kind = ANY($3::text[]) OR e.applicability_kind = 'unknown'
              OR e.normalization <> 'complete')
         AND b.status IN ('exact', 'likely') AND b.resolver_version = $2

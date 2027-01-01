@@ -7,6 +7,11 @@ import { ownOriginClause } from "./received.js";
 import { derivedExit, type Scope, scopeClauses } from "./record-filters.js";
 import { withheldFrom } from "./source-exits.js";
 
+/** Current readers of a source wait until every committed removal has finished. */
+export const selectionSettled = (t: string): string =>
+  `NOT EXISTS (SELECT 1 FROM conditions.source selection
+                WHERE selection.id = ${t}.source_id AND selection.pending_removal IS NOT NULL)`;
+
 /** The instant of `conditions.source_evidence` that ends the rows of each class. */
 const CARRIED_UNTIL = {
   situation: "records_until",
@@ -65,7 +70,7 @@ function latestScopeClauses(t: string, scope: Scope): string[] {
     ...scopeClauses(t, scope),
     `NOT EXISTS (SELECT 1 FROM unnest(${t}.fused_sources || ${t}.fused_location_source) contributor(id)
        JOIN conditions.source scope_source ON scope_source.id = contributor.id
-      WHERE ${withheldFrom("scope_source", exit)})`,
+      WHERE scope_source.pending_removal IS NOT NULL OR ${withheldFrom("scope_source", exit)})`,
     scope === "operator"
       ? `${t}.source_id <> '${FUSED_PUBLIC_SOURCE_ID}'`
       : `(NOT ${fused} OR (${t}.fused_public AND EXISTS (SELECT 1 FROM conditions.source location_source

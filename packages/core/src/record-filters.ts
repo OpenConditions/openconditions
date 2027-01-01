@@ -48,7 +48,7 @@ export function hasOnlySourceFilter(f: RecordFilters): boolean {
  * catalogue does not know (a peer's, the crowd's) is not withheld.
  */
 export function scopeClauses(t: string, scope: Scope): string[] {
-  return [noneWithheld(`${t}.source_id`, readExit(scope))];
+  return [noneWithheld(`${t}.source_id`, readExit(scope), true)];
 }
 
 /** {@link scopeClauses} over a class table, whose records can be derived ones. */

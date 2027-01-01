@@ -1,13 +1,22 @@
 import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type PublisherContext, readCurrentPage, requestGrants } from "@openconditions/federation";
 import { productionRegistry } from "@openconditions/model-registry";
+import Fastify from "fastify";
+import { parquetReadObjects } from "hyparquet";
 import type postgres from "postgres";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { registerApiRoutes } from "../api/routes.js";
 import { removeUnselected, startSelectionCleanup } from "../capacity/selection-cleanup.js";
 import { StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { previewLines } from "../ops/instance-text.js";
+import { buildDailyArchive } from "../pipeline/archive-build.js";
+import { admitWork, testAuthority } from "./helpers/authority.js";
 import { writeSiteReadings } from "./helpers/flow-series.js";
 import {
   IRVE,
@@ -238,6 +247,89 @@ describe("removing previously selected outputs", () => {
     expect(await count("observation_latest")).toBe(1);
     expect(await count("observation")).toBe(1);
   }, 120_000);
+
+  it("keeps a pending removal out of the API, new archives, grants and widened polls", async () => {
+    await seed(1);
+    const app = Fastify();
+    registerApiRoutes(app, t.sql, { registry, now: () => new Date() });
+    const latest = async () =>
+      (await app.inject({ method: "GET", url: `/observations/latest?source=${TMS}` })).json()
+        .records;
+    const outputDir = await mkdtemp(join(tmpdir(), "oc-narrowing-"));
+    onTestFinished(() => rm(outputDir, { recursive: true, force: true }));
+    const archive = async (days: number) => {
+      const result = await buildDailyArchive(t.sql, {
+        outputDir,
+        keepNights: 3,
+        now: () => new Date(Date.now() + days * 86_400_000),
+      });
+      return result!.observation.path;
+    };
+    const archived = async (file: string) => {
+      const bytes = await readFile(file);
+      return parquetReadObjects({
+        file: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      });
+    };
+    const peer = "peer.example.org";
+    const ctx: PublisherContext = {
+      sql: t.sql,
+      key: t.ctx.secretsKey,
+      origin: deps.instanceId,
+      now,
+      offerTo: () => ({}),
+    };
+    try {
+      const answer = await requestGrants(ctx, peer, [
+        { source: TMS, coverage: { observation: "current" }, properties: ["traffic.speed"] },
+      ]);
+      const first = answer.results[0]!;
+      if (!("granted" in first)) throw new Error(JSON.stringify(first));
+      const { grant, generation, epoch } = first.granted;
+      const read = () =>
+        readCurrentPage(ctx, peer, {
+          type: "CurrentRequest",
+          protocol: answer.protocol,
+          origin: ctx.origin,
+          audience: peer,
+          grant,
+          generation,
+          epoch,
+          walk: crypto.randomUUID(),
+          page: 1,
+        });
+      const peerItems = async () => {
+        const response = await read();
+        if (!response.ok) throw new Error(JSON.stringify(response.refusal));
+        return response.value.page.intervals.flatMap(({ items }) => items);
+      };
+      expect(await latest()).toHaveLength(1);
+      const earlier = await archive(0);
+      expect(await archived(earlier)).toHaveLength(1);
+      expect(await peerItems()).toHaveLength(1);
+      await select(narrow);
+      // A second narrowing also removes volumes but cannot restore the earlier speeds.
+      await select({ outputs: ["speeds", "history", "overlays"] });
+      await select({});
+      const wider = await current();
+      expect(await latest()).toEqual([]);
+      expect(await archived(await archive(1))).toEqual([]);
+      expect(await read()).toMatchObject({ ok: false, refusal: { status: "pending" } });
+      const authority = await testAuthority(t.sql);
+      const admit = () =>
+        admitWork(authority, { feed: wider.bulk[0]!, purpose: "poll", at: now() });
+      expect(await admit()).toMatchObject({ refused: { reason: "busy" } });
+      await startSelectionCleanup(t.sql, wider, deps).done;
+      expect(await count("observation_latest")).toBe(0);
+      expect(await peerItems()).toEqual([]);
+      expect(await latest()).toEqual([]);
+      expect(await archived(await archive(2))).toEqual([]);
+      expect(await archived(earlier)).toHaveLength(1);
+      expect(await admit()).toHaveProperty("permit");
+    } finally {
+      await app.close();
+    }
+  }, 60_000);
 });
 
 describe("a feed that serves nothing it is collected for", () => {

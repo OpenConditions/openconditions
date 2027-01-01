@@ -160,7 +160,8 @@ async function loadPublishedSources(
                         WHERE a.source_id = q.id AND a.shown_generation < a.generation) AS settled,
            s.extras_federate, p.epoch::text AS epoch, p.version::text AS version,
            p.repair_floor::text AS repair_floor, p.event_floor::text AS event_floor,
-           p.events_since, p.pending, p.withheld AS reflected, e.polled_at,
+           p.events_since, (p.pending OR s.pending_removal IS NOT NULL) AS pending,
+           p.withheld AS reflected, e.polled_at,
            e.cadence_sec AS polled_every_sec, e.readings_until, e.offers_until, e.records_until,
            EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored
       FROM unnest(${ids as string[]}::text[]) AS q(id)
