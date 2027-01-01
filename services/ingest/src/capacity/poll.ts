@@ -13,7 +13,7 @@ import { storedBytes } from "./estimate.js";
 import { NoRoom, type StorageGuard } from "./guard.js";
 import { workOf } from "./held-polls.js";
 import { type Capacity, reserveOf } from "./limits.js";
-import { largestPoll, readMeasured } from "./measured.js";
+import { largestPoll, measuredSeries } from "./measured.js";
 import type { Allocation } from "./reservations.js";
 import {
   largeSource,
@@ -111,11 +111,12 @@ async function checkBudgets(
 
 /** Count retained samples and rollups, including before autovacuum first analyzes their tables. */
 async function projectedHistory(tx: Tx, feed: CatalogFeed) {
-  const { feeds, rows } = await readMeasured(tx, [feed.id]);
+  const { series, rows } = await measuredSeries(tx, [feed.id]);
+  if (!series.length) return 0;
   const history = storedBytes(
     feed,
     feed,
-    feeds.get(feed.id),
+    { series, records: 0 },
     { record: 1024, latest: 1024, sample: 1024, hour: 1024, ...rows },
     { registry: productionRegistry(), hourlyDays: rollupRetentionDaysFromEnv(process.env).hourly },
   );
@@ -253,23 +254,17 @@ export async function pollSpace(
         if (
           !complete ||
           (terminal.partitions?.failed ?? 0) > 0 ||
-          !terminal.published ||
           !terminal.networkValidated ||
-          terminal.outcome !== "changed" ||
-          terminal.error !== null ||
           (terminal.rejected ?? 0) > 0 ||
-          outputs === 0 ||
           spent.unmeasured ||
-          spent.receivedBytes === 0
+          spent.requests === 0 ||
+          (!sample && (terminal.outcome === "validated_unchanged" || spent.receivedBytes === 0))
         ) {
           if (!sample) throw held("qualification requires a complete, measured publication");
           return;
         }
-        const peakOutputs = Math.max(outputs, sample?.peakOutputs ?? 0);
-        const growthBytes =
-          sample && outputs <= sample.peakOutputs
-            ? sample.growthBytes
-            : Math.max(sample?.growthBytes ?? 0, await projectedHistory(tx, feed));
+        // The number of writes says nothing about the retained population or its row widths.
+        const growthBytes = await projectedHistory(tx, feed);
         const after = await counters();
         const cpuMs =
           before.us !== undefined && after.us !== undefined && after.us >= before.us
@@ -277,7 +272,6 @@ export async function pollSpace(
             : undefined;
         const reading: TrialSample = {
           growthBytes,
-          peakOutputs,
           coldBytes: sample?.coldBytes ?? spent.receivedBytes,
           bytes: Math.max(sample?.bytes ?? 0, spent.receivedBytes),
           wal: Math.max(sample?.wal ?? 0, wal),
@@ -304,6 +298,7 @@ export async function pollSpace(
     };
     return {
       limits,
+      trial: large && !sample,
       progress: async (bytes: number) => {
         if (bytes < nextCheck && bytes <= charged && performance.now() < nextTime) return;
         nextCheck = bytes + 4 * MIB;

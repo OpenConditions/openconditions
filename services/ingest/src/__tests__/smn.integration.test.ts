@@ -13,6 +13,7 @@ import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 import { bulletinOf, SMN_WINDOW } from "./helpers/smn.js";
+import { testStorage } from "./helpers/storage.js";
 
 const dir = new URL("../../../../packages/hazards/src/__tests__/fixtures/smn/", import.meta.url);
 const cap = readFileSync(new URL("cap-1.xml", dir), "utf8");
@@ -39,9 +40,10 @@ afterAll(async () => {
   await db?.close();
 });
 
-function pollSmn(source: typeof feed, fetch: typeof globalThis.fetch, now: () => string) {
+async function pollSmn(source: typeof feed, fetch: typeof globalThis.fetch, now: () => string) {
   return runSource(source, {
     sql: db.sql,
+    ...(source === feed ? { storage: await testStorage(db.sql) } : {}),
     fetch,
     now,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -52,6 +54,7 @@ function pollSmn(source: typeof feed, fetch: typeof globalThis.fetch, now: () =>
 }
 
 it("retains rolling messages across restart, applies cancel without info and refuses partial children", async () => {
+  await db.sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
   let body = cap;
   const indexLinks = [url];
   let broken = false;
@@ -66,6 +69,12 @@ it("retains rolling messages across restart, applies cancel without info and ref
   const tick = () => pollSmn(feed, fetch, () => clock);
   const live = () =>
     db.sql`SELECT id, ST_IsValid(geom) AS valid FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL`;
+  broken = true;
+  expect((await tick()).error).toBeDefined();
+  broken = false;
+  expect((await tick()).error).toContain("qualification failed");
+  expect(await live()).toHaveLength(0);
+  await db.sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${feed.id}`;
   expect((await tick()).error).toBeUndefined();
   expect(parser.children().small).toHaveLength(1);
   expect(await live()).toHaveLength(1);
@@ -86,8 +95,12 @@ it("retains rolling messages across restart, applies cancel without info and ref
   body = cap.replace(id, `${id}.sibling`);
   expect((await tick()).error).toBeUndefined();
   expect(await live()).toHaveLength(2);
+  const sample = () =>
+    db.sql`SELECT measured_at FROM conditions.storage_qualification WHERE source_id=${feed.id}`;
+  const successful = await sample();
   broken = true;
   expect((await tick()).error).toBeDefined();
+  expect(await sample()).toEqual(successful);
   expect(await live()).toHaveLength(2);
   broken = false;
   // Synthetic CAP cancellation, intentionally no info block.

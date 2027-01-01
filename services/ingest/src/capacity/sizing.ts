@@ -68,7 +68,6 @@ export interface TrialSample {
   bytes: number;
   wal: number;
   outputs: number;
-  peakOutputs: number;
   cadenceSec: number;
   durationMs: number;
   cpuMs?: number;

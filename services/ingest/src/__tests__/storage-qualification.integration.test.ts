@@ -6,12 +6,11 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { roomReader, StorageGuard } from "../capacity/guard.js";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
 import { catalogueSources } from "../sources.js";
-import { testAuthority } from "./helpers/authority.js";
 import { testPlan } from "./helpers/catalog.js";
 import { FLOW, flowFeed, flowPoller, type Site } from "./helpers/flow-poll.js";
+import { testStorage } from "./helpers/storage.js";
 
 let db: TestDatabase;
 const sites: Site[] = [{ id: "s", line: [[5, 52]], lanes: [{ key: "l1", speed: 64, count: 2 }] }];
@@ -29,13 +28,7 @@ beforeEach(async () => {
 afterEach(() => db.close());
 async function start(missingGeometry = false) {
   const { sql } = db;
-  const { owner } = await testAuthority(sql);
-  const guard = new StorageGuard(
-    roomReader(sql, () => ({}), { raw: process.cwd() }),
-    undefined,
-    { sql, owner: () => owner },
-  );
-  await guard.look();
+  const guard = await testStorage(sql);
   return flowPoller(sql, ["speeds"], undefined, { storage: guard, missingGeometry });
 }
 const facts = async () => (await readMeasured(db.sql, [FLOW])).feeds.get(FLOW);
@@ -119,3 +112,46 @@ it("rolls back a rejected row or an exceeded budget and refuses an automatic sec
     expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
   }
 }, 30000);
+
+it("holds an incomplete trial when a late speed misses history, then accepts a fresh complete decision", async () => {
+  const { sql } = db;
+  const poll = await start();
+  const history = ["speeds", "history"];
+  await sql`INSERT INTO conditions.observation_rollup_progress (period,finalized_before)
+    VALUES ('hourly',date_trunc('hour',now())-interval '1 hour')`;
+  const late = {
+    ...sites[0]!,
+    id: "late",
+    measuredAt: new Date(Date.now() - 3 * 3600000).toISOString(),
+  };
+  expect(await poll(at(1), [...sites, late], history)).toMatchObject({
+    outcome: "held",
+    error: expect.stringContaining("complete"),
+  });
+  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+  expect((await facts())?.qualification?.state).toBe("failed");
+  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+  expect((await poll(at(3), sites, history)).count).toBeGreaterThan(0);
+  expect((await facts())?.qualification?.state).toBe("qualified");
+});
+
+it("reserves cumulative speed history when small additions never exceed the first mutation count", async () => {
+  const { sql } = db;
+  const poll = await start();
+  const history = ["speeds", "history"];
+  const stations = Array.from({ length: 14 }, (_, i) => ({ ...sites[0]!, id: `s${i}` }));
+  expect((await poll(at(0), stations.slice(0, 10), history)).count).toBe(20);
+  const first = (await facts())!.qualification!.sample!.growthBytes;
+  expect(first).toBeGreaterThan(0);
+  for (let i = 11; i <= 13; i++) {
+    expect((await poll(at(i - 10), stations.slice(0, i), history)).count).toBeLessThan(20);
+    expect((await facts())!.qualification!.sample!.growthBytes).toBe((first * i) / 10);
+  }
+  // Existing history fits beside the stage, but the next series does not.
+  await sql`UPDATE conditions.instance_state SET capacity=jsonb_build_object('databaseBytes',pg_database_size(current_database())+${Math.floor(first * 1.35)}::bigint,'reserveBytes',1,'maintenanceBytes',1)`;
+  expect((await poll(at(5), stations, history)).outcome).toBe("held");
+  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(13);
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
+  expect((await poll(at(7), stations, history)).count).toBeGreaterThan(0);
+  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(14);
+});

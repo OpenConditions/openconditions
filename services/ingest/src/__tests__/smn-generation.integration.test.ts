@@ -9,13 +9,16 @@ import Fastify from "fastify";
 import { expect, it, onTestFinished } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { scheduleFeed } from "../feed-job.js";
+import { FeedStatusStore } from "../feed-status.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { checkWindow, openWindow } from "../pipeline/message-window.js";
 import { createRoleState } from "../pipeline/run.js";
-import { runSource } from "./helpers/authority.js";
+import { approveFeed, runSource, testAuthority } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 import { bulletinOf, SMN_WINDOW } from "./helpers/smn.js";
+import { testStorage } from "./helpers/storage.js";
 
 // Recorded HTTP replay: no provider traffic and no synthetic provider messages.
 const dir = new URL(
@@ -94,8 +97,36 @@ it("publishes all independent current captured variants as partial scope with lo
     const before =
       await db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     expect(before).toHaveLength(1);
-    const result = await replayPoll(db, registry, feed, parser, fetch);
-    expect(result.error).toBeUndefined();
+    // The rolling window is complete, even though its answers cannot establish national absence.
+    const { sql } = db;
+    await sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+    const scheduled = { ...feed, requestLimits: undefined };
+    await approveFeed(sql, scheduled);
+    const statusStore = new FeedStatusStore();
+    const job = scheduleFeed(scheduled, {
+      sql,
+      statusStore,
+      deps: {
+        sql,
+        fetch,
+        now: () => at,
+        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+        authority: await testAuthority(sql),
+        storage: await testStorage(sql),
+        model: { registry, instanceId: "test.local" },
+        importers: parser,
+      },
+    })!;
+    try {
+      await job.trigger();
+    } finally {
+      job.stop();
+    }
+    expect(statusStore.get(feed.id)?.lastError).toBeUndefined();
+    expect(
+      await sql`SELECT 1 FROM conditions.storage_qualification WHERE source_id=${feed.id} AND measured_at IS NOT NULL`,
+    ).toHaveLength(1);
+    expect(await sql`SELECT 1 FROM conditions.storage_reservation`).toHaveLength(0);
     expect(calls).toHaveLength(42);
     const durable =
       await db.sql`SELECT identifier, variant, body, retrieval, retain_until FROM conditions.bulletin_message WHERE source_id=${feed.id} ORDER BY variant`;
@@ -121,8 +152,9 @@ it("publishes all independent current captured variants as partial scope with lo
     expect(rows).toHaveLength(33);
     expect(new Set(rows.map((r) => r.id)).size).toBe(33);
     const status =
-      await db.sql`SELECT last_error FROM conditions.source_status WHERE source=${feed.id}`;
+      await db.sql`SELECT last_error,last_outcome FROM conditions.source_status WHERE source=${feed.id}`;
     expect(status[0]!.last_error).toContain("partial bulletin");
+    expect(status[0]!.last_outcome).toBe("partial");
     for (const m of messages) {
       const a = readCapXml(m.body, true);
       const r = rows.find((r) => r.id.endsWith(m.capture.sha256));

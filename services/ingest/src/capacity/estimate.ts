@@ -251,7 +251,7 @@ function writesPerDay(
 export function storedBytes(
   feed: CatalogFeed,
   now: CatalogFeed | undefined,
-  measured: FeedMeasured | undefined,
+  measured: Pick<FeedMeasured, "series" | "records"> | undefined,
   rows: RowBytes,
   { registry, hourlyDays }: Pick<EstimateContext, "registry" | "hourlyDays">,
 ): Amount {

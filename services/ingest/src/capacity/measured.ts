@@ -114,10 +114,7 @@ export async function readMeasured(
            AND p.attempted_at > now() - make_interval(days => ${WINDOW_DAYS})
          ORDER BY p.attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) a ON true
      GROUP BY q.id`;
-  const series = await sql<(SeriesCount & { id: string })[]>`
-    SELECT source_id AS id, property, component_key IS NOT NULL AS component, count(*)::int AS series
-      FROM conditions.observation_latest WHERE source_id = ANY(${list}::text[])
-     GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+  const { series, rows } = await measuredSeries(sql, list);
   const box = area
     ? sql`ST_MakeEnvelope(${area[0]}, ${area[1]}, ${area[2]}, ${area[3]}, 4326)`
     : sql`NULL::geometry`;
@@ -147,24 +144,6 @@ export async function readMeasured(
             SELECT source_id, geom, false, true FROM conditions.observation_latest
              WHERE ${area !== undefined} AND source_id = ANY(${list}::text[])) r
      GROUP BY 1`;
-  // A table never analyzed has no row count yet, and so no size of a row.
-  const [sizes] = await sql<Record<keyof RowBytes, number | null>[]>`
-    WITH RECURSIVE parts AS (
-      SELECT 'conditions.observation'::regclass AS oid
-      UNION ALL SELECT i.inhrelid FROM pg_inherits i JOIN parts p ON i.inhparent = p.oid
-    ), samples AS (
-      SELECT sum(pg_total_relation_size(c.oid)) AS bytes, sum(c.reltuples) AS n
-        FROM parts JOIN pg_class c USING (oid) WHERE c.relkind = 'r' AND c.reltuples > 0
-    ), sized AS (
-      SELECT c.relname, pg_total_relation_size(c.oid) / c.reltuples AS bytes
-        FROM pg_class c
-       WHERE c.relnamespace = 'conditions'::regnamespace AND c.reltuples > 0
-         AND c.relname IN ('observation_latest', 'observation_rollup_hourly', 'feature')
-    )
-    SELECT (SELECT bytes FROM sized WHERE relname = 'observation_latest') AS latest,
-           (SELECT (bytes / n)::float8 FROM samples) AS sample,
-           (SELECT bytes FROM sized WHERE relname = 'observation_rollup_hourly') AS hour,
-           (SELECT bytes FROM sized WHERE relname = 'feature') AS record`;
   const stored = new Map(records.map((row) => [row.id, row]));
   const feeds = attempts.map((row): [string, FeedMeasured] => {
     const { id, polls } = row as unknown as { id: string; polls: number };
@@ -193,10 +172,37 @@ export async function readMeasured(
       },
     ];
   });
+  return { feeds: new Map(feeds), rows, ...(await databaseLoad(sql)) };
+}
+
+/** The committed series population plus rows staged in this publication, without scanning records. */
+export async function measuredSeries(sql: Sql, list: string[]) {
+  const series = await sql<(SeriesCount & { id: string })[]>`
+    SELECT source_id AS id, property, component_key IS NOT NULL AS component, count(*)::int AS series
+      FROM conditions.observation_latest WHERE source_id = ANY(${list}::text[])
+     GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+  // A table never analyzed has no row count yet, and so no size of a row.
+  const [sizes] = await sql<Record<keyof RowBytes, number | null>[]>`
+    WITH RECURSIVE parts AS (
+      SELECT 'conditions.observation'::regclass AS oid
+      UNION ALL SELECT i.inhrelid FROM pg_inherits i JOIN parts p ON i.inhparent = p.oid
+    ), samples AS (
+      SELECT sum(pg_total_relation_size(c.oid)) AS bytes, sum(c.reltuples) AS n
+        FROM parts JOIN pg_class c USING (oid) WHERE c.relkind = 'r' AND c.reltuples > 0
+    ), sized AS (
+      SELECT c.relname, pg_total_relation_size(c.oid) / c.reltuples AS bytes
+        FROM pg_class c
+       WHERE c.relnamespace = 'conditions'::regnamespace AND c.reltuples > 0
+         AND c.relname IN ('observation_latest', 'observation_rollup_hourly', 'feature')
+    )
+    SELECT (SELECT bytes FROM sized WHERE relname = 'observation_latest') AS latest,
+           (SELECT (bytes / n)::float8 FROM samples) AS sample,
+           (SELECT bytes FROM sized WHERE relname = 'observation_rollup_hourly') AS hour,
+           (SELECT bytes FROM sized WHERE relname = 'feature') AS record`;
   const rows = Object.fromEntries(
     (["latest", "sample", "hour", "record"] as const).flatMap((kind) =>
       sizes?.[kind] == null ? [] : [[kind, Number(sizes[kind])]],
     ),
   );
-  return { feeds: new Map(feeds), rows, ...(await databaseLoad(sql)) };
+  return { series, rows };
 }
