@@ -605,7 +605,7 @@ it("drops a page of history that an erasure overtook and reads on from the last 
   expect(JSON.stringify(client.events(clock.now))).not.toMatch(/"(one|three)"/);
 });
 
-it("recovers the events of others that named an erased record, as a new reader is told them", async () => {
+it("keeps the events of others that named an erased record, as a new reader is told them", async () => {
   const selection: Selection = { source: EVENTS, coverage: { situation: "events" } };
   const { client, exchange, ask, check, page, controls, events } = pair([selection]);
   const relations = [
@@ -632,12 +632,18 @@ it("recovers the events of others that named an erased record, as a new reader i
   await erase("base");
   await check("an erasure is waiting");
   await controls("what it was");
-  // Only the end names nothing. Each of the two creations is a gap of its own until it is told again.
-  expect(historyOf(client)).toEqual([["delete", "ended"]]);
-  expect(client.gaps(clock.now).map((gap) => gap["reason"])).toEqual(["refused", "refused"]);
-  await page("the one that is left, without the reference", selection);
-  await events("the same history without it");
+  // Each keeps its place and loses only the reference. Nothing of it is told again.
+  const others = whole.filter(([, name]) => name !== "base");
+  expect(historyOf(client)).toEqual(expect.arrayContaining(others));
+  expect(historyOf(client)).toHaveLength(others.length);
   expect(client.gaps(clock.now)).toEqual([]);
+  await page("the one that is left, without the reference", selection);
+  const told = exchange.said.length;
+  await events("nothing new");
+  const later = exchange.said
+    .slice(told)
+    .flatMap(({ answer }) => (answer["events"] ?? []) as Json[]);
+  expect(later.filter(({ operation }) => operation === "create")).toEqual([]);
   // A third reader, with nothing but what the publisher says now, sets what is expected.
   const fresh = new Subscriber(B, A, [selection], () => crypto.randomUUID());
   const read = async (reader: Subscriber) => {

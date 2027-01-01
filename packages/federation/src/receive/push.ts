@@ -7,7 +7,7 @@ import { History } from "../contract/messages.js";
 import { decodeOutboxCursor } from "../outbox.js";
 import { eraseAt } from "./controls.js";
 import { DisposalPending, disposeBatch } from "./disposal.js";
-import { erasedAmong, landWithErasures } from "./erasures.js";
+import { erasedAmong, landWithErasures, redacted } from "./erasures.js";
 import { type HeldGrant, heldGrants, lockSourceGrants, stillHeld, voidBaseline } from "./grants.js";
 import { admitItem, ConflictingBody, storeItems } from "./items.js";
 import {
@@ -234,8 +234,12 @@ async function landEntry(
       return "unused";
     }
     if ((await notEnded(tx, held.ref, cls, [admitted.item])).length === 0) return "unused";
-    if ((await erasedAmong(tx, held, [admitted.item], now, erasing)).size > 0) return "unused";
-    const stored = await storeItems(tx, cls, from, [admitted.item]);
+    const items = redacted(
+      [admitted.item],
+      await erasedAmong(tx, held, [admitted.item], now, erasing),
+    );
+    if (items.length === 0) return "unused";
+    const stored = await storeItems(tx, cls, from, items);
     await joinMembers(tx, held, cls, stored);
     await tx`
       UPDATE conditions.peer_grant SET received_version = GREATEST(received_version, ${version})

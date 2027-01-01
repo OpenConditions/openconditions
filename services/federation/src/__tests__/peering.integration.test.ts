@@ -5,7 +5,7 @@
  */
 
 import { listLatestObservations, listSituations } from "@openconditions/core";
-import { reconcileGrants } from "@openconditions/federation";
+import { disposeBatch, reconcileGrants } from "@openconditions/federation";
 import { observationId, schemaVersions } from "@openconditions/model";
 import {
   ensureObservationPartitions,
@@ -465,6 +465,11 @@ describe("two services", () => {
         },
       ),
     ).toBe("erased");
+    // Nobody can read it from that moment, and the next round of upkeep deletes it.
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now()}) WHERE record_id = ${report.id}`,
+    ).toHaveLength(0);
+    while (await disposeBatch(b.sql));
     expect(await history()).toHaveLength(0);
 
     ahead += 125;

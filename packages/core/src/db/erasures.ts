@@ -1,4 +1,4 @@
-import { contentOf, jcs, parseRecordId, sha256Hex } from "@openconditions/model";
+import { contentHash, contentOf, jcs, parseRecordId, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
 
 type Db = postgres.Sql | postgres.TransactionSql;
@@ -119,6 +119,23 @@ export function namesOf(record: Rec): unknown[] {
 }
 
 /**
+ * The record without its relations to the records `erased` names, a sealed one
+ * under the hash of what is left; the same object where it has none. What only
+ * refers to an erased record is another one and stays.
+ */
+export function withoutRelations<T extends Rec>(record: T, erased: (id: unknown) => boolean): T {
+  const relations = record["relations"] as { ref?: { id?: unknown } }[] | undefined;
+  if (!Array.isArray(relations)) return record;
+  const kept = relations.filter(({ ref }) => !erased(ref?.id));
+  if (kept.length === relations.length) return record;
+  const { relations: _relations, ...own } = record;
+  const rest: Rec = kept.length === 0 ? own : { ...own, relations: kept };
+  return (rest["contentHash"] === undefined
+    ? rest
+    : { ...rest, contentHash: contentHash(rest) }) as unknown as T;
+}
+
+/**
  * The records the operator erased here, as one transaction finds them. It is
  * the one decision on whether a record may be stored, kept or published: an
  * erasure stands until it is lifted, whatever brings the record back and
@@ -188,14 +205,9 @@ export class Erasures {
     return [...this.#digests];
   }
 
-  /** The record without its relations to erased ones; the same object where it has none. */
+  /** The record without its relations to erased ones ({@link withoutRelations}). */
   withoutRelations<T extends Rec>(record: T): T {
-    const relations = record["relations"] as { ref?: { id?: unknown } }[] | undefined;
-    if (this.none || !Array.isArray(relations)) return record;
-    const kept = relations.filter(({ ref }) => !this.names(ref?.id));
-    if (kept.length === relations.length) return record;
-    const { relations: _relations, ...rest } = record;
-    return (kept.length === 0 ? rest : { ...rest, relations: kept }) as T;
+    return this.none ? record : withoutRelations(record, (id) => this.names(id));
   }
 }
 

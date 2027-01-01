@@ -9,11 +9,11 @@ import {
 } from "@openconditions/core/server";
 import {
   computeChangeKinds,
-  contentHash,
   FUSED_SOURCE_IDS,
   historyEligible,
   parseRecordId,
   type Registry,
+  sha256Hex,
 } from "@openconditions/model";
 import type postgres from "postgres";
 import { endDirectWork } from "./attempt-authority.js";
@@ -134,57 +134,41 @@ export const lockPeerErasures = (tx: Tx) =>
 export const sharePeerErasures = (tx: Tx) =>
   tx`SELECT pg_advisory_xact_lock_shared(hashtextextended(${PEER_ERASURE}, 0))`;
 
-/** Signed records cannot be redacted in place. Drop the affected bodies and
- * their memberships, wherever the operator saw them or just at the peer that
- * erased them. Observations own a reading by cascade. */
-export async function removeReceived(
+/**
+ * Has what peers sent of the records `ids` gone from every read with this
+ * commit, and every relation to them, and has the stored copies of `origins`
+ * follow in batches (`conditions.peer_erasure`). The queue holds no record id
+ * and belongs to no grant.
+ */
+export async function suppressReceived(
   tx: Tx,
+  origins: readonly string[],
   ids: readonly string[],
-  peer: string | null = null,
-): Promise<{ origins: string[]; count: number }> {
-  if (ids.length === 0) return { origins: [], count: 0 };
-  const mentions = (body: string) => `(
-    ${body} #>> '{subject,featureId}' = ANY($1::text[])
-    OR ${body} #>> '{subject,situationId}' = ANY($1::text[])
-    OR ${body} #>> '{subject,id}' = ANY($1::text[])
-    OR ${body} #> '{provenance,derivedFrom,records}' @> ANY(ARRAY(
-       SELECT jsonb_build_array(jsonb_build_object('id', x)) FROM unnest($1::text[]) x))
-    OR ${relatesTo(body, "$1")})`;
-  const rows = await tx.unsafe<{ origin: string; n: number }[]>(
-    `
-    WITH records AS (
-      DELETE FROM conditions.peer_record WHERE ($2::text IS NULL OR origin = $2)
-        AND (record_id = ANY($1::text[]) OR ${mentions("record")})
-      RETURNING origin, class, ref, record_id
-    ), series AS (
-      DELETE FROM conditions.peer_series s USING conditions.peer_reading d
-       WHERE d.series = s.ref AND ($2::text IS NULL OR s.origin = $2)
-         AND (s.feature_id = ANY($1::text[]) OR ${mentions("s.template")} OR ${mentions("d.reading")}
-           OR ('oc:observation:' || (s.template ->> 'namespace') || ':' || (d.reading ->> 'id')) = ANY($1::text[]))
-      RETURNING s.origin, s.ref
-    ), members AS (
-      DELETE FROM conditions.peer_member m USING (
-        SELECT class, ref FROM records UNION ALL SELECT 'observation', ref FROM series
-      ) gone WHERE m.class = gone.class AND m.item = gone.ref
-    ), events AS (
-      DELETE FROM conditions.peer_event e USING conditions.peer_grant g
-      WHERE g.ref = e.grant_ref AND ($2::text IS NULL OR g.origin = $2)
-        AND (e.record_id = ANY($1::text[]) OR ${mentions("e.record")}
-          OR (g.origin,e.record_id) IN (SELECT origin,record_id FROM records))
-      RETURNING g.origin
-    )
-    SELECT origin,count(*)::int AS n FROM (
-      SELECT origin FROM records UNION ALL SELECT origin FROM series UNION ALL SELECT origin FROM events
-    ) gone GROUP BY origin ORDER BY origin`,
-    [ids as string[], peer],
-  );
-  return { origins: rows.map((row) => row.origin), count: rows.reduce((n, row) => n + row.n, 0) };
+): Promise<void> {
+  const revision = await advanceInstanceRevision(tx, { restricts: true });
+  if (ids.length === 0) return;
+  await tx`
+    INSERT INTO conditions.peer_erasure (origin, revision, digests)
+    SELECT origin, ${revision}, ${ids.map(sha256Hex)}::text[]
+      FROM unnest(${origins as string[]}::text[]) AS origin`;
+}
+
+/** The peers that sent the record, a reading or an offer of it, or an event of it. */
+async function suppliersOf(tx: Tx, ref: { class: RevisionedClass; id: string }): Promise<string[]> {
+  const rows = await tx<{ origin: string }[]>`
+    SELECT origin FROM conditions.peer_record
+     WHERE (class = ${ref.class} AND record_id = ${ref.id}) OR subject_id = ${ref.id}
+    UNION SELECT origin FROM conditions.peer_series WHERE feature_id = ${ref.id}
+    UNION SELECT g.origin FROM conditions.peer_event e JOIN conditions.peer_grant g ON g.ref = e.grant_ref
+           WHERE e.class = ${ref.class} AND e.record_id = ${ref.id}
+    ORDER BY origin`;
+  return rows.map((row) => row.origin);
 }
 
 /** What the record `id` says, by its digest; null where it is not held, or is not told by that. */
 async function statementOf(tx: Tx, id: string): Promise<string | null> {
   // A cancellation can leave only an event, or a stripped current row.
-  // Read the last placed report before removeReceived deletes its history.
+  // Read the last placed report before the disposal deletes its history.
   const [row] = await tx<{ record: Rec }[]>`
     SELECT record FROM (
       SELECT record, 1 AS priority, recorded_at AS at, revision, 0 AS ordinal
@@ -193,7 +177,7 @@ async function statementOf(tx: Tx, id: string): Promise<string | null> {
       SELECT r.record, 2, r.received_at, 0, 0 FROM conditions.peer_record r
        WHERE r.class = 'situation' AND r.record_id = ${id}
          AND NOT EXISTS (SELECT FROM conditions.peer_erasure w WHERE w.origin = r.origin
-           AND conditions.peer_names_erased(w.digests, r.record_id, r.record))
+           AND conditions.peer_record_erased(w.digests, r.record_id, r.record))
       UNION ALL
       SELECT snapshot, 3, created_at, version, ordinal FROM conditions.federation_outbox
        WHERE record_class = 'situation' AND record_id = ${id} AND snapshot IS NOT NULL
@@ -202,7 +186,7 @@ async function statementOf(tx: Tx, id: string): Promise<string | null> {
         JOIN conditions.peer_grant g ON g.ref=e.grant_ref
        WHERE e.class = 'situation' AND e.record_id = ${id} AND e.record IS NOT NULL
          AND NOT EXISTS (SELECT FROM conditions.peer_erasure w WHERE w.origin = g.origin
-           AND conditions.peer_event_erased(w.digests, g.origin, e.record_id, e.record))
+           AND conditions.peer_event_gone(w.digests, g.origin, e.record_id, e.record))
       UNION ALL
       SELECT record, 4, recorded_at, revision, 0 FROM conditions.situation
        WHERE id = ${id} AND tombstoned_at IS NOT NULL
@@ -229,14 +213,6 @@ async function removeTraces(tx: RemovalTx, ids: readonly string[]): Promise<void
   }
 }
 
-/** The record as it is without its relations to erased ones, under a hash of its own. */
-function unnamed(erasures: Erasures, record: Rec): Rec {
-  const rest = erasures.withoutRelations(record);
-  return rest === record || rest["contentHash"] === undefined
-    ? rest
-    : { ...rest, contentHash: contentHash(rest) };
-}
-
 /**
  * Takes the relations to erased records out of those that have them: a live one
  * gets a new revision, one that ended stays as it ended. Their sources may go on
@@ -258,7 +234,7 @@ async function dropReferences(
     if (stored.size === 0) continue;
     const ended = (record: Rec) => record["tombstone"] !== undefined;
     const restated = [...stored.values()].map((before): RecordChange => {
-      const after = unnamed(erasures, before);
+      const after = erasures.withoutRelations(before);
       const renewed = { revision: (after["revision"] as number) + 1, recordedAt: ctx.now };
       return { before, after: ended(before) ? after : { ...after, ...renewed } };
     });
@@ -319,7 +295,10 @@ async function dropPastReferences(
         WHERE ${relatesTo("t.snapshot", "$1")} AND ${source} = ANY($2::text[])`,
       [ids as string[], sources as string[]],
     );
-    const without = past.map((row) => ({ ...row, snapshot: unnamed(erasures, row.snapshot) }));
+    const without = past.map((row) => ({
+      ...row,
+      snapshot: erasures.withoutRelations(row.snapshot),
+    }));
     for (const batch of writeBatches(without)) {
       await tx.unsafe(
         `UPDATE conditions.${table} t SET snapshot = r.snapshot
@@ -434,7 +413,10 @@ export async function eraseRecord(
   return (await eraseRecordWithOrigins(sql, ref, ctx)).outcome;
 }
 
-/** Removes local and received copies together and reports the peers that supplied them. */
+/**
+ * {@link eraseRecord}, and which peers supplied the record. Received copies are
+ * hidden by the same commit, and deleted after it, a batch at a time.
+ */
 export async function eraseRecordWithOrigins(
   sql: postgres.Sql,
   ref: { class: RevisionedClass; id: string },
@@ -447,7 +429,7 @@ export async function eraseRecordWithOrigins(
     await lockPeerErasures(tx);
     const stood = (await standingErasures(tx)).names(ref.id);
     const statement = await statementOf(tx, ref.id);
-    const { origins: from } = await removeReceived(tx, [ref.id]);
+    const from = await suppliersOf(tx, ref);
     const held =
       from.length +
         holding.records.length +
@@ -463,7 +445,13 @@ export async function eraseRecordWithOrigins(
     await endDirectWork(tx, [parts.namespace]);
     await requestRawPurges(tx, [parts.namespace]);
     await tx`DELETE FROM conditions.archive_file`;
-    await advanceInstanceRevision(tx, { restricts: true });
+    // Whoever sends anything may also send what refers to the record.
+    const peers = await tx<{ origin: string }[]>`SELECT DISTINCT origin FROM conditions.peer_grant`;
+    await suppressReceived(
+      tx,
+      peers.map((peer) => peer.origin),
+      [ref.id],
+    );
     return { outcome: held ? "erased" : "kept out", from };
   });
 }

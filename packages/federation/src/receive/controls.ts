@@ -1,11 +1,11 @@
 import { ENDED_GRANT_TOLD_SEC, recordErasure } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
-import { lockInstanceRevision } from "@openconditions/storage";
+import { lockInstanceRevision, suppressReceived } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
 import { PURGED_REASONS } from "./authority.js";
-import { disposeBatch, suppressReceived } from "./disposal.js";
+import { disposeBatch } from "./disposal.js";
 import { rememberPlaces } from "./erasures.js";
 import {
   type HeldGrant,
@@ -112,7 +112,7 @@ export async function eraseAt(
         SELECT FROM conditions.peer_event e WHERE e.grant_ref = g.ref
           AND e.history_revision = g.history_revision AND e.dependency_revision = g.dependency_revision)`;
   }
-  await suppressReceived(tx, grant.origin, ids);
+  await suppressReceived(tx, [grant.origin], ids);
   return ids.length;
 }
 

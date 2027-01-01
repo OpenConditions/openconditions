@@ -198,7 +198,7 @@ function fateOf({ erasures, sources, derived, history }: Withdrawn) {
       const { extras: _extras, ...rest } = bare;
       return { ...rest, contentHash: contentHash(rest) };
     }
-    return bare === record ? "keep" : { ...bare, contentHash: contentHash(bare) };
+    return bare === record ? "keep" : bare;
   };
 }
 

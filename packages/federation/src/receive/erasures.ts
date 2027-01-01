@@ -3,11 +3,12 @@ import {
   namesOf,
   recordErasure,
   standingErasures,
+  withoutRelations,
 } from "@openconditions/core/server";
 import { type RecordClass, sha256Hex } from "@openconditions/model";
-import { lockInstanceRevision } from "@openconditions/storage";
+import { lockInstanceRevision, suppressReceived } from "@openconditions/storage";
 import type postgres from "postgres";
-import { DisposalPending, disposeBatch, suppressReceived } from "./disposal.js";
+import { DisposalPending, disposeBatch } from "./disposal.js";
 import type { HeldGrant } from "./grants.js";
 import type { TakenEvent, TakenItem } from "./items.js";
 
@@ -79,42 +80,55 @@ export async function landWithErasures<T>(
   return retry;
 }
 
-/** The erased records that take an item with them: its own, and what it is about or derived from. */
+/** The erased records that take an item with them: its own, and what it is
+ * about or derived from. Nobody restates a reading without a relation, so
+ * what one refers to takes it along as well. */
 const names = (item: TakenItem | TakenEvent) =>
-  item.record === null ? [item.id] : namesOf(item.record).filter(isName);
+  [
+    ...(item.record === null ? [item.id] : namesOf(item.record)),
+    ...(item.class === "observation" ? references(item) : []),
+  ].filter((name): name is string => typeof name === "string");
 
-/** The records it only refers to. Their erasure leaves its own standing, without the reference. */
+/** The records it only refers to. */
 const references = (item: TakenItem | TakenEvent) =>
-  ((item.record?.["relations"] ?? []) as { ref?: { id?: string } }[])
-    .map((r) => r.ref?.id)
-    .filter(isName);
+  ((item.record?.["relations"] ?? []) as { ref?: { id?: string } }[]).flatMap(
+    (r) => r.ref?.id ?? [],
+  );
 
-const isName = (name: unknown): name is string => typeof name === "string";
+/** The item as it is stored without the relations `erased` names. What it was sent as still tells its version. */
+function unrelated<T extends TakenItem | TakenEvent>(item: T, erased: (id: unknown) => boolean): T {
+  const record = withoutRelations(item.record as Record<string, unknown>, erased);
+  return "row" in item ? { ...item, row: { ...item.row, record } } : { ...item, record };
+}
 
-/** Why an item is kept out: it is gone with an erased record, or its body only refers to one. */
-export type Erased = "gone" | "refers";
+/** Of the items sent, those an erasure changes: undefined where it keeps one out, else as it is stored. */
+export type Redacted<T> = ReadonlyMap<T, T | undefined>;
+
+/** What is left of `items` after the erasures. */
+export const redacted = <T>(items: readonly T[], by: Redacted<T>): T[] =>
+  items.flatMap((item) => (by.has(item) ? (by.get(item) ?? []) : [item]));
 
 /** Under the peer erasure lock, after admission but before storing any body.
- * Quarantine a signed body that would need redaction. Only an independently
- * held id is exempt from the operator's same-statement rule. */
+ * Only an independently held id is exempt from the operator's same-statement rule. */
 export async function erasedAmong<T extends TakenItem | TakenEvent>(
   tx: Tx,
   source: Source,
   sent: readonly T[],
   now: string,
   erasing: boolean,
-): Promise<Map<T, Erased>> {
-  const erased = new Map<T, Erased>();
+): Promise<Redacted<T>> {
+  const erased = new Map<T, T | undefined>();
   if (!sent.length) return erased;
   const [any] = await tx`SELECT 1 FROM conditions.federation_tombstone
     WHERE peer_instance_id IN ('',${source.origin}) AND expires_at > ${now} LIMIT 1`;
   if (!any) return erased;
-  const byKey = new Map<string, { item: T; why: Erased }[]>();
+  const byKey = new Map<string, T[]>();
+  const referring = new Map<string, T[]>();
   const positions = new Map<string, string>();
-  const add = (digest: string, item: T, why: Erased = "gone") => {
-    const entries = byKey.get(digest);
-    if (entries) entries.push({ item, why });
-    else byKey.set(digest, [{ item, why }]);
+  const add = (digest: string, item: T, to = byKey) => {
+    const entries = to.get(digest);
+    if (entries) entries.push(item);
+    else to.set(digest, [item]);
   };
   const standing = await standingErasures(tx);
   const candidates: T[] = [];
@@ -124,7 +138,7 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
     positions.set(key, item.id);
     add(key, item);
     for (const id of names(item)) add(sha256Hex(id), item);
-    for (const id of references(item)) add(sha256Hex(id), item, "refers");
+    for (const id of references(item)) add(sha256Hex(id), item, referring);
     const record = item.record;
     if (record && !standing.none && standing.cover(record) && !standing.concern(record))
       candidates.push(item);
@@ -140,10 +154,10 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
          AND e.dependency_revision IN (0, g.dependency_revision)
          AND e.record_id=ANY(${ids}::text[])`;
     const existing = new Set(rows.map((row) => row.id));
-    for (const item of candidates) if (!existing.has(item.id)) erased.set(item, "gone");
+    for (const item of candidates) if (!existing.has(item.id)) erased.set(item, undefined);
   }
   const matches = await tx<{ digest: string }[]>`SELECT record_id_hash AS digest
-    FROM conditions.federation_tombstone WHERE record_id_hash=ANY(${[...byKey.keys()]}::text[])
+    FROM conditions.federation_tombstone WHERE record_id_hash=ANY(${[...byKey.keys(), ...referring.keys()]}::text[])
       AND peer_instance_id IN ('',${source.origin}) AND expires_at > ${now}`;
   if (matches.length) {
     // A delayed body or cancellation may be the first time we learn which id
@@ -160,12 +174,15 @@ export async function erasedAmong<T extends TakenItem | TakenEvent>(
       await recordErasure(tx, id, now, source.origin);
     }
     if (learned.length) {
-      await suppressReceived(tx, source.origin, learned);
+      await suppressReceived(tx, [source.origin], learned);
       throw new DisposalPending(source.origin);
     }
+    const named = (id: unknown) => typeof id === "string" && digests.has(sha256Hex(id));
     for (const digest of digests)
-      for (const { item, why } of byKey.get(digest) ?? [])
-        if (why === "gone" || !erased.has(item)) erased.set(item, why);
+      for (const item of referring.get(digest) ?? [])
+        if (!erased.has(item)) erased.set(item, unrelated(item, named));
+    for (const digest of digests)
+      for (const item of byKey.get(digest) ?? []) erased.set(item, undefined);
     // Renew an active peer suppression only once half its retention has passed.
     await tx`UPDATE conditions.federation_tombstone SET expires_at=${erasureKeptUntil(now)}
       WHERE record_id_hash=ANY(${matches.map((row) => row.digest)}::text[]) AND peer_instance_id=${source.origin}

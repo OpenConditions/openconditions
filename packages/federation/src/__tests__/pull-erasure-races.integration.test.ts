@@ -111,14 +111,16 @@ async function meanwhile<T, U>(
 /** Stops whoever writes the table next. */
 const writing = (table: string) => `LOCK TABLE conditions.${table} IN SHARE MODE`;
 
-const erase = async () =>
-  (
-    await eraseRecordWithOrigins(
-      b.sql,
-      { class: "situation", id: ERASED },
-      { registry, instanceId: B, now: clock.now },
-    )
-  ).from;
+/** The operator of the subscriber erases the record, and its service deletes what was received of it. */
+const erase = async (dispose = true) => {
+  const { from } = await eraseRecordWithOrigins(
+    b.sql,
+    { class: "situation", id: ERASED },
+    { registry, instanceId: B, now: clock.now },
+  );
+  while (dispose && (await disposeBatch(b.sql)));
+  return from;
+};
 
 async function fetchEvents() {
   const held = await exchange.grant(EVENTS);
@@ -239,8 +241,10 @@ it("keeps a record out of a page that lands while it is erased here", async () =
   await write("second");
   const { held, request, answer } = await exchange.fetchPage(EVENTS);
   if (!answer.ok) throw new Error("refused");
-  const [from, landed] = await meanwhile(writing("federation_tombstone"), erase, () =>
-    exchange.land(held, request, answer.value),
+  const [from, landed] = await meanwhile(
+    writing("federation_tombstone"),
+    () => erase(),
+    () => exchange.land(held, request, answer.value),
   );
   expect(from).toEqual([A]);
   expect(landed).toMatchObject({ status: "landed", erased: 1 });
@@ -394,7 +398,7 @@ it.each(["control", "push"])(
   },
 );
 
-it("quarantines signed records referring to an erased id and rejects a renamed statement, but keeps a coexisting report", async () => {
+it("keeps records that only refer to an erased id without the reference and rejects a renamed statement, but keeps a coexisting report", async () => {
   const same = (name: string) =>
     closure(name, clock.now, { headline: [{ lang: "en", text: "first" }] });
   const related = (name: string, id: string) =>
@@ -429,10 +433,14 @@ it("quarantines signed records referring to an erased id and rejects a renamed s
   await exchange.walk(EVENTS);
   await exchange.events(EVENTS);
   await noReference();
-  expect([...(await shown(b, "situation", clock.now)).keys()].sort()).toEqual([
+  const held = await shown(b, "situation", clock.now);
+  expect([...held.keys()].sort()).toEqual([
+    `oc:situation:${EVENTS}:after`,
     `oc:situation:${EVENTS}:allowed`,
     kept,
   ]);
+  expect(held.get(`oc:situation:${EVENTS}:after`)).not.toHaveProperty("relations");
+  expect(held.get(`oc:situation:${EVENTS}:allowed`)).toHaveProperty("relations");
   expect(await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:renamed'`).toEqual(
     [],
   );
@@ -603,103 +611,68 @@ it("never pairs a completed walk or event request with a later cursor", async ()
   ).toEqual({ status: "stale" });
 });
 
-it.each(["derived from", "related to"] as const)(
-  "drops a bodyless exit before its current record only where that is %s the erased one",
-  async (how) => {
-    const link = `oc:situation:${EVENTS}:link`;
-    await poll(a, EVENTS, clock.advance(1), {
-      situations: [
-        closure("one", clock.now),
-        closure("two", clock.now),
-        closure("link", clock.now, {
-          relations: [{ ref: { class: "situation", id: ERASED }, relation: "related" }],
-        }),
-      ],
-    });
-    await exchange.round();
-    const gone = how === "derived from";
-    if (gone) {
-      for (const table of ["peer_record", "peer_event"]) {
-        await b.sql.unsafe(
-          `UPDATE conditions.${table} SET record =
-           jsonb_set(record - 'relations', '{provenance,derivedFrom}', $1::text::jsonb)
-          WHERE record_id = $2`,
-          [JSON.stringify({ records: [{ id: ERASED }] }), link],
-        );
-      }
-    }
-    const grant = await exchange.grant(EVENTS);
-    const [event] = await b.sql<{ position: string }[]>`
+it("drops a bodyless exit before the current record that was derived from the erased one", async () => {
+  const link = `oc:situation:${EVENTS}:link`;
+  await poll(a, EVENTS, clock.advance(1), {
+    situations: [closure("one", clock.now), closure("two", clock.now), closure("link", clock.now)],
+  });
+  await exchange.round();
+  for (const table of ["peer_record", "peer_event"]) {
+    await b.sql.unsafe(
+      `UPDATE conditions.${table} SET record = jsonb_set(record, '{provenance,derivedFrom}', $1::text::jsonb)
+        WHERE record_id = $2`,
+      [JSON.stringify({ records: [{ id: ERASED }] }), link],
+    );
+  }
+  const grant = await exchange.grant(EVENTS);
+  const [event] = await b.sql<{ position: string }[]>`
     SELECT position FROM conditions.peer_event WHERE record_id=${ERASED} LIMIT 1`;
-    if (!event) throw new Error("expected a known position");
-    await b.sql`
+  if (!event) throw new Error("expected a known position");
+  await b.sql`
     INSERT INTO conditions.peer_event (grant_ref, history_revision, epoch, version, ordinal, position,
                                       operation, class, record_id, revision, journalled_at, received_at)
     SELECT grant_ref, history_revision, epoch, version + 1, ordinal, position,
            'exit', class, record_id, revision, journalled_at, received_at
       FROM conditions.peer_event WHERE record_id=${link} LIMIT 1`;
-    const exits = () =>
-      b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE operation='exit'`;
-    expect(await exits()).toHaveLength(1);
-    const [lost] = await b.sql<{ version: string; ordinal: number }[]>`
-    SELECT version, ordinal FROM conditions.peer_event WHERE record_id=${link} AND operation='create'`;
-    // The same gap before and after its event is deleted, and none for what goes with the erased record.
-    const gap = gone
-      ? []
-      : [
-          {
-            reason: "refused",
-            class: "situation",
-            after: [Number(lost?.version), lost!.ordinal - 1],
-            through: [Number(lost?.version), lost?.ordinal],
-          },
-        ];
-    const gaps = () =>
-      b.sql`SELECT reason, class, jsonb_build_array(after_version, after_ordinal) AS after,
-                 jsonb_build_array(through_version, through_ordinal) AS through
-            FROM conditions.peer_event_gaps(${clock.now})`;
-    expect(await gaps()).toEqual([]);
-    const request = controlsRequest(exchange.receiver, grant);
-    const { answer } = await exchange.check();
-    const at = { version: 4000, ordinal: 1 };
-    expect(
-      await landControlsPage(
-        exchange.receiver,
-        grant,
-        request,
-        {
-          ...request,
-          type: "ControlsPage",
-          history: answer.history,
-          through: at,
-          more: false,
-          controls: [{ kind: "erase", at, class: "situation", position: Number(event.position) }],
-        },
-        { deferDisposal: true },
-      ),
-    ).toEqual({ status: "landed", erased: 1 });
-    expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([
-      `oc:situation:${EVENTS}:two`,
-    ]);
-    expect(await exits()).toHaveLength(gone ? 0 : 1);
-    expect(await gaps()).toEqual(gap);
-    expect(
-      await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id=${link} AND operation='exit'`,
-    ).toHaveLength(1);
-    await reclaimReceived(b.sql, { now: clock.now, batch: 1, historyBudgetMs: 30_000 });
-    expect(
-      await b.sql`SELECT operation FROM conditions.peer_event WHERE record_id IN (${link},${ERASED})`,
-    ).toEqual(gone ? [] : [{ operation: "exit" }]);
-    expect(await gaps()).toEqual(gap);
-    expect(await exchange.grant(EVENTS)).toMatchObject({
-      event_version: gone ? grant.event_version : Number(lost?.version),
-      event_ordinal: gone ? grant.event_ordinal : lost!.ordinal - 1,
-    });
-    expect(
-      await b.sql`SELECT 1 FROM conditions.peer_record WHERE record_id IN (${link},${ERASED})`,
-    ).toEqual([]);
-  },
-);
+  const exits = () =>
+    b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE operation='exit'`;
+  expect(await exits()).toHaveLength(1);
+  const request = controlsRequest(exchange.receiver, grant);
+  const { answer } = await exchange.check();
+  const at = { version: 4000, ordinal: 1 };
+  expect(
+    await landControlsPage(
+      exchange.receiver,
+      grant,
+      request,
+      {
+        ...request,
+        type: "ControlsPage",
+        history: answer.history,
+        through: at,
+        more: false,
+        controls: [{ kind: "erase", at, class: "situation", position: Number(event.position) }],
+      },
+      { deferDisposal: true },
+    ),
+  ).toEqual({ status: "landed", erased: 1 });
+  expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([
+    `oc:situation:${EVENTS}:two`,
+  ]);
+  expect(await exits()).toEqual([]);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id=${link} AND operation='exit'`,
+  ).toHaveLength(1);
+  await reclaimReceived(b.sql, { now: clock.now, batch: 1, historyBudgetMs: 30_000 });
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id IN (${link},${ERASED})
+      UNION ALL SELECT 1 FROM conditions.peer_record WHERE record_id IN (${link},${ERASED})`,
+  ).toEqual([]);
+  expect(await exchange.grant(EVENTS)).toMatchObject({
+    event_version: grant.event_version,
+    event_ordinal: grant.event_ordinal,
+  });
+});
 
 const LINK = `oc:situation:${EVENTS}:link`;
 const link = (text: string, refers = true) =>
@@ -737,16 +710,6 @@ const told = async ({ sql }: Instance, use = "display") => ({
   ],
 });
 
-/** The gap an event leaves that was refused for its reference: its own position and nothing beside it. */
-const gapOf = ({ version, ordinal }: { version: number; ordinal: number }) => ({
-  reason: "refused",
-  class: "situation",
-  after_version: version,
-  after_ordinal: ordinal - 1,
-  through_version: version,
-  through_ordinal: ordinal,
-});
-
 /** Reads what holds and what happened under each grant: a source can be held for two uses. */
 async function readEach(on: Exchange) {
   for (const { ref } of await on.grants()) {
@@ -778,8 +741,12 @@ const noReference = async () =>
       UNION ALL SELECT 1 FROM conditions.peer_record WHERE record::text LIKE ${`%${ERASED}%`}`,
   ).toEqual([]);
 
+/** What a reader is told, without what each instance notes of itself. */
+const without = <T extends object>(rows: T[], ...keys: string[]) =>
+  rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key))));
+
 it.each(["live", "ended"] as const)(
-  "reads the history of a %s closure again after the record it referred to is erased",
+  "keeps a %s closure and its history when its publisher erases the record it referred to",
   async (now) => {
     await exchange.ask([DISPLAY, ALERTS]);
     clock.advance(5);
@@ -791,54 +758,36 @@ it.each(["live", "ended"] as const)(
     clock.advance(5);
     if (now === "ended") await publish();
     await readEach(exchange);
+    const before = { told: await told(b) };
     const of = (events: Record<string, unknown>[]) =>
       events.filter((e) => e["record_id"] === LINK).map((e) => e["operation"]);
     const end = now === "ended" ? ["delete"] : [];
-    const before = await exchange.grants();
-    for (const use of ["display", "alerts"])
-      expect(of((await told(b, use)).events)).toEqual(["create", "update", "update", ...end]);
-    const naming = (await told(b)).events.filter(({ record }) =>
-      JSON.stringify(record).includes('"relations"'),
-    ) as unknown as { version: number; ordinal: number }[];
-    expect(naming).toHaveLength(2);
+    expect(of(before.told.events)).toEqual(["create", "update", "update", ...end]);
 
     await eraseAtPublisher();
+    const grant = (await exchange.grants())[0]!;
     expect((await exchange.check()).due).toMatchObject([{ controls: true }, { controls: true }]);
     await exchange.controls();
     await noReference();
+    // Everything it said is there at once, and nothing is asked for again.
+    const rest = before.told.events.filter((e) => e["record_id"] !== ERASED);
     for (const use of ["display", "alerts"]) {
       const { events, gaps } = await told(b, use);
-      // Only the two that named it have to go. What they told is missing, and said to be.
-      expect(of(events)).toEqual(["create", ...end]);
-      expect(gaps).toEqual(naming.map(gapOf));
+      expect(gaps).toEqual([]);
+      expect(without(events, "record")).toEqual(without(rest, "record"));
+      expect(events.some(({ record }) => JSON.stringify(record).includes('"relations"'))).toBe(
+        false,
+      );
     }
-    for (const [i, grant] of (await exchange.grants()).entries()) {
-      expect(before[i]!.event_version).toBeGreaterThan(naming[0]!.version);
-      expect(grant).toMatchObject({
-        state: "current",
-        base: before[i]!.base,
-        event_version: naming[0]!.version,
-        event_ordinal: naming[0]!.ordinal - 1,
-      });
-    }
-
-    // The next check alone has it read on, also by a service that was restarted.
-    exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
-    expect((await exchange.check()).due).toMatchObject([{ events: true }, { events: true }]);
-    // A release and the same rights again keep the history, and what is owed of it.
-    await exchange.ask([]);
-    await exchange.ask([DISPLAY, ALERTS]);
-    expect((await exchange.check()).due).toMatchObject([{ events: true }, { events: true }]);
+    expect((await shown(b, "situation", clock.now)).has(LINK)).toBe(now === "live");
+    expect((await exchange.grants()).find((g) => g.ref === grant.ref)).toMatchObject({
+      state: "current",
+      base: grant.base,
+      event_version: grant.event_version,
+      event_ordinal: grant.event_ordinal,
+    });
     await readEach(exchange);
-    expect(of((await told(b)).events)).toEqual([
-      "create",
-      "update",
-      "update",
-      ...(now === "ended" ? end : ["update"]),
-    ]);
-    expect((await told(b)).gaps).toEqual([]);
     await expectToldAsAnew(["display", "alerts"]);
-    await noReference();
     expect(await shown(b, "situation", clock.now)).toEqual(
       await expected(a, "situation", EVENTS, clock.now),
     );
@@ -847,7 +796,49 @@ it.each(["live", "ended"] as const)(
   60_000,
 );
 
-it("asks again for an event whose page left before the erasure it refers to", async () => {
+it("keeps what only refers to a record its own operator erases, now and whenever it is sent again", async () => {
+  clock.advance(5);
+  await publish(link("beside it"), closure("later", clock.now));
+  clock.advance(5);
+  await publish(link("still beside it"), closure("later", clock.now));
+  await exchange.walk(EVENTS);
+  await exchange.events(EVENTS);
+  const before = (await told(b)).events.filter((e) => e["record_id"] !== ERASED);
+  const held = async () => {
+    const rows = await shown(b, "situation", clock.now);
+    expect(rows.get(LINK)).toBeDefined();
+    expect(rows.get(LINK)).not.toHaveProperty("relations");
+    return [...rows.keys()].map((id) => id.split(":").at(-1)).sort();
+  };
+  const history = async () => {
+    const { events, gaps } = await told(b);
+    expect(gaps).toEqual([]);
+    expect(JSON.stringify(events)).not.toContain(ERASED);
+    return events;
+  };
+  // Before anything is deleted, and after.
+  expect(await erase(false)).toEqual([A]);
+  for (const step of ["hidden", "disposed"]) {
+    if (step === "disposed") while (await disposeBatch(b.sql));
+    expect(await held(), step).toEqual(["later", "link", "two"]);
+    expect(without(await history(), "record"), step).toEqual(without(before, "record"));
+  }
+  await noReference();
+  expect((await exchange.check()).due).toEqual([]);
+  // Its publisher erased nothing and goes on naming it: in a changed record, and in all of them.
+  clock.advance(5);
+  await publish(link("once more"), closure("later", clock.now));
+  await exchange.round();
+  expect(await held()).toEqual(["later", "link", "two"]);
+  expect((await history()).at(-1)).toMatchObject({ record_id: LINK, operation: "update" });
+  await exchange.ask([]);
+  await exchange.ask([DISPLAY]);
+  await exchange.round();
+  expect(await held()).toEqual(["later", "link", "two"]);
+  await noReference();
+});
+
+it("takes the reference out of a page that left before the erasure", async () => {
   clock.advance(5);
   await publish(link("beside it"));
   clock.advance(5);
@@ -872,68 +863,34 @@ it("asks again for an event whose page left before the erasure it refers to", as
       ],
     }),
   ).toMatchObject({ landed: 1 });
-  const at = page.events.find((e) => e.id === LINK && e.operation === "create")!.at;
   expect(await landEventsPage(exchange.receiver, held, request, page)).toMatchObject({
     status: "landed",
-    gaps: 1,
+    gaps: 0,
   });
   await noReference();
   expect(await exchange.grant(EVENTS)).toMatchObject({
-    event_version: at.version,
-    event_ordinal: at.ordinal - 1,
+    event_version: page.through.version,
+    event_ordinal: page.through.ordinal,
   });
-  expect((await told(b)).gaps).toEqual([gapOf(at)]);
   await exchange.events(EVENTS);
-  expect((await told(b)).gaps).toEqual([]);
   await expectToldAsAnew(["display"]);
 }, 60_000);
 
-it("names the publisher's own gap where a lost event is out of its window by now", async () => {
-  clock.advance(5);
-  await publish(link("alone", false));
+it("keeps an event its publisher could not tell again", async () => {
   clock.advance(5);
   await publish(link("beside it"));
   await exchange.walk(EVENTS);
   await exchange.events(EVENTS);
+  await a.sql`UPDATE conditions.federation_outbox SET created_at = ${clock.now}::timestamptz - interval '60 days'`;
   await eraseAtPublisher();
   await exchange.controls();
-  const [lost] = (await told(b)).gaps;
-  expect(lost).toMatchObject({ reason: "refused" });
-  await a.sql`
-    UPDATE conditions.federation_outbox SET created_at = ${clock.now}::timestamptz - interval '60 days'
-     WHERE (version, ordinal) <= (${lost!["through_version"]}::bigint, ${lost!["through_ordinal"]}::int)`;
-  await exchange.events(EVENTS);
+  await exchange.round();
   const { events, gaps } = await told(b);
-  expect(gaps).toEqual([{ ...lost, reason: "window", class: "" }]);
-  // What was held before that stretch, and never named the erased record, stays.
+  expect(gaps).toEqual([]);
   expect(events.filter((e) => e["record_id"] === LINK)).toMatchObject([
     { operation: "create" },
     { operation: "update" },
   ]);
-});
-
-it("leaves one gap and reads on where a publisher keeps referring to what was erased here", async () => {
-  await exchange.walk(EVENTS);
-  await exchange.events(EVENTS);
-  await erase();
-  clock.advance(5);
-  await publish(link("beside it"), closure("later", clock.now));
-  const last = async () => {
-    const { event_version: version, event_ordinal: ordinal } = await exchange.grant(EVENTS);
-    return { version, ordinal };
-  };
-  const [page] = await exchange.events(EVENTS);
-  const at = page!.events.find((e) => e.id === LINK)!.at;
-  // Asked for once more, in case the publisher had erased it as well.
-  expect(await last()).toEqual({ version: at.version, ordinal: at.ordinal - 1 });
-  const [repeated] = await exchange.events(EVENTS);
-  expect(repeated!.events.map((e) => e.id)).toContain(LINK);
-  expect(await last()).toEqual(repeated!.through);
-  await noReference();
-  const { events, gaps } = await told(b);
-  expect(gaps).toEqual([gapOf(at)]);
-  expect(events.map((e) => String(e["record_id"]).split(":").at(-1))).toEqual(["two", "later"]);
-  expect((await exchange.check()).due.some((due) => due.events)).toBe(false);
 });
 
 it("suppresses a known site at commit and resumes bounded disposal while another peer lands", async () => {

@@ -723,23 +723,38 @@ RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
     ) names WHERE encode(sha256(convert_to(name, 'UTF8')), 'hex') = ANY(digests))
 $$;
 --> statement-breakpoint
--- A signed body cannot be redacted. Match the same ids as admission,
--- including the unabridged id of a reading and the id of a bodyless end.
--- A body that only refers to an erased record has to go too, but its record
--- stands: the publisher states it again without the reference.
-CREATE FUNCTION "conditions".peer_names_erased(digests text[], id text, body jsonb)
+-- Whether the body only refers to an erased record. What it says of its own
+-- stands, without the reference.
+CREATE FUNCTION "conditions".peer_refers_erased(digests text[], body jsonb)
 RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-  SELECT conditions.peer_record_erased(digests, id, body) OR EXISTS (
+  SELECT EXISTS (
     SELECT FROM jsonb_array_elements(body -> 'relations') r
      WHERE encode(sha256(convert_to(r.value #>> '{ref,id}', 'UTF8')), 'hex') = ANY(digests))
 $$;
 --> statement-breakpoint
--- Inspect both signed components, including references in the descriptor.
+-- The body without its relations to what the peer's pending erasures name.
+-- The disposal stores it so, under a hash of its own.
+CREATE FUNCTION "conditions".peer_unrelated(peer text, body jsonb)
+RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN EXISTS (SELECT FROM conditions.peer_erasure w
+                            WHERE w.origin = peer AND conditions.peer_refers_erased(w.digests, body))
+    THEN (SELECT (body - 'relations') || CASE WHEN count(*) = 0 THEN '{}'::jsonb
+                   ELSE jsonb_build_object('relations', jsonb_agg(r.value ORDER BY r.nth)) END
+            FROM jsonb_array_elements(body -> 'relations') WITH ORDINALITY r(value, nth)
+           WHERE NOT EXISTS (
+             SELECT FROM conditions.peer_erasure w WHERE w.origin = peer
+               AND encode(sha256(convert_to(r.value #>> '{ref,id}', 'UTF8')), 'hex') = ANY(w.digests)))
+    ELSE body END
+$$;
+--> statement-breakpoint
+-- Inspect both components of a reading, with its unabridged id. No publisher
+-- takes a relation out of a reading, so one that refers to an erased record goes.
 CREATE FUNCTION "conditions".peer_reading_erased(digests text[], feature text, template jsonb, reading jsonb)
 RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-  SELECT conditions.peer_names_erased(digests, feature, template)
-      OR conditions.peer_names_erased(digests,
+  SELECT conditions.peer_record_erased(digests, feature, template)
+      OR conditions.peer_record_erased(digests,
            'oc:observation:' || (template ->> 'namespace') || ':' || (reading ->> 'id'), reading)
+      OR conditions.peer_refers_erased(digests, reading)
 $$;
 --> statement-breakpoint
 -- Events of a dependent current record go with it, even a bodyless exit.
@@ -752,14 +767,6 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
       AND conditions.peer_record_erased(digests, r.record_id, r.record))
 $$;
 --> statement-breakpoint
--- Every event to keep from a reader. One that is not gone with the record has
--- to be asked for again, and is a gap until then.
-CREATE FUNCTION "conditions".peer_event_erased(digests text[], peer text, id text, body jsonb)
-RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT conditions.peer_names_erased(digests, id, body)
-      OR conditions.peer_event_gone(digests, peer, id, body)
-$$;
---> statement-breakpoint
 -- The received situations, features and offers that hold at `at`. A record in
 -- several grants holds as long as the longest of them carries it.
 CREATE FUNCTION "conditions".peer_records(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
@@ -769,7 +776,9 @@ RETURNS TABLE (ref bigint, class text, id text, instance_id text, source_id text
 LANGUAGE sql STABLE AS $$
   SELECT r.ref, r.class, r.record_id, r.origin, r.source_id, r.record_origin, r.kind, r.type,
          r.subtype, r.domain, r.subject_id, r.geom, r.reach, held.until,
-         "conditions".peer_shown(r.record, r.origin, r.received_at, held.until, false)
+         "conditions".peer_shown(CASE WHEN r.record ? 'relations'
+           THEN "conditions".peer_unrelated(r.origin, r.record) ELSE r.record END,
+           r.origin, r.received_at, held.until, false)
     FROM "conditions".peer_record r
    CROSS JOIN LATERAL (
      SELECT max(LEAST(
@@ -785,7 +794,7 @@ LANGUAGE sql STABLE AS $$
    WHERE held.until > at
      AND NOT EXISTS (
        SELECT FROM conditions.peer_erasure w WHERE w.origin = r.origin
-         AND conditions.peer_names_erased(w.digests, r.record_id, r.record))
+         AND conditions.peer_record_erased(w.digests, r.record_id, r.record))
      AND (r.record_origin <> 'derived' OR "conditions".peer_source_allows(r.source_id,
           CASE WHEN purpose IN ('share', 'share_derived') THEN 'share_derived' ELSE 'derive' END))
 $$;
@@ -859,14 +868,17 @@ $$;
 CREATE FUNCTION "conditions".peer_events(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS SETOF "conditions".peer_event LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp AS $$
-  SELECT e.* FROM conditions.peer_grants_in_force(at, use, purpose) g
+  SELECT CASE WHEN e.record ? 'relations'
+           THEN jsonb_populate_record(e, jsonb_build_object('record', conditions.peer_unrelated(g.origin, e.record)))
+           ELSE e END
+    FROM conditions.peer_grants_in_force(at, use, purpose) g
     JOIN conditions.peer_grant h ON h.ref = g.ref AND h.controls_pending IS FALSE
     JOIN conditions.peer_event e ON e.grant_ref = g.ref AND e.epoch = g.epoch
       AND e.history_revision = h.history_revision AND e.dependency_revision IN (0, h.dependency_revision)
    WHERE conditions.peer_source_allows(g.source_id, 'keep')
      AND NOT EXISTS (
        SELECT FROM conditions.peer_erasure w WHERE w.origin = g.origin
-         AND conditions.peer_event_erased(w.digests, g.origin, e.record_id, e.record))
+         AND conditions.peer_event_gone(w.digests, g.origin, e.record_id, e.record))
      AND e.journalled_at >= conditions.trusted_now() - interval '37 days'
      AND (e.record #>> '{provenance,origin}' IS DISTINCT FROM 'derived'
           OR conditions.peer_source_allows(g.source_id,
@@ -883,23 +895,6 @@ SET search_path = pg_catalog, pg_temp AS $$
     JOIN conditions.peer_event_gap e ON e.grant_ref = g.ref AND e.epoch = g.epoch
       AND e.history_revision = h.history_revision
    WHERE conditions.peer_source_allows(g.source_id, 'keep')
-  UNION ALL
-  -- An erasure hides an event at once. Until its disposal notes the gap, say so here.
-  SELECT DISTINCT e.grant_ref, e.history_revision, e.epoch,
-         CASE WHEN e.ordinal > 0 THEN e.version ELSE e.version - 1 END,
-         CASE WHEN e.ordinal > 0 THEN e.ordinal - 1 ELSE 2147483647 END,
-         e.version, e.ordinal, 'refused', e.class, e.received_at
-    FROM conditions.peer_grants_in_force(at, use, purpose) g
-    JOIN conditions.peer_grant h ON h.ref = g.ref AND h.controls_pending IS FALSE
-    JOIN conditions.peer_erasure w ON w.origin = g.origin
-    JOIN conditions.peer_event e ON e.grant_ref = g.ref AND e.epoch = g.epoch
-      AND e.history_revision = h.history_revision AND e.dependency_revision IN (0, h.dependency_revision)
-   WHERE conditions.peer_source_allows(g.source_id, 'keep')
-     AND e.journalled_at >= conditions.trusted_now() - interval '37 days'
-     AND conditions.peer_event_erased(w.digests, g.origin, e.record_id, e.record)
-     AND NOT EXISTS (
-       SELECT FROM conditions.peer_erasure o WHERE o.origin = g.origin
-         AND conditions.peer_event_gone(o.digests, g.origin, e.record_id, e.record))
 $$;
 --> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "conditions".peer_event_gaps(timestamptz, text, text) FROM PUBLIC;

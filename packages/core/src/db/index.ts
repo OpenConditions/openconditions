@@ -41,6 +41,7 @@ export {
   recordErasure,
   standingErasures,
   statementDigest,
+  withoutRelations,
 } from "./erasures.js";
 export {
   currentIngestSchema,

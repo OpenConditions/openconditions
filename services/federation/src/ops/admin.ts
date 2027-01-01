@@ -35,6 +35,7 @@ import {
 } from "@openconditions/core/server";
 import {
   blockPeer,
+  disposeBatch,
   listBlockedPeers,
   suspectedOverlaps,
   switchAuthority,
@@ -129,6 +130,8 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
       instanceId,
       now,
     });
+    // The copies peers sent are hidden already. The service deletes them too, whoever is first.
+    while (await disposeBatch(deps.sql));
     const own =
       outcome === "kept out" && from.length === 0
         ? "nothing is held of it here: kept out from now on"
@@ -270,7 +273,7 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
                  LEFT JOIN conditions.peer_reading d ON d.series=s.ref
                  WHERE w.origin=g.origin AND CASE WHEN m.class='observation'
                    THEN conditions.peer_reading_erased(w.digests, s.feature_id, s.template, d.reading)
-                   ELSE conditions.peer_names_erased(w.digests, r.record_id, r.record) END)) AS members
+                   ELSE conditions.peer_record_erased(w.digests, r.record_id, r.record) END)) AS members
       FROM conditions.peer_grant g WHERE g.state <> 'closed' OR g.reason='paced' ORDER BY g.source_id, g.origin`;
   const at = (t: Date | null) => t?.toISOString() ?? "never";
   const lines = grants.map(

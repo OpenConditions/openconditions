@@ -403,18 +403,12 @@ For each control, in the transaction that saves `through`, do the following.
 
 1. Remember the erased position with its publisher, source, epoch and class even if you have never seen the record. Keep it across completed walks and renewed grants.
 2. Look for its ID in current records, readings and events under every grant of that source from the publisher, including grants that ended.
-3. If you find the ID, keep its digest. Immediately remove the record, its history, dependent readings and offers, and any signed bodies that name it from all reads. Invalidate cached results. If you delete the stored copies in batches, save the cleanup work in this transaction too.
+3. If you find the ID, keep its digest. Immediately remove from all reads the record, its events, the readings and offers about it and whatever was derived from it. Take the relation to it out of the `relations` of every other record and event you hold, and keep the rest of them. Invalidate cached results. If you change the stored copies in batches, save the cleanup work in this transaction too.
 4. If you can't identify an erased parent, hide the affected grants and read the source again in full. Discard history that could still refer to the parent and request those events again.
 
-You also have to read history again after the erasure of a record you already knew, if you hold events of other records that name it in their `relations`. Those events are still yours. The publisher removes the relation from its journal and keeps each event at its position. You can't edit a signed body, so for each such event do the following in one transaction.
+A message is signed, and no record in it by itself. What you keep is what your own checks made of a record, so you can take a relation out as you take out a reporter. The record's `contentHash` covered the relation. Work it out again or drop it. The publisher takes the relation out of its own records and events too, at the same version and ordinal for events, so there is nothing to ask for again.
 
-1. Delete the event. Keep the other events of its record, including its end and any change that didn't name the erased record.
-2. Note a gap of your own that covers this one position.
-3. Move your event position under that grant back to just before the event, unless it is already further back.
-
-Then ask for events again from there. Each page replaces your gaps for single events in its range, and you keep the events you still hold. A page can also leave the publisher before the erasure and reach you after it. Treat an event refused for such a relation the same way. If it names the erased record again the second time, leave the gap and read on. An event past your own history limit needs no repair.
-
-Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Keep accepting controls during cleanup. Wait to store new data pages from the affected publisher until you have deleted the stored copies. Other publishers can continue sending data. The reference receiver resumes unfinished batches after a restart, even when exchange is disabled.
+Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Treat what it brings in the same way: leave out the erased record and what is about it, and store anything else without the relation. Do this for records your own operator erased as well. Their publisher erased nothing and goes on naming them. Keep accepting controls during cleanup. Wait to store new data pages from the affected publisher until you have deleted the stored copies. Other publishers can continue sending data. The reference receiver resumes unfinished batches after a restart, even when exchange is disabled.
 
 Erasures begin at the version at which you were first given the selection, so you learn nothing of what was erased before. Send `through` as `after`, with the epoch it came with. A grant that ended and that you ask for again goes on from where it was.
 

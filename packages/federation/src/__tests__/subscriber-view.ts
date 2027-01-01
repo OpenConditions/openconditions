@@ -7,7 +7,7 @@
  */
 import type { ExpectedEvent, ExpectedRecord, Json, Subscriber } from "./independent-consumer.js";
 
-export interface SeenRecord extends Omit<ExpectedRecord, "origin" | "receivedAt"> {
+interface SeenRecord extends Omit<ExpectedRecord, "origin" | "receivedAt"> {
   /** As a reader is given it. */
   shown: Json;
 }
@@ -44,6 +44,13 @@ function unlike(expected: unknown, seen: unknown, path: string): string[] {
   );
 }
 
+/** A body the subscriber took a relation out of has no hash it came with. What the other makes of it is its own. */
+const unhashed = (expected: Json | null, seen: Json | null): Json | null => {
+  if (expected === null || seen === null || "contentHash" in expected) return seen;
+  const { contentHash: _own, ...rest } = seen;
+  return rest;
+};
+
 /** Pairs what has the same name. Neither side may have anything the other has not, or have it twice. */
 function paired<E, S>(
   expected: readonly E[],
@@ -72,7 +79,7 @@ function shownOf(expected: ExpectedRecord, shown: Json, name: string): string[] 
   const { originChain, ...provenance } = shown["provenance"] ?? {};
   const { expiresAt, ...freshness } = shown["freshness"] ?? {};
   const { expiresAt: _stated, ...statedFreshness } = raw["freshness"];
-  const { validUntil, ...rest } = shown;
+  const { validUntil, ...rest } = unhashed(raw, shown) as Json;
   const { validUntil: statedValidity, ...statedRest } = raw;
   const receipt = originChain?.[0];
   // A state that stands for as long as its source is polled says until when.
@@ -115,7 +122,10 @@ export function differences(expected: Expected, seen: Seen): string[] {
       (r) => `${r.source} ${r.id}`,
       (want, { shown, ...got }, name) => {
         const { origin: _origin, receivedAt: _receivedAt, ...stated } = want;
-        return [...unlike(stated, got, name), ...shownOf(want, shown, name)];
+        return [
+          ...unlike(stated, { ...got, raw: unhashed(want.raw, got.raw) }, name),
+          ...shownOf(want, shown, name),
+        ];
       },
     ),
     ...paired(
@@ -123,7 +133,7 @@ export function differences(expected: Expected, seen: Seen): string[] {
       seen.events,
       (e) => `event ${e.version}.${e.ordinal}`,
       ({ receivedAt: arrivals, ...want }, { receivedAt, ...got }, name) => [
-        ...unlike(want, got, name),
+        ...unlike(want, { ...got, record: unhashed(want.record, got.record) }, name),
         ...(arrivals.some((at) => sameInstant(at, receivedAt))
           ? []
           : [`${name}: it did not arrive at ${receivedAt}`]),

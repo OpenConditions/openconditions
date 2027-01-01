@@ -306,31 +306,22 @@ describe("an erased record that others name", () => {
     return talking;
   }
 
-  const gaps = (subscriber: Subscriber, now: number) =>
-    subscriber.gaps(at(now)).map((g) => [g["reason"], g["class"], g["after"], g["through"]]);
   const LAST = 2147483647;
-  const lost = [["refused", "situation", { version: 2, ordinal: 0 }, { version: 2, ordinal: 1 }]];
 
-  it("asks again for the history that named it, and ends with what a new reader is told", () => {
-    const { subscriber, erase, events } = caughtUp();
+  it("keeps every event at its place, without the relation, and asks for none again", () => {
+    const { subscriber, erase } = caughtUp();
     erase(1, 4, 10);
-    expect(names(subscriber, 11)).toEqual([[3, "delete", "other"]]);
-    // Its end names nothing. The event before it is a gap until it is told again.
-    expect(gaps(subscriber, 11)).toEqual(lost);
-    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 2, ordinal: 0 });
-    events([event(2, 2, without), ending(3, 2, without)], 4, 20);
-    const fresh = talk(ROADS);
-    fresh.grant(0);
-    fresh.page({ version: 4, intervals: [{ through: 9 }] }, 20);
-    fresh.events([event(2, 2, without), ending(3, 2, without)], 4, 20);
-    const told = (one: Subscriber) =>
-      one.events(at(21)).map(({ receivedAt: _receivedAt, ...rest }) => rest);
-    expect(told(subscriber)).toEqual(told(fresh.subscriber));
-    expect(JSON.stringify(told(subscriber))).not.toContain("erased");
-    expect(gaps(subscriber, 21)).toEqual([]);
+    expect(names(subscriber, 11)).toEqual([
+      [2, "create", "other"],
+      [3, "delete", "other"],
+    ]);
+    const [created] = subscriber.events(at(11));
+    expect(created!.record).toEqual(without);
+    expect(subscriber.gaps(at(11))).toEqual([]);
+    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 3, ordinal: LAST });
   });
 
-  it("does not move past an event whose page was written before the erasure", () => {
+  it("takes the relation out of a page that was written before the erasure", () => {
     const talking = talk(ROADS);
     const { subscriber, grant, page, events, erase } = talking;
     grant(0);
@@ -340,40 +331,13 @@ describe("an erased record that others name", () => {
     );
     events([event(1, 1, erased)], 1, 0);
     erase(1, 3, 10);
-    // A page from before the erasure. What else it says is taken.
-    const third = situation(ROADS, "third");
-    events([event(2, 2, naming), event(3, 3, third)], 3, 11);
-    expect(names(subscriber, 12)).toEqual([[3, "create", "third"]]);
-    expect(gaps(subscriber, 12)).toEqual(lost);
-    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 2, ordinal: 0 });
-    events([event(2, 2, without), event(3, 3, third)], 3, 13);
-    expect(names(subscriber, 14)).toEqual([
+    events([event(2, 2, naming), event(3, 3, situation(ROADS, "third"))], 3, 11);
+    expect(names(subscriber, 12)).toEqual([
       [2, "create", "other"],
       [3, "create", "third"],
     ]);
-    expect(gaps(subscriber, 14)).toEqual([]);
-  });
-
-  it("leaves a gap and reads on when the event names it a second time", () => {
-    const { subscriber, erase, events } = caughtUp();
-    erase(1, 4, 10);
-    events([event(2, 2, naming), ending(3, 2, naming)], 4, 20);
-    expect(names(subscriber, 21)).toEqual([[3, "delete", "other"]]);
-    expect(gaps(subscriber, 21)).toEqual(lost);
-    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 4, ordinal: LAST });
-  });
-
-  it("does not go back for what is past its own history", () => {
-    const { subscriber, erase, grant, quiet } = caughtUp();
-    for (let day = 3; day <= 36; day += 3) {
-      grant(day * DAY);
-      quiet(day * DAY);
-    }
-    grant(38 * DAY);
-    quiet(38 * DAY);
-    erase(1, 4, 38 * DAY);
-    expect(subscriber.gaps(at(38 * DAY))).toEqual([]);
-    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 3, ordinal: LAST });
+    expect(JSON.stringify(subscriber.events(at(12)))).not.toContain("erased");
+    expect(subscriber.gaps(at(12))).toEqual([]);
   });
 
   it("keeps its place when nothing else named it", () => {
