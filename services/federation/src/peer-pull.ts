@@ -22,7 +22,9 @@ import {
   CONTROL_TIMEOUT_MS,
   ControlsPage,
   CurrentPage,
+  canLand,
   checksRequest,
+  completeChecks,
   controlsRequest,
   type Due,
   EventsPage,
@@ -31,6 +33,8 @@ import {
   type GrantOutcome,
   GrantRefusal,
   GrantsAnswer,
+  grantClock,
+  grantsMismatch,
   type HeldGrant,
   type History,
   heldGrants,
@@ -56,6 +60,7 @@ import {
   releaseUnserviceable,
   selectionHash,
   signedPeerRequest,
+  suspendPacedGrants,
   takeChecks,
   takeGrants,
   takeHistory,
@@ -101,7 +106,12 @@ export interface PullDeps {
   log: { info: (line: string) => void; warn: (line: string) => void };
   /** Between 0 and 1; `Math.random` unless a test says otherwise. */
   random?: () => number;
+  /** A separate control turn found work before the next data timer. */
+  wake?: () => void;
 }
+
+/** Local preemption consumes the page budget but implies no peer failure or pacing. */
+class Interrupted extends Error {}
 
 /** The peer is there and asked to be asked later. */
 class PeerPaced extends Error {
@@ -202,9 +212,16 @@ export class PeerPull {
   readonly #work = new Map<number, Due>();
   /** How often in a row a grant's publisher did not know what it had given out itself. */
   readonly #invalid = new Map<number, number>();
-  /** When grants were last asked for, and how long to leave one not held since. */
-  #askedAt = Number.NEGATIVE_INFINITY;
-  #retryMs = UNHELD_RETRY_MS;
+  /** A retry of one selection must not reopen a different one released locally. */
+  #renewAt = 0;
+  #started = false;
+  #suspendedUntil = 0;
+  readonly #retryAt = new Map<string, number>();
+  readonly #backoff = new Map<string, { at: number; failures: number }>();
+  readonly #lastChecked = new Map<number, number>();
+  readonly #urgent = new Set<number>();
+  #flight: AbortController | undefined;
+  #wake = false;
   #failures = 0;
   #checking = false;
   #controlRetry = 0;
@@ -233,6 +250,7 @@ export class PeerPull {
       const peerVersions = await loadPeerVersions(sql, peer.instanceId);
       if (peerVersions === undefined) return 60_000;
       const wait = await this.#run(peer, peerVersions);
+      if (this.#backoff.size) return wait;
       if (this.#failures > 0) log.info(`${peer.instanceId} answers again`);
       this.#failures = 0;
       if (this.#controlFailures === 0) await recordAvailability(sql, peer.instanceId, true, now());
@@ -249,6 +267,29 @@ export class PeerPull {
       const asked = err instanceof PeerUnavailable ? err.retryAfterSec : 0;
       return Math.max(asked, backoffSec(this.#failures)) * 1000 * (1 + this.#random() / 4);
     }
+  }
+
+  /** A failed renewal, walk or history read delays only its own next attempt. */
+  async #retryLater(peer: PeerRecord, key: string, error: unknown) {
+    if (error instanceof Interrupted) return;
+    if (
+      !(
+        error instanceof PeerUnavailable ||
+        error instanceof PeerFault ||
+        error instanceof PeerPaced
+      )
+    )
+      throw error;
+    const { sql, log, now } = this.deps;
+    const failures = (this.#backoff.get(key)?.failures ?? 0) + 1;
+    const retry = error instanceof PeerFault ? 0 : error.retryAfterSec;
+    const wait = retry || backoffSec(failures) * (1 + this.#random() / 4);
+    this.#backoff.set(key, { failures, at: this.#clock() + wait * 1000 });
+    if (error instanceof PeerFault)
+      await recordPeerFailure(sql, peer.instanceId, error.failure, now());
+    if (error instanceof PeerUnavailable)
+      await recordAvailability(sql, peer.instanceId, false, now());
+    if (!(error instanceof PeerPaced)) log.warn(`pull of ${peer.instanceId}: ${error.message}`);
   }
 
   #random(): number {
@@ -273,6 +314,7 @@ export class PeerPull {
     }
     const sql = this.deps.controlSql ?? this.deps.sql;
     this.#checking = true;
+    this.#wake = false;
     this.#nextDiscovery = this.#clock() + UNHELD_RETRY_MS;
     try {
       if (await isPeerBlocked(sql, peer.instanceId)) {
@@ -300,12 +342,16 @@ export class PeerPull {
             this.#due.delete(ref);
             this.#work.delete(ref);
             this.#invalid.delete(ref);
+            this.#lastChecked.delete(ref);
+            this.#urgent.delete(ref);
+            this.#backoff.delete(`walk:${ref}`);
+            this.#backoff.delete(`events:${ref}`);
           }
         const due = held
           .filter((g) => (this.#due.get(g.ref) ?? 0) <= this.#clock())
           .sort((a, b) => (this.#due.get(a.ref) ?? 0) - (this.#due.get(b.ref) ?? 0));
         if (due.length) await this.#check(ctx, peer, due.slice(0, MAX_CHECKS));
-        else if (!(await this.#workOnce(ctx, peer, held, true))) break;
+        else if (!(await this.#workOnce(ctx, peer, held, "controls"))) break;
       } while (performance.now() - started < CONTROL_TIMEOUT_MS);
       this.#controlFailures = 0;
     } catch (error) {
@@ -314,6 +360,32 @@ export class PeerPull {
       this.#controlFailures++;
       this.#controlRetry =
         this.#clock() + (retry || Math.min(8, 2 ** this.#controlFailures)) * 1000;
+      if (retry || this.#lastChecked.size) {
+        const held = await heldGrants(sql, peer.instanceId);
+        const suspended = held.filter(
+          (g) =>
+            this.#controlRetry + CONTROL_TIMEOUT_MS >
+              (this.#lastChecked.get(g.ref) ?? this.#clock()) + MAX_QUIET_SEC * 1000 ||
+            (g.state === "current" && !canLand(g, this.#controlRetry)),
+        );
+        if (retry >= MAX_QUIET_SEC) this.#suspendedUntil = this.#controlRetry;
+        if (suspended.length) {
+          this.#renewAt = this.#controlRetry;
+          for (const grant of suspended) {
+            this.#retryAt.set(grant.selection_hash, this.#controlRetry);
+            this.#cancelData(grant.ref);
+          }
+          await suspendPacedGrants(
+            sql,
+            peer.instanceId,
+            suspended.map((g) => g.ref),
+            this.deps.now(),
+          );
+          this.deps.log.warn(
+            `Suspended ${suspended.length} grants of ${peer.instanceId} while controls must wait ${retry || 8} seconds`,
+          );
+        }
+      }
       if (error instanceof PeerUnavailable)
         await recordAvailability(sql, peer.instanceId, false, this.deps.now());
       if (error instanceof PeerFault)
@@ -321,6 +393,7 @@ export class PeerPull {
       this.deps.log.warn(`control check of ${peer.instanceId}: ${String(error)}`);
     } finally {
       this.#checking = false;
+      if (!force && this.#wake) this.deps.wake?.();
     }
   }
 
@@ -332,23 +405,35 @@ export class PeerPull {
       localInstanceId,
       now,
       peerVersions,
+      scheduled: true,
       ...(implausible === undefined ? {} : { implausible }),
     };
     const started = performance.now();
     // Bounded by progress as well as by time: each turn does something that was left to do.
     while (performance.now() - started < ROUND_MS) {
       const held = await heldGrants(sql, peer.instanceId, { closed: true });
-      if (this.#clock() >= this.#askAt(held)) {
-        await this.#askForGrants(ctx, peer);
+      if (this.#checking) break;
+      const now = this.#clock();
+      if (now < this.#suspendedUntil) break;
+      if (
+        this.#started &&
+        this.#controlRetry <= now &&
+        (held.some((g) => (this.#due.get(g.ref) ?? 0) <= now) ||
+          [...this.#work.values()].some((t) => t.controls))
+      ) {
+        await this.controlRound(peer, true);
         continue;
       }
-      if (this.#checking) break;
-      const urgent =
-        held.some((g) => (this.#due.get(g.ref) ?? 0) <= this.#clock()) ||
-        [...this.#work.values()].some((t) => t.controls);
-      if (urgent) {
-        if (this.#controlRetry > this.#clock()) break;
-        await this.controlRound(peer, true);
+      if (this.#urgent.size && (await this.#workOnce(ctx, peer, held, "urgent"))) continue;
+      if (now >= this.#askAt(held)) {
+        this.#started = true;
+        try {
+          await this.#askForGrants(ctx, peer);
+          this.#backoff.delete("grants");
+        } catch (error) {
+          await this.#retryLater(peer, "grants", error);
+          if (error instanceof PeerPaced && !held.length) return error.retryAfterSec * 1000;
+        }
         continue;
       }
       if (!(await this.#workOnce(ctx, peer, held))) break;
@@ -357,8 +442,7 @@ export class PeerPull {
     const held = await heldGrants(sql, peer.instanceId, { closed: true });
     const next = Math.min(
       this.#askAt(held),
-      this.#clock() + MAX_QUIET_SEC * 1000,
-      ...held.map((g) => this.#due.get(g.ref) ?? 0),
+      ...held.map((g) => Math.max(this.#due.get(g.ref) ?? 0, this.#controlRetry)),
       ...[...this.#work].map(([ref, todo]) =>
         this.#mayWork(
           todo,
@@ -366,7 +450,7 @@ export class PeerPull {
         ),
       ),
     );
-    return Math.max(this.#checking ? 250 : 0, Math.max(next, this.#controlRetry) - this.#clock());
+    return Math.max(this.#checking ? 250 : 0, Math.max(this.#suspendedUntil, next) - this.#clock());
   }
 
   /** Deletes at once what nothing may be kept of: a grant whose rights are gone, or that nobody tells of erasures. */
@@ -379,46 +463,79 @@ export class PeerPull {
 
   /** When to ask for grants: once a day, and sooner while something wanted is not held. */
   #askAt(held: readonly HeldGrant[]): number {
-    const lacking = this.wanted.some(
-      ({ selection }) =>
-        !held.some(
-          (g) =>
-            g.state !== "closed" &&
-            g.source_id === selection.source &&
-            g.selection_hash === selectionHash(selection),
-        ),
+    const active = new Set(held.filter((g) => g.state !== "closed").map((g) => g.selection_hash));
+    const lacking = this.wanted
+      .map(({ selection }) => selectionHash(selection))
+      .filter((hash) => !active.has(hash));
+    return Math.max(
+      this.#backoff.get("grants")?.at ?? 0,
+      Math.min(this.#renewAt, ...lacking.map((hash) => this.#retryAt.get(hash) ?? 0)),
     );
-    return this.#askedAt + (lacking ? this.#retryMs : RENEW_MS);
   }
 
   async #askForGrants(ctx: PageContext, peer: PeerRecord): Promise<void> {
+    const wanted = this.wanted.filter(
+      ({ selection }) => (this.#retryAt.get(selectionHash(selection)) ?? 0) <= this.#clock(),
+    );
     const { restrictedRevision } = await readInstanceRevision(ctx.sql);
-    const answer = await this.#ask(peer, "GrantsAnswer", PULL_ROUTES.grants, GrantsAnswer, {
-      type: "GrantsRequest",
-      protocol: PROTOCOL_VERSION,
-      origin: peer.instanceId,
-      audience: ctx.localInstanceId,
-      selections: this.wanted.map((w) => w.selection),
-    });
+    const answer = await this.#ask(
+      peer,
+      "GrantsAnswer",
+      PULL_ROUTES.grants,
+      GrantsAnswer.refine(
+        (answer) => !grantsMismatch(wanted, answer, ctx.now()),
+        "invalid grant decisions",
+      ),
+      {
+        type: "GrantsRequest",
+        protocol: PROTOCOL_VERSION,
+        origin: peer.instanceId,
+        audience: ctx.localInstanceId,
+        selections: wanted.map((w) => w.selection),
+      },
+    );
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
+    // A control pacing decision may have suspended selections while the request was in flight.
+    if (
+      this.#suspendedUntil > this.#clock() ||
+      wanted.some(
+        ({ selection }) => (this.#retryAt.get(selectionHash(selection)) ?? 0) > this.#clock(),
+      )
+    )
+      return;
     this.#pages.allow(answer.value.budget.pages);
     this.#wholeWalks.allow(answer.value.budget.walks);
     const outcomes = await takeGrants(
       ctx,
       peer.instanceId,
-      this.wanted,
+      wanted,
       answer.value,
       restrictedRevision,
+      this.wanted,
     );
-    for (const outcome of outcomes) this.#say(peer, outcome);
-    this.#askedAt = this.#clock();
-    this.#retryMs = outcomes.some(
-      (o) => (o.status === "refused" && o.reason !== "not_published") || o.status === "malformed",
-    )
-      ? REFUSED_RETRY_MS
-      : UNHELD_RETRY_MS;
+    this.#disposal ||= answer.value.results.some(
+      (r) => "refused" in r && r.withdrawnThrough !== undefined,
+    );
+    const now = this.#clock();
+    this.#renewAt = now + RENEW_MS;
+    // A local revision or history fence can invalidate the whole negotiation.
+    if (!outcomes.length)
+      for (const { selection } of wanted)
+        this.#retryAt.set(selectionHash(selection), now + UNHELD_RETRY_MS);
     for (const outcome of outcomes) {
-      if ("ref" in outcome && outcome.status !== "held") this.#due.set(outcome.ref, 0);
+      this.#say(peer, outcome);
+      if ("ref" in outcome) {
+        this.#retryAt.delete(outcome.selectionHash);
+        if (outcome.status !== "held") this.#due.set(outcome.ref, 0);
+      } else {
+        const refused =
+          outcome.status === "malformed" ||
+          (outcome.status === "refused" && outcome.reason !== "not_published");
+        this.#retryAt.set(
+          outcome.selectionHash,
+          now + (refused ? REFUSED_RETRY_MS : UNHELD_RETRY_MS),
+        );
+      }
     }
   }
 
@@ -447,7 +564,7 @@ export class PeerPull {
       peer,
       "ChecksAnswer",
       PULL_ROUTES.checks,
-      ChecksAnswer,
+      ChecksAnswer.refine((answer) => completeChecks(grants, answer), "incomplete checks"),
       checksRequest(ctx, peer.instanceId, grants),
     );
     if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");
@@ -455,13 +572,32 @@ export class PeerPull {
     const todos = await takeChecks(ctx, grants, answer.value);
     for (const todo of todos) {
       this.#work.set(todo.ref, todo);
-      if (todo.grant) this.#askedAt = Number.NEGATIVE_INFINITY;
+      if (todo.grant) this.#renewAt = 0;
+      if (todo.walk || todo.events || todo.grant) this.#wake = true;
     }
     const held = new Map(
       (await heldGrants(ctx.sql, peer.instanceId, { closed: true })).map((g) => [g.ref, g]),
     );
-    for (const grant of grants)
-      await this.#schedule(ctx, held.get(grant.ref), results.get(grant.grant_id));
+    for (const grant of grants) {
+      this.#lastChecked.set(grant.ref, this.#clock());
+      const current = held.get(grant.ref);
+      const result = results.get(grant.grant_id);
+      if (
+        current?.state === "current" &&
+        result?.status === "changed" &&
+        this.#work.get(grant.ref)?.walk
+      ) {
+        this.#urgent.add(grant.ref);
+      }
+      await this.#schedule(ctx, current, result);
+    }
+    if (this.#urgent.size && this.#flight) {
+      // A slow history page or renewal gets at most one more round trip.
+      const flight = this.#flight;
+      setTimeout(() => {
+        if (this.#flight === flight) flight.abort();
+      }, CONTROL_TIMEOUT_MS).unref();
+    }
     this.#disposal ||= answer.value.results.some(
       (r) => r.status === "ended" || r.status === "stale",
     );
@@ -491,51 +627,72 @@ export class PeerPull {
     );
     const todo = this.#work.get(grant.ref);
     this.#work.delete(grant.ref);
+    this.#urgent.delete(grant.ref);
     if (todo?.controls || todo?.events) this.#work.set(grant.ref, { ...todo, walk: false });
-    this.#due.set(grant.ref, this.#clock() + backoffSec(times) * 1000);
+    this.#due.set(grant.ref, this.#clock() + Math.min(MAX_QUIET_SEC, backoffSec(times)) * 1000);
   }
 
   async #schedule(
     ctx: PageContext,
     grant: HeldGrant | undefined,
     result?: CheckResult,
-  ): Promise<boolean> {
-    if (grant === undefined) return false;
+  ): Promise<void> {
+    if (grant === undefined) return;
     const now = this.#clock();
     if (grant.state === "closed") {
+      this.#cancelData(grant.ref);
       this.#due.set(grant.ref, now + MAX_QUIET_SEC * 1000);
-      return false;
+      return;
     }
-    const polled = result?.evidence;
-    const next = nextCheck(
-      {
-        polledAt:
-          polled == null ? (grant.polled_at?.getTime() ?? null) : Date.parse(polled.polledAt),
-        cadenceSec: polled?.cadenceSec ?? grant.cadence_sec,
-        deadline: grant.deadline_at?.getTime() ?? null,
-        boundary: grant.boundary_at?.getTime() ?? null,
-      },
-      now,
+    const clock = grantClock(grant);
+    if (grant.state === "pending" && result?.evidence) {
+      clock.polledAt = Date.parse(result.evidence.polledAt);
+      clock.cadenceSec = result.evidence.cadenceSec;
+    }
+    const next = nextCheck(clock, now);
+    const changing =
+      result?.status === "changed" || grant.walk !== null || Object.keys(grant.missing).length > 0;
+    const fits = changing
+      ? canLand(grant, Math.max(now, this.#mayTake("walk", grant)))
+      : next.keepsDeadline;
+    if (!fits && grant.state === "current") {
+      if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
+      else this.#due.set(grant.ref, 0);
+      return;
+    }
+    this.#due.set(
+      grant.ref,
+      Math.min(next.at + this.#random() * JITTER_MS, now + MAX_QUIET_SEC * 1000),
     );
-    if (!next.keepsDeadline && grant.state === "current" && result === undefined) {
-      const line = `${grant.source_id} of ${grant.origin} was released because its confirmation deadline cannot survive one lost answer`;
-      if (this.#said.get(`deadline ${grant.ref}`) !== line) this.deps.log.warn(line);
-      this.#said.set(`deadline ${grant.ref}`, line);
-      await releaseUnserviceable(ctx.sql, grant, ctx.now());
-      this.#retryMs = REFUSED_RETRY_MS;
-      this.#due.set(grant.ref, now + MAX_QUIET_SEC * 1000);
-      return false;
-    }
-    this.#due.set(grant.ref, next.at + this.#random() * JITTER_MS);
-    return true;
+  }
+
+  #cancelData(ref: number) {
+    this.#urgent.delete(ref);
+    const todo = this.#work.get(ref);
+    if (todo?.controls) this.#work.set(ref, { ...todo, walk: false, events: false });
+    else this.#work.delete(ref);
+    this.#backoff.delete(`walk:${ref}`);
+    this.#backoff.delete(`events:${ref}`);
+  }
+
+  #released(grant: HeldGrant) {
+    const line = `${grant.source_id} of ${grant.origin} was released because its confirmation deadline cannot survive one lost answer`;
+    if (this.#said.get(`deadline ${grant.ref}`) !== line) this.deps.log.warn(line);
+    this.#said.set(`deadline ${grant.ref}`, line);
+    this.#cancelData(grant.ref);
+    this.#retryAt.set(grant.selection_hash, this.#clock() + REFUSED_RETRY_MS);
+    this.#due.set(grant.ref, this.#clock() + MAX_QUIET_SEC * 1000);
   }
 
   /** When a step for a grant may be taken: erasures at once, pages as the peer's budget lets them. */
   #mayTake(step: "controls" | "walk" | "events", grant: HeldGrant | undefined): number {
-    if (step === "controls" || grant === undefined || grant.state === "closed") return 0;
-    return step === "walk" && beginsWhole(grant)
-      ? Math.max(this.#pages.next(), this.#wholeWalks.next())
-      : this.#pages.next();
+    if (step === "controls") return this.#controlRetry;
+    if (grant === undefined || grant.state === "closed") return 0;
+    return Math.max(
+      this.#pages.next(),
+      this.#backoff.get(`${step}:${grant.ref}`)?.at ?? 0,
+      step === "walk" && beginsWhole(grant) ? this.#wholeWalks.next() : 0,
+    );
   }
 
   /** When something of what is left to do for a grant may be done. */
@@ -549,32 +706,65 @@ export class PeerPull {
     ctx: PageContext,
     peer: PeerRecord,
     held: HeldGrant[],
-    controls = false,
+    mode: "data" | "controls" | "urgent" = "data",
   ): Promise<boolean> {
-    const steps = controls
-      ? (["controls"] as const)
-      : this.#eventsNext
-        ? (["events", "walk"] as const)
-        : (["walk", "events"] as const);
+    const steps =
+      mode === "controls"
+        ? (["controls"] as const)
+        : mode === "urgent"
+          ? (["walk"] as const)
+          : this.#eventsNext
+            ? (["events", "walk"] as const)
+            : (["walk", "events"] as const);
+    const byRef = new Map(held.map((grant) => [grant.ref, grant]));
+    const deadline = (ref: number) => {
+      const grant = byRef.get(ref);
+      return grant ? (grantClock(grant).deadline ?? Infinity) : Infinity;
+    };
+    const work =
+      mode === "urgent"
+        ? [...this.#work]
+            .filter(([ref]) => this.#urgent.has(ref))
+            .sort(([a], [b]) => deadline(a) - deadline(b))
+        : this.#work;
     for (const step of steps) {
-      for (const [ref, todo] of this.#work) {
+      for (const [ref, todo] of work) {
         if (!todo[step]) continue;
-        const grant = held.find((g) => g.ref === ref);
-        if (this.#mayTake(step, grant) > this.#clock()) continue;
-        const more =
-          grant !== undefined &&
-          (step === "controls"
-            ? await this.#controls(ctx, peer, grant)
-            : grant.state === "closed"
-              ? false
-              : step === "walk"
-                ? await this.#page(ctx, peer, grant)
-                : await this.#events(ctx, peer, grant));
+        const grant = byRef.get(ref);
+        const mayTake = this.#mayTake(step, grant);
+        if (
+          step === "walk" &&
+          grant?.state === "current" &&
+          !canLand(grant, Math.max(this.#clock(), mayTake))
+        ) {
+          if (await releaseUnserviceable(ctx.sql, grant, ctx.now())) this.#released(grant);
+          return true;
+        }
+        if (mayTake > this.#clock()) continue;
+        const key = `${step}:${ref}`;
+        let more: boolean;
+        try {
+          more =
+            grant !== undefined &&
+            (step === "controls"
+              ? await this.#controls(ctx, peer, grant)
+              : grant.state === "closed"
+                ? false
+                : step === "walk"
+                  ? await this.#page(ctx, peer, grant)
+                  : await this.#events(ctx, peer, grant));
+          this.#backoff.delete(key);
+        } catch (error) {
+          if (step === "controls") throw error;
+          await this.#retryLater(peer, key, error);
+          return true;
+        }
         if (step !== "controls") this.#eventsNext = step === "walk";
         // An independent check may have scheduled fresh work during this request.
         if (this.#work.get(ref) !== todo) return true;
         // Moved behind the others, so grants take turns.
         this.#work.delete(ref);
+        if (step === "walk" && !more) this.#urgent.delete(ref);
         const rest = { ...todo, [step]: more };
         if (rest.controls || rest.walk || rest.events) this.#work.set(ref, rest);
         return true;
@@ -619,6 +809,10 @@ export class PeerPull {
     const landed = await landCurrentPage(ctx, next.grant, next.request, answer.value);
     if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
     if (landed.status === "stale") return false;
+    if (landed.released) {
+      this.#released(grant);
+      return false;
+    }
     const [first] = landed.refused;
     if (first !== undefined) {
       await recordPeerFailure(ctx.sql, peer.instanceId, "schema", ctx.now(), landed.refused.length);
@@ -635,11 +829,14 @@ export class PeerPull {
     if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
     const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
-    if (!(await this.#schedule(ctx, done))) return false;
-    return Object.keys(done?.missing ?? {}).length > 0 || done?.walk != null;
+    // Resolve known changes and missing positions before scheduling another quiet check.
+    if (done?.walk != null || Object.keys(done?.missing ?? {}).length > 0) return true;
+    await this.#schedule(ctx, done);
+    return false;
   }
 
   async #events(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
+    if (!grant.keep_events) return false;
     const request: EventsRequest = {
       type: "EventsRequest",
       protocol: PROTOCOL_VERSION,
@@ -678,7 +875,7 @@ export class PeerPull {
     const after = await takeRefusal(ctx, grant, refusal);
     this.#disposal = true;
     this.#due.set(grant.ref, refusal.status === "pending" ? this.#clock() + 60_000 : 0);
-    if (after === "ask") this.#askedAt = Number.NEGATIVE_INFINITY;
+    if (after === "ask") this.#renewAt = 0;
     if (refusal.status === "invalid") await this.#notKnown(ctx, peer, grant);
     return false;
   }
@@ -722,6 +919,9 @@ export class PeerPull {
     let res: Response;
     let body: Uint8Array;
     let sent: Awaited<ReturnType<typeof signedPeerRequest>>["request"];
+    const flight = new AbortController();
+    if (!control) this.#flight = flight;
+    const timeout = control || this.#urgent.size > 0 ? CONTROL_TIMEOUT_MS : ANSWER_TIMEOUT_MS;
     try {
       ({ response: res, request: sent } = await signedPeerRequest(
         control ? (this.deps.controlFetch ?? this.deps.fetchImpl) : this.deps.fetchImpl,
@@ -729,12 +929,15 @@ export class PeerPull {
         "POST",
         peerRouteUrl(peer, path),
         message,
-        AbortSignal.timeout(control ? CONTROL_TIMEOUT_MS : ANSWER_TIMEOUT_MS),
+        AbortSignal.any([flight.signal, AbortSignal.timeout(timeout)]),
       ));
       body = await readCapped(res, MESSAGE_MAX_BYTES[type]);
     } catch (err) {
       if (err instanceof PeerFault) throw err;
+      if (flight.signal.aborted) throw new Interrupted();
       throw new PeerUnavailable(`it could not be reached: ${String(err)}`);
+    } finally {
+      if (this.#flight === flight) this.#flight = undefined;
     }
     if (paced.includes(res.status)) {
       throw new PeerPaced(`it asked to retry later (${res.status})`, retryAfterOf(res));
@@ -756,6 +959,8 @@ export class PeerPull {
     } catch {
       throw new PeerFault("schema", `the answer at ${path} is not ${FEDERATION_JSON}`);
     }
+    if (res.status === 409 && (type === "GrantsAnswer" || type === "ChecksAnswer"))
+      throw new PeerFault("schema", "a batch request cannot be refused as one grant");
     const parsed = (res.status === 409 ? (GrantRefusal as Schema<Enveloped>) : schema).safeParse(
       value,
     );
@@ -773,7 +978,7 @@ export class PeerPull {
       this.deps.log.warn(
         `${peer.instanceId} answers from a new history: what was read of the one before is deleted and read anew`,
       );
-      this.#askedAt = Number.NEGATIVE_INFINITY;
+      this.#renewAt = 0;
       this.#disposal = true;
     }
     return res.status === 409

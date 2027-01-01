@@ -204,7 +204,9 @@ A source has one origin at a time, either your own collection or one named peer.
 
 The origin also decides who fetches the source and who passes it on. With the command, your instance stops or resumes polling the publisher, including requests already under way, and an approved feed shows as `received` while a peer supplies it. Peers that had the source from you lose it when you hand it over.
 
-What is shown changes later. Records of the previous origin stay until the new one has been read completely, but nothing extends them any more, so they can run out first. If you move from one peer to another, removing the source from the old peer's `receive` hides its records when the service restarts. Expect a gap until the new peer has been read.
+Run `node dist/admin.js received` after the restart. The new peer takes over the display only when every selection for the source has a current grant and a complete read that the subscriber can keep up to date. If `received` reports missing grants or says `waiting for all selected scopes before display`, check the log for refusals. To accept less coverage, narrow `receive` explicitly and restart federation. Check for a known record from the new peer in the read API.
+
+Records from the previous origin remain visible only while they are still permitted and current. Nothing extends their deadlines during the switch, so they can run out first. If you move from one peer to another, removing the source from the old peer's `receive` hides its records when the service restarts. Expect a gap until the new peer has been read.
 
 **The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.
 
@@ -233,9 +235,10 @@ For history, use `conditions.peer_events(now())` and `conditions.peer_event_gaps
 
 ## When a peer falls behind
 
-- **The peer doesn't answer.** The service waits 10 seconds and doubles the wait up to ten minutes. It goes on from the page it had reached. Other peers aren't affected.
+- **The peer doesn't answer.** For a failed renewal or page, the service waits 10 seconds and doubles the wait up to ten minutes before jitter. It resumes from the page it reached. Other selections can continue.
+- **The log reports a deadline or a delay on controls.** The subscriber releases a selection it cannot keep current after one lost answer and tries again in ten minutes. If the peer asks it to delay checks or erasures too long, it suspends the affected grants. Look for `closed (paced)` in `received` and check the peer's limits with its operator.
 - **Records disappear.** A received record lasts only while the publisher's polls of its source carry it. Once the publisher stops reaching its source, a situation, feature or offer without an earlier end of its own lapses after an hour, or two of the source's slowest polling intervals if that is longer. Readings lapse after 30 minutes or two intervals. The publisher's own readers stop showing them at the same time. A poll extends only the kind of record it read. `source polled` in `received` shows the last accepted poll. Contact with the peer alone doesn't extend anything.
-- **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). Missing events don't affect what is shown now.
+- **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). If `received` says `local policy excludes event history`, check permission to retain history under every alias. The service deletes old events and stops fetching them while retention is forbidden. When permission returns it can recover only what the publisher still offers. Current records remain available where permitted.
 - **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them. Records `too large for it to send` exceed 900,000 bytes, and only the publisher can change that. `received` counts both as `not taken`.
 - **The peer doesn't know what it gave out.** It lost the key or the state its page tokens depend on. The service reads the source whole again, and waits longer each time it happens in a row. Tell the peer's operator.
 - **Two installations answer as one peer.** The log says `two installations run as <peer>, and this one is the earlier`. The publisher was restored or moved and its old installation still runs. The service keeps what the newer one sent and refuses the older. Ask the operator to stop it.

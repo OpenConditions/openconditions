@@ -14,7 +14,7 @@ import { PROTOCOL_VERSION } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
-import { readEvents, requestGrants } from "../publish/index.js";
+import { grantsStand, readEvents, requestGrants } from "../publish/index.js";
 import { publicationPermit } from "../publish/permit.js";
 import {
   A,
@@ -444,4 +444,76 @@ it("holds an already prepared journal page when the class is disabled", async ()
   const reactivated = await readOutbox(a.sql, {});
   expect(reactivated).toMatchObject({ orderedItems: [], gap: { reset: true } });
   expect(reactivated.highWaterMark).toBe(disabled.highWaterMark);
+});
+
+it.each(["refusal", "lost refusal", "no request", "released"])(
+  "forgets withdrawn events across renewal and restart (%s)",
+  async (path) => {
+    await write();
+    await a.sql`UPDATE conditions.federation_outbox SET created_at=${clock.now}`;
+    await exchange.ask([history]);
+    await exchange.round();
+    await exchange.controls();
+    const before = await exchange.grant(EVENTS);
+    expect(before.event_version).not.toBeNull();
+    expect(before.control_version).not.toBeNull();
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(1);
+    // The operator still permits retention for an ordinary release.
+    if (path === "released") {
+      await exchange.ask([]);
+      await exchange.ask([history]);
+      expect((await exchange.grant(EVENTS)).event_version).toBe(before.event_version);
+      await exchange.ask([]);
+    }
+    await transition(true);
+    if (path === "refusal") {
+      expect(await exchange.ask([history])).toMatchObject([{ status: "refused" }]);
+      expect(await exchange.grants(true)).toMatchObject([
+        { reason: "withdrawn", event_version: null, control_version: before.control_version },
+      ]);
+    }
+    if (path === "lost refusal") await requestGrants(exchange.publisher, B, [history]);
+    await transition(false);
+    clock.advance(60);
+    exchange = new Exchange(
+      { ...publisherOf(a, clock), offerTo: () => ({ eventWindowSec: 30 }) },
+      receiverOf(b, clock),
+    );
+    if (path === "released") {
+      expect((await exchange.check()).answer.results[0]).toMatchObject({
+        status: "ended",
+        reason: "withdrawn",
+      });
+    }
+    await exchange.ask([history]);
+    expect(await exchange.grant(EVENTS)).toMatchObject({
+      event_version: null,
+      event_ordinal: null,
+      control_version: before.control_version,
+    });
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(0);
+    await exchange.walk(EVENTS);
+    expect((await exchange.events(EVENTS))[0]?.gaps).toContainEqual(
+      expect.objectContaining({ reason: "window" }),
+    );
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`).toHaveLength(0);
+    await poll(a, EVENTS, clock.advance(1), { situations: [closure("fresh", clock.now)] });
+    await exchange.round();
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now}) WHERE record_id LIKE '%:fresh'`,
+    ).toHaveLength(1);
+  },
+);
+
+it("withholds a prepared renewal if retention was withdrawn while it was signed", async () => {
+  await write();
+  await exchange.ask([history]);
+  const answer = await requestGrants(exchange.publisher, B, [history]);
+  const result = answer.results[0];
+  if (!result || !("granted" in result)) throw new Error("grant refused");
+  const valid = () => grantsStand(exchange.publisher, B, [result.granted], { allowPending: true });
+  expect(await valid()).toBe(true);
+  await transition(true);
+  await transition(false);
+  expect(await valid()).toBe(false);
 });

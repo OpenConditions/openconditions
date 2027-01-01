@@ -12,15 +12,17 @@ import {
   LAST_ORDINAL,
   type Place,
 } from "../contract/messages.js";
-import { classesOf } from "../contract/selection.js";
-import { settleAuthority } from "./authority.js";
+import { classesOf, eventClassesOf } from "../contract/selection.js";
+import { closeGrants, settleAuthority } from "./authority.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
   type HeldGrant,
+  lockGrant,
   type ReceiverContext,
   readWhole,
   stillHeld,
   takeEvidence,
+  transferringGrants,
   voidBaseline,
   type WalkState,
 } from "./grants.js";
@@ -33,6 +35,7 @@ import {
   type TakenEvent,
   type TakenItem,
 } from "./items.js";
+import { grantClock, nextCheck } from "./schedule.js";
 
 /**
  * Landing a page of what holds now. The records, the positions that ended and
@@ -49,6 +52,8 @@ const MAX_MISSING = 2000;
 
 export interface PageContext extends ReceiverContext {
   peerVersions: readonly string[];
+  /** A continuous subscription must fit the scheduler before its first display. */
+  scheduled?: boolean;
 }
 
 export type Landed =
@@ -64,6 +69,7 @@ export type Landed =
       withheld: number;
       /** The walk covers everything the grant had when it began. */
       done: boolean;
+      released?: boolean;
     }
   /** The page is not the one waited for any more: it is dropped, and nothing changed. */
   | { status: "stale" }
@@ -413,20 +419,7 @@ export async function landCurrentPage(
       }
     }
     await dropOrphans(tx, ended);
-    const deadline = [
-      held.walk.deadline,
-      ...page.intervals.flatMap((i) => (i.renewals ?? []).map((group) => group.expiresAt)),
-      ...intervals.flatMap(({ items }) =>
-        items.map((item) => item.row["expires_at"] as string | null),
-      ),
-    ]
-      .filter(
-        (at): at is string => typeof at === "string" && Date.parse(at) > Date.parse(receivedAt),
-      )
-      .reduce<string | null>(
-        (first, at) => (first === null || Date.parse(at) < Date.parse(first) ? at : first),
-        null,
-      );
+    let released = false;
     const last = page.intervals.at(-1);
     if (page.done === undefined) {
       const next: WalkState = {
@@ -436,7 +429,6 @@ export async function landCurrentPage(
         startVersion: page.startVersion,
         class: last?.class ?? held.walk.class,
         through: last?.through ?? held.walk.through,
-        deadline,
       };
       await tx`
         UPDATE conditions.peer_grant
@@ -445,11 +437,11 @@ export async function landCurrentPage(
          WHERE ref = ${held.ref}`;
       await takeEvidence(tx, held.ref, page.evidence, false);
     } else {
-      await finishWalk(tx, held, page, page.done, {
+      released = await finishWalk(tx, held, page, page.done, {
+        ctx,
         missing,
         received,
         receivedAt,
-        deadline,
       });
     }
     return {
@@ -459,6 +451,7 @@ export async function landCurrentPage(
       erased: erased.size,
       withheld,
       done: page.done !== undefined,
+      ...(released ? { released } : {}),
     };
   });
   return landing.catch((error: unknown) => {
@@ -482,9 +475,9 @@ async function finishWalk(
     missing: Record<string, number[]>;
     received: number;
     receivedAt: string;
-    deadline: string | null;
+    ctx: PageContext;
   },
-): Promise<void> {
+): Promise<boolean> {
   const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
   if (lost > 0) {
     // Ask for the missing bodies from the last proven base. Until they arrive,
@@ -496,7 +489,7 @@ async function finishWalk(
        WHERE ref = ${held.ref}`;
     await takeEvidence(tx, held.ref, page.evidence, false);
     if (lost > MAX_MISSING) await readWhole(tx, held.ref);
-    return;
+    return false;
   }
   await tx`
     DELETE FROM conditions.peer_mark
@@ -505,14 +498,41 @@ async function finishWalk(
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
-           deadline_at = COALESCE(${state.deadline}::timestamptz, deadline_at),
+           deadline_at = (
+             SELECT min(LEAST(d.valid_until, CASE WHEN m.renewed_version > m.body_version
+                 THEN m.expires_at ELSE COALESCE(d.expires_at, r.expires_at) END))
+               FROM conditions.peer_member m
+               LEFT JOIN conditions.peer_reading d ON m.class='observation' AND d.series=m.item
+                 AND d.version=m.body_version AND d.epoch=peer_grant.epoch
+               LEFT JOIN conditions.peer_record r ON m.class<>'observation' AND r.ref=m.item
+                 AND r.version=m.body_version AND r.epoch=peer_grant.epoch
+              WHERE m.grant_ref=peer_grant.ref AND m.baseline=peer_grant.baseline
+                AND (d.series IS NOT NULL OR r.ref IS NOT NULL)),
            received_version = ${state.received},
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, page.evidence, true);
-  if (held.source_id !== CROWD_SOURCE_ID) {
-    await settleAuthority(tx, held.source_id, state.receivedAt);
+  const transferring =
+    held.source_id === CROWD_SOURCE_ID ? [] : await transferringGrants(tx, held.source_id);
+  const completed =
+    transferring.find((g) => g.ref === held.ref) ??
+    (state.ctx.scheduled ? await lockGrant(tx, held.ref) : undefined);
+  const now = state.ctx.now();
+  const feasible = (grant: HeldGrant) =>
+    nextCheck(grantClock(grant), Date.parse(now)).keepsDeadline;
+  if (completed && !feasible(completed)) {
+    await closeGrants(tx, [held.ref], "released", now);
+    return true;
   }
+  if (
+    transferring.length &&
+    transferring.every(
+      (g) => g.readable && feasible(g) && (g.keep_events || !eventClassesOf(g.selection).length),
+    )
+  ) {
+    await settleAuthority(tx, held.source_id, now);
+  }
+  return false;
 }
 
 /** Has the grant hold the items, writing no row that says so already. */
@@ -744,7 +764,8 @@ export async function landEventsPage(
   return landWithErasures(ctx.sql, async (tx, erasing): Promise<EventsLanded> => {
     const held = await stillHeld(tx, grant, () => ctx.now());
     if (
-      held === undefined ||
+      !held?.keep_events ||
+      eventClassesOf(held.selection).length === 0 ||
       held.event_version !== grant.event_version ||
       held.event_ordinal !== grant.event_ordinal
     ) {

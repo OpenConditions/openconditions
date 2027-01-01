@@ -13,8 +13,10 @@ export {
 export {
   type Configured,
   checksRequest,
+  completeChecks,
   type Due,
   type GrantOutcome,
+  grantsMismatch,
   type HeldGrant,
   heldGrants,
   nextPageRequest,
@@ -22,6 +24,7 @@ export {
   type Reconciled,
   ReplacedInstallation,
   reconcileGrants,
+  suspendPacedGrants,
   takeChecks,
   takeGrants,
   takeHistory,
@@ -33,7 +36,9 @@ export { landPushedPage, PushedPageError, type PushLanded } from "./push.js";
 export {
   backoffSec,
   CONTROL_TIMEOUT_MS,
+  canLand,
   type GrantClock,
+  grantClock,
   MAX_QUIET_SEC,
   MIN_SLOT_SEC,
   nextCheck,

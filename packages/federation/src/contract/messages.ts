@@ -125,6 +125,8 @@ export const MAX_ALIASES = 20;
  */
 export const Grant = z.object({
   ...grantRef,
+  /** Delete retained events from these or earlier generations, even after a lost refusal. */
+  withdrawnThrough: Count.optional(),
   source: SourceId,
   /** The name of the selection granted: the hash of its canonical form. */
   selection: z.string().regex(/^[0-9a-f]{32}$/),
@@ -193,7 +195,11 @@ export const GrantsAnswer = answer("GrantsAnswer", {
     .array(
       z.union([
         z.object({ granted: Grant }),
-        z.object({ refused: z.enum(REFUSALS), detail: z.string().max(500) }),
+        z.object({
+          refused: z.enum(REFUSALS),
+          detail: z.string().max(500),
+          withdrawnThrough: Count.optional(),
+        }),
       ]),
     )
     .max(MAX_SELECTIONS),
@@ -242,6 +248,9 @@ export const Evidence = z.object({
 });
 export type Evidence = z.output<typeof Evidence>;
 
+const distinctGrants = (rows: { grant: string }[]) =>
+  new Set(rows.map((r) => r.grant)).size === rows.length;
+
 export const ChecksRequest = request("ChecksRequest", {
   checks: z
     .array(
@@ -256,7 +265,8 @@ export const ChecksRequest = request("ChecksRequest", {
       }),
     )
     .min(1)
-    .max(MAX_CHECKS),
+    .max(MAX_CHECKS)
+    .refine(distinctGrants, "each grant occurs exactly once"),
 });
 export type ChecksRequest = z.output<typeof ChecksRequest>;
 
@@ -292,7 +302,10 @@ export type CheckResult = z.output<typeof CheckResult>;
 
 export const ChecksAnswer = answer("ChecksAnswer", {
   checkedAt: Instant,
-  results: z.array(CheckResult).max(MAX_CHECKS),
+  results: z
+    .array(CheckResult)
+    .max(MAX_CHECKS)
+    .refine(distinctGrants, "each grant occurs exactly once"),
 });
 export type ChecksAnswer = z.output<typeof ChecksAnswer>;
 

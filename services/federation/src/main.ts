@@ -54,6 +54,7 @@ import { PeerPull } from "./peer-pull.js";
 import { refreshPeers } from "./peering.js";
 import { holdProcessLock } from "./process-lock.js";
 import { offerOf } from "./pull-routes.js";
+import { scheduleDataPull } from "./pull-timer.js";
 import { REGISTRY_RETRY_MS, RegistryDiscovery } from "./registry.js";
 import { build } from "./server.js";
 import { noteSettings } from "./settings-note.js";
@@ -598,27 +599,16 @@ async function boot() {
             coreLog.error(`[federation-api] control check of ${instanceId} failed:`, err),
         },
       );
-      const name = `pull:${instanceId}`;
-      const round = async () => {
-        if (scheduler.isClosed) return;
-        let wait = 60_000;
-        try {
+      pull.deps.wake = scheduleDataPull(
+        scheduler,
+        `pull:${instanceId}`,
+        async () => {
           const peer = [...peers.forExchange("all")].find((p) => p.instanceId === instanceId);
-          if (peer !== undefined) wait = await pull.round(peer);
-        } finally {
-          if (!scheduler.isClosed) {
-            scheduler.after(name, wait, round, {
-              unref: true,
-              onError: (err) =>
-                coreLog.error(`[federation-api] pull of ${instanceId} failed:`, err),
-            });
-          }
-        }
-      };
-      scheduler.after(name, Math.random() * 2000, round, {
-        unref: true,
-        onError: (err) => coreLog.error(`[federation-api] pull of ${instanceId} failed:`, err),
-      });
+          return peer === undefined ? 60_000 : pull.round(peer);
+        },
+        (err) => coreLog.error(`[federation-api] pull of ${instanceId} failed:`, err),
+        Math.random() * 2000,
+      );
     }
 
     // What is hidden for good is deleted a batch at a time, apart from what is landing.

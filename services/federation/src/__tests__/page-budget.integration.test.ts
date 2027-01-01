@@ -10,6 +10,7 @@ import type { PeerPull } from "../peer-pull.js";
 import { situationDraft } from "./ndw-fixtures.js";
 import {
   EVENTS,
+  FLOW,
   introduce,
   Network,
   poll,
@@ -225,3 +226,129 @@ it("releases a selection that cannot survive a single lost check", async () => {
   ).toHaveLength(WALKS);
   expect(b.log.some((line) => line.includes("cannot survive one lost answer"))).toBe(true);
 });
+
+it("suspends coverage when the peer paces controls past the quiet limit", async () => {
+  const pull = b.pull(A);
+  await pull.round(known());
+  expect(await walked()).toBe(WALKS);
+  ahead += 130;
+  pull.deps.controlFetch = async () =>
+    new Response(null, { status: 429, headers: { "retry-after": "600" } });
+  await pull.controlRound(known());
+  expect(await walked()).toBe(0);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})`).toEqual([]);
+  expect(b.log.some((line) => line.includes("control") && line.includes("600"))).toBe(true);
+});
+
+it("releases on a shorter confirmation alone and counts its retry from the release", async () => {
+  const pull = b.pull(A, [{ selection: { source: EVENTS, coverage: { situation: "current" } } }]);
+  await pull.round(known());
+  expect(await walked()).toBe(1);
+  ahead += 700;
+  await a.sql`UPDATE conditions.source_status SET accepted_records_at=${clock.now()}::timestamptz-interval '3550 seconds' WHERE source=${EVENTS}`;
+  asked.length = 0;
+  await pull.round(known());
+  expect(asked.map((e) => e.path)).toEqual(["/peer/checks"]);
+  expect(await walked()).toBe(0);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})`).toEqual([]);
+  ahead += 299;
+  await pull.round(known());
+  expect(asked.some((e) => e.path === "/peer/grants")).toBe(false);
+});
+
+it("checks existing grants and lands changes even when renewal fails", async () => {
+  const wanted = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
+  await b.pull(A, wanted).round(known());
+  ahead += 130;
+  await poll(a, EVENTS, clock.now(), { situations: [situationDraft("after-failure")] });
+  let renewals = 0;
+  net.tamper = async ({ path }) => {
+    if (path === "/peer/grants") {
+      renewals++;
+      throw new Error("renewal answer lost");
+    }
+    return undefined;
+  };
+  const pull = b.pull(A, wanted);
+  const wait = await pull.round(known());
+  expect(renewals).toBe(1);
+  expect(wait).toBeGreaterThan(0);
+  expect(wait).toBeLessThanOrEqual(10_000);
+  expect(
+    await b.sql`SELECT id FROM conditions.peer_situations(${clock.now()}) WHERE id LIKE '%:after-failure'`,
+  ).toHaveLength(1);
+});
+
+it("retries an unpublished selection without reopening a refused product", async () => {
+  await publishCatalogue(a, { [FLOW]: { restricted: true } });
+  const pull = b.pull(A, [
+    { selection: { source: EVENTS, coverage: { feature: "events" } } },
+    { selection: { source: FLOW, coverage: { situation: "current" } } },
+  ]);
+  const send = pull.deps.fetchImpl;
+  const counts: number[] = [];
+  pull.deps.fetchImpl = (input, init) => {
+    if (String(input).endsWith("/peer/grants"))
+      counts.push(JSON.parse(String(init?.body)).selections.length);
+    return send(input, init);
+  };
+  await pull.round(known());
+  ahead += 61;
+  await pull.round(known());
+  expect(counts).toEqual([2, 1]);
+});
+
+it("interrupts a stalled baseline when a control turn discovers a changed sibling", async () => {
+  const pull = b.pull(A);
+  await pull.round(known());
+  ahead += 63;
+  let wake = 0;
+  pull.deps.wake = () => {
+    wake++;
+  };
+  const send = pull.deps.fetchImpl;
+  pull.deps.controlFetch = send;
+  let signal!: () => void;
+  const started = new Promise<void>((resolve) => {
+    signal = resolve;
+  });
+  let aborted = false;
+  let pause = true;
+  pull.deps.fetchImpl = async (input, init) => {
+    if (pause && String(input).endsWith("/peer/current")) {
+      pause = false;
+      signal();
+      await new Promise<void>((resolve) => {
+        const timeout = setTimeout(resolve, 6000);
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timeout);
+            aborted = true;
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      if (aborted) throw new Error("preempted");
+    }
+    return send(input, init);
+  };
+  const data = pull.round(known());
+  await Promise.race([
+    started,
+    data.then(() => {
+      throw new Error("no baseline to interrupt");
+    }),
+  ]);
+  ahead += 67;
+  await poll(a, EVENTS, clock.now(), { situations: [situationDraft("urgent")] });
+  await pull.controlRound(known());
+  await data;
+  expect(wake).toBe(1);
+  expect(aborted).toBe(true);
+  expect(
+    await b.sql`SELECT id FROM conditions.peer_situations(${clock.now()}) WHERE id LIKE '%:urgent'`,
+  ).toHaveLength(1);
+  expect(await failures(b, A)).toEqual([0, 0]);
+}, 20_000);

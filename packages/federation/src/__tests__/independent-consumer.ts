@@ -188,6 +188,14 @@ export class Subscriber {
       answer["origin"] === this.publisher && answer["audience"] === this.self,
       "a message between two other instances",
     );
+    if (answer["type"] === "ChecksAnswer") {
+      const expected = new Set(request["checks"].map((item: Json) => item["grant"]));
+      for (const result of answer["results"])
+        must(expected.delete(result.grant), "unexpected check");
+      must(expected.size === 0, "missing check");
+    }
+    if (answer["type"] === "GrantsAnswer")
+      must(answer["results"].length === request["selections"].length, "incomplete grant answer");
     this.#heed(answer["history"]);
     switch (answer["type"]) {
       case "ProductsPage":
@@ -234,7 +242,7 @@ export class Subscriber {
     g.events = [];
     g.ended.clear();
     delete g.eventsTo;
-    delete g.controlsTo;
+    if (reason !== "withdrawn") delete g.controlsTo;
   }
 
   /** Voids what was read as the present; events and the positions read to stay. */
@@ -251,9 +259,13 @@ export class Subscriber {
   #granted(answer: Json, now: string): void {
     const wanted = new Set<string>();
     for (const [i, selection] of this.selections.entries()) {
-      const granted = answer["results"][i]?.granted;
-      if (granted === undefined) continue;
+      const result = answer["results"][i];
+      const granted = result?.granted;
       const name = selectionName(selection);
+      const old = this.grants.get(name);
+      if (old && old.generation <= (granted ?? result)?.withdrawnThrough)
+        this.#discard(old, "withdrawn");
+      if (granted === undefined) continue;
       must(granted.selection === name && granted.source === selection["source"], "another grant");
       must(ms(granted.expiresAt) > ms(now), "a grant that has run out");
       wanted.add(name);

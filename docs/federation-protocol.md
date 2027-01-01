@@ -201,7 +201,7 @@ A source moves through versions, one for each change its publisher commits. With
 
 ### History
 
-Every answer, refusals included, carries `history` with the `epoch` of the publisher's database history and the instant it `startedAt`. Look at it before anything else in the answer and remember it for each peer.
+Every answer, refusals included, carries `history` with the `epoch` of the publisher's database history and the instant it `startedAt`. First verify the signature and envelope. For a batch, also check that the reply answers the whole request. Then check the history before applying any result and remember it for each peer.
 
 - The same epoch changes nothing.
 - A later `startedAt` under another epoch means that the publisher goes on from a new or an older database. Discard everything you received from it, in one transaction with remembering the new history: records, events, bases and positions, under grants that ended too. The publisher can no longer tell you what was erased of it. Then ask for your grants again and read each source from the beginning.
@@ -239,7 +239,7 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 | `minEvidenceTier` | Weakest crowd evidence. Default `corroborated`.                                                                                |
 | `uses`            | `display`, `alerts` or `routing`. Default `display`.                                                                           |
 
-Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection in the order asked, with a `granted` object or with `refused` and a `detail`. A selection takes at most 4096 bytes as JSON. An answer always has room for all 500 grants a request can ask for.
+Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection in the order asked, with a `granted` object or with `refused` and a `detail`. Check the number and order of decisions and every granted selection before applying any part of the answer. Reject the whole answer if one grant ID names different selections. A selection takes at most 4096 bytes as JSON. An answer always has room for all 500 grants a request can ask for.
 
 A granted object names the selection by its hash. To compute it, sort `kinds` and `properties` and drop duplicates, put `uses` in the order `display`, `alerts`, `routing`, sort the keys of every object, leave out what is absent, write it as JSON without spaces and take the first 32 hexadecimal digits of its SHA-256. The `selections` in [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json) give examples. Refuse an expired grant. Check the source, hash and `uses` against your request. Refuse a mismatch even if the hash is correct.
 
@@ -258,9 +258,13 @@ The answer's `budget` says how many `pages` the publisher serves you in any one 
 | `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading.    |
 | `invalid_selection`     | The selection contradicts itself or the source                                                      |
 
-A grant lasts seven days and asking again extends it. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself by your own current clock, whatever the publisher states and whatever instant one of your readers asks about.
+A grant lasts seven days. Asking again extends it when less than half its lifetime remains. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself by your own current clock, whatever the publisher states and whatever instant one of your readers asks about.
 
 There is one grant for each selection. Its `grant` ID stays the same when it ends and you ask for it again. The `generation` rises then, and whenever the source's rights change. Everything read under another generation is void, except for events and the positions you read events and erasures to, which can stay while the epoch is the same and retention is allowed. A subscriber that restores its database must get fresh grants, read each selection in full and start its history requests again. Keep the erasure digests.
+
+A `granted` object or a refusal can include `withdrawnThrough`, the last generation whose copies the publisher withdrew. Compare it with the generation you held for that selection, even if the grant ended. If yours is at or below it, delete the copies, events, event gaps and event position before using the new grant. Keep erasure digests and continue from the control position while the grant ID and epoch still match. This covers a withdrawal and restoration between checks, even if the refusal never arrived. Reject a new grant whose generation is at or below its own `withdrawnThrough`.
+
+Check your own permission to keep history under every local alias before requesting events and again before storing them. If you lose permission, discard the events, their gaps and the event position. Stop requesting or acknowledging events. You can still read current records where permitted. Once retention is allowed again, start from the history the publisher can still supply.
 
 ### What a subscriber keeps
 
@@ -285,7 +289,7 @@ Apply each answer and the progress it makes in one transaction. In that transact
 
 ### Checks
 
-Send the `base`, and the control and event positions, of each grant. Leave `base` out while the grant has missing positions or a walk is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
+Send the `base` and the control and event positions of each grant. Name each grant once. Before acting on the reply, check that it answers every requested grant exactly once and contains no other grant. Leave `base` out while the grant has missing positions or a walk is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
 
 | `status`    | Meaning and what to do                                                                                                                                                                                             |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -413,7 +417,11 @@ End a grant on your side without waiting for the publisher when you no longer wa
 
 ### When to ask
 
-Do the most urgent thing first: checks that are due, then erasures, then pages of a walk, then events. Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After`, but never wait longer than an hour, and keep sending checks and controls, or an erasure waits with them.
+Batch the checks due for each peer. Check a few seconds after the source's next poll is due and repeat until the poll shows. The reference subscriber schedules ordinary checks 8 seconds to five minutes apart. It retries a lost check after two seconds, then four, then eight. Checks and erasures can proceed during a slow data request. A changed answer wakes the data reader so it can update current records before fetching more history.
+
+Allow time for clock skew, a lost answer and the page that carries the change. Use the earliest deadline of the grant, the selected products and the records you still hold, including records requested by position. Check again when a walk finishes or a check shortens a deadline. The reference subscriber releases a selection it can't keep current and waits ten minutes before asking for it again.
+
+A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour. A delay on pages leaves checks and erasures running. If a delay on controls would take a grant past the five-minute limit or leave too little time to renew its records, the subscriber suspends that grant. It needs a fresh grant and a complete read to resume.
 
 ## 6. The public journal
 

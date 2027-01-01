@@ -1,6 +1,6 @@
 {
-  "id": "36c12337-0c3e-43ce-88a7-b7f358e716fe",
-  "prevId": "b16faf1e-8c3d-41c3-a456-62efb6fbb2f4",
+  "id": "f4509d05-ef82-4d3e-8bd3-f09c05a68ee5",
+  "prevId": "89845380-ec30-4821-81a0-f42831a8d840",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3115,6 +3115,13 @@
           "notNull": true,
           "default": 1
         },
+        "withdrawn_through": {
+          "name": "withdrawn_through",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "since_version": {
           "name": "since_version",
           "type": "bigint",
@@ -4593,6 +4600,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "required_selections": {
+          "name": "required_selections",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "shown_origin": {
           "name": "shown_origin",

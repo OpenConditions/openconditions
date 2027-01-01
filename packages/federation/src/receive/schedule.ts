@@ -10,16 +10,48 @@
 
 import type postgres from "postgres";
 import { closeGrants } from "./authority.js";
-import type { HeldGrant } from "./grants.js";
+import { type HeldGrant, lockGrant } from "./grants.js";
 
-/** Only release the exact grant the completed walk made the deadline known for. */
+type DatedGrant = Pick<
+  HeldGrant,
+  "polled_at" | "cadence_sec" | "deadline_at" | "confirmation_until" | "boundary_at" | "expires_at"
+>;
+
+/** Earliest limit that applies to this selection, including a shorter poll confirmation. */
+export function grantClock(g: DatedGrant): GrantClock {
+  return {
+    polledAt: g.polled_at?.getTime() ?? null,
+    cadenceSec: g.cadence_sec,
+    deadline: Math.min(
+      g.deadline_at?.getTime() ?? Infinity,
+      g.confirmation_until?.getTime() ?? Infinity,
+      g.expires_at.getTime(),
+    ),
+    boundary: g.boundary_at?.getTime() ?? null,
+  };
+}
+
+/** A decision about the old walk or its evidence cannot close a grant repaired in the meantime. */
 export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, now: string) {
-  await sql.begin(async (tx) => {
-    const [held] = await tx`SELECT 1 FROM conditions.peer_grant WHERE ref=${grant.ref}
-   AND grant_id=${grant.grant_id} AND generation=${grant.generation} AND epoch=${grant.epoch}
-   AND state='current' AND deadline_at=${grant.deadline_at} FOR UPDATE`;
-    if (held) await closeGrants(tx, [grant.ref], "released", now);
-  });
+  return sql.begin(async (tx) => {
+    const held = await lockGrant(tx, grant.ref);
+    if (
+      held?.state !== "current" ||
+      held.grant_id !== grant.grant_id ||
+      held.generation !== grant.generation ||
+      held.epoch !== grant.epoch ||
+      held.baseline !== grant.baseline ||
+      held.base !== grant.base ||
+      held.walk?.id !== grant.walk?.id ||
+      held.walk?.page !== grant.walk?.page ||
+      held.polled_at?.getTime() !== grant.polled_at?.getTime() ||
+      held.cadence_sec !== grant.cadence_sec ||
+      grantClock(held).deadline !== grantClock(grant).deadline
+    )
+      return false;
+    await closeGrants(tx, [grant.ref], "released", now);
+    return true;
+  }) as Promise<boolean>;
 }
 
 /** Never more often than this for one grant. */
@@ -65,7 +97,24 @@ const fixedDelay = (o: Overheads) =>
  * missed it and the answer to the second was lost.
  */
 export const worstDelaySec = (slotSec: number, o: Overheads = OVERHEADS): number =>
-  2 * slotSec + fixedDelay(o);
+  // The retry slot also has to fit a two-second retry, a timer tick, one
+  // outstanding page and the changed page itself.
+  slotSec + Math.max(slotSec, 3 + CONTROL_TIMEOUT_MS / 1000 + o.roundTripSec) + fixedDelay(o);
+
+/**
+ * A change behind the last scan must still be covered, even after restart.
+ * Its shorter evidence remains binding for readers and at final admission.
+ * Only the attempt to repair it may run until the grant itself expires.
+ */
+export function canLand(
+  grant: DatedGrant & { walk: { overlap?: true } | null },
+  at: number,
+  o: Overheads = OVERHEADS,
+) {
+  const deadline =
+    grant.walk?.overlap === true ? grant.expires_at.getTime() : grantClock(grant).deadline;
+  return deadline === null || at + 1000 * (o.skewSec + o.serviceSec + o.roundTripSec) < deadline;
+}
 
 export interface GrantClock {
   /** The last poll of the source known here; null when none is. */
@@ -96,14 +145,14 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
     return {
       at: soonest(now + UNPOLLED_SEC * 1000, clock.boundary),
       slotSec: UNPOLLED_SEC,
-      keepsDeadline: true,
+      keepsDeadline: clock.deadline === null || clock.deadline > now,
     };
   }
   const expected = clock.polledAt + (clock.cadenceSec + SETTLE_SEC) * 1000;
   const margin =
-    clock.deadline === null || clock.deadline <= now
+    clock.deadline === null
       ? null
-      : (clock.deadline - clock.polledAt) / 1000 - clock.cadenceSec;
+      : (clock.deadline - Math.max(now, clock.polledAt + clock.cadenceSec * 1000)) / 1000;
   const relaxed = Math.min(MAX_QUIET_SEC, Math.max(15, clock.cadenceSec / 4));
   const slotSec =
     margin === null

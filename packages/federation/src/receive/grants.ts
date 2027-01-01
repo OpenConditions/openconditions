@@ -59,8 +59,8 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
-  /** The earliest deadline stated so far, still to come. */
-  deadline: string | null;
+  /** A change behind the previous scan still needs covering. */
+  overlap?: true;
 }
 
 export interface HeldGrant {
@@ -81,6 +81,7 @@ export interface HeldGrant {
   base_version: number | null;
   boundary_at: Date | null;
   deadline_at: Date | null;
+  confirmation_until: Date | null;
   walk: WalkState | null;
   /** The latest version anything of it was received at. */
   received_version: number;
@@ -90,6 +91,7 @@ export interface HeldGrant {
   polled_at: Date | null;
   cadence_sec: number;
   expires_at: Date;
+  keep_events: boolean;
   event_version: number | null;
   event_ordinal: number | null;
   control_version: number | null;
@@ -106,6 +108,12 @@ const COLUMNS = [
   "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk",
   "received_version::float8 AS received_version, missing, refused",
   "polled_at, cadence_sec, expires_at",
+  `CASE WHEN source_id <> 'crowd' THEN LEAST(
+      CASE WHEN selection->'coverage' ? 'observation' THEN readings_until END,
+      CASE WHEN selection->'coverage' ? 'offer' THEN offers_until END,
+      CASE WHEN selection->'coverage' ?| ARRAY['feature','situation'] THEN records_until END)
+    END AS confirmation_until`,
+  "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
 ].join(", ");
@@ -120,6 +128,21 @@ export async function heldGrants(
     `SELECT ${COLUMNS} FROM conditions.peer_grant
       WHERE origin = $1 ${opts.closed === true ? "" : "AND state <> 'closed'"} ORDER BY ref`,
     [origin],
+  );
+}
+
+/** Recheck every sibling at handover. The choice is already locked across its local aliases. */
+export async function transferringGrants(tx: Tx, sourceId: string) {
+  return tx.unsafe<(HeldGrant & { readable: boolean })[]>(
+    `SELECT ${COLUMNS}, conditions.peer_source_allows(g.source_id, 'read') AS readable
+     FROM conditions.peer_grant g
+      WHERE EXISTS (SELECT FROM conditions.source_authority a
+       JOIN conditions.source_authority s USING (logical_id)
+       WHERE a.source_id=$1 AND a.origin IS NOT NULL AND a.shown_generation<a.generation
+         AND s.source_id=g.source_id AND s.origin=g.origin AND s.generation=g.authority_generation
+         AND g.selection_hash=ANY(s.required_selections))
+      ORDER BY ref`,
+    [sourceId],
   );
 }
 
@@ -192,7 +215,7 @@ export async function stillHeld(
  */
 export async function voidBaseline(
   tx: Tx,
-  ref: number,
+  ref: number | number[],
   reason: string,
   refused = 0,
 ): Promise<void> {
@@ -202,7 +225,7 @@ export async function voidBaseline(
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
            polled_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
-     WHERE ref = ${ref} AND state <> 'closed'`;
+     WHERE ref = ANY(${typeof ref === "number" ? [ref] : ref}::bigint[]) AND state <> 'closed'`;
 }
 
 /** An answer of an installation that another one of the same instance has replaced. */
@@ -260,6 +283,65 @@ export async function takeHistory(
 const lockPeer = (tx: Tx, origin: string) =>
   tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer_grant:${origin}`}, 0))`;
 
+/** The configured selection set, including unsupported or refused products, fences an explicit switch. */
+async function requireSelections(tx: Tx, origin: string, wanted: readonly WantedSource[]) {
+  const scopes = wanted.map(({ selection }) => ({
+    source: selection.source,
+    hash: selectionHash(selection),
+  }));
+  const changed = await tx<{ source_id: string }[]>`
+    WITH wanted AS (
+      SELECT source, array_agg(DISTINCT hash ORDER BY hash) AS hashes
+      FROM jsonb_to_recordset(${JSON.stringify(scopes)}::text::jsonb) AS w(source text, hash text)
+      GROUP BY source
+    ), required AS (
+      SELECT a.source_id, COALESCE(w.hashes, '{}'::text[]) AS hashes
+      FROM conditions.source_authority a LEFT JOIN wanted w ON w.source = a.source_id
+      WHERE a.origin = ${origin} AND a.shown_generation < a.generation
+    )
+    UPDATE conditions.source_authority a SET required_selections = r.hashes
+      FROM required r WHERE a.source_id = r.source_id AND a.required_selections <> r.hashes
+      RETURNING a.source_id`;
+  // A narrower configuration may leave only already completed grants. Require
+  // a fresh walk so the next check can finish the handover under that choice.
+  if (changed.length === 0) return;
+  const rows = await tx<{ ref: number }[]>`
+    SELECT g.ref::float8 AS ref FROM conditions.peer_grant g
+    JOIN conditions.source_authority a ON a.source_id=g.source_id AND a.origin=g.origin
+      AND a.generation=g.authority_generation
+    WHERE g.origin=${origin} AND g.state='current'
+      AND g.source_id=ANY(${changed.map((r) => r.source_id)}::text[])
+    ORDER BY g.ref FOR UPDATE OF g`;
+  if (rows.length)
+    await voidBaseline(
+      tx,
+      rows.map((r) => r.ref),
+      "selection",
+    );
+}
+
+/** Stop serving grants whose next control request has to wait past its safe limit. */
+export async function suspendPacedGrants(
+  sql: postgres.Sql,
+  origin: string,
+  refs: readonly number[],
+  now: string,
+) {
+  if (!refs.length) return;
+  await sql.begin(async (tx) => {
+    await lockPeer(tx, origin);
+    const rows = await tx<{ ref: number }[]>`
+      SELECT ref::float8 AS ref FROM conditions.peer_grant
+      WHERE origin=${origin} AND state<>'closed' AND ref=ANY(${[...refs]}::bigint[]) ORDER BY ref FOR UPDATE`;
+    await closeGrants(
+      tx,
+      rows.map((row) => row.ref),
+      "paced",
+      now,
+    );
+  });
+}
+
 /** What an instance asks a peer for of one source, with the ids it is known by here. */
 export interface WantedSource {
   selection: Selection;
@@ -305,6 +387,7 @@ export async function reconcileGrants(
     })),
   );
   return sql.begin(async (tx) => {
+    for (const [origin, selections] of configured) await requireSelections(tx, origin, selections);
     const close = async (where: postgres.PendingQuery<postgres.Row[]>, reason: string) => {
       const rows = await tx<{ ref: string }[]>`
         SELECT g.ref::text AS ref FROM conditions.peer_grant g WHERE ${where} ORDER BY g.ref FOR UPDATE`;
@@ -335,7 +418,7 @@ export async function reconcileGrants(
 }
 
 /** What is wrong with a grant as the answer to what was asked; undefined when nothing is. */
-function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): string | undefined {
+function mismatchOf(now: string, selection: Selection, grant: Grant): string | undefined {
   if (grant.source !== selection.source) return `the grant is of ${grant.source}`;
   if (grant.selection !== selectionHash(selection)) {
     return "the grant selects something else than was asked for";
@@ -343,8 +426,43 @@ function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): s
   if (jcs(grant.uses) !== jcs(Selection.parse(selection).uses ?? ["display"])) {
     return "the grant names different uses than were requested";
   }
-  if (Date.parse(grant.expiresAt) <= Date.parse(ctx.now())) return "the grant has run out";
+  if (Date.parse(grant.expiresAt) <= Date.parse(now)) return "the grant has run out";
   return undefined;
+}
+
+/** Validate the entire batch before a refusal, renewal or new history can have any effect. */
+export function grantsMismatch(
+  wanted: readonly WantedSource[],
+  answer: GrantsAnswer,
+  now: string,
+): string | undefined {
+  if (wanted.length !== answer.results.length)
+    return "a grant decision is required for every selection";
+  const ids = new Map<string, string>();
+  for (const [i, { selection }] of wanted.entries()) {
+    const result = answer.results[i];
+    if (!result || "refused" in result) continue;
+    const grant = result.granted;
+    const wrong = mismatchOf(now, selection, grant);
+    if (wrong) return wrong;
+    if (grant.generation <= (grant.withdrawnThrough ?? 0)) return "the grant was withdrawn";
+    const prior = ids.get(grant.grant);
+    if (prior !== undefined && prior !== grant.selection) return "one grant names two selections";
+    ids.set(grant.grant, grant.selection);
+  }
+  return undefined;
+}
+
+export function completeChecks(
+  asked: readonly Pick<HeldGrant, "grant_id">[],
+  answer: ChecksAnswer,
+): boolean {
+  const expected = new Set(asked.map((g) => g.grant_id));
+  return (
+    answer.results.length === asked.length &&
+    answer.results.every((r) => expected.delete(r.grant)) &&
+    expected.size === 0
+  );
 }
 
 /**
@@ -362,8 +480,18 @@ export async function takeGrants(
   wanted: readonly WantedSource[],
   answer: GrantsAnswer,
   requestedAtRevision?: number,
+  // A local retry delay can leave a refused selection out of this request.
+  configured: readonly WantedSource[] = wanted,
 ): Promise<GrantOutcome[]> {
   const now = ctx.now();
+  const wrong = grantsMismatch(wanted, answer, now);
+  if (wrong)
+    return wanted.map(({ selection }) => ({
+      source: selection.source,
+      selectionHash: selectionHash(selection),
+      status: "malformed",
+      detail: wrong,
+    }));
   return ctx.sql.begin(async (tx) => {
     const revision = await lockInstanceRevision(tx);
     if (
@@ -385,27 +513,31 @@ export async function takeGrants(
     for (const [i, { selection, aliases = [] }] of wanted.entries()) {
       const named = { source: selection.source, selectionHash: selectionHash(selection) };
       const result = answer.results[i];
-      if (result === undefined || "refused" in result) {
-        outcomes.push(
-          result === undefined
-            ? { ...named, status: "malformed", detail: "the peer left the selection unanswered" }
-            : { ...named, status: "refused", reason: result.refused, detail: result.detail },
-        );
+      if (!result) throw new TypeError("missing grant decision");
+      const row = held.get(named.selectionHash);
+      const withdrawn =
+        "granted" in result ? result.granted.withdrawnThrough : result.withdrawnThrough;
+      if (row && withdrawn !== undefined && row.generation <= withdrawn) {
+        await closeGrants(tx, [row.ref], "withdrawn", now);
+        row.reason = "withdrawn";
+        row.state = "closed";
+      }
+      if ("refused" in result) {
+        outcomes.push({
+          ...named,
+          status: "refused",
+          reason: result.refused,
+          detail: result.detail,
+        });
         continue;
       }
       const grant = result.granted;
-      const wrong = mismatchOf(ctx, selection, grant);
-      if (wrong !== undefined) {
-        outcomes.push({ ...named, status: "malformed", detail: wrong });
-        continue;
-      }
       const claim = await claimSource(
         tx,
         origin,
         [selection.source, ...aliases.filter((id) => id !== selection.source)],
         now,
       );
-      const row = held.get(named.selectionHash);
       if (!claim.ok) {
         // One that still stands is what is shown until the origin chosen since was read whole.
         if (row !== undefined) kept.add(row.ref);
@@ -435,6 +567,7 @@ export async function takeGrants(
       "not_granted",
       now,
     );
+    await requireSelections(tx, origin, configured);
     return outcomes;
   }) as Promise<GrantOutcome[]>;
 }
@@ -481,11 +614,12 @@ async function beginGrant(
   now: string,
   before: HeldGrant | undefined,
 ): Promise<Taken> {
-  if (before !== undefined && before.epoch !== grant.epoch)
+  if (before !== undefined && (before.epoch !== grant.epoch || before.grant_id !== grant.grant))
     await closeGrants(tx, [before.ref], "restored", now);
   const emptied =
     before !== undefined &&
     (before.epoch !== grant.epoch ||
+      before.grant_id !== grant.grant ||
       (PURGED_REASONS as readonly (string | null)[]).includes(before.reason));
   if (emptied) {
     for (const table of ["peer_event", "peer_event_gap", "peer_mark"]) {
@@ -521,7 +655,6 @@ const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkSta
   startVersion: null,
   class: null,
   through: 0,
-  deadline: null,
 });
 
 /** Has a grant read whole again, what it holds shown meanwhile: every stretch of it is compared as it comes. */
@@ -603,7 +736,9 @@ export function checksRequest(
         epoch: g.epoch,
         ...(g.base === null || lacking(g) ? {} : { base: g.base }),
         ...(controls === undefined ? {} : { controls }),
-        ...(eventClassesOf(g.selection).length === 0 || events === undefined ? {} : { events }),
+        ...(!g.keep_events || eventClassesOf(g.selection).length === 0 || events === undefined
+          ? {}
+          : { events }),
       };
     }),
   };
@@ -726,11 +861,13 @@ export async function takeChecks(
   asked: readonly HeldGrant[],
   answer: ChecksAnswer,
 ): Promise<Due[]> {
+  if (!completeChecks(asked, answer))
+    throw new TypeError("expected one check result for every grant");
   const due: Due[] = [];
   const byGrant = new Map(answer.results.map((result) => [result.grant, result]));
   for (const grant of asked) {
     const result = byGrant.get(grant.grant_id);
-    if (result === undefined) continue;
+    if (!result) throw new TypeError("missing check result");
     const todo: Due = {
       ref: grant.ref,
       controls: result.controls,
@@ -762,6 +899,7 @@ export async function takeChecks(
         todo.events = false;
         return;
       }
+      todo.events &&= held.keep_events && eventClassesOf(held.selection).length > 0;
       if (result.status === "changed" || lacking(held)) {
         await takeEvidence(tx, held.ref, result.evidence, false);
         todo.walk = true;
