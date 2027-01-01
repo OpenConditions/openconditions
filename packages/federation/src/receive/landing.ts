@@ -462,8 +462,7 @@ export async function landCurrentPage(
       const whole = { ...newWalk(null, receivedAt), overlapSince: held.walk.overlapSince };
       await tx`
         UPDATE conditions.peer_grant
-           SET walk = ${tx.json(whole as never)}, missing = '{}',
-               received_version = ${received}, answered_at = ${receivedAt}
+           SET walk = ${tx.json(whole as never)}, missing = '{}', received_version = ${received}
          WHERE ref = ${held.ref}`;
       await takeEvidence(tx, held.ref, evidence, false);
     } else if (page.done === undefined) {
@@ -490,7 +489,7 @@ export async function landCurrentPage(
       await tx`
         UPDATE conditions.peer_grant
            SET walk = ${tx.json(next as never)}, missing = ${tx.json(missing)},
-               received_version = ${received}, answered_at = ${receivedAt}
+               received_version = ${received}
          WHERE ref = ${held.ref}`;
       await takeEvidence(tx, held.ref, evidence, false);
     } else {
@@ -549,7 +548,7 @@ async function finishWalk(
     await tx`
       UPDATE conditions.peer_grant
          SET walk = ${retry === null ? null : tx.json(retry as never)}, missing = ${tx.json(state.missing)},
-             received_version = ${state.received}, answered_at = ${state.receivedAt}
+             received_version = ${state.received}
        WHERE ref = ${held.ref}`;
     await takeEvidence(tx, held.ref, state.evidence, false);
     return false;
@@ -564,7 +563,7 @@ async function finishWalk(
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            received_version = ${state.received},
-           missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
+           missing = '{}', refused = 0, walked_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, state.evidence, true);
   const now = state.ctx.now();

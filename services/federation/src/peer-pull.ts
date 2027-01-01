@@ -224,7 +224,6 @@ export class PeerPull {
   #suspendedUntil = 0;
   readonly #retryAt = new Map<string, number>();
   readonly #backoff = new Map<string, { at: number; failures: number; delivery?: DeliveryDelay }>();
-  readonly #lastChecked = new Map<number, number>();
   readonly #urgent = new Set<number>();
   #flight: AbortController | undefined;
   #wake = false;
@@ -359,7 +358,6 @@ export class PeerPull {
             this.#due.delete(ref);
             this.#work.delete(ref);
             this.#invalid.delete(ref);
-            this.#lastChecked.delete(ref);
             this.#urgent.delete(ref);
             this.#backoff.delete(`walk:${ref}`);
             this.#backoff.delete(`events:${ref}`);
@@ -377,30 +375,28 @@ export class PeerPull {
       this.#controlFailures++;
       this.#controlRetry =
         this.#clock() + (retry || Math.min(8, 2 ** this.#controlFailures)) * 1000;
-      if (retry || this.#lastChecked.size) {
-        const held = await heldGrants(sql, peer.instanceId);
-        const suspended = held.filter(
-          (g) =>
-            this.#controlRetry + CONTROL_TIMEOUT_MS >
-            (this.#lastChecked.get(g.ref) ?? this.#clock()) + MAX_QUIET_SEC * 1000,
-        );
-        if (retry >= MAX_QUIET_SEC) this.#suspendedUntil = this.#controlRetry;
-        if (suspended.length) {
-          this.#renewAt = this.#controlRetry;
-          for (const grant of suspended) {
-            this.#retryAt.set(grant.selection_hash, this.#controlRetry);
-            this.#cancelData(grant.ref);
-          }
-          await suspendPacedGrants(
-            sql,
-            peer.instanceId,
-            suspended.map((g) => g.ref),
-            this.deps.now(),
-          );
-          this.deps.log.warn(
-            `Suspended ${suspended.length} grants of ${peer.instanceId} while controls must wait ${retry || 8} seconds`,
-          );
+      if (retry >= MAX_QUIET_SEC) this.#suspendedUntil = this.#controlRetry;
+      // The last answer may be one an earlier process had. A grant without any
+      // since it was taken shows nothing, so its time only begins now.
+      const unanswered = this.#controlRetry + CONTROL_TIMEOUT_MS - MAX_QUIET_SEC * 1000;
+      const suspended = (await heldGrants(sql, peer.instanceId)).filter(
+        (g) => (g.checked_at?.getTime() ?? this.#clock()) < unanswered,
+      );
+      if (suspended.length) {
+        this.#renewAt = this.#controlRetry;
+        for (const grant of suspended) {
+          this.#retryAt.set(grant.selection_hash, this.#controlRetry);
+          this.#cancelData(grant.ref);
         }
+        await suspendPacedGrants(
+          sql,
+          peer.instanceId,
+          suspended.map((g) => g.ref),
+          this.deps.now(),
+        );
+        this.deps.log.warn(
+          `Suspended ${suspended.length} grants of ${peer.instanceId} while controls must wait ${retry || 8} seconds`,
+        );
       }
       if (error instanceof PeerUnavailable)
         await recordAvailability(sql, peer.instanceId, false, this.deps.now());
@@ -605,7 +601,6 @@ export class PeerPull {
       ]),
     );
     for (const grant of grants) {
-      this.#lastChecked.set(grant.ref, this.#clock());
       const current = held.get(grant.ref);
       const result = results.get(grant.grant_id);
       if (

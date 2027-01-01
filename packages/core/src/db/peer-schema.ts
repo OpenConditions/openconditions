@@ -273,9 +273,9 @@ export const peerGrant = conditionsSchema.table(
     controlsPending: boolean("controls_pending").default(false),
     /** Fences data and older control requests even after the backlog drains. */
     controlRevision: bigint("control_revision", { mode: "number" }).notNull().default(0),
-    /** When the last walk finished and when the publisher last answered for the grant. */
     walkedAt: tstz("walked_at"),
-    answeredAt: tstz("answered_at"),
+    /** When the publisher last answered a check: how long the grant still stands without another. */
+    checkedAt: tstz("checked_at"),
     createdAt: tstz("created_at").notNull().defaultNow(),
     closedAt: tstz("closed_at"),
   },

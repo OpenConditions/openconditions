@@ -444,7 +444,7 @@ If a source is late or you were away, each record still ends at its own deadline
 
 The reference subscriber releases a selection it can't keep current. It does so when even a poll on time would renew a record too late to survive one lost answer, or when the source hasn't confirmed the whole selection and that limit is about to pass. It waits ten minutes before asking for the selection again.
 
-A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour. A delay on pages leaves checks and erasures running. If a delay on controls would take a grant past the five-minute limit, the subscriber suspends that grant. It needs a fresh grant and a complete read to resume.
+A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour. A delay on pages leaves checks and erasures running. If checks fail or a delay on controls would leave a grant without an answer for more than five minutes, the subscriber suspends that grant. The limit counts from the last answered check, including one from before a restart. The grant needs to be asked for again, checked and read completely to resume.
 
 ## 6. The public journal
 

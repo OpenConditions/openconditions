@@ -626,6 +626,83 @@ it("suspends coverage when the peer paces controls past the quiet limit", async 
   expect(b.log.some((line) => line.includes("control") && line.includes("600"))).toBe(true);
 });
 
+describe("without an answer to its checks", () => {
+  const wanted = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
+  const visible = async () =>
+    (await b.sql`SELECT id FROM conditions.peer_situations(${clock.now()})`).length;
+  const reasons = () => b.sql`SELECT state, reason FROM conditions.peer_grant`;
+
+  beforeEach(async () => {
+    startAt = Date.now();
+    const pull = b.pull(A, wanted);
+    ahead += (await pull.round(known())) / 1000;
+    expect(ahead).toBeGreaterThan(100);
+  });
+
+  it.each([
+    { process: "kept running", restarts: [] },
+    { process: "restarted before the outage", restarts: [0] },
+    { process: "restarted during it", restarts: [0, 200] },
+  ])("hides a selection five minutes after the last one, its process $process", async (run) => {
+    let pull = b.pull(A, wanted);
+    await b.settle(A, pull);
+    const checked = ahead;
+    ahead += 8;
+    net.tamper = async () => {
+      throw new Error("connection refused");
+    };
+    const restarts = [...run.restarts];
+    while (ahead < checked + 300) {
+      if (ahead - checked >= (restarts[0] ?? Infinity)) {
+        restarts.shift();
+        pull = b.pull(A, wanted);
+      }
+      const wait = (await pull.round(known())) / 1000;
+      // The last retry that could still answer in time is 10 seconds before.
+      if (ahead < checked + 288) expect(await visible(), `${ahead - checked} s`).toBe(2);
+      ahead += wait;
+    }
+    expect(restarts).toEqual([]);
+    expect(await visible()).toBe(0);
+    expect(await reasons()).toEqual([{ state: "closed", reason: "paced" }]);
+
+    // It takes a new grant, a check and everything read again.
+    net.tamper = async ({ path, status }) => {
+      asked.push({ path, status });
+      return undefined;
+    };
+    asked.length = 0;
+    await b.settle(A, b.pull(A, wanted));
+    expect(asked.map((e) => e.path)).toEqual(["/peer/grants", "/peer/checks", "/peer/current"]);
+    expect(await visible()).toBe(2);
+  });
+
+  it("gives a process that was away longer than that no time of its own", async () => {
+    ahead += 300;
+    expect(await visible()).toBe(2);
+    const pull = b.pull(A, wanted);
+    pull.deps.controlFetch = async () => {
+      throw new Error("connection refused");
+    };
+    await pull.controlRound(known());
+    expect(await visible()).toBe(0);
+  });
+
+  it.each([
+    { status: 503, retry: "10", left: 2 },
+    { status: 429, retry: "600", left: 0 },
+  ])(
+    "keeps a restarted reader to a $status for $retry seconds",
+    async ({ status, retry, left }) => {
+      const pull = b.pull(A, wanted);
+      pull.deps.controlFetch = async () =>
+        new Response(null, { status, headers: { "retry-after": retry } });
+      await pull.controlRound(known());
+      expect(await visible()).toBe(left);
+    },
+  );
+});
+
 it("keeps retained events hidden through a short controls retry and a restart while a sibling lands", async () => {
   const history = { selection: { source: EVENTS, coverage: { situation: "events" as const } } };
   const visible = () =>

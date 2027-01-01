@@ -110,7 +110,8 @@ export interface HeldGrant {
   controls_pending: boolean | null;
   control_revision: number;
   walked_at: Date | null;
-  answered_at: Date | null;
+  /** When its publisher last answered a check of it; null until the first since it was taken. */
+  checked_at: Date | null;
   closed_at: Date | null;
 }
 
@@ -139,7 +140,7 @@ const columns = (now: `$${number}`) =>
     "history_revision::float8 AS history_revision, dependency_revision::float8 AS dependency_revision",
     "event_version::float8 AS event_version, event_ordinal",
     "control_version::float8 AS control_version, control_ordinal, controls_pending",
-    "control_revision::float8 AS control_revision, walked_at, answered_at, closed_at",
+    "control_revision::float8 AS control_revision, walked_at, checked_at, closed_at",
   ].join(", ");
 
 /**
@@ -673,7 +674,7 @@ async function beginGrant(
                                     SELECT FROM conditions.peer_event e WHERE e.grant_ref = held.ref
                                       AND e.history_revision = held.history_revision))
                                     THEN NULL ELSE false END,
-          expires_at = excluded.expires_at, state = 'pending', closed_at = NULL
+          expires_at = excluded.expires_at, state = 'pending', closed_at = NULL, checked_at = NULL
     RETURNING ref::text AS ref`;
   const ref = Number(row?.ref);
   if (before !== undefined) await voidBaseline(tx, ref, "replaced");
@@ -929,6 +930,11 @@ export async function takeChecks(
       const held = active
         ? await stillHeld(tx, grant, () => ctx.now(), { checking: true })
         : await lockGrant(tx, grant.ref);
+      // How long the grant stands without another answer, also across a restart.
+      await tx`
+        UPDATE conditions.peer_grant SET checked_at = ${now}
+         WHERE ref = ${grant.ref} AND grant_id = ${grant.grant_id}
+           AND generation = ${grant.generation} AND epoch = ${grant.epoch}`;
       // Erasures outlive a baseline and a generation. Fence even a check
       // crossing a release. Only a final control page can clear a backlog.
       if (result.controls) {
