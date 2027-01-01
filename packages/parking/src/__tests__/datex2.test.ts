@@ -138,6 +138,7 @@ describe("datex2", () => {
             components: [
               {
                 type: "parking_time",
+                unit: "h",
                 price: { amount: "1.00", currency: "EUR" },
                 stepSize: 3600,
               },
@@ -181,6 +182,7 @@ describe("datex2", () => {
             components: [
               {
                 type: "parking_time",
+                unit: "h",
                 price: { amount: "5.00", currency: "EUR" },
                 stepSize: 1800,
               },

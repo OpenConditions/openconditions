@@ -806,6 +806,7 @@ export function rateDraft(
         components: [
           {
             type: row.component ?? "flat",
+            ...(row.component === "parking_time" ? { unit: "h" } : {}),
             price: { amount: money(row.amount), currency: input.currency },
             ...(step !== undefined && Number.isSafeInteger(step) && step > 0
               ? { stepSize: step }

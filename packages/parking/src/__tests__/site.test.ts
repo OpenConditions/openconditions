@@ -387,7 +387,12 @@ describe("rateDraft", () => {
     expect(rate["elements"]).toEqual([
       {
         components: [
-          { type: "parking_time", price: { amount: "0.50", currency: "CHF" }, stepSize: 360 },
+          {
+            type: "parking_time",
+            unit: "h",
+            price: { amount: "0.50", currency: "CHF" },
+            stepSize: 360,
+          },
         ],
         restrictions: {
           minDuration: { value: 0, unit: "min" },
@@ -396,7 +401,12 @@ describe("rateDraft", () => {
       },
       {
         components: [
-          { type: "parking_time", price: { amount: "0.7143", currency: "CHF" }, stepSize: 420 },
+          {
+            type: "parking_time",
+            unit: "h",
+            price: { amount: "0.7143", currency: "CHF" },
+            stepSize: 420,
+          },
         ],
       },
       {
@@ -431,7 +441,11 @@ describe("rateDraft", () => {
       fetchedAt: FETCHED,
     })!;
     expect(rate["elements"]).toEqual([
-      { components: [{ type: "parking_time", price: { amount: "2.00", currency: "EUR" } }] },
+      {
+        components: [
+          { type: "parking_time", unit: "h", price: { amount: "2.00", currency: "EUR" } },
+        ],
+      },
     ]);
     expect(sealFailures([rate])).toEqual([]);
   });
