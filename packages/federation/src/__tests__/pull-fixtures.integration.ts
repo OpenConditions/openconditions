@@ -35,6 +35,7 @@ import {
   GrantsAnswer,
   type History,
   PROTOCOL_VERSION,
+  ProductsPage,
   type Selection,
 } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
@@ -47,6 +48,7 @@ import {
   readControls,
   readCurrentPage,
   readEvents,
+  readProducts,
   requestGrants,
 } from "../publish/index.js";
 import {
@@ -369,23 +371,50 @@ export interface Walked {
   refusal?: GrantRefusal;
 }
 
+/** A request and what was answered, as their JSON went over the wire. */
+export interface Said {
+  request: Rec;
+  status: 200 | 409;
+  answer: Rec;
+}
+
 /** One subscriber's side of an exchange with one publisher. */
 export class Exchange {
+  /** Everything said so far, in order. */
+  readonly said: Said[] = [];
+
   constructor(
     readonly publisher: PublisherContext,
     readonly receiver: PageContext,
   ) {}
 
+  #heardOf(request: unknown, answer: unknown, status: 200 | 409 = 200): void {
+    this.said.push(JSON.parse(JSON.stringify({ request, status, answer })) as Said);
+  }
+
+  #request<T extends string, S extends object>(type: T, rest: S) {
+    return {
+      type,
+      protocol: PROTOCOL_VERSION,
+      origin: this.publisher.origin,
+      audience: this.receiver.localInstanceId,
+      ...rest,
+    };
+  }
+
+  /** Lists what the publisher offers. */
+  async products(): Promise<ProductsPage> {
+    const read = await readProducts(this.publisher, this.receiver.localInstanceId, undefined);
+    this.#heardOf(this.#request("ProductsRequest", {}), read);
+    return this.heard(wire(ProductsPage, read));
+  }
+
   async ask(wanted: readonly (Selection | WantedSource)[]): Promise<GrantOutcome[]> {
     const asked = wanted.map((w) => ("selection" in w ? w : { selection: w }));
-    const answer = wire(
-      GrantsAnswer,
-      await requestGrants(
-        this.publisher,
-        this.receiver.localInstanceId,
-        asked.map((w) => w.selection),
-      ),
-    );
+    const selections = asked.map((w) => w.selection);
+    const read = await requestGrants(this.publisher, this.receiver.localInstanceId, selections);
+    this.#heardOf(this.#request("GrantsRequest", { selections }), read);
+    const answer = wire(GrantsAnswer, read);
     await this.heard(answer);
     return takeGrants(this.receiver, this.publisher.origin, asked, answer);
   }
@@ -422,10 +451,9 @@ export class Exchange {
   async check(): Promise<{ answer: ChecksAnswer; due: Due[] }> {
     const held = await this.grants(true);
     const request = wire(ChecksRequest, checksRequest(this.receiver, this.publisher.origin, held));
-    const answer = wire(
-      ChecksAnswer,
-      await readChecks(this.publisher, this.receiver.localInstanceId, request),
-    );
+    const read = await readChecks(this.publisher, this.receiver.localInstanceId, request);
+    this.#heardOf(request, read);
+    const answer = wire(ChecksAnswer, read);
     await this.heard(answer);
     return { answer, due: await takeChecks(this.receiver, held, answer) };
   }
@@ -444,6 +472,8 @@ export class Exchange {
       request,
       budget,
     );
+    if (read.ok) this.#heardOf(request, read.value.page);
+    else this.#heardOf(request, read.refusal, 409);
     return {
       held: next.grant,
       request,
@@ -486,6 +516,8 @@ export class Exchange {
       if (sourceId !== undefined && held.source_id !== sourceId) continue;
       const request = wire(ControlsRequest, controlsRequest(this.receiver, held));
       const read = await readControls(this.publisher, this.receiver.localInstanceId, request);
+      if (read.ok) this.#heardOf(request, read.value);
+      else this.#heardOf(request, read.refusal, 409);
       const answer = await this.answered(held, ControlsPage, read);
       // One the publisher has forgotten, or whose history it has no more, is told of nothing.
       if (!answer.ok) continue;
@@ -500,23 +532,21 @@ export class Exchange {
     const pages: EventsPage[] = [];
     for (let i = 0; i < 100; i += 1) {
       const held = await this.grant(sourceId);
-      const request = {
-        type: "EventsRequest" as const,
-        protocol: PROTOCOL_VERSION,
-        origin: held.origin,
-        audience: this.receiver.localInstanceId,
+      const request = this.#request("EventsRequest", {
         grant: held.grant_id,
         generation: held.generation,
         epoch: held.epoch,
         ...(held.event_version === null || held.event_ordinal === null
           ? {}
           : { after: { version: held.event_version, ordinal: held.event_ordinal } }),
-      };
+      });
       const read = await readEvents(
         this.publisher,
         this.receiver.localInstanceId,
         request as never,
       );
+      if (read.ok) this.#heardOf(request, read.value);
+      else this.#heardOf(request, read.refusal, 409);
       const answer = await this.answered(held, EventsPage, read);
       if (!answer.ok) throw new Error(JSON.stringify(answer.refusal));
       const page = answer.value;
