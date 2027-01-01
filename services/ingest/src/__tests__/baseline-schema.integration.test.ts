@@ -195,6 +195,7 @@ const COLUMN_ORDER: Record<string, string[]> = {
     "contributor_receipt_ids",
     "bins",
     "counts",
+    "location_hash",
   ],
   observation_latest: [
     "series_id",

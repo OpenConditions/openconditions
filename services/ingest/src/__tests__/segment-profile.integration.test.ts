@@ -1,6 +1,8 @@
-import { SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
+import { productionRegistry } from "@openconditions/model-registry";
+import { rollupObservations, SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deriveBaselines } from "../pipeline/baseline-derive.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { bindSite, seedSpeedHour, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
@@ -212,4 +214,60 @@ it("does not move the old weekly speeds when a sensor changes location", async (
     WHERE l.subject_key=ss.subject_key AND ss.segment_id='123:f'`;
   await deriveSegmentProfiles(sql, () => now, { minSamples: 5 });
   expect(await sql`SELECT * FROM conditions.segment_profile WHERE segment_id='123:f'`).toEqual([]);
+});
+
+it("trains only on the current location, independent of delivery order and corrections", async () => {
+  const hour = 3_600_000;
+  const start = Math.floor(Date.now() / hour) * hour - 11 * hour;
+  const at = (h: number, second = 0) => new Date(start + h * hour + second * 1000).toISOString();
+  const a = { type: "Point" as const, coordinates: [5, 52] };
+  const b = { type: "Point" as const, coordinates: [6, 52] };
+  const cases = ["mixed", "reverse", "corrected", "return"] as const;
+  for (const [i, site] of cases.entries()) {
+    const segmentId = `${201 + i}:f`;
+    await seedChain({ wayId: 201 + i, segmentId, region: "nl" });
+    const samples = (h: number, geometry: typeof a, speed: number) =>
+      Array.from({ length: 30 }, (_, n) => ({ site, geometry, speed, at: at(h, n) }));
+    const first = samples(0, a, 100);
+    const latest = { site, at: at(1, 1800), geometry: b, speed: 40 };
+    const acquire = (readings: Parameters<typeof writeSiteReadings>[2]) =>
+      writeSiteReadings(sql, "src", readings, at(3));
+    if (site === "reverse") {
+      await acquire([latest]);
+      await acquire(first);
+    } else {
+      await acquire([...first, ...samples(1, a, 100), latest]);
+      if (site === "corrected") await acquire(samples(1, b, 40));
+      if (site === "return") await acquire(samples(2, a, 60));
+    }
+    await bindSite(sql, siteKey("src", site), segmentId, at(3), 0, 1);
+  }
+  await rollupObservations(sql, {
+    registry: productionRegistry(),
+    period: "hourly",
+    now: new Date(),
+  });
+  // All sites retain the thirty original reports in the API histogram,
+  // even where none of them may supply the road where the sensor now stands.
+  const history = await sql`SELECT sample_count,mean FROM conditions.observation_rollup_hourly h
+    JOIN conditions.observation_latest l USING(series_id)
+    WHERE h.hour_utc=${at(0)} AND l.subject_key=ANY(${cases.map((site) => siteKey("src", site))})`;
+  expect(history).toHaveLength(4);
+  for (const row of history) expect(row).toMatchObject({ sample_count: 30, mean: 100 });
+  await deriveBaselines(sql);
+  await deriveSegmentProfiles(sql, () => at(3));
+  expect(
+    await sql`SELECT subject_key,sample_count,free_flow_kph FROM conditions.sensor_baseline
+    WHERE subject_key=ANY(${cases.map((site) => siteKey("src", site))}) ORDER BY subject_key`,
+  ).toEqual([
+    { subject_key: siteKey("src", "corrected"), sample_count: 31, free_flow_kph: 41 },
+    { subject_key: siteKey("src", "return"), sample_count: 30, free_flow_kph: 61 },
+  ]);
+  expect(
+    await sql`SELECT segment_id,sample_count,speed_kph FROM conditions.segment_profile
+    WHERE segment_id IN ('201:f','202:f','203:f','204:f') ORDER BY segment_id`,
+  ).toEqual([
+    { segment_id: "203:f", sample_count: 31, speed_kph: 41 },
+    { segment_id: "204:f", sample_count: 30, speed_kph: 61 },
+  ]);
 });

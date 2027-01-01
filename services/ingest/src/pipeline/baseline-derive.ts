@@ -84,6 +84,9 @@ export async function deriveBaselines(
           JOIN series s USING (series_id) JOIN sites t USING (subject_key)
          WHERE h.series_id = ANY(ARRAY(SELECT series_id FROM series))
            AND h.hour_utc > now() - make_interval(days => ${windowDays}) AND h.hour_utc <= now()
+           -- Backfills can precede the first current template. A time
+           -- boundary alone cannot prove where those speeds were measured.
+           AND h.location_hash = t.location_hash
            AND (t.moved IS NULL OR h.hour_utc >= t.moved)
            AND EXISTS (SELECT 1 FROM unnest(h.bins) bin WHERE bin > 0)
       ), moving AS NOT MATERIALIZED (

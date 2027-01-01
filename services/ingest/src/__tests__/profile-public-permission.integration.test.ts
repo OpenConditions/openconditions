@@ -69,8 +69,8 @@ async function acquireProfile(license: string) {
     NOW,
   );
   await bindSite(sql, siteKey("native", "a"), "1:f", NOW, 0, 1);
-  await sql`INSERT INTO conditions.observation_rollup_hourly(series_id,hour_utc,sample_count,bins,counts,min,max,mean,contributor_receipt_ids,lineage_complete)
-    SELECT series_id,date_trunc('hour',now()),20,ARRAY[20]::smallint[],ARRAY[20],40,40,40,ARRAY[contributor_receipt_id],true FROM conditions.observation_latest`;
+  await sql`INSERT INTO conditions.observation_rollup_hourly(series_id,hour_utc,sample_count,bins,counts,min,max,mean,contributor_receipt_ids,lineage_complete,location_hash)
+    SELECT series_id,date_trunc('hour',now()),20,ARRAY[20]::smallint[],ARRAY[20],40,40,40,ARRAY[contributor_receipt_id],true,md5((template->'location')::text) FROM conditions.observation_latest`;
   await sql`UPDATE conditions.source SET operator='Later publisher',attribution='Later credit' WHERE id='native'`;
   await sql`UPDATE conditions.observation_latest SET template=jsonb_set(template,'{provenance,upstream}','[{"publisher":"Current different authority","license":"CC0-1.0"}]'::jsonb)`;
   await deriveSegmentProfiles(sql, () => NOW, { minSamples: 1 });

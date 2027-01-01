@@ -88,8 +88,8 @@ async function acquireBaseline(license: string, rich = false) {
     ],
     NOW,
   );
-  await sql`INSERT INTO conditions.observation_rollup_hourly(series_id,hour_utc,sample_count,bins,counts,min,max,mean,contributor_receipt_ids,lineage_complete)
-    SELECT series_id,date_trunc('hour',now()),30,ARRAY[40]::smallint[],ARRAY[30],80,80,80,ARRAY[contributor_receipt_id],true FROM conditions.observation_latest`;
+  await sql`INSERT INTO conditions.observation_rollup_hourly(series_id,hour_utc,sample_count,bins,counts,min,max,mean,contributor_receipt_ids,lineage_complete,location_hash)
+    SELECT series_id,date_trunc('hour',now()),30,ARRAY[40]::smallint[],ARRAY[30],80,80,80,ARRAY[contributor_receipt_id],true,md5((template->'location')::text) FROM conditions.observation_latest`;
   await deriveBaselines(sql, { minSamples: 1 });
 }
 async function enrichCurrent(map: Awaited<ReturnType<typeof loadBaselineMap>>, url?: string) {

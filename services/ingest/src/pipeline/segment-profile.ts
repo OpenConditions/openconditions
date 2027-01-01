@@ -92,6 +92,7 @@ export async function deriveSegmentProfiles(
       -- A counter measures a point. Only links supply a travel speed.
       JOIN conditions.sensor_segment ss ON ss.subject_key = l.subject_key
         AND ss.from_fraction < ss.to_fraction
+        AND h.location_hash = ss.location_hash
         AND ss.location_hash = md5((l.template->'location')::text)
       JOIN conditions.road_segment rs ON rs.segment_id = ss.segment_id
       JOIN conditions.osm_road r ON r.way_id = rs.way_id
