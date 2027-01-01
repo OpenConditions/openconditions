@@ -117,6 +117,18 @@ describe("the source directory", () => {
   });
 
   test.each([
+    ['<a href="https://data.example.org">Agency</a> of Roads, CC BY 4.0', "Agency of Roads"],
+    ["Agency of <scr<script>ipt", "Agency of script"],
+    ["Agency < Roads", "Agency Roads"],
+  ])("names the publisher of %s without markup", (attribution, publisher) => {
+    const [entry] = buildDirectory(
+      atlas(feed("a", { attribution })),
+      review({ include: { a: {} } }),
+    );
+    expect(entry?.publisher).toBe(publisher);
+  });
+
+  test.each([
     ["http://data.example.org/terms", "not encrypted"],
     ["https://user:pass@data.example.org/", "credentials"],
     ["https://data.example.org/?token=abc", "a token"],

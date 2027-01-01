@@ -127,9 +127,15 @@ function accessOf({ auth, endpoints, credentials = {} }: AtlasFeed): Access {
   return named.length > 0 || authorized ? "optional_key" : "open";
 }
 
-const plain = (value: string): string =>
+/** The text without its tags; no `<` is left, whether or not a `>` closed it. */
+const withoutTags = (value: string): string =>
   value
-    .replace(/<[^>]+>/g, "")
+    .split("<")
+    .map((part, i) => (i === 0 ? part : part.slice(part.indexOf(">") + 1)))
+    .join("");
+
+const plain = (value: string): string =>
+  withoutTags(value)
     .replace(/\s*\(?\{year\}\)?/g, "")
     .replace(/\s*[\u2013\u2014]\s*/g, ", ")
     .replace(/\s*\u00b7\s*/g, ", ")
@@ -139,7 +145,7 @@ const plain = (value: string): string =>
 /** The publisher a credit line begins with, without the licence and the addresses that follow. */
 const publisherOf = (attribution: string): string =>
   plain(
-    attribution
+    withoutTags(attribution)
       .replace(/^(?:Quelle|Datenquelle|Source|Fonte|Fuente):\s*/i, "")
       .split(/,?\s*\(?https?:|[,.]\s+(?:CC[ -]|Licen|Lizenz|Datenlizenz|ODbL|Modellicentie)/)[0] ??
       attribution,
