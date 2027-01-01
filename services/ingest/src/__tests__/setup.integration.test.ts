@@ -942,6 +942,18 @@ describe("a restore", () => {
     });
   }, 60_000);
 
+  it("keeps an account of the deployment revoked that no longer knows its revoked values", async () => {
+    await t.sql`
+      INSERT INTO conditions.provider_credential (account, revoked_at, revoked_digest)
+      VALUES ('us-oh-ohgo', now(), ${"0".repeat(64)})`;
+    const { sql, restore } = await blank({ secretsKey: OTHER_KEY });
+    await restore(await exported(), { withoutSealed: true });
+    expect(
+      await sql`SELECT revoked_at IS NOT NULL AS revoked, revoked_digest AS digest
+                  FROM conditions.provider_credential WHERE account = 'us-oh-ohgo'`,
+    ).toMatchObject([{ revoked: true, digest: null }]);
+  }, 60_000);
+
   it("carries sealed credentials to the same key, and opens them for the same instance alone", async () => {
     await setUp();
     const { ctx, sql, restore } = await blank({ secretsKey: SecretsKey.parse(TEST_SECRETS_KEY) });

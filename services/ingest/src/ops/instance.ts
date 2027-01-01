@@ -85,6 +85,7 @@ const USAGE = `usage: instance status
        instance setup verify <file> --recovery-key <file>
        instance setup migrate <file> --recovery-key <file> --reason <text>
        instance setup restore <file> --recovery-key <file> [--bundle <file>] [--without-sealed] --reason <text>
+       instance setup rekey --discard-sealed --reason <text>
        instance setup hold [--backup <name>] [--taken-at <instant>]
        instance setup erased <record id>... --reason <text>
        instance setup resume --previous-stopped --restrictions-current --reason <text>
@@ -182,6 +183,7 @@ const OPTIONS = {
   "recovery-key": one,
   bundle: one,
   "without-sealed": flag,
+  "discard-sealed": flag,
   "previous-stopped": flag,
   "restrictions-current": flag,
   backup: one,

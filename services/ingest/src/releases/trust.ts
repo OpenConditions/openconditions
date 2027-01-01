@@ -235,6 +235,19 @@ export async function verifyStoredTrust(
   return verifyTrust(root, stored, { metadata, targets: new Map() }, env, { withdrawals: "known" });
 }
 
+/** What the stored metadata still proves from the deployment's root; undefined where it proves nothing. */
+export async function signedDecision(
+  env: NodeJS.ProcessEnv,
+  stored: readonly VerifiedMetadata[],
+): Promise<Pick<TrustDecision, "publisher" | "releases"> | undefined> {
+  try {
+    const root = await readTrustRoot(env);
+    return root && (await verifyStoredTrust(root, stored, { metadata: new Map() }, env));
+  } catch {
+    return undefined;
+  }
+}
+
 /** A new installation needs the actual deployment root, also for a data-only update. */
 export async function verifiedOffers(
   env: NodeJS.ProcessEnv,

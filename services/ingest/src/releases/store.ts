@@ -82,6 +82,16 @@ export async function heldReleases(sql: Sql, key: SecretsKey): Promise<HeldRelea
   });
 }
 
+const sealedVoucher = (
+  key: SecretsKey,
+  digest: string,
+  sequence: number,
+  voucher: ReleaseVoucher,
+) => {
+  const { ciphertext, iv, tag } = key.seal(JSON.stringify({ ...voucher, sequence }), place(digest));
+  return { ciphertext: Buffer.from(ciphertext), iv: Buffer.from(iv), tag: Buffer.from(tag) };
+};
+
 /**
  * Stores a verified release whole: its manifest and each part once, by digest,
  * with the voucher for it sealed beside. Parts already stored are not read again.
@@ -110,13 +120,13 @@ export async function storeRelease(
     if (!stored.has(digest)) await keep(digest, await release.read(path));
   }
   const { sequence } = release.manifest;
-  const sealed = key.seal(JSON.stringify({ ...voucher, sequence }), place(release.digest));
+  const sealed = sealedVoucher(key, release.digest, sequence, voucher);
   if (staged) await tx`UPDATE conditions.importer_release SET staged = false WHERE staged`;
   await tx`
     INSERT INTO conditions.importer_release
       (digest, sequence, attestation_ciphertext, attestation_iv, attestation_tag, staged)
-    VALUES (${release.digest}, ${sequence}, ${Buffer.from(sealed.ciphertext)},
-            ${Buffer.from(sealed.iv)}, ${Buffer.from(sealed.tag)}, ${staged})
+    VALUES (${release.digest}, ${sequence}, ${sealed.ciphertext}, ${sealed.iv}, ${sealed.tag},
+            ${staged})
     ON CONFLICT (digest) DO UPDATE SET
       attestation_ciphertext = excluded.attestation_ciphertext,
       attestation_iv = excluded.attestation_iv, attestation_tag = excluded.attestation_tag,
@@ -125,6 +135,33 @@ export async function storeRelease(
     INSERT INTO conditions.importer_release_content (release, digest)
     SELECT ${release.digest}, unnest(${[...contents.keys()]}::text[])
     ON CONFLICT DO NOTHING`;
+}
+
+/**
+ * Seals the vouchers of stored releases anew where theirs does not open, for those
+ * the publisher's signed metadata lists under the same number and digest: that
+ * vouches for them as an import does. Returns their digests. What the
+ * metadata does not list, or lists otherwise, stays a release nobody vouches for.
+ */
+export async function vouchAgain(
+  tx: postgres.TransactionSql,
+  key: SecretsKey,
+  signed: { publisher: string; releases: ReadonlyMap<number, { digest: string }> },
+): Promise<string[]> {
+  const believed = new Set((await heldReleases(tx, key)).map(({ digest }) => digest));
+  const rows = await tx<{ digest: string; sequence: number }[]>`
+    SELECT digest, sequence FROM conditions.importer_release ORDER BY sequence`;
+  const sealed: string[] = [];
+  for (const { digest, sequence } of rows) {
+    if (believed.has(digest) || signed.releases.get(sequence)?.digest !== digest) continue;
+    const voucher = { origin: "publisher" as const, publisher: signed.publisher };
+    const { ciphertext, iv, tag } = sealedVoucher(key, digest, sequence, voucher);
+    await tx`
+      UPDATE conditions.importer_release SET attestation_ciphertext = ${ciphertext},
+             attestation_iv = ${iv}, attestation_tag = ${tag} WHERE digest = ${digest}`;
+    sealed.push(digest);
+  }
+  return sealed;
 }
 
 /** Reads one stored part, held to the digest it was asked by. */

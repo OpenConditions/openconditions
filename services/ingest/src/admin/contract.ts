@@ -292,6 +292,12 @@ const resultSchema = z.object({
   bytes: count.optional(),
   counts: z.record(z.string(), count).optional(),
   resealed: z.boolean().optional(),
+  unreadable: z
+    .string()
+    .optional()
+    .describe("Why the installed release still cannot be read after a repair, and what to do"),
+  accounts: ids.optional().describe("The accounts whose entered credentials were given up"),
+  logins: ids.optional().describe("The accounts whose login was given up"),
   closedAttempts: count.optional(),
 });
 

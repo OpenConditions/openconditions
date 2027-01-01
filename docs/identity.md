@@ -42,13 +42,48 @@ Check the target database, mounted file, permissions and any nonempty environmen
 
 ### If the key is lost or compromised
 
-**Replacing the key discards access to the old secrets.** There is no built-in re-encryption command. You enter every provider credential again. Previously issued crowd tokens can no longer be redeemed. Federation generates a new identity and peers must verify and pin the replacement key. Coordinate with them before resuming exchange. For a compromised key, revoke affected provider grants and withdraw trust in the old signing keys.
+**Replacing the key gives up everything the old one sealed.** Entered provider credentials and logins have to be given again. Crowd tokens issued earlier can no longer be redeemed. Federation makes a new identity, which your peers must verify and pin. The approvals, collected data, installed importer release, denials and revocations stay. A revoked account stays revoked.
 
-On a standalone instance, take these steps only after ruling out a configuration mismatch.
+Rule out a wrong database, file or variable first. If the key is known to others, also revoke the affected access at each provider and tell peers to distrust the old signing key. The steps are for Compose, from the project directory.
 
-1. Isolate the instance, stop every writer and [back up the database](backup-restore-upgrade.md#backing-up). Check the target with `\conninfo` in `psql`. Keep older backups paired with their original recovery keys where available.
-2. Generate a new key and configure it on every service. As the owner of the `conditions` schema, delete the rows in `conditions.provider_credential`, `conditions.oauth_grant`, `conditions.issuer_key`, `conditions.federation_instance_key` and `conditions.secrets_key_check` in a single transaction. This deletes all entered credentials, logins and private keys of the instance.
-3. Start primary ingest with [handover disabled](ingest.md#rolling-deployments). Check `GET /status` and [enter the credentials and log in again](credentials.md). Start the remaining services and verify the replacement federation identity with peers before reconnecting.
-4. Back up the recovered instance and store the new key separately. Restoring an older dump brings back the old encrypted rows.
+1. Stop every service and [back up the database](compose.md#backing-up-and-restoring-bundled-postgis). Keep older backups with the key they were made under.
+
+   ```bash
+   docker compose stop
+   docker compose up --detach --wait postgis
+   ```
+
+   With a database of your own, leave out the second command.
+
+2. Put a new key in `.env` as `OPENCONDITIONS_SECRETS_KEY`, made with `openssl rand -hex 32`. Store a copy away from the database backup.
+
+3. Replace the key in the database. The command refuses while a service still runs, and if the database already has this key.
+
+   ```bash
+   instance() { docker compose run --rm --no-deps ingest node dist/instance.js "$@"; }
+   instance setup rekey --discard-sealed --reason "the key was lost"
+   ```
+
+   It prints one command for each account whose credentials or login it gave up. Copy them. If it says that no feed works yet, [import the publisher's current bundle](importer-releases.md#get-a-release) once ingest runs.
+
+4. Start ingest and check it.
+
+   ```bash
+   docker compose up --detach --wait ingest
+   curl -fsS http://127.0.0.1:4100/status
+   instance status
+   ```
+
+   Look for `status: ok` without `"importers": "halted"`. Feeds without a key are polled again. The others say which credentials they wait for.
+
+5. Run the commands from step 3. `--access same` keeps the approvals of the account's feeds, so use it only for the same account with the same permissions. See [replace a credential](credentials.md#replace-a-credential).
+
+6. Start the remaining services with `docker compose up --detach --wait`. Send peers the [new federation key](federation-onboarding.md) before exchange resumes.
+
+7. Back up the database and [export the setup](backup-restore-upgrade.md#save-the-setup) again. Restoring an older backup needs the old key.
+
+If the deployment provides credentials and you revoked them before, they stay refused. Once it provides new ones, confirm them with `instance credentials set <account> --access same --reason "<why>"` and no values.
+
+For services you start yourself, stop them all, set the new key for each one and run `instance setup rekey` with the environment of primary ingest.
 
 On OpenMapX, `openmapx ext remove openconditions` retains data. Reinstalling reuses the generated key. **Purging the retained extension deletes the entire OpenConditions schema**, including reports and history. Review [the separate purge step](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/administration/community-extensions.md) first. Only use that option if you accept starting over and have accounted for outstanding erasures, blocked reporters and peers. A fresh install generates a new key. Reconnect provider accounts and establish peer trust again.

@@ -14,10 +14,11 @@ import type { CapacityPreview } from "../capacity/estimate.js";
 import type { Capacity } from "../capacity/limits.js";
 import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
-import { collectReleases, storeRelease } from "../releases/store.js";
+import { collectReleases } from "../releases/store.js";
 import { verifiedOffers } from "../releases/trust.js";
 import { type ExportedSetup, exportSetup, saveSetup } from "../setup/export.js";
 import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
+import { type RekeyRequest, replaceKey } from "../setup/rekey.js";
 import {
   migrateSetup,
   type RestoredSetup,
@@ -86,6 +87,7 @@ import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
 import { withIntervalCoverage } from "./interval-coverage.js";
 import { type Preset, presetOf } from "./presets.js";
 import { type Prepared, type Preview, prepare } from "./preview.js";
+import { resealing, stillUnreadable } from "./reseal.js";
 import { type InstanceStatus, readInstanceStatus } from "./status.js";
 
 /** What an apply names: exactly what was previewed, and what is accepted with it. */
@@ -457,20 +459,20 @@ export class InstanceOperations {
   }
 
   /**
-   * Makes what is installed whole again: seals the image's release anew where
-   * its row is not believed, stores again what the image has of its content,
-   * closes what processes that are gone left open, and has every role take the
-   * installed release up again. It changes no approval.
+   * Makes what is installed whole again: seals a release anew where its row is
+   * not believed and the image or its publisher's signatures vouch for it,
+   * stores again what the image has of its content, closes what processes that
+   * are gone left open, and has every role take the installed release up again. It
+   * changes no approval. Where the installed release cannot be read even so,
+   * the answer says why.
    */
   async repair(who: Actor): Promise<Decision> {
-    const { sql, image, secretsKey } = this.ctx;
+    const { sql } = this.ctx;
     const closed = await closeAbandonedAttempts(sql);
-    return knownCommit(sql, async (tx) => {
+    const reseal = await resealing(this.ctx);
+    const decision = await knownCommit(sql, async (tx) => {
       const { revision } = await lockInstanceRevision(tx);
-      const [state] = await tx<{ release: string | null }[]>`
-        SELECT release FROM conditions.instance_state`;
-      const resealed = image !== undefined && state?.release === image.digest;
-      if (resealed) await storeRelease(tx, secretsKey, image, { origin: "image" }, false);
+      const resealed = (await reseal(tx)).length > 0;
       const advanced = await advanceInstanceRevision(tx);
       return recordDecision(tx, {
         ...who,
@@ -482,6 +484,10 @@ export class InstanceOperations {
         result: { resealed, closedAttempts: closed },
       });
     });
+    const unreadable = await stillUnreadable(this.ctx);
+    return unreadable === undefined
+      ? decision
+      : { ...decision, result: { ...(decision.result as object), unreadable } };
   }
 
   /** The configuration as a file another instance, or this one later, can be given. */
@@ -532,6 +538,11 @@ export class InstanceOperations {
   /** Holds an instance whose database was restored from a backup, and says what it waits for. */
   hold(restored: { backup?: string; takenAt?: Date }): Promise<string | undefined> {
     return holdRestored(this.ctx.sql, restored);
+  }
+
+  /** Gives an instance whose secrets key is lost the one its deployment has now. */
+  replaceKey(request: RekeyRequest): Promise<Decision> {
+    return replaceKey(this.ctx, request);
   }
 
   /** Keeps out records that were erased after the export, by their ids. */

@@ -298,10 +298,11 @@ async function assertNoLeftovers(env: NodeJS.ProcessEnv): Promise<void> {
 /** Sections that are of no use without the key they were sealed with. */
 const SEALED: readonly SectionName[] = ["secretsKey", "credentials", "instanceKeys"];
 
-/** The rows of a section as the new installation starts with them. */
+/** The rows of a section as the new installation starts with them, `sealed` if under the same secrets key. */
 function restored(
   name: SectionName,
   { sections }: SetupContents,
+  sealed: boolean,
 ): SetupContents["sections"][SectionName] {
   const rows = sections[name];
   const advanced = (row: Record<string, unknown>, field: string) => (row[field] as number) + 1;
@@ -314,6 +315,11 @@ function restored(
       blocked:
         row["review"] === null ? null : row["blocked"] === "unused" ? "unused" : "recovering",
     }));
+  }
+  // Another key recognises none of the values that were revoked: until the
+  // operator says that these are others, whatever the deployment provides counts as them.
+  if (name === "accounts" && !sealed) {
+    return rows.map((row) => ({ ...row, revoked_digest: null }));
   }
   if (name === "origins") {
     return rows.map((row) => ({ ...row, generation: advanced(row, "generation") }));
@@ -362,7 +368,7 @@ export async function restoreSetup(
     await tx`INSERT INTO conditions.instance_identity (instance_id) VALUES (${ctx.instanceId})`;
     for (const name of SECTION_NAMES) {
       if (!sealed && SEALED.includes(name)) continue;
-      await writeSection(tx, name, restored(name, opened.contents));
+      await writeSection(tx, name, restored(name, opened.contents, sealed));
     }
     const { revision, exportedAt } = opened.header;
     await tx`

@@ -4,6 +4,7 @@ import type { InstanceOperations } from "../instance/operations.js";
 import { readBundleFile } from "../releases/bundle.js";
 import { readPlainFile } from "../releases/release.js";
 import { MAX_FILE_BYTES, RECOVERY_KEY, recoveryKeyFromEnv, recoveryKeyOf } from "../setup/file.js";
+import type { Rekeyed } from "../setup/rekey.js";
 import type { RestoredSetup, VerifiedSetup } from "../setup/restore.js";
 import { needLines, productLines, recoveryLines } from "./instance-text.js";
 
@@ -15,6 +16,7 @@ interface SetupOptions {
   "recovery-key"?: string;
   bundle?: string;
   "without-sealed"?: boolean;
+  "discard-sealed"?: boolean;
   "previous-stopped"?: boolean;
   "restrictions-current"?: boolean;
   backup?: string;
@@ -91,7 +93,27 @@ const restoredLines = (restored: RestoredSetup): string[] => [
   ...HELD,
 ];
 
-const SUBCOMMANDS = "export, verify, migrate, restore, hold, erased, resume or status";
+const rekeyedLines = ({
+  accounts,
+  logins,
+  identity,
+  issuerKeys,
+  unreadable,
+}: Rekeyed): string[] => [
+  "The instance has the new secrets key. Start the primary, then give it again:",
+  ...accounts.map(
+    (account) => `  instance credentials set ${account} --access same --reason <why>`,
+  ),
+  ...logins.map((account) => `  instance login ${account} --access same --reason <why>`),
+  ...(accounts.length + logins.length === 0 ? ["  no credential or login was held"] : []),
+  ...(identity
+    ? ["Peers have to pin the new federation key before they accept this instance."]
+    : []),
+  ...(issuerKeys > 0 ? ["Contributors' tokens issued before no longer redeem."] : []),
+  ...(unreadable ? [`No feed works yet: ${unreadable}.`] : []),
+];
+
+const SUBCOMMANDS = "export, verify, migrate, restore, rekey, hold, erased, resume or status";
 
 export async function runSetup(call: SetupCall, databaseUrl: string): Promise<number> {
   const { args, options, operations, who, say, decided, misused } = call;
@@ -141,6 +163,16 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
       });
       say(restored, () => restoredLines(restored));
       return restored.installed ? 0 : 1;
+    }
+    case "rekey": {
+      if (rest.length > 0) misused("instance setup rekey takes no argument");
+      const decision = await operations.replaceKey({
+        ...who(),
+        discardSealed: options["discard-sealed"] === true,
+      });
+      const result = decision.result as Rekeyed;
+      say(decision, () => rekeyedLines(result));
+      return result.unreadable === undefined ? 0 : 1;
     }
     case "hold": {
       const { backup, "taken-at": taken } = options;
