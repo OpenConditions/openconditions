@@ -135,6 +135,13 @@ export const recordWithheldFrom = (source: string, origin: string, exit: RecordE
   `(${withheldFrom(source, exit)}
     OR (${origin} = 'derived' AND ${withheldFrom(source, DERIVED_EXIT[exit])}))`;
 
+// Check the pending set once per query. In the rights anti-join PostgreSQL
+// estimates almost every source has a pending removal before ANALYZE. It
+// then sorts a whole feed or materializes its features for a small page.
+const currentSource = (id: string, allowed: string) =>
+  `((${id} IN (SELECT id FROM conditions.source WHERE pending_removal IS NOT NULL)) IS NOT TRUE
+    AND ${allowed})`;
+
 /**
  * The SQL condition under which `id` (an expression) names no source withheld
  * from `exit`. A source the catalogue does not know, the crowd's for one, is
@@ -142,18 +149,23 @@ export const recordWithheldFrom = (source: string, origin: string, exit: RecordE
  * to finish. Internal derivations, including re-fusion during removal, still
  * need the retained rows.
  */
-export const noneWithheld = (id: string, exit: SourceExit, current = false): string =>
-  `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                WHERE scope_source.id = ${id}
-                  AND (${current ? "scope_source.pending_removal IS NOT NULL OR " : ""}${withheldFrom("scope_source", exit)}))`;
+export const noneWithheld = (id: string, exit: SourceExit, current = false): string => {
+  const allowed = `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
+                    WHERE scope_source.id = ${id} AND ${withheldFrom("scope_source", exit)})`;
+  return current ? currentSource(id, allowed) : allowed;
+};
 
 /** {@link noneWithheld} of every source in `ids`, an expression for an array of them. */
 export const noneOfWithheld = (ids: string, exit: SourceExit): string =>
-  noneWithheld(`ANY(${ids})`, exit, true);
+  `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
+                WHERE scope_source.id = ANY(${ids})
+                  AND (scope_source.pending_removal IS NOT NULL OR ${withheldFrom("scope_source", exit)}))`;
 
 /** The SQL condition under which the row aliased `t` of a class table, or of its received relation, may take `exit`. */
 export const recordMayTake = (t: string, exit: RecordExit): string =>
-  `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                WHERE scope_source.id = ${t}.source_id
-                  AND (scope_source.pending_removal IS NOT NULL
-                       OR ${recordWithheldFrom("scope_source", `${t}.origin`, exit)}))`;
+  currentSource(
+    `${t}.source_id`,
+    `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
+                  WHERE scope_source.id = ${t}.source_id
+                    AND ${recordWithheldFrom("scope_source", `${t}.origin`, exit)})`,
+  );

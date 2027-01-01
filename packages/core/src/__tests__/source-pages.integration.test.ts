@@ -102,6 +102,16 @@ describe.each([
     });
   });
 
+  it("withholds even an operator's page while a source removal is pending", async () => {
+    await db.sql.begin(async (tx) => {
+      const options = { scope: "operator", sources: ["a"] } as const;
+      await tx`UPDATE conditions.source SET pending_removal = '{"situations":true}' WHERE id = 'a'`;
+      expect(await page(tx, options)).toMatchObject({ ids: [], next: null });
+      await tx`UPDATE conditions.source SET pending_removal = NULL WHERE id = 'a'`;
+      expect(await page(tx, options)).toMatchObject({ ids: ["r5001", "r5003"], next: "r5003" });
+    });
+  });
+
   it("keeps id-only ordering with additional filters", async () => {
     const filters: Options[] = [
       { bbox: [5, 47, 15, 48] },

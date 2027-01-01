@@ -74,6 +74,19 @@ it("keeps global series order across feeds and resumes at the last returned seri
   });
 });
 
+it("keeps other feeds visible while one feed has a pending removal", async () => {
+  await db.sql.begin(async (tx) => {
+    await tx`
+      INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
+        operator, license, attribution, cadence_sec, freshness_window_sec, pending_removal)
+      VALUES ('a', 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0',
+              'Demo', 300, 900, '{"properties":["traffic.speed"]}')`;
+    const options = { scope: "operator", sources: ["a", "z"] } as const;
+    expect(await page(tx, options)).toMatchObject({ ids: ["r9998", "r10000"], next: "10000" });
+    await tx`DELETE FROM conditions.source WHERE id = 'a'`;
+  });
+});
+
 it("keeps the series-only order when another index can narrow the source", async () => {
   const filters: Partial<LatestObservationQuery>[] = [
     { bbox: [5, 47, 15, 48] },
