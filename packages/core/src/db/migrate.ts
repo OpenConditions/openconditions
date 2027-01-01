@@ -67,9 +67,13 @@ export async function currentIngestSchema(sql: postgres.Sql): Promise<boolean> {
 async function requireDrain(tx: postgres.TransactionSql) {
   await tx`SELECT pg_stat_clear_snapshot()`;
   const [busy] = await tx`
-    SELECT 1 FROM pg_stat_activity
+    SELECT 1 FROM pg_stat_activity a
      WHERE datname = current_database() AND pid <> pg_backend_pid()
-       AND usesysid IS NOT NULL AND has_schema_privilege(usesysid,'conditions','USAGE')
+       AND usesysid IS NOT NULL AND EXISTS (
+         SELECT 1 FROM pg_roles r
+          WHERE pg_has_role(a.usesysid, r.oid, 'SET')
+            AND has_schema_privilege(r.oid, 'conditions', 'USAGE')
+       )
     UNION ALL SELECT 1 FROM pg_prepared_xacts WHERE database = current_database()
     LIMIT 1`;
   if (busy) throw new Error("stop and drain all clients of conditions before migrating");

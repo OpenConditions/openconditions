@@ -12,7 +12,8 @@ vi.mock("drizzle-orm/migrator", async (original) => {
 it("requires a stopped upgrade even for an idle reader, and rolls back authorization with failed DDL", async () => {
   const db = await createTestDatabase();
   const role = await createTestRole(db);
-  const reader = postgres(role.url);
+  const login = await createTestRole(db);
+  const reader = postgres(login.url);
   const files = readMigrationFiles({ migrationsFolder: resolveMigrationsFolder() });
   const last = files.at(-1)!;
   // A future, supported append to the current baseline. Never ship this entry.
@@ -29,7 +30,9 @@ it("requires a stopped upgrade even for an idle reader, and rolls back authoriza
   const inspect = postgres(db.url);
   try {
     await db.sql`GRANT USAGE ON SCHEMA conditions TO ${db.sql(role.name)}`;
-    await reader`SELECT 1`;
+    // pg_stat_activity reports the login even after it takes up a service role.
+    await db.sql`GRANT ${db.sql(role.name)} TO ${db.sql(login.name)} WITH INHERIT FALSE, SET TRUE`;
+    await reader`SET ROLE ${reader(role.name)}`;
     await db.sql.end();
     await expect(runMigrations(db.url)).rejects.toThrow(/setup migrate/);
     await expect(runMigrations(db.url, authorize)).rejects.toThrow(/drain/);
@@ -48,6 +51,7 @@ it("requires a stopped upgrade even for an idle reader, and rolls back authoriza
     await inspect.end();
     await reader.end();
     await db.close();
+    await login.drop();
     await role.drop();
   }
 }, 60_000);
