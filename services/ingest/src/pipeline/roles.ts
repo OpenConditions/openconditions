@@ -1,6 +1,7 @@
+import { sessionOf } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { slotOf } from "../domains.js";
-import type { Part } from "./part-evidence.js";
+import { PARTS, type Part } from "./part-evidence.js";
 
 /** The data endpoints of a feed: those its format parses itself, not reference data. */
 export function dataRoles(src: CatalogFeed): string[] {
@@ -23,44 +24,81 @@ export function liveChangesBase(src: CatalogFeed, role: string): string | undefi
   return roles[role]?.status && base && roles[base]?.states === "whole" ? base : undefined;
 }
 
-/**
- * The roles of a feed that state what is current: those of live states, and where
- * the format reads none apart, the required ones at the feed's own interval. A
- * slower register beside them says what there is, and not how it stands.
- */
-export function statingRoles(src: CatalogFeed): string[] {
-  const { roles } = slotOf(src);
-  const live = liveRoles(src);
-  if (live.length > 0) return live;
-  const data = dataRoles(src);
-  const quickest = data.filter((role) => (src.endpoints[role]?.cadenceSec ?? 0) <= src.cadenceSec);
-  const required = quickest.filter(
-    (role) => roles[role]?.required !== false && roles[role]?.offers !== true,
-  );
-  const also = data.filter((role) => roles[role]?.live === true);
-  return [...new Set([...(required.length > 0 ? required : quickest), ...also])];
+/** What a data endpoint says of its source. */
+export interface EndpointFacts {
+  /** It states how things stand now. A slower register beside it says what there is, and not how it stands. */
+  confirms: boolean;
+  /** The parts that stand for as long as its answers do (`conditions.source_endpoint`). */
+  vouches: readonly Part[];
+  /** The whole list it gives the changes of: it vouches for nothing itself, and through that for its states. */
+  base?: string;
 }
 
-/** Which endpoint answers set each deadline of the accepted source. */
-export function evidenceRoles(src: CatalogFeed) {
-  const specs = slotOf(src).roles;
-  const data = dataRoles(src);
+/**
+ * What each data endpoint of a feed says of its source, the one place that decides it:
+ * its live states, or else what it is asked for at the feed's own interval, confirm how
+ * things stand and vouch for the readings. Prices vouch for the offers, which come with
+ * the register where nothing is asked for them. The required rest vouches for the records.
+ * A session reads all its answers as one. An endpoint that only describes what others
+ * list says nothing by itself.
+ */
+export function endpointsOf(src: CatalogFeed): Record<string, EndpointFacts> {
+  const slot = slotOf(src);
+  const specs = slot.roles;
+  const all = dataRoles(src);
+  const data = all.filter((role) => specs[role]?.beside !== true);
   const live = liveRoles(src);
   const offers = data.filter((role) => specs[role]?.offers === true);
-  const records = data.filter(
+  const register = data.filter(
     (role) => !live.includes(role) && !offers.includes(role) && specs[role]?.required !== false,
   );
-  return { readings: live, offers, records };
+  const quickest = data.filter((role) => (src.endpoints[role]?.cadenceSec ?? 0) <= src.cadenceSec);
+  const required = quickest.filter(
+    (role) => specs[role]?.required !== false && !offers.includes(role),
+  );
+  const confirming = sessionOf(slot, src)
+    ? data
+    : live.length > 0
+      ? live
+      : data.filter(
+          (role) =>
+            specs[role]?.live === true ||
+            (required.length > 0 ? required : quickest).includes(role),
+        );
+  // A feed of live states alone has no other word on its records.
+  const records = register.length > 0 ? register : confirming;
+  const by: Record<Part, readonly string[]> = {
+    readings: confirming,
+    offers: offers.length > 0 ? offers : records,
+    records,
+  };
+  return Object.fromEntries(
+    all.map((role): [string, EndpointFacts] => {
+      const base = liveChangesBase(src, role);
+      const through = base !== undefined && live.includes(base) ? { base } : {};
+      return [
+        role,
+        {
+          confirms: confirming.includes(role),
+          vouches: PARTS.filter(
+            (part) => by[part].includes(role) && !(part === "readings" && "base" in through),
+          ),
+          ...through,
+        },
+      ];
+    }),
+  );
 }
 
-/**
- * {@link evidenceRoles} with the offers of a feed that asks no endpoint for them:
- * they come with the register, and stand and fall with it.
- */
-export function partRoles(src: CatalogFeed): ReturnType<typeof evidenceRoles> {
-  const roles = evidenceRoles(src);
-  return { ...roles, offers: roles.offers.length > 0 ? roles.offers : roles.records };
-}
+/** The endpoints of a feed that state how things stand: a poll hears that from those it asks. */
+export const confirmingRoles = (src: CatalogFeed): string[] =>
+  Object.entries(endpointsOf(src)).flatMap(([role, { confirms }]) => (confirms ? [role] : []));
+
+/** The endpoints whose answers a part of a feed stands by. */
+export const vouchingRoles = (src: CatalogFeed, part: Part): string[] =>
+  Object.entries(endpointsOf(src)).flatMap(([role, { vouches }]) =>
+    vouches.includes(part) ? [role] : [],
+  );
 
 /**
  * The seconds between a feed's scheduler ticks: its cadence, at most an hour.
@@ -105,19 +143,18 @@ export function fetchOrder(src: CatalogFeed, due: readonly string[]): string[] {
  */
 export function partCadence(src: CatalogFeed): Record<Part, number> {
   const cadence = (role: string) => src.endpoints[role]?.cadenceSec ?? src.cadenceSec;
-  const { readings, offers, records } = partRoles(src);
+  const endpoints = endpointsOf(src);
   const heard = new Map<string, number>();
-  for (const role of readings) {
-    const base = liveChangesBase(src, role);
-    const set = base !== undefined && readings.includes(base) ? base : role;
-    heard.set(set, Math.min(heard.get(set) ?? Infinity, cadence(role)));
+  for (const role of liveRoles(src)) {
+    const list = endpoints[role]?.base ?? role;
+    heard.set(list, Math.min(heard.get(list) ?? Infinity, cadence(role)));
   }
   const slowest = (seconds: readonly number[]) =>
     seconds.length > 0 ? Math.max(...seconds) : src.cadenceSec;
   return {
     readings: slowest([...heard.values()]),
-    offers: slowest(offers.map(cadence)),
-    records: slowest(records.map(cadence)),
+    offers: slowest(vouchingRoles(src, "offers").map(cadence)),
+    records: slowest(vouchingRoles(src, "records").map(cadence)),
   };
 }
 
@@ -144,12 +181,13 @@ function lateTicks(src: CatalogFeed, role: string): number {
  * failed poll of every endpoint the part is read from, until the next one ended.
  */
 export function partRenewal(src: CatalogFeed): Record<Part, number> {
-  const roles = partRoles(src);
   const cadence = partCadence(src);
   const tick = pollTickSec(src.cadenceSec);
-  const renewal = (part: Part) =>
-    cadence[part] +
-    (Math.max(0, ...roles[part].map((role) => lateTicks(src, role))) * tick + LONGER_POLL_SEC) / 2;
+  const renewal = (part: Part) => {
+    const roles = part === "readings" ? liveRoles(src) : vouchingRoles(src, part);
+    const late = Math.max(0, ...roles.map((role) => lateTicks(src, role)));
+    return cadence[part] + (late * tick + LONGER_POLL_SEC) / 2;
+  };
   return {
     readings: renewal("readings"),
     offers: renewal("offers"),

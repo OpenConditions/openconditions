@@ -1,6 +1,6 @@
 {
-  "id": "8a78a776-c2ac-423a-8f25-b24ea88ba782",
-  "prevId": "02c0d0b6-d071-41c2-a45e-381f04b7613b",
+  "id": "13e2253f-23cc-47f9-b95c-fe9aefa743d7",
+  "prevId": "4a23f006-fb01-4769-9c22-11fc0d491abf",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -542,6 +542,132 @@
         "raw_purge_role_check": {
           "name": "raw_purge_role_check",
           "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.source_endpoint": {
+      "name": "source_endpoint",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request": {
+          "name": "request",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "answer_attempt": {
+          "name": "answer_attempt",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confirms": {
+          "name": "confirms",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "readings_until": {
+          "name": "readings_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "offers_until": {
+          "name": "offers_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "records_until": {
+          "name": "records_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ended": {
+          "name": "ended",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_attempt": {
+          "name": "accepted_attempt",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cadence_sec": {
+          "name": "cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "window_sec": {
+          "name": "window_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "source_endpoint_pkey": {
+          "name": "source_endpoint_pkey",
+          "columns": [
+            "source_id",
+            "role"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "source_endpoint_failures_check": {
+          "name": "source_endpoint_failures_check",
+          "value": "\"conditions\".\"source_endpoint\".\"failures\" >= 0"
+        },
+        "source_endpoint_ended_check": {
+          "name": "source_endpoint_ended_check",
+          "value": "\"conditions\".\"source_endpoint\".\"ended\" <@ ARRAY['offers', 'records']"
+        },
+        "source_endpoint_accepted_check": {
+          "name": "source_endpoint_accepted_check",
+          "value": "num_nulls(\"conditions\".\"source_endpoint\".\"accepted_at\", \"conditions\".\"source_endpoint\".\"accepted_attempt\", \"conditions\".\"source_endpoint\".\"cadence_sec\", \"conditions\".\"source_endpoint\".\"window_sec\") IN (0, 4)"
         }
       },
       "isRLSEnabled": false

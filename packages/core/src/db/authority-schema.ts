@@ -176,6 +176,55 @@ export const providerAccount = conditionsSchema.table(
 );
 
 /**
+ * What is known of each data endpoint of a source: when it was last asked, what of it was
+ * last accepted, and until when it vouches for each part of its source. Admission makes
+ * the rows of a feed and keeps them to its definition, so there is one before anything
+ * it says is stored.
+ *
+ * `request` is what is asked and as whom, `requested_at` when the last poll that asked
+ * began to, and `failures` the polls in a row that were not answered whole. When it is
+ * asked next follows from these and the feed's interval now; nothing stores that.
+ * `answer_attempt` brought the body that is accepted. A "not modified" confirms that
+ * body and leaves it as it is.
+ *
+ * Each `*_until` is null where the endpoint says nothing of that part, and the Unix epoch
+ * where nothing it said of it stands. A part ends with the first of its endpoints.
+ * `ended` names the parts the sweep ended and nobody published since: an unchanged answer
+ * does not bring them back. An acceptance is dated by this server and carries the timing
+ * its attempt was admitted with, which no later edit changes. Before the first one of a
+ * source its ends are provisional, and `accepted_at` is null.
+ */
+export const sourceEndpoint = conditionsSchema.table(
+  "source_endpoint",
+  {
+    sourceId: text("source_id").notNull(),
+    role: text("role").notNull(),
+    request: text("request").notNull(),
+    requestedAt: tstz("requested_at"),
+    failures: integer("failures").notNull().default(0),
+    answerAttempt: bigint("answer_attempt", { mode: "number" }),
+    confirms: boolean("confirms").notNull(),
+    readingsUntil: tstz("readings_until"),
+    offersUntil: tstz("offers_until"),
+    recordsUntil: tstz("records_until"),
+    ended: text("ended").array().notNull().default(sql`'{}'`),
+    acceptedAt: tstz("accepted_at"),
+    acceptedAttempt: bigint("accepted_attempt", { mode: "number" }),
+    cadenceSec: integer("cadence_sec"),
+    windowSec: integer("window_sec"),
+  },
+  (t) => [
+    primaryKey({ name: "source_endpoint_pkey", columns: [t.sourceId, t.role] }),
+    check("source_endpoint_failures_check", sql`${t.failures} >= 0`),
+    check("source_endpoint_ended_check", sql`${t.ended} <@ ARRAY['offers', 'records']`),
+    check(
+      "source_endpoint_accepted_check",
+      sql`num_nulls(${t.acceptedAt}, ${t.acceptedAttempt}, ${t.cadenceSec}, ${t.windowSec}) IN (0, 4)`,
+    ),
+  ],
+);
+
+/**
  * The raw files of a source that may be kept no longer, by the process role
  * whose archive volume they lie on: only that role reaches its volume, so a
  * role that is stopped leaves its row open. `completed_at` is set once the

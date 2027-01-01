@@ -1,14 +1,22 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { scheduleOf } from "../acquisition/execution.js";
+import { slotOf } from "../domains.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
-import { type Part, standsSec } from "../pipeline/part-evidence.js";
-import { partCadence, partRenewal, partRoles } from "../pipeline/roles.js";
+import { PARTS, type Part, standsSec } from "../pipeline/part-evidence.js";
+import {
+  confirmingRoles,
+  endpointsOf,
+  partCadence,
+  partRenewal,
+  vouchingRoles,
+} from "../pipeline/roles.js";
 import {
   createRoleState,
   dataRoles,
   fetchOrder,
   liveChangesBase,
+  liveRoles,
   pollTickSec,
   rolesDue,
 } from "../pipeline/run-types.js";
@@ -62,6 +70,85 @@ function renewedAfter(feed: CatalogFeed, roles: readonly string[], failures: num
   return Math.max(...ends) / 1000 + 540;
 }
 
+describe("what each endpoint says of its source", () => {
+  const facts = (id: string) =>
+    Object.fromEntries(
+      Object.entries(endpointsOf(repoFeed(id))).map(([role, { confirms, vouches, base }]) => [
+        role,
+        [...(confirms ? ["confirms"] : []), ...vouches, ...(base ? [`through ${base}`] : [])],
+      ]),
+    );
+
+  it("leaves no part of any feed without an endpoint that vouches for it", () => {
+    for (const feed of [...bulk, ...REPO_CATALOG.feeds]) {
+      for (const part of PARTS) expect(vouchingRoles(feed, part), feed.id).not.toEqual([]);
+      expect(confirmingRoles(feed), feed.id).not.toEqual([]);
+      for (const { base, vouches } of Object.values(endpointsOf(feed)))
+        if (base) expect([vouches, endpointsOf(feed)[base]?.confirms], feed.id).toEqual([[], true]);
+    }
+  });
+
+  it("lets no endpoint vouch for anything that only describes what others list", () => {
+    const described = bulk.flatMap((feed) =>
+      Object.entries(endpointsOf(feed)).filter(([role]) => slotOf(feed).roles[role]?.beside),
+    );
+    expect(described.length).toBeGreaterThan(5);
+    for (const [role, facts] of described)
+      expect(facts, role).toEqual({ confirms: false, vouches: [] });
+  });
+
+  it.each([
+    ["nl-ndw-flow", { main: ["confirms", "readings", "offers", "records"] }],
+    // The shapes of the areas place a warning. They do not say that it stands.
+    [
+      "de-dwd-alerts",
+      { alerts: ["confirms", "readings", "offers", "records"], areas: [] as string[] },
+    ],
+    [
+      "fr-irve-charging",
+      { main: ["records"], status: ["confirms", "readings"], tariffs: ["offers"] },
+    ],
+    // How many spaces are free needs both files, and so does the car park.
+    [
+      "sg-hdb-parking",
+      { sites: ["offers", "records"], status: ["confirms", "readings", "offers", "records"] },
+    ],
+    [
+      "de-bw-mobidata-parking",
+      {
+        main: ["confirms", "readings", "offers", "records"],
+        sources: ["offers", "records"],
+        spots: ["confirms", "readings"],
+      },
+    ],
+    [
+      "de-bw-mobidata-charging",
+      {
+        main: ["records"],
+        status: ["confirms", "readings"],
+        changes: ["confirms", "through status"],
+        tariffs: ["offers"],
+        associations: ["offers"],
+        sources: [],
+      },
+    ],
+    // Its prices come with the live states.
+    [
+      "pl-eipa-charging",
+      {
+        pools: ["records"],
+        stations: ["records"],
+        points: ["records"],
+        operators: [],
+        dictionary: [],
+        status: ["confirms", "readings", "offers"],
+      },
+    ],
+  ])("knows it of %s", (id, said) => {
+    expect(facts(id)).toEqual(said);
+  });
+});
+
 describe("how long each part of a feed stands", () => {
   it("counts a warning by the polls of warnings, not by the shapes of its areas", () => {
     const dwd = repoFeed("de-dwd-alerts");
@@ -97,9 +184,8 @@ describe("how long each part of a feed stands", () => {
   it("lets prices without an endpoint of their own come and go with the register", () => {
     const feed = repoFeed("nl-ndw-charging");
     const { tariffs: _, ...endpoints } = feed.endpoints;
-    expect(partRoles({ ...feed, endpoints })).toMatchObject({
-      offers: ["main"],
-      records: ["main"],
+    expect(endpointsOf({ ...feed, endpoints })).toEqual({
+      main: { confirms: true, vouches: ["readings", "offers", "records"] },
     });
   });
 
@@ -110,15 +196,20 @@ describe("how long each part of a feed stands", () => {
   ) => {
     const short: string[] = [];
     for (const feed of bulk) {
-      const roles = partRoles(feed);
       const hours = stands(feed);
       // A list and its changes renew each other, the quicker one first.
-      const readings = roles.readings.filter(
+      const live = liveRoles(feed);
+      const readings = live.filter(
         (role) =>
           liveChangesBase(feed, role) !== undefined ||
-          !roles.readings.some((other) => liveChangesBase(feed, other) === role),
+          !live.some((other) => liveChangesBase(feed, other) === role),
       );
-      for (const [part, own] of Object.entries({ ...roles, readings }) as [Part, string[]][]) {
+      const roles: Record<Part, string[]> = {
+        readings,
+        offers: vouchingRoles(feed, "offers"),
+        records: vouchingRoles(feed, "records"),
+      };
+      for (const [part, own] of Object.entries(roles) as [Part, string[]][]) {
         if (own.length === 0 || !among(own, feed)) continue;
         const needs = renewedAfter(feed, own, failures);
         if (hours[part] * HOUR < needs)

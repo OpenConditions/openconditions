@@ -39,23 +39,14 @@ import { WorkTurn, type WorkTurnOptions } from "../importers/work-turn.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
 import type { MessageWindow } from "./message-window.js";
-import type { PartsAnswered } from "./part-evidence.js";
+import type { Part, PartsAnswered } from "./part-evidence.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
-import { dataRoles, liveChangesBase, partRoles, pollTickSec } from "./roles.js";
+import { dataRoles, endpointsOf, liveRoles, pollTickSec, vouchingRoles } from "./roles.js";
 import type { SessionPublication } from "./session.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
-export {
-  dataRoles,
-  evidenceRoles,
-  fetchOrder,
-  liveChangesBase,
-  liveRoles,
-  partRoles,
-  pollTickSec,
-  statingRoles,
-} from "./roles.js";
+export { dataRoles, fetchOrder, liveChangesBase, liveRoles, pollTickSec } from "./roles.js";
 
 export type Sql = postgres.Sql;
 
@@ -383,7 +374,7 @@ export interface PollContext {
   incomplete?: string;
   /** Every data role's states are in the parse: none was left out. */
   statesComplete: boolean;
-  /** What the poll heard of what is current ({@link statingRoles}): what it confirms goes by this alone. */
+  /** What the poll heard of what is current (`confirmingRoles`): what it confirms goes by this alone. */
   states: StatesHeard;
   /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
   offersLeftOut: boolean;
@@ -485,8 +476,8 @@ export interface StatesHeard {
 }
 
 /**
- * Which endpoints of each part of a feed the poll at `at` accepted ({@link partRoles}).
- * A part that no role of its own states is left out. A poll that `decoded` what is held accepts as well the payload of a
+ * Which endpoints of each part of a feed the poll at `at` accepted
+ * (`endpointsOf`). Readings that no role gives apart are left out: they share the poll. A poll that `decoded` what is held accepts as well the payload of a
  * slower role that an earlier poll fetched and failed with.
  */
 export function partsAnswered(
@@ -496,24 +487,26 @@ export function partsAnswered(
   decoded = false,
 ): PartsAnswered {
   if (roles === undefined) return {};
-  const { readings: live, offers, records } = partRoles(src);
+  const live = liveRoles(src);
   const now = Date.parse(at);
   const answered = (role: string) =>
     roles.lastFetchedAt[role] === now ||
     (decoded && roles.unaccepted[role] !== undefined && !live.includes(role));
-  const of = (part: readonly string[]) =>
-    part.length === 0 ? undefined : Object.fromEntries(part.map((role) => [role, answered(role)]));
+  const of = (part: Part) => {
+    const vouching = vouchingRoles(src, part);
+    return vouching.length === 0
+      ? undefined
+      : Object.fromEntries(vouching.map((role) => [role, answered(role)]));
+  };
   // A whole list and the changes requested since its last covered instant
   // describe one set of readings. Either a new list or a complete catch-up
   // on the retained list covers it. Independent live roles still have to answer.
-  const readings = of(live);
-  for (const role of live) {
-    const base = liveChangesBase(src, role);
-    if (!readings || base === undefined || !live.includes(base)) continue;
-    readings[base] ||= answered(role) && retainedAt(roles, base) !== undefined;
-    delete readings[role];
+  const readings = live.length === 0 ? undefined : of("readings");
+  for (const [role, { base }] of Object.entries(endpointsOf(src))) {
+    if (readings && base)
+      readings[base] ||= answered(role) && retainedAt(roles, base) !== undefined;
   }
-  return { readings, offers: of(offers), records: of(records) };
+  return { readings, offers: of("offers"), records: of("records") };
 }
 
 /** How much sooner than another tick one may fire: a timer's own lateness, and nothing an interval could be cut by. */

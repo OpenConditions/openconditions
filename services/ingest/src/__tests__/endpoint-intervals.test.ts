@@ -10,6 +10,7 @@ import { laneLayout } from "../importers/lanes.js";
 import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
 import { discardReplaced, lastRequests } from "../pipeline/poll-schedule.js";
+import { confirmingRoles } from "../pipeline/roles.js";
 import { createRoleState, dataRoles, pollTickSec } from "../pipeline/run.js";
 import {
   acceptedAnswer,
@@ -17,7 +18,6 @@ import {
   nextRequests,
   returnToAccepted,
   rolesDue,
-  statingRoles,
 } from "../pipeline/run-types.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 
@@ -139,7 +139,7 @@ describe("the interval of each endpoint", () => {
 
 it("every feed has a role that says how things stand", () => {
   for (const feed of bulk) {
-    const roles = statingRoles(feed);
+    const roles = confirmingRoles(feed);
     expect([feed.id, roles.length > 0]).toEqual([feed.id, true]);
     // At the feed's own interval at least one of them is due, so a poll can confirm something.
     const quickest = Math.min(...roles.map((role) => feed.endpoints[role]!.cadenceSec));

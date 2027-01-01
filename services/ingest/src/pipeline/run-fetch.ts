@@ -23,6 +23,7 @@ import { listGeneration } from "../importers/generation.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { plannedRole } from "./planned-role.js";
 import { scheduledRequests } from "./poll-schedule.js";
+import { confirmingRoles, vouchingRoles } from "./roles.js";
 import {
   type AttemptStatusState,
   acceptedAnswer,
@@ -32,7 +33,6 @@ import {
   holdAll,
   keepsAnswers,
   liveRoles,
-  partRoles,
   type RawCaptureTarget,
   type RoleState,
   type RunDeps,
@@ -40,7 +40,6 @@ import {
   retainedAt,
   returnToAccepted,
   type StatesHeard,
-  statingRoles,
 } from "./run-types.js";
 import type { SourceStatusUpdate, SweptParts } from "./source-status.js";
 
@@ -156,12 +155,9 @@ export function waitingForInput(
 
 /** The roles whose answers say that what the sweep ended still stands. */
 function sweptRoles(src: CatalogFeed, swept: SweptParts): Set<string> {
-  const roles = partRoles(src);
-  // A part no role states by itself comes with any of them.
-  const of = (part: readonly string[]) => (part.length > 0 ? part : dataRoles(src));
   return new Set([
-    ...(swept.records ? of(roles.records) : []),
-    ...(swept.offers ? of(roles.offers) : []),
+    ...(swept.records ? vouchingRoles(src, "records") : []),
+    ...(swept.offers ? vouchingRoles(src, "offers") : []),
   ]);
 }
 
@@ -745,7 +741,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
-    const asked = statingRoles(src).filter((role) => due.includes(role));
+    const asked = confirmingRoles(src).filter((role) => due.includes(role));
     const states: StatesHeard = {
       confirmed: asked.length > 0 && asked.every((role) => renewed.has(role)),
       // Answers held address by address stand in only for as long as each of them may.

@@ -3,13 +3,12 @@ import type postgres from "postgres";
 import { slotOf } from "../domains.js";
 import { PARTS } from "../pipeline/part-evidence.js";
 import { requestsKnown } from "../pipeline/poll-schedule.js";
+import { endpointsOf, vouchingRoles } from "../pipeline/roles.js";
 import {
   createRoleState,
   dataRoles,
-  evidenceRoles,
-  liveChangesBase,
+  liveRoles,
   nextRequests,
-  statingRoles,
   tickAllowanceMs,
 } from "../pipeline/run-types.js";
 import type { InputWait, IntervalCoverage, Prepared, Preview } from "./preview.js";
@@ -51,26 +50,27 @@ export async function withTakeovers(
 
 /** The endpoints each part of a feed rests on, those that can stand in for one another together. */
 function inputsOf(feed: CatalogFeed): [IntervalCoverage["part"], Map<string, string[]>][] {
-  const roles = evidenceRoles(feed);
-  const slot = slotOf(feed);
-  if (
-    !roles.readings.length &&
-    (slot.kind === "measurements" || slot.produces?.properties.length)
-  ) {
-    roles.readings = statingRoles(feed);
-  }
+  const { kind, produces, roles } = slotOf(feed);
+  const endpoints = Object.entries(endpointsOf(feed));
+  const live = liveRoles(feed).length > 0;
   return PARTS.flatMap((part) => {
-    if (!roles[part].length) return [];
-    // A feed that keeps nothing must wait for the whole poll.
-    const strict = feed.rawRetention === "none";
-    const groups = new Map<string, string[]>();
-    for (const role of strict ? dataRoles(feed) : roles[part]) {
-      // A whole live list and its complete catch-up are two ways
-      // to renew one deadline. Unrelated roles must each answer.
-      const group = (part === "readings" && !strict && liveChangesBase(feed, role)) || role;
-      groups.set(group, [...(groups.get(group) ?? []), role]);
-    }
-    return [[part, groups]];
+    const vouching = vouchingRoles(feed, part);
+    // Only what the feed has: readings, and prices that do not just come with its records.
+    const has =
+      part === "readings"
+        ? live || kind === "measurements" || (produces?.properties.length ?? 0) > 0
+        : part === "records" || vouching.some((role) => roles[role]?.offers === true);
+    if (!has || vouching.length === 0) return [];
+    // A feed that keeps nothing must wait for the whole poll. Otherwise a whole live list
+    // and its complete catch-up are two ways to renew one deadline, and the rest must each answer.
+    const groups =
+      feed.rawRetention === "none"
+        ? dataRoles(feed).map((role): [string, string[]] => [role, [role]])
+        : vouching.map((role): [string, string[]] => [
+            role,
+            [role, ...endpoints.flatMap(([name, { base }]) => (base === role ? [name] : []))],
+          ]);
+    return [[part, new Map(groups)]];
   });
 }
 

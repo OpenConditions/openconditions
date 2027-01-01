@@ -9,7 +9,7 @@ import { type Spent, spentBy, transfersOf } from "../authority/spent.js";
 import { factsOf } from "../domains.js";
 import { isLarge, LARGE_BYTES, laneLayout } from "../importers/lanes.js";
 import type { Weight } from "../importers/work-turn.js";
-import { confirmingRoles } from "../pipeline/confirmation.js";
+import { confirmingRoles } from "../pipeline/roles.js";
 import { dataRoles, liveRoles } from "../pipeline/run-types.js";
 import { type DayUse, limitsDays, peaksBeside, readDayUse, waitsForDay } from "./day.js";
 import { storedBytes } from "./estimate.js";

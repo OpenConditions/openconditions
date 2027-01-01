@@ -77,6 +77,28 @@ CREATE TABLE "conditions"."raw_purge" (
 	CONSTRAINT "raw_purge_role_check" CHECK ("role" IN ('primary', 'heavy'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."source_endpoint" (
+	"source_id" text NOT NULL,
+	"role" text NOT NULL,
+	"request" text NOT NULL,
+	"requested_at" timestamp with time zone,
+	"failures" integer DEFAULT 0 NOT NULL,
+	"answer_attempt" bigint,
+	"confirms" boolean NOT NULL,
+	"readings_until" timestamp with time zone,
+	"offers_until" timestamp with time zone,
+	"records_until" timestamp with time zone,
+	"ended" text[] DEFAULT '{}' NOT NULL,
+	"accepted_at" timestamp with time zone,
+	"accepted_attempt" bigint,
+	"cadence_sec" integer,
+	"window_sec" integer,
+	CONSTRAINT "source_endpoint_pkey" PRIMARY KEY("source_id","role"),
+	CONSTRAINT "source_endpoint_failures_check" CHECK ("conditions"."source_endpoint"."failures" >= 0),
+	CONSTRAINT "source_endpoint_ended_check" CHECK ("conditions"."source_endpoint"."ended" <@ ARRAY['offers', 'records']),
+	CONSTRAINT "source_endpoint_accepted_check" CHECK (num_nulls("conditions"."source_endpoint"."accepted_at", "conditions"."source_endpoint"."accepted_attempt", "conditions"."source_endpoint"."cadence_sec", "conditions"."source_endpoint"."window_sec") IN (0, 4))
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."storage_qualification" (
 	"source_id" text PRIMARY KEY NOT NULL,
 	"reading" text NOT NULL,
