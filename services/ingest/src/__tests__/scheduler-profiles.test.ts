@@ -1,7 +1,8 @@
 import { SecretsKey } from "@openconditions/core/server";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, expect, it, vi } from "vitest";
-import { StorageGuard } from "../capacity/guard.js";
+import { NoRoom, StorageGuard } from "../capacity/guard.js";
+import { jobCheckpoint } from "../capacity/jobs.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { deriveSegmentProfiles } from "../pipeline/segment-profile.js";
 import { runSegmentRebuild } from "../pipeline/segment-rebuild.js";
@@ -19,6 +20,33 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.resetAllMocks();
+});
+
+it("rechecks WAL across job transactions before admitting the next batch", async () => {
+  const hold = vi.fn(async () => {});
+  const authority = stubAuthority();
+  let wal = 0;
+  const seen: unknown[] = [];
+  const store = async (_query: TemplateStringsArray, from: unknown) => {
+    seen.push(from);
+    return [
+      {
+        capacity: { databaseBytes: 1000, maintenanceBytes: 50, reserveBytes: 100 },
+        used: "800",
+        lsn: "0/123",
+        wal: String(wal),
+      },
+    ];
+  };
+  const check = jobCheckpoint({ hold }, { ...authority, store: store as never }, () => 100);
+  const tx = {} as never;
+  await check(tx);
+  wal = 150;
+  await check(tx);
+  wal++;
+  await expect(check({} as never)).rejects.toThrow(NoRoom);
+  expect(hold).toHaveBeenCalledTimes(2);
+  expect(seen).toEqual([null, "0/123", "0/123"]);
 });
 
 it.each([

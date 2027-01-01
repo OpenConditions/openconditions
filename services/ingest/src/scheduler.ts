@@ -17,8 +17,8 @@ import { guardedArchive } from "./capacity/guarded-archive.js";
 import { heldPoll } from "./capacity/held-polls.js";
 import {
   type BeforeBatch,
-  jobBytes,
   jobCheckpoint,
+  jobPlan,
   type StorageJob,
   scratchBytes,
 } from "./capacity/jobs.js";
@@ -514,12 +514,15 @@ export function startScheduler(
     job: Retry,
     run: (beforeBatch?: BeforeBatch) => Promise<void>,
   ) => {
-    const claim = guard
-      ? await reserveJob(kind, job, "rebuild", "database", await jobBytes(maintenanceSql, kind))
+    const estimate = guard ? await jobPlan(maintenanceSql, kind) : undefined;
+    const claim = estimate
+      ? await reserveJob(kind, job, "rebuild", "database", estimate.total)
       : undefined;
     if (claim === false) return;
     try {
-      await run(claim ? jobCheckpoint(claim, authority) : undefined);
+      await run(
+        claim && estimate ? jobCheckpoint(claim, authority, () => estimate.walBytes) : undefined,
+      );
     } finally {
       await claim?.release();
     }
@@ -722,9 +725,9 @@ export function startScheduler(
   if (segmentCron) {
     const segmentJob: Cron = schedulerJob(segmentCron, "segment rebuild", async () => {
       const name = "segment rebuild";
-      let peak = guard ? await jobBytes(maintenanceSql, "graph") : 0;
-      const claim = guard
-        ? await reserveJob(name, segmentJob, "rebuild", "database", peak)
+      let peak = guard ? await jobPlan(maintenanceSql, "graph") : undefined;
+      const claim = peak
+        ? await reserveJob(name, segmentJob, "rebuild", "database", peak.total)
         : undefined;
       if (claim === false) return;
       let scratch: Allocation | undefined;
@@ -742,7 +745,9 @@ export function startScheduler(
           if (temp === false) return;
           scratch = temp;
         }
-        const beforeBatch = claim ? jobCheckpoint(claim, authority) : undefined;
+        const beforeBatch = claim
+          ? jobCheckpoint(claim, authority, () => peak?.walBytes ?? 0)
+          : undefined;
         const readers = importers;
         const counts = await runJob(
           { ...jobDeps, importers: readers },
@@ -763,8 +768,9 @@ export function startScheduler(
                 ...(claim
                   ? {
                       recheck: async (incoming?: number) => {
-                        peak = Math.max(peak, await jobBytes(maintenanceSql, "graph", incoming));
-                        await claim.resize(peak);
+                        const next = await jobPlan(maintenanceSql, "graph", incoming);
+                        if (!peak || next.total > peak.total) peak = next;
+                        await claim.resize(peak.total);
                       },
                     }
                   : {}),
@@ -787,7 +793,7 @@ export function startScheduler(
             needs:
               error.place === "scratch"
                 ? ["scratch", "scratch", error.bytes]
-                : ["rebuild", "database", Math.max(peak, error.bytes)],
+                : ["rebuild", "database", Math.max(peak?.total ?? 0, error.bytes)],
             job: segmentJob,
           });
         }

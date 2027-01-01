@@ -83,7 +83,7 @@ it("keeps a stalled derivation's bytes pinned but refuses another batch after le
   const primary = await guard("primary");
   const heavy = await guard("heavy");
   const claim = await primary.admit("rebuild", "database", 144 * mib);
-  const check = jobCheckpoint(claim!, await testAuthority(sql));
+  const check = jobCheckpoint(claim!, await testAuthority(sql), () => 32 * mib);
   try {
     await sql.begin("isolation level repeatable read", async (tx) => {
       await check(tx);

@@ -42,13 +42,13 @@ const relations = {
 };
 export type StorageJob = keyof typeof relations;
 
-export async function jobBytes(sql: postgres.Sql, job: StorageJob, incoming = 0) {
+export async function jobPlan(sql: postgres.Sql, job: StorageJob, incoming = 0) {
   const names = relations[job].map((name) => `conditions.${name}`);
   const [row] = await sql<
     { bytes: string }[]
   >`SELECT sum(pg_total_relation_size(name::regclass)) AS bytes
     FROM unnest(${names}::text[]) AS names(name)`;
-  return workingSet(Math.max(16 * MIB, Number(row?.bytes) + incoming)).total;
+  return workingSet(Math.max(16 * MIB, Number(row?.bytes) + incoming));
 }
 
 // Extracts run sequentially. Filtered, clipped, exported and staged files
@@ -78,8 +78,13 @@ export type BeforeBatch = (tx: postgres.TransactionSql) => Promise<void>;
 /** Pin once per transaction, after any snapshot-free derivation locks.
  * A repeatable-read writer must ask outside its snapshot for current capacity
  * and lease state, including renewals while it was working. */
-export function jobCheckpoint(claim: Allocation, authority: WorkAuthority): BeforeBatch {
+export function jobCheckpoint(
+  claim: Pick<Allocation, "hold">,
+  authority: WorkAuthority,
+  walAllowance: () => number,
+): BeforeBatch {
   const pinned = new WeakSet<postgres.TransactionSql>();
+  let from: string | null = null;
   return async (tx) => {
     authority.signal.throwIfAborted();
     if (!pinned.has(tx)) {
@@ -87,18 +92,33 @@ export function jobCheckpoint(claim: Allocation, authority: WorkAuthority): Befo
       pinned.add(tx);
     }
     const { role, holder, incarnation } = authority.owner;
-    const [row] = await authority.store<{ capacity: Capacity; used: string }[]>`
-      SELECT capacity, pg_database_size(current_database()) +
+    const [row] = await authority.store<
+      { capacity: Capacity; used: string; lsn: string; wal: string | null }[]
+    >`
+      SELECT capacity, pg_current_wal_insert_lsn()::text AS lsn,
+        pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${from}::pg_lsn)::bigint AS wal,
+        pg_database_size(current_database()) +
         (SELECT coalesce(sum(bytes),0) FROM conditions.storage_reservation WHERE volume='database') AS used
       FROM conditions.instance_state WHERE EXISTS (
         SELECT 1 FROM conditions.ingest_role_lease WHERE role=${role} AND incarnation=${incarnation}
           AND holder=${holder} AND released_at IS NULL AND expires_at>clock_timestamp())`;
     const capacity = row?.capacity;
+    // Include concurrent WAL conservatively. Carry the starting LSN across
+    // transactions, just as the reservation spans all regions or site batches.
+    const wal = from === null ? 0 : Number(row?.wal ?? Number.NaN);
+    const extra = Math.max(0, wal - walAllowance());
     if (
       !authority.assured ||
+      !row?.lsn ||
+      !Number.isSafeInteger(wal) ||
+      wal < 0 ||
       !capacity?.databaseBytes ||
-      !(Number(row?.used) + maintenanceOf(capacity) + reserveOf(capacity) <= capacity.databaseBytes)
+      !(
+        Number(row.used) + extra + maintenanceOf(capacity) + reserveOf(capacity) <=
+        capacity.databaseBytes
+      )
     )
       throw new NoRoom("held: the job lost its database room or its role");
+    from ??= row.lsn;
   };
 }
