@@ -113,6 +113,8 @@ export interface OutboxQuery {
   after?: OutboxCursor | string;
   filter?: RecordFilter;
   offeredSources?: readonly string[];
+  /** Latest narrowing of this peer's journal offer, at (resetXid, 0). */
+  resetXid?: string;
   /** Bind the publication permit to the source state used for this page. */
   observeSource?: (source: PublishedSource) => void;
   /**
@@ -180,7 +182,12 @@ export interface OutboxPage {
    */
   cursorAhead?: true;
   /** A missing transition at the end of the page. Reset before acknowledging this cursor. */
-  gap?: { reason: "restricted" | "oversize" | "unproven"; reset: true };
+  gap?: {
+    reason: "restricted" | "oversize" | "unproven";
+    reset: true;
+    /** On webhooks, the subscription's class filter, never the missing entry's class. */
+    classes?: RecordClass[];
+  };
   /** Surviving entries in `(txid, seq)` order; filtered-out entries leave gaps. */
   orderedItems: OutboxEntry[];
 }
@@ -269,8 +276,7 @@ function maySend(row: JournalRow, { filter, priorityOnly }: OutboxQuery): boolea
 type GapReason = NonNullable<OutboxPage["gap"]>["reason"];
 
 /** A disabled class can still retract or erase a record. No hold delays an erasure. */
-function mayPublish(row: JournalRow, source: PublishedSource, q: OutboxQuery): boolean {
-  if (q.offeredSources && !q.offeredSources.includes(row.source_id)) return false;
+function mayPublish(row: JournalRow, source: PublishedSource): boolean {
   if (row.operation === "erase") return true;
   if (!source.own || !source.open || source.rebuilding) return false;
   if (row.operation === "delete") return true;
@@ -296,7 +302,7 @@ function projectEntry(
   const possible = maySend(row, q);
   if (!possible && !matched && !endsRecord(row)) return undefined;
   if (row.operation === "delete" && !matched && prior) return undefined;
-  if (!source || !mayPublish(row, source, q)) return "restricted";
+  if (!source || !mayPublish(row, source)) return "restricted";
   const place = {
     seq: Number(row.seq),
     txid: row.txid,
@@ -417,6 +423,16 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const now = q.now ?? new Date().toISOString();
 
   const journal = await readCursorStanding(sql, after);
+  // An offer withdrawal has its own cursor, before any positive sequence
+  // number at that fence. It must not pass an unsettled writer either.
+  const reset =
+    q.resetXid && BigInt(q.resetXid) > BigInt(after.txid)
+      ? { txid: q.resetXid, seq: 0 }
+      : undefined;
+  const beforeReset = reset ? sql`AND o.txid < ${reset.txid}::xid8` : sql``;
+  // Check before the row scan. An older writer that commits during the
+  // scan must not make a reset look safe after its rows were missed.
+  const settledReset = reset && !(await readCursorStanding(sql, reset)).cursorAhead;
 
   // The push-channel restriction, applied AT SQL so the frontier is over the
   // priority subsequence (a delete always stays in the channel).
@@ -437,15 +453,22 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     FROM conditions.federation_outbox o
     WHERE (o.txid, o.seq) > (${after.txid}::xid8, ${after.seq}::bigint)
       AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
+      ${beforeReset}
       ${priorityClause}
       ${floorClause}
     ORDER BY o.txid ASC, o.seq ASC
     LIMIT ${limit}`;
 
-  const sources = await loadPublishedSources(sql, [...new Set(rows.map((row) => row.source_id))]);
-  const waiting = rows.filter((row) => {
+  // Advance over excluded traffic without looking at its bodies or resetting
+  // the subscription. Actual losses of an offer are signalled separately.
+  const offered = q.offeredSources && new Set(q.offeredSources);
+  const eligible = offered ? rows.filter((row) => offered.has(row.source_id)) : rows;
+  const sources = await loadPublishedSources(sql, [
+    ...new Set(eligible.map((row) => row.source_id)),
+  ]);
+  const waiting = eligible.filter((row) => {
     const source = sources.get(row.source_id);
-    return source && mayPublish(row, source, q) && maySend(row, q);
+    return source && mayPublish(row, source) && maySend(row, q);
   });
   const snapshots = new Map<string, FederatedRecord>();
   const snapshotOf = async (row: JournalRow): Promise<FederatedRecord | undefined> => {
@@ -469,7 +492,10 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   let gap: OutboxPage["gap"];
   for (const row of rows) {
     const source = sources.get(row.source_id);
-    const entry = projectEntry(row, source, await snapshotOf(row), q, now);
+    const entry =
+      offered && !offered.has(row.source_id)
+        ? undefined
+        : projectEntry(row, source, await snapshotOf(row), q, now);
     // A gap is always last. A paused stream can resume at any earlier record
     // without accidentally acknowledging a reset it has not received.
     if (gap && entry !== undefined && entry !== gap.reason) {
@@ -497,6 +523,14 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
       }
     }
     frontier = { txid: row.txid, seq: Number(row.seq) };
+  }
+  if (reset && settledReset && !cut && rows.length < limit) {
+    if (!gap) {
+      gap = { reason: "restricted", reset: true };
+      frontier = reset;
+    }
+    // The scan stopped before the reset. There can be newer entries behind it.
+    cut = true;
   }
   const highWaterMark = encodeOutboxCursor(frontier);
 

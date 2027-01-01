@@ -498,6 +498,12 @@ export const FEDERATION_ROUTES: readonly FederationRoute[] = [
             properties: {
               reason: { type: "string", enum: ["restricted", "oversize", "unproven"] },
               reset: { type: "boolean", enum: [true] },
+              classes: {
+                type: "array",
+                minItems: 1,
+                items: { type: "string", enum: ["situation", "feature", "offer"] },
+                description: "The webhook subscription's class filter, if set.",
+              },
             },
           },
           orderedItems: {

@@ -218,6 +218,7 @@ async function epochTransaction(
   await tx`
     UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version, event_floors = '{}'`;
   await tx`TRUNCATE conditions.federation_outbox, conditions.federation_erasure`;
+  await tx`DELETE FROM conditions.federation_journal_offer`;
   await tx`
     UPDATE conditions.federation_subscription
        SET cursor = '0.0', revision = revision + 1, updated_at = ${now}`;

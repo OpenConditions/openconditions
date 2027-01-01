@@ -53,7 +53,9 @@ export async function landPushedPage(
 ): Promise<PushLanded> {
   const items = (page as { orderedItems?: unknown } | null)?.orderedItems;
   if (!Array.isArray(items)) throw new PushedPageError("the page has no orderedItems");
-  const gap = (page as { gap?: { reset?: unknown; reason?: unknown } }).gap;
+  const gap = (page as { gap?: { reset?: unknown; reason?: unknown; classes?: unknown } }).gap;
+  const journalClasses = ["situation", "feature", "offer"];
+  let affected = journalClasses;
   if (gap !== undefined) {
     if (
       gap?.reset !== true ||
@@ -61,6 +63,16 @@ export async function landPushedPage(
       !["restricted", "oversize", "unproven"].includes(gap.reason)
     ) {
       throw new PushedPageError("invalid push gap");
+    }
+    if (gap.classes !== undefined) {
+      if (
+        !Array.isArray(gap.classes) ||
+        gap.classes.length === 0 ||
+        !gap.classes.every((cls) => journalClasses.includes(cls))
+      ) {
+        throw new PushedPageError("invalid push gap classes");
+      }
+      affected = gap.classes;
     }
   }
   const result: PushLanded = { landed: 0, unused: 0, skipped: [] };
@@ -96,12 +108,14 @@ export async function landPushedPage(
     else result.unused += 1;
   }
   if (gap !== undefined) {
-    // A gap follows all the entries, including any erasures. It names no
-    // source. Fence this peer's in-flight pages before acknowledging delivery.
+    // A gap names no source. Fence only grants the subscription could have
+    // changed. A journal can never have supplied an observation.
     await ctx.sql.begin(async (tx) => {
       const grants = await tx<{ ref: number }[]>`
         SELECT ref::float8 AS ref FROM conditions.peer_grant
-         WHERE origin = ${origin} AND state <> 'closed' ORDER BY ref FOR UPDATE`;
+         WHERE origin = ${origin} AND state <> 'closed'
+           AND selection->'coverage' ?| ${affected}::text[]
+         ORDER BY ref FOR UPDATE`;
       await voidBaseline(
         tx,
         grants.map(({ ref }) => ref),

@@ -93,6 +93,7 @@ export const FEDERATION_GRANTS = [
   "sequence observation_latest_series_id_seq SELECT",
   ...[
     "federation_journal",
+    "federation_journal_offer",
     "federation_subscription",
     "federation_blocklist",
     "federation_grant",

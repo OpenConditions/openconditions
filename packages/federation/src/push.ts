@@ -174,6 +174,7 @@ export async function deliverWebhook(
     // advancing here only skips priority rows the subscriber filter dropped —
     // never a non-priority matching event (those are not scanned at all).
     if (page.highWaterMark !== subscription.cursor) {
+      if (!(await valid())) return { status: "obsolete" };
       const updated = await sql`
         UPDATE conditions.federation_subscription
         SET cursor = ${page.highWaterMark}, push_failures = 0, revision = revision + 1, updated_at = ${new Date(now)}
@@ -193,7 +194,16 @@ export async function deliverWebhook(
     partOf: opts.partOf,
     highWaterMark: page.highWaterMark,
     epoch: page.epoch,
-    ...(page.gap ? { gap: page.gap } : {}),
+    ...(page.gap
+      ? {
+          gap: {
+            ...page.gap,
+            ...(subscription.filter.classes
+              ? { classes: [...new Set(subscription.filter.classes)] }
+              : {}),
+          },
+        }
+      : {}),
     // A self-describing hint that this push carries the priority subsequence, so
     // a defensive peer knows to run an independent pull for completeness. The
     // pull response never sets it.

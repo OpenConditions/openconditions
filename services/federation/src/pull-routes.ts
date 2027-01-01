@@ -130,7 +130,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     }
     const costs = alsoCosts?.(message);
     if (costs !== undefined && !(await withinRate(ctx, peerId, costs, reply))) return null;
-    const { valid } = await publicationPermit(ctx.sql, () => ctx.peers.find(peerId));
+    const { valid } = await publicationPermit(ctx.sql, () => ctx.peers.find(peerId), "pull");
     return { peer, message, valid };
   }
 

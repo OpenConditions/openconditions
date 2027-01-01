@@ -504,6 +504,8 @@ An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, req
 
 ### Journal gaps
 
+A peer's journal skips sources outside its offer. If the publisher removes a source from that offer, the journal reports a `restricted` gap even if no record changed. Resuming from a cursor before the withdrawal repeats the reset. Save the new cursor after applying it.
+
 A page can end with `"gap": {"reason": "restricted", "reset": true}`. The publisher could not send a change or an identifying withdrawal. It sends no source, record ID or position for the missing change. The reason is `restricted` when the source, class or record is unavailable under current publication rules, `unproven` when the journal cannot establish what the reader may receive, or `oversize` for a single entry over the budget.
 
 Process `orderedItems` first, including any erasures. Before saving `highWaterMark` or acknowledging delivery, discard the state you maintain from this journal subscription and record the need to refresh it. Keep erasure instructions. Resume after `highWaterMark` for later changes. A gap can outlast the journal window, so replay alone cannot establish what holds now. Use a fresh [current read](#current-state) under a grant for that. A gap does not cancel separate grants or prove that any particular record ended.
@@ -600,6 +602,8 @@ At expiry the subscription disappears from listings and no longer drives deliver
 Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It pushes to several peers at once and to each of them one page at a time. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filter misses without a POST. A [gap](#journal-gaps) always requires a POST and acknowledgement, even when `orderedItems` is empty.
 
 A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and deletes that match the previous record. A change that loses priority or leaves the filter sends an `exit` without the new body. Push can arrive before the next poll. Read the source under a grant for complete coverage. The publisher stops pushing to blocked or untrusted peers.
+
+On a webhook, `gap.classes` repeats the subscription's class filter if it has one. Otherwise the gap covers all journal classes. Before acknowledging it, hide grants from that peer that cover any affected class until you read them in full again. A grant for readings alone stays current.
 
 | Inbox answer                       | Publisher                                                                                                                     |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |

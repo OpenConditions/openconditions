@@ -23,6 +23,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "federation_erasure",
   "federation_grant",
   "federation_journal",
+  "federation_journal_offer",
   "federation_nonce",
   "federation_outbox",
   "federation_peer_capabilities",

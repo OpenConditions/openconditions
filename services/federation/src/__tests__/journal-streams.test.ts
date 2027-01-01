@@ -89,3 +89,11 @@ it("answers every idle stream from one look at the journal, for no page of any",
   expect(look).toHaveBeenCalledTimes(1);
   expect(rateLimiter.check("peer0", "read", 0, ratePolicyForTier(0).read, clock.now).ok).toBe(true);
 });
+
+it("reads a withdrawal on a quiet stream until its cursor is acknowledged", async () => {
+  const { streams } = open();
+  const reader = { peerId: "a", tier: 1 as const, after: encodeOutboxCursor(LAST), resetXid: "11" };
+  const page = async () => PAGE;
+  expect(await streams.read(reader, page)).toBe(PAGE);
+  expect(await streams.read({ ...reader, after: "11.0" }, page)).toBeUndefined();
+});

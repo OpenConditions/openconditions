@@ -31,6 +31,7 @@ interface StreamReader {
   peerId: string;
   tier: 0 | 1 | 2;
   after: string;
+  resetXid?: string | undefined;
 }
 
 export class JournalStreams {
@@ -74,12 +75,17 @@ export class JournalStreams {
    * `after` and the peer has a page left; undefined when there is none to read now.
    */
   async read(
-    { peerId, tier, after }: StreamReader,
+    { peerId, tier, after, resetXid }: StreamReader,
     page: () => Promise<OutboxPage>,
   ): Promise<OutboxPage | undefined> {
     const now = Date.parse(this.deps.now());
     if ((this.#spent.get(peerId) ?? 0) > now) return undefined;
-    if (!isPast(await this.#last(), decodeOutboxCursor(after) ?? OUTBOX_CURSOR_START)) {
+    const cursor = decodeOutboxCursor(after) ?? OUTBOX_CURSOR_START;
+    // Narrowing the offer can require a reset even on a quiet journal.
+    if (
+      !(resetXid && BigInt(resetXid) > BigInt(cursor.txid)) &&
+      !isPast(await this.#last(), cursor)
+    ) {
       return undefined;
     }
     const rate = this.deps.rateLimiter.check(peerId, "read", tier, 1, now);

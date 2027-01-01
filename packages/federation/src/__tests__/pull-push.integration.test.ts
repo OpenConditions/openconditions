@@ -1,9 +1,12 @@
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
+import { generateInstanceKey } from "../keys.js";
 import { readOutbox, wirePage } from "../outbox.js";
 import { readChecks } from "../publish/index.js";
+import { deliverWebhook } from "../push.js";
 import { checksRequest, landPushedPage, takeChecks } from "../receive/index.js";
+import { createSubscription, getSubscription } from "../subscriptions.js";
 import {
   A,
   B,
@@ -13,6 +16,7 @@ import {
   EVENTS,
   Exchange,
   expected,
+  FLOW,
   type Instance,
   poll,
   publishCatalogue,
@@ -20,6 +24,8 @@ import {
   receiverOf,
   registry,
   shown,
+  site,
+  speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
 
@@ -92,6 +98,95 @@ beforeEach(async () => {
 it("lands nothing before the source was read whole", async () => {
   expect(await push(await pushed())).toEqual({ landed: 0, unused: 1, skipped: [] });
   expect(await held()).toEqual([]);
+});
+
+it("skips unoffered closures and retries a real withdrawal without restarting readings", async () => {
+  const readings: Selection = {
+    source: FLOW,
+    coverage: { feature: "current", observation: "current" },
+    properties: ["traffic.speed"],
+  };
+  await poll(a, FLOW, clock.now, {
+    features: [site("s1", clock.now)],
+    observations: [speed("s1", 80, clock.now)],
+  });
+  await exchange.ask([readings]);
+  await exchange.walk(FLOW);
+  const before = await exchange.grant(FLOW);
+  const visible = await shown(b, "observation", clock.now);
+  expect(visible.size).toBe(1);
+  const subscription = await createSubscription(
+    a.sql,
+    B,
+    {
+      deliveryMode: "webhook",
+      inboxUrl: `https://${B}/peer/inbox`,
+      priorityOnly: true,
+      filter: { classes: ["situation"], kinds: ["incident"] },
+    },
+    clock.now,
+  );
+  const signingKey = await generateInstanceKey(clock.now);
+  const posts: string[] = [];
+  const current = async () => (await getSubscription(a.sql, subscription.id, clock.now))!;
+  const deliver = async (sources: string[], status = 200) =>
+    deliverWebhook(a.sql, await current(), {
+      signingKey,
+      partOf: `https://${A}/peer/outbox`,
+      now: clock.now,
+      findPeer: () => ({
+        instanceId: B,
+        actorUrl: `https://${B}/actor`,
+        trustTier: 1,
+        pinnedKeys: [],
+        offer: { sources },
+      }),
+      fetchImpl: (async (_url, init) => {
+        const body = String(init!.body);
+        posts.push(body);
+        await push(JSON.parse(body));
+        return new Response(null, { status });
+      }) as typeof fetch,
+    });
+  const change = async (name: string) => {
+    clock.advance(5);
+    await poll(a, EVENTS, clock.now, { situations: [closure(name, clock.now)] });
+  };
+  for (const name of ["never", "still-excluded"]) {
+    await change(name);
+    expect(await deliver([FLOW])).toMatchObject({ status: "empty" });
+    expect((await exchange.check()).due).toEqual([]);
+  }
+  expect(posts).toEqual([]);
+  await exchange.ask([readings, AMSTERDAM]);
+  await exchange.walk(EVENTS);
+  await change("offered");
+  expect(await deliver([FLOW, EVENTS])).toMatchObject({ status: "delivered" });
+  expect(await held()).toContain(id("offered"));
+  const cursor = (await current()).cursor;
+  expect(await deliver([FLOW], 500)).toMatchObject({ status: "failed" });
+  expect(await held()).toEqual([]);
+  expect((await current()).cursor).toBe(cursor);
+  expect(JSON.parse(posts[1]!)).toMatchObject({
+    orderedItems: [],
+    gap: { reason: "restricted", reset: true },
+  });
+  expect(posts[1]).not.toContain(EVENTS);
+  expect(await deliver([FLOW])).toMatchObject({ status: "delivered", delivered: 0 });
+  expect(posts[2]).toBe(posts[1]);
+  await change("excluded-again");
+  expect(await deliver([FLOW])).toMatchObject({ status: "empty" });
+  expect(await shown(b, "observation", clock.now)).toEqual(visible);
+  expect(await exchange.grant(FLOW)).toMatchObject({
+    state: "current",
+    baseline: before.baseline,
+    base: before.base,
+  });
+  expect(
+    exchange.said.filter(
+      ({ request }) => request["type"] === "CurrentRequest" && request["grant"] === before.grant_id,
+    ),
+  ).toHaveLength(1);
 });
 
 it("shows a change and an end at once, and only once", async () => {
@@ -385,6 +480,12 @@ it("refuses an ambiguous push reset before taking any entries", async () => {
   await exchange.walk(EVENTS);
   await expect(
     landPushedPage(exchange.receiver, A, { gap: { reason: "restricted" }, orderedItems: [] }),
+  ).rejects.toThrow();
+  await expect(
+    landPushedPage(exchange.receiver, A, {
+      gap: { reason: "restricted", reset: true, classes: ["observation"] },
+      orderedItems: [],
+    }),
   ).rejects.toThrow();
   expect(await held()).toEqual([id("n1")]);
 });

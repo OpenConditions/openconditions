@@ -324,7 +324,8 @@ export function registerSubscriptionRoutes(
           const { valid, ...offer } = await publicationPermit(ctx.sql, () =>
             ctx.peers.find(peerId),
           );
-          const read = await ctx.streams.read({ peerId, tier, after }, async () => {
+          const reader = { peerId, tier, after, resetXid: offer.resetXid };
+          const read = await ctx.streams.read(reader, async () => {
             const page = await readOutbox(ctx.sql, {
               ...offer,
               after,

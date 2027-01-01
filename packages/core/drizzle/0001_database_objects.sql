@@ -1033,7 +1033,7 @@ BEGIN
     -- Starting a new epoch empties the journal.
     GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox,
       conditions.federation_erasure TO openconditions_federation;
-    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal,
+    GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal, conditions.federation_journal_offer,
       conditions.federation_subscription, conditions.federation_blocklist TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
       conditions.federation_peer_capabilities, conditions.federation_peer_health,

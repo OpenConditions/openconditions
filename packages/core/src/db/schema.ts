@@ -874,6 +874,14 @@ export const federationJournal = conditionsSchema.table(
   (t) => [check("federation_journal_singleton_check", sql`${t.singleton}`)],
 );
 
+/** Last whole-source journal offer per peer. Null sources means all public sources. */
+export const federationJournalOffer = conditionsSchema.table("federation_journal_offer", {
+  audience: text("audience").primaryKey(),
+  sources: text("sources").array(),
+  /** A nonidentifying reset at (reset_xid, 0), replayed until the reader passes it. */
+  resetXid: xid8("reset_xid"),
+});
+
 /**
  * The erasure fact, keyed by `record_id_hash` and the instance that erased it.
  * This instance's own (`peer_instance_id` empty) is a standing decision of its
