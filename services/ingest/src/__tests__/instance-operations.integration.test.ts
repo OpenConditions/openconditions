@@ -235,6 +235,47 @@ describe("settings", () => {
     expect(await current()).toBe(new Date(Date.parse(until) - 3600_000).toISOString());
   }, 60_000);
 
+  it("shows a scheduled catch-up before the next full live list", async () => {
+    const path = "feeds/charging/de.jsonc";
+    const catalogue = parseJsonc(
+      readFileSync(new URL(`../../../../${path}`, import.meta.url), "utf8"),
+      [],
+      { allowTrailingComma: true },
+    );
+    const id = "de-bw-mobidata-charging";
+    t = await testInstance({
+      image: testRelease(3, {
+        files: {
+          [path]: JSON.stringify({
+            ...catalogue,
+            feeds: catalogue.feeds.filter((f: { operator: string }) => f.operator === "mobidata"),
+          }),
+        },
+        readers: readers({
+          ocpi: {
+            family: "charging/ocpi",
+            code: Buffer.from("ocpi 1"),
+            slots: servedBy("charging/ocpi"),
+          },
+        }),
+      }),
+    });
+    await t.approve(id);
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find((f) => f.id === id)!;
+    const start = new Date(Date.now() - 10_000);
+    await t.sql`INSERT INTO conditions.source_status
+       (source, accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+       VALUES (${id},${start},300,86400,3600)`;
+    await t.sql`INSERT INTO conditions.provider_account (key, opened_at)
+      VALUES (${pollKey(feed, "status")}, ${start}), (${pollKey(feed, "changes")}, ${start})`;
+    const check = async () =>
+      (
+        await t.operations.preview({ feeds: { [id]: { cadence: { changes: 600 } } } })
+      ).feeds[0]!.interval!.coverage!.find((p) => p.part === "readings")!;
+    expect((await check()).requestFrom).toBe(new Date(start.getTime() + 590_000).toISOString());
+    expect((await check()).gapSec).toBeUndefined();
+  }, 60_000);
+
   it("never ask a publisher for more than the catalogue does", async () => {
     t = await testInstance();
     await t.approve(IRVE);

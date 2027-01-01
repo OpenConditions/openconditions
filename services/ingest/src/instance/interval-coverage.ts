@@ -1,7 +1,13 @@
 import type postgres from "postgres";
 import { pollKey } from "../acquisition/execution.js";
 import { slotOf } from "../domains.js";
-import { dataRoles, evidenceRoles, statingRoles, tickAllowanceMs } from "../pipeline/run-types.js";
+import {
+  dataRoles,
+  evidenceRoles,
+  liveChangesBase,
+  statingRoles,
+  tickAllowanceMs,
+} from "../pipeline/run-types.js";
 import type { IntervalCoverage, Prepared, Preview } from "./preview.js";
 
 /**
@@ -36,6 +42,12 @@ export async function withIntervalCoverage(
         return {
           id,
           part,
+          // A whole live list and its complete catch-up are two ways
+          // to renew one deadline. Unrelated roles must each answer.
+          group:
+            part === "readings" && feed.rawRetention !== "none"
+              ? (liveChangesBase(feed, role) ?? role)
+              : role,
           key: pollKey(feed, role),
           wait: endpoint.cadenceSec * 1000 - tickAllowanceMs(feed),
         };
@@ -52,15 +64,19 @@ export async function withIntervalCoverage(
       checked: Date;
     }[]
   >`
-    WITH starts AS (
-      SELECT i.id, i.part,
+    WITH alternatives AS (
+      SELECT i.id, i.part, i.role_group,
         CASE WHEN count(a.opened_at) = count(*) THEN
-          max(least(a.opened_at, statement_timestamp()) + i.wait_ms * interval '1 millisecond')
+          min(least(a.opened_at, statement_timestamp()) + i.wait_ms * interval '1 millisecond')
         END AS earliest
         FROM unnest(${inputs.map((i) => i.id)}::text[], ${inputs.map((i) => i.part)}::text[],
-                    ${inputs.map((i) => i.key)}::text[], ${inputs.map((i) => i.wait)}::bigint[]) AS i(id,part,key,wait_ms)
+                    ${inputs.map((i) => i.group)}::text[], ${inputs.map((i) => i.key)}::text[],
+                    ${inputs.map((i) => i.wait)}::bigint[]) AS i(id,part,role_group,key,wait_ms)
         LEFT JOIN conditions.provider_account a ON a.key = i.key
-       GROUP BY i.id, i.part
+       GROUP BY i.id, i.part, i.role_group
+    ), starts AS (
+      SELECT id, part, CASE WHEN count(earliest) = count(*) THEN max(earliest) END AS earliest
+        FROM alternatives GROUP BY id, part
     )
     SELECT s.*, statement_timestamp() AS checked,
            CASE s.part WHEN 'readings' THEN e.readings_until

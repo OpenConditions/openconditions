@@ -510,7 +510,6 @@ export function partsAnswered(
 ): PartsAnswered {
   if (roles === undefined) return {};
   const { readings: live, offers, records } = evidenceRoles(src);
-  const specs = slotOf(src).roles;
   // A whole list and the changes requested since its last covered instant
   // describe one set of readings. Either a new list or a complete catch-up
   // on the retained list covers it. Independent live roles still have to answer.
