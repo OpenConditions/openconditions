@@ -52,7 +52,9 @@ export function endpointsOf(src: CatalogFeed): Record<string, EndpointFacts> {
   const register = data.filter(
     (role) => !live.includes(role) && !offers.includes(role) && specs[role]?.required !== false,
   );
-  const quickest = data.filter((role) => (src.endpoints[role]?.cadenceSec ?? 0) <= src.cadenceSec);
+  const cadence = (role: string) => src.endpoints[role]?.cadenceSec ?? 0;
+  const own = Math.max(src.cadenceSec, Math.min(...data.map(cadence)));
+  const quickest = data.filter((role) => cadence(role) <= own);
   const required = quickest.filter(
     (role) => specs[role]?.required !== false && !offers.includes(role),
   );

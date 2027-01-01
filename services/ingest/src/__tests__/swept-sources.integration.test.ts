@@ -9,8 +9,10 @@ import type { TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
+import { readRoleView } from "../instance/view.js";
 import { approveFeed, withdrawAtWrite } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { sameEnds } from "./helpers/endpoint-account.js";
 import { type TestInstance, testInstance } from "./helpers/instance.js";
 import { age, exported, scheduledWorker, standing, sweepNow } from "./helpers/scheduled-worker.js";
 import { testStorage } from "./helpers/storage.js";
@@ -56,7 +58,7 @@ afterEach(async () => {
 }, 30_000);
 
 /** A measured worker and what the publisher has: each version answers "not modified" to its own validator. */
-async function worker() {
+async function worker(src = feed) {
   const says = {
     version: { main: 1, status: 1, tariffs: 1 } as Record<string, number>,
     /** A station it no longer lists, by what begins the ids of it and its points. */
@@ -67,7 +69,7 @@ async function worker() {
       .split("\n")
       .filter((row) => !says.without?.test(row))
       .join("\n");
-  const polls = await scheduledWorker(db.sql, feed, {
+  const polls = await scheduledWorker(db.sql, src, {
     start: START,
     storage: await testStorage(db.sql),
     answer(role, { etag, now }) {
@@ -258,4 +260,45 @@ it("restores nothing for a source denied while it was read again", async () => {
   expect(await w.tick(3 * DAY + 60)).toMatchObject({ refused: { reason: "not_approved" } });
   expect(w.asked).toEqual([]);
   expect(await stands()).toEqual(NOTHING);
+}, 120_000);
+
+it("publishes, sweeps and hears nothing new while the instance is changed, and nobody waits in a circle", async () => {
+  await instance.approve(feed.id);
+  const installed = (await readRoleView(instance.ctx, "primary")).plan.bulk.find(
+    ({ id }) => id === feed.id,
+  )!;
+  const w = await worker(installed);
+  expect((await w.tick(0)).error).toBeUndefined();
+  let going = true;
+  const ran = { published: 0, unchanged: 0, swept: 0, changed: 0 };
+  const loop = async (once: (n: number) => Promise<void>) => {
+    for (let n = 1; going; n++) await once(n);
+  };
+  const others = [
+    // Its records lapse again and again, so that the sweep and the polls are at the same rows.
+    loop(async () => {
+      await age(db.sql, feed.id, 3 * DAY);
+      await sweepNow(db.sql);
+      ran.swept++;
+    }),
+    loop(async (n) => {
+      expect(await instance.apply({ release: { pinned: n % 2 === 1 } })).toMatchObject({
+        outcome: "committed",
+      });
+      ran.changed++;
+    }),
+  ];
+  try {
+    for (let n = 1; n <= 30; n++) {
+      if (n % 2) w.says.version["status"]!++;
+      const { error, outcome } = await w.tick(n * 10);
+      expect(error).toBeUndefined();
+      ran[outcome === "changed" ? "published" : "unchanged"]++;
+    }
+  } finally {
+    going = false;
+    await Promise.all(others);
+  }
+  for (const [what, times] of Object.entries(ran)) expect(times, what).toBeGreaterThan(5);
+  await sameEnds(db.sql);
 }, 120_000);

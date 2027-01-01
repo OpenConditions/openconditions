@@ -31,6 +31,7 @@ import { archiveReadiness } from "../setup/recovery.js";
 import { approveFeed, runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { lastAttempt } from "./helpers/fuel-poll.js";
+import { age as ageSource } from "./helpers/scheduled-worker.js";
 
 /**
  * The charge-point database of Baden-Württemberg, polled as the service polls
@@ -333,13 +334,7 @@ it("retries a counted but withheld hourly list from the accepted delta boundary"
 }, 60_000);
 
 // Moving the worker's request clock does not age PostgreSQL's acceptance clock.
-const age = (minutes: number) => db.sql`
-  UPDATE conditions.source_status SET
-    accepted_finished_at = accepted_finished_at - make_interval(mins => ${minutes}),
-    accepted_readings_at = accepted_readings_at - make_interval(mins => ${minutes}),
-    accepted_records_at = accepted_records_at - make_interval(mins => ${minutes}),
-    accepted_offers_at = accepted_offers_at - make_interval(mins => ${minutes})
-  WHERE source = ${feed.id}`;
+const age = (minutes: number) => ageSource(db.sql, feed.id, minutes);
 
 async function evidence() {
   const [row] = await db.sql<

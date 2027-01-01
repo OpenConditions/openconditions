@@ -30,7 +30,7 @@ useStorageDatabase(registry, T0, (db) => {
 });
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.observation_latest,
-    conditions.source_status CASCADE`;
+    conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 const runner: QueryRunner = {
   execute: async (query: string, params?: unknown[]) =>

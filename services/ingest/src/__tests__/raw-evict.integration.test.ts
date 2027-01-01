@@ -21,7 +21,7 @@ useTestSql((client) => {
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "oc-raw-"));
   await sql`TRUNCATE conditions.raw_payload, conditions.source_poll_attempt,
-    conditions.source_status CASCADE`;
+    conditions.source_status, conditions.source_endpoint CASCADE`;
   return () => rmSync(dir, { recursive: true, force: true });
 });
 

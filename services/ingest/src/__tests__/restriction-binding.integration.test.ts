@@ -553,6 +553,7 @@ describe("stored restriction publication through the real HTTP path", () => {
       await instance.close();
       await writeSituations(sql, "control-source", []);
       await sql`DELETE FROM conditions.source_status WHERE source = 'control-source'`;
+      await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'control-source'`;
     }
   }, 120_000);
 });

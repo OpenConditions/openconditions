@@ -53,7 +53,7 @@ beforeEach(async () => {
   observing = false;
   classScans.length = 0;
   liveCounts = 0;
-  await sql`TRUNCATE conditions.observation_latest, conditions.observation_turnover, conditions.feature, conditions.source_status,
+  await sql`TRUNCATE conditions.observation_latest, conditions.observation_turnover, conditions.feature, conditions.source_status, conditions.source_endpoint,
     conditions.source_poll_attempt CASCADE`;
   await sql`TRUNCATE conditions.observation, conditions.observation_rollup_progress`;
 });

@@ -88,6 +88,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "situation",
   "situation_effect",
   "situation_revision",
+  "source_endpoint",
   "source_poll_attempt",
   "source_publication",
   "source_shrink",

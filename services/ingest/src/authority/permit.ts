@@ -11,6 +11,12 @@ import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/executi
 import { feedAccounts } from "../credentials/requirements.js";
 import { dataHosts } from "../feed-host.js";
 import { boundParts, partsAllowed } from "../releases/dependencies.js";
+import {
+  alignEndpoints,
+  type EndpointsSettled,
+  NOTHING_RENEWED,
+  settleEndpoints,
+} from "./endpoint-account.js";
 import { type RoleOwner, roleIsHeld, type WorkAuthority } from "./lease.js";
 import { lockAdmission, shareApproval, shareRole } from "./lock-order.js";
 import { pauseOfWork } from "./pause.js";
@@ -189,6 +195,8 @@ export function admitWorkIn(
       if (!state?.approved) return { reason: "not_approved" };
       if (!state.current) return { reason: "outdated" };
       if (state.removing) return { reason: "busy" };
+      // A publisher's own baseline says nothing of its endpoints.
+      if (purpose !== "baseline") await alignEndpoints(tx, feed);
       return { epoch: state.epoch, generation: state.generation };
     },
   });
@@ -429,6 +437,8 @@ export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number>
 export interface AttemptTerminal {
   /** Scheduled endpoint keys whose held bodies this transaction accepts. */
   acceptedPolls?: readonly string[];
+  /** What it says of the source's endpoints from now on, where the publisher gave it anything to go by. */
+  endpoints?: Omit<EndpointsSettled, "answered" | "bodies">;
   outcome: string;
   networkValidated: boolean;
   published: boolean;
@@ -554,6 +564,15 @@ export async function guardEffects(
     // Only now has the interval of these endpoints been spent. Any other is tried again soon.
     await tx`UPDATE conditions.provider_account SET failures = 0
               WHERE key = ANY(${answered}::text[]) AND failures > 0`;
+  }
+  const roleOf = (key: string) => key.slice(key.lastIndexOf(" ") + 1);
+  const bodies = (terminal.acceptedPolls ?? []).map(roleOf);
+  if (terminal.endpoints || answered.length > 0) {
+    await settleEndpoints(tx, permit, {
+      ...(terminal.endpoints ?? NOTHING_RENEWED),
+      answered: answered.map(roleOf),
+      bodies,
+    });
   }
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET

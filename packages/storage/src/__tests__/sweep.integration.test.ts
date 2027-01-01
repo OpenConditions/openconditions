@@ -32,7 +32,7 @@ useStorageDatabase(registry, T0, (db) => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer, conditions.observation_latest,
-    conditions.source_status, conditions.reporter, conditions.report_evidence,
+    conditions.source_status, conditions.source_endpoint, conditions.reporter, conditions.report_evidence,
     conditions.spent_token, conditions.federation_tombstone CASCADE`;
 });
 

@@ -167,6 +167,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
     conditions.binding_queue CASCADE`;
   await sql`DELETE FROM conditions.source_status WHERE source = ${SOURCE}`;
+  await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${SOURCE}`;
 });
 
 const ids = () => liveSituationIds(sql, SOURCE);
@@ -602,6 +603,7 @@ describe("ndw binding and publication through the real graph and routes", () => 
       await instance.close();
       await writeSituations(sql, CONTROL_SOURCE, []);
       await sql`DELETE FROM conditions.source_status WHERE source = ${CONTROL_SOURCE}`;
+      await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${CONTROL_SOURCE}`;
     }
   }, 180_000);
 });

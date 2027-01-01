@@ -71,7 +71,7 @@ const weather = {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.provider_account, conditions.dispatch_reservation,
-    conditions.source_poll_attempt, conditions.source_status, conditions.source_approval,
+    conditions.source_poll_attempt, conditions.source_status, conditions.source_endpoint, conditions.source_approval,
     conditions.ingest_role_lease, conditions.source, conditions.feature, conditions.situation CASCADE`;
 });
 const volumes: string[] = [];

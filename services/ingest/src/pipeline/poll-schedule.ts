@@ -1,6 +1,7 @@
 import { type CatalogFeed, forgetAnswers } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { pollKey } from "../acquisition/execution.js";
+import { noteRequested } from "../authority/endpoint-account.js";
 import { publisherLimits } from "../authority/permit.js";
 import { spentForMs } from "../authority/provider-account.js";
 import { slotOf } from "../domains.js";
@@ -67,6 +68,7 @@ export function scheduledRequests(
       SELECT k, ${first}::timestamptz, 1 FROM unnest(${keys}::text[]) k
       ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at, failures = a.failures + 1
       WHERE a.opened_at <> excluded.opened_at`;
+    await noteRequested(tx, feed.id, roles, first);
   };
   return {
     ...deps,

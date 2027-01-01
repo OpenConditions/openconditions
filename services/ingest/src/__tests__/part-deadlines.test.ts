@@ -97,6 +97,16 @@ describe("what each endpoint says of its source", () => {
       expect(facts, role).toEqual({ confirms: false, vouches: [] });
   });
 
+  it("finds one to confirm a feed that is polled more often than any of them is asked", () => {
+    const { status: _, ...endpoints } = repoFeed("fr-irve-charging").endpoints;
+    const feed = { ...repoFeed("fr-irve-charging"), endpoints };
+    expect(feed.cadenceSec).toBeLessThan(endpoints["main"]!.cadenceSec);
+    expect(endpointsOf(feed)).toEqual({
+      main: { confirms: true, vouches: ["readings", "records"] },
+      tariffs: { confirms: false, vouches: ["offers"] },
+    });
+  });
+
   it.each([
     ["nl-ndw-flow", { main: ["confirms", "readings", "offers", "records"] }],
     // The shapes of the areas place a warning. They do not say that it stands.

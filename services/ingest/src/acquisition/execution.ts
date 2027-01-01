@@ -177,6 +177,9 @@ export const requestDigest = (feed: CatalogFeed): string => digestsOf(feed).requ
 /** Reusable payloads and validators by role, including the account they came to. */
 export const answerKeys = (feed: CatalogFeed) => digestsOf(feed).answers;
 
+/** What is asked at each data endpoint, and as whom: its interval counts for that request alone. */
+export const requestKeys = (feed: CatalogFeed) => digestsOf(feed).polls;
+
 /** The durable publisher interval for one role. */
 export const pollKey = (feed: CatalogFeed, role: string) =>
   `poll ${digestsOf(feed).polls[role]} ${role}`;

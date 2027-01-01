@@ -97,6 +97,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
     conditions.binding_queue, conditions.road_graph_state, conditions.road_segment CASCADE`;
   await sql`DELETE FROM conditions.source_status WHERE source = ${SOURCE}`;
+  await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${SOURCE}`;
 });
 
 const runner = {

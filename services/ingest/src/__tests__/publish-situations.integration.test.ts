@@ -23,7 +23,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.binding_queue, conditions.source_status,
+  await sql`TRUNCATE conditions.situation, conditions.binding_queue, conditions.source_status, conditions.source_endpoint,
     conditions.source_poll_attempt CASCADE`;
 });
 

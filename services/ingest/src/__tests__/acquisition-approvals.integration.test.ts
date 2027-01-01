@@ -32,7 +32,7 @@ beforeAll(async () => {
   decisions = decider(sql);
 }, 60_000);
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.source_approval, conditions.source, conditions.source_status,
+  await sql`TRUNCATE conditions.source_approval, conditions.source, conditions.source_status, conditions.source_endpoint,
             conditions.source_poll_attempt, conditions.ingest_role_lease, conditions.feed_setting,
             conditions.instance_state, conditions.instance_decision`;
 });

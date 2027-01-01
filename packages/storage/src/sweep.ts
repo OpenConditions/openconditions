@@ -100,8 +100,12 @@ const orphaned = (
  * there, without the source's lock where its answer was unchanged: it is either
  * seen here, or finds them swept.
  */
-const holdStatus = (tx: postgres.TransactionSql, sourceId: string) =>
-  tx`SELECT 1 FROM conditions.source_status WHERE source = ${sourceId} FOR NO KEY UPDATE`;
+const holdStatus = async (tx: postgres.TransactionSql, sourceId: string) => {
+  await tx`SELECT 1 FROM conditions.source_status WHERE source = ${sourceId} FOR NO KEY UPDATE`;
+  await tx`
+    SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${sourceId}
+     ORDER BY role FOR NO KEY UPDATE`;
+};
 
 /**
  * Ends what should no longer be served, without losing its history:
@@ -171,6 +175,11 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
         UPDATE conditions.source_status
            SET ${tx(cls === "offer" ? "offers_swept_at" : "records_swept_at")} = ${opts.now}
          WHERE source = ${sourceId}`;
+      const part = cls === "offer" ? "offers" : "records";
+      await tx`
+        UPDATE conditions.source_endpoint SET ended = ended || ${part}::text
+         WHERE source_id = ${sourceId} AND ${tx(`${part}_until`)} IS NOT NULL
+           AND NOT (${part} = ANY(ended))`;
     };
   const removeSeries = (publication: SourcePublication, ids: string[], sourceId: string) =>
     removeRows(publication, sourceId, "observation_latest", ids, { ended: true });

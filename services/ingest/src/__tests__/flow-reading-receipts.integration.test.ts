@@ -64,7 +64,7 @@ afterAll(async () => {
 }, 30000);
 beforeEach(async () => {
   heldAcquisitions.clear();
-  await sql`TRUNCATE conditions.segment_speed,conditions.segment_observation,conditions.sensor_segment,conditions.road_segment,conditions.observation_latest,conditions.source,conditions.source_status CASCADE`;
+  await sql`TRUNCATE conditions.segment_speed,conditions.segment_observation,conditions.sensor_segment,conditions.road_segment,conditions.observation_latest,conditions.source,conditions.source_status, conditions.source_endpoint CASCADE`;
   await syncSources(sql, [
     source("parent-a", "Old publisher", "Old parent notice"),
     source("parent-b", "Other publisher", "Other parent notice"),

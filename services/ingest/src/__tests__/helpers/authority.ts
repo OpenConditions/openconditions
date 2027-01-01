@@ -12,6 +12,7 @@ import type { WorkAuthority } from "../../authority/lease.js";
 import { admitWorkIn, type WorkPermit, type WorkRequest } from "../../authority/permit.js";
 import { admit, carryOut } from "../../authority/work.js";
 import { readThrough as readThroughReal } from "../../on-demand/read-through.js";
+import type { PartsAnswered } from "../../pipeline/part-evidence.js";
 import type * as publish from "../../pipeline/publish.js";
 import { type RunDeps, runSource as runSourceReal } from "../../pipeline/run.js";
 import type { PollAttempt } from "../../pipeline/run-types.js";
@@ -19,6 +20,7 @@ import {
   recordAttempt as recordAttemptReal,
   type SourceStatusUpdate,
 } from "../../pipeline/source-status.js";
+import { accountFor, sameEnds } from "./endpoint-account.js";
 
 const HOLDER = "test-suite";
 
@@ -88,10 +90,11 @@ type Unowned<T> = Omit<T, "authority"> & Partial<Pick<RunDeps, "authority">>;
 
 /** One poll of a feed that is approved as given, under the suite's role unless one is passed. */
 export async function runSource(src: CatalogFeed, deps: Unowned<RunDeps>) {
-  if (deps.authority) return runSourceReal(src, deps as RunDeps);
-  const authority = await testAuthority(deps.sql);
-  await approveFeed(deps.sql, src);
-  return runSourceReal(src, { ...deps, authority });
+  const authority = deps.authority ?? (await testAuthority(deps.sql));
+  if (!deps.authority) await approveFeed(deps.sql, src);
+  const result = await runSourceReal(src, { ...deps, authority });
+  await sameEnds(deps.sql);
+  return result;
 }
 
 /** {@link readThroughReal} with every on-demand feed of the catalogue approved as given. */
@@ -141,7 +144,9 @@ export async function openAttempt(
   at: string = new Date().toISOString(),
   timing: Partial<typeof EVERY_MINUTE> = {},
   role: IngestRole = "primary",
+  answered?: PartsAnswered,
 ): Promise<WorkPermit> {
+  await accountFor(sql, source, answered);
   const { owner } = await testAuthority(sql, role);
   const feed = typeof source === "string" ? { id: source } : source;
   const schedule = {
@@ -218,12 +223,17 @@ export async function recordPoll(
   update: Omit<SourceStatusUpdate, "attemptId">,
   timing: Partial<typeof EVERY_MINUTE> = {},
 ): Promise<number> {
-  const permit = await openAttempt(sql, source, update.attemptAt, {
-    freshnessWindowSec: update.freshnessWindowSec,
-    ...timing,
-  });
+  const permit = await openAttempt(
+    sql,
+    source,
+    update.attemptAt,
+    { freshnessWindowSec: update.freshnessWindowSec, ...timing },
+    "primary",
+    update.answered,
+  );
   await asPoll(sql, permit, update.attemptAt ?? "", (attempt) =>
     recordAttemptReal(attempt, update),
   );
+  await sameEnds(sql);
   return permit.attemptId;
 }

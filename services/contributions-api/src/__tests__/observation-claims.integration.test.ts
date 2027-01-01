@@ -646,6 +646,7 @@ describe("a charge point the operator reports out of order", () => {
     } finally {
       if (status === undefined) {
         await sql`DELETE FROM conditions.source_status WHERE source = 'de-bw-mobidata-charging'`;
+        await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'de-bw-mobidata-charging'`;
       } else {
         await sql`UPDATE conditions.source_status SET last_success_at = ${status.last_success_at},
             accepted_finished_at = ${status.accepted_finished_at}

@@ -98,7 +98,7 @@ beforeEach(async () => {
   clearReferenceCaches();
   // A fresh inventory starts with its own rolling series counts.
   await sql`TRUNCATE conditions.observation_latest, conditions.observation_turnover,
-    conditions.feature, conditions.source_status CASCADE`;
+    conditions.feature, conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
 describe("the NDW travel time feed", () => {

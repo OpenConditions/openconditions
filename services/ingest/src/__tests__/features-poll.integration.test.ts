@@ -27,6 +27,7 @@ import { rawTierFor } from "../raw/tiers.js";
 import { ORPHAN_MAX_AGE_SEC } from "../record-jobs.js";
 import { runSource } from "./helpers/authority.js";
 import { permittedFeed } from "./helpers/catalog.js";
+import { acceptedAt } from "./helpers/endpoint-account.js";
 import { lastAttempt, tickFor } from "./helpers/fuel-poll.js";
 import { fuelStations } from "./helpers/fuel-stations.js";
 import { readCompiled } from "./helpers/importers.js";
@@ -577,8 +578,10 @@ describe("features poll with a slow endpoint", () => {
       });
     await h.tick(0);
     // The database dates a poll's acceptance by its own clock; the sweeps here go by the test's.
-    await sql`UPDATE conditions.source_status SET accepted_finished_at = ${at(0)}
-      WHERE source = ${h.feed.id}`;
+    const [poll] = await sql<{ id: string }[]>`
+      UPDATE conditions.source_status SET accepted_finished_at = ${at(0)}
+       WHERE source = ${h.feed.id} RETURNING accepted_attempt_id AS id`;
+    await acceptedAt(sql, h.feed.id, Number(poll!.id), at(0));
     // The status endpoint fails for two hours: no poll succeeds.
     h.answer.statusFails = true;
     for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);

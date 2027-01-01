@@ -156,7 +156,7 @@ describe("nightly static archive", () => {
 
   it("archives a change-only reading only while its source still polls", async () => {
     await sql`TRUNCATE conditions.observation_latest, conditions.observation,
-      conditions.source, conditions.source_status CASCADE`;
+      conditions.source, conditions.source_status, conditions.source_endpoint CASCADE`;
     const point = { type: "Point" as const, coordinates: [4.9, 52.37] };
     // Stated a day back and never changed since: only its source's polling dates it.
     const at = "2026-09-06T03:00:00.000Z";

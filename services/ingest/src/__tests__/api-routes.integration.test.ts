@@ -32,7 +32,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
-    conditions.binding_queue, conditions.source_status CASCADE`;
+    conditions.binding_queue, conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
 /** A point situation `local` of `source` at `[lon, lat]`; `over` replaces top-level fields. */

@@ -61,6 +61,7 @@ beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.record_binding, conditions.record_segment,
     conditions.binding_queue CASCADE`;
   await sql`DELETE FROM conditions.source_status WHERE source = 'fi-digitraffic-events'`;
+  await sql`DELETE FROM conditions.source_endpoint WHERE source_id = 'fi-digitraffic-events'`;
 });
 
 const fiId = (local: string) => `oc:situation:fi-digitraffic-events:${local}`;
@@ -442,6 +443,7 @@ describe("complete road snapshot acceptance — NDW", () => {
 
   beforeEach(async () => {
     await sql`DELETE FROM conditions.source_status WHERE source = ${NDW}`;
+    await sql`DELETE FROM conditions.source_endpoint WHERE source_id = ${NDW}`;
   });
 
   it("accepts every record of the reviewed capture and keeps the height condition", async () => {

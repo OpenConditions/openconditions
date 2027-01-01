@@ -197,7 +197,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.federation_outbox, conditions.source_publication,
-    conditions.source_status, conditions.importer_checkpoint,
+    conditions.source_status, conditions.source_endpoint, conditions.importer_checkpoint,
     conditions.jma_download CASCADE`;
 });
 

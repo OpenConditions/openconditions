@@ -15,7 +15,8 @@ type Tx = postgres.TransactionSql;
  *    whoever takes it or gives it up ({@link moveRole}), which waits for nothing else;
  * 5. the approvals, by source: shared by work ({@link shareApproval}), alone by a decision;
  * 6. the attempts, by id;
- * 7. what requests are counted in: reservations, accounts and quotas.
+ * 7. what requests are counted in: reservations, accounts and quotas;
+ * 8. the account of a source's endpoints, by role. The sweep takes it after 3, and nothing in between.
  *
  * Nothing read before a lock was waited for counts after it. Whoever decides by
  * the lease, a permit or a time takes its locks first and asks then, in a

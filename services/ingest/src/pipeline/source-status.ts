@@ -2,6 +2,7 @@ import type { UnlicensedSource } from "@openconditions/importer-contract";
 import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
+import { NOTHING_RENEWED } from "../authority/endpoint-account.js";
 import type { RoleOwner } from "../authority/lease.js";
 import { type AttemptTerminal, guardRole } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
@@ -373,9 +374,32 @@ export async function upsertSourceStatus(
   if (outcome === "validated_unchanged") {
     await clearShrink(sql, sourceId, "series");
   }
+  const renewed = (part: Part): readonly string[] | "all" => {
+    const roles = update.answered?.[part];
+    // Readings are confirmed by what states them, and a part of no endpoint's own by the whole poll.
+    if (!timing || roles === null || (basesOnly && (part === "readings" || !roles))) return [];
+    return roles ? Object.keys(roles).filter((role) => roles[role]) : "all";
+  };
   return {
     outcome,
     ...(update.acceptedPolls ? { acceptedPolls: update.acceptedPolls } : {}),
+    ...(networkValidated
+      ? {
+          endpoints: {
+            ...NOTHING_RENEWED,
+            ...(intervals ? { renewal: intervals } : {}),
+            cadenceSec: timing?.cadenceSec ?? 0,
+            windowSec: timing?.freshnessWindowSec ?? 0,
+            renews: {
+              readings: renewed("readings"),
+              offers: renewed("offers"),
+              records: renewed("records"),
+            },
+            restated: (["offers", "records"] as const).filter((part) => restated[part]),
+            heard: true,
+          },
+        }
+      : {}),
     networkValidated,
     published: publication != null,
     activeEvents: publication?.activeEvents ?? null,

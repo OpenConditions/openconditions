@@ -63,7 +63,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   await sql`TRUNCATE conditions.ingest_role_lease, conditions.source_approval,
-    conditions.source_poll_attempt, conditions.source_status, conditions.dispatch_reservation,
+    conditions.source_poll_attempt, conditions.source_status, conditions.source_endpoint, conditions.dispatch_reservation,
     conditions.federation_outbox`;
 });
 afterEach(() => {

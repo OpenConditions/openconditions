@@ -22,7 +22,7 @@ useStorageDatabase(registry, T0, (db) => {
 });
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
-    conditions.source_status CASCADE`;
+    conditions.source_status, conditions.source_endpoint CASCADE`;
 });
 
 const sweep = (client = sql) =>

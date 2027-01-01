@@ -22,6 +22,7 @@ import { FeedJob } from "../../feed-job.js";
 import { FeedStatusStore } from "../../feed-status.js";
 import { type RunDeps, type RunResult, runSource } from "../../pipeline/run.js";
 import { testAuthority } from "./authority.js";
+import { sameEnds } from "./endpoint-account.js";
 
 const model = { registry: productionRegistry(), instanceId: "test.local" };
 
@@ -101,6 +102,7 @@ export async function scheduledWorker(
       result = undefined;
       asked.length = 0;
       await job.trigger();
+      await sameEnds(sql);
       const polled = result as RunResult | undefined;
       if (polled === undefined) throw new Error("no scheduled result");
       return polled;
@@ -109,7 +111,22 @@ export async function scheduledWorker(
 }
 
 /** Moves every acceptance of a source into the past, as time passing does. */
-export const age = (sql: postgres.Sql, source: string, minutes: number) => sql`
+export async function age(sql: postgres.Sql, source: string, minutes: number): Promise<void> {
+  const past = sql`make_interval(mins => ${minutes})`;
+  const ago = (name: string) => sql`${sql(name)} = CASE WHEN ${sql(name)} > '1971-01-01'
+    THEN ${sql(name)} - ${past} ELSE ${sql(name)} END`;
+  await sql.begin(async (tx) => {
+    await ageStatus(tx, source, minutes);
+    await tx`
+      SELECT 1 FROM conditions.source_endpoint WHERE source_id = ${source} ORDER BY role FOR UPDATE`;
+    await tx`
+      UPDATE conditions.source_endpoint SET accepted_at = accepted_at - ${past},
+        ${ago("readings_until")}, ${ago("offers_until")}, ${ago("records_until")}
+       WHERE source_id = ${source}`;
+  });
+}
+
+const ageStatus = (sql: postgres.TransactionSql, source: string, minutes: number) => sql`
   UPDATE conditions.source_status SET
     accepted_finished_at = accepted_finished_at - make_interval(mins => ${minutes}),
     accepted_readings_at = accepted_readings_at - make_interval(mins => ${minutes}),

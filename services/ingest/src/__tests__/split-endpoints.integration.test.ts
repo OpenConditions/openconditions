@@ -399,6 +399,9 @@ describe("what one poll makes of a source's parts", () => {
     await age(db.sql, SOURCE, 3000);
     await db.sql`UPDATE conditions.source_status
       SET records_swept_at = now(), offers_swept_at = now() WHERE source = ${SOURCE}`;
+    await db.sql`UPDATE conditions.source_endpoint e
+      SET ended = ARRAY(SELECT x FROM (VALUES ('offers', offers_until), ('records', records_until)) p (x, until)
+                         WHERE until IS NOT NULL) WHERE source_id = ${SOURCE}`;
     await poll({ answered });
     expect(await standing(db.sql, SOURCE)).toMatchObject({
       readings: 30,

@@ -1,0 +1,295 @@
+import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readAs } from "../acquisition/execution.js";
+import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
+import { type EndpointsSettled, settleEndpoints } from "../authority/endpoint-account.js";
+import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
+import { PARTS, type Part } from "../pipeline/part-evidence.js";
+import { partRenewal } from "../pipeline/roles.js";
+import { admitWork, approveFeed, endAttempts, testAuthority } from "./helpers/authority.js";
+import { repoFeed } from "./helpers/catalog.js";
+
+let db: TestDatabase;
+beforeEach(async () => {
+  db = await createTestDatabase({ pool: { max: 4 } });
+}, 60_000);
+afterEach(() => db?.close());
+
+const IRVE = repoFeed("fr-irve-charging");
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+
+/** Admits one poll of `feed` as it is now. */
+async function admittedOnly(feed: PermittedFeed) {
+  await approveFeed(db.sql, feed);
+  const at = new Date().toISOString();
+  const end = await admitWork(await testAuthority(db.sql), { feed, purpose: "poll", at });
+  if (!("permit" in end)) throw new Error(end.refused.reason);
+  return end.permit;
+}
+/** The same, ended without a word. */
+async function admitted(feed: PermittedFeed) {
+  const permit = await admittedOnly(feed);
+  await endAttempts(db.sql, feed.id);
+  return permit;
+}
+
+const settle = async (feed: PermittedFeed, over: Partial<EndpointsSettled>) => {
+  const permit = await admitted(feed);
+  await db.sql.begin((tx) =>
+    settleEndpoints(tx, permit, {
+      answered: [],
+      bodies: [],
+      renews: { readings: [], offers: [], records: [] },
+      restated: [],
+      renewal: partRenewal(feed),
+      cadenceSec: feed.cadenceSec,
+      windowSec: feed.freshnessWindowSec,
+      heard: true,
+      ...over,
+    }),
+  );
+  return permit.attemptId;
+};
+const ALL = { readings: "all", offers: "all", records: "all" } as const;
+
+type Row = Record<`${Part}_until`, string | null> & {
+  role: string;
+  confirms: boolean;
+  ended: string[];
+  failures: number;
+  requested_at: string | null;
+  answer_attempt: string | null;
+  accepted_attempt: string | null;
+};
+/** The rows of a source by role, to the microsecond. */
+async function rows(id = IRVE.id): Promise<Record<string, Row>> {
+  const all = await db.sql<Row[]>`
+    SELECT role, confirms, ended, failures, requested_at::text, answer_attempt, accepted_attempt,
+           readings_until::text, offers_until::text, records_until::text
+      FROM conditions.source_endpoint WHERE source_id = ${id} ORDER BY role`;
+  return Object.fromEntries(all.map((row) => [row.role, row]));
+}
+/** Until when each part of a source stands, to the microsecond. */
+async function stands(id = IRVE.id) {
+  const [row] = await db.sql<Record<Part, string | null>[]>`
+    SELECT min(readings_until)::text AS readings, min(offers_until)::text AS offers,
+           min(records_until)::text AS records
+      FROM conditions.source_endpoint WHERE source_id = ${id}`;
+  return { ...row! };
+}
+const never = "1970-01-01 00:00:00+00";
+const set = (role: string, change: Record<string, unknown>) =>
+  db.sql`UPDATE conditions.source_endpoint SET ${db.sql(change as never)} WHERE role = ${role}`;
+const minutesLeft = async (id = IRVE.id) => {
+  const ends = await stands(id);
+  return Object.fromEntries(
+    PARTS.map((part) => {
+      const at = Date.parse(ends[part]!);
+      return [part, at < 1e9 ? "never" : Math.round((at - Date.now()) / 60_000)];
+    }),
+  );
+};
+
+/** IRVE with other endpoints than the catalogue gives it, under the same name. */
+const withEndpoints = (change: (endpoints: typeof IRVE.endpoints) => object) =>
+  permitAcquisition({ ...IRVE, endpoints: change(IRVE.endpoints) as typeof IRVE.endpoints });
+const withoutPrices = withEndpoints(({ tariffs: _, ...rest }) => rest);
+
+describe("the rows of a feed's endpoints", () => {
+  it("are there before its first request, and nothing of them stands", async () => {
+    await admitted(IRVE);
+    expect(await rows()).toMatchObject({
+      main: { confirms: false, records_until: never, readings_until: null, offers_until: null },
+      status: { confirms: true, readings_until: never, records_until: null },
+      tariffs: { confirms: false, offers_until: never, accepted_attempt: null },
+    });
+  });
+
+  it("are left alone by an admission that finds them as the feed is", async () => {
+    await settle(IRVE, { renews: ALL });
+    const version = () =>
+      db.sql`SELECT role, xmin::text FROM conditions.source_endpoint ORDER BY role`;
+    const before = await version();
+    await admitted(IRVE);
+    expect(await version()).toEqual(before);
+  });
+
+  it("give prices an endpoint of their own without moving when they end", async () => {
+    await settle(withoutPrices, { renews: ALL });
+    // The register was accepted by a poll that wrote no price, so the two parts differ.
+    await set("main", { offers_until: "2030-01-02T03:04:05.123456Z" });
+    const before = await stands();
+    expect((await rows())["main"]).toMatchObject({ offers_until: before.offers });
+    await admitted(IRVE);
+    expect(await stands()).toEqual(before);
+    const { main, tariffs } = await rows();
+    expect(main!.offers_until).toBeNull();
+    // It stands by the acceptance that the prices stood by until now.
+    expect(tariffs).toMatchObject({
+      offers_until: before.offers,
+      accepted_attempt: main!.accepted_attempt,
+      answer_attempt: null,
+      requested_at: null,
+    });
+    // And back again, when that endpoint goes.
+    await admitted(withoutPrices);
+    expect(await stands()).toEqual(before);
+    expect(Object.keys(await rows())).toEqual(["main", "status"]);
+  });
+
+  it("keep a part to its end where the endpoint that ended first is removed", async () => {
+    const mobidata = repoFeed("de-bw-mobidata-charging");
+    await settle(mobidata, { renews: ALL });
+    const { id } = mobidata;
+    for (const [sooner, later] of [
+      ["tariffs", "associations"],
+      ["associations", "tariffs"],
+    ] as const) {
+      await admitted(mobidata);
+      await set(sooner, { offers_until: "2030-01-01T00:00:00Z" });
+      await set(later, { offers_until: "2031-01-01T00:00:00Z" });
+      const before = await stands(id);
+      const { [sooner]: _, ...endpoints } = mobidata.endpoints;
+      await admitted(permitAcquisition({ ...mobidata, endpoints } as typeof mobidata));
+      expect((await rows(id))[sooner]).toBeUndefined();
+      expect(await stands(id)).toEqual(before);
+    }
+  });
+
+  it("keep what the sweep ended ended for an endpoint that takes it over", async () => {
+    await settle(withoutPrices, { renews: ALL });
+    // The sweep ended the prices. An endpoint that takes them over finds them ended.
+    await set("main", { ended: ["offers"] });
+    const before = await stands();
+    await admitted(IRVE);
+    expect(await stands()).toEqual(before);
+    expect(await rows()).toMatchObject({ main: { ended: [] }, tariffs: { ended: ["offers"] } });
+  });
+
+  it("start the asking anew where something else is asked, and keep what stands", async () => {
+    const attempt = await settle(IRVE, { renews: ALL, answered: ["main"], bodies: ["main"] });
+    await set("main", { requested_at: "2027-01-01T00:00:00Z", failures: 2 });
+    const before = await stands();
+    expect((await rows())["main"]).toMatchObject({ answer_attempt: String(attempt), failures: 2 });
+    await admitted(permitAcquisition(readAs(IRVE, { publisher: 2 })));
+    expect((await rows())["main"]).toMatchObject({
+      answer_attempt: null,
+      requested_at: null,
+      failures: 0,
+    });
+    expect(await stands()).toEqual(before);
+  });
+
+  it("are refused to a poll that has none", async () => {
+    const permit = await admitted(IRVE);
+    await db.sql`DELETE FROM conditions.source_endpoint WHERE role = 'tariffs'`;
+    const poll = (renews: EndpointsSettled["renews"]) =>
+      db.sql.begin((tx) =>
+        settleEndpoints(tx, permit, {
+          ...{ answered: [], bodies: [], restated: [], renewal: partRenewal(IRVE) },
+          ...{ cadenceSec: 600, windowSec: 900, heard: true, renews },
+        }),
+      );
+    await expect(poll({ readings: [], offers: ["tariffs"], records: [] })).rejects.toThrow(
+      /no account of its endpoints tariffs/,
+    );
+    await db.sql`DELETE FROM conditions.source_endpoint`;
+    await expect(poll(ALL)).rejects.toThrow(/no account of its endpoints/);
+  });
+});
+
+describe("what a poll settles of them", () => {
+  it("moves each part by the endpoints that were accepted for it", async () => {
+    await settle(IRVE, { renews: ALL });
+    const all = await minutesLeft();
+    expect(all).toMatchObject({ readings: 40 });
+    await db.sql`UPDATE conditions.source_endpoint SET readings_until = readings_until - interval '5 min',
+      records_until = records_until - interval '5 min', offers_until = offers_until - interval '5 min'`;
+    await settle(IRVE, { renews: { readings: ["status"], offers: [], records: [] } });
+    expect(await minutesLeft()).toEqual({
+      readings: all["readings"],
+      offers: Number(all["offers"]) - 5,
+      records: Number(all["records"]) - 5,
+    });
+  });
+
+  it("gives what was published without an acceptance an hour, and only until there is one", async () => {
+    await settle(IRVE, {});
+    expect(await minutesLeft()).toEqual({ readings: 30, offers: 60, records: 60 });
+    expect((await rows())["main"]!.accepted_attempt).toBeNull();
+    // A poll nobody answered does not stretch it.
+    await db.sql`UPDATE conditions.source_endpoint SET records_until = now() + interval '20 min'
+      WHERE records_until IS NOT NULL`;
+    await settle(IRVE, { heard: false });
+    expect(await minutesLeft()).toMatchObject({ records: 20 });
+    // The register is accepted alone: nobody has said how things are, nor at what price.
+    await settle(IRVE, { renews: { readings: [], offers: [], records: ["main"] } });
+    expect(await minutesLeft()).toMatchObject({ readings: "never", offers: "never" });
+    expect(Number((await minutesLeft())["records"])).toBeGreaterThan((2 * DAY) / 60);
+  });
+
+  it("does not bring back what the sweep ended unless it was written again", async () => {
+    await settle(IRVE, { renews: ALL });
+    await set("main", { ended: ["records"], records_until: "2027-01-01T00:00:00Z" });
+    await settle(IRVE, { renews: ALL });
+    expect((await rows())["main"]).toMatchObject({
+      ended: ["records"],
+      records_until: "2027-01-01 00:00:00+00",
+    });
+    await settle(IRVE, { renews: ALL, restated: ["records"] });
+    expect((await rows())["main"]).toMatchObject({ ended: [] });
+    expect(Number((await minutesLeft())["records"])).toBeGreaterThan(DAY / 60);
+  });
+
+  it("counts an answer as answered, and a body as the accepted one, apart", async () => {
+    const first = await settle(IRVE, { answered: ["main"], bodies: ["main"], renews: ALL });
+    await set("main", { failures: 3 });
+    const second = await settle(IRVE, { answered: ["main"], renews: ALL });
+    expect((await rows())["main"]).toMatchObject({
+      failures: 0,
+      answer_attempt: String(first),
+      accepted_attempt: String(second),
+    });
+  });
+});
+
+it("takes the rows last, so a change that holds the approvals never waits for a poll's end", async () => {
+  const { sql } = db;
+  const permit = await admittedOnly(IRVE);
+  const change = await sql.reserve();
+  const other = await sql.reserve();
+  try {
+    await change`BEGIN`;
+    await change`SELECT 1 FROM conditions.source_approval ORDER BY source_id FOR UPDATE`;
+    const end = sql.begin((tx) =>
+      guardEffects(tx, permit, {
+        ...NOTHING_PUBLISHED,
+        outcome: "validated_unchanged",
+        networkValidated: true,
+        durationMs: 1,
+        error: null,
+        endpoints: {
+          ...{ renews: ALL, restated: [], renewal: partRenewal(IRVE), heard: true },
+          ...{ cadenceSec: IRVE.cadenceSec, windowSec: IRVE.freshnessWindowSec },
+        },
+      }),
+    );
+    await expect
+      .poll(async () => {
+        const [row] = await other<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        return row?.n;
+      })
+      .toBe(1);
+    // The change, or a sweep, may have them now.
+    await change`SELECT 1 FROM conditions.source_endpoint ORDER BY role FOR UPDATE NOWAIT`;
+    await change`COMMIT`;
+    await end;
+    expect((await rows())["main"]).toMatchObject({ accepted_attempt: String(permit.attemptId) });
+  } finally {
+    change.release();
+    other.release();
+  }
+}, 30_000);

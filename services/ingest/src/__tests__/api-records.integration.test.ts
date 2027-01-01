@@ -66,7 +66,7 @@ afterAll(async () => {
 async function reset(): Promise<void> {
   await sql`TRUNCATE conditions.feature, conditions.feature_canonical, conditions.feature_link,
     conditions.offer, conditions.observation_latest, conditions.observation,
-    conditions.source, conditions.source_status, conditions.report_evidence CASCADE`;
+    conditions.source, conditions.source_status, conditions.source_endpoint, conditions.report_evidence CASCADE`;
   golden = await writeFacilities(sql);
 }
 

@@ -35,7 +35,7 @@ afterAll(async () => {
   await db?.close();
 });
 beforeEach(async () => {
-  await db.sql`TRUNCATE conditions.situation, conditions.source_status, conditions.source_poll_attempt CASCADE`;
+  await db.sql`TRUNCATE conditions.situation, conditions.source_status, conditions.source_endpoint, conditions.source_poll_attempt CASCADE`;
 });
 async function poll(body: unknown, src = feed, at = LATER, fetcher = serve(body)) {
   return runSource(src, { sql: db.sql, fetch: fetcher, lookup, now: () => at });

@@ -11,6 +11,7 @@ import {
 } from "../../services/federation/src/__tests__/service-fixtures.integration.js";
 import { runSource } from "../../services/ingest/src/__tests__/helpers/authority.js";
 import { repoFeed } from "../../services/ingest/src/__tests__/helpers/catalog.js";
+import { acceptedAt } from "../../services/ingest/src/__tests__/helpers/endpoint-account.js";
 import { recordApi } from "../../services/ingest/src/__tests__/helpers/record-api.js";
 import { closeImporters } from "../../services/ingest/src/importers/installed.js";
 import { createRoleState } from "../../services/ingest/src/pipeline/run.js";
@@ -123,8 +124,9 @@ it("renews MeteoAlarm from dispatch through signed checks without borrowing time
         FROM conditions.source_poll_attempt p
        WHERE s.source = ${SOURCE} AND s.accepted_finished_at IS NOT NULL
          AND p.id = s.accepted_attempt_id AND p.source = s.source AND p.attempted_at = ${attempt}
-      RETURNING s.accepted_cadence_sec`;
-    expect(accepted).toEqual([{ accepted_cadence_sec: 120 }]);
+      RETURNING s.accepted_cadence_sec, p.id`;
+    expect(accepted).toMatchObject([{ accepted_cadence_sec: 120 }]);
+    await acceptedAt(a.sql, SOURCE, Number(accepted[0]!["id"]), clock.now());
   };
 
   const expected = (i: number) => {

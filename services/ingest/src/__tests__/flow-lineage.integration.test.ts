@@ -51,7 +51,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.segment_speed, conditions.segment_observation, conditions.sensor_segment,
-    conditions.road_segment, conditions.observation_latest, conditions.source, conditions.source_status CASCADE`;
+    conditions.road_segment, conditions.observation_latest, conditions.source, conditions.source_status, conditions.source_endpoint CASCADE`;
   await syncSources(
     sql,
     ["parent-a", "child-a", "sensor-b", "los-c", "los-d"].map((id) => ({

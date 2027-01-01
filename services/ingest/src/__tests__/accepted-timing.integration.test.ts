@@ -9,6 +9,7 @@ import { createRoleState, partsAnswered, rolesDue } from "../pipeline/run-types.
 import { recordAttempt } from "../pipeline/source-status.js";
 import { asPoll, openAttempt, recordPoll } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { sameEnds } from "./helpers/endpoint-account.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { situationDraft } from "./helpers/situations.js";
 
@@ -23,7 +24,7 @@ useTestSql(
 const registry = productionRegistry();
 const SOURCE = "nl-ndw-charging";
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status, conditions.source,
+  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status, conditions.source_endpoint, conditions.source,
     conditions.source_approval, conditions.situation, conditions.federation_outbox CASCADE`;
 });
 
@@ -70,11 +71,20 @@ async function accepted() {
   return row!;
 }
 /** Moves the last success into the past, as time passing does. */
-const age = (seconds: number) => sql`
+const age = async (seconds: number) => {
+  await sql`
+    UPDATE conditions.source_endpoint SET accepted_at = accepted_at - t.past,
+           readings_until = readings_until - t.past, offers_until = offers_until - t.past,
+           records_until = records_until - t.past
+      FROM (SELECT accepted_finished_at - clock_timestamp() + make_interval(secs => ${seconds}) AS past
+              FROM conditions.source_status WHERE source = ${SOURCE}) t
+     WHERE source_id = ${SOURCE}`;
+  await sql`
   UPDATE conditions.source_status SET accepted_finished_at = clock_timestamp() - make_interval(secs => ${seconds}),
          last_success_at = clock_timestamp() - make_interval(secs => ${seconds}),
          last_network_success_at = clock_timestamp() - make_interval(secs => ${seconds})
    WHERE source = ${SOURCE}`;
+};
 
 /** For how long after the last success a reading of the source is current. */
 async function currentFor(): Promise<number> {
@@ -162,6 +172,8 @@ describe("what a source's last accepted success promised", () => {
 
   it("is the later of two that began at the same instant, whole, and never an older one's", async () => {
     const at = new Date().toISOString();
+    const earlier = new Date(Date.parse(at) - 60_000).toISOString();
+    const first = await openAttempt(sql, SOURCE, earlier, timing(60, 60));
     await success(timing(600, 900), at);
     const second = await success(timing(1800, 3600), at);
     expect(await accepted()).toMatchObject({
@@ -172,8 +184,15 @@ describe("what a source's last accepted success promised", () => {
     });
     // One that began before it and ends after it moves nothing.
     const whole = await accepted();
-    await success(timing(60, 60), new Date(Date.parse(at) - 60_000).toISOString());
+    await asPoll(sql, first, earlier, (attempt) =>
+      recordAttempt(attempt, {
+        attemptAt: earlier,
+        outcome: "validated_unchanged",
+        freshnessWindowSec: 60,
+      }),
+    );
     expect(await accepted()).toEqual(whole);
+    await sameEnds(sql);
   });
 
   it("is what its attempt was admitted with, however the feed reads when it ends", async () => {

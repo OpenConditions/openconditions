@@ -22,7 +22,7 @@ useTestSql(
 );
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status,
+  await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status, conditions.source_endpoint,
             conditions.source_approval, conditions.ingest_role_lease, conditions.source_authority`;
 });
 
