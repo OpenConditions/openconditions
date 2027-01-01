@@ -1,0 +1,264 @@
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { readCatalogDir, toCatalogFeed } from "@openconditions/ingest-framework";
+import type { Effect } from "@openconditions/model";
+import { describe, expect, it } from "vitest";
+import { roadsDomain } from "../descriptor.js";
+import type { RoadReaderFeed } from "../feed-schema.js";
+import { feedToSourceDescriptor } from "../feeds.js";
+import { parseGeoJson } from "../geojson.js";
+import { type SituationDraft, situationDrafts } from "../situation/assemble.js";
+
+/**
+ * What the catalogue's GeoJSON feeds state of a closed road, each in its own
+ * words. The words are those the publishers write: of the captured payloads, or
+ * as the catalogue's notes record them where the repository keeps no payload.
+ */
+
+const feeds = new Map(
+  readCatalogDir(resolve(import.meta.dirname, "../../../../feeds"), [roadsDomain], {
+    otherDomains: "ignore",
+  }).files.flatMap((file) =>
+    file.feeds.map((definition) => {
+      const feed = toCatalogFeed(definition, {
+        domain: file.domain,
+        region: file.region,
+        file: file.path,
+        maintainers: file.maintainers,
+      });
+      return [feed.id, feed as unknown as RoadReaderFeed] as const;
+    }),
+  ),
+);
+
+const FETCHED = "2026-08-10T10:00:00Z";
+
+function read(feedId: string, body: string | Buffer): SituationDraft[] {
+  const source = feedToSourceDescriptor(feeds.get(feedId) as RoadReaderFeed, new Date(FETCHED));
+  return situationDrafts(parseGeoJson(body, source), { source, fetchedAt: FETCHED });
+}
+
+/** The one situation of a record with these properties. */
+function situation(feedId: string, properties: Record<string, unknown>): SituationDraft {
+  const geometry = { type: "Point", coordinates: [13.4, 51.3] };
+  const feature = { type: "Feature", id: "layer.1", geometry, properties };
+  const drafts = read(feedId, JSON.stringify({ type: "FeatureCollection", features: [feature] }));
+  expect(drafts, feedId).toHaveLength(1);
+  return drafts[0] as SituationDraft;
+}
+
+const effects = (draft: SituationDraft) => draft["effects"] as (Effect & { scope?: string })[];
+const closure = (draft: SituationDraft) => effects(draft).find(({ kind }) => kind === "closure");
+
+describe("a closure a GeoJSON feed states", () => {
+  it.each<[string, string, closed: string[], open: string[]]>([
+    [
+      "de-nw-aachen-events",
+      "symbol",
+      ["Vollsperrung - aktuell", "Vollsperrung - zukünftig"],
+      ["Teilsperrung - aktuell", "starke Verkehrsbehinderung - aktuell"],
+    ],
+    [
+      "de-bb-cottbus-events",
+      "art_sperru",
+      ["Vollsperrung"],
+      ["halbseitige Sperrung", "halbseitige Sperrung mit Einbahnstraßenregelung"],
+    ],
+    [
+      "de-bw-trk-events",
+      "sperrung",
+      ["mit Vollsperrung"],
+      ["mit Sperrung in eine Fahrtrichtung", "mit Verkehrsbehinderung"],
+    ],
+    ["de-by-ingolstadt-events", "SPERR_ART", ["13", "23"], ["12", "22", "11"]],
+    [
+      "de-mv-rostock-events",
+      "verkehrsbeeintraechtigungen",
+      [
+        "Sicherungsmaßnahmen entlang der Straße, Vollsperrung",
+        "Sicherungsmaßnahmen entlang der Straße, Verkehrsraumeinschränkungen, Vollsperrung",
+      ],
+      [
+        // Staged works: when which of the two holds is not said.
+        "halbseitige Sperrung, Sicherungsmaßnahmen entlang der Straße, Vollsperrung",
+        "halbseitige Sperrung, Sicherungsmaßnahmen entlang der Straße",
+      ],
+    ],
+    [
+      "de-nw-bochum-events",
+      "BEEINTRAEC",
+      ["Vollsperrung Fahrbahn", "Vollsperrung Fahrbahn, Vollsperrung Gehweg"],
+      [
+        "Einsatz Lichtsignalanlage, Vollsperrung Gehweg",
+        "Vollsperrung einer Richtungsfahrbahn, Spurverlegung",
+        "Vollsperrung Fahrbahn, Einsatz Lichtsignalanlage, Halbseitige Sperrung Fahrbahn",
+      ],
+    ],
+    [
+      "de-nw-dortmund-events",
+      "art_der_baumassnahme",
+      ["Hofgerichtsweg - Sondierung // Vollsperrung", "Gasse - Kanal // VSP"],
+      [
+        "Gasse - Kanal // halbs. Sp.",
+        "Gasse - Kanal // VSP Gehweg",
+        "Gasse - Kanal // Vollsperrung Fußweg",
+        "Gasse - Kanal // Vollsperrung, halbseitig",
+        "Vollsperrung der Gasse - Kanal",
+      ],
+    ],
+    [
+      "de-nw-herne-events",
+      "einschr",
+      ["Vollsperrung", "Vollsperrung Fahrbahn", "Vollsperrung Fahrbahn/Gehweg"],
+      ["Teil/Vollsperrung Fahrbahn, Einbahnreglung", "Teilsperrung mit LSA"],
+    ],
+    [
+      "de-rp-lbm-events",
+      "art_der_arbeiten",
+      ["Vollsperrung"],
+      ["Sperrung einer Fahrtrichtung", "Sperrung für LKW", "Halbseitige Sperrungen"],
+    ],
+    ["de-sh-kiel-events", "Legende", ["Voll_Aktuell", "Voll_Zukunft"], ["Einschr_Aktuell"]],
+    [
+      "de-sh-norderstedt-events",
+      "Stbl_Ausd",
+      ["Vollsperrung"],
+      ["halbseitige Sperrung", "starke Einschränkung"],
+    ],
+    ["de-sn-chemnitz-events", "SPUR", ["Vollsperrung"], ["Verkehrsraumeinschränkung"]],
+    [
+      "de-sn-dresden-events",
+      "typ",
+      ["Vollsperrung"],
+      ["FB-teilweise mit erheblichen Einschränkungen"],
+    ],
+    [
+      "de-sn-leipzig-events",
+      "sperrart",
+      ["Vollsperrung"],
+      ["halbseitige Sperrung", "Einschränkungen"],
+    ],
+    [
+      "de-sn-list-events",
+      "Sperrung_Art_Klartext",
+      ["Vollsperrung"],
+      ["Sperrung einer Richtungsfahrbahn", "Sperrung für LKW"],
+    ],
+    [
+      "de-be-berlin-events",
+      "severity",
+      ["Vollsperrung"],
+      ["Fahrtrichtungssperrung", "keine Sperrung"],
+    ],
+    ["de-he-kassel-events", "art", ["22"], ["12", "13", "31"]],
+    ["nz-nzta-events", "impact", ["Road Closed"], ["Caution", "Delays"]],
+    [
+      "be-brussels-events",
+      "consequences_fr",
+      ["Les deux directions fermées"],
+      ["Une ou plusieurs bandes fermées", "Bandes rétrécies"],
+    ],
+    [
+      "ca-qc-mtq-events",
+      "entrave",
+      ["Autoroute fermée \n\n"],
+      [
+        "Fermeture de 2 voies sur 4, en tout temps",
+        "Tunnel fermé en direction NORD, circulation à contresens dans le tunnel SUD, en tout temps\n",
+      ],
+    ],
+  ])("closes the road in %s where its %s says so in full", (feedId, field, closed, open) => {
+    const own = { quelle: "Verkehrsbehörden in Rheinland-Pfalz" };
+    for (const value of closed) {
+      const draft = situation(feedId, { ...own, [field]: value });
+      expect(closure(draft), value).toMatchObject({
+        scope: "road",
+        applicability: { kind: "all" },
+        normalization: "complete",
+      });
+    }
+    for (const value of open)
+      expect(closure(situation(feedId, { ...own, [field]: value })), value).toBeUndefined();
+    // Leipzig's filter drops a record that states no restriction at all.
+    if (feedId !== "de-sn-leipzig-events")
+      expect(closure(situation(feedId, own)), "nothing stated").toBeUndefined();
+  });
+
+  it("closes an Icelandic segment nobody can pass, whatever for", () => {
+    const at = { STARTX: -19.5, STARTY: 63.8, ENDX: -20, ENDY: 63.8 };
+    for (const ROADCONDITION of ["Closed", "Impassable", "Impassable because of snow or weather"])
+      expect(
+        closure(situation("is-vegagerdin-lines-conditions", { ...at, ROADCONDITION })),
+      ).toBeDefined();
+    const icy = situation("is-vegagerdin-lines-conditions", {
+      ...at,
+      ROADCONDITION: "Spots of ice",
+    });
+    expect(closure(icy)).toBeUndefined();
+  });
+
+  it("closes no road for a footway Chemnitz closes in full", () => {
+    const closes = (SPERRUNG: string) =>
+      closure(situation("de-sn-chemnitz-events", { SPUR: "Vollsperrung", SPERRUNG })) !== undefined;
+    expect(closes("Fahrbahn; Gehbahn")).toBe(true);
+    expect(closes("Gehbahn (vollst.)")).toBe(false);
+    expect(closes("Parkplatz und Verbindungsweg")).toBe(false);
+  });
+});
+
+describe("Berlin's closures", () => {
+  const drafts = read(
+    "de-be-berlin-events",
+    readFileSync(join(import.meta.dirname, "fixtures/berlin-de/baustellen.geojson")),
+  );
+  const byId = (id: string) =>
+    drafts.find((d) => d["id"] === `oc:situation:de-be-berlin-events:${id}`) as SituationDraft;
+
+  it("close the road only where the whole of it is closed", () => {
+    expect(closure(byId("17/2025"))).toMatchObject({ scope: "road", direction: { value: "both" } });
+    // One way of Goltzstraße and of the A117: the other stays open.
+    for (const id of ["30/2025", "44/2025"]) {
+      expect(byId(id)).toMatchObject({ kind: "closure", severity: { label: "moderate" } });
+      expect(effects(byId(id)), id).toMatchObject([
+        { kind: "lane_restriction", vehicleImpact: "some_lanes_closed" },
+      ]);
+    }
+    expect(effects(byId("105/2025"))).toEqual([]);
+  });
+});
+
+describe("New Zealand's road events", () => {
+  const drafts = read(
+    "nz-nzta-events",
+    readFileSync(join(import.meta.dirname, "fixtures/nzta-nz/road-events.geojson")),
+  );
+  const byId = (id: number) =>
+    drafts.find((d) => d["id"] === `oc:situation:nz-nzta-events:${id}`) as SituationDraft;
+
+  it("closes the off-ramp NZTA closes, and not the highway it leaves", () => {
+    const event = byId(540941);
+    expect(event).toMatchObject({
+      kind: "roadworks",
+      headline: [{ text: "SH 2 Kennedy Road Northbound Off-Ramp" }],
+      validity: { start: "2026-02-23T17:00:00.000Z", end: "2027-05-28T06:00:00.000Z" },
+      location: {
+        roads: [{ name: [{ text: "SH 2" }], carriageway: "exit" }],
+        direction: { basis: "compass", compass: "N" },
+      },
+    });
+    expect(effects(event)).toMatchObject([{ kind: "closure", scope: "ramp" }]);
+  });
+
+  it("names the place, kind and dates of the others", () => {
+    expect(byId(526478)).toMatchObject({
+      kind: "roadworks",
+      location: { roads: [{ name: [{ text: "SH 80" }] }] },
+      validity: { start: "2025-10-07T17:00:00.000Z", end: "2026-10-07T17:00:00.000Z" },
+    });
+    expect(byId(541696)).toMatchObject({ kind: "roadworks", subtype: "maintenance" });
+    const slip = byId(542780);
+    expect(slip).toMatchObject({ kind: "incident", subtype: "landslide" });
+    expect(slip["validity"]).toEqual({ status: "active", start: "2026-03-10T19:41:00.000Z" });
+    for (const id of [526478, 541696, 542780]) expect(effects(byId(id))).toEqual([]);
+  });
+});

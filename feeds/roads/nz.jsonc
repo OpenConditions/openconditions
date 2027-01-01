@@ -15,7 +15,9 @@
       },
       "geojson": {
         "idField": "eventId",
+        // eventDescription is the finer class and often "Other"; eventType the broader one.
         "typeField": "eventDescription",
+        "typeFallbackField": "eventType",
         "typeMap": {
           "Crash": "accident",
           "Breakdown": "broken_down_vehicle",
@@ -26,9 +28,20 @@
           "Resurfacing": "roadworks.works.resurfacing",
           "Road Construction": "roadworks.works.construction",
           "Services": "roadworks",
+          "Road Work": "roadworks",
+          "Road Hazard": "hazard",
         },
         "defaultType": "other",
-        "headlineField": "eventDescription",
+        "closed": [{ "field": "impact", "include": ["Road Closed"] }],
+        // "SH 2 Kennedy Road Northbound Off-Ramp": the highway, the place on it, the
+        // way it leads and the ramp, which alone is closed then.
+        "headlineField": "locationArea",
+        "roadField": { "field": "locationArea", "pattern": "^SH ?\\d+[A-Z]?\\b" },
+        "directionField": {
+          "field": "locationArea",
+          "pattern": "\\b(?:North|South|East|West)bound\\b",
+        },
+        "rampField": { "field": "locationArea", "pattern": "\\b(?:On|Off)[- ]Ramp\\b" },
         "descriptionField": "eventComments",
         "severityField": "impact",
         "severityMap": {
@@ -37,6 +50,8 @@
           "Caution": "low",
         },
         "updatedField": "eventModified",
+        "validFromField": "startDate",
+        "validToField": "endDate",
       },
       "freshnessWindowSec": 900,
       "license": "CC-BY-4.0",

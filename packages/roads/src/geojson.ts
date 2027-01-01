@@ -7,6 +7,7 @@ import {
 } from "@openconditions/core";
 import {
   readFeatureCollection,
+  readField,
   recordSkipped,
   reprojectGeometry,
 } from "@openconditions/ingest-framework/importer";
@@ -17,6 +18,7 @@ import { dedupeRoadEvents, dropSupersededRoadEvents } from "./dedupe.js";
 import { feedOrigin } from "./feed-origin.js";
 import {
   type GeoJsonMapping,
+  type GeoJsonRecordFilter,
   isRoadEventType,
   type RoadEvent,
   type RoadEventType,
@@ -73,14 +75,16 @@ function withoutPlaceholders(
 }
 
 /**
- * Whether a feature satisfies every filter clause. A missing value passes an
- * `exclude` clause (there is nothing to exclude) and fails an `include` one
+ * Whether a feature satisfies every one of the clauses. A missing value passes
+ * an `exclude` clause (there is nothing to exclude) and fails an `include` one
  * (there is nothing to match), so a sparse discriminator narrows rather than
  * silently widening the set.
  */
-function passesFilter(props: Record<string, unknown>, mapping: GeoJsonMapping): boolean {
-  if (!mapping.filter || mapping.filter.length === 0) return true;
-  return mapping.filter.every((clause) => {
+function satisfies(
+  props: Record<string, unknown>,
+  clauses: readonly GeoJsonRecordFilter[],
+): boolean {
+  return clauses.every((clause) => {
     const value = str(get(props, clause.field));
     if (clause.include && (value === undefined || !clause.include.includes(value))) return false;
     if (clause.exclude && value !== undefined && clause.exclude.includes(value)) return false;
@@ -259,9 +263,37 @@ function validityRange(
   };
 }
 
-/** A feature's direction under `directionField`, as the feed writes it (read as text). */
-function directionOf(props: Record<string, unknown>, mapping: GeoJsonMapping): string | undefined {
-  return str(get(props, mapping.directionField))?.trim() || undefined;
+/** A field's text, or the part of it its pattern finds. */
+const textAt = (
+  props: Record<string, unknown>,
+  ref: GeoJsonMapping["roadField"],
+): string | undefined => {
+  const value = typeof ref === "object" ? readField(props, ref) : get(props, ref);
+  return str(value)?.trim() || undefined;
+};
+
+/** The slip road a feature is on, under `rampField`. */
+function slipRoadOf(
+  props: Record<string, unknown>,
+  mapping: GeoJsonMapping,
+): "exit" | "entry" | undefined {
+  const ramp = textAt(props, mapping.rampField)?.toLowerCase();
+  if (ramp === undefined) return undefined;
+  if (/^(?:off|exit)/.test(ramp)) return "exit";
+  return /^(?:on|entry)/.test(ramp) ? "entry" : undefined;
+}
+
+/** What the feed's `closed` clauses make of the road, if anything. */
+function roadStateOf(
+  props: Record<string, unknown>,
+  mapping: GeoJsonMapping,
+  type: RoadEventType,
+): "closed" | "some_lanes_closed" | undefined {
+  const { closed } = mapping;
+  if (closed === undefined) return undefined;
+  if (satisfies(props, closed)) return "closed";
+  const stated = closed.some(({ field }) => str(get(props, field)) !== undefined);
+  return type === "road_closure" && stated ? "some_lanes_closed" : undefined;
 }
 
 /** A count of lanes: a whole number from 0, else nothing. */
@@ -332,7 +364,7 @@ export function featuresToRoadEvents(
     }
     const raw = (feature.properties ?? {}) as Record<string, unknown>;
     const props = withoutPlaceholders(raw, mapping);
-    if (!passesFilter(props, mapping)) return;
+    if (!satisfies(props, mapping.filter ?? [])) return;
 
     // Prefer explicit WGS84 lon/lat property fields when configured (for feeds
     // whose `geometry` is in a national grid we can't reproject in closed form).
@@ -368,11 +400,11 @@ export function featuresToRoadEvents(
     }
 
     const rawType = str(get(props, mapping.typeField));
-    const { type, category, isPlanned, classification, unmapped } = resolveType(
-      rawType,
-      mapping,
-      folded,
-    );
+    const ownType = resolveType(rawType, mapping, folded);
+    const broader = mapping.typeFallbackField && ownType.unmapped;
+    const { type, category, isPlanned, classification, unmapped } = broader
+      ? resolveType(str(get(props, mapping.typeFallbackField)), mapping, folded)
+      : ownType;
     const ownId = mapping.featureId ? str(feature.id) : undefined;
     const localId =
       ownId ??
@@ -381,12 +413,15 @@ export function featuresToRoadEvents(
         : (str(get(props, mapping.idField)) ?? String(index)));
     const sourceHeadline = str(get(props, mapping.headlineField));
     const headline = sourceHeadline ?? defaultHeadline(type);
-    const road = str(get(props, mapping.roadField));
-    const direction = directionOf(props, mapping);
+    const road = textAt(props, mapping.roadField);
+    const direction = textAt(props, mapping.directionField);
+    const slipRoad = slipRoadOf(props, mapping);
+    const roadState = roadStateOf(props, mapping, type);
     // A closure states its own effect; its lane figures would replace it. A
     // record of another type closing every lane it counts contradicts its type
     // (Berlin's "keine Sperrung" works closing 1 of 1): it closes some, not all.
-    const counted = type === "road_closure" ? undefined : lanesOf(props, mapping);
+    const whole = roadState === "closed" || (type === "road_closure" && roadState === undefined);
+    const counted = whole ? undefined : lanesOf(props, mapping);
     const lanes =
       counted?.total !== undefined && counted.closed >= counted.total
         ? { closed: counted.closed }
@@ -411,6 +446,7 @@ export function featuresToRoadEvents(
         ...(recordTime !== undefined ? { sourceUpdatedAt: recordTime } : {}),
         ...(sourceHeadline === undefined ? { headlineFromSource: false as const } : {}),
         ...(severityToken ? { severityRaw: severityToken } : {}),
+        ...(slipRoad !== undefined ? { closureScope: "ramp" as const } : {}),
       },
       type,
       subtype: rawType,
@@ -419,7 +455,8 @@ export function featuresToRoadEvents(
       ...severity,
       status: "active",
       geometry,
-      roads: road ? [{ name: road }] : [],
+      roads: road ? [{ name: road, ...(slipRoad ? { carriageway: slipRoad } : {}) }] : [],
+      ...(roadState !== undefined ? { roadState } : {}),
       ...(direction !== undefined ? { direction } : {}),
       ...(lanes !== undefined ? { lanesAffected: lanes } : {}),
       headline,

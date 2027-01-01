@@ -74,6 +74,10 @@ const COMPASS: Record<string, DirectionRef["compass"]> = {
   westbound: "W",
   wb: "W",
   nw: "NW",
+  nord: "N",
+  est: "E",
+  sud: "S",
+  ouest: "W",
 };
 
 /** Ring-road loops as sources write them (WZDx `inner-loop`, `outer-loop`). */
@@ -95,6 +99,10 @@ const BOTH = new Set([
   "b",
   "all",
   "all directions",
+  "sud et nord",
+  "nord et sud",
+  "ouest et est",
+  "est et ouest",
 ]);
 
 /**

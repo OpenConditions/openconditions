@@ -139,6 +139,10 @@
       "geojson": {
         "idField": "identifiant",
         "defaultType": "roadworks",
+        // Free text. A motorway closed outright says so and no more; anything else is
+        // of some lanes, of one tube of a tunnel or at certain hours.
+        "closed": [{ "field": "entrave", "includeMatching": ["^\\s*Autoroute fermée\\s*$"] }],
+        "directionField": "direction",
         "headlineField": "identificationDesTravaux",
         "descriptionField": "descriptionFrancais",
         "roadField": "routeAutoroute",
@@ -189,6 +193,7 @@
           "Circulation interdite aux véhicules lourds": "restriction.access.truck_ban",
         },
         "defaultType": "other",
+        "directionField": "direction",
         "headlineField": "localisation",
         "descriptionField": "cause",
         "roadField": "numeroRoute",

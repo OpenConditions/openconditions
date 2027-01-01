@@ -7,6 +7,7 @@ import type {
   MultiLineStringGeometry,
   Severity,
 } from "@openconditions/core";
+import type { FieldRef } from "@openconditions/ingest-framework/importer";
 import type {
   DirectionRef,
   Effect,
@@ -51,6 +52,11 @@ export interface GeoJsonMapping {
    * matched case-insensitively; an unmapped value takes `defaultType`.
    */
   typeMap?: Record<string, RoadEventType | `${string}.${string}`>;
+  /**
+   * properties key read for the type where `typeMap` does not name the value of
+   * `typeField`: the broader class beside a finer one that may say "Other".
+   */
+  typeFallbackField?: string;
   /** type to use when the feed has no per-feature type (e.g. a closures-only feed). */
   defaultType?: RoadEventType;
   /** properties key for the human headline/title. */
@@ -74,14 +80,28 @@ export interface GeoJsonMapping {
    * its severity, where `severityMap` holds no entry for it.
    */
   severityPatterns?: { match: string; severity: Severity }[];
-  /** properties key for the road name/ref. */
-  roadField?: string;
   /**
-   * properties key for the direction the record applies in, read as text:
-   * `both` (`beidseitig`, `in beiden Richtungen`), a compass point, a
-   * destination.
+   * What a record says when its road is closed to all traffic, in the clauses of
+   * `filter`: one that satisfies every clause closes the road. Only values the
+   * publisher means by a full closure belong here. A closure of a lane, a side or
+   * one direction, one of several stages, or a code that also covers footways
+   * leaves the road open to somebody. A record typed `road_closure` that states
+   * one of the fields and does not satisfy the clauses closes a part of its road.
    */
-  directionField?: string;
+  closed?: GeoJsonRecordFilter[];
+  /** Where the road name/ref is: a key, or the part of a text a pattern finds. */
+  roadField?: FieldRef;
+  /**
+   * Where the direction the record applies in is, read as text: `both`
+   * (`beidseitig`, `in beiden Richtungen`), a compass point, a destination.
+   */
+  directionField?: FieldRef;
+  /**
+   * Where the record names the slip road it is on: a text beginning with `off`
+   * or `exit`, or with `on` or `entry`. What it closes is that slip road, and the
+   * road it leaves or joins stays open.
+   */
+  rampField?: FieldRef;
   /**
    * properties keys for the carriageway's lanes and how many of them are
    * closed. A road closure keeps its closure effect and reads no lanes.
@@ -165,7 +185,7 @@ interface GeoJsonFollowUp {
   prefixes: string[];
 }
 
-/** One clause of {@link GeoJsonMapping.filter}. */
+/** One clause of {@link GeoJsonMapping.filter} or {@link GeoJsonMapping.closed}. */
 export interface GeoJsonRecordFilter {
   field: string;
   include?: string[];
@@ -352,7 +372,7 @@ export interface SituationHints {
   /** Who or what supplied the record's information to its publisher (DATEX `source`). */
   informationSource?: InformationSource;
   /** What a closure the record declares closes, when it is narrower than the road. */
-  closureScope?: "carriageway" | "bridge" | "tunnel" | "rest_area" | "facility";
+  closureScope?: "carriageway" | "ramp" | "bridge" | "tunnel" | "rest_area" | "facility";
   /**
    * The end the source planned and the record has overrun (DATEX
    * `overrunning`): an estimate, no longer a bound.
