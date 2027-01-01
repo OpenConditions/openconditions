@@ -43,7 +43,8 @@ function credentialReader(feed: CatalogFeed, values: CredentialValues) {
   );
   const nameOf = (ref: CredentialRef): FeedCredentialName => {
     const name = byRef.get(ref);
-    if (!name) throw new Error(`feed ${feed.id}: credential ${ref} is not declared`);
+    // Not quoted: a value written where its name belongs would be in every log.
+    if (!name) throw new Error(`feed ${feed.id}: it uses a credential that it does not declare`);
     return name;
   };
   return {
