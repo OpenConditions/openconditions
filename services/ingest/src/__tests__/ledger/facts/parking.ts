@@ -359,12 +359,13 @@ export const facts: SlotFacts = {
           area("bus", "any", 0),
           area("any", "disabled", 6),
           area("any", "family", 6),
+          area("any", "ev_charging", 7),
         ],
         details: { entrances: [{ point: { coordinates: [121.5622, 25.0331] } }] },
       },
     },
     {
-      // "Sat Nov 07 16:10:00 CST 2026", which is China's time.
+      // "Sat Nov 07 16:10:00 CST 2026", which is Taiwan's standard time.
       record: reading("TPE0006", "parking.available", "car:any"),
       expect: { ...spaces(0), phenomenonTime: { instant: "2026-11-07T08:10:00.000Z" } },
     },

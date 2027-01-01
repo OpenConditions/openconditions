@@ -209,6 +209,21 @@ export const facts: SlotFacts = {
       },
     },
     {
+      // Cars and vans of at most 3.5 t and 2.1 m, beside a café.
+      record: "pt-mobie-charging:CNT-0207PL0001",
+      expect: {
+        amenities: ["cafe", "food_shopping", "toilets", "parking"],
+        components: having([
+          "bay:1",
+          partial({
+            vehicleTypes: ["personal_vehicle", "van"],
+            maxVehicleWeight: { value: 3500, unit: "kg" },
+            maxVehicleHeight: { value: 2.1, unit: "m" },
+          }),
+        ]),
+      },
+    },
+    {
       record: status("SGM-GMR-00021", "PT*SGM*E*GMR*00022*01"),
       expect: state("charging", "2026-12-30T14:55:03.976Z"),
     },
@@ -246,7 +261,11 @@ export const facts: SlotFacts = {
     },
     {
       record: "fi-digitraffic-charging:FI*WTY*347",
-      expect: { location: { address: { postalCode: "01360" } } },
+      expect: {
+        location: { address: { postalCode: "01360" } },
+        // Its tariff is a FLAT of 0 whose text names the price.
+        details: { tariffText: [{ lang: "fi", text: "Price: 0.23 EUR + spot" }] },
+      },
     },
   ],
   "charging/tii-dxp": [
@@ -703,6 +722,29 @@ export const facts: SlotFacts = {
       },
     },
     {
+      // Two CCS and two CHAdeMO plugs at four car parks: two charge points, or four.
+      record: "nz-nzta-charging:-36.9536,174.7903,bp-charge-mangere",
+      expect: {
+        components: [
+          { key: "1", details: silentOn("quantity") },
+          { details: plug("IEC_62196_T2_COMBO", 75) },
+          { key: "2", details: silentOn("quantity") },
+          { details: plug("CHADEMO", 75) },
+        ],
+      },
+    },
+    {
+      // One car park beside a CHAdeMO and a CCS plug: one unit with both.
+      record: "nz-nzta-charging:-37.1447,174.8881,paeratea",
+      expect: {
+        components: [
+          { kind: "evse" },
+          { details: plug("CHADEMO", 50) },
+          { details: plug("IEC_62196_T1_COMBO", 50) },
+        ],
+      },
+    },
+    {
       // Both plugs inoperative.
       record: "nz-nzta-charging:-35.2106,173.9193,waipapa",
       expect: { lifecycle: "temporarily_closed" },
@@ -855,6 +897,22 @@ export const facts: SlotFacts = {
           { key: "type2_combo", details: { quantity: 11 } },
           { details: plug("IEC_62196_T2_COMBO", 250) },
         ],
+      },
+    },
+    {
+      // Two EVSE ids beside two Schuko and two Type 2 sockets: the site's, as OSM's claim.
+      record: "osm-charging:node/3194635651",
+      expect: {
+        externalIds: [
+          { scheme: "osm:node", id: "3194635651" },
+          { scheme: "emi3:evse", id: "DEEBWE9048941", authority: "osm" },
+          { scheme: "emi3:evse", id: "DEEBWE9048942", authority: "osm" },
+        ],
+        components: having(
+          ["schuko", silentOn("evseId")],
+          ["schuko/1", plug("DOMESTIC_F", 4.6)],
+          ["type2", silentOn("evseId")],
+        ),
       },
     },
     {

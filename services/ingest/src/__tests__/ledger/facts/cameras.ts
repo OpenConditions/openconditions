@@ -240,7 +240,12 @@ export const facts: SlotFacts = {
     {
       record: "es-dgt-cameras:176130",
       expect: {
-        location: { ...point(-3.9403, 42.2624), roads: [{ ref: "A-62", kmFrom: 25.3 }] },
+        location: {
+          ...point(-3.9403, 42.2624),
+          roads: [{ ref: "A-62", kmFrom: 25.3 }],
+          // BURGOS
+          admin: { country: "ES", subdivision: "ES-BU" },
+        },
         components: [
           {
             details: {
