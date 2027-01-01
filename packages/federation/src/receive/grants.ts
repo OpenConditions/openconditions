@@ -60,8 +60,10 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
-  /** A known change behind the preceding scan still needs covering. */
-  overlap?: true;
+  /** Local clock at the first request, retained through continuations and restart. */
+  startedAt: number;
+  /** Oldest scan that still needs a covering walk, in local epoch milliseconds. */
+  overlapSince?: number;
   /** Exact named absences ahead of the scan at this cut. */
   gone?: { version: number; places: Place[] };
   /** The earliest limit of each part so far, including checks crossing the walk. */
@@ -664,8 +666,12 @@ async function beginGrant(
 }
 
 /** A walk not begun yet: from what the last one covered, or of everything. */
-export const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkState => ({
+export const newWalk = (
+  from: Pick<HeldGrant, "base" | "base_version"> | null,
+  now: string,
+): WalkState => ({
   id: globalThis.crypto.randomUUID(),
+  startedAt: Date.parse(now),
   page: 1,
   next: null,
   base: from?.base ?? null,
@@ -677,10 +683,11 @@ export const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): 
 });
 
 /** Has a grant read whole again, what it holds shown meanwhile: every stretch of it is compared as it comes. */
-async function readWhole(tx: Tx, ref: number): Promise<void> {
+async function readWhole(tx: Tx, grant: HeldGrant, now: string): Promise<void> {
+  const walk = { ...newWalk(null, now), overlapSince: grant.walk?.overlapSince };
   await tx`
-    UPDATE conditions.peer_grant SET walk = ${tx.json(newWalk(null) as never)}
-     WHERE ref = ${ref} AND state <> 'closed'`;
+    UPDATE conditions.peer_grant SET walk = ${tx.json(walk as never)}
+     WHERE ref = ${grant.ref} AND state <> 'closed'`;
 }
 
 /** The request that goes on with a grant's walk, or begins one, noted before it is sent. */
@@ -691,7 +698,7 @@ export async function nextPageRequest(
   const held = (await ctx.sql.begin(async (tx) => {
     const row = await stillHeld(tx, grant, () => ctx.now());
     if (row === undefined || row.walk !== null) return row;
-    const walk = newWalk(row);
+    const walk = newWalk(row, ctx.now());
     await tx`
       UPDATE conditions.peer_grant SET walk = ${tx.json(walk as never)} WHERE ref = ${row.ref}`;
     return { ...row, walk };
@@ -845,7 +852,7 @@ async function takeStanding(
     await voidBaseline(tx, held.ref, reason ?? "stale");
     return "ask";
   }
-  await readWhole(tx, held.ref);
+  await readWhole(tx, held, now);
   return "read";
 }
 

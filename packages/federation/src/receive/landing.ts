@@ -39,7 +39,7 @@ import {
   type TakenEvent,
   type TakenItem,
 } from "./items.js";
-import { grantClock, nextCheck } from "./schedule.js";
+import { canLand, grantClock, nextCheck, withinOverlapBudget } from "./schedule.js";
 
 /**
  * Landing a page of what holds now. The records, the positions that ended and
@@ -440,9 +440,10 @@ export async function landCurrentPage(
     const lost = Object.values(missing).reduce((sum, at) => sum + at.length, 0);
     if (lost > MAX_MISSING || gone.length > MAX_MISSING) {
       // Bound the retry list during the walk too. A full read needs no named answers.
+      const whole = { ...newWalk(null, receivedAt), overlapSince: held.walk.overlapSince };
       await tx`
         UPDATE conditions.peer_grant
-           SET walk = ${tx.json(newWalk(null) as never)}, missing = '{}',
+           SET walk = ${tx.json(whole as never)}, missing = '{}',
                received_version = ${received}, answered_at = ${receivedAt}
          WHERE ref = ${held.ref}`;
       await takeEvidence(tx, held.ref, evidence, false);
@@ -476,6 +477,7 @@ export async function landCurrentPage(
     } else {
       released = await finishWalk(tx, held, page, page.done, {
         ctx,
+        walk: held.walk,
         evidence,
         missing,
         received,
@@ -510,6 +512,7 @@ async function finishWalk(
   page: CurrentPage,
   done: NonNullable<CurrentPage["done"]>,
   state: {
+    walk: WalkState;
     evidence: CurrentPage["evidence"];
     missing: Record<string, number[]>;
     received: number;
@@ -520,9 +523,13 @@ async function finishWalk(
   if (Object.keys(state.missing).length > 0) {
     // Ask for the missing bodies from the last proven base. Until they arrive,
     // a shorter deadline applies but nothing renews the whole source.
+    const retry =
+      state.walk.overlapSince === undefined
+        ? null
+        : { ...newWalk(held, state.receivedAt), overlapSince: state.walk.overlapSince };
     await tx`
       UPDATE conditions.peer_grant
-         SET walk = NULL, missing = ${tx.json(state.missing)},
+         SET walk = ${retry === null ? null : tx.json(retry as never)}, missing = ${tx.json(state.missing)},
              received_version = ${state.received}, answered_at = ${state.receivedAt}
        WHERE ref = ${held.ref}`;
     await takeEvidence(tx, held.ref, state.evidence, false);
@@ -533,15 +540,9 @@ async function finishWalk(
       SELECT ctid FROM conditions.peer_mark
        WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}
        LIMIT ${MAX_DROPPED})`;
-  // A change behind the scan still needs covering. Queue the overlap in the
-  // same commit so the normal page loop (or a restart) sees it immediately.
-  const overlap: WalkState | null =
-    page.version > page.startVersion
-      ? { ...newWalk({ base: done.base, base_version: page.startVersion }), overlap: true }
-      : null;
   await tx`
     UPDATE conditions.peer_grant
-       SET state = 'current', reason = NULL, walk = ${overlap === null ? null : tx.json(overlap as never)}, base = ${done.base},
+       SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = (
              SELECT m.expires_at
@@ -553,25 +554,52 @@ async function finishWalk(
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, state.evidence, true);
-  // A known change still needs reading before a handover or a scheduling decision.
-  if (overlap !== null) return false;
   const transferring =
     held.source_id === CROWD_SOURCE_ID ? [] : await transferringGrants(tx, held.source_id);
   const completed =
     transferring.find((g) => g.ref === held.ref) ??
     (state.ctx.scheduled ? await lockGrant(tx, held.ref) : undefined);
   const now = state.ctx.now();
-  const feasible = (grant: HeldGrant) =>
-    nextCheck(grantClock(grant), Date.parse(now)).keepsDeadline;
-  if (completed && !feasible(completed)) {
+  const at = Date.parse(now);
+  const feasible = (grant: HeldGrant) => nextCheck(grantClock(grant), at).keepsDeadline;
+  // An active reader covers the previous change as its base advances. A
+  // handover still owes the original quiet cut, even through a restart.
+  const progress = !transferring.length && page.startVersion > (held.base_version ?? -1);
+  const overlap =
+    page.version > page.startVersion
+      ? {
+          ...newWalk({ base: done.base, base_version: page.startVersion }, now),
+          overlapSince: progress
+            ? state.walk.startedAt
+            : (state.walk.overlapSince ?? state.walk.startedAt),
+        }
+      : null;
+  // An existing reader may need one overlap to recover a proof that
+  // already lapsed. Further changes cannot keep deferring admission.
+  const repair =
+    held.state === "current" &&
+    overlap !== null &&
+    !transferring.length &&
+    state.walk.overlapSince === undefined;
+  if (
+    completed &&
+    (!withinOverlapBudget(held, at) ||
+      (overlap !== null && !canLand({ ...completed, walk: overlap }, at)) ||
+      (!repair && !feasible(completed)))
+  ) {
     await closeGrants(tx, [held.ref], "released", now);
     return true;
+  }
+  if (overlap !== null) {
+    // Queue the next scan from the first page's version in the same commit.
+    await tx`UPDATE conditions.peer_grant SET walk = ${tx.json(overlap as never)} WHERE ref = ${held.ref}`;
+    return false;
   }
   if (
     transferring.length &&
     transferring.every(
       (g) =>
-        g.walk?.overlap !== true &&
+        g.walk === null &&
         g.readable &&
         feasible(g) &&
         (g.keep_events || !eventClassesOf(g.selection).length),

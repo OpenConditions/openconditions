@@ -43,6 +43,7 @@ describe("the latency model of a source polled every 120 s whose records stand 1
       expect(retry.at + retry.jitterSec * 1000 + 44_000).toBeLessThan(sec(180));
     }
     expect(nextCheck(clock, sec(128)).keepsDeadline).toBe(false);
+    expect(nextCheck(clock, sec(130))).toMatchObject({ at: sec(138), keepsDeadline: false });
   });
 
   it("says when a deadline cannot be kept, and still never asks more than every 8 s", () => {
@@ -121,11 +122,29 @@ it("allows only the covering walk to repair a past limit without extending displ
     deadline_at: new Date(sec(900)),
     expires_at: new Date(sec(600)),
     confirmation_until: new Date(sec(119)),
-    walk: { overlap: true as const },
+    walk: { overlapSince: sec(120) },
   };
   expect(canLand(grant, sec(130))).toBe(true);
   expect(canLand({ ...grant, walk: null }, sec(130))).toBe(false);
+  expect(canLand(grant, sec(234))).toBe(true);
+  expect(canLand(grant, sec(235))).toBe(false);
+  expect(canLand({ ...grant, confirmation_until: new Date(sec(160)) }, sec(130))).toBe(false);
+  expect(canLand({ ...grant, expires_at: new Date(sec(165)) }, sec(130))).toBe(false);
   expect(canLand(grant, sec(565))).toBe(false);
   expect(grantClock(grant).deadline).toBe(sec(119));
   expect(nextCheck(grantClock(grant), sec(130)).keepsDeadline).toBe(false);
+});
+
+it("bounds an overlapping walk of an unpolled source even with a long grant", () => {
+  const grant = {
+    polled_at: null,
+    cadence_sec: 0,
+    boundary_at: null,
+    deadline_at: null,
+    expires_at: new Date(sec(86_400)),
+    confirmation_until: null,
+    walk: { overlapSince: NOW },
+  };
+  expect(canLand(grant, sec(294))).toBe(true);
+  expect(canLand(grant, sec(295))).toBe(false);
 });

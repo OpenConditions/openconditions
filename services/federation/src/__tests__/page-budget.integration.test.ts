@@ -479,6 +479,74 @@ it("retries an unpublished selection without reopening a refused product", async
   expect(counts).toEqual([2, 1]);
 });
 
+it("services a sibling, history and grant retries while an urgent walk keeps overlapping", async () => {
+  startAt = Date.now();
+  await publishCatalogue(a, { [FLOW]: { restricted: true } });
+  const active = { selection: { source: EVENTS, coverage: { situation: "events" as const } } };
+  await b.settle(A, b.pull(A, [active]));
+  const [held] = await b.sql`SELECT grant_id, event_version FROM conditions.peer_grant`;
+  const publish = async (round: number) => {
+    const situations = Array.from({ length: 15 }, (_, i) =>
+      situationDraft(`busy${i}`, { headline: `${round} ${"x".repeat(65_000)}` }),
+    );
+    await poll(a, EVENTS, clock.now(), { situations });
+  };
+  await publish(0);
+  const pull = b.pull(A, [
+    active,
+    { selection: { source: EVENTS, coverage: { situation: "current" }, kinds: ["roadworks"] } },
+    { selection: { source: FLOW, coverage: { situation: "current" } } },
+  ]);
+  let changes = 0;
+  const turns: string[] = [];
+  const progress: { base: number; history: number; current: number }[] = [];
+  net.tamper = async ({ path, body }) => {
+    if (path === "/peer/grants") turns.push("grants");
+    if (path === "/peer/events") turns.push("history");
+    if (path !== "/peer/current") return undefined;
+    const page = JSON.parse(body);
+    if (page.grant !== held?.["grant_id"]) turns.push("sibling");
+    else {
+      turns.push("urgent");
+      if (page.page === 1 && changes < 3) {
+        const [before] = await b.sql`SELECT base_version, event_version FROM conditions.peer_grant
+          WHERE grant_id = ${held?.["grant_id"]}`;
+        progress.push({
+          base: Number(before?.["base_version"]),
+          history: Number(before?.["event_version"]),
+          current: await walked(),
+        });
+        // Change rows behind each scan. The first turn also makes a grant retry due.
+        ahead += changes === 0 ? 61 : 1;
+        await publish(++changes);
+      }
+    }
+    return undefined;
+  };
+  await b.settle(A, pull);
+  expect(changes).toBe(3);
+  expect(progress[1]!.base).toBeGreaterThan(progress[0]!.base);
+  expect(progress[2]!.base).toBeGreaterThan(progress[1]!.base);
+  expect(progress[2]!.history).toBeGreaterThan(progress[0]!.history);
+  expect(progress[2]!.current).toBe(2);
+  expect(turns.slice(0, 3)).toEqual(["grants", "urgent", "grants"]);
+  const data = turns.filter((turn) => turn !== "grants");
+  expect(data.slice(0, 4)).toContain("sibling");
+  expect(data.slice(0, 4)).toContain("history");
+  const [current] = await b.sql`SELECT base_version, walk, event_version FROM conditions.peer_grant
+    WHERE grant_id = ${held?.["grant_id"]}`;
+  const [source] =
+    await a.sql`SELECT version FROM conditions.source_publication WHERE source_id = ${EVENTS}`;
+  expect(current?.["walk"]).toBeNull();
+  expect(current?.["base_version"]).toBe(source?.["version"]);
+  expect(Number(current?.["event_version"])).toBeGreaterThan(Number(held?.["event_version"]));
+  expect(await walked()).toBe(2);
+  expect(
+    await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})
+    WHERE record #>> '{headline,0,text}' LIKE '3 %'`,
+  ).toHaveLength(15);
+}, 60_000);
+
 it("interrupts a stalled baseline when a control turn discovers a changed sibling", async () => {
   const pull = b.pull(A);
   await pull.round(known());

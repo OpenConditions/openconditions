@@ -73,6 +73,7 @@ import type { Registry } from "@openconditions/model";
 import { readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import { PULL_ROUTES } from "./pull-routes.js";
+import { PullTurns } from "./pull-turns.js";
 
 /** How long one round goes on before the peer's next, so no round holds its place for good. */
 const ROUND_MS = 20_000;
@@ -225,7 +226,7 @@ export class PeerPull {
   #controlRetry = 0;
   #controlFailures = 0;
   #nextDiscovery = 0;
-  #eventsNext = false;
+  readonly #turns = new PullTurns();
   readonly #pages = new Pace();
   readonly #wholeWalks = new Pace();
   /** What was last said of each source, so a lasting refusal is said once. */
@@ -422,7 +423,13 @@ export class PeerPull {
         await this.controlRound(peer, true);
         continue;
       }
-      if (this.#urgent.size && (await this.#workOnce(ctx, peer, held, "urgent"))) continue;
+      if (
+        this.#turns.canPrioritize &&
+        this.#urgent.size &&
+        (await this.#workOnce(ctx, peer, held, "urgent"))
+      ) {
+        continue;
+      }
       if (now >= this.#askAt(held)) {
         this.#started = true;
         try {
@@ -436,6 +443,7 @@ export class PeerPull {
       }
       if (!(await this.#workOnce(ctx, peer, held))) break;
     }
+    if (!this.#work.size) this.#turns.idle();
     await this.#dispose(peer);
     const held = await heldGrants(sql, peer.instanceId, { closed: true });
     const next = Math.min(
@@ -674,7 +682,11 @@ export class PeerPull {
   }
 
   #released(grant: HeldGrant) {
-    const line = `${grant.source_id} of ${grant.origin} was released because its confirmation deadline cannot survive one lost answer`;
+    const reason =
+      grant.walk?.overlapSince === undefined
+        ? "its confirmation deadline cannot survive one lost answer"
+        : "overlapping changes could not be covered in time";
+    const line = `${grant.source_id} of ${grant.origin} was released because ${reason}`;
     if (this.#said.get(`deadline ${grant.ref}`) !== line) this.deps.log.warn(line);
     this.#said.set(`deadline ${grant.ref}`, line);
     this.#cancelData(grant.ref);
@@ -713,23 +725,23 @@ export class PeerPull {
         ? (["controls"] as const)
         : mode === "urgent"
           ? (["walk"] as const)
-          : this.#eventsNext
-            ? (["events", "walk"] as const)
-            : (["walk", "events"] as const);
+          : this.#turns.steps();
     const byRef = new Map(held.map((grant) => [grant.ref, grant]));
     const deadline = (ref: number) => {
       const grant = byRef.get(ref);
       return grant ? (grantClock(grant).deadline ?? Infinity) : Infinity;
     };
-    const work =
-      mode === "urgent"
-        ? [...this.#work]
-            .filter(([ref]) => this.#urgent.has(ref))
-            .sort(([a], [b]) => deadline(a) - deadline(b))
-        : this.#work;
     for (const step of steps) {
-      for (const [ref, todo] of work) {
-        if (!todo[step]) continue;
+      const refs = [...this.#work.keys()];
+      const order =
+        step === "controls"
+          ? refs
+          : mode === "urgent"
+            ? refs.filter((ref) => this.#urgent.has(ref)).sort((a, b) => deadline(a) - deadline(b))
+            : this.#turns.order(step, refs);
+      for (const ref of order) {
+        const todo = this.#work.get(ref);
+        if (!todo?.[step]) continue;
         const grant = byRef.get(ref);
         if (step !== "controls" && (todo.controls || (grant && grant.controls_pending !== false)))
           continue;
@@ -743,6 +755,9 @@ export class PeerPull {
           return true;
         }
         if (mayTake > this.#clock()) continue;
+        // A failed or interrupted request also used its turn.
+        if (mode === "urgent") this.#turns.priority(ref);
+        else if (step !== "controls") this.#turns.ordinary(step, ref);
         const key = `${step}:${ref}`;
         let more: boolean;
         try {
@@ -761,7 +776,6 @@ export class PeerPull {
           await this.#retryLater(peer, key, error);
           return true;
         }
-        if (step !== "controls") this.#eventsNext = step === "walk";
         // An independent check may have scheduled fresh work during this request.
         if (this.#work.get(ref) !== todo) return true;
         // Moved behind the others, so grants take turns.

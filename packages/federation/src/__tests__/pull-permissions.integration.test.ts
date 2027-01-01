@@ -514,6 +514,11 @@ it.each([
   },
 );
 
+const direct = async () =>
+  (
+    await listSituations(reader, { limit: 10, scope: "operator", at: new Date(clock.now) })
+  ).records.map((r) => r["id"]);
+
 it.each(["refused", "expired", "too late", "tight", "product"] as const)(
   "preserves direct authority until all required selections can stand (%s)",
   async (kind) => {
@@ -528,10 +533,6 @@ it.each(["refused", "expired", "too late", "tight", "product"] as const)(
       (
         await b.sql`SELECT shown_origin FROM conditions.source_authority WHERE source_id=${EVENTS}`
       )[0]?.["shown_origin"];
-    const direct = async () =>
-      (
-        await listSituations(reader, { limit: 10, scope: "operator", at: new Date(clock.now) })
-      ).records.map((r) => r["id"]);
     if (kind === "tight")
       await poll(a, EVENTS, start, {
         situations: [closure("one", start, { expiresAt: "2026-10-01T10:02:25.000Z" })],
@@ -559,6 +560,60 @@ it.each(["refused", "expired", "too late", "tight", "product"] as const)(
       await exchange.walk(EVENTS);
       expect(await chosen()).toBe(A);
       expect(await direct()).toEqual([id]);
+    }
+  },
+);
+
+it.each(["quiet", "churning", "late"] as const)(
+  "bounds a handover across repeated overlaps and restart (%s)",
+  async (ending) => {
+    await publishCatalogue(b);
+    await poll(b, EVENTS, start, { situations: [closure("direct", start)] });
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: start });
+    const publish = () =>
+      poll(a, EVENTS, clock.now, {
+        situations: [
+          closure("one", start),
+          closure("two", start),
+          closure("away", start, { lon: 8, headline: [{ lang: "en", text: clock.now }] }),
+        ],
+      });
+    await publish();
+    await exchange.ask([{ ...history, area: [4, 52, 5, 53] }]);
+    const budget = { ...PAGE_BUDGET, rows: 2 };
+    const churn = async (seconds: number) => {
+      const { pages } = await exchange.walk(EVENTS, {
+        budget,
+        between: async () => {
+          clock.advance(seconds);
+          await publish();
+        },
+      });
+      expect(pages).toHaveLength(2);
+      expect(pages[1]!.version).toBeGreaterThan(pages[0]!.startVersion);
+      return pages[0]!.startVersion;
+    };
+    for (let i = 0; i < 3; i++) {
+      const version = await churn(30);
+      exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+      expect(await exchange.grant(EVENTS)).toMatchObject({
+        base_version: version,
+        walk: { overlapSince: Date.parse(start) },
+      });
+      expect(await direct()).toEqual([`oc:situation:${EVENTS}:direct`]);
+    }
+    if (ending === "quiet") {
+      await exchange.walk(EVENTS, { budget });
+      expect((await exchange.grant(EVENTS)).walk).toBeNull();
+      expect([...(await visible()).keys()].sort()).toEqual([id, `oc:situation:${EVENTS}:two`]);
+    } else {
+      if (ending === "churning") await churn(30);
+      else {
+        clock.advance(31);
+        await exchange.walk(EVENTS, { budget });
+      }
+      expect(await exchange.grants(true)).toMatchObject([{ state: "closed", reason: "released" }]);
+      expect(await direct()).toEqual([`oc:situation:${EVENTS}:direct`]);
     }
   },
 );

@@ -251,7 +251,11 @@ describe("the end a poll gives what it carries", () => {
       ]);
       const held = await exchange.grant(PARKING);
       expect(held.base_version).toBe(first.startVersion);
-      expect(held.walk).toMatchObject({ page: 1, base: final.done!.base, overlap: true });
+      expect(held.walk).toMatchObject({
+        page: 1,
+        base: final.done!.base,
+        overlapSince: Date.parse(START),
+      });
       await exchange.walk(PARKING);
       expect(await states(b, clock.now)).toEqual(await states(a, clock.now));
       expect(

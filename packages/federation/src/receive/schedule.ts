@@ -104,19 +104,28 @@ const fixedDelay = (o: Overheads) => SETTLE_SEC + o.jitterSec + landingDelay(o);
 export const worstDelaySec = (slotSec: number, o: Overheads = OVERHEADS): number =>
   slotSec + Math.max(slotSec, o.roundTripSec + retryDelay(o)) + fixedDelay(o);
 
-/**
- * A change behind the last scan must still be covered, even after restart.
- * Its shorter evidence remains binding for readers and at final admission.
- * Only the attempt to repair it may run until the grant itself expires.
- */
-export function canLand(
-  grant: DatedGrant & { walk: { overlap?: true } | null },
-  at: number,
-  o: Overheads = OVERHEADS,
-) {
-  const deadline =
-    grant.walk?.overlap === true ? grant.expires_at.getTime() : grantClock(grant).deadline;
-  return deadline === null || at + 1000 * (o.skewSec + o.serviceSec + o.roundTripSec) < deadline;
+type WalkingGrant = DatedGrant & { walk: { overlapSince?: number } | null };
+
+/** Leave at most one poll interval of outstanding changes, capped by the
+ * quiet check interval even for unpolled sources. Both times are local. */
+export function withinOverlapBudget(grant: WalkingGrant, at: number): boolean {
+  const since = grant.walk?.overlapSince;
+  const seconds = Math.min(grant.cadence_sec || MAX_QUIET_SEC, MAX_QUIET_SEC);
+  return since === undefined || at < since + seconds * 1000;
+}
+
+/** A repair can recover evidence already lapsed before the scan. Live
+ * limits, grant expiry and the local age bound still apply to that repair. */
+export function canLand(grant: WalkingGrant, at: number, o: Overheads = OVERHEADS) {
+  const finished = at + 1000 * (o.serviceSec + o.roundTripSec);
+  if (!withinOverlapBudget(grant, finished)) return false;
+  const since = grant.walk?.overlapSince;
+  const limit = (date: Date | null) =>
+    date === null || (since !== undefined && date.getTime() <= since) ? Infinity : date.getTime();
+  return (
+    finished + 1000 * o.skewSec <
+    Math.min(grant.expires_at.getTime(), limit(grant.deadline_at), limit(grant.confirmation_until))
+  );
 }
 
 export interface GrantClock {
