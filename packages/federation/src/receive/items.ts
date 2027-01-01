@@ -39,9 +39,15 @@ export interface TakenItem {
   at: number;
   version: number;
   id: string;
+  /**
+   * Of the record as it was sent: what one version is of stays the same however
+   * much of it this release admits, and whatever an erasure takes out of it.
+   */
   digest: string;
   /** What names it among the rows of its table. */
   key: string;
+  /** The record as it was sent, to compare but never to store. */
+  sent: Rec;
   /** The record as it was admitted: what an erasure is held against. */
   record: Rec;
   row: Rec;
@@ -133,20 +139,20 @@ export function admitItem(
   const geometry = orNull(get(record, "location", "geometry"));
   const implausible = geometry === null ? [] : (ctx.implausible?.(geometry) ?? []);
   if (implausible.length > 0) return refuse(`implausible geometry: ${implausible.join(", ")}`);
-  const canonical = jcs(record);
   const taken = {
     class: cls,
     at: item.at,
     version: item.version,
     id,
-    digest: sha256Hex(canonical),
+    digest: sha256Hex(jcs(item.record)),
+    sent: item.record,
     record,
   };
   if (cls !== "observation")
     return { ok: true, item: { ...taken, ...recordRow(cls, record, from) } };
   const template = templateOf(record);
   const reading = readingOf(record);
-  if (jcs(recordOf(template, reading)) !== canonical) {
+  if (jcs(recordOf(template, reading)) !== jcs(record)) {
     return refuse("the reading would not read back as it was sent");
   }
   return { ok: true, item: { ...taken, ...readingRow(ctx, record, template, reading, from) } };
@@ -364,15 +370,15 @@ export interface StoredItems {
 }
 
 /** A changed expiry is the only part a key renewal can replace. Compare
- * the entire admitted record, including the exact observation descriptor,
+ * the entire record as it was sent, including the exact observation descriptor,
  * after putting the stored spelling of that one field back. */
 function sameBody(item: TakenItem, row: StoredBody): boolean {
   if (row.digest === item.digest) return true;
   if (row.expiry === item.row["expires_at"]) return false;
-  const freshness = { ...(item.record["freshness"] as Rec) };
+  const freshness = { ...(item.sent["freshness"] as Rec) };
   if (row.expiry === null) delete freshness["expiresAt"];
   else freshness["expiresAt"] = row.expiry;
-  return sha256Hex(jcs({ ...item.record, freshness })) === row.digest;
+  return sha256Hex(jcs({ ...item.sent, freshness })) === row.digest;
 }
 
 /**
