@@ -86,9 +86,10 @@ describe("what a feed takes to run", () => {
             cadenceSec: 600,
             durationMs: 2000,
             transfers: {
-              fastBytes: 100,
-              fastRequests: 1,
-              slow: {
+              commonBytes: 0,
+              commonRequests: 0,
+              byRole: {
+                status: { bytes: 100, requests: 1, cadenceSec: 600 },
                 main: { bytes: 133_000, requests: 1, cadenceSec: 86400 },
                 tariffs: { bytes: 19_000, requests: 1, cadenceSec: 86400 },
               },
@@ -322,9 +323,9 @@ it("uses the reviewed multipart and generation envelopes, intersecting tighter f
 it("prices a six-hour reference separately from the five-minute poll and retains measured peaks across 304s", () => {
   const feed = repoFeed("fi-fintraffic-flow");
   const transfers = {
-    fastBytes: 100,
-    fastRequests: 2,
-    slow: { sites: { bytes: 900, requests: 1, cadenceSec: 21600 } },
+    commonBytes: 100,
+    commonRequests: 2,
+    byRole: { sites: { bytes: 900, requests: 1, cadenceSec: 21600 } },
   };
   const measure: FeedMeasured = {
     ...MEASURED,
@@ -382,4 +383,19 @@ it("includes recent other work once, converts WAL once, and never blocks a reduc
   const empty = estimateCapacity([], new Map(), values, limits);
   expect(overCapacity(full, empty)).toHaveLength(2);
   expect(overCapacity(empty, full)).toEqual([]);
+});
+
+it("keeps a missing transfer unknown and warns about the tightest account allowance", () => {
+  const src = { ...whole, dailyByAccount: { first: 5000, second: 4000 } };
+  const costs = estimateCapacity(
+    [src],
+    new Map([[src.id, src]]),
+    measured({ feeds: new Map([[src.id, { ...MEASURED, unmeasured: true }]]) }),
+    ctx({ downloadPerDay: 1e9 }),
+  );
+  expect(costs.feeds[0]?.downloadPerDay).toEqual({ low: 0, basis: "unknown" });
+  expect(costs.totals.downloadPerDay.high).toBeUndefined();
+  expect(costs.warnings).toContainEqual(
+    expect.objectContaining({ code: "over_budget", feed: src.id }),
+  );
 });

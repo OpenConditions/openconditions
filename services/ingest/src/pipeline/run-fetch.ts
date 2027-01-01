@@ -348,9 +348,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         );
         const cadence = src.endpoints[role]?.cadenceSec ?? src.cadenceSec;
         const received =
-          deps.roles && input.spent && cadence > src.cadenceSec
-            ? beginTransfer(input.spent, role, cadence)
-            : undefined;
+          deps.roles && input.spent ? beginTransfer(input.spent, role, cadence) : undefined;
         result = await fetchEndpoint(
           src,
           role,

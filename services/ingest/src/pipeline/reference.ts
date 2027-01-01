@@ -135,6 +135,7 @@ export async function loadReference(
   runner: ImporterRunner = importers(),
   permitted: () => Promise<void> = async () => {},
   approval?: Approval,
+  received?: () => void,
 ): Promise<Compiled | undefined> {
   const endpoint = feedEndpoint(feed, role);
   const { decoder, reference, gzip = false } = endpoint;
@@ -215,6 +216,10 @@ export async function loadReference(
     throw err;
   }
   if (!binding.current()) return undefined;
-  if (fresh) binding.store(table, now());
+  if (fresh) {
+    // A failed refresh can return a cached table. It remains due next poll.
+    received?.();
+    binding.store(table, now());
+  }
   return table;
 }

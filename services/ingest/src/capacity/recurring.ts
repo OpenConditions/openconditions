@@ -2,9 +2,9 @@ import type { Transfers } from "../authority/spent.js";
 import type { PollCosts, Spread } from "./measured.js";
 import type { TrialSample } from "./sizing.js";
 
-/** A slow role may fall due on a different poll from the peak of any other role. */
-export function slowPeaks(readings: Transfers["slow"][]): Transfers["slow"] {
-  const peaks: Transfers["slow"] = Object.create(null);
+/** Peaks of different endpoints can occur on different polls. */
+function rolePeaks(readings: Transfers["byRole"][]): Transfers["byRole"] {
+  const peaks: Transfers["byRole"] = Object.create(null);
   for (const reading of readings)
     for (const [role, part] of Object.entries(reading)) {
       const prior = peaks[role];
@@ -22,9 +22,9 @@ export function slowPeaks(readings: Transfers["slow"][]): Transfers["slow"] {
 export function transferPeaks(current: Transfers, prior?: Transfers): Transfers {
   if (!prior) return current;
   return {
-    fastBytes: Math.max(current.fastBytes, prior.fastBytes),
-    fastRequests: Math.max(current.fastRequests, prior.fastRequests),
-    slow: slowPeaks([current.slow, prior.slow]),
+    commonBytes: Math.max(current.commonBytes, prior.commonBytes),
+    commonRequests: Math.max(current.commonRequests, prior.commonRequests),
+    byRole: rolePeaks([current.byRole, prior.byRole]),
   };
 }
 
@@ -40,37 +40,46 @@ export function recurringCosts(
 ) {
   const runs = 86400 / cadenceSec;
   const transfers = sample?.transfers;
-  const slow = slowPeaks([measured?.slow ?? {}, transfers?.slow ?? {}]);
+  const roles = new Set([
+    ...Object.keys(measured?.byRole ?? {}),
+    ...Object.keys(transfers?.byRole ?? {}),
+  ]);
   // The byte peaks survive timer changes. Price them at the approved endpoint
-  // intervals (scheduleKey), even before the next slow answer arrives.
+  // intervals (scheduleKey), even before the next answer arrives.
   const intervals = new Map<string, number>();
   for (const pair of schedule?.split(";")[0]?.split(",") ?? []) {
     const [role, seconds] = pair.split("=");
     if (role && Number(seconds) > 0) intervals.set(role, Number(seconds));
   }
-  const transfer = (kind: "bytes" | "requests", fast?: Spread, peak?: number) => {
-    const high = maximum(fast?.high, peak);
-    if (high === undefined) return undefined;
-    let extra = 0;
-    for (const [role, part] of Object.entries(slow)) {
-      extra += (86400 / (intervals.get(role) ?? part.cadenceSec)) * part[kind];
+  const transfer = (kind: "bytes" | "requests", common?: Spread, peak?: number) => {
+    const shared = maximum(common?.high, peak);
+    if (shared === undefined) return undefined;
+    let low = (common?.low ?? 0) * runs;
+    let expected = common && common.mean * runs;
+    let high = shared * runs;
+    for (const role of roles) {
+      const observed = measured?.byRole?.[role];
+      const qualified = transfers?.byRole[role];
+      const interval =
+        intervals.get(role) ?? observed?.cadenceSec ?? qualified?.cadenceSec ?? cadenceSec;
+      const rate = 86400 / interval;
+      const range = observed?.[kind];
+      low += (range?.low ?? 0) * rate;
+      expected = expected !== undefined && range ? expected + range.mean * rate : undefined;
+      high += Math.max(range?.high ?? 0, qualified?.[kind] ?? 0) * rate;
     }
-    return {
-      low: (fast?.low ?? 0) * runs,
-      ...(fast ? { expected: fast.mean * runs + extra } : {}),
-      high: high * runs + extra,
-    };
+    return { low, ...(expected === undefined ? {} : { expected }), high };
   };
   return {
     downloads: transfer(
       "bytes",
-      measured?.fastBytes ?? measured?.receivedBytes,
-      transfers?.fastBytes ?? sample?.bytes,
+      measured?.commonBytes ?? measured?.receivedBytes,
+      transfers?.commonBytes ?? sample?.bytes,
     ),
     requests: transfer(
       "requests",
-      measured?.fastRequests ?? measured?.requests,
-      transfers?.fastRequests,
+      measured?.commonRequests ?? measured?.requests,
+      transfers?.commonRequests,
     ),
     wal: maximum(measured?.walBytes?.high, sample?.wal),
     cpuMs: maximum(measured?.cpuMs, sample?.cpuMs),

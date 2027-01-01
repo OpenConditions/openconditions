@@ -460,9 +460,7 @@ async function runAttempt(
   for (const [role, endpoint] of Object.entries(src.endpoints)) {
     if (endpoint.decoder === undefined) continue;
     const received =
-      endpoint.cadenceSec > src.cadenceSec &&
-      src.rawRetention !== "none" &&
-      src.rights.retention !== false
+      src.rawRetention !== "none" && src.rights.retention !== false
         ? beginTransfer(spentBy(attempt.permit), role, endpoint.cadenceSec)
         : undefined;
     const table = await loadReference(
@@ -475,9 +473,9 @@ async function runAttempt(
       importers,
       () => assertPermit(deps.authority.store, attempt.permit),
       attempt.permit,
+      received,
     );
     if (table !== undefined) {
-      received?.();
       reference[role] = { decoder: endpoint.decoder, table };
       continue;
     }
@@ -544,12 +542,18 @@ async function runAttempt(
     };
     let body: HeldDocument;
     try {
+      const received = beginTransfer(
+        spentBy(attempt.permit),
+        "main",
+        src.endpoints["main"]?.cadenceSec ?? src.cadenceSec,
+      );
       body = await fetchStreamedBody(
         src,
         bodyStreamFrom(fetchFor("main"), redact),
         deps.now,
         credentials,
       );
+      received();
       steps.lap("fetch");
     } catch (err) {
       return failStream(err);

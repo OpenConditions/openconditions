@@ -518,7 +518,7 @@ export async function guardEffects(
   const spent = spentBy(permit);
   const { requests, receivedBytes, unmeasured, walFrom } = spent;
   const work = {
-    ...(spent.slow && !unmeasured ? transfersOf(spent) : {}),
+    ...(spent.byRole && !unmeasured ? transfersOf(spent) : {}),
     ...(await spent.storage?.counters()),
   };
   if (terminal.acceptedPolls?.length) {

@@ -14,7 +14,7 @@ export interface Spent {
   unmeasured: boolean;
   /** Where the write-ahead log stood when its publication began. */
   walFrom: string | null;
-  slow?: Record<string, SlowTransfer>;
+  byRole?: Record<string, RoleTransfer>;
   storage?: {
     /** A cold trial needs a body at each due URL, even where an old validator remains. */
     forceBody: boolean;
@@ -40,17 +40,17 @@ export function spentBy(permit: WorkPermit): Spent {
   return fresh;
 }
 
-/** One slower endpoint, including every page, token and retry made while loading it. */
-interface SlowTransfer {
+/** One endpoint, including every page, token and retry made while loading it. */
+export interface RoleTransfer {
   cadenceSec: number;
   requests: number;
   bytes: number;
 }
 
 export interface Transfers {
-  fastBytes: number;
-  fastRequests: number;
-  slow: Record<string, SlowTransfer>;
+  commonBytes: number;
+  commonRequests: number;
+  byRole: Record<string, RoleTransfer>;
 }
 
 /** Roles run in sequence. Leave a failed role on the fast cadence because it remains due. */
@@ -58,8 +58,8 @@ export function beginTransfer(spent: Spent, role: string, cadenceSec: number) {
   const { requests, receivedBytes } = spent;
   return () => {
     if (spent.requests === requests) return;
-    spent.slow ??= {};
-    spent.slow[role] = {
+    spent.byRole ??= Object.create(null) as Transfers["byRole"];
+    spent.byRole[role] = {
       cadenceSec,
       requests: spent.requests - requests,
       bytes: spent.receivedBytes - receivedBytes,
@@ -67,10 +67,10 @@ export function beginTransfer(spent: Spent, role: string, cadenceSec: number) {
   };
 }
 
-export function transfersOf({ slow = {}, requests, receivedBytes }: Spent): Transfers {
-  for (const part of Object.values(slow)) {
+export function transfersOf({ byRole = {}, requests, receivedBytes }: Spent): Transfers {
+  for (const part of Object.values(byRole)) {
     requests -= part.requests;
     receivedBytes -= part.bytes;
   }
-  return { fastBytes: receivedBytes, fastRequests: requests, slow };
+  return { commonBytes: receivedBytes, commonRequests: requests, byRole };
 }

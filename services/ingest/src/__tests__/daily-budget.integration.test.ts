@@ -1,14 +1,18 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readBy } from "../acquisition/execution.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
 import { beginTransfer, spentBy } from "../authority/spent.js";
-import { readPollCosts } from "../capacity/measured.js";
+import { estimateCapacity } from "../capacity/estimate.js";
+import { readMeasured, readPollCosts } from "../capacity/measured.js";
 import { pollSpace } from "../capacity/poll.js";
 import { recurringCosts } from "../capacity/recurring.js";
+import { laneLayout } from "../importers/lanes.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
+import { capacityLines } from "../ops/capacity-text.js";
 import { approveFeed, endAttempts, openAttempt } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { FLOW, flowFeed } from "./helpers/flow-poll.js";
@@ -25,7 +29,11 @@ afterEach(() => db.close());
 
 // Hold both roles between their real acquisition claim and publication. Only the transport and rows
 // are synthetic, so the byte boundary stays exact even if PostgreSQL changes its WAL format.
-async function claim(feed: CatalogFeed, bytes: number, role: "primary" | "heavy" = "primary") {
+async function claim(
+  feed: CatalogFeed,
+  bytes: number | Record<string, number>,
+  role: "primary" | "heavy" = "primary",
+) {
   const { sql } = db;
   await approveFeed(sql, feed, role);
   const permit = await openAttempt(sql, feed, undefined, { cadenceSec: feed.cadenceSec }, role);
@@ -36,7 +44,14 @@ async function claim(feed: CatalogFeed, bytes: number, role: "primary" | "heavy"
     spent.requests++;
     spent.receivedBytes += size;
   };
-  receive(bytes);
+  if (typeof bytes === "number") receive(bytes);
+  else {
+    for (const [name, size] of Object.entries(bytes)) {
+      const complete = beginTransfer(spent, name, feed.endpoints[name]!.cadenceSec);
+      receive(size);
+      complete();
+    }
+  }
   const publish = async (outcome: "changed" | "validated_unchanged" = "changed") => {
     try {
       await sql.begin(async (tx) => {
@@ -193,4 +208,37 @@ it("counts failed, partial and held work including rolled-back WAL, and ages it 
   expect((await costs()).polls).toBe(0);
   await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
   await (await claim(flowFeed(), 60)).publish();
+});
+
+it("reprices IRVE once per endpoint in preview and admission through both changes in the fastest role", async () => {
+  const { sql } = db;
+  const feed = repoFeed("fr-irve-charging");
+  const daily = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 86_400 } });
+  const bodies = { main: 100_000, status: 1000, tariffs: 10_000 };
+  await syncSources(sql, [daily]);
+  await (await claim(daily, bodies)).publish();
+
+  const preview = async (before: CatalogFeed, after: CatalogFeed) =>
+    estimateCapacity([after], new Map([[feed.id, before]]), await readMeasured(sql, [feed.id]), {
+      registry: productionRegistry(),
+      lanes: laneLayout(2048),
+      capacity: {},
+      hourlyDays: 35,
+    });
+  const faster = await preview(daily, feed);
+  expect(faster.totals.requestsPerDay.high).toBe(146);
+  expect(faster.totals.downloadPerDay.high).toBe(254_000);
+  expect(capacityLines(faster, { feeds: true }).join("\n")).toContain("254 kB");
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":254000}'`;
+  await syncSources(sql, [feed]);
+  await (await claim(feed, { status: 0 })).publish("validated_unchanged");
+  expect((await preview(feed, daily)).totals.downloadPerDay.high).toBe(111_000);
+  await syncSources(sql, [daily]);
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":111000}'`;
+  await (await claim(daily, bodies)).publish();
+  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  expect((await preview(daily, feed)).totals.downloadPerDay.high).toBe(254_000);
+  await (await claim(daily, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
+  await syncSources(sql, [feed]);
+  await expect(claim(feed, { status: 0 })).rejects.toThrow("daily budget");
 });

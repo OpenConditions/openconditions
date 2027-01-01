@@ -1,7 +1,6 @@
 import type postgres from "postgres";
 
-import type { Transfers } from "../authority/spent.js";
-import { slowPeaks } from "./recurring.js";
+import type { RoleTransfer, Transfers } from "../authority/spent.js";
 import type { Qualification } from "./sizing.js";
 import { databaseLoad, qualifications } from "./telemetry.js";
 
@@ -28,9 +27,9 @@ export interface PollCosts {
   cpuMs?: number;
   peakMemoryBytes?: number;
   unmeasured?: boolean;
-  fastBytes?: Spread;
-  fastRequests?: Spread;
-  slow?: Transfers["slow"];
+  commonBytes?: Spread;
+  commonRequests?: Spread;
+  byRole?: ReturnType<typeof observedRoles>;
   /** Per poll. */
   requests?: Spread;
   receivedBytes?: Spread;
@@ -198,13 +197,42 @@ export async function measuredSeries(sql: Sql, list: string[]) {
   return { series, rows };
 }
 
+/** Average each endpoint over the polls that actually asked it, including 304s. */
+export function observedRoles(readings: Transfers["byRole"][], polls: number) {
+  const groups = new Map<string, [RoleTransfer, ...RoleTransfer[]]>();
+  for (const reading of readings) {
+    for (const [role, part] of Object.entries(reading)) {
+      const group = groups.get(role);
+      if (group) group.push(part);
+      else groups.set(role, [part]);
+    }
+  }
+  return Object.fromEntries(
+    [...groups].map(([role, parts]) => {
+      const spread = (values: number[]): Spread => ({
+        low: values.length === polls ? Math.min(...values) : 0,
+        mean: values.reduce((total, value) => total + value, 0) / values.length,
+        high: Math.max(...values),
+      });
+      return [
+        role,
+        {
+          cadenceSec: parts[0].cadenceSec,
+          bytes: spread(parts.map((p) => p.bytes)),
+          requests: spread(parts.map((p) => p.requests)),
+        },
+      ];
+    }),
+  );
+}
+
 /** A single bounded history for previews, initial qualification and subsequent polls. */
 export async function readPollCosts(sql: Sql, list: string[]) {
   const spread = (column: string) =>
     sql.unsafe(`json_build_array(min(a.${column}), avg(a.${column}), max(a.${column}))`);
   const attempts = await sql<
     (Record<
-      "requests" | "received" | "fast_bytes" | "fast_requests" | "wal" | "duration",
+      "requests" | "received" | "common_bytes" | "common_requests" | "wal" | "duration",
       SpreadRow
     > & {
       id: string;
@@ -213,26 +241,27 @@ export async function readPollCosts(sql: Sql, list: string[]) {
       cadence: number | null;
       cpu: number | null;
       memory: string | null;
-      slow: Transfers["slow"][] | null;
+      by_role: Transfers["byRole"][] | null;
       unmeasured: boolean | null;
     })[]
   >`
     SELECT q.id, count(a.id)::int AS polls, ${spread("requests")} AS requests,
            ${spread("received_bytes")} AS received, ${spread("wal_bytes")} AS wal,
-           ${spread("duration_ms")} AS duration, ${spread("fast_bytes")} AS fast_bytes,
-           ${spread("fast_requests")} AS fast_requests,
+           ${spread("duration_ms")} AS duration, ${spread("common_bytes")} AS common_bytes,
+           ${spread("common_requests")} AS common_requests,
            bool_or(a.requests > 0 AND a.received_bytes IS NULL) AS unmeasured,
            (array_agg(a.role ORDER BY a.attempted_at DESC))[1] AS role,
            (array_agg(a.cadence_sec ORDER BY a.attempted_at DESC))[1] AS cadence,
            max((a.poll_work->>'cpuMs')::float8) AS cpu,
            max((a.poll_work->>'peakMemoryBytes')::bigint) AS memory,
-           json_agg(a.poll_work->'slow') FILTER (WHERE a.poll_work ? 'slow') AS slow
+           json_agg(a.poll_work->'byRole' ORDER BY a.attempted_at DESC, a.id DESC)
+             FILTER (WHERE a.poll_work ? 'byRole') AS by_role
       FROM unnest(${list}::text[]) AS q(id)
       LEFT JOIN conditions.storage_qualification trial ON trial.source_id=q.id AND trial.sample IS NULL
       LEFT JOIN LATERAL (
         SELECT id, attempted_at, role, cadence_sec, received_bytes, requests, duration_ms, wal_bytes, poll_work,
-               COALESCE((poll_work->>'fastBytes')::bigint, received_bytes) AS fast_bytes,
-               COALESCE((poll_work->>'fastRequests')::int, requests) AS fast_requests
+               COALESCE((poll_work->>'commonBytes')::bigint, received_bytes) AS common_bytes,
+               COALESCE((poll_work->>'commonRequests')::int, requests) AS common_requests
           FROM conditions.source_poll_attempt p
          WHERE p.source = q.id AND p.purpose = 'poll' AND p.id IS DISTINCT FROM trial.attempt_id
            AND (p.outcome <> ALL(${NO_POLL}) OR p.requests > 0 OR p.wal_bytes > 0)
@@ -258,11 +287,11 @@ export async function readPollCosts(sql: Sql, list: string[]) {
           ...(row.cpu === null ? {} : { cpuMs: row.cpu }),
           ...(row.memory === null ? {} : { peakMemoryBytes: Number(row.memory) }),
           ...(row.unmeasured ? { unmeasured: true } : {}),
-          ...(row.slow
+          ...(row.by_role
             ? {
-                ...part("fastBytes", row.fast_bytes),
-                ...part("fastRequests", row.fast_requests),
-                slow: slowPeaks(row.slow),
+                ...part("commonBytes", row.common_bytes),
+                ...part("commonRequests", row.common_requests),
+                byRole: observedRoles(row.by_role, row.polls),
               }
             : {}),
         },

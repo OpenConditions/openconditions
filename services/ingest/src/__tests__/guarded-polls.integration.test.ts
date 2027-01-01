@@ -147,8 +147,8 @@ it.each([900, 1800])(
     const primary = await worker(feed, "primary");
     expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
     const cold = (await qualification())!.sample!;
-    expect(cold.transfers!.slow["main"]!.bytes).toBeGreaterThan(0);
-    expect(cold.transfers!.slow["tariffs"]!.bytes).toBeGreaterThan(0);
+    expect(cold.transfers!.byRole["main"]!.bytes).toBeGreaterThan(0);
+    expect(cold.transfers!.byRole["tariffs"]!.bytes).toBeGreaterThan(0);
     const edited = permitAcquisition(
       withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status } }),
     );
