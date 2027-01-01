@@ -440,6 +440,17 @@ CREATE TABLE "conditions"."federation_settings" (
 	CONSTRAINT "federation_settings_id_check" CHECK ("conditions"."federation_settings"."id" = 1)
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."peer_erasure" (
+	"origin" text NOT NULL,
+	"revision" bigint NOT NULL,
+	"digests" text[] NOT NULL,
+	"after_event" jsonb,
+	"after_record" bigint,
+	"after_series" bigint,
+	"last_turn" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "peer_erasure_pkey" PRIMARY KEY("origin","revision")
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."peer_event" (
 	"grant_ref" bigint NOT NULL,
 	"history_revision" bigint DEFAULT 1 NOT NULL,
@@ -1720,16 +1731,19 @@ CREATE INDEX "federation_grant_closed_at_idx" ON "conditions"."federation_grant"
 CREATE INDEX "federation_grant_audience_selection_hash_idx" ON "conditions"."federation_grant" USING btree ("audience","selection_hash");--> statement-breakpoint
 CREATE INDEX "federation_grant_source_id_idx" ON "conditions"."federation_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE INDEX "peer_event_class_record_id_idx" ON "conditions"."peer_event" USING btree ("class","record_id");--> statement-breakpoint
-CREATE INDEX "peer_event_grant_ref_epoch_class_position_idx" ON "conditions"."peer_event" USING btree ("grant_ref","epoch","class","position");--> statement-breakpoint
+CREATE INDEX "peer_event_grant_ref_epoch_class_position_record_id_idx" ON "conditions"."peer_event" USING btree ("grant_ref","epoch","class","position","record_id");--> statement-breakpoint
 CREATE INDEX "peer_event_journalled_at_idx" ON "conditions"."peer_event" USING btree ("journalled_at");--> statement-breakpoint
 CREATE INDEX "peer_grant_source_id_idx" ON "conditions"."peer_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "peer_member_grant_ref_class_position_key" ON "conditions"."peer_member" USING btree ("grant_ref","class","position");--> statement-breakpoint
 CREATE INDEX "peer_member_class_item_idx" ON "conditions"."peer_member" USING btree ("class","item");--> statement-breakpoint
 CREATE INDEX "peer_member_deadline_idx" ON "conditions"."peer_member" USING btree ("grant_ref","baseline","expires_at") WHERE "conditions"."peer_member"."shared_version" IS NOT NULL AND "conditions"."peer_member"."expires_at" IS NOT NULL
         AND ("conditions"."peer_member"."ends_at" IS NULL OR "conditions"."peer_member"."expires_at" < "conditions"."peer_member"."ends_at");--> statement-breakpoint
+CREATE INDEX "peer_record_origin_ref_idx" ON "conditions"."peer_record" USING btree ("origin","ref");--> statement-breakpoint
+CREATE INDEX "peer_record_origin_record_id_idx" ON "conditions"."peer_record" USING btree ("origin","record_id");--> statement-breakpoint
 CREATE INDEX "peer_record_class_record_id_idx" ON "conditions"."peer_record" USING btree ("class","record_id");--> statement-breakpoint
 CREATE INDEX "peer_record_reach_idx" ON "conditions"."peer_record" USING gist ("reach");--> statement-breakpoint
 CREATE INDEX "peer_record_subject_id_idx" ON "conditions"."peer_record" USING btree ("subject_id") WHERE "conditions"."peer_record"."subject_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "peer_series_origin_ref_idx" ON "conditions"."peer_series" USING btree ("origin","ref");--> statement-breakpoint
 CREATE INDEX "peer_series_geom_idx" ON "conditions"."peer_series" USING gist ("geom");--> statement-breakpoint
 CREATE INDEX "peer_series_feature_id_component_key_idx" ON "conditions"."peer_series" USING btree ("feature_id","component_key");--> statement-breakpoint
 CREATE INDEX "peer_series_property_idx" ON "conditions"."peer_series" USING btree ("property");--> statement-breakpoint

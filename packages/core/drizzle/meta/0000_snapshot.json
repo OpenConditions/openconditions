@@ -1,5 +1,5 @@
 {
-  "id": "68d10cd1-79d4-4501-8c5b-d7e891abafe8",
+  "id": "905b6330-f659-4e35-947e-117f00a647b4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -3313,6 +3313,70 @@
       },
       "isRLSEnabled": false
     },
+    "conditions.peer_erasure": {
+      "name": "peer_erasure",
+      "schema": "conditions",
+      "columns": {
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digests": {
+          "name": "digests",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "after_event": {
+          "name": "after_event",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "after_record": {
+          "name": "after_record",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "after_series": {
+          "name": "after_series",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_turn": {
+          "name": "last_turn",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "peer_erasure_pkey": {
+          "name": "peer_erasure_pkey",
+          "columns": [
+            "origin",
+            "revision"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "conditions.peer_event": {
       "name": "peer_event",
       "schema": "conditions",
@@ -3432,8 +3496,8 @@
           "method": "btree",
           "with": {}
         },
-        "peer_event_grant_ref_epoch_class_position_idx": {
-          "name": "peer_event_grant_ref_epoch_class_position_idx",
+        "peer_event_grant_ref_epoch_class_position_record_id_idx": {
+          "name": "peer_event_grant_ref_epoch_class_position_record_id_idx",
           "columns": [
             {
               "expression": "grant_ref",
@@ -3455,6 +3519,12 @@
             },
             {
               "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "record_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -4539,6 +4609,48 @@
         }
       },
       "indexes": {
+        "peer_record_origin_ref_idx": {
+          "name": "peer_record_origin_ref_idx",
+          "columns": [
+            {
+              "expression": "origin",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "peer_record_origin_record_id_idx": {
+          "name": "peer_record_origin_record_id_idx",
+          "columns": [
+            {
+              "expression": "origin",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "record_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "peer_record_class_record_id_idx": {
           "name": "peer_record_class_record_id_idx",
           "columns": [
@@ -4718,6 +4830,27 @@
         }
       },
       "indexes": {
+        "peer_series_origin_ref_idx": {
+          "name": "peer_series_origin_ref_idx",
+          "columns": [
+            {
+              "expression": "origin",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "peer_series_geom_idx": {
           "name": "peer_series_geom_idx",
           "columns": [
