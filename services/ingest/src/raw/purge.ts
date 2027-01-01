@@ -1,8 +1,9 @@
-import { access, rm } from "node:fs/promises";
+import { access, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { IngestRole } from "@openconditions/core/server";
-import { RAW_FORBIDDEN, requestRawPurges } from "@openconditions/storage";
+import { coreLog, type IngestRole } from "@openconditions/core/server";
+import { RAW_UNKEPT, requestRawPurges } from "@openconditions/storage";
 import type postgres from "postgres";
+import { clearingRaw } from "./keeping.js";
 
 /** A role's volume that may still hold raw files of a source. */
 export interface PendingPurge {
@@ -29,14 +30,29 @@ export async function pendingPurges(sql: postgres.Sql): Promise<PendingPurge[]> 
   return rows.map((r) => ({ sourceId: r.source_id, role: r.role, requestedAt: r.requested_at }));
 }
 
+/** What the acquisition cache of a source is kept in, files half written included. */
+async function cacheFiles(dir: string, id: string): Promise<string[]> {
+  const cache = `${id}.cache`;
+  const names = await readdir(join(dir, "acquisition")).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  });
+  return names
+    .filter((name) => name === cache || name.startsWith(`${cache}.`))
+    .map((name) => join(dir, "acquisition", name));
+}
+
 /**
- * Removes from this process's archive everything of the sources whose raw files
- * may be kept no longer: the indexed payloads, pinned ones, delta bases and the
- * newest included, and what no index names, such as a file staged by a write cut
- * short or the acquisition cache. It then confirms the volume clean, unless a
- * poll that began before the request is still open and could write once more; the
- * next run looks again. A volume no process mounts stays pending. Payloads left
- * indexed once every volume is clean lie nowhere and are marked evicted.
+ * Removes from this process's archive everything of the sources of which no raw
+ * file is kept: the indexed payloads, pinned ones, delta bases and the newest
+ * included, and what no index names, such as a file staged by a write cut short or
+ * the acquisition cache. It waits for a write that is just beginning, and takes
+ * the staged file from under one that goes on ({@link keepingRaw}). It then
+ * confirms the volume clean, unless a poll that began before the request is still
+ * open and could write once more; the next run looks again. A volume no process
+ * mounts stays pending, and so does one that cannot be looked at: a failure is
+ * logged and leaves the other sources to go on. Payloads left indexed once every
+ * volume is clean lie nowhere and are marked evicted.
  */
 export async function purgeForbiddenRaw(
   sql: postgres.Sql,
@@ -46,37 +62,56 @@ export async function purgeForbiddenRaw(
   const forbidden = await sql<{ id: string; pending: boolean }[]>`
     SELECT s.id, EXISTS (SELECT 1 FROM conditions.raw_purge p
                           WHERE p.source_id = s.id AND p.completed_at IS NULL) AS pending
-      FROM conditions.source s WHERE ${sql.unsafe(RAW_FORBIDDEN)} ORDER BY s.id`;
+      FROM conditions.source s WHERE ${sql.unsafe(RAW_UNKEPT)} ORDER BY s.id`;
   const removed = new Map<string, number>();
   for (const { id, pending } of forbidden) {
     if (!DIRECTORY.test(id)) continue;
-    const payloads = join(opts.dir, id);
-    const cache = join(opts.dir, "acquisition", `${id}.cache`);
-    if (!pending && !(await exists(payloads)) && !(await exists(cache))) continue;
-    const n = (await sql.begin(async (tx) => {
-      // A capture of one of these payloads waits here, then finds it evicted.
-      const rows = await tx<{ hash: string; storage_key: string }[]>`
+    try {
+      const n = await purgeSource(sql, id, pending, opts);
+      if (n > 0) removed.set(id, n);
+    } catch (err) {
+      coreLog.error(`[raw] ${id}: what this volume holds of it could not be removed:`, err);
+    }
+  }
+  return { removed, pending: await pendingPurges(sql) };
+}
+
+/** Clears this volume of one source; returns how many indexed payloads went. */
+async function purgeSource(
+  sql: postgres.Sql,
+  id: string,
+  pending: boolean,
+  opts: { dir: string; role: IngestRole; now: Date },
+): Promise<number> {
+  const payloads = join(opts.dir, id);
+  if (!pending && !(await exists(payloads)) && (await cacheFiles(opts.dir, id)).length === 0) {
+    return 0;
+  }
+  return sql.begin(async (tx) => {
+    await clearingRaw(tx, id);
+    // A capture of one of these payloads waits here, then finds it evicted.
+    const rows = await tx<{ hash: string; storage_key: string }[]>`
         SELECT hash, storage_key FROM conditions.raw_payload
          WHERE source_id = ${id} AND evicted_at IS NULL ORDER BY hash FOR UPDATE`;
-      const here: string[] = [];
-      for (const row of rows) {
-        if (await exists(join(opts.dir, row.storage_key))) here.push(row.hash);
-      }
-      await rm(payloads, { recursive: true, force: true });
-      await rm(cache, { force: true });
-      await evict(tx, id, opts.now, here);
-      await tx`
+    const here: string[] = [];
+    for (const row of rows) {
+      if (await exists(join(opts.dir, row.storage_key))) here.push(row.hash);
+    }
+    if (rows.length > 0 && !(await exists(opts.dir))) {
+      throw new Error(`there is no ${opts.dir}, and the index names files of the source`);
+    }
+    await rm(payloads, { recursive: true, force: true });
+    for (const file of await cacheFiles(opts.dir, id)) await rm(file, { force: true });
+    await evict(tx, id, opts.now, here);
+    await tx`
         UPDATE conditions.raw_purge p SET completed_at = ${opts.now}
          WHERE p.source_id = ${id} AND p.role = ${opts.role} AND p.completed_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM conditions.source_poll_attempt a
                             WHERE a.source = p.source_id AND a.outcome = 'running'
                               AND a.attempted_at <= p.requested_at)`;
-      await evictUnheld(tx, id, opts.now);
-      return here.length;
-    })) as number;
-    if (n > 0) removed.set(id, n);
-  }
-  return { removed, pending: await pendingPurges(sql) };
+    await evictUnheld(tx, id, opts.now);
+    return here.length;
+  }) as Promise<number>;
 }
 
 /**
@@ -111,11 +146,13 @@ const evictUnheld = (tx: postgres.TransactionSql, id: string, now: Date) =>
         AND NOT EXISTS (SELECT 1 FROM conditions.raw_purge p
                          WHERE p.source_id = h.source_id AND p.completed_at IS NULL)`;
 
+/** Whether there is such a file. One that cannot be looked at is not taken for absent. */
 async function exists(file: string): Promise<boolean> {
   try {
     await access(file);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
   }
 }

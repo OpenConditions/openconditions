@@ -1,4 +1,5 @@
 import { type SourceExit, withheldExits, withheldFrom } from "@openconditions/core";
+import { OPERATOR_ERASURE } from "@openconditions/core/server";
 import type { PolicyTransition, StandingPolicy } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import type { Sql } from "./bulk.js";
@@ -110,43 +111,65 @@ export async function applySourcePolicies(
 export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention = 'none')`;
 
 /**
- * Deletes what the database itself holds of the documents of the sources whose
- * raw files may be kept no longer: shared downloads, the messages of a bulletin
- * and the documents within a reader's state, of which the rest stays: a
- * publisher's cancellations must not be forgotten with them. It asks
- * every process role that ever ran to remove what its volume holds, and withdraws the request of one that
- * may keep them again. A volume confirmed clean stays so: the archive indexes
- * nothing of such a source, and no poll from before the request was left. Which
- * files go is each role's own finding (`purgeForbiddenRaw`): it also removes
- * what no index names.
+ * A source of which no raw file is kept: one that may have none, and one of
+ * which a record is erased while that stands. Its publisher's files hold what the
+ * record said, and go on doing so as long as it is published.
+ */
+export const RAW_UNKEPT = `(${RAW_FORBIDDEN} OR EXISTS (
+  SELECT 1 FROM conditions.federation_tombstone e WHERE ${OPERATOR_ERASURE("e")} AND e.namespace = s.id))`;
+
+/**
+ * Asks every process role that ever ran to remove what its volume holds of each
+ * source of which no raw file is kept ({@link RAW_UNKEPT}) and that was ever
+ * worked for here, whether or not the index names a file of it: an interrupted
+ * write leaves one it does not. It withdraws the request of a source that may
+ * keep them again, and opens one anew that was settled before something was
+ * captured since. Which files go is each role's own finding
+ * (`purgeForbiddenRaw`).
+ *
+ * It also deletes what the database itself holds of the documents of a source
+ * that may keep none: shared downloads, the messages of a bulletin and the
+ * documents within a reader's state, of which the rest stays: a publisher's
+ * cancellations must not be forgotten with them. For an erasure it does that
+ * once, as it takes effect: polls that build on their publisher's documents need
+ * the ones that are published since.
  */
 export async function requestRawPurges(tx: postgres.TransactionSql): Promise<void> {
   await tx`
     DELETE FROM conditions.raw_purge p USING conditions.source s
-     WHERE s.id = p.source_id AND NOT ${tx.unsafe(RAW_FORBIDDEN)}`;
+     WHERE s.id = p.source_id AND NOT ${tx.unsafe(RAW_UNKEPT)}`;
   await tx`
+    UPDATE conditions.raw_purge p SET requested_at = now(), completed_at = NULL
+     WHERE p.completed_at IS NOT NULL AND EXISTS (
+       SELECT 1 FROM conditions.raw_payload h
+        WHERE h.source_id = p.source_id AND h.evicted_at IS NULL AND h.last_seen_at > p.completed_at)`;
+  const requested = await tx<{ source_id: string }[]>`
     INSERT INTO conditions.raw_purge (source_id, role)
     SELECT s.id, r.role FROM conditions.source s
      CROSS JOIN (SELECT 'primary' AS role UNION SELECT role FROM conditions.ingest_role_lease
                   WHERE role <> 'operator') r
-     WHERE ${tx.unsafe(RAW_FORBIDDEN)}
-       AND EXISTS (SELECT 1 FROM conditions.raw_payload h
-                    WHERE h.source_id = s.id AND h.evicted_at IS NULL)
+     WHERE ${tx.unsafe(RAW_UNKEPT)}
+       AND (EXISTS (SELECT 1 FROM conditions.raw_payload h WHERE h.source_id = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.source_status t WHERE t.source = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.source_poll_attempt a WHERE a.source = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.source_approval a WHERE a.source_id = s.id))
      ORDER BY s.id, r.role
-    ON CONFLICT DO NOTHING`;
+    ON CONFLICT DO NOTHING RETURNING source_id`;
+  const undocumented = tx`(${tx.unsafe(RAW_FORBIDDEN)}
+    OR s.id = ANY(${[...new Set(requested.map((r) => r.source_id))]}::text[]))`;
   await tx`
     DELETE FROM conditions.jma_download d USING conditions.source s
-     WHERE s.id = d.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
+     WHERE s.id = d.source_id AND ${undocumented}`;
   await tx`
     DELETE FROM conditions.bulletin_message m USING conditions.source s
-     WHERE s.id = m.source_id AND ${tx.unsafe(RAW_FORBIDDEN)}`;
+     WHERE s.id = m.source_id AND ${undocumented}`;
   // Replaced on the text, so that not a byte beside the documents changes. A state a
   // publication is replacing just now is left to the next run: none waits for the other.
   await tx`
     WITH holding AS (
       SELECT c.source_id, c.scope, '"' || c.documents || '":"(?:[^"\\\\]|\\\\.)+"' AS held
         FROM conditions.importer_checkpoint c JOIN conditions.source s ON s.id = c.source_id
-       WHERE c.documents IS NOT NULL AND ${tx.unsafe(RAW_FORBIDDEN)}
+       WHERE c.documents IS NOT NULL AND ${undocumented}
          FOR UPDATE OF c SKIP LOCKED)
     UPDATE conditions.importer_checkpoint c SET
       data = convert_to(regexp_replace(convert_from(c.data, 'UTF8'), h.held,

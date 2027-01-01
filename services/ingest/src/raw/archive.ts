@@ -7,9 +7,10 @@ import {
   type RawPayloadSink,
   type RawPayloadWriter,
 } from "@openconditions/ingest-framework";
-import { RAW_FORBIDDEN } from "@openconditions/storage";
+import { RAW_UNKEPT } from "@openconditions/storage";
 import type postgres from "postgres";
 import { permitHolds, type WorkPermit } from "../authority/permit.js";
+import { keepingRaw } from "./keeping.js";
 
 /** Where one raw payload came from and how long it may be kept. */
 export interface CaptureMeta {
@@ -34,7 +35,7 @@ export interface CaptureMeta {
 export interface RawArchive {
   /** Archives a buffered response. */
   capture(meta: CaptureMeta, body: Buffer, digest: PayloadDigest): Promise<void>;
-  /** A writer to tee a streamed response into while it is parsed; undefined when none could be opened. */
+  /** A writer to tee a streamed response into while it is parsed; undefined when none could be opened, or nothing of the source is kept. */
   writer(meta: CaptureMeta): Promise<RawPayloadWriter | undefined>;
   /**
    * Archives a streamed response once its digest is known, unless the payload
@@ -86,13 +87,17 @@ export function createRawArchive(
         ${meta.fetchedAt}::timestamptz, 1, ${meta.tier}, ${stored.storageKey}
        WHERE ${meta.permit === undefined ? sql`TRUE` : permitHolds(sql, meta.permit)}
          AND NOT EXISTS (SELECT 1 FROM conditions.source s
-                          WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_FORBIDDEN)})
+                          WHERE s.id = ${meta.sourceId} AND ${sql.unsafe(RAW_UNKEPT)})
       ON CONFLICT (source_id, hash) DO UPDATE SET
         storage_key = excluded.storage_key, bytes_stored = excluded.bytes_stored,
         last_seen_at = excluded.last_seen_at, seen_count = raw_payload.seen_count + 1,
         tier = excluded.tier, evicted_at = NULL`;
     if (kept.count === 0) await rm(join(opts.dir, stored.storageKey), { force: true });
   }
+
+  /** Opens a writer, its staged file in place, while the source's raw files are kept at all. */
+  const begin = (meta: CaptureMeta) =>
+    keepingRaw(sql, meta.sourceId, () => sink.begin({ ...meta, fetchId: String(meta.fetchId) }));
 
   const logFailure = (meta: CaptureMeta, err: unknown) =>
     coreLog.warn(
@@ -104,7 +109,8 @@ export function createRawArchive(
     async capture(meta, body, digest) {
       try {
         if (await seenAgain(meta, digest.sha256)) return;
-        const w = await sink.begin({ ...meta, fetchId: String(meta.fetchId) });
+        const w = await begin(meta);
+        if (w === undefined) return;
         w.write(body);
         await index(meta, digest, await w.commit(digest.sha256));
       } catch (err) {
@@ -113,7 +119,7 @@ export function createRawArchive(
     },
     async writer(meta) {
       try {
-        return await sink.begin({ ...meta, fetchId: String(meta.fetchId) });
+        return await begin(meta);
       } catch (err) {
         logFailure(meta, err);
         return undefined;

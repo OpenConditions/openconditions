@@ -21,6 +21,7 @@ import {
   type RunResult,
 } from "./pipeline/run.js";
 import { recordUnpolled } from "./pipeline/source-status.js";
+import { keepingRaw } from "./raw/keeping.js";
 import type { InFlight } from "./shutdown.js";
 
 type Sql = postgres.Sql;
@@ -285,9 +286,10 @@ export class FeedJob {
   async #saveCache(feed: PermittedFeed): Promise<void> {
     const path = this.#cachePath(feed);
     if (path === undefined || this.#fetchState === undefined) return;
-    await saveAcquisitionCache(path, requestDigest(feed), this.#roles, this.#fetchState).catch(
-      (error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error),
-    );
+    const state = this.#fetchState;
+    await keepingRaw(this.#ctx.sql, feed.id, () =>
+      saveAcquisitionCache(path, requestDigest(feed), this.#roles, state),
+    ).catch((error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error));
   }
 }
 

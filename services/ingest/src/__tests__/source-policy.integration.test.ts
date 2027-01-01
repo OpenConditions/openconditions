@@ -498,6 +498,6 @@ describe("an archive built around a restriction", () => {
       }
       expect(sources, name).toEqual([OTHER]);
     }
-    expect(await pruneWithdrawnArchives(sql, dir, next().toISOString())).toBe(0);
+    expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
   });
 });

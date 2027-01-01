@@ -28,7 +28,9 @@ describe("scheduleFeed", () => {
       finish = resolve;
     });
     vi.mocked(saveAcquisitionCache).mockReturnValueOnce(writing);
-    const sql = {} as never;
+    // Nothing forbids to keep what the source sent: the save runs within that answer.
+    const tx = Object.assign(async () => [], { unsafe: () => "" });
+    const sql = { begin: (work: (tx: unknown) => unknown) => work(tx) } as never;
     const inFlight = new InFlight();
     const job = scheduleFeed(
       testFeed({ id: "test-dwd", domain: "weather", format: "dwd-cdc-10min" }),

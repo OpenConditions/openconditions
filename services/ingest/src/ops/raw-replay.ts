@@ -1,7 +1,7 @@
 import { type CatalogFeed, readRawPayload } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import type { MapMatchClient } from "@openconditions/openlr";
-import { RAW_FORBIDDEN } from "@openconditions/storage";
+import { RAW_UNKEPT } from "@openconditions/storage";
 import type postgres from "postgres";
 import { slotOf } from "../domains.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
@@ -52,8 +52,8 @@ export async function replayRaw(
     throw new Error(`${feed.id} is a measurements feed; replay covers situation feeds`);
   }
   const [forbidden] = await sql`
-    SELECT 1 FROM conditions.source s WHERE s.id = ${feed.id} AND ${sql.unsafe(RAW_FORBIDDEN)}`;
-  if (forbidden) throw new Error(`${feed.id}: its raw files may not be kept, so none is replayed`);
+    SELECT 1 FROM conditions.source s WHERE s.id = ${feed.id} AND ${sql.unsafe(RAW_UNKEPT)}`;
+  if (forbidden) throw new Error(`${feed.id}: no raw file of it is kept, so none is replayed`);
   // A revision is stamped with the writer's clock, as an attempt's start is;
   // `finished_at` is the database's. So the state a poll left is bounded by the
   // next attempt's start, never by its own finish.
