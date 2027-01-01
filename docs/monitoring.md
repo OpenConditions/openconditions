@@ -59,6 +59,8 @@ Each process reports only the feeds it schedules. A standby replacement can serv
 
 `outcome` includes `changed`, `validated_unchanged`, `complete_empty`, `partial`, `failed`, `skipped_overlap` and `held`. `held` means the instance [has no room](capacity.md#when-space-runs-out) for the poll. `skipped_overlap` means the previous poll was still running. Check [memory and polling load](ingest.md#a-second-ingest-process) if this happens often.
 
+The freshness deadline moves with each accepted poll. It is never later than the time the feed's records would expire without another one. A feed whose publisher never lists everything goes by its last success.
+
 The counters and histogram reset at process start. Ingest copies the last success, freshness deadline and consecutive failure count from PostgreSQL every 15 seconds. A failed refresh leaves old values in memory. Check the refresh timestamp before relying on them. Scrapes read memory without starting a poll or querying the database.
 
 ## Alerting rules
