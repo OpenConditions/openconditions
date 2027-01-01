@@ -413,7 +413,9 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
   expect(replaced.coldBytes).toBe(replaced.transfers.byRole["status"]!.bytes);
 
   await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
-  expect(await next.tick(86_400)).toMatchObject({ outcome: "validated_unchanged" });
+  // The earlier daily validators still belong to the previous reader. The
+  // first 304s re-decode held bytes under the new request definition.
+  expect(await next.tick(86_400)).toMatchObject({ outcome: "changed", count: 0 });
   expect(next.calls.slice(1)).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
   const history = (await readPollCosts(sql, [feed.id])).get(feed.id)!;
   expect(history.receivedBytes?.high).toBe(0);
@@ -422,11 +424,14 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
   expect(costs.downloads?.high).toBe(main.bytes + tariffs.bytes + 144 * replaced.coldBytes);
   expect(costs.requests?.high).toBe(146);
 
+  expect(await next.tick(172_800)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(next.calls.slice(4)).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
+
   const other = await worker(permitAcquisition(readAs(moved, { publisher: 2 })), "primary", {
     memory: next.job.retire("account changed"),
     fetchState: next.fetchState,
   });
-  expect(await other.tick(87_000)).toMatchObject({ outcome: "changed" });
+  expect(await other.tick(173_400)).toMatchObject({ outcome: "changed" });
   expect(other.calls).toEqual(["main", "status", "tariffs"]);
   const refreshed = (await qualification())!.sample!;
   for (const [name, part] of Object.entries(updated.transfers.byRole))
