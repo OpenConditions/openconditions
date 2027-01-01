@@ -205,6 +205,15 @@ export class UnlicensedSources {
     if (standing === "unknown") this.#unread.push(featureId);
   }
 
+  /**
+   * Leaves out a record of a source the aggregator's list does not name, as
+   * {@link leaveOut} does under a licence nobody knows: the source may have
+   * terms of its own, and the next list may state them.
+   */
+  leaveOutUnlisted(source: string, featureId?: string): void {
+    this.leaveOut("unknown", source, "not in the source list", featureId);
+  }
+
   /** States them in the output of a decode that holds every site its feed has. */
   stateIn(out: ParseOutput): void {
     out.unlicensed = {

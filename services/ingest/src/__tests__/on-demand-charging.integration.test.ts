@@ -113,7 +113,10 @@ describe("on-demand charging", () => {
   test("an OCPDB site and the OSM station 30 m away are one canonical site; two NDW locations 25 m apart are not", async () => {
     const parsed = chargingReaders["ocpi"]!.parse(
       ocpdb as ChargingCatalogFeed,
-      { main: [ocpiFixture("ocpdb-locations.json")] },
+      {
+        main: [ocpiFixture("ocpdb-locations.json")],
+        sources: [ocpiFixture("ocpdb-sources.json")],
+      },
       ctx,
     );
     const wangen = parsed.features.find(

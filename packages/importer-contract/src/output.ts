@@ -13,7 +13,8 @@ const count = z.int().nonnegative();
  * - `unsupported_version`: a document or record in a version of the format the
  *   parser does not read.
  * - `unlicensed`: an aggregator's record whose own source names no licence the
- *   registry knows, or one that bars passing it on or using it commercially.
+ *   registry knows, or one that bars passing it on or using it commercially, or
+ *   is missing from the aggregator's list of sources.
  *   The output names these sources (`unlicensed`).
  */
 export const RECORD_SKIP_REASONS = [

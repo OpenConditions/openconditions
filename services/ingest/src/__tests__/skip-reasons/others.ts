@@ -53,7 +53,10 @@ export const SAMPLES: SkipSamples = {
   },
   "charging/ocpi": {
     reason: "no_geometry",
-    payloads: { main: JSON.stringify([{ id: "L1", evses: [] }]) },
+    payloads: {
+      main: JSON.stringify([{ id: "L1", evses: [] }]),
+      sources: JSON.stringify({ items: [{ uid: "source" }] }),
+    },
   },
   "roads/datex2": {
     reason: "no_geometry",

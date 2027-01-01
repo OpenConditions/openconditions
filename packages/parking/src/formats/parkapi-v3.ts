@@ -689,8 +689,8 @@ function spotAsSite({ spot }: PlacedSpot): ParkApiSite {
  * `sources` payload the upstream publishers they came from; a poll without
  * the sources is refused. Car sites and sites without a purpose are kept.
  * A site whose source names a licence that is not known to let it be passed on
- * and used commercially is left out as unlicensed; one whose source names none
- * is under the bundle's. Each site credits its upstream source, which also qualifies its provider
+ * and used commercially, or is not in the list, is left out as unlicensed; one
+ * whose source names none is under the bundle's. Each site credits its upstream source, which also qualifies its provider
  * id, so sites of two upstream sources may still link. A site restricted to
  * lorries as a whole is a lorry park, and one restricted to customers as a
  * whole a customers' car park; a restriction of the site's other audiences
@@ -715,14 +715,9 @@ export function parseParkApiV3(
   ctx: ParseContext,
 ): ParseOutput {
   const out = emptyParseOutput();
-  const sources = payloads["sources"] ?? [];
-  // Without the source list every site goes uncredited under the bare feed authority.
-  if (sources.length === 0 && (payloads["main"] ?? []).length > 0) {
-    throw new Error("parkapi-v3: sites without a sources payload");
-  }
   const byId = new Map<number, ParkApiSource>();
   const byUid = new Map<string, ParkApiSource>();
-  for (const body of sources) {
+  for (const body of payloads["sources"] ?? []) {
     for (const source of items<ParkApiSource | null>(body)) {
       // An entry that is no object names no source to credit.
       if (typeof source !== "object" || source === null) continue;
@@ -730,12 +725,23 @@ export function parseParkApiV3(
       if (typeof source.uid === "string") byUid.set(source.uid, source);
     }
   }
+  // Without the list nobody knows whose a site is, nor under which licence.
+  if (byId.size + byUid.size === 0 && (payloads["main"] ?? []).length > 0) {
+    throw new Error("parkapi-v3: sites without the list of their sources");
+  }
   const sourceOf = (record: { source_id?: number; source_uid?: string }) =>
     (record.source_id === undefined ? undefined : byId.get(record.source_id)) ??
     (record.source_uid === undefined ? undefined : byUid.get(record.source_uid));
   const unlicensed = new UnlicensedSources(feed.id);
   const licensed = (record: Parameters<typeof sourceOf>[0], stationId: string) => {
     const source = sourceOf(record);
+    const named =
+      text(record.source_uid) ??
+      (typeof record.source_id === "number" ? `source ${record.source_id}` : undefined);
+    if (source === undefined && named !== undefined) {
+      unlicensed.leaveOutUnlisted(named, siteId(feed, stationId));
+      return false;
+    }
     const standing = licenceOf(source);
     if (standing === "none" || typeof standing === "object") return true;
     unlicensed.leaveOut(

@@ -153,5 +153,8 @@ describe("OCPDB sources", () => {
       contributor: "EnBW AG",
     });
     expect(sources.get("opendata_swiss")?.license).toBeUndefined();
+    // One without a name is listed all the same.
+    const unnamed = Buffer.from(JSON.stringify({ items: [{ uid: "new" }, { name: "No uid" }] }));
+    expect([...ocpdbSources(unnamed)]).toEqual([["new", { name: "new" }]]);
   });
 });

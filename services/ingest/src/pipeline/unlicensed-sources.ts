@@ -16,12 +16,9 @@ export function logUnlicensed(
     const key = JSON.stringify([feedId, source]);
     if (logged.has(key) && logged.get(key) === license) continue;
     logged.set(key, license);
-    const why =
-      license === undefined
-        ? "it states no licence"
-        : `its licence ${JSON.stringify(license)} is not known to let others pass them on and use them commercially`;
+    const why = license === undefined ? "no licence stated" : JSON.stringify(license);
     coreLog.warn(
-      `[ingest] ${feedId}: the records of ${JSON.stringify(source)} are left out: ${why}`,
+      `[ingest] ${feedId}: the records of ${JSON.stringify(source)} are left out as unlicensed: ${why}`,
     );
   }
 }

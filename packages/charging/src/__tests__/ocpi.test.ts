@@ -258,6 +258,45 @@ describe("ocpi", () => {
     drainSkipped(feed.id);
   });
 
+  test("OCPDB: a record of a source that is not in the list is left out until the list names it", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const { items } = JSON.parse(ocpiFixture("ocpdb-sources.json").toString("utf8")) as {
+      items: { uid: string }[];
+    };
+    const listing = (sources: object[]) => {
+      drainSkipped(feed.id);
+      const payloads = { ...ocpdbPayloads(), sources: [Buffer.from(JSON.stringify(sources))] };
+      return parse(feed, payloads);
+    };
+    const out = listing(items.filter(({ uid }) => uid !== "datex2_enbw"));
+    expect(out.features.map((f) => f["id"])).toEqual(["oc:feature:de-bw-mobidata-charging:72555"]);
+    expect([...out.observations, ...out.offers]).toEqual([]);
+    expect(drainSkipped(feed.id)).toMatchObject({ unlicensed: 2 });
+    const sites = [308744, 308745].map((id) => `oc:feature:de-bw-mobidata-charging:${id}`);
+    expect(out.unlicensed).toEqual({
+      sources: [{ source: "datex2_enbw", license: "not in the source list" }],
+      sites,
+    });
+    // What is stored of it may stay: the next list may name it again.
+    expect(out.publication?.stated?.unread).toEqual(sites);
+    expect(listing(items).features).toHaveLength(3);
+    expect(drainSkipped(feed.id)).not.toHaveProperty("unlicensed");
+  });
+
+  test("OCPDB: without any list of sources nothing is published, for they have licences of their own", () => {
+    const feed = catalogFeed("de-bw-mobidata-charging");
+    const { sources: _, ...payloads } = ocpdbPayloads();
+    const empty = [Buffer.from(JSON.stringify({ items: [], total_count: 0 }))];
+    for (const given of [payloads, { ...payloads, sources: [] }, { ...payloads, sources: empty }])
+      expect(() => parse(feed, given)).toThrow("without the list of their sources");
+    // A feed that names no such list publishes under its own licence.
+    const ndw = parse(catalogFeed("nl-ndw-charging"), {
+      main: [ocpiFixture("ndw-locations.json")],
+    });
+    expect(ndw.features.length).toBeGreaterThan(0);
+    expect(ndw.unlicensed).toBeUndefined();
+  });
+
   test("OCPDB: tariff associations put the tariff offer ids on the right connectors", () => {
     const out = ocpdb();
     const site = byId(out.features, "oc:feature:de-bw-mobidata-charging:308745");

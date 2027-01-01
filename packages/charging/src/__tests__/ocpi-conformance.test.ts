@@ -782,15 +782,25 @@ describe("OCPI skips by reason", () => {
   });
 
   test.for([
-    ["nl-ndw-charging", ["ndw-locations.json"], ["ndw-tariffs.json"], {}],
-    ["lt-vialietuva-charging", ["lt-locations.json"], ["lt-tariffs.json"], {}],
-    ["de-bw-mobidata-charging", ["ocpdb-locations.json"], ["ocpdb-tariffs.json"], {}],
+    ["nl-ndw-charging", ["ndw-locations.json"], ["ndw-tariffs.json"], [], {}],
+    ["lt-vialietuva-charging", ["lt-locations.json"], ["lt-tariffs.json"], [], {}],
+    [
+      "de-bw-mobidata-charging",
+      ["ocpdb-locations.json"],
+      ["ocpdb-tariffs.json"],
+      ["ocpdb-sources.json"],
+      {},
+    ],
   ] as const)(
     "the %s captures skip exactly what they should",
-    ([feedId, main, tariffs, expected]) => {
+    ([feedId, main, tariffs, sources, expected]) => {
       const out = format.parse(
         catalogFeed(feedId),
-        { main: main.map(ocpiFixture), tariffs: tariffs.map(ocpiFixture) },
+        {
+          main: main.map(ocpiFixture),
+          tariffs: tariffs.map(ocpiFixture),
+          sources: sources.map(ocpiFixture),
+        },
         parseContext(FETCHED),
       );
       expect(out.features.length).toBeGreaterThan(0);

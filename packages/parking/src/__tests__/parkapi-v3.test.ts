@@ -324,15 +324,50 @@ describe("parkapi-v3", () => {
     expect(site(out, "2")?.["components"]).toBeUndefined();
   });
 
-  test("ParkAPI v3: a poll without the source list is refused", () => {
-    // Without it every site would go uncredited under the bare feed authority.
-    expect(() =>
-      parseParkApiV3(
-        mobidataFeed(),
-        { main: [fixture("parkapi-v3-sites.json")] },
+  test("ParkAPI v3: without any list of sources nothing is published, for they have licences of their own", () => {
+    const main = fixture("parkapi-v3-sites.json");
+    expect(() => parse(main)).toThrow("without the list of their sources");
+    const empty = Buffer.from(JSON.stringify({ items: [], total_count: 0 }));
+    expect(() => parse(main, empty)).toThrow("without the list of their sources");
+  });
+
+  test("ParkAPI v3: a record of a source that is not in the list is left out until the list names it", () => {
+    const feed = mobidataFeed();
+    const { items } = JSON.parse(fixture("parkapi-v3-sources.json").toString("utf8")) as {
+      items: { uid: string }[];
+    };
+    const listing = (sources: object[]) => {
+      drainSkipped(feed.id);
+      return parseParkApiV3(
+        feed,
+        {
+          main: [
+            sitesWith(([, karstadt, , kirchheim]) => [
+              karstadt!,
+              { ...kirchheim, source_uid: "vrs_kirchheim", source_id: undefined },
+            ]),
+          ],
+          sources: [Buffer.from(JSON.stringify(sources))],
+          spots: [spotsWith(([, mannheim]) => [{ ...mannheim, source_id: 12 }])],
+        },
         parseContext(FETCHED),
-      ),
-    ).toThrow(/sources/);
+      );
+    };
+    const out = listing(items.filter(({ uid }) => !["karlsruhe", "vrs_kirchheim"].includes(uid)));
+    expect([...out.features, ...out.observations]).toEqual([]);
+    expect(drainSkipped(feed.id)).toEqual({ unlicensed: 3 });
+    const sites = ["spot/762", "19776", "16590"].map((id) => `oc:feature:${feed.id}:${id}`);
+    expect(out.unlicensed).toEqual({
+      sources: [
+        { source: "source 12", license: "not in the source list" },
+        { source: "vrs_kirchheim", license: "not in the source list" },
+      ],
+      sites,
+    });
+    // What is stored of them may stay: the next list may name them again.
+    expect(out.publication?.stated?.unread).toEqual(sites);
+    expect(listing(items).features).toHaveLength(3);
+    expect(drainSkipped(feed.id)).toEqual({});
   });
 
   test("ParkAPI v3: only car sites and sites without a purpose are kept", () => {

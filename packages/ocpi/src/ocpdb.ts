@@ -38,9 +38,8 @@ export function ocpdbSources(payload: Buffer): Map<string, OcpdbSource> {
   for (const entry of decodeOcpiList<unknown>(payload)) {
     if (!isRecord(entry)) continue;
     const uid = text(entry.uid);
-    const name = text(entry.name);
-    if (uid === undefined || name === undefined) continue;
-    const source: OcpdbSource = { name };
+    if (uid === undefined) continue;
+    const source: OcpdbSource = { name: text(entry.name) ?? uid };
     const license = text(entry.attribution_license);
     const licenseUrl = text(entry.attribution_url);
     const contributor = text(entry.attribution_contributor);

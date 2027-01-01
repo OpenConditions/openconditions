@@ -119,7 +119,7 @@ export interface OcpiInput {
   ownTariffsOnly?: boolean;
   /** OCPDB: the tariff ids of each EVSE uid, which its connectors' own ids do not resolve to. */
   associations?: ReadonlyMap<string, string[]>;
-  /** OCPDB: the upstream sources a location's `source` names. */
+  /** OCPDB: every upstream source a location's `source` can name. */
   sources?: ReadonlyMap<string, OcpdbSource>;
   /**
    * The tariffs could not be read, though the source has them: each connector
@@ -404,6 +404,8 @@ function pointKeys(evses: readonly OcpiEvse[], parking: OcpiLocation["parking_pl
   return new Map(collisions.map((uid) => [uid, reserveKey(reserved, evseKey(uid))]));
 }
 
+const NO_SOURCES = "ocpi: locations without the list of their sources";
+
 /**
  * OCPI locations as charging sites: an EVSE per charge point (removed ones
  * left out, and a location whose points are all removed with them), its
@@ -429,6 +431,8 @@ export function mapOcpi(
   input: OcpiInput,
   ctx: ParseContext,
 ): ParseOutput {
+  // A list that names nobody is no answer, or it would leave every location out.
+  if (input.sources?.size === 0) throw new Error(NO_SOURCES);
   const out = emptyParseOutput();
   const resolve = tariffResolver(input.tariffs, input.ownTariffsOnly);
   const index: StatusIndexDraft = new Map();
@@ -437,10 +441,18 @@ export function mapOcpi(
   const inspected = new Set<TariffSource>();
   const barred = new Set<TariffSource>();
   const unlicensed = new UnlicensedSources(feed.id);
-  /** Leaves out a record of an OCPDB source whose licence keeps it from others. One that names none is under the bundle's. */
+  /**
+   * Leaves out a record of an OCPDB source whose licence keeps it from others,
+   * or that the list of sources does not name. A source that is listed without
+   * a licence is under the bundle's.
+   */
   const leftOut = (uid: string | undefined, featureId?: string): boolean => {
-    const source = uid === undefined ? undefined : input.sources?.get(uid);
-    if (source === undefined) return false;
+    if (uid === undefined || input.sources === undefined) return false;
+    const source = input.sources.get(uid);
+    if (source === undefined) {
+      unlicensed.leaveOutUnlisted(uid, featureId);
+      return true;
+    }
     const standing = licenseStanding(source.license, source.licenseUrl);
     if (standing === "none" || typeof standing === "object") return false;
     unlicensed.leaveOut(standing, source.name, source.license ?? source.licenseUrl, featureId);
@@ -907,7 +919,9 @@ function sourcesOf(bodies: readonly Buffer[]): Map<string, OcpdbSource> {
  * `{items}` pages), and optionally `status` live EVSE states by uid,
  * `tariffs`, and OCPDB's `associations` and `sources`. A location or
  * tariff the decoder refuses is skipped under its reason: `no_geometry`
- * without usable coordinates, else `malformed`.
+ * without usable coordinates, else `malformed`. A feed with a `sources`
+ * endpoint is refused without an answer of it: its sources have licences of
+ * their own, which nothing else states.
  */
 export function parseOcpi(
   feed: ChargingReaderFeed,
@@ -918,6 +932,7 @@ export function parseOcpi(
   if (main.length === 0) return emptyParseOutput();
   const associations = payloads["associations"];
   const sources = payloads["sources"];
+  if (!sources?.length && feed.endpoints?.["sources"] !== undefined) throw new Error(NO_SOURCES);
   return mapOcpi(
     feed,
     {
