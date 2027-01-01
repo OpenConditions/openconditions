@@ -6,7 +6,8 @@ import { readSourceOperationalStatus, type SourcePollOutcome } from "../pipeline
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, listedReleases } from "../releases/trust.js";
 import { type RecoveryStatus, recoveryStatus } from "../setup/recovery.js";
-import { type InstanceContext, readBasis } from "./basis.js";
+import { type Basis, type InstanceContext, readBasis } from "./basis.js";
+import { readStandings, servesNothing } from "./consumers.js";
 import { type Decision, readDecisions } from "./decisions.js";
 
 interface KnownRelease {
@@ -38,6 +39,8 @@ interface FeedStatus {
   /** `on_demand`: its data is as old as the last read of it; absent where no release knows the feed. */
   accessMode?: NonNullable<CatalogFeed["accessMode"]>;
   blocked?: FeedBlock;
+  /** Why it is not asked although it is approved: what is selected of it serves nothing. */
+  unused?: string;
   /** Work of it under way, and whether it is the work that is committed now. */
   running?: { since: string; role: IngestRole; current: boolean };
   /** Why the process that should work for it does not. */
@@ -101,6 +104,27 @@ async function lastExport(
   };
 }
 
+/** The feeds that stand still since they serve nothing, each with why, and what a peer's grant of it comes to. */
+async function unusedFeeds(
+  { sql, env }: InstanceContext,
+  { configuration, stored, installed }: Basis,
+): Promise<Map<string, string>> {
+  const feeds = (installed?.catalog.feeds ?? []).filter(
+    ({ id }) => stored.approvals.get(id)?.blocked === "unused",
+  );
+  const standings = await readStandings(
+    sql,
+    feeds.map(({ id }) => id),
+  );
+  return new Map(
+    feeds.flatMap((feed): [string, string][] => {
+      const settings = configuration.feeds.get(feed.id);
+      const why = settings && servesNothing(feed, settings, standings.get(feed.id), env);
+      return why === undefined ? [] : [[feed.id, why]];
+    }),
+  );
+}
+
 export async function readInstanceStatus(
   ctx: InstanceContext,
   now: Date = new Date(),
@@ -121,6 +145,7 @@ export async function readInstanceStatus(
   const modes = new Map(
     basis.installed?.catalog.feeds.map((feed) => [feed.id, feed.accessMode ?? "bulk"]),
   );
+  const unused = await unusedFeeds(ctx, basis);
   const installed = known(configuration.release);
   const previous = known(configuration.previousRelease);
   const staged = known(held.find((release) => release.staged)?.digest ?? null);
@@ -164,6 +189,7 @@ export async function readInstanceStatus(
         approved: approval?.review != null,
         ...(accessMode ? { accessMode } : {}),
         ...(approval?.blocked ? { blocked: approval.blocked } : {}),
+        ...(unused.has(id) ? { unused: unused.get(id) as string } : {}),
         ...(work
           ? {
               running: {

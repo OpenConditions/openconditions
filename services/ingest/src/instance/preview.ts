@@ -27,7 +27,13 @@ import { artifactFor } from "../importers/artifacts.js";
 import { slotMismatch } from "../importers/registry.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
-import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from "./basis.js";
+import {
+  type Basis,
+  type InstanceContext,
+  type KeptState,
+  type ReleaseView,
+  selectUnder,
+} from "./basis.js";
 import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
 import { type FeedStanding, outputsGranted, servesNothing } from "./consumers.js";
 
@@ -181,6 +187,8 @@ export interface Prepared {
   before: AcquisitionPlan | undefined;
   /** The feeds whose review the change accepts. */
   accepted: ReadonlySet<string>;
+  /** The feeds asked under the target that the change concerns. */
+  concerned: readonly CatalogFeed[];
 }
 
 const summaryOf = ({ release }: ReleaseView): ReleaseSummary => ({
@@ -235,9 +243,12 @@ export function prepare(
     installed?.release.digest === target.release.digest
       ? undefined
       : releasePreview(ctx, basis, target, options);
+  const concerned = [...plan.bulk, ...plan.onDemand, ...plan.delegated].filter(({ id }) =>
+    concerns(basis, change, target)(id),
+  );
   const blockers = [
     ...releaseBlockers(ctx, basis, change, target, release, options.now ?? new Date()),
-    ...feedBlockers(basis, change, target, configuration, plan),
+    ...feedBlockers(basis, change, target, configuration, plan, concerned),
   ];
   const draft: Omit<Preview, "digest"> = {
     revision: basis.revision.revision,
@@ -258,6 +269,7 @@ export function prepare(
     plan,
     before,
     accepted,
+    concerned,
   };
 }
 
@@ -286,8 +298,7 @@ function unusedFeeds(
         standing?.places === undefined &&
         was !== undefined &&
         servesNothing(feed, was, undefined, ctx.env) === undefined &&
-        servesNothing(feed, settings, { places: "points", grants: [] }, ctx.env) !== undefined &&
-        (standing?.grants.length ?? 0) === 0;
+        servesNothing(feed, settings, { places: "points", grants: [] }, ctx.env) !== undefined;
       return forgotten ? [[feed.id, "it measured at points when it was last read"]] : [];
     }),
   );
@@ -700,12 +711,27 @@ function releaseBlockers(
   return blockers;
 }
 
+/**
+ * Which feeds a change concerns: all of them where it installs a release, else
+ * those it names. What another feed is missing already is nothing it brings about.
+ */
+function concerns(
+  { installed }: Basis,
+  change: Change,
+  target: ReleaseView,
+): (id: string) => boolean {
+  if (installed?.release.digest !== target.release.digest) return () => true;
+  const named = new Set([...Object.keys(change.feeds ?? {}), ...Object.keys(change.local ?? {})]);
+  return (id) => named.has(id);
+}
+
 function feedBlockers(
   basis: Basis,
   change: Change,
   target: ReleaseView,
   configuration: Configuration,
   plan: AcquisitionPlan,
+  concerned: readonly CatalogFeed[],
 ): Blocker[] {
   const { installed, kept } = basis;
   const blockers: Blocker[] = [];
@@ -719,13 +745,10 @@ function feedBlockers(
       remedy: "check its spelling, or select an approved child of a registry by its own id",
     });
   }
-  // What another feed is missing already is nothing this change brings about.
   const newlyInstalled = installed?.release.digest !== target.release.digest;
-  const named = new Set([...Object.keys(change.feeds ?? {}), ...Object.keys(change.local ?? {})]);
-  const concerns = (id: string) => newlyInstalled || named.has(id);
   for (const [id, settings] of configuration.feeds) {
     const definition = definitions.get(id);
-    if (definition === undefined || !concerns(id)) continue;
+    if (definition === undefined || !concerns(basis, change, target)(id)) continue;
     const issue =
       settings.role === "heavy" && definition.accessMode === "on_demand"
         ? "it is read on demand, which only the primary does"
@@ -741,8 +764,7 @@ function feedBlockers(
   }
 
   const back = new Map<string, Blocker>();
-  for (const feed of [...plan.bulk, ...plan.onDemand, ...plan.delegated]) {
-    if (!concerns(feed.id)) continue;
+  for (const feed of concerned) {
     const slot = slotKey(feed.domain, feed.format);
     const problem = slotProblem(target, slot);
     if (problem !== undefined) blockers.push({ ...problem, feed: feed.id });
@@ -757,17 +779,6 @@ function feedBlockers(
       });
     }
     const state = stateOf(target, slot);
-    const held = kept.find(({ sourceId }) => sourceId === feed.id);
-    if (held !== undefined && state !== undefined && !state.reads.includes(held.version)) {
-      blockers.push({
-        code: "state_unreadable",
-        feed: feed.id,
-        message:
-          `${feed.id} keeps a state of version ${held.version} (of ${held.asOf.toISOString()}), ` +
-          `and release ${target.release.manifest.sequence} reads version ${state.reads.join(", ")}`,
-        remedy: `install a release that reads version ${held.version}, or pause ${feed.id} first`,
-      });
-    }
     const current = stateOf(installed, slot);
     if (newlyInstalled && state && current && !current.reads.includes(state.version)) {
       back.set(slot, {
@@ -780,7 +791,33 @@ function feedBlockers(
       });
     }
   }
-  return [...blockers, ...back.values()];
+  return [...blockers, ...unreadableStates(kept, { target, concerned }), ...back.values()];
+}
+
+/**
+ * The states among `kept` that whoever reads their feed under a target could not
+ * go on from, for the feeds a change concerns. A preview asks this, and a commit
+ * again of what is kept by then.
+ */
+export function unreadableStates(
+  kept: readonly KeptState[],
+  { target, concerned }: Pick<Prepared, "target" | "concerned">,
+): Blocker[] {
+  return concerned.flatMap((feed): Blocker[] => {
+    const state = stateOf(target, slotKey(feed.domain, feed.format));
+    const held = kept.find(({ sourceId }) => sourceId === feed.id);
+    if (held === undefined || state === undefined || state.reads.includes(held.version)) return [];
+    return [
+      {
+        code: "state_unreadable",
+        feed: feed.id,
+        message:
+          `${feed.id} keeps a state of version ${held.version} (of ${held.asOf.toISOString()}), ` +
+          `and release ${target.release.manifest.sequence} reads version ${state.reads.join(", ")}`,
+        remedy: `install a release that reads version ${held.version}, or pause ${feed.id} first`,
+      },
+    ];
+  });
 }
 
 /** Why a release's reader of a slot cannot serve this host. */

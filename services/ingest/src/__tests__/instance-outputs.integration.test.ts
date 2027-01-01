@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { IRVE, readers, type TestInstance, testInstance, testRelease } from "./helpers/instance.js";
 import { servedBy } from "./helpers/releases.js";
@@ -131,11 +132,32 @@ describe("a feed that serves nothing it is collected for", () => {
     expect(await approval()).toMatchObject({ blocked: null });
   }, 60_000);
 
-  it("is asked all the same while a peer was granted it", async () => {
+  it("is not asked because a peer was granted it, and every look at it says what would", async () => {
     t = await instance();
     await t.approve(TMS);
+    await t.apply(routing);
     await grant({ source: TMS, coverage: { feature: "current" } });
-    expect((await t.operations.preview(routing)).feeds).toEqual([]);
+    // The same image started again, or the same choice made again, weighs it anew.
+    await settleInstance(t.ctx);
+    expect(await approval()).toMatchObject({ blocked: "unused" });
+    expect((await readRoleView(t.ctx, "primary")).plan.bulk).toEqual([]);
+    const { feeds } = await t.operations.status();
+    expect(feeds).toMatchObject([
+      {
+        id: TMS,
+        blocked: "unused",
+        unused: expect.stringMatching(/measures at points.*starts no collection/),
+      },
+    ]);
+    const shown = await t.operations.preview({
+      feeds: { [TMS]: { ...routing.feeds[TMS], cadence: { main: 900 } } },
+    });
+    expect(shown.feeds).toMatchObject([
+      { id: TMS, unused: expect.stringMatching(/was granted of it brings nothing new/) },
+    ]);
+    // Collected for this instance's own use, the peer gets its part of that.
+    await t.apply({ feeds: { [TMS]: { options: { uses: ["display"] } } } });
+    expect(await approval()).toMatchObject({ blocked: null });
   }, 60_000);
 });
 

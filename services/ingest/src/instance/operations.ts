@@ -1,8 +1,9 @@
-import type { SecretsKey } from "@openconditions/core/server";
+import { coreLog, type SecretsKey } from "@openconditions/core/server";
 import type { DataUse, LocalFeed } from "@openconditions/ingest-framework";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type { z } from "zod";
 import { type Denial, denySources } from "../acquisition/deny.js";
+import { knownCommit } from "../authority/known-commit.js";
 import { closeAbandonedAttempts } from "../authority/permit.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
 import type { Capacity } from "../capacity/limits.js";
@@ -35,6 +36,7 @@ import {
   revokeCredentials,
   setCredentials,
 } from "./accounts.js";
+import { type Acceptance, activate } from "./activate.js";
 import { withCapacity } from "./admission.js";
 import {
   type Basis,
@@ -44,7 +46,6 @@ import {
   resolveRelease,
   viewOf,
 } from "./basis.js";
-import { commitPrepared, commitRestrictions } from "./commit.js";
 import {
   type Change,
   type ConfigurationFile,
@@ -57,7 +58,7 @@ import {
   ownFeedId,
   plainChange,
 } from "./configuration.js";
-import { readStandings } from "./consumers.js";
+import { readStandings, weighedFeeds } from "./consumers.js";
 import {
   type Actor,
   type Decision,
@@ -69,32 +70,19 @@ import {
 import { exportOf } from "./export.js";
 import { type FeedDetail, type FeedView, feedDetail, feedViews } from "./feeds.js";
 import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
-import { preflightRoles, tryRelease } from "./preflight.js";
 import { type Preset, presetOf } from "./presets.js";
-import { type Blocker, type Prepared, type Preview, prepare } from "./preview.js";
+import { type Prepared, type Preview, prepare } from "./preview.js";
 import { type InstanceStatus, readInstanceStatus } from "./status.js";
 
-/** What an apply names: exactly what was previewed, and the code that is accepted with it. */
-export interface ApplyRequest extends Actor {
+/** What an apply names: exactly what was previewed, and what is accepted with it. */
+export interface ApplyRequest extends Actor, Acceptance {
   change: Change;
   /** The preview's revision and digest. */
   expected: { revision: number; digest: string };
-  /**
-   * Accepts readers that come from outside the image: whose, and each by its digest.
-   * A release that brings any is refused without all of them.
-   */
-  code?: { publisher: string; digests: readonly string[] };
 }
 
 /** An apply that was refused before anything was decided. */
 export class StalePreview extends Error {}
-
-/** Stands in the record of what was taken away while the rest of its change is being tried. */
-const UNDECIDED: Blocker = {
-  code: "undecided",
-  message: "the rest of it was not decided: it was being tried, or whoever asked for it stopped",
-  remedy: "look again in a minute, then preview the change again",
-};
 
 /**
  * Every operation on the instance, each once: the command line calls it, and
@@ -236,111 +224,31 @@ export class InstanceOperations {
       preview: digest,
       review: reviewOfChange(first.preview),
     };
-    const failed = (blockers: readonly Blocker[]) => ({
-      blockers,
-      restricted: first.preview.restricts,
+    const activated = await activate(this.ctx, {
+      ...first,
+      record,
+      accepts: { code: request.code },
+      again: (accepted) => this.#prepare(change, accepted),
     });
-    const restricted = await commitRestrictions(sql, first.basis, first.prepared, {
-      ...record,
-      result: failed([UNDECIDED]),
-    });
-    const refuse = (blockers: readonly Blocker[]) =>
-      recordDecision(
-        sql,
-        { ...(restricted ?? { ...record, outcome: "refused" }), result: failed(blockers) },
-        restricted,
-      );
-
-    const missing = unapprovedCode(first.preview, request.code);
-    const { blockers } = await withCapacity(this.ctx, first.prepared);
-    if (blockers.length + missing.length > 0) return refuse([...blockers, ...missing]);
-    try {
-      const preflight = await this.#preflight(first.preview, first.prepared);
-      if (preflight.blockers.length > 0) return await refuse(preflight.blockers);
-      // What was taken away moved the instance on by itself, and by nothing else.
-      const { basis, prepared } =
-        restricted === undefined ? first : await this.#prepare(change, first.prepared.accepted);
-      if (basis.revision.revision !== (restricted?.revision ?? revision)) {
-        throw new StalePreview("the instance changed while the change was being tried");
-      }
-      const result = {
-        waiting: preflight.waiting,
-        restricted: first.preview.restricts,
-        ...(request.code ? { code: request.code } : {}),
-      };
-      const committed = await commitPrepared(
-        this.ctx,
-        basis,
-        prepared,
-        { ...record, result },
-        restricted,
-      );
-      if (committed === undefined) {
-        const outcome = "committed" as const;
-        return await recordDecision(sql, { ...record, outcome, result: { unchanged: true } });
-      }
-      await this.#collect();
-      return committed;
-    } catch (err) {
-      // Whoever decided in between goes first. What was taken away above stays taken away.
-      return refuse([
-        {
-          code: "preflight",
-          message: err instanceof Error ? err.message : String(err),
-          remedy: "preview the change again",
-        },
-      ]);
+    if ("blockers" in activated) {
+      const { blockers, restricted } = activated;
+      if (restricted !== undefined) return restricted;
+      const result = { blockers, restricted: first.preview.restricts };
+      return recordDecision(sql, { ...record, outcome: "refused", result });
     }
-  }
-
-  /** Tries the readers a change brings: here first, then in every process that would run them. */
-  async #preflight(
-    { digest, preflight: families }: Preview,
-    { target }: Prepared,
-  ): Promise<{ blockers: Blocker[]; waiting: readonly string[] }> {
-    const every = [...new Set([...families.primary, ...families.heavy])].sort();
-    if (every.length === 0) return { blockers: [], waiting: [] };
-    const { release } = target;
-    const own = await tryRelease(this.ctx.importers, release, every);
-    if (own !== undefined) {
-      return {
-        blockers: [
-          {
-            code: "preflight",
-            message: own,
-            remedy: "install another release, or pause the feeds that need this importer",
-          },
-        ],
-        waiting: [],
-      };
+    const { decision } = activated;
+    if (decision === undefined) {
+      return recordDecision(sql, {
+        ...record,
+        outcome: "committed",
+        result: { unchanged: true },
+      });
     }
-    const held = await this.#hold(target);
-    const { problems, waiting } = await preflightRoles(
-      this.ctx.sql,
-      { id: digest, release: held, families },
-      this.ctx.preflightMs,
+    // The decision is a fact from here on, whatever becomes of what it leaves to tidy up.
+    await this.#collect().catch((err: unknown) =>
+      coreLog.warn("[instance] could not drop the releases nobody needs any more:", err),
     );
-    return {
-      blockers: problems.map(({ role, problem }) => ({
-        code: "preflight",
-        message: `the ${role} process cannot take it up: ${problem}`,
-        remedy: `pause the feeds the ${role} process polls with these importers, or stop that process`,
-      })),
-      waiting,
-    };
-  }
-
-  /** Stores a release other processes are to try, where only the image of this one has it. */
-  async #hold({ release }: ReleaseView): Promise<string> {
-    await this.ctx.sql.begin(async (tx) => {
-      await lockInstanceRevision(tx);
-      const [held] = await tx`
-        SELECT 1 FROM conditions.importer_release WHERE digest = ${release.digest}`;
-      if (held === undefined) {
-        await storeRelease(tx, this.ctx.secretsKey, release, release.voucher, false);
-      }
-    });
-    return release.digest;
+    return decision;
   }
 
   /** The last decisions, the newest first. */
@@ -414,7 +322,7 @@ export class InstanceOperations {
   async repair(who: Actor): Promise<Decision> {
     const { sql, image, secretsKey } = this.ctx;
     const closed = await closeAbandonedAttempts(sql);
-    return sql.begin(async (tx) => {
+    return knownCommit(sql, async (tx) => {
       const { revision } = await lockInstanceRevision(tx);
       const [state] = await tx<{ release: string | null }[]>`
         SELECT release FROM conditions.instance_state`;
@@ -430,7 +338,7 @@ export class InstanceOperations {
         review: {},
         result: { resealed, closedAttempts: closed },
       });
-    }) as Promise<Decision>;
+    });
   }
 
   /** The configuration as a file another instance, or this one later, can be given. */
@@ -486,7 +394,10 @@ export class InstanceOperations {
 
 /** What a decision on `change` has to know of the feeds it touches. */
 const standingsFor = (sql: InstanceContext["sql"], basis: Basis, change: Change) =>
-  readStandings(sql, changed(basis.configuration, change), Object.keys(change.feeds ?? {}));
+  readStandings(
+    sql,
+    weighedFeeds(changed(basis.configuration, change), Object.keys(change.feeds ?? {})),
+  );
 
 /** A change as it may come from outside: anything unknown in it refuses it whole. */
 const parsed = (change: Change): Change => plainChange(checked(changeSchema, change));
@@ -517,22 +428,3 @@ const reviewOfChange = ({ change, release, feeds }: Preview) => ({
     ...(review ? { review } : {}),
   })),
 });
-
-/** The readers from outside the image that a request does not accept by publisher and digest. */
-function unapprovedCode({ release }: Preview, accepted: ApplyRequest["code"]): Blocker[] {
-  if (release === undefined || release.code.length === 0) return [];
-  const { publisher = "" } = release.to;
-  const digests = new Set(accepted?.publisher === publisher ? accepted.digests : []);
-  const open = release.code.filter(({ digest }) => !digests.has(digest));
-  return open.length === 0
-    ? []
-    : [
-        {
-          code: "code_approval",
-          message: `it brings importers of ${publisher} from outside the image: ${open
-            .map(({ family, digest }) => `${family} ${digest.slice(0, 12)}`)
-            .join(", ")}`,
-          remedy: "approve the publisher and each digest the preview names",
-        },
-      ];
-}

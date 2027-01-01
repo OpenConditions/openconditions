@@ -1,4 +1,4 @@
-import { type InstanceRecovery, recordErasure } from "@openconditions/core/server";
+import { coreLog, type InstanceRecovery, recordErasure } from "@openconditions/core/server";
 import { plannedBy } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
@@ -6,12 +6,23 @@ import {
   PUN_BUDGET,
   PUN_HOST,
 } from "@openconditions/ingest-framework";
-import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
+import {
+  advanceInstanceRevision,
+  lockInstanceRevision,
+  StaleRevisionError,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { planAcquisition } from "../acquisition/plan.js";
 import { policiesOf } from "../acquisition/stored.js";
+import { knownCommit } from "../authority/known-commit.js";
 import { factsOf, slotOf } from "../domains.js";
-import { type Basis, type InstanceContext, readBasis, selectUnder } from "../instance/basis.js";
+import {
+  type Basis,
+  type InstanceContext,
+  type ReleaseView,
+  readBasis,
+  selectUnder,
+} from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { prepare } from "../instance/preview.js";
@@ -114,7 +125,7 @@ export async function repeatErasures(
       "name each record by its full id, as oc:situation:<instance>:<local id>",
     );
   }
-  return sql.begin(async (tx) => {
+  return knownCommit(sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const now = new Date().toISOString();
     for (const id of ids) await recordErasure(tx, id, now);
@@ -128,7 +139,7 @@ export async function repeatErasures(
       review: { records: ids.length },
       result: {},
     });
-  }) as Promise<Decision>;
+  });
 }
 
 /** What an operator confirms when a restored instance goes on: nobody but them can know either. */
@@ -168,7 +179,7 @@ export async function resumeInstance(
   }
   const { feeds } = held.installed.catalog;
   const approved = feeds.filter(({ id }) => held.stored.approvals.get(id)?.review != null);
-  const decision = (await ctx.sql.begin(async (tx) => {
+  const decision = await knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const resumed = await tx`
       UPDATE conditions.instance_recovery SET resumed_at = clock_timestamp()
@@ -184,12 +195,30 @@ export async function resumeInstance(
       review: { previousStopped, restrictionsCurrent },
       result: { feeds: approved.map(({ id }) => id).sort() },
     });
-  })) as Decision;
-  // Only now the approvals: should this process end before, the next start of the primary does it.
-  const basis = await readBasis(ctx);
-  const installed = basis.installed ?? held.installed;
-  await commitChange(ctx, basis, prepare(ctx, basis, {}, installed), installed, {}, "start", who);
+  });
+  // Only now the approvals. It is resumed whatever becomes of this: should it fail, or this
+  // process end before, the next start of the primary does it.
+  try {
+    await letFeedsGoOn(ctx, held.installed, who);
+  } catch (err) {
+    coreLog.error("[instance] resumed, and its feeds wait for the next start of ingest:", err);
+  }
   return decision;
+}
+
+/** Takes the hold off the approvals, over whatever was decided on the way. */
+async function letFeedsGoOn(ctx: InstanceContext, before: ReleaseView, who: Actor): Promise<void> {
+  for (;;) {
+    const basis = await readBasis(ctx);
+    const installed = basis.installed ?? before;
+    try {
+      const prepared = prepare(ctx, basis, {}, installed);
+      await commitChange(ctx, basis, prepared, installed, {}, "start", who);
+      return;
+    } catch (err) {
+      if (!(err instanceof StaleRevisionError)) throw err;
+    }
+  }
 }
 
 /** How one product of a restored instance stands. */

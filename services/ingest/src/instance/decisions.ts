@@ -32,7 +32,8 @@ const text = (value: string) => value.slice(0, 1_000);
 
 /**
  * Records a decision, or completes the record of `opened`: the same decision
- * as far as it was in force before the rest of it was made.
+ * as far as it was in force before the rest of it was made. Once it is
+ * committed as a whole its record never changes again.
  */
 export async function recordDecision(
   sql: Sql,
@@ -46,8 +47,8 @@ export async function recordDecision(
          SET revision = ${revision ?? null}, outcome = ${outcome},
              review = ${sql.json(decision.review as never)},
              result = ${sql.json(decision.result as never)}
-       WHERE id = ${opened.id}`;
-    if (changed.count !== 1) throw new Error("the decision was not recorded");
+       WHERE id = ${opened.id} AND outcome = 'restricted'`;
+    if (changed.count !== 1) throw new Error("the decision is made already, and its record stands");
     return { ...decision, id: opened.id, at: opened.at };
   }
   const [row] = await sql<{ id: string; at: Date }[]>`

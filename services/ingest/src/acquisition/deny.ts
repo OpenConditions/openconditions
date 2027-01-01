@@ -12,6 +12,7 @@ import {
   sourceDescendants,
 } from "@openconditions/storage";
 import type postgres from "postgres";
+import { knownCommit } from "../authority/known-commit.js";
 import { type Actor, recordDecision } from "../instance/decisions.js";
 import { type Approval, NEVER_APPROVED, readState, writeApprovals } from "./stored.js";
 
@@ -43,7 +44,7 @@ export async function denySources(
   instanceId: string,
   request: { ids: readonly string[]; uses: readonly DataUse[] } & Actor,
 ): Promise<Denial> {
-  return sql.begin(async (tx) => {
+  return knownCommit(sql, async (tx) => {
     await tx`SET LOCAL lock_timeout = '10s'`;
     if ((await verifyInstanceId(tx, instanceId)) !== "match") {
       throw new DenialRefused("the database belongs to no instance yet: nothing to deny");
@@ -100,5 +101,5 @@ export async function denySources(
       result: { denied },
     });
     return { revision: advanced, denied, unchanged };
-  }) as Promise<Denial>;
+  });
 }

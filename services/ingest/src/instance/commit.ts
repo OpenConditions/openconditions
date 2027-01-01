@@ -11,15 +11,18 @@ import type { NextState } from "../acquisition/plan.js";
 import {
   type Approval,
   generationAfter,
+  readApprovals,
   type StoredState,
   writeApprovals,
 } from "../acquisition/stored.js";
+import { knownCommit } from "../authority/known-commit.js";
 import { storeRelease } from "../releases/store.js";
 import { catalogueSources } from "../sources.js";
 import { type Basis, type InstanceContext, readKeptStates } from "./basis.js";
 import { type Configuration, writeConfiguration } from "./configuration.js";
+import { readStandings } from "./consumers.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
-import { blocksAtOnce, isTrusted, type Prepared } from "./preview.js";
+import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./preview.js";
 
 /** The approvals of `next` that `stored` does not hold as they are. */
 function changedApprovals(stored: StoredState, next: NextState): [string, Approval][] {
@@ -44,12 +47,31 @@ const changedPolicies = (stored: StoredState, next: NextState): [string, PolicyT
       (changed || !sameHold(policy.hold, stored.policies.get(id)?.policy.hold)),
   );
 
-/** Locks the instance and throws {@link StaleRevisionError} unless it stands where `revision` says. */
-async function lockAt(tx: postgres.TransactionSql, revision: number): Promise<void> {
+/**
+ * Holds the instance as `basis` found it until the transaction ends, or throws
+ * {@link StaleRevisionError}: no other decision comes in between, and with the
+ * approvals held no publication, admission or request of any feed either.
+ * What a poll moves on by itself is read again after this.
+ */
+async function holdBasis(tx: postgres.TransactionSql, basis: Basis): Promise<void> {
+  const { revision } = basis.revision;
   const now = await lockInstanceRevision(tx);
   if (now.revision !== revision) {
     throw new StaleRevisionError(
       `the instance is at revision ${now.revision}, not ${revision}: preview the change again`,
+    );
+  }
+  await tx`SELECT 1 FROM conditions.source_approval ORDER BY source_id FOR UPDATE`;
+  const { approvals } = basis.stored;
+  const stands = await readApprovals(tx);
+  const moved = [...new Set([...stands.keys(), ...approvals.keys()])].find(
+    (id) =>
+      stands.get(id)?.epoch !== approvals.get(id)?.epoch ||
+      stands.get(id)?.generation !== approvals.get(id)?.generation,
+  );
+  if (moved !== undefined) {
+    throw new StaleRevisionError(
+      `the approval of ${moved} changed meanwhile: preview the change again`,
     );
   }
 }
@@ -78,8 +100,7 @@ export async function commitRestrictions(
   prepared: Prepared,
   record: CommitRecord,
 ): Promise<Decision | undefined> {
-  const { stored, configuration: before } = basis;
-  const { revision } = basis.revision;
+  const { stored, configuration: before, revision } = basis;
   const { next, configuration, preview, target } = prepared;
   const tightened = isTrusted(preview)
     ? new Map(changedPolicies(stored, next).filter(([, step]) => step.tightened))
@@ -117,17 +138,17 @@ export async function commitRestrictions(
       }),
     ),
   };
-  return sql.begin(async (tx) => {
-    await lockAt(tx, revision);
+  return knownCommit(sql, async (tx) => {
+    await holdBasis(tx, basis);
     await applySourcePolicies(tx, tightened);
     await writeApprovals(tx, approvals);
     await writeConfiguration(tx, before, reduced);
     const advanced = await advanceInstanceRevision(tx, {
-      expected: revision,
+      expected: revision.revision,
       restricts: tightened.size > 0,
     });
     return recordDecision(tx, { ...record, revision: advanced, outcome: "restricted" });
-  }) as Promise<Decision>;
+  });
 }
 
 /**
@@ -135,8 +156,8 @@ export async function commitRestrictions(
  * content, the sources as its catalogue describes them, settings, approvals, the
  * next revision and the record of the decision, which completes that of what was
  * taken away for it (`opened`). Throws, leaving all of it as it
- * was, when the instance moved on since the basis was read, or a state the
- * target could read has been replaced by one it cannot. Returns undefined when there
+ * was, when the instance moved on since the basis was read, or what its polls
+ * stored meanwhile would have made it another decision. Returns undefined when there
  * was nothing to change, which is not recorded either.
  */
 export async function commitPrepared(
@@ -148,9 +169,9 @@ export async function commitPrepared(
 ): Promise<Decision | undefined> {
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
-  return ctx.sql.begin(async (tx) => {
-    await lockAt(tx, revision.revision);
-    await assertStatesReadable(tx, basis, prepared);
+  return knownCommit(ctx.sql, async (tx) => {
+    await holdBasis(tx, basis);
+    await assertStillDecided(tx, basis, prepared);
     const { release } = target;
     const replaced = before.release !== release.digest;
     if (replaced || basis.held.every(({ digest }) => digest !== release.digest)) {
@@ -180,7 +201,7 @@ export async function commitPrepared(
       restricts: policies.some(([, step]) => step.tightened),
     });
     return recordDecision(tx, { ...record, revision: advanced, outcome: "committed" }, opened);
-  }) as Promise<Decision | undefined>;
+  });
 }
 
 const sameConfiguration = (a: Configuration, b: Configuration): boolean => {
@@ -195,20 +216,28 @@ const sameConfiguration = (a: Configuration, b: Configuration): boolean => {
 };
 const byId = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);
 
-/** A poll may have moved a state on since the change was prepared: it is looked at once more. */
-async function assertStatesReadable(
+/**
+ * Looks once more at everything a decision rests on that a poll can move without
+ * a decision, with publication held off: the states readers keep, those that were
+ * not there before included, each against the reader the target has for it, and where
+ * the sites lie that say what a feed serves.
+ */
+async function assertStillDecided(
   tx: postgres.TransactionSql,
   basis: Basis,
-  { preview }: Prepared,
+  prepared: Prepared,
 ): Promise<void> {
-  if (preview.release === undefined) return;
-  const known = new Map(basis.kept.map(({ sourceId, version }) => [sourceId, version]));
-  const moved = (await readKeptStates(tx)).find(
-    ({ sourceId, version }) => known.has(sourceId) && known.get(sourceId) !== version,
-  );
+  const [unreadable] = unreadableStates(await readKeptStates(tx), prepared);
+  if (unreadable !== undefined) {
+    throw new StaleRevisionError(`${unreadable.message}: preview the change again`);
+  }
+  const { standings } = basis;
+  if (standings === undefined || standings.size === 0) return;
+  const now = await readStandings(tx, [...standings.keys()]);
+  const moved = [...standings].find(([id, { places }]) => now.get(id)?.places !== places);
   if (moved !== undefined) {
     throw new StaleRevisionError(
-      `the state of ${moved.sourceId} is in version ${moved.version} by now: preview the change again`,
+      `where ${moved[0]} measures is known by now: preview the change again`,
     );
   }
 }

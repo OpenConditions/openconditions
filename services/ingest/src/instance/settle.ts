@@ -1,5 +1,6 @@
 import { coreLog } from "@openconditions/core/server";
 import { StaleRevisionError } from "@openconditions/storage";
+import { activate } from "./activate.js";
 import {
   type Basis,
   type InstanceContext,
@@ -12,7 +13,7 @@ import {
 } from "./basis.js";
 import { type CommitRecord, commitPrepared, commitRestrictions } from "./commit.js";
 import type { Change } from "./configuration.js";
-import { readStandings } from "./consumers.js";
+import { readStandings, weighedFeeds } from "./consumers.js";
 import { type Decision, recordDecision } from "./decisions.js";
 import { type Blocker, type Prepared, prepare } from "./preview.js";
 
@@ -37,7 +38,7 @@ function imageIsDue({ configuration, installed, held }: Basis, image: VouchedRel
 /** The basis with what tells which feeds serve nothing, under the configuration as it stands. */
 async function readDecisionBasis(ctx: InstanceContext): Promise<Basis> {
   const basis = await readBasis(ctx);
-  return { ...basis, standings: await readStandings(ctx.sql, basis.configuration) };
+  return { ...basis, standings: await readStandings(ctx.sql, weighedFeeds(basis.configuration)) };
 }
 
 /** Why an image's release cannot be put together under the feeds the instance defines itself. */
@@ -69,52 +70,39 @@ async function imageView(
 }
 
 /**
- * The primary's start: installs the release of its image where that is due,
- * by the same preview and rules as an operator's update, and brings the
- * standing configuration in line with this version of the service. What is
- * taken away by either is committed first. An image whose release cannot be
- * installed, whatever is in its way, leaves the instance on the one it has, and
- * says why; what its terms take away is in force all the same. Run again
- * under the same image it changes nothing. It approves no feed.
+ * The primary's start: installs the release of its image where that is due, the
+ * way an operator's update goes ({@link activate}): what it takes away first, then
+ * only what fits the instance and runs here and in the other process. Then it
+ * brings the standing configuration in line with this version of the service. An
+ * image whose release cannot be installed, whatever is in its way, leaves the
+ * instance on the one it has, and says why; what its terms take away is in force all
+ * the same. Run again under the same image it changes nothing. It approves no feed.
+ * Where somebody decides something meanwhile, that stands, and all of this starts over
+ * from there.
  */
 export async function settleInstance(ctx: InstanceContext): Promise<Decision | undefined> {
-  try {
-    return await settle(ctx);
-  } catch (err) {
-    // An operator's command came in between: what it decided is part of what is settled.
-    if (err instanceof StaleRevisionError) return settleInstance(ctx);
-    throw err;
+  for (;;) {
+    try {
+      return await settle(ctx);
+    } catch (err) {
+      if (!(err instanceof StaleRevisionError)) throw err;
+    }
   }
 }
 
 async function settle(ctx: InstanceContext): Promise<Decision | undefined> {
   const image: VouchedRelease = { ...ctx.image, voucher: { origin: "image" } };
   let basis = await readDecisionBasis(ctx);
-  const { digest } = image;
   const { sequence } = image.manifest;
   const first = basis.configuration.release === null;
   const who = { actor: `image:${sequence}`, reason: first ? "first installation" : "start" };
   if (imageIsDue(basis, image)) {
-    const change: Change = { release: { digest } };
-    const { target, conflicts } = await imageView(image, basis.configuration);
-    const prepared = target && prepare(ctx, basis, change, target);
-    const blockers = [...conflicts, ...(prepared?.preview.blockers ?? [])];
-    if (target && prepared && blockers.length === 0) {
-      return commitChange(ctx, basis, prepared, target, change, "update", who);
+    const settled = await installImage(ctx, basis, image, who);
+    if (settled.installed) return settled.decision;
+    if (settled.restricted !== undefined) {
+      basis = await readDecisionBasis(ctx);
+      assertNext(basis, settled.restricted);
     }
-    const why = blockers.map(({ message, remedy }) => `${message}; ${remedy}`);
-    coreLog.error(`[ingest] release ${sequence} of this image is not installed: ${why.join(". ")}`);
-    const release = prepared?.preview.release;
-    const record = {
-      ...who,
-      action: "update",
-      baseRevision: basis.revision.revision,
-      review: { change, ...(release ? { release } : {}) },
-      result: { blockers, restricted: prepared?.preview.restricts ?? [] },
-    };
-    const restricted = prepared && (await commitRestrictions(ctx.sql, basis, prepared, record));
-    if (restricted !== undefined) basis = await readDecisionBasis(ctx);
-    else await recordRefusal(ctx, digest, record);
   }
   const { installed } = basis;
   if (installed === undefined) {
@@ -127,7 +115,70 @@ async function settle(ctx: InstanceContext): Promise<Decision | undefined> {
   return commitChange(ctx, basis, standing, installed, {}, "start", who);
 }
 
-/** Commits what a change takes away, then the rest of it, without a process being asked. */
+/** Puts the image's release in force, or says and records why it stays out. */
+async function installImage(
+  ctx: InstanceContext,
+  basis: Basis,
+  image: VouchedRelease,
+  who: { actor: string; reason: string },
+): Promise<
+  | { installed: true; decision: Decision | undefined }
+  | { installed: false; restricted: Decision | undefined }
+> {
+  const change: Change = { release: { digest: image.digest } };
+  const { target, conflicts } = await imageView(image, basis.configuration);
+  const prepared = target && prepare(ctx, basis, change, target);
+  const release = prepared?.preview.release;
+  const record = {
+    ...who,
+    action: "update",
+    baseRevision: basis.revision.revision,
+    review: { change, ...(release ? { release } : {}) },
+  };
+  const activated =
+    target && prepared
+      ? await activate(ctx, {
+          basis,
+          prepared,
+          record,
+          blockers: conflicts,
+          self: "primary",
+          again: async (accepted) => {
+            const now = await readDecisionBasis(ctx);
+            return { basis: now, prepared: prepare(ctx, now, change, target, { accepted }) };
+          },
+        })
+      : { blockers: conflicts, restricted: undefined, stale: false };
+  if ("decision" in activated) return { installed: true, decision: activated.decision };
+  const { blockers, restricted, stale } = activated;
+  const why = blockers.map(({ message, remedy }) => `${message}; ${remedy}`).join(". ");
+  if (stale) throw new StaleRevisionError(why);
+  const { sequence } = image.manifest;
+  coreLog.error(`[ingest] release ${sequence} of this image is not installed: ${why}`);
+  if (restricted === undefined) {
+    await recordRefusal(ctx, image.digest, {
+      ...record,
+      result: { blockers, restricted: prepared?.preview.restricts ?? [] },
+    });
+  }
+  return { installed: false, restricted };
+}
+
+/** Throws unless `basis` is the instance as `restricted` left it: whoever decided since goes first. */
+function assertNext(basis: Basis, restricted: Decision): void {
+  const { revision } = basis.revision;
+  if (revision !== restricted.revision) {
+    throw new StaleRevisionError(
+      `the instance is at revision ${revision}, not ${restricted.revision}: it was decided on meanwhile`,
+    );
+  }
+}
+
+/**
+ * Commits what a change takes away, then the rest of it, where the instance's release
+ * and readers stay as they are. Throws {@link StaleRevisionError} where somebody
+ * decided something in between, before the rest.
+ */
 export async function commitChange(
   ctx: InstanceContext,
   basis: Basis,
@@ -146,11 +197,10 @@ export async function commitChange(
     result: { restricted: restricts },
   };
   const restricted = await commitRestrictions(ctx.sql, basis, prepared, record);
-  const after = restricted === undefined ? basis : await readDecisionBasis(ctx);
-  const last =
-    restricted === undefined
-      ? prepared
-      : prepare(ctx, after, change, target, { accepted: prepared.accepted });
+  if (restricted === undefined) return commitPrepared(ctx, basis, prepared, record);
+  const after = await readDecisionBasis(ctx);
+  assertNext(after, restricted);
+  const last = prepare(ctx, after, change, target, { accepted: prepared.accepted });
   return commitPrepared(ctx, after, last, record, restricted);
 }
 

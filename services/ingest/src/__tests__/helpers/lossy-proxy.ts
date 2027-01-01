@@ -9,15 +9,18 @@ type Loss = "answer" | "commit";
 
 export interface LossyProxy {
   url: string;
-  /** Breaks the connection of the next commit that is sent, and resolves once it did. */
-  loseNext(loss: Loss): Promise<void>;
+  /**
+   * Breaks the connection of the next commit that is sent, of a transaction that
+   * sent `after` first where that is given, and resolves once it did.
+   */
+  loseNext(loss: Loss, after?: RegExp): Promise<void>;
   close(): Promise<void>;
 }
 
 export async function lossyProxy(databaseUrl: string): Promise<LossyProxy> {
   const target = new URL(databaseUrl);
   const sockets = new Set<Socket>();
-  let armed: { loss: Loss; lost: () => void } | undefined;
+  let armed: { loss: Loss; after: RegExp | undefined; lost: () => void } | undefined;
   const server = createServer((client) => {
     const upstream = connect(Number(target.port || 5432), target.hostname);
     let silenced: (() => void) | undefined;
@@ -27,7 +30,9 @@ export async function lossyProxy(databaseUrl: string): Promise<LossyProxy> {
       socket.on("close", () => sockets.delete(socket));
     }
     client.on("data", (data) => {
-      if (armed === undefined || !/\bcommit\0/i.test(data.toString("latin1"))) {
+      const sent = data.toString("latin1");
+      if (armed?.after?.test(sent)) armed.after = undefined;
+      if (armed === undefined || armed.after !== undefined || !/\bcommit\0/i.test(sent)) {
         upstream.write(data);
         return;
       }
@@ -67,9 +72,9 @@ export async function lossyProxy(databaseUrl: string): Promise<LossyProxy> {
   url.port = String(address.port);
   return {
     url: url.toString(),
-    loseNext: (loss) =>
+    loseNext: (loss, after) =>
       new Promise((resolve) => {
-        armed = { loss, lost: resolve };
+        armed = { loss, after, lost: resolve };
       }),
     async close() {
       for (const socket of sockets) socket.destroy();

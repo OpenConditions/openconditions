@@ -385,6 +385,10 @@ export const statusSchema = describes<InstanceStatus>()(
           .optional()
           .describe("on_demand: its data is as old as the last read that needed it"),
         blocked: z.enum(FEED_BLOCKS).optional(),
+        unused: z
+          .string()
+          .optional()
+          .describe("Why what is selected of it serves nothing, which is why it is not asked"),
         running: z.object({ since: instant, role: roleSchema, current: z.boolean() }).optional(),
         problem: problemSchema.optional(),
         waiting: gapSchema.optional(),
