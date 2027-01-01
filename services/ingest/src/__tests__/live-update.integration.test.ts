@@ -183,6 +183,7 @@ it("is in force after a crash between the commit and its adoption", async () => 
     )
     .toBe("paused");
   primary.child.kill("SIGKILL");
+  await primary.exited;
   expect((await paused).code).toBe(0);
   const before = await status();
   expect(before.roles[0].adoptedRevision).toBeLessThan(before.revision);
@@ -192,6 +193,7 @@ it("is in force after a crash between the commit and its adoption", async () => 
   await next.ready();
   await expect.poll(async () => (await status()).roles[0].current, within(12_000)).toBe(true);
   const irve = await finished(IRVE);
+  expect(next.log()).not.toContain("the database went back in time");
   await expect.poll(() => finished(IRVE), within(15_000)).toBeGreaterThan(irve);
   expect(await attempts(FUEL)).toHaveLength(polled);
   // Nothing of the process that died is left open.

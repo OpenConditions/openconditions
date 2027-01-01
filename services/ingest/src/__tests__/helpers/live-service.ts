@@ -18,6 +18,7 @@ import {
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
+import { LEASE_TIMING } from "../../authority/lease.js";
 import type { Bundle } from "../../releases/bundle.js";
 import { encodeBundle } from "../../releases/bundle.js";
 import { RELEASE_ORIGIN } from "../../releases/origin.js";
@@ -169,7 +170,7 @@ export interface LiveService {
   save(bundle: Bundle): Promise<string>;
   /** Has the instance import such a bundle. */
   offer(bundle: Bundle): Promise<void>;
-  /** Lets the lease of a process that is gone lapse now rather than in half a minute. */
+  /** Waits for the lease of a process that is gone to lapse and allow a successor. */
   lapse(role: IngestRole): Promise<void>;
   close(): Promise<void>;
 }
@@ -313,8 +314,12 @@ export async function liveService({
       if (code !== 0) throw new Error(err);
     },
     async lapse(role) {
-      await db.sql`UPDATE conditions.ingest_role_lease
-                      SET expires_at = clock_timestamp() - interval '6 seconds' WHERE role = ${role}`;
+      // Backdating the lease would put the database behind the mark on the process's
+      // volume. That simulates a restore, not a crash.
+      await db.sql`
+        SELECT pg_sleep(GREATEST(0, extract(epoch FROM expires_at - clock_timestamp())
+                                   + ${LEASE_TIMING.takeoverMs / 1000}::float8))
+          FROM conditions.ingest_role_lease WHERE role = ${role} AND released_at IS NULL`;
     },
     async close() {
       for (const { child, exited } of processes) {
