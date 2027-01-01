@@ -115,13 +115,11 @@ function siteLifecycle(groups: Group[]): Lifecycle {
 }
 
 /**
- * The charge points the groups describe. A group is its own unless it is a
- * plug of a dual-head unit: DC groups of different plugs at one power, one
- * `Count` and one state (`{CCS, 75 kW, Count:2},{CHAdeMO, 75 kW, Count:2}`
- * is two units with both plugs, not four charge points) are one unit with a
- * connector for each.
+ * The groups that may be the plugs of one dual-head unit: DC groups of
+ * different plugs at one power, one `Count` and one state
+ * (`{CCS, 75 kW, Count:2},{CHAdeMO, 75 kW, Count:2}`). Any other group is its own.
  */
-function unitsOf(groups: readonly Group[]): Group[][] {
+function pairsOf(groups: readonly Group[]): Group[][] {
   const units: Group[][] = [];
   for (const g of groups) {
     const unit =
@@ -142,9 +140,30 @@ function unitsOf(groups: readonly Group[]): Group[][] {
 }
 
 /**
+ * The charge points the groups describe, each with its plugs. Groups that may
+ * share a unit do where the site has no more car parks than it then has units
+ * (one car park beside a CCS and a CHAdeMO plug). Where it has more, or does
+ * not say, they may as well be charge points of their own: each is then
+ * published for its plug, with `uncounted` for the number of charge points.
+ */
+function unitsOf(
+  groups: readonly Group[],
+  carParks: number | undefined,
+): { plugs: Group[]; uncounted: boolean }[] {
+  const pairs = pairsOf(groups);
+  const units = pairs.reduce((n, [g]) => n + (g?.count ?? 1), 0);
+  const shared = carParks !== undefined && carParks <= units;
+  return pairs.flatMap((plugs) => {
+    const uncounted = !shared && plugs.length > 1;
+    return (uncounted ? plugs.map((g) => [g]) : [plugs]).map((of) => ({ plugs: of, uncounted }));
+  });
+}
+
+/**
  * Waka Kotahi's EVRoam layer as GeoJSON: a feature per site, its
  * `connectorsList` groups of identical charge points, each unit one EVSE
- * standing for its `Count`. A group's state is the publisher's daily operative flag, a
+ * standing for its `Count`. A site whose number of charge points its plugs and
+ * car parks leave open counts once as an unknown value. A group's state is the publisher's daily operative flag, a
  * lifecycle and never a reading. `GlobalID` and `OBJECTID` are regenerated on
  * every reload, so the site is keyed by its rounded coordinates and its
  * normalised name, and neither upstream id is kept. A feature without a name,
@@ -197,15 +216,17 @@ export function parseEvroam(
       }
       // Each bay takes the car park's limit in minutes. "Unlimited", "no limit" and "none" give none.
       const limit = positiveInteger(props["maxTimeLimit"]);
-      const evses: EvseInput[] = unitsOf(groups).map((unit, i) => {
-        const [g] = unit;
+      const units = unitsOf(groups, positiveInteger(props["carParkCount"]));
+      if (units.some(({ uncounted }) => uncounted)) recordSkipped(feed.id, "unknown_value");
+      const evses: EvseInput[] = units.map(({ plugs, uncounted }, i) => {
+        const [g] = plugs;
         const lifecycle = own(LIFECYCLES, g?.status) ?? undefined;
         return {
           key: String(i + 1),
-          ...(g?.count === undefined ? {} : { quantity: g.count }),
+          ...(uncounted || g?.count === undefined ? {} : { quantity: g.count }),
           ...(lifecycle === undefined ? {} : { lifecycle }),
           ...(limit === undefined ? {} : { bays: [{ key: "1" }] }),
-          connectors: unit.map((plug, k) => ({
+          connectors: plugs.map((plug, k) => ({
             id: String(k + 1),
             ...plug.plug,
             ...(plug.current === undefined ? {} : { current: plug.current }),
