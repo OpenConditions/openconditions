@@ -293,7 +293,8 @@ export async function reclaimReceived(
     DELETE FROM conditions.peer_mark WHERE ctid = ANY(ARRAY(
       SELECT m.ctid FROM conditions.peer_mark m JOIN conditions.peer_grant g ON g.ref = m.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
-         AND (g.state = 'closed' OR m.mark_revision <> g.mark_revision OR m.version <= g.base_version)
+         AND (g.state = 'closed' OR m.mark_revision <> g.mark_revision
+           OR (m.version <= g.base_version AND NOT m.omitted))
        LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
     // A projection may have only gaps. Keep them with their cursor across
     // an ordinary release, and drain them at the same pace as events.

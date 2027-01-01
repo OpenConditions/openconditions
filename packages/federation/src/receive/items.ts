@@ -56,6 +56,8 @@ export type Admitted =
       reason: string;
       /** Nothing is wrong with the record: the grant does not cover it. */
       uncovered?: true;
+      /** No publisher may send it under the grant, whatever either side runs: what came with it counts for nothing. */
+      fault?: true;
     };
 
 export interface ItemSource {
@@ -72,10 +74,12 @@ const SEPARATOR = "\u0000";
 
 /**
  * Admits one record as every record of a peer is admitted, holds it against
- * the grant it came under, and splits it for storage. A record that is not
- * the peer's own, whose id is another source's, that the grant does not cover,
- * whose geometry cannot be right or that would not read back exactly as it was
- * sent is refused. What is stored is what comes out of here, never what was sent.
+ * the grant it came under, and splits it for storage. One of a schema this
+ * instance does not run, that does not validate here, that the grant does not
+ * cover, whose geometry cannot be right or that would not read back exactly as
+ * it was sent is left out. One that is not the peer's own, or is of another
+ * source or class, is its publisher's fault. What is stored is what comes out
+ * of here, never what was sent.
  */
 export function admitItem(
   ctx: ReceiverContext,
@@ -85,11 +89,12 @@ export function admitItem(
 ): Admitted {
   const id = typeof item.record["id"] === "string" ? item.record["id"] : "?";
   const refuse = (reason: string): Admitted => ({ ok: false, id, reason });
-  if (item.record["class"] !== cls) return refuse("the record is of another class");
+  const fault = (reason: string): Admitted => ({ ok: false, id, reason, fault: true });
+  if (item.record["class"] !== cls) return fault("the record is of another class");
   const foreign = foreignId(item.record["id"], cls, from.sourceId, from.origin);
-  if (foreign !== undefined) return refuse(foreign);
+  if (foreign !== undefined) return fault(foreign);
   if (((get(item.record, "provenance", "originChain") as unknown[] | undefined) ?? []).length > 0) {
-    return refuse("a peer sends its own records only; this one was given to it");
+    return fault("a peer sends its own records only; this one was given to it");
   }
   const admission = admitFederatedRecord(
     ctx.registry,
@@ -101,11 +106,11 @@ export function admitItem(
     item.record,
   );
   if (!admission.admitted) {
-    return refuse(
-      "skipped" in admission
-        ? admission.skipped
-        : admission.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
-    );
+    if ("skipped" in admission) return refuse(admission.skipped);
+    const reason = admission.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    return admission.issues.some(({ code }) => code === "relayed" || code === "never_federated")
+      ? fault(reason)
+      : refuse(reason);
   }
   // The receipt is stored beside the record, not in it: it is this instance's word, not the peer's.
   const { originChain: _receipt, ...provenance } = admission.record["provenance"] as Rec;
@@ -118,7 +123,7 @@ export function admitItem(
       ? {}
       : { evidence: { ...(evidence as Rec), routingEligible: false } }),
   };
-  if (provenance["sourceId"] !== from.sourceId) return refuse("the record is of another source");
+  if (provenance["sourceId"] !== from.sourceId) return fault("the record is of another source");
   const shown = projectRecord(record as unknown as PublishedRecord, from.selection, {
     federateExtras: true,
   });

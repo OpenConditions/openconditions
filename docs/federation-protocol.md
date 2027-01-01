@@ -281,6 +281,7 @@ Keep these for each grant. Everything in this section is stated in terms of them
 | walk under way               | none     | Its ID, page number, `next`, and the class and position read to                             |
 | records by class, position   | empty    | From pages and pushes, each with its version and deadline                                   |
 | missing positions            | empty    | Positions that were renewed but that you hold no record for                                 |
+| positions left out           | empty    | Positions whose record you can't take or the publisher can't send, until one is stated anew |
 | ended positions              | empty    | Positions that ended, with the version at which, until a finished walk has covered that one |
 | evidence                     | none     | From checks and pages                                                                       |
 | event position               | none     | `through` of the last page of events                                                        |
@@ -366,9 +367,11 @@ A record past its own deadline isn't stated, and its source can renew it later. 
 
 Name each position once. Reject unsolicited `bodies` or `gone` entries and repeated answers. A `gone` answer settles that position even if a renewal at the same source version also names it. A later version can renew it again.
 
-Ask again for a position in none of these fields. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
+Ask again for a position in none of these fields. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. While requested bodies are missing, keep the last proven base and don't extend its deadlines or switch origins.
 
-If a current page contains a record you must refuse or the publisher withholds, stop the walk. Hide that grant until a complete read succeeds. A later page cannot fill a hole in an earlier one. While requested bodies are missing, keep the last proven base and don't extend its deadlines or switch origins.
+Leave out a record you can't take and go on with the walk. This is one whose kind, property, effect or selector you don't run in that major version, that your schemas reject, that the grant doesn't cover or whose geometry can't be right. Treat each position in `withheld` the same way. Drop what you hold there and note the position. A later item, end or `whole` stretch for it replaces the note, and until then a renewal is no reason to ask for the record. Tell your operator how many records are left out and why. Don't switch the origin of a source to a grant that leaves any out.
+
+Refuse the whole page if a record on it breaks this contract. It is of another source, class or instance, or is another body for a version you hold. Such a page is an error of the publisher like one that fails the list above. Apply nothing of it, keep what you hold until its own deadlines, and ask for the same page again after a wait that grows each time.
 
 A complete walk finishes with `done`. Keep `startVersion` with `done.base` and forget the ends up to that version. If the last page or a push shows a newer version, immediately request changes from `done.base`. This includes a webhook `exit` that arrived before the first page. Before switching origins, check that every required selection covers the latest change you received for it.
 

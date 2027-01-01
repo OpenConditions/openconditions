@@ -326,34 +326,70 @@ it("hides a rebuilding source and discards a late page until a full walk succeed
   expect((await visible()).size).toBe(1);
 });
 
-it.each([1, 2, 3])("cannot finish a baseline through refused page %i", async (bad) => {
-  await poll(a, EVENTS, clock.now, {
-    situations: ["one", "two", "three"].map((local) => closure(local, start)),
-  });
-  await exchange.ask([history]);
-  for (let n = 1; n <= bad; n++) {
-    const page = await exchange.fetchPage(EVENTS, { ...PAGE_BUDGET, items: 1, rows: 1 });
-    if (!page.answer.ok) throw new Error("refused");
-    if (n === bad) exchange.receiver.implausible = () => ["fixture rejection"];
-    const result = await exchange.land(page.held, page.request, page.answer.value);
-    expect(result).toMatchObject({ status: "landed", done: false });
-    if (n === bad)
+it.each([1, 2, 3])(
+  "leaves out the record of page %i it cannot take, and counts it",
+  async (bad) => {
+    const all = (text: string) => ({
+      situations: ["one", "two", "three"].map((local) =>
+        closure(local, clock.now, { headline: [{ lang: "en", text }] }),
+      ),
+    });
+    const names = async () =>
+      [...(await visible()).keys()].map((id) => id.split(":").at(-1)).sort();
+    await publishCatalogue(b);
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: start });
+    const received = async () =>
+      (await b.sql`SELECT conditions.source_is_received(${EVENTS}) AS yes`)[0]!["yes"];
+    await poll(a, EVENTS, clock.now, all("first"));
+    await exchange.ask([history]);
+    let left = "";
+    for (let n = 1; n <= 3; n++) {
+      const page = await exchange.fetchPage(EVENTS, { ...PAGE_BUDGET, items: 1, rows: 1 });
+      if (!page.answer.ok) throw new Error("refused");
+      if (n === bad) exchange.receiver.implausible = () => ["fixture rejection"];
+      const result = await exchange.land(page.held, page.request, page.answer.value);
+      delete exchange.receiver.implausible;
+      expect(result).toMatchObject({ status: "landed", done: n === 3 });
+      if (n !== bad) continue;
+      left = String(page.answer.value.intervals[0]!.items[0]!.record["id"]).split(":").at(-1)!;
       expect(result).toMatchObject({
         refused: [{ reason: expect.stringMatching(/fixture rejection/) }],
       });
-  }
-  expect(await exchange.grant(EVENTS)).toMatchObject({
-    state: "pending",
-    base: null,
-    walk: null,
-    refused: 1,
-    polled_at: null,
-  });
-  expect((await visible()).size).toBe(0);
-  delete exchange.receiver.implausible;
-  await exchange.round();
-  expect((await visible()).size).toBe(3);
-});
+    }
+    const rest = ["one", "three", "two"].filter((name) => name !== left);
+    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "current", refused: 1 });
+    // Another origin is not replaced by one that lacks a record, and shows nothing here to compare with.
+    expect(await received()).toBe(false);
+    await b.sql`UPDATE conditions.source_authority SET shown_origin = origin, shown_generation = generation`;
+    expect(await names()).toEqual(rest);
+    // A quiet source is not read again for it, nor is the count lost with the next changes or a clean-up.
+    expect((await exchange.check()).answer.results[0]?.status).toBe("unchanged");
+    clock.advance(60);
+    await poll(
+      a,
+      EVENTS,
+      clock.now,
+      { situations: [closure(rest[0]!, clock.now, { headline: [{ lang: "en", text: "other" }] })] },
+      { complete: false },
+    );
+    await exchange.round();
+    await reclaimReceived(b.sql, { now: clock.now });
+    expect(await names()).toEqual(rest);
+    expect(await exchange.grant(EVENTS)).toMatchObject({ refused: 1, missing: {} });
+    // It comes with its next change, and with any read of everything.
+    if (bad === 1) {
+      clock.advance(60);
+      await poll(a, EVENTS, clock.now, all("second"));
+    } else {
+      await b.sql`UPDATE conditions.peer_grant SET base = 'forgotten'`;
+      await exchange.check();
+    }
+    await exchange.walk(EVENTS);
+    expect(await names()).toEqual(["one", "three", "two"]);
+    expect(await exchange.grant(EVENTS)).toMatchObject({ refused: 0 });
+    expect(await b.sql`SELECT 1 FROM conditions.peer_mark WHERE omitted`).toEqual([]);
+  },
+);
 
 it("refuses a page that crosses grant expiry during admission", async () => {
   await exchange.ask([history]);

@@ -1140,7 +1140,10 @@ describe("the choice of origin", () => {
     if (item === undefined) throw new Error("no item");
     item.record = foreign.value as never;
     const landed = await relayed.land(held, request, answer.value);
-    expect(landed).toMatchObject({ status: "landed", written: 0, refused: [{ id: id("a1") }] });
+    expect(landed).toMatchObject({
+      status: "malformed",
+      reason: expect.stringContaining(id("a1")),
+    });
     expect(await expected(b, "situation", EVENTS, clock.now)).not.toEqual(
       await shown(c, "situation", clock.now),
     );

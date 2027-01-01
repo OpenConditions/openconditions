@@ -265,7 +265,7 @@
       "gaps": 1
     },
     {
-      "name": "cannot finish a whole read with a withheld record",
+      "name": "shows the rest of a whole read with a withheld record",
       "at": "2026-10-01T10:04:00.000Z",
       "request": {
         "type": "CurrentRequest",
@@ -310,7 +310,74 @@
             "after": 0,
             "through": 1006,
             "mode": "whole",
-            "items": []
+            "items": [
+              {
+                "at": 1005,
+                "version": 98,
+                "record": {
+                  "id": "oc:situation:nl-ndw-events:renewed",
+                  "kind": "incident",
+                  "type": "accident",
+                  "class": "situation",
+                  "domain": "roads",
+                  "details": {
+                    "v": 1,
+                    "kind": "incident"
+                  },
+                  "effects": [],
+                  "planned": false,
+                  "headline": [
+                    {
+                      "lang": "en",
+                      "text": "renewed"
+                    }
+                  ],
+                  "location": {
+                    "extent": "point",
+                    "geometry": {
+                      "type": "Point",
+                      "coordinates": [4.9, 52.37]
+                    },
+                    "fuzziness": "exact",
+                    "geometryOrigin": "source"
+                  },
+                  "revision": 1,
+                  "severity": {
+                    "label": "major",
+                    "source": "declared",
+                    "declaredRaw": "high"
+                  },
+                  "validity": {
+                    "start": "2026-10-01T09:00:00Z",
+                    "status": "active"
+                  },
+                  "certainty": "observed",
+                  "freshness": {
+                    "expiresAt": "2026-10-01T10:20:00.000Z",
+                    "fetchedAt": "2026-10-01T10:00:00.000Z"
+                  },
+                  "provenance": {
+                    "origin": "feed",
+                    "privacy": {
+                      "class": "authoritative"
+                    },
+                    "recordId": "renewed",
+                    "sourceId": "nl-ndw-events",
+                    "accessMode": "bulk",
+                    "instanceId": "a.example.org",
+                    "attribution": {
+                      "license": "CC0-1.0",
+                      "provider": "Test publisher"
+                    },
+                    "sourceFormat": "datex2"
+                  },
+                  "recordedAt": "2026-10-01T10:00:00.000Z",
+                  "canonicalId": "78acd2e6a73b412b159b61c2f41b6980c137118595d0f2ae766b515c9883e267",
+                  "contentHash": "6335cf979ebebb4d47cf1b9f633da45e8e6f279ea42c800fa3d0159583b6c504",
+                  "temporality": "live"
+                }
+              }
+            ]
           }
         ],
         "withheld": [
@@ -324,13 +391,13 @@
           "boundary": null
         }
       },
-      "headlines": [],
-      "baseVersion": null,
+      "headlines": ["renewed"],
+      "baseVersion": 101,
       "events": 6,
       "gaps": 1
     },
     {
-      "name": "reads from the start again without losing event progress",
+      "name": "takes the withheld record with the next changes, without losing event progress",
       "at": "2026-10-01T10:04:00.000Z",
       "request": {
         "type": "CurrentRequest",
@@ -341,7 +408,8 @@
         "generation": 1,
         "epoch": "00000000-0000-4000-8000-000000000003",
         "walk": "00000000-0000-4000-8000-000000000024",
-        "page": 1
+        "page": 1,
+        "base": "token-023"
       },
       "answer": {
         "type": "CurrentPage",
@@ -358,7 +426,7 @@
         "source": "nl-ndw-events",
         "walk": "00000000-0000-4000-8000-000000000024",
         "page": 1,
-        "baseVersion": null,
+        "baseVersion": 101,
         "startVersion": 102,
         "version": 102,
         "at": "2026-10-01T10:04:00.000Z",
@@ -374,11 +442,11 @@
             "class": "situation",
             "after": 0,
             "through": 1006,
-            "mode": "whole",
+            "mode": "changes",
             "items": [
               {
                 "at": 998,
-                "version": 99,
+                "version": 102,
                 "record": {
                   "id": "oc:situation:nl-ndw-events:changes",
                   "kind": "incident",
@@ -449,7 +517,7 @@
           "boundary": null
         }
       },
-      "headlines": ["changes, and did"],
+      "headlines": ["changes, and did", "renewed"],
       "baseVersion": 102,
       "events": 6,
       "gaps": 1

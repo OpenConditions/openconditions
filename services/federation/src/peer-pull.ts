@@ -57,6 +57,7 @@ import {
   PROTOCOL_VERSION,
   peerRouteUrl,
   QUIET_CHECK_SEC,
+  readLeftOut,
   reclaimReceived,
   recordAvailability,
   recordPeerFailure,
@@ -396,6 +397,7 @@ export class PeerPull {
       scheduled: true,
       ...(implausible === undefined ? {} : { implausible }),
     };
+    if (!this.#started) await readLeftOut(sql, peer.instanceId, now());
     const started = performance.now();
     // Bounded by progress as well as by time: each turn does something that was left to do.
     while (performance.now() - started < ROUND_MS) {
@@ -809,20 +811,16 @@ export class PeerPull {
       this.#released(grant);
       return false;
     }
+    // Counted in `received`, and said here once for each reason.
     const [first] = landed.refused;
-    if (first !== undefined) {
-      await recordPeerFailure(ctx.sql, peer.instanceId, "schema", ctx.now(), landed.refused.length);
+    const why = first?.reason ?? (landed.withheld > 0 ? "too large for it to send" : undefined);
+    if (why !== undefined && this.#said.get(`omitted ${grant.ref}`) !== why) {
+      this.#said.set(`omitted ${grant.ref}`, why);
       this.deps.log.warn(
-        `${landed.refused.length} records of ${grant.source_id} of ${peer.instanceId} not taken, ` +
-          `among them ${first.id}: ${first.reason}`,
+        `records of ${grant.source_id} of ${peer.instanceId} are left out` +
+          `${first === undefined ? "" : `, among them ${first.id}`}: ${why}`,
       );
     }
-    if (landed.withheld > 0) {
-      this.deps.log.warn(
-        `${landed.withheld} records of ${grant.source_id} of ${peer.instanceId} are too large for it to send`,
-      );
-    }
-    if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
     const held = await heldGrants(ctx.sql, peer.instanceId, { now: ctx.now() });
     // A push can overtake a sibling whose walk already finished this round.

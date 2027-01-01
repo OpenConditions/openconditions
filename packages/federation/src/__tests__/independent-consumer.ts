@@ -129,6 +129,8 @@ interface Grant {
   walk?: Walk;
   records: Map<string, Held>;
   missing: { class: string; at: number }[];
+  /** What stands there and is too large to come. Nobody asks for it again until it is stated anew. */
+  withheld: Set<string>;
   ended: Map<string, number>;
   /** Instants in ms; null when the source is never polled, undefined before any was heard. */
   evidence?: Limits | null;
@@ -570,6 +572,7 @@ export class Subscriber {
     g.state = "pending";
     g.records.clear();
     g.missing = [];
+    g.withheld.clear();
     g.baseVersion = null;
     delete g.base;
     delete g.walk;
@@ -609,6 +612,7 @@ export class Subscriber {
           baseVersion: null,
           records: new Map(),
           missing: [],
+          withheld: new Set(),
           ended: new Map(),
           events: [],
           gaps: [],
@@ -760,12 +764,6 @@ export class Subscriber {
       .map((p: Json) => key(p["class"], p["at"]))
       .filter((place) => asked.has(place));
     must(asked.size === 0 || answered.length > 0, "nothing said of what was asked for");
-    // Not even a final page can certify a stretch with a missing record.
-    if (page["withheld"]?.length) {
-      this.#void(g);
-      return;
-    }
-
     const leave = (place: string) => {
       if ((g.records.get(place)?.version ?? 0) <= version) g.records.delete(place);
     };
@@ -778,12 +776,21 @@ export class Subscriber {
       if (asked.has(key(body.class, body.at))) this.#store(g, body.class, body, now);
     }
     for (const place of page["gone"] ?? []) leave(key(place.class, place.at));
+    for (const p of [...(page["bodies"] ?? []), ...(page["gone"] ?? [])])
+      g.withheld.delete(key(p.class, p.at));
+    const withheld = ((page["withheld"] ?? []) as Json[]).map((p) => key(p["class"], p["at"]));
     g.missing = g.missing.filter((p) => !answered.includes(key(p.class, p.at)));
 
     for (const interval of intervals) {
       const inside = (at: number) => at > interval.after && at <= interval.through;
       const stated = new Set<number>(interval.items.map((item: Json) => item["at"]));
       for (const item of interval.items) this.#store(g, interval.class, item, now);
+      for (const place of g.withheld) {
+        const [of, at] = place.split(" ");
+        const told = interval.mode === "whole" ? inside(Number(at)) : stated.has(Number(at));
+        if (of === interval.class && (told || interval.ends?.includes(Number(at))))
+          g.withheld.delete(place);
+      }
       const held = [...g.records].filter(([place]) => {
         const [of, at] = place.split(" ");
         return of === interval.class && inside(Number(at)) && !stated.has(Number(at));
@@ -808,7 +815,12 @@ export class Subscriber {
             if (record.version > version) continue;
             record.deadline = deadlineOf(record.record, expiresAt);
             record.renewed = version;
-          } else if (!gone.has(place) && !g.missing.some((p) => key(p.class, p.at) === place)) {
+          } else if (
+            !gone.has(place) &&
+            !g.withheld.has(place) &&
+            !withheld.includes(place) &&
+            !g.missing.some((p) => key(p.class, p.at) === place)
+          ) {
             g.missing.push({ class: interval.class, at });
           }
         }
@@ -816,6 +828,10 @@ export class Subscriber {
       for (const [place, { version: since }] of held) {
         if (since > (walk.baseVersion ?? 0) && !renewed.has(place)) leave(place);
       }
+    }
+    for (const place of withheld) {
+      leave(place);
+      g.withheld.add(place);
     }
     if (done === undefined) {
       g.walk = {

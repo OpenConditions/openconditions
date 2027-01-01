@@ -312,7 +312,9 @@ describe("a record no page can carry", () => {
     await exchange.ask([closures]);
     const { pages } = await exchange.walk(EVENTS);
     expect(pages.flatMap((p) => p.withheld ?? [])).toMatchObject([{ class: "situation" }]);
-    expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
+    // The rest is shown, and what is missing of it is counted.
+    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    expect((await exchange.check()).answer.results[0]?.status).toBe("unchanged");
     clock.advance(60);
     await poll(a, EVENTS, clock.now, {
       situations: [closure("one", START), closure("big", START)],
@@ -331,23 +333,37 @@ describe("a record no page can carry", () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("one", START), big()] });
     const { pages } = await exchange.walk(EVENTS);
     expect(pages.flatMap((p) => p.withheld ?? [])).toHaveLength(1);
-    expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
+    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, { situations: [closure("one", START)] });
+    await exchange.round();
+    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 0 });
   });
 
-  it("cannot complete a walk when a named body is too large", async () => {
+  it("is asked for by name once, and not again with each renewal", async () => {
     const until = () => new Date(Date.parse(clock.now) + 600_000).toISOString();
-    await poll(a, EVENTS, clock.now, { situations: [big({ expiresAt: until() })] });
+    const publish = () =>
+      poll(a, EVENTS, clock.now, {
+        situations: [closure("one", START), big({ expiresAt: until() })],
+      });
+    await publish();
     clock.advance(1200);
     await exchange.ask([closures]);
     await exchange.round();
     clock.advance(60);
-    await poll(a, EVENTS, clock.now, { situations: [big({ expiresAt: until() })] });
+    await publish();
     await exchange.walk(EVENTS);
     expect(await state()).toMatchObject({ missing: 1 });
     const { pages } = await exchange.walk(EVENTS);
     expect(pages.flatMap((p) => p.withheld ?? [])).toHaveLength(1);
-    expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
-    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "pending", base_version: null });
-    expect((await exchange.check()).answer.results[0]?.status).toBe("changed");
+    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    for (let i = 0; i < 2; i++) {
+      clock.advance(60);
+      await publish();
+      const { pages: renewed } = await exchange.walk(EVENTS);
+      expect(renewed.flatMap((p) => p.intervals.flatMap((s) => s.renewals ?? []))).toHaveLength(1);
+      expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    }
+    expect((await exchange.check()).answer.results[0]?.status).toBe("unchanged");
   });
 });

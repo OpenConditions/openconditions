@@ -267,9 +267,12 @@ describe("what a peer says", () => {
     );
     if (!sealed.ok) throw new Error(JSON.stringify(sealed.issues));
     Object.assign(item, { record: sealed.value });
-    expect(await exchange.land(held, request, answer.value)).toMatchObject({
-      refused: [{ id: `oc:situation:${FLOW}:n1`, reason: expect.stringMatching(/is not one of/) }],
+    // Nothing else on the page counts either, and the page is still the one waited for.
+    expect(await exchange.land(held, request, answer.value)).toEqual({
+      status: "malformed",
+      reason: expect.stringMatching(/n1: .* is not one of/),
     });
+    expect((await exchange.grant(EVENTS)).walk).toEqual(held.walk);
     expect(await count(b, "peer_record")).toBe(0);
   });
 

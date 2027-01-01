@@ -69,10 +69,11 @@ export type Landed =
       /** Rows whose record or reading was written. */
       written: number;
       ended: number;
+      /** Records this instance cannot take. They are left out and counted, and the walk goes on. */
       refused: { id: string; reason: string }[];
       /** Records kept out because this instance or the peer erased them. */
       erased: number;
-      /** Records the publisher has and can send in no page. */
+      /** Records the publisher has and can send in no page, left out alike. */
       withheld: number;
       /** The walk covers everything the grant had when it began. */
       done: boolean;
@@ -248,6 +249,70 @@ export async function markEnded(
       SET version = GREATEST(held.version, excluded.version)`;
 }
 
+/** A place whose record stands and cannot be had here, and the version nothing up to is taken of it. */
+type Omitted = Place & { version: number };
+
+/**
+ * Brings what is marked `omitted` to what the page says: each of its statements
+ * takes the place of an earlier mark, and what cannot be had of it is marked.
+ * Returns which places are marked now among those the page could extend: no
+ * renewal of one has it asked for again.
+ */
+async function noteOmitted(
+  tx: Tx,
+  held: HeldGrant,
+  page: CurrentPage,
+  omitted: readonly Omitted[],
+): Promise<(cls: RecordClass, at: number) => boolean> {
+  if (held.refused === 0 && omitted.length === 0) return () => false;
+  const settled = [
+    ...[...(page.bodies ?? []), ...(page.gone ?? [])].map(({ class: cls, at }) => ({
+      class: cls,
+      at,
+    })),
+    ...page.intervals.flatMap((i) =>
+      [...i.items.map((item) => item.at), ...(i.ends ?? [])].map((at) => ({ class: i.class, at })),
+    ),
+  ];
+  const whole = page.intervals.flatMap(({ class: cls, mode, after, through }) =>
+    mode === "whole" ? [{ class: cls, after, through }] : [],
+  );
+  await tx`
+    DELETE FROM conditions.peer_mark m
+     WHERE m.grant_ref = ${held.ref} AND m.omitted AND (
+       (m.class, m.position) IN (
+         SELECT s.class, s.at FROM jsonb_to_recordset(${JSON.stringify(settled)}::text::jsonb)
+           AS s(class text, at bigint))
+       OR EXISTS (
+         SELECT FROM jsonb_to_recordset(${JSON.stringify(whole)}::text::jsonb)
+           AS w(class text, after bigint, through bigint)
+          WHERE w.class = m.class AND m.position > w.after AND m.position <= w.through))`;
+  await tx`
+    INSERT INTO conditions.peer_mark AS held (grant_ref, mark_revision, class, position, version, omitted)
+    SELECT g.ref, g.mark_revision, o.class, o.at, o.version, true
+      FROM jsonb_to_recordset(${JSON.stringify(omitted)}::text::jsonb) AS o(class text, at bigint, version bigint)
+      JOIN conditions.peer_grant g ON g.ref = ${held.ref}
+    ON CONFLICT (grant_ref, mark_revision, class, position) DO UPDATE
+      SET version = GREATEST(held.version, excluded.version), omitted = true`;
+  await tx`
+    UPDATE conditions.peer_grant g SET refused = (
+      SELECT count(*) FROM conditions.peer_mark m
+       WHERE m.grant_ref = g.ref AND m.mark_revision = g.mark_revision AND m.omitted)
+     WHERE g.ref = ${held.ref}`;
+  const renewed = page.intervals.flatMap((i) =>
+    (i.renewals ?? []).flatMap((group) => group.at.map((at) => ({ class: i.class, at }))),
+  );
+  if (renewed.length === 0) return () => false;
+  const rows = await tx<{ place: string }[]>`
+    SELECT m.class || ' ' || m.position AS place FROM conditions.peer_mark m
+      JOIN conditions.peer_grant g ON g.ref = m.grant_ref AND g.mark_revision = m.mark_revision
+      JOIN jsonb_to_recordset(${JSON.stringify(renewed)}::text::jsonb) AS r(class text, at bigint)
+        ON r.class = m.class AND r.at = m.position
+     WHERE m.grant_ref = ${held.ref} AND m.omitted`;
+  const marked = new Set(rows.map((row) => row.place));
+  return (cls, at) => marked.has(`${cls} ${at}`);
+}
+
 /** The items that no later end of their place is known of. */
 export async function notEnded<T extends { at: number; version: number }>(
   tx: Tx,
@@ -299,12 +364,20 @@ export async function landCurrentPage(
   const receivedAt = ctx.now();
   const from = itemSource(grant, ctx, receivedAt);
   const refused: { id: string; reason: string }[] = [];
+  const faults: string[] = [];
+  /** What stands at the publisher and cannot be had here, by the version before the one it has there. */
+  const omitted: Omitted[] = (page.withheld ?? []).map((place) => ({
+    ...place,
+    version: page.version - 1,
+  }));
   /** Admission reads nothing and locks nothing: it is done before the transaction. */
   const take = (cls: RecordClass, items: Interval["items"]): TakenItem[] =>
     items.flatMap((item) => {
       const admitted = admitItem(ctx, from, cls, item);
       if (admitted.ok) return [admitted.item];
+      if (admitted.fault) faults.push(`${admitted.id}: ${admitted.reason}`);
       refused.push({ id: admitted.id, reason: admitted.reason });
+      omitted.push({ class: cls, at: item.at, version: item.version - 1 });
       return [];
     });
   const intervals = page.intervals.map((interval) => ({
@@ -324,18 +397,15 @@ export async function landCurrentPage(
     items: take(cls, answer.items),
   }));
 
+  const [fault] = faults;
+  if (fault !== undefined) return { status: "malformed", reason: fault };
+
   const landing = landWithErasures(ctx.sql, async (tx, erasing): Promise<Landed> => {
     const held = await stillHeld(tx, grant, () => ctx.now(), { settles: page.done !== undefined });
     if (held?.walk == null || held.walk.id !== walk.id || held.walk.page !== walk.page) {
       return { status: "stale" };
     }
     const withheld = page.withheld?.length ?? 0;
-    if (refused.length > 0 || withheld > 0) {
-      // No part of this page proves the interval. Discard its continuation too:
-      // a later successful page cannot repair a hole behind it.
-      await voidBaseline(tx, held.ref, "incomplete", refused.length + withheld);
-      return { status: "landed", written: 0, ended: 0, refused, erased: 0, withheld, done: false };
-    }
     await lockReceived(tx, held.origin, held.source_id, erasing);
     const erased = await erasedAmong(
       tx,
@@ -391,6 +461,7 @@ export async function landCurrentPage(
          WHERE ref = ${held.ref} AND EXISTS (
            SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = ${held.ref})`;
     }
+    const lacks = await noteOmitted(tx, held, page, omitted);
     for (const { interval, items } of cleared ? [] : intervals) {
       const cls = interval.class;
       const kept = await store(cls, items);
@@ -436,7 +507,7 @@ export async function landCurrentPage(
       const absent = await renew(tx, held, cls, interval.renewals ?? [], page.version);
       // A named absence is exact. A coarse renewal at the same cut cannot
       // request that position again, even on a later page of the walk.
-      const wanted = absent.filter((at) => !absentAtCut.has(`${cls} ${at}`));
+      const wanted = absent.filter((at) => !absentAtCut.has(`${cls} ${at}`) && !lacks(cls, at));
       if (wanted.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...wanted])];
     }
     await dropOrphans(tx, ended);
@@ -544,14 +615,14 @@ async function finishWalk(
   await tx`
     DELETE FROM conditions.peer_mark WHERE ctid IN (
       SELECT ctid FROM conditions.peer_mark
-       WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}
+       WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion} AND NOT omitted
        LIMIT ${MAX_DROPPED})`;
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            received_version = ${state.received},
-           missing = '{}', refused = 0, walked_at = ${state.receivedAt}
+           missing = '{}', walked_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, state.evidence, true);
   const now = state.ctx.now();

@@ -249,7 +249,7 @@ export const peerGrant = conditionsSchema.table(
     receivedVersion: bigint("received_version", { mode: "number" }).notNull().default(0),
     /** Positions the publisher extended whose records are not held, by class, asked for by name until it answered for each. */
     missing: jsonb("missing").$type<Record<string, number[]>>().notNull().default(sql`'{}'::jsonb`),
-    /** Records of the last finished walk this instance could not take, or its publisher could not send. */
+    /** Places marked `omitted`: what stands at the publisher and is missing here. A switch of origin waits for none. */
     refused: integer("refused").notNull().default(0),
     polledAt: tstz("polled_at"),
     pollStartedAt: tstz("poll_started_at"),
@@ -346,6 +346,10 @@ export const peerMember = conditionsSchema.table(
  * it: its record ended, left the grant or was erased by then. Whatever says
  * otherwise and is no newer came late. Kept until a finished walk covers the
  * version, which says by itself what stands.
+ *
+ * Or a record stands there and cannot be had (`omitted`): this instance does not
+ * run its schema or cannot keep it, or no page can carry it. Every later word of
+ * the place replaces the mark, and until then nobody asks for it again.
  */
 export const peerMark = conditionsSchema.table(
   "peer_mark",
@@ -354,6 +358,7 @@ export const peerMark = conditionsSchema.table(
     markRevision: bigint("mark_revision", { mode: "number" }).notNull().default(1),
     position: bigint("position", { mode: "number" }).notNull(),
     version: bigint("version", { mode: "number" }).notNull(),
+    omitted: boolean("omitted").notNull().default(false),
     class: text("class").notNull(),
   },
   (t) => [

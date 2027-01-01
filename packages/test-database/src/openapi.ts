@@ -5,6 +5,7 @@ export function stubSql(): postgres.Sql {
   const query = async () => [];
   const fn = Object.assign(query, {
     unsafe: async () => [],
+    json: (value: unknown) => value,
     begin: async <T>(cb: (tx: postgres.TransactionSql) => Promise<T>) =>
       cb(fn as unknown as postgres.TransactionSql),
   });

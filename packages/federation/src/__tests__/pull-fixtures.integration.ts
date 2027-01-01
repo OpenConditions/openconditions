@@ -524,7 +524,7 @@ export class Exchange {
       walked.written += landed.written;
       walked.ended += landed.ended;
       walked.refused.push(...landed.refused);
-      if (landed.done || landed.refused.length > 0 || landed.withheld > 0) return walked;
+      if (landed.done) return walked;
       await opts.between?.(answer.value);
     }
     throw new Error("the walk does not end");

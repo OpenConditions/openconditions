@@ -250,15 +250,10 @@ export async function stillHeld(
  * Voids what a grant's holder has read under it: everything of it is hidden by
  * this commit, and shown again only once it has been read whole anew.
  */
-export async function voidBaseline(
-  tx: Tx,
-  ref: number | number[],
-  reason: string,
-  refused = 0,
-): Promise<void> {
+export async function voidBaseline(tx: Tx, ref: number | number[], reason: string): Promise<void> {
   await tx`
     UPDATE conditions.peer_grant
-       SET state = 'pending', reason = ${reason}, refused = ${refused}, baseline = baseline + 1, base = NULL,
+       SET state = 'pending', reason = ${reason}, baseline = baseline + 1, base = NULL,
            base_version = NULL, base_at = NULL, boundary_at = NULL, walk = NULL,
            polled_at = NULL, poll_started_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
@@ -676,6 +671,16 @@ async function readWhole(tx: Tx, grant: HeldGrant, now: string): Promise<void> {
   await tx`
     UPDATE conditions.peer_grant SET walk = ${tx.json(walk as never)}
      WHERE ref = ${grant.ref} AND state <> 'closed'`;
+}
+
+/**
+ * Has each grant that leaves records out read whole once more, what it holds
+ * shown meanwhile: a newly started service may run what the last one did not.
+ */
+export async function readLeftOut(sql: postgres.Sql, origin: string, now: string): Promise<void> {
+  await sql`
+    UPDATE conditions.peer_grant SET walk = ${sql.json(newWalk(null, now) as never)}
+     WHERE origin = ${origin} AND state = 'current' AND refused > 0`;
 }
 
 /** The request that goes on with a grant's walk, or begins one, noted before it is sent. */

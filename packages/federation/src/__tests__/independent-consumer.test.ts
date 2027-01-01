@@ -324,20 +324,20 @@ describe("overlapping readings", () => {
   });
 });
 
-it("discards a walk even when only the last page withheld a record", () => {
+it("shows the rest when the last page withheld a record, and forgets what it held of that", () => {
   const index = vector.steps.findIndex((s) => /last page, and shows/.test(s.name));
   const subscriber = follow(index);
   const { request, answer, at } = vector.steps[index]!;
   const last = structuredClone(answer!);
   const interval = last["intervals"][0];
-  last["withheld"] = [{ class: interval.class, at: interval.items.pop().at }];
-  const asked = asks(subscriber, request!);
-  subscriber.take(asked, last, at);
-  expect(subscriber.holds(at)).toEqual([]);
-  const restart = subscriber.page(last["source"]);
-  expect(restart["page"]).toBe(1);
-  expect(restart["base"]).toBeUndefined();
-  expect(restart["next"]).toBeUndefined();
+  const left = interval.items.pop();
+  last["withheld"] = [{ class: interval.class, at: left.at }];
+  const complete = follow(index + 1).holds(at);
+  subscriber.take(asks(subscriber, request!), last, at);
+  expect(subscriber.holds(at)).toEqual(complete.filter((r) => r.id !== left.record.id));
+  expect(subscriber.holds(at).length).toBeLessThan(complete.length);
+  const asked = subscriber.check()["checks"] as Json[];
+  expect(asked.find((c) => c["grant"] === last["grant"])!["base"]).toBe(last["done"].base);
 });
 
 function reset(subscriber: Subscriber, highWaterMark = "9007199254740992.9") {
