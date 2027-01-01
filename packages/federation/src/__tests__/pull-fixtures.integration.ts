@@ -157,7 +157,7 @@ export async function clear({ sql }: Instance): Promise<void> {
   });
 }
 
-const source = (id: string, over: Rec = {}) => ({
+export const source = (id: string, over: Rec = {}) => ({
   id,
   domain: id === PARKING ? "parking" : "roads",
   format: "datex2",
