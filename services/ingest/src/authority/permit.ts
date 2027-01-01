@@ -436,6 +436,11 @@ export interface AttemptTerminal {
   updated: number | null;
   deleted: number | null;
   rejected: number | null;
+  /**
+   * Of a publication, the records of its answer that are stored now as it states them, new,
+   * changed or unchanged. Those stored before and not confirmed by it are not among them.
+   */
+  accepted?: number;
   durationMs: number | null;
   partitions: { succeeded: number; failed: number; total: number } | null;
   error: string | null;

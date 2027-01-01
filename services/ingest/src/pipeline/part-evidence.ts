@@ -25,7 +25,7 @@ export type AcceptedInputs = Partial<Record<Part, Record<string, Acceptance>>>;
 /** The shortest time each part stands, as `conditions.source_evidence` counts it. */
 const LEAST_SEC: Record<Part, number> = { readings: 1800, offers: 3600, records: 3600 };
 
-const standsSec = (part: Part, { intervalSec }: Acceptance) =>
+export const standsSec = (part: Part, { intervalSec }: Pick<Acceptance, "intervalSec">): number =>
   Math.max(LEAST_SEC[part], 2 * intervalSec);
 
 /**

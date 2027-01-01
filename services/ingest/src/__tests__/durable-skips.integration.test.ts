@@ -10,13 +10,14 @@ import { readSourceOperationalStatus } from "../pipeline/source-status.js";
 import { registerFeedStatusRoute } from "../publish-routes.js";
 import { pollOf, recordPoll } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { situationDraft } from "./helpers/situations.js";
 import { stubAttempt, stubAuthority } from "./helpers/stub-authority.js";
 
 test("a separate primary sees parser reasons, independent of rejections, until the next clean success", async () => {
   const db = await createTestDatabase();
   const app = Fastify();
   const { sql } = db;
-  const src = repoFeed("nl-ndw-events");
+  const src = repoFeed("de-autobahn-events");
   const poll = async (at: string, skipped: SkipCounts = {}) => {
     const identity = await pollOf(sql, src, at);
     const start = Date.now();
@@ -41,8 +42,8 @@ test("a separate primary sees parser reasons, independent of rejections, until t
         atomicCandidate: false,
       },
       slotOf(src),
-      emptyParseOutput(),
-      { heldPayload: false, skipped, snapshotInspection: { complete: true, completeEmpty: true } },
+      { ...emptyParseOutput(), situations: [situationDraft("one", {}, src.id)] },
+      { heldPayload: false, skipped, snapshotInspection: { complete: true, completeEmpty: false } },
     );
   };
   try {

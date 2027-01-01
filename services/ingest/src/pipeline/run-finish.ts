@@ -34,7 +34,7 @@ import {
 } from "./publish.js";
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
-import { liveChangesBase, type PollContext, type RunResult } from "./run-types.js";
+import { liveChangesBase, liveRoles, type PollContext, type RunResult } from "./run-types.js";
 
 /** Fails a poll whose whole snapshot is held back, keeping the last good publication. */
 function failHeldBack(poll: PollContext, error: string): Promise<RunResult> {
@@ -126,8 +126,16 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
   };
 }
 
-/** A new changes cursor needs a successful catch-up or a list that can end absent states. */
-function readingInput(poll: PollContext, skipped: SkipCounts, whole: boolean, rejected: number) {
+/**
+ * A new changes cursor needs a list that ends the states it lacks, those it gave
+ * unreadably among them, or a catch-up in which every state could be read:
+ * nobody knows whose the others (`unread`) are, and they do not come again.
+ */
+function readingInput(
+  poll: PollContext,
+  skipped: SkipCounts,
+  { whole, rejected, unread }: { whole: boolean; rejected: number; unread: number },
+) {
   const input = {
     ...publicationInput(poll, skipped),
     rejected: rejected + skippedRecords(skipped),
@@ -141,11 +149,30 @@ function readingInput(poll: PollContext, skipped: SkipCounts, whole: boolean, re
     changesCovered =
       input.statesConfirmed &&
       !input.incompleteAcquisition &&
-      input.rejected === 0 &&
-      (!pending[base] || whole);
+      (pending[base] ? whole : unread === 0);
     if (!changesCovered) break;
   }
   return { ...input, changesCovered };
+}
+
+/**
+ * Whether a poll was given states and none that could be used. A whole list ends
+ * the stored ones instead, and changes may well be of places not stored.
+ */
+function statesUnread(
+  { src, deps, identity }: PollContext,
+  observations: readonly unknown[],
+  unusable: number,
+  whole: boolean,
+): boolean {
+  if (observations.length > 0 || unusable === 0 || whole) return false;
+  const { roles } = slotOf(src);
+  const asked = Date.parse(identity.at);
+  return liveRoles(src).some(
+    (role) =>
+      roles[role]?.accumulatesSince === undefined &&
+      (deps.roles === undefined || deps.roles.lastFetchedAt[role] === asked),
+  );
 }
 
 /** The event or flow publication has committed and closed its attempt. */
@@ -246,7 +273,7 @@ async function finishEventPoll(
   if (zeroResult) {
     return fail(poll, "failed", "structurally non-empty snapshot produced zero usable situations");
   }
-  // Records the parser read but could not use. An accounted snapshot that
+  // Records the parser read but could not use. A snapshot that
   // kept none of them says nothing about what is current (a publisher that
   // changed its shape): publishing it would withdraw the last publication.
   // Terminal records do not change that, since some feeds always carry them
@@ -254,14 +281,20 @@ async function finishEventPoll(
   // own expiry. Nor do records the accounting holds as unlocatable (a DATEX
   // record with only an Alert-C location), which keep their situations
   // published; a record dropped for want of geometry that the accounting does
-  // not hold that way counts among the unusable ones.
+  // not hold that way counts among the unusable ones. A bulletin and a session
+  // decide on each message and against their state instead.
   const parseRejected = (parse.rejected ?? 0) + skippedRecords(skipped);
-  const unusable = parseRejected - Math.min(skipped.no_geometry ?? 0, accounting?.unlocatable ?? 0);
-  if (accounting !== undefined && accounting.accepted === 0 && unusable > 0) {
+  const unusable =
+    accounting === undefined
+      ? dropped + parseRejected
+      : parseRejected - Math.min(skipped.no_geometry ?? 0, accounting.unlocatable);
+  const usable =
+    accounting?.accepted ?? (poll.window || poll.session ? undefined : resolved.length);
+  if (usable === 0 && unusable > 0) {
     const refused = await fail(
       poll,
       "failed",
-      `every usable record of the snapshot was rejected (${unusable})`,
+      `every usable record of the snapshot was rejected (${unusable})${skipNote(skipped)}`,
     );
     return { ...refused, rejected: parseRejected, ...skipsOf(skipped) };
   }
@@ -393,7 +426,8 @@ async function finishFlowPoll(
     baselinesLoaded = false;
     coreLog.warn(`[ingest] ${src.id}: baseline-map load failed, skipping enrichment:`, err);
   }
-  if (output.observations.length === 0 && completeness.empty === "answer") {
+  const unusable = (decoded.rejected ?? 0) + skippedRecords(skipped);
+  if (output.observations.length === 0 && completeness.empty === "answer" && unusable === 0) {
     await poll.recordStatus({
       freshnessWindowSec: src.freshnessWindowSec,
       outcome: "complete_empty",
@@ -419,7 +453,7 @@ async function finishFlowPoll(
   // 200-with-garbage body (parses to nothing) and any parse path that yields an
   // empty set without throwing.
   if (output.observations.length === 0) {
-    const error = `flow feed produced zero measurements this cycle — skipping the write to keep the last good publication`;
+    const error = `flow feed produced zero measurements this cycle${skipNote(skipped)} — skipping the write to keep the last good publication`;
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
     return fail(poll, "error", error);
   }
@@ -527,21 +561,21 @@ async function finishFeaturePoll(
       "qualified feature snapshot requires successful acquisition of every role",
     );
   }
-  if (
-    heldPayload &&
-    parse.features.length === 0 &&
-    parse.qualification !== "census" &&
-    !(byReview && reviewed) &&
-    parse.featuresComplete !== true
-  ) {
+  const unusable = (parse.rejected ?? 0) + skippedRecords(skipped);
+  const saysEmpty =
+    parse.qualification === "census" || (byReview && reviewed) || parse.featuresComplete === true;
+  if (parse.features.length === 0 && (unusable > 0 || (heldPayload && !saysEmpty))) {
     // Records read and refused point at a changed field; none refused, at a
     // changed envelope whose records the parser never found.
     const why = skipNote(skipped) || " (no record recognised or skipped)";
     const error = `features feed produced zero features from a non-empty payload${why} — skipping the write to keep the last good publication`;
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
     const refused = await fail(poll, "failed", error);
-    return { ...refused, rejected: skippedRecords(skipped), ...skipsOf(skipped) };
+    return { ...refused, rejected: unusable, ...skipsOf(skipped) };
   }
+  // The register beside them is news all the same.
+  if (statesUnread(poll, parse.observations, unusable, whole.states))
+    poll.states = { ...poll.states, confirmed: false };
   if (parse.publication?.sourcePublishedAt !== undefined) {
     if (!poll.statesComplete || poll.warning)
       return fail(poll, "failed", "source-clock snapshot requires successful current roles");
@@ -568,7 +602,12 @@ async function finishFeaturePoll(
       output,
       ...(completeness.readings === "covered" ? { covered: { stated: parse.covered } } : {}),
       ...(slot.claims ? { claims: slot.claims } : {}),
-      ...readingInput(poll, skipped, whole.states, parse.rejected ?? 0),
+      // The counts of a full decode are of sites and prices as well: none tells of a state.
+      ...readingInput(poll, skipped, {
+        whole: whole.states,
+        rejected: parse.rejected ?? 0,
+        unread: 0,
+      }),
       whole,
       offersLeftOut: poll.offersLeftOut,
       atomicCoherence: slot.coherent === true,
@@ -621,6 +660,15 @@ export async function finishStatusPoll(
   skipped: SkipCounts,
 ): Promise<RunResult> {
   const { src, deps } = poll;
+  const unusable = output.rejected + skippedRecords(skipped);
+  if (statesUnread(poll, output.observations, unusable, statesComplete)) {
+    const refused = await fail(
+      poll,
+      "failed",
+      `no state of the answer could be used${skipNote(skipped)}`,
+    );
+    return { ...refused, rejected: unusable, ...skipsOf(skipped) };
+  }
   const stamp = attributionStamp(src, new Date(poll.attempt.at));
   const observations = output.observations.map((d) => stamp(d));
   let published: Awaited<ReturnType<typeof publishReadings>>;
@@ -632,7 +680,12 @@ export async function finishStatusPoll(
       atomicCandidate: poll.atomicCandidate,
       observationRevisions: output.observationRevisions,
       atomicCoherence: slotOf(src).coherent === true,
-      ...readingInput(poll, skipped, statesComplete, output.rejected),
+      ...readingInput(poll, skipped, {
+        whole: statesComplete,
+        rejected: output.rejected,
+        // One of a place that is not stored leaves nothing behind.
+        unread: output.rejected - (output.unplaced ?? 0) + skippedRecords(skipped),
+      }),
       ...(poll.warning ? { warning: poll.warning } : {}),
     });
     poll.attempt.closed = true;

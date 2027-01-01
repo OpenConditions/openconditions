@@ -396,7 +396,7 @@ async function publishedEvidence() {
   return page.value.page.evidence;
 }
 
-it.each(["withheld list", "malformed list", "failed second page"])(
+it.each(["withheld list", "failed second page"])(
   "replays scheduled changes after a %s without spending the hourly interval again",
   async (failure) => {
     await approveFeed(db.sql, feed);
@@ -422,12 +422,7 @@ it.each(["withheld list", "malformed list", "failed second page"])(
     const { fetch } = liveOnly((since, url) => {
       if (!since) {
         hourly.push(minute);
-        const items =
-          minute !== 60 || lostPage
-            ? listed
-            : failure === "withheld list"
-              ? listed.slice(0, 2)
-              : [...listed.slice(0, 5), { uid: listed[5]!.uid }];
+        const items = minute !== 60 || lostPage ? listed : listed.slice(0, 2);
         return Response.json({ items, total_count: items.length });
       }
       if (url.searchParams.has("page")) {
@@ -502,10 +497,7 @@ it.each(["withheld list", "malformed list", "failed second page"])(
       expect(secondPage).toBe(true);
       expect(rejected.error).toContain("503");
     } else {
-      expect(rejected).toMatchObject({
-        outcome: "partial",
-        ...(failure === "withheld list" ? { withheld: 4 } : { rejected: 1 }),
-      });
+      expect(rejected).toMatchObject({ outcome: "partial", withheld: 4 });
       expect((await lastAttempt(db.sql, feed.id)).outcome).toBe("partial");
       const [status] = await db.sql`
         SELECT last_outcome, last_network_success_at FROM conditions.source_status
@@ -559,6 +551,73 @@ it.each(["withheld list", "malformed list", "failed second page"])(
   },
   90_000,
 );
+
+it("takes an hourly list with a state nobody can read, and ends only that reading", async () => {
+  await approveFeed(db.sql, feed);
+  const bounds: string[] = [];
+  let minute = 0;
+  const { fetch } = liveOnly((since) => {
+    if (since) bounds.push(since);
+    const items = since
+      ? []
+      : minute === 60
+        ? [...listed.slice(0, 5), { uid: listed[5]!.uid }]
+        : listed;
+    return Response.json({ items, total_count: items.length });
+  });
+  const live = async () =>
+    (
+      await db.sql`SELECT 1 FROM conditions.observation_latest
+        WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`
+    ).length;
+  const owner = await worker("first", fetch);
+  await owner.tick(0);
+  expect(await live()).toBe(6);
+  await age(60);
+  minute = 60;
+  expect(await owner.tick(60)).toMatchObject({ outcome: "changed", rejected: 1 });
+  const { polled, readings } = await evidence();
+  expect(readings.getTime()).toBe(polled.getTime() + 30 * 60_000);
+  expect(await live()).toBe(5);
+  // The list is the new base: the next changes are asked from there.
+  minute = 65;
+  expect(await owner.tick(65)).toMatchObject({ outcome: "changed", rejected: 0 });
+  expect(bounds.at(-1)).toBe(when(59).replace(".000Z", "Z"));
+}, 60_000);
+
+it("asks again from the last changes it could read, until nobody has to guess whose one was", async () => {
+  await approveFeed(db.sql, feed);
+  const bounds: string[] = [];
+  let minute = 0;
+  const change = { uid: listed[0]!.uid, status: "CHARGING", status_last_updated: when(8) };
+  const { fetch } = liveOnly((since) => {
+    if (since) bounds.push(since);
+    // At 10 the publisher leaves out what changed about it.
+    const items = !since
+      ? listed
+      : minute === 5
+        ? []
+        : minute === 10
+          ? [{ uid: change.uid }]
+          : [change];
+    return Response.json({ items, total_count: items.length });
+  });
+  const owner = await worker("first", fetch);
+  await owner.tick(0);
+  minute = 5;
+  expect((await owner.tick(5)).outcome).toBe("changed");
+  const held = await evidence();
+  minute = 10;
+  expect(await owner.tick(10)).toMatchObject({ outcome: "partial", rejected: 1 });
+  expect(await evidence()).toEqual(held);
+  minute = 15;
+  expect(await owner.tick(15)).toMatchObject({ outcome: "changed", rejected: 0 });
+  expect(bounds.slice(-2)).toEqual(Array(2).fill(when(4).replace(".000Z", "Z")));
+  const [row] = await db.sql<{ value: string }[]>`
+    SELECT value_text AS value FROM conditions.observation_latest
+     WHERE source_id = ${feed.id} AND template #>> '{subject,componentKey}' = ${change.uid}`;
+  expect(row?.value).toBe("charging");
+}, 60_000);
 
 it("waits for a complete daily poll before local handback and archive recovery", async () => {
   const { sql } = db;

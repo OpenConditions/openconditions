@@ -1,4 +1,4 @@
-import { type SkipCounts, skippedRecords } from "@openconditions/ingest-framework";
+import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
@@ -15,6 +15,7 @@ import {
   type Part,
   type PartChange,
   type PartsAnswered,
+  standsSec,
 } from "./part-evidence.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -116,6 +117,11 @@ const iso = (value: Date | string | null): string | undefined =>
  * nothing of the catalogue beside them, nor one of the catalogue of the live
  * states (`basesOnly`). A part read from several endpoints stands by all of
  * their last acceptances, and one the sweep ended only once it was `restated`.
+ *
+ * The outcome decides, never a count: a record that was skipped or rejected
+ * says nothing of the others, and the one it was to replace lapses by itself
+ * (`carriedUntil`). The source is fresh by the same acceptance, or by its last
+ * success while no poll of it was ever accepted.
  */
 export async function upsertSourceStatus(
   sql: Sql,
@@ -130,8 +136,7 @@ export async function upsertSourceStatus(
   const complete =
     fresh &&
     (["changed", "validated_unchanged", "complete_empty"].includes(outcome) ||
-      (outcome === "partial" && update.confirmedWindow && update.publication)) &&
-    !update.publication?.rejected;
+      (outcome === "partial" && update.confirmedWindow === true && update.publication != null));
   const { publication } = update;
   const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
@@ -139,14 +144,15 @@ export async function upsertSourceStatus(
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
 
   const basesOnly =
-    !complete &&
-    update.basesOnly === true &&
-    networkValidated &&
-    outcome !== "partial" &&
-    !update.publication?.rejected;
+    !complete && update.basesOnly === true && networkValidated && outcome !== "partial";
   const before = complete || basesOnly ? await heldParts(sql, sourceId) : undefined;
   const timing = complete || basesOnly ? await acceptedTiming(sql, update) : undefined;
   const accepted = complete ? timing : undefined;
+  // Nothing is fresh for longer than what this poll leaves stored is served.
+  const freshSec = Math.min(
+    update.freshnessWindowSec,
+    timing ? standsSec("records", { intervalSec: timing.slowestCadenceSec }) : Infinity,
+  );
   const parts = timing && partChanges(before, update, timing, basesOnly);
   const { restated = {} } = update;
   const ordered = sql`(conditions.source_status.last_network_success_at IS NULL
@@ -189,7 +195,7 @@ export async function upsertSourceStatus(
     ) VALUES (
       ${sourceId}, ${attemptedAt}, ${fresh ? attemptedAt : null},
       ${networkValidated ? attemptedAt : null},
-      ${fresh ? attemptedAt : null}::timestamptz + (${update.freshnessWindowSec} * interval '1 second'),
+      ${fresh ? attemptedAt : null}::timestamptz + (${freshSec} * interval '1 second'),
       ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome}, ${update.held ?? null},
       ${accepted?.attemptId ?? null},
       CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
@@ -221,8 +227,9 @@ export async function upsertSourceStatus(
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.last_success_at ELSE conditions.source_status.last_success_at END,
       freshness_deadline = CASE WHEN excluded.last_success_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
+        AND (excluded.accepted_finished_at IS NOT NULL
+          OR conditions.source_status.accepted_finished_at IS NULL)
+        AND ${ordered}
         THEN excluded.freshness_deadline ELSE conditions.source_status.freshness_deadline END,
       accepted_attempt_id = CASE WHEN excluded.accepted_finished_at IS NOT NULL
         AND (conditions.source_status.last_network_success_at IS NULL
@@ -507,9 +514,7 @@ export async function recordAttempt(
       await spent.storage?.finish(
         tx,
         terminal,
-        update.publicationFresh !== false &&
-          terminal.error === null &&
-          skippedRecords(update.skipped ?? {}) === 0,
+        update.publicationFresh !== false && terminal.error === null,
       );
     }
     return terminal;

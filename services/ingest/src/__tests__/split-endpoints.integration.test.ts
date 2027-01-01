@@ -338,22 +338,27 @@ describe("what one poll makes of a source's parts", () => {
     await poll({ ...register, answered: { readings: { status: false }, records: { main: true } } });
     expect(await accepted()).toEqual(before);
     expect(await standing(db.sql, SOURCE)).toEqual({ ...held, records: 2880 });
-    // Not where a record was rejected.
-    await age(db.sql, SOURCE, 60);
-    await poll({
-      ...register,
-      outcome: "changed",
-      answered: { records: { main: true } },
-      publication: {
-        activeEvents: 1,
-        rowCount: 1,
-        inserted: 0,
-        updated: 0,
-        deleted: 0,
-        rejected: 1,
-      },
-    });
-    expect((await standing(db.sql, SOURCE)).records).toBe(2820);
+    // A record it had to leave out changes nothing about the others. A partial answer does.
+    for (const [outcome, minutes] of [
+      ["changed", 2880],
+      ["partial", 2820],
+    ] as const) {
+      await age(db.sql, SOURCE, 60);
+      await poll({
+        ...register,
+        outcome,
+        answered: { records: { main: true } },
+        publication: {
+          activeEvents: 1,
+          rowCount: 1,
+          inserted: 0,
+          updated: 0,
+          deleted: 0,
+          rejected: 1,
+        },
+      });
+      expect((await standing(db.sql, SOURCE)).records).toBe(minutes);
+    }
   });
 
   it("remembers a register that answered before the states ever did", async () => {

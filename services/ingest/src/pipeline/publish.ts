@@ -308,13 +308,30 @@ async function openPublication(
   return publication;
 }
 
-// A withheld shrink leaves omitted series open. A rejected change leaves
-// a gap. Neither can advance the cursor or the deadline of all readings.
-function acceptsReadings(input: PublicationInput, summary: WriteSummary): boolean {
-  if (summary.observations.withheld !== undefined) return false;
-  return (
-    input.changesCovered === undefined || (input.changesCovered && summary.rejected.length === 0)
-  );
+// A withheld shrink leaves omitted series open. A change nobody could read leaves
+// a gap. Neither can advance the cursor or the deadline of all readings. A
+// reading that was read and rejected is no gap: its own series lapses.
+const acceptsReadings = (input: PublicationInput, summary: WriteSummary): boolean =>
+  summary.observations.withheld === undefined && input.changesCovered !== false;
+
+/** The records a write refused, a reading too late for its closed hour like any other. */
+const refusedIn = ({ rejected, observations }: WriteSummary): number =>
+  rejected.length + observations.pastRollup;
+
+/** How many records of an answer are stored now as it states them, and how many could not be. */
+interface Taken {
+  cls: "situation" | "feature" | "observation";
+  accepted: number;
+  refused: number;
+}
+
+/** What became of the drafts of the class a poll is about. */
+function takenOf(cls: Taken["cls"], drafts: readonly RecordDraft[], summary: WriteSummary): Taken {
+  const refused =
+    summary.rejected.filter((r) => r.class === cls).length +
+    (cls === "observation" ? summary.observations.pastRollup : 0);
+  const stated = new Set(drafts.map((d) => d["id"])).size;
+  return { cls, refused, accepted: Math.max(0, stated - refused) };
 }
 
 /** Closes it with its attempt, a session's with the state it came to. */
@@ -323,10 +340,12 @@ async function closePublication(
   input: PublicationInput,
   terminal: AttemptTerminal,
   summary: WriteSummary,
+  { cls, accepted: taken, refused }: Taken,
   completeWindow = false,
 ): Promise<void> {
   const { session, poll, statesConfirmed, incompleteAcquisition } = input;
   const accepted = acceptsReadings(input, summary);
+  terminal.accepted = taken;
   await session?.commit(tx);
   await spentBy(poll.permit).storage?.finish(
     tx,
@@ -334,12 +353,18 @@ async function closePublication(
     statesConfirmed !== false &&
       !incompleteAcquisition &&
       accepted &&
-      summary.observations.pastRollup === 0 &&
-      summary.observations.outsideRetention === 0 &&
       (completeWindow ||
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
+  // An answer of which not one record could be stored confirms nothing. Changes
+  // may all be of the few places whose states cannot be.
+  if (taken === 0 && refused > 0 && input.changesCovered === undefined) {
+    const why = summary.rejected.find((r) => r.class === cls)?.issues[0]?.message;
+    throw new Error(
+      `every ${cls} of the answer was refused (${refused})${why === undefined ? "" : `: ${why}`}`,
+    );
+  }
   if (accepted && poll.replacements?.length) {
     terminal.acceptedPolls = poll.replacements;
   }
@@ -584,13 +609,14 @@ export async function publishSituations(
         inserted: counts.created + counts.restored,
         updated: counts.updated,
         deleted: counts.withdrawn,
-        rejected: input.rejected + summary.rejected.length,
+        rejected: input.rejected + refusedIn(summary),
       },
     });
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
-    await closePublication(tx, input, terminal, summary, completeWindow);
+    const taken = takenOf("situation", situations, summary);
+    await closePublication(tx, input, terminal, summary, taken, completeWindow);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }
@@ -743,7 +769,7 @@ export async function publishFlows(
       inserted: f.created + f.restored + s.created + s.restored,
       updated: f.updated + s.updated + summary.observations.kept,
       deleted: f.withdrawn + s.withdrawn,
-      rejected: input.rejected + summary.rejected.length,
+      rejected: input.rejected + refusedIn(summary),
     };
     const outcome = publicationOutcome(input, summary);
     const restated = { records: true };
@@ -756,7 +782,8 @@ export async function publishFlows(
       restated,
       input.warning,
     );
-    await closePublication(tx, input, terminal, summary);
+    const taken = takenOf("observation", output.observations, summary);
+    await closePublication(tx, input, terminal, summary, taken);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);
@@ -959,7 +986,7 @@ export async function publishFeatures(
       inserted: f.created + f.restored + o.created + o.restored,
       updated: f.updated + o.updated + summary.observations.kept,
       deleted: f.withdrawn + o.withdrawn,
-      rejected: input.rejected + summary.rejected.length,
+      rejected: input.rejected + refusedIn(summary),
     };
     const outcome = publicationOutcome(input, summary, output.features.length === 0);
     const terminal = await recordPublication(
@@ -976,7 +1003,8 @@ export async function publishFeatures(
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
         WHERE source = ${src.id}`;
     }
-    await closePublication(tx, input, terminal, summary);
+    const taken = takenOf("feature", output.features, summary);
+    await closePublication(tx, input, terminal, summary, taken);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);
@@ -1040,11 +1068,12 @@ export async function publishReadings(
       inserted: 0,
       updated: summary.observations.kept,
       deleted: 0,
-      rejected: input.rejected + summary.rejected.length,
+      rejected: input.rejected + refusedIn(summary),
     };
     const outcome = publicationOutcome(input, summary);
     const terminal = await recordPublication(tx, src, input, counts, outcome, {}, input.warning);
-    await closePublication(tx, input, terminal, summary);
+    const taken = takenOf("observation", input.observations, summary);
+    await closePublication(tx, input, terminal, summary, taken);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);

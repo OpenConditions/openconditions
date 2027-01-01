@@ -24,6 +24,8 @@ interface Lane {
 }
 export interface Site {
   measuredAt?: string;
+  /** It states the speed of all its lanes together, and nothing else. */
+  speedOnly?: boolean;
   id: string;
   line: [number, number][];
   lanes: Lane[];
@@ -107,6 +109,7 @@ function parsed(sites: readonly Site[], fetchedAt: string) {
     };
     const { speed, count } = mean(site.lanes);
     add("traffic.speed", { type: "quantity", value: speed, unit: "km/h" }, count);
+    if (site.speedOnly) continue;
     add("traffic.volume", { type: "quantity", value: count * 60, unit: "1/h" });
     if (site.los) add("traffic.los", { type: "category", value: site.los, vocabulary: "los" });
     for (const lane of site.lanes) {

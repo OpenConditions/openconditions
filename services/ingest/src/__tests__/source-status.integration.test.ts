@@ -472,7 +472,7 @@ it("keeps a retained part on the cadence that confirmed it when another part slo
   expect(after["offers_until"]).not.toEqual(before["offers_until"]);
 });
 
-it("does not renew the entire part on a partial or rejected publication", async () => {
+it("renews the source by what its poll came to, not by how many records it left out", async () => {
   const source = "incomplete-part";
   const at = "2026-09-11T10:00:00.000Z";
   await recordPoll(
@@ -490,14 +490,13 @@ it("does not renew the entire part on a partial or rejected publication", async 
     await sql`SELECT records_until, records_until = polled_at + interval '1 hour' AS fresh
     FROM conditions.source_evidence WHERE source=${source}`;
   expect(before?.fresh).toBe(true);
-  for (const outcome of ["partial", "changed"] as const) {
-    const later = "2026-09-11T10:05:00.000Z";
+  const publish = async (attemptAt: string, outcome: "partial" | "changed", rejected: number) => {
     await recordPoll(
       sql,
       source,
       {
-        attemptAt: later,
-        freshnessWindowSec: 900,
+        attemptAt,
+        freshnessWindowSec: 7200,
         outcome,
         networkValidated: true,
         answered: {},
@@ -507,13 +506,42 @@ it("does not renew the entire part on a partial or rejected publication", async 
           inserted: 1,
           updated: 0,
           deleted: 0,
-          rejected: outcome === "changed" ? 1 : 0,
+          rejected,
         },
       },
-      { cadenceSec: 3600, slowestCadenceSec: 3600 },
+      { cadenceSec: 1200, slowestCadenceSec: 1200 },
     );
-    const [accepted] =
-      await sql`SELECT records_until FROM conditions.source_evidence WHERE source=${source}`;
-    expect(accepted?.records_until).toEqual(before!.records_until);
+    const [row] = await sql<{ records: Date; deadline: Date }[]>`
+      SELECT records_until AS records, freshness_deadline AS deadline
+        FROM conditions.source_evidence JOIN conditions.source_status USING (source)
+       WHERE source = ${source}`;
+    return row!;
+  };
+  const partial = await publish("2026-09-11T10:05:00.000Z", "partial", 0);
+  expect(partial.records).toEqual(before!.records_until);
+  expect(partial.deadline).toEqual(new Date("2026-09-11T10:15:00.000Z"));
+  const dirty = await publish("2026-09-11T10:10:00.000Z", "changed", 3);
+  expect(dirty.records.getTime()).toBeGreaterThan(partial.records.getTime());
+  // Fresh by the same acceptance, and for no longer than its records are served.
+  expect(dirty.deadline).toEqual(new Date("2026-09-11T11:10:00.000Z"));
+});
+
+it("is fresh by its last success while no poll of it was ever accepted", async () => {
+  // Japan's rolling index never lists all there is: every poll of it closes as partial.
+  const source = "rolling-index";
+  for (const minute of ["00", "10"]) {
+    await recordPoll(sql, source, {
+      attemptAt: `2026-09-11T10:${minute}:00.000Z`,
+      freshnessWindowSec: 900,
+      outcome: "partial",
+      networkValidated: true,
+    });
+    const [row] = await sql`
+      SELECT freshness_deadline, accepted_finished_at FROM conditions.source_status
+       WHERE source = ${source}`;
+    expect(row).toEqual({
+      freshness_deadline: new Date(Date.parse(`2026-09-11T10:${minute}:00.000Z`) + 900_000),
+      accepted_finished_at: null,
+    });
   }
 });

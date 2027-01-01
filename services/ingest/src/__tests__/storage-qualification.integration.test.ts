@@ -5,7 +5,7 @@ import {
   syncSources,
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { largestPoll, readMeasured } from "../capacity/measured.js";
 import { catalogueSources } from "../sources.js";
 import { testPlan } from "./helpers/catalog.js";
@@ -149,27 +149,62 @@ it("qualifies and renews with a record it has to skip, also where nothing else i
   expect((await facts())?.qualification).toMatchObject({ state: "qualified", generation: 2 });
 }, 30000);
 
-it("holds an incomplete trial when a late speed misses history, then accepts a fresh complete decision", async () => {
+describe("a trial of readings that come too late for their history", () => {
+  const history = ["speeds", "history"];
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString();
+  const late = { ...sites[0]!, id: "late", measuredAt: ago(3) };
+  const closed = () => db.sql`INSERT INTO conditions.observation_rollup_progress
+    (period,finalized_before) VALUES ('hourly',date_trunc('hour',now())-interval '1 hour')`;
+
+  it("qualifies without the ones it has to leave out, and counts them", async () => {
+    const poll = await start();
+    await closed();
+    // The late station's own speed is refused. Its lane keeps no history.
+    expect(await poll(at(1), [...sites, late], history)).toMatchObject({
+      outcome: "changed",
+      pastRollup: 1,
+      rejected: 2,
+    });
+    expect((await facts())?.qualification?.state).toBe("qualified");
+  }, 30000);
+
+  it("qualifies although one station has reported nothing new for a year", async () => {
+    const poll = await start();
+    const stuck = { ...sites[0]!, id: "stuck", measuredAt: ago(400 * 24) };
+    expect((await poll(at(1), [...sites, stuck], history)).outcome).toBe("changed");
+    expect((await facts())?.qualification?.state).toBe("qualified");
+  }, 30000);
+
+  it("holds one of which nothing at all could be stored, then accepts a fresh decision", async () => {
+    const { sql } = db;
+    const poll = await start();
+    await closed();
+    // A station without lanes has its own speed alone.
+    expect(await poll(at(1), [{ ...late, speedOnly: true }], history)).toMatchObject({
+      outcome: "held",
+      error: expect.stringContaining("complete"),
+    });
+    expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+    expect((await facts())?.qualification?.state).toBe("failed");
+    await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+    expect((await poll(at(3), sites, history)).count).toBeGreaterThan(0);
+    expect((await facts())?.qualification?.state).toBe("qualified");
+  }, 30000);
+});
+
+it("does not take what an earlier release published for a publication of its own", async () => {
   const { sql } = db;
   const poll = await start();
-  const history = ["speeds", "history"];
-  await sql`INSERT INTO conditions.observation_rollup_progress (period,finalized_before)
-    VALUES ('hourly',date_trunc('hour',now())-interval '1 hour')`;
-  const late = {
-    ...sites[0]!,
-    id: "late",
-    measuredAt: new Date(Date.now() - 3 * 3600000).toISOString(),
-  };
-  expect(await poll(at(1), [...sites, late], history)).toMatchObject({
+  expect((await poll(at(1), sites)).outcome).toBe("changed");
+  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+  const refused = [{ ...sites[0]!, line: [[5, 152]] as [number, number][] }];
+  expect(await poll(at(3), refused)).toMatchObject({
     outcome: "held",
     error: expect.stringContaining("complete"),
   });
-  expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
+  expect(await sql`SELECT 1 FROM conditions.feature WHERE tombstoned_at IS NULL`).toHaveLength(1);
   expect((await facts())?.qualification?.state).toBe("failed");
-  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
-  expect((await poll(at(3), sites, history)).count).toBeGreaterThan(0);
-  expect((await facts())?.qualification?.state).toBe("qualified");
-});
+}, 30000);
 
 it("reserves cumulative speed history when small additions never exceed the first mutation count", async () => {
   const { sql } = db;
