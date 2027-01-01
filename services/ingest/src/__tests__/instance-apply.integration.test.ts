@@ -237,6 +237,26 @@ describe("what a change takes away", () => {
   });
 });
 
+it("a withdrawal that comes in while its release is tried keeps that out", async () => {
+  t = await testInstance();
+  const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+  const bundle = await t.publisher.publish(release);
+  await t.operations.import(bundle, WHO);
+  const withdrawn = { digest: release.digest, reason: "a mistake", at: "2027-01-01T00:00:00Z" };
+  const notice = await t.publisher.publish(undefined, { previous: bundle, withdraw: [withdrawn] });
+  let told = false;
+  t.ctx.importers = tryingRunner(new Map(), async () => {
+    if (told) return;
+    told = true;
+    await t.operations.import(notice, WHO);
+  });
+  const decision = await t.apply({ release: { digest: release.digest }, feeds: { [IRVE]: {} } });
+  expect([told, decision.outcome]).toEqual([true, "refused"]);
+  expect(blockersOf(decision)[0]?.message).toContain("preview the change again");
+  expect(await installed()).toBe(1);
+  expect(await approvalOf(IRVE)).toBeUndefined();
+});
+
 describe("a denial", () => {
   it("made while an update is being tried goes first, and the update gives way", async () => {
     t = await testInstance();

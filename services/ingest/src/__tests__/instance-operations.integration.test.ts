@@ -212,6 +212,36 @@ describe("a publisher's release", () => {
     [irveFile]: CATALOGUE[irveFile]!.replace('"cadenceSec": 600', '"cadenceSec": 900'),
   };
 
+  it("voids every preview once one of its publisher's releases is taken back", async () => {
+    t = await testInstance();
+    const [two, three] = [testRelease(2, { files: slower }), testRelease(3)];
+    const first = await t.publisher.publish(two);
+    const second = await t.publisher.publish(three, { previous: first });
+    await t.operations.import(second, WHO);
+    // What is merely new on offer leaves previews be.
+    expect(await revision()).toBe(1);
+    const change = { feeds: { [IRVE]: {} } };
+    const expected = await t.operations.preview(change);
+    const notice = await t.publisher.publish(undefined, {
+      previous: second,
+      withdraw: [withdrawal(two.digest)],
+    });
+    expect(await t.operations.import(notice, WHO)).toMatchObject({
+      withdrawn: [two.digest],
+      blocked: [],
+    });
+    expect(await revision()).toBe(2);
+    await expect(t.operations.apply({ ...WHO, change, expected })).rejects.toThrow(StalePreview);
+    expect((await t.operations.status()).decisions[0]).toMatchObject({
+      action: "withdraw",
+      outcome: "restricted",
+      review: { noLongerOffered: [2] },
+    });
+    // The same word again is no news.
+    await t.operations.import(notice, WHO);
+    expect(await revision()).toBe(2);
+  });
+
   it("is staged by an import, and installs nothing", async () => {
     t = await testInstance();
     const release = testRelease(2, { files: slower });
