@@ -1505,6 +1505,7 @@ CREATE TABLE "conditions"."source_status" (
 	"last_publication_at" timestamp with time zone,
 	"publication_revision" bigint DEFAULT 0 NOT NULL,
 	"last_outcome" text,
+	"held_reason" text,
 	"accepted_attempt_id" bigint,
 	"accepted_finished_at" timestamp with time zone,
 	"accepted_readings_at" timestamp with time zone,
@@ -1706,7 +1707,7 @@ CREATE INDEX "binding_queue_next_attempt_at_idx" ON "conditions"."binding_queue"
 CREATE INDEX "record_binding_status_idx" ON "conditions"."record_binding" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "record_segment_segment_id_idx" ON "conditions"."record_segment" USING btree ("segment_id");--> statement-breakpoint
 CREATE INDEX "instance_decision_at_idx" ON "conditions"."instance_decision" USING btree ("at");--> statement-breakpoint
-CREATE UNIQUE INDEX "instance_decision_committed_key" ON "conditions"."instance_decision" USING btree ("preview") WHERE "conditions"."instance_decision"."outcome" = 'committed';--> statement-breakpoint
+CREATE UNIQUE INDEX "instance_decision_committed_key" ON "conditions"."instance_decision" USING btree ("preview") WHERE "conditions"."instance_decision"."outcome" = 'committed' AND "conditions"."instance_decision"."revision" IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "instance_decision_request_key" ON "conditions"."instance_decision" USING btree ("request") WHERE "conditions"."instance_decision"."request" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "report_evidence_record_class_record_id_occurred_at_idx" ON "conditions"."report_evidence" USING btree ("record_class","record_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "report_evidence_actor_key_id_occurred_at_idx" ON "conditions"."report_evidence" USING btree ("actor_key_id","occurred_at");--> statement-breakpoint

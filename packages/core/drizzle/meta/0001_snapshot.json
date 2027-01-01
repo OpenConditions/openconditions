@@ -1,6 +1,6 @@
 {
-  "id": "8221dc9e-c23e-4fcd-b2c5-02bdcfb3d1de",
-  "prevId": "9d233376-0661-4daa-953b-170e567bd201",
+  "id": "80d4edf4-de4e-4094-9f6b-dae8b8083a93",
+  "prevId": "cf43fad5-f7a4-4c18-89bc-1211ca4f55a6",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1181,7 +1181,7 @@
           "isUnique": true,
           "with": {},
           "method": "btree",
-          "where": "\"conditions\".\"instance_decision\".\"outcome\" = 'committed'",
+          "where": "\"conditions\".\"instance_decision\".\"outcome\" = 'committed' AND \"conditions\".\"instance_decision\".\"revision\" IS NOT NULL",
           "concurrently": false
         },
         "instance_decision_request_key": {
@@ -11269,6 +11269,12 @@
         },
         "last_outcome": {
           "name": "last_outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "held_reason": {
+          "name": "held_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
