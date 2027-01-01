@@ -3,6 +3,7 @@
  * stored situations for the outbox suites. Test-only: no runtime module
  * imports this file.
  */
+import type { Grant } from "@openconditions/federation";
 import { type RecordClass, sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
@@ -27,6 +28,10 @@ const PEER_EPOCH = "6f3d2c1b-5a49-4e38-9d27-1c0b9a8f7e6d";
  */
 export async function holdGrant(sql: postgres.Sql, origin: string, source: string): Promise<void> {
   const selection = { source, coverage: { situation: "current" } };
+  const terms = {
+    projection: "public",
+    rights: { digest: "a".repeat(32), license: "CC0-1.0", attribution: "NDW" },
+  } satisfies Pick<Grant, "projection" | "rights">;
   await sql`
     INSERT INTO conditions.source_authority
       (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
@@ -37,7 +42,7 @@ export async function holdGrant(sql: postgres.Sql, origin: string, source: strin
        authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
        readings_until, offers_until, records_until, expires_at)
     VALUES (${origin}, ${source}, ${sql.json(selection)}, 'test', gen_random_uuid(), 1, ${PEER_EPOCH},
-            ${sql.json({ projection: "test" })}, 1, 'current', 'base', 0, now(), now(), 60,
+            ${sql.json(terms)}, 1, 'current', 'base', 0, now(), now(), 60,
             now() + interval '30 minutes', now() + interval '1 hour', now() + interval '1 hour',
             now() + interval '7 days')`;
 }
