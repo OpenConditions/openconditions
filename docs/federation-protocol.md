@@ -520,7 +520,7 @@ Process `orderedItems` first, including any erasures. Before saving `highWaterMa
 
 An optional `archive` contains an ISO 8601 `builtAt` and a `files` object keyed by `feature`, `situation`, `offer` and `observation`. Each file has a `url`, `sha256` (64 lowercase hexadecimal digits) and `bytes`. Check the size and hash against the signed page before using a file. The publisher can extend the live window back to the snapshot start by up to 36 hours. An OpenConditions instance never loads a peer's archive into its own records.
 
-On a `beyondWindow` page with `next`, keep the last scanned cursor. Without `next`, advance `highWaterMark` to the newest settled cursor before the window if it's higher. This skips only changes outside the window.
+On a `beyondWindow` page with `next`, keep the last scanned cursor. Without `next`, advance `highWaterMark` to the newest settled cursor before the window if it's higher. This skips only changes outside the window. If you sent a cursor, the deletes and erasures among them are lost to you, so treat the page as you would a [gap](#journal-gaps): discard the state you maintain from the journal, keep the erasures you were told of and refresh it from the archive or a current read.
 
 ### Entries
 
