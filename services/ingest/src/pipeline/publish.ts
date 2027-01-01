@@ -633,13 +633,14 @@ export async function publishSituations(
                  AND NOT EXISTS (SELECT 1 FROM ${tx.unsafe(RAW_SOURCES)} s
                                   WHERE s.id = ${src.id} AND ${tx.unsafe(RAW_UNARCHIVED)})`;
     }
-    // A window can confirm every retained situation without proving national absence.
-    // A narrower answer must never renew records it did not cover.
-    const completeWindow =
-      !!window && !!bulletin && bulletin.withheld === 0 && !input.warning && !session?.partial;
+    // Every message of it came, whatever its reader withholds for what one says.
+    const wholeWindow = !!window && !!bulletin && !input.warning && !session?.partial;
     const terminal = await upsertSourceStatus(tx, src.id, {
+      // A window can confirm every retained situation without proving national absence.
+      // A narrower answer must never renew records it did not cover.
       confirmedWindow:
-        completeWindow &&
+        wholeWindow &&
+        bulletin.withheld === 0 &&
         liveRow?.covered === true &&
         input.statesConfirmed !== false &&
         !input.incompleteAcquisition,
@@ -675,7 +676,7 @@ export async function publishSituations(
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
     const taken = takenOf("situation", situations, summary);
-    await closePublication(tx, input, terminal, summary, taken, completeWindow);
+    await closePublication(tx, input, terminal, summary, taken, wholeWindow);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }

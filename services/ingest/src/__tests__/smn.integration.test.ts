@@ -8,6 +8,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { registerScope } from "../api/scope.js";
+import { qualifications } from "../capacity/trials.js";
 import { createRoleState } from "../pipeline/run.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
@@ -40,10 +41,15 @@ afterAll(async () => {
   await db?.close();
 });
 
-async function pollSmn(source: typeof feed, fetch: typeof globalThis.fetch, now: () => string) {
+async function pollSmn(
+  source: typeof feed,
+  fetch: typeof globalThis.fetch,
+  now: () => string,
+  limited = source === feed,
+) {
   return runSource(source, {
     sql: db.sql,
-    ...(source === feed ? { storage: await testStorage(db.sql) } : {}),
+    ...(limited ? { storage: await testStorage(db.sql) } : {}),
     fetch,
     now,
     lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -120,6 +126,63 @@ it("retains rolling messages across restart, applies cancel without info and ref
   clock = "2026-11-07T19:48:00Z";
   expect((await tick()).error).toBeUndefined();
   expect(await live()).toHaveLength(0);
+});
+
+it("measures a window whole although its reader withholds a cancellation of it", async () => {
+  await db.sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+  const source = { ...feed, id: "ar-smn-cancel-alerts", requestLimits: undefined };
+  await syncSources(db.sql, [source]);
+  // What it cancels was published before this instance asked, so nobody knows it here.
+  const cancel = cap
+    .replace(id, `${id}.cancel`)
+    .replace("<msgType>Update</msgType>", "<msgType>Cancel</msgType>")
+    .replace(
+      /<references>.*?<\/references>/s,
+      `<references>smn@smn.gob.ar,an.earlier.message,${sent}</references>`,
+    )
+    .replace(/<info>.*<\/info>/s, "");
+  const bodies: Record<string, string | undefined> = { "CAP_a.xml": cap, "CAP_b.xml": undefined };
+  const asked: string[] = [];
+  const fetch = (async (input: string | URL | Request) => {
+    const name = String(input).split("/").at(-1)!;
+    asked.push(name);
+    if (name === "AR.php")
+      return new Response(
+        `<rss version="2.0"><channel><lastBuildDate>Sat, 07 Nov 2026 15:48:00 GMT</lastBuildDate><copyright>Licencia CC BY 4.0</copyright>${Object.keys(
+          bodies,
+        )
+          .map((file) => `<item><link>${url.replace("CAP_test.xml", file)}</link></item>`)
+          .join("")}</channel></rss>`,
+      );
+    const body = bodies[name];
+    return body === undefined ? new Response("busy", { status: 503 }) : new Response(body);
+  }) as typeof globalThis.fetch;
+  const tick = (minute: number) =>
+    pollSmn(
+      source,
+      fetch,
+      () => new Date(Date.parse("2026-11-07T15:48:00Z") + minute * 60_000).toISOString(),
+      true,
+    );
+  const trial = async () => (await qualifications(db.sql, [source.id])).get(source.id);
+
+  // A message that did not come leaves the window unmeasured.
+  expect((await tick(0)).error).toBeDefined();
+  expect(await trial()).toMatchObject({ state: "failed", failures: 1 });
+  await db.sql`UPDATE conditions.storage_qualification SET retry_at=now() WHERE source_id=${source.id}`;
+
+  bodies["CAP_b.xml"] = cancel;
+  expect((await tick(3)).outcome).toBe("partial");
+  const [{ decision }] = (await db.sql`
+    SELECT decision FROM conditions.bulletin_decision WHERE source_id=${source.id}`) as unknown as [
+    { decision: object },
+  ];
+  expect(decision).toMatchObject({ withheld: 1, accepted: 1 });
+  expect(await trial()).toMatchObject({ state: "qualified", failures: 0 });
+  // So the warnings go on at their own interval.
+  asked.length = 0;
+  expect((await tick(6)).outcome).not.toBe("held");
+  expect(asked).toContain("AR.php");
 });
 
 it("seals the researched wind and duplicate-vertex Zonda polygons, then expires indexed Zonda", async () => {
