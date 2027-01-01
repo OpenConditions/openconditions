@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { testDirectory } from "./test-directory.js";
@@ -31,7 +31,10 @@ function runStep(
   const program = join(temp, opts.program);
   writeFileSync(program, `#!/bin/sh\n${opts.script}\n`);
   chmodSync(program, 0o755);
-  for (const file of opts.files ?? []) writeFileSync(join(temp, file), "");
+  for (const file of opts.files ?? []) {
+    mkdirSync(dirname(join(temp, file)), { recursive: true });
+    writeFileSync(join(temp, file), "");
+  }
   const output = join(temp, "output");
   writeFileSync(output, "");
   const step = workflow.jobs[job]?.steps.find((entry) => entry.name === name);
@@ -93,8 +96,8 @@ describe("the importer release workflow", () => {
     const names = workflow.jobs.publish?.steps.flatMap(({ name }) => name ?? []);
     expect(names?.slice(-4)).toEqual([
       "Verify it",
-      "Keep the release",
       "Publish it to every server",
+      "Keep the release",
       "Say what to record",
     ]);
     const summary = runStep("publish", "Say what to record", {
@@ -112,7 +115,7 @@ describe("the importer release workflow", () => {
         env,
         files,
         program: "pnpm",
-        script: `shift 5; for arg in "$@"; do printf '[%s]' "$arg"; done`,
+        script: `touch "$RUNNER_TEMP/importers.bundle"; shift 5; for arg in "$@"; do printf '[%s]' "$arg"; done`,
       }).stdout;
     const out = "[--out][$TEMP/importers.bundle]";
     const previous = "[--previous][$TEMP/published.bundle]";
@@ -173,4 +176,31 @@ it("reruns each supported archive on a patch and stops on a failed qualification
       `${sequence} exec vitest run --project unit --maxWorkers=1 services/ingest/src/__tests__/slot-ledger.test.ts`,
     );
   }
+});
+
+it("binds the approval to the observed predecessor, including the empty first one", () => {
+  const check = (before: string, current: string) =>
+    runStep("sign", "Hold it to what was reviewed", {
+      program: "sha256sum",
+      script: "exit 0",
+      env: { BEFORE: before, CURRENT: current },
+    }).status;
+  expect(check("", "")).toBe(0);
+  expect(check("a", "a")).toBe(0);
+  expect(check("", "b")).not.toBe(0);
+  expect(check("a", "")).not.toBe(0);
+  expect(check("a", "b")).not.toBe(0);
+});
+
+it("checks the exact signed file again before any publication", () => {
+  const digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  const verify = (hash: string) =>
+    runStep("publish", "Verify it", {
+      program: "pnpm",
+      script: "exit 0",
+      files: ["bundle/importers.bundle"],
+      env: { SIGNED: hash },
+    }).status;
+  expect(verify(digest)).toBe(0);
+  expect(verify("b".repeat(64))).not.toBe(0);
 });
