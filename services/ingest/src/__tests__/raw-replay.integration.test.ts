@@ -58,6 +58,54 @@ describe("raw replay", () => {
     expect(poll!.same).toBeGreaterThan(100);
   });
 
+  it.each([
+    ["au-nsw-rfs-alerts", "2026-11-07T17:13:00Z", 17],
+    ["usgs-quakes", "2026-10-09T01:20:00Z", 5],
+  ] as const)("replays the original roles for %s", async (id, at, n) => {
+    const feed = repoFeed(id);
+    const result = await runSource(feed, {
+      sql,
+      now: () => at,
+      lookup: fakeLookup,
+      raw: createRawArchive(sql, { dir }),
+      fetch: async (url) => {
+        const fixture =
+          id === "au-nsw-rfs-alerts"
+            ? "nsw-rfs-current.xml"
+            : String(url).endsWith("/all_day.geojson")
+              ? "usgs-all-day.geojson"
+              : "usgs-all-month.geojson";
+        return new Response(
+          readFileSync(
+            new URL(
+              `../../../../packages/hazards/src/__tests__/fixtures/${fixture}`,
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+      },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.inserted).toBe(n);
+    const [poll] = (await replayRaw(sql, { feed, from: FROM, dir })).polls;
+    expect(poll).toMatchObject({ unavailable: [], same: n, changed: [], created: [], gone: [] });
+  });
+
+  it("reports a stateful poll with no session receipts as unavailable", async () => {
+    const feed = repoFeed("nz-geonet-quakes");
+    await sql`UPDATE conditions.source_poll_attempt SET source = ${feed.id} WHERE source = ${ndw.id}`;
+    await sql`UPDATE conditions.raw_payload SET source_id = ${feed.id} WHERE source_id = ${ndw.id}`;
+    const [poll] = (await replayRaw(sql, { feed, from: FROM, dir })).polls;
+    expect(poll).toMatchObject({
+      reason: expect.stringMatching(/session/),
+      same: 0,
+      changed: [],
+      created: [],
+      gone: [],
+    });
+  });
+
   it("names a situation the current parser reads differently from what was stored", async () => {
     const [row] = await sql<{ id: string }[]>`
       SELECT id FROM conditions.situation ORDER BY id LIMIT 1`;
@@ -80,6 +128,18 @@ describe("raw replay", () => {
                WHERE situation_id = ${id}`;
     const [poll] = (await replayRaw(sql, { feed: ndw, from: FROM, dir })).polls;
     expect(poll).toMatchObject({ created: [id], gone: ["oc:situation:nl-ndw-events:renamed"] });
+  });
+
+  it("does not compare an indexed file missing from this volume", async () => {
+    const [poll] = (await replayRaw(sql, { feed: ndw, from: FROM, dir: path.join(dir, "absent") }))
+      .polls;
+    expect(poll).toMatchObject({
+      reason: expect.stringMatching(/unreadable/),
+      same: 0,
+      changed: [],
+      created: [],
+      gone: [],
+    });
   });
 
   it("reports a poll whose payload was evicted instead of diffing a part of it", async () => {
@@ -108,6 +168,14 @@ describe("raw replay", () => {
       expect.stringMatching(
         new RegExp(`^poll \\d+ at \\S+: ${await live()} same, 0 changed, 0 new, 0 gone$`),
       ),
+    ]);
+    await sql`UPDATE conditions.source_poll_attempt SET replay = NULL`;
+    lines.length = 0;
+    expect(await replay([ndw.id, "--from", FROM.toISOString()], (line) => lines.push(line))).toBe(
+      0,
+    );
+    expect(lines).toEqual([
+      expect.stringMatching(/: unavailable \(incomplete or changed reader inputs\)$/),
     ]);
     expect(await replay(["nope", "--from", FROM.toISOString()])).toBe(1);
     expect(await replay(["nl-ndw-events"])).toBe(2);

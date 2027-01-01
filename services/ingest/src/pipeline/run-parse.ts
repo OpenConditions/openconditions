@@ -21,6 +21,7 @@ import { wholeOf } from "./completeness.js";
 import { plainPayloads } from "./facts.js";
 import { type MessageWindow, openWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
+import { replayLayout } from "./replay-input.js";
 import { finishPoll, finishStatusPoll } from "./run-finish.js";
 import {
   dataRoles,
@@ -211,6 +212,19 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
   if (inspection?.repeated !== undefined) {
     poll.incomplete ??= `${inspection.repeated} of its records came twice, so others may be missing`;
     poll.warning ??= poll.incomplete;
+  }
+  if (
+    slot.kind === "situations" &&
+    deps.raw &&
+    poll.identity.payloadHashes &&
+    !poll.incomplete &&
+    !poll.warning &&
+    !decoded.output.truncated &&
+    !window &&
+    Object.keys(reference).length === 0
+  ) {
+    const replay = await replayLayout(src, facts, fetched, payloads, poll.identity.payloadHashes);
+    if (replay) poll.identity.replay = replay;
   }
   const { statusIndex } = decoded;
   const result = await finishPoll(poll, slot, decoded.output, {

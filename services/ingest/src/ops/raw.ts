@@ -201,8 +201,8 @@ export async function runRawCommand(
       openlrClient: createOpenlrClient(),
     });
     for (const p of report.polls) {
-      if (p.unavailable.length > 0) {
-        out(`poll ${p.attemptId} at ${p.attemptedAt}: ${p.unavailable.length} payload(s) evicted`);
+      if (p.reason) {
+        out(`poll ${p.attemptId} at ${p.attemptedAt}: unavailable (${p.reason})`);
         continue;
       }
       out(

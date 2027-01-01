@@ -226,6 +226,8 @@ export const sourcePollAttempt = conditionsSchema.table(
     error: text("error"),
     /** sha256 of each decoded response this attempt received, in fetch order: the identity a raw-payload archive files each response under. */
     payloadHashes: text("payload_hashes").array(),
+    /** Role order and input digest for a reproducible archived situation poll. */
+    replay: jsonb("replay"),
   },
   (t) => [
     index("source_poll_attempt_source_attempted_at_idx").on(t.source, t.attemptedAt),

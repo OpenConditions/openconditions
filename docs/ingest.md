@@ -70,4 +70,6 @@ Run `node dist/raw.js` with one of these commands inside the ingest container th
 | `gc --dry-run`                                  | Preview eviction on this volume. Omit `--dry-run` only after checking the affected payloads.                                                                                        |
 | `forget-missing <source>...`                    | Preview missing files in the primary volume. [Check all volumes before applying](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped).                            |
 
+For each poll, look for counts of unchanged and changed situations. If the original inputs cannot be reconstructed, the command prints `unavailable` with a reason and skips the comparison. See [replay limits](storage.md#replay).
+
 For a captured file without a running database, [inspect it offline](feed-inspection.md).

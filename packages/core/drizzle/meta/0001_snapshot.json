@@ -9834,6 +9834,12 @@
           "type": "text[]",
           "primaryKey": false,
           "notNull": false
+        },
+        "replay": {
+          "name": "replay",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

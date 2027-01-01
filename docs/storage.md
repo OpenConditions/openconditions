@@ -133,4 +133,8 @@ The [space budget](configuration.md#storage-and-retention) is a target per proce
 
 ### Replay
 
-Use [`raw replay`](ingest.md#raw-payloads) for situation feeds. It parses archived polls at their original attempt times with the current parser and configured OpenLR resolver. It compares content hashes with the last live revision before the next attempt and reports unchanged, changed, new, missing and unplaced records. It skips comparisons with missing payloads. Replay does not change the stored publication.
+Use [`raw replay`](ingest.md#raw-payloads) for situation feeds. Replay checks that the archive can reproduce the original roles, payload order and facts the reader used. Poll history keeps the role boundaries and an input digest for 31 days. Eviction can remove the files sooner.
+
+For a reproducible snapshot, replay runs the current reader at the original attempt time with the configured OpenLR resolver. It compares content hashes with the last live revision before the next attempt and reports unchanged, changed, new, missing and unplaced records. Replay leaves the stored publication unchanged.
+
+An `unavailable` result gives no comparison. Check that the archive volume holds every file and that the reader still takes the same inputs. Replay skips polls that need separate reference tables, session receipts, message history or state, and polls that covered only part of the live set.
