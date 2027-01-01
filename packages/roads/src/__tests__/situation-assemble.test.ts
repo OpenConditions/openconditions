@@ -238,14 +238,22 @@ describe("situationDrafts — DATEX situations", () => {
   });
 
   it("splits records of different natures and links them by groupId", () => {
-    const drafts = assemble([
-      event("R1", { situationId: "S2", situation: cls("incident", "accident") }),
-      event("R2", { situationId: "S2", type: "hazard", situation: cls("incident", "fire") }),
-    ]);
-    expect(drafts.map((d) => [d["id"], d["type"], d["groupId"]])).toEqual([
-      ["oc:situation:nl-ndw-events:R1", "accident", "S2"],
+    const accident = event("R1", { situationId: "S2", situation: cls("incident", "accident") });
+    const fire = event("R2", {
+      situationId: "S2",
+      type: "hazard",
+      situation: cls("incident", "fire"),
+    });
+    const split = (...records: RoadEvent[]) =>
+      assemble(records).map((d) => [d["id"], d["type"], d["groupId"]]);
+    const both = [
+      ["oc:situation:nl-ndw-events:S2", "accident", "S2"],
       ["oc:situation:nl-ndw-events:R2", "fire", "S2"],
-    ]);
+    ];
+    expect(split(accident, fire)).toEqual(both);
+    expect(split(fire, accident)).toEqual(both);
+    // The accident was published under the situation's id before the fire joined it.
+    expect(split(accident)).toEqual([["oc:situation:nl-ndw-events:S2", "accident", undefined]]);
   });
 
   it("names a situation of management records alone by its most restrictive record", () => {

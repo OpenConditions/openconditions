@@ -480,9 +480,13 @@ export function situationDrafts(
   for (const group of groupsOf(events)) {
     const parts = partsOf(group.events);
     const split = parts.length > 1;
-    for (const { primary, members, nature } of parts) {
+    for (const [index, { primary, members, nature }] of parts.entries()) {
+      // The first part keeps the situation's id, under which it was published while
+      // it was the only one. Records stand in the order of their ids, so the order
+      // the publisher lists them in does not move the id, and a part keeps it until
+      // a record of another nature with a lower id joins.
       const localId =
-        group.situationId !== undefined && !split ? group.situationId : localIdOf(primary);
+        group.situationId !== undefined && index === 0 ? group.situationId : localIdOf(primary);
       const id = situationIdOf(source, localId);
       const c = nature ?? classificationOf(primary);
       const location = locationOf(primary, source);
