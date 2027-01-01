@@ -313,7 +313,11 @@ export function feedCost(
   const lane = laneOf(slotOf(feed).lane ?? "small", measured?.receivedBytes?.high ?? 0, lanes);
   const took = measured?.durationMs;
   const seconds = (ms: number) => Math.ceil(ms / 1000);
-  const { perMinute, perDay: daily } = feed.requestLimits ?? {};
+  const { perMinute, perDay: stated } = feed.requestLimits ?? {};
+  const daily = Object.values(feed.dailyByAccount ?? {}).reduce<number | undefined>(
+    (least, limit) => Math.min(least ?? limit, limit),
+    stated,
+  );
   const budget = {
     ...(perMinute === undefined ? {} : { perMinute }),
     ...(daily === undefined ? {} : { perDay: daily }),

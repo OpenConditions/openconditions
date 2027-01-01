@@ -16,6 +16,8 @@ export interface Maintainer {
 
 /** A feed as the loader hands it out: the written definition plus everything derived. */
 export interface CatalogFeed extends FeedDefinition {
+  /** Daily allowances shared with other feeds by provider account, including limits declared on a sibling. */
+  dailyByAccount?: Record<string, number>;
   id: string;
   domain: string;
   region: string;

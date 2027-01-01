@@ -185,3 +185,22 @@ export function feedCredentialNames(feed: CatalogFeed): FeedCredentialName[] {
     return out;
   });
 }
+
+/** The account whose login (an OAuth2 grant) a feed reads with. */
+export const feedLogin = (feed: CatalogFeed): string | undefined =>
+  feed.auth?.kind === "oauth2-authorization-code"
+    ? oauthGrantKey(feed.parentSourceId ?? feed.id, feed.auth.clientId)
+    : undefined;
+
+/** The provider accounts a feed goes by. */
+export function feedAccounts(feed: CatalogFeed): string[] {
+  const login = feedLogin(feed);
+  return [
+    ...new Set([
+      ...feedCredentialNames(feed)
+        .filter(({ setting }) => !setting)
+        .map(({ account }) => account),
+      ...(login ? [login] : []),
+    ]),
+  ].sort();
+}

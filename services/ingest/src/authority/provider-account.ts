@@ -5,6 +5,7 @@ import {
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { countFromNow } from "./pause.js";
+import type { WorkPermit } from "./permit.js";
 
 /**
  * The accounts of the publishers whose budget or refusal has to outlive the
@@ -57,4 +58,46 @@ export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
                                         failures = excluded.failures`;
     },
   });
+}
+
+/**
+ * Debit every applicable UTC allowance in the dispatch transaction. A cell
+ * already paid its source in the claim or the page gate. Its shared accounts
+ * still pay here. A send with no known outcome stays charged.
+ */
+export async function chargeDaily(
+  tx: postgres.TransactionSql,
+  { sourceId, publisher, purpose }: WorkPermit,
+  marginMs: number,
+): Promise<void> {
+  const { perDay, dailyByAccount, accounts } = publisher;
+  if (perDay === undefined && !dailyByAccount) return;
+  const charges = new Map<string, number>();
+  if (purpose !== "cell" && perDay !== undefined) charges.set(`daily source ${sourceId}`, perDay);
+  for (const account of accounts) {
+    const limit = dailyByAccount?.[account] ?? perDay;
+    if (limit !== undefined) charges.set(`daily account ${account}`, limit);
+  }
+  if (!charges.size) return;
+  // All keys take locks in one order. Refuse a clock rollback into an earlier
+  // day and leave the last send margin before midnight free of new requests.
+  const day = tx`date_trunc('day', statement_timestamp(), 'UTC')`;
+  const charged = await tx<{ key: string; requests: number }[]>`
+    INSERT INTO conditions.provider_account AS a (key, opened_at, requests)
+    SELECT key, ${day}, 1 FROM unnest(${[...charges.keys()]}::text[]) AS budget(key)
+     WHERE statement_timestamp() + make_interval(secs => ${marginMs / 1000}) < ${day} + interval '24 hours'
+     ORDER BY key
+    ON CONFLICT (key) DO UPDATE SET opened_at = excluded.opened_at,
+      requests = CASE WHEN a.opened_at < excluded.opened_at THEN 1 ELSE a.requests + 1 END
+    WHERE a.opened_at <= excluded.opened_at
+    RETURNING key, requests`;
+  // A refusal rolls back the complete reservation, including all its debits.
+  if (
+    charged.length !== charges.size ||
+    charged.some(({ key, requests }) => requests > (charges.get(key) ?? 0))
+  ) {
+    throw new ProviderBudgetSpent(
+      "publisher daily request limit reached or the UTC day is changing",
+    );
+  }
 }

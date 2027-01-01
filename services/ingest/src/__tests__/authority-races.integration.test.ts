@@ -726,6 +726,54 @@ describe("a request on the wire", () => {
     r.server.destroy();
   });
 
+  it("charges a retry and an unanswered request across a role change until the next UTC day", async () => {
+    const feed = { ...polledFeed("daily-retry"), requestLimits: { perDay: 2 } };
+    await approveFeed(sql, feed);
+    const begin = async (authority: WorkAuthority) => {
+      const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
+      if (!("permit" in admission)) throw new Error("expected admission");
+      return workGate(authority, admission.permit);
+    };
+    const first = await begin(await testAuthority(sql));
+    const request = { host: "example.test", timeoutMs: 1000 };
+    const done = await first.gate(request);
+    done(new Response(null, { status: 503 }), 0);
+    await first.drained();
+    // The retry may have reached the publisher. Its owner disappears before settlement.
+    await first.gate(request);
+    const successor = await succeed();
+    await settleAll();
+    const next = await begin(successor);
+    await expect(next.gate(request)).rejects.toThrow(/daily request limit/);
+    const [day] = await sql`
+      UPDATE conditions.provider_account SET opened_at = opened_at - interval '24 hours'
+       WHERE key = ${`daily source ${feed.id}`} RETURNING requests`;
+    expect(day?.requests).toBe(2);
+    await expect(next.gate(request)).resolves.toBeTypeOf("function");
+  });
+
+  it("shares the final publisher request across feeds using the same account", async () => {
+    const auth = { kind: "header-key" as const, credential: "@daily.key", header: "X-Key" };
+    const authority = await testAuthority(sql);
+    const reserve = async (name: string) => {
+      const feed = { ...polledFeed(name), auth, requestLimits: { perDay: 1 } };
+      await approveFeed(sql, feed);
+      const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
+      if (!("permit" in admission)) throw new Error("expected admission");
+      return workGate(authority, admission.permit).gate({ host: "example.test", timeoutMs: 1000 });
+    };
+    const both = await Promise.allSettled([reserve("daily-a"), reserve("daily-b")]);
+    expect(both.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(both.find((r) => r.status === "rejected")?.reason.message).toMatch(
+      /daily request limit/,
+    );
+    const counts = await sql`
+      SELECT requests FROM conditions.provider_account
+       WHERE key IN ('daily account daily', ${`daily source ${polledFeed("daily-a").id}`},
+                     ${`daily source ${polledFeed("daily-b").id}`})`;
+    expect(counts.map(({ requests }) => requests)).toEqual([1, 1]);
+  });
+
   it("ends its own reservation, never one of a later request", async () => {
     const feed = polledFeed("wire-ids");
     await approveFeed(sql, feed);

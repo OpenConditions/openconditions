@@ -55,10 +55,12 @@ async function holdUncertain(
     const limits = Object.values(feed.endpoints).map(({ timeoutSec = 0 }) => timeoutSec * 1000);
     return (Math.max(timeoutMs, ...limits) + SETTLE_MS) / 1000;
   });
-  // A read counts against a quota kept beside it; a poll has none, and waits for the day to end.
+  // A cell has its own counter below. Dispatch also checks shared account
+  // limits, including on feeds that do not declare a limit themselves.
   const daily = feeds.map(
-    ({ accessMode, requestLimits }) =>
-      accessMode !== "on_demand" && requestLimits?.perDay !== undefined,
+    ({ accessMode, requestLimits, dailyByAccount }) =>
+      dailyByAccount !== undefined ||
+      (accessMode !== "on_demand" && requestLimits?.perDay !== undefined),
   );
   // As a request of the lost installation that may still be on its way; no work of the source starts over it.
   await tx`
@@ -108,7 +110,9 @@ function budgetUntil(feed: CatalogFeed, resumedAt: Date, now: Date): Date | unde
   const until =
     factsOf(feed).delivery === "generation"
       ? new Date(resumedAt.getTime() + PUN_BUDGET.windowMs)
-      : sharesBudget(feed) || feed.requestLimits?.perDay !== undefined
+      : sharesBudget(feed) ||
+          feed.requestLimits?.perDay !== undefined ||
+          feed.dailyByAccount !== undefined
         ? midnight
         : undefined;
   return until !== undefined && until > now ? until : undefined;

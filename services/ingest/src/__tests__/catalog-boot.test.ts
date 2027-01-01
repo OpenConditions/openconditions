@@ -4,6 +4,15 @@ import { INGEST_DOMAINS, loadCheckoutCatalog, slotOf } from "../domains.js";
 import { testFeed } from "./helpers/catalog.js";
 
 describe("the catalogue of a checkout", () => {
+  it("binds the NSW account limit to parking, cameras and road events", () => {
+    const { feeds } = loadCheckoutCatalog();
+    const shared = feeds.filter((feed) => feed.dailyByAccount?.["au-nsw-tfnsw"] !== undefined);
+    expect(shared.map(({ domain }) => domain).sort()).toEqual(["cameras", "parking", "roads"]);
+    expect(shared.map((feed) => feed.dailyByAccount?.["au-nsw-tfnsw"])).toEqual([
+      60_000, 60_000, 60_000,
+    ]);
+  });
+
   it("holds every domain's feeds", async () => {
     const cat = loadCheckoutCatalog();
     expect(cat.feeds.length + cat.discovered.length + cat.disabled.length).toBeGreaterThanOrEqual(

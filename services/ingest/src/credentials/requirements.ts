@@ -6,8 +6,9 @@ import {
   type CredentialRef,
   credentialField,
   type FeedCredentialName,
+  feedAccounts,
   feedCredentialNames,
-  oauthGrantKey,
+  feedLogin,
 } from "@openconditions/ingest-framework";
 
 /**
@@ -65,19 +66,7 @@ export function feedSecrets(feed: CatalogFeed): ReadCredential[] {
     }));
 }
 
-/** The account whose login (an OAuth2 grant) a feed reads with. */
-export const feedLogin = (feed: CatalogFeed): string | undefined =>
-  feed.auth?.kind === "oauth2-authorization-code"
-    ? oauthGrantKey(feed.parentSourceId ?? feed.id, feed.auth.clientId)
-    : undefined;
-
-/** The provider accounts a feed goes by. */
-export function feedAccounts(feed: CatalogFeed): string[] {
-  const login = feedLogin(feed);
-  return [
-    ...new Set([...feedSecrets(feed).map(({ account }) => account), ...(login ? [login] : [])]),
-  ].sort();
-}
+export { feedAccounts, feedLogin };
 
 /** One value an account needs, as whoever enters it is asked for it. */
 interface RequiredField {

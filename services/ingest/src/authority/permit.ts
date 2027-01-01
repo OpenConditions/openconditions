@@ -56,6 +56,8 @@ interface PublisherLimits {
   accounts: readonly string[];
   /** Its stated rate: the process paces itself by it, and one that takes over leaves the minute free. */
   perMinute?: number | undefined;
+  perDay?: number | undefined;
+  dailyByAccount?: Readonly<Record<string, number>> | undefined;
 }
 
 /** Why work was not admitted. */
@@ -150,6 +152,8 @@ export function admitWorkIn(
     hosts: dataHosts(feed),
     publisher: {
       accounts: feedAccounts(feed),
+      dailyByAccount: feed.dailyByAccount,
+      perDay: feed.requestLimits?.perDay,
       // A cell pays for each request from a quota every process shares.
       ...(purpose === "cell" ? {} : { perMinute: feed.requestLimits?.perMinute }),
     },
@@ -216,6 +220,8 @@ export function admitOperatorIn(
     hosts: dataHosts(feed),
     publisher: {
       accounts: feedAccounts(feed),
+      dailyByAccount: feed.dailyByAccount,
+      perDay: feed.requestLimits?.perDay,
       perMinute: feed.requestLimits?.perMinute,
     },
     schedule: null,

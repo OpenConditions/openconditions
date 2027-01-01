@@ -6,6 +6,7 @@ import { knownCommit } from "./known-commit.js";
 import type { WorkAuthority } from "./lease.js";
 import { notePause, pauseOfRequest, refusalPauseMs, storePauses } from "./pause.js";
 import { holdPermit, rememberSettled, type WorkPermit, WorkSuperseded } from "./permit.js";
+import { chargeDaily } from "./provider-account.js";
 import { spentBy } from "./spent.js";
 
 /** How long a request may lie between its reservation and the wire, and its end between there and here. */
@@ -51,6 +52,7 @@ async function reserve(
       // can arrive late even if the transaction committed promptly.
       started = performance.now();
       wall = Date.now();
+      await chargeDaily(tx, permit, SEND_MARGIN_MS);
       const [row] = await tx<{ id: string }[]>`
         INSERT INTO conditions.dispatch_reservation
           (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)

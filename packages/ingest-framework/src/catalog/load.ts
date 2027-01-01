@@ -3,6 +3,7 @@ import path from "node:path";
 import { coreLog } from "@openconditions/core";
 import { type ParseError, parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
 import type { z } from "zod";
+import { feedAccounts } from "./credentials.js";
 import type { IngestDomain } from "./domain.js";
 import { type Region, regionOfFile } from "./ids.js";
 import {
@@ -337,6 +338,29 @@ function resolved(
 }
 
 /**
+ * A provider account can serve several feeds even when only one of them
+ * declares its allowance. Bind the strictest declared limit to every user of
+ * the account, including a sibling selected without the declaring feed.
+ */
+function withSharedLimits(feeds: CatalogFeed[]): CatalogFeed[] {
+  const limits = new Map<string, number>();
+  for (const feed of feeds) {
+    const daily = feed.requestLimits?.perDay;
+    if (daily === undefined) continue;
+    for (const account of feedAccounts(feed)) {
+      limits.set(account, Math.min(daily, limits.get(account) ?? daily));
+    }
+  }
+  return feeds.map((feed) => {
+    const shared = feedAccounts(feed).flatMap((account) => {
+      const limit = limits.get(account);
+      return limit === undefined ? [] : [[account, limit] as const];
+    });
+    return shared.length ? { ...feed, dailyByAccount: Object.fromEntries(shared) } : feed;
+  });
+}
+
+/**
  * The catalogue the service runs: a release's files with the instance's own
  * feeds over them by id, linted as a whole (any `error` throws, each
  * `warning` is logged), each feed resolved, disabled feeds set apart and
@@ -395,7 +419,7 @@ export function assembleCatalog(
     domains,
   );
   return {
-    feeds: scheduled,
+    feeds: withSharedLimits(scheduled),
     sources: enabled,
     discovered,
     disabled,
