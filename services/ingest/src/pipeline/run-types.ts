@@ -35,10 +35,11 @@ import { WorkTurn, type WorkTurnOptions } from "../importers/work-turn.js";
 import type { RawArchive } from "../raw/archive.js";
 import type { CachePacing } from "./cache-pacing.js";
 import type { MessageWindow } from "./message-window.js";
+import type { PartsAnswered } from "./part-evidence.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
 import type { SessionPublication } from "./session.js";
-import type { PartsAnswered, SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
+import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
 export type Sql = postgres.Sql;
 
@@ -252,6 +253,8 @@ interface UnacceptedAnswer {
   accept: (decodedBy: string) => void;
   /** The decodes that failed with it. */
   failures: number;
+  /** It is what was accepted before, confirmed and to be published once more. */
+  confirmed?: true;
 }
 
 /** What a role was last accepted with, which an answer of "not modified" confirms; undefined when nothing of it is held. */
@@ -345,6 +348,8 @@ export interface PollContext {
   states: StatesHeard;
   /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
   offersLeftOut: boolean;
+  /** Answers of earlier polls are read again, for the sweep ended what they said. */
+  reread?: boolean;
   atomicCandidate: boolean;
   /** What the publication commits besides its records, where its reader builds on a state. */
   session?: SessionPublication;
@@ -498,41 +503,37 @@ export function evidenceRoles(src: CatalogFeed) {
 }
 
 /**
- * When the parts of a feed last answered, by what they state: its live roles
- * the readings, the roles its offers are read from those, and the roles it
- * cannot do without everything else. Nothing of a kind whose parts all
- * answered with the poll at `at`, or that no role of its own states.
+ * Which endpoints of each part of a feed the poll at `at` accepted: its live roles
+ * state the readings, the roles its offers are read from those, and the roles it
+ * cannot do without everything else. A kind that no role of its own states is
+ * left out. A poll that `decoded` what is held accepts as well the payload of a
+ * slower role that an earlier poll fetched and failed with.
  */
 export function partsAnswered(
   src: CatalogFeed,
   roles: RoleState | undefined,
   at: string,
+  decoded = false,
 ): PartsAnswered {
   if (roles === undefined) return {};
   const { readings: live, offers, records } = evidenceRoles(src);
+  const now = Date.parse(at);
+  const answered = (role: string) =>
+    roles.lastFetchedAt[role] === now ||
+    (decoded && roles.unaccepted[role] !== undefined && !live.includes(role));
+  const of = (part: readonly string[]) =>
+    part.length === 0 ? undefined : Object.fromEntries(part.map((role) => [role, answered(role)]));
   // A whole list and the changes requested since its last covered instant
   // describe one set of readings. Either a new list or a complete catch-up
   // on the retained list covers it. Independent live roles still have to answer.
-  const readings = new Set(live);
-  const now = Date.parse(at);
+  const readings = of(live);
   for (const role of live) {
     const base = liveChangesBase(src, role);
-    if (!base) continue;
-    if (roles.lastFetchedAt[base] === now) readings.delete(role);
-    else if (roles.lastFetchedAt[role] === now && retainedAt(roles, base) !== undefined)
-      readings.delete(base);
+    if (!readings || base === undefined || !live.includes(base)) continue;
+    readings[base] ||= answered(role) && retainedAt(roles, base) !== undefined;
+    delete readings[role];
   }
-  const last = (kind: keyof PartsAnswered, parts: readonly string[]): PartsAnswered => {
-    const instants = parts.map((role) => roles.lastFetchedAt[role]);
-    if (instants.includes(undefined)) return { [kind]: null };
-    const first = Math.min(...(instants as number[]));
-    return first < now ? { [kind]: new Date(first).toISOString() } : {};
-  };
-  return {
-    ...last("readings", [...readings]),
-    ...last("offers", offers),
-    ...last("records", records),
-  };
+  return { readings, offers: of(offers), records: of(records) };
 }
 
 /**

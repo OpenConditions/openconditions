@@ -58,11 +58,12 @@ import {
   type OwnershipConflict,
   setAsideOwnershipConflicts,
 } from "./ownership.js";
+import type { PartsAnswered } from "./part-evidence.js";
 import type { ReplayLayout } from "./replay-input.js";
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
 import type { SessionPublication } from "./session.js";
-import { type PartsAnswered, type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
+import { type SourcePollOutcome, type SweptParts, upsertSourceStatus } from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
 
 type Sql = postgres.Sql;
@@ -282,6 +283,8 @@ interface PublicationInput {
   /** Whether the roles that state what is current have answered; default they have. */
   statesConfirmed?: boolean;
   incompleteAcquisition?: boolean;
+  /** Answers of earlier polls were read again, for the sweep ended what they said. */
+  reread?: boolean;
   /** Present when replacing a live list or its accumulated changes. */
   changesCovered?: boolean;
 }
@@ -397,6 +400,7 @@ async function recordPublication(
   input: PublicationInput,
   counts: PublicationCounts,
   outcome: PublicationOutcome,
+  restated: SweptParts,
   warning?: string,
 ): Promise<AttemptTerminal> {
   return upsertSourceStatus(tx, src.id, {
@@ -407,6 +411,8 @@ async function recordPublication(
     ...(input.statesConfirmed === false || outcome === "partial"
       ? { publicationFresh: false }
       : {}),
+    basesOnly: input.statesConfirmed === false,
+    restated,
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
@@ -533,7 +539,9 @@ export async function publishSituations(
     const live = liveRow?.live ?? 0;
     if (session && live === 0 && outcome === "changed") outcome = "complete_empty";
     const counts = summary.counts.situation;
-    if (repeated && (counts.created || counts.restored || counts.updated || counts.withdrawn))
+    // Read again after a sweep, the same snapshot brings back what that ended.
+    const added = input.reread ? 0 : counts.created + counts.restored;
+    if (repeated && (added || counts.updated || counts.withdrawn))
       throw new Error("conflicting situation snapshots at the same publication time");
     // A feed that never withdraws by absence can still be replayed if this
     // poll supplied every live situation. Never diff a subset against a union.
@@ -553,6 +561,7 @@ export async function publishSituations(
         liveRow?.covered === true &&
         input.statesConfirmed !== false &&
         !input.incompleteAcquisition,
+      restated: { records: true },
       freshnessWindowSec: src.freshnessWindowSec,
       outcome,
       attemptAt: input.poll.at,
@@ -737,7 +746,16 @@ export async function publishFlows(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = publicationOutcome(input, summary);
-    const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
+    const restated = { records: true };
+    const terminal = await recordPublication(
+      tx,
+      src,
+      input,
+      counts,
+      outcome,
+      restated,
+      input.warning,
+    );
     await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
   });
@@ -950,6 +968,7 @@ export async function publishFeatures(
       input,
       counts,
       outcome,
+      { records: true, offers: kept === undefined },
       conflicts.length > 0 ? describeConflicts(conflicts) : input.warning,
     );
     if (output.publication?.sourcePublishedAt !== undefined) {
@@ -1024,7 +1043,7 @@ export async function publishReadings(
       rejected: input.rejected + summary.rejected.length,
     };
     const outcome = publicationOutcome(input, summary);
-    const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
+    const terminal = await recordPublication(tx, src, input, counts, outcome, {}, input.warning);
     await closePublication(tx, input, terminal, summary);
     return { summary, counts, outcome };
   });
@@ -1064,12 +1083,15 @@ interface PublicationCounts {
 }
 
 /** The write context of a poll's complete snapshot. */
-function writeContext(input: { poll: PollIdentity; now: string; model: WriteModel }): WriteContext {
+function writeContext(
+  input: Pick<PublicationInput, "poll" | "now" | "model" | "reread">,
+): WriteContext {
   return {
     registry: input.model.registry,
     instanceId: input.model.instanceId,
     now: input.now,
     complete: true,
+    reread: input.reread === true,
     fetchId: input.poll.id,
     ...(input.poll.payloadHashes ? { payloadHashes: input.poll.payloadHashes } : {}),
   };

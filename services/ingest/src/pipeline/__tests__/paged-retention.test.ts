@@ -157,13 +157,21 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   };
   await run(0, ["status"], ["a", "b"]);
   await run(5, ["changes"], ["b"]);
-  const initial = new Date(start).toISOString();
+  // Only the live list has been covered. The daily endpoints still go by the first poll.
+  const live = {
+    readings: { status: true },
+    offers: { tariffs: false, associations: false },
+    records: { main: false },
+  };
   const answered = (minute: number) =>
     partsAnswered(src, roles, new Date(start + minute * 60_000).toISOString());
-  expect(answered(5)).toEqual({ records: initial, offers: initial });
+  expect(answered(5)).toEqual(live);
   const { changesSince: _, ...unbounded } = src.endpoints["changes"]!;
   const withoutSince = { ...src, endpoints: { ...src.endpoints, changes: unbounded } };
-  expect(partsAnswered(withoutSince, roles, "2026-12-30T12:05:00Z").readings).toBe(initial);
+  expect(partsAnswered(withoutSince, roles, "2026-12-30T12:05:00Z").readings).toEqual({
+    status: false,
+    changes: true,
+  });
   roles.acceptedRevision = { status: 1, changes: 2 };
   const snapshot = roles.payloads.status;
   const changes = roles.payloads.changes;
@@ -187,7 +195,7 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   await run(65, due, ["b"]);
   expect(bounds.at(-1)).toBe("2026-12-30T12:04:00Z");
   expect(roles.payloads.changes).toHaveLength(2);
-  expect(answered(65)).toEqual({ records: initial, offers: initial });
+  expect(answered(65)).toEqual(live);
   const count = bounds.length;
   // A change cursor alone is not a base, even if its clock survived.
   delete roles.payloads.status;
@@ -212,10 +220,10 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   expect(bounds.at(-1)).toBe("2026-12-30T14:09:00Z");
   expect(roles.payloads.changes).toHaveLength(1);
   await run(190, ["status"], ["b"]);
-  expect(answered(190)).toEqual({ records: initial, offers: initial });
+  expect(answered(190)).toEqual(live);
   await run(195, ["changes"], ["b"]);
   delete roles.payloads.changes;
   await run(200, ["changes"], []);
   expect(bounds.at(-1)).toBe("2026-12-30T15:09:00Z");
-  expect(answered(200)).toEqual({ records: initial, offers: initial });
+  expect(answered(200)).toEqual(live);
 });

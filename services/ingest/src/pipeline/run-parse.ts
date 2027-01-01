@@ -48,6 +48,8 @@ export interface ParseRolesInput {
   keptRoles?: RoleState;
   reference: NonNullable<DecodeRequest["reference"]>;
   facts: Facts;
+  /** What the sweep ended is to be published again: everything held is decoded. */
+  reread?: boolean;
   bulletin?: readonly BulletinMessage[];
   /** The context of the poll's last stages, its payloads decoded by the reader of that digest. */
   buildPollContext: (decodedBy: string, window?: MessageWindow) => PollContext;
@@ -83,6 +85,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     keptRoles,
     reference,
     facts,
+    reread,
     bulletin,
     buildPollContext,
     failFetch,
@@ -109,6 +112,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
   // its readings are written without decoding it again. A replaced reader
   // decodes the snapshot anew first: it may place the same states otherwise.
   if (
+    !reread &&
     fetched.length > 0 &&
     keptRoles !== undefined &&
     index !== undefined &&

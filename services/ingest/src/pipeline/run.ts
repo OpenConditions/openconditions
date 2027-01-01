@@ -61,7 +61,13 @@ import {
   type StatesHeard,
 } from "./run-types.js";
 import { runSession } from "./session.js";
-import { recordAttempt, type SourceStatusUpdate, upsertSourceStatus } from "./source-status.js";
+import {
+  recordAttempt,
+  type SourceStatusUpdate,
+  type SweptParts,
+  sweptParts,
+  upsertSourceStatus,
+} from "./source-status.js";
 import { TRUSTED_CHECKS } from "./trusted-checks.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
@@ -419,7 +425,7 @@ async function runAttempt(
         ? { publicationFresh: false, networkValidated: statusState.sourceClockNetworkValidated }
         : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
-      answered: partsAnswered(src, deps.roles, attemptAt),
+      answered: partsAnswered(src, deps.roles, attemptAt, update.outcome === "complete_empty"),
     });
   };
   const capture = (tier: RawTier | undefined): RawCaptureTarget | undefined =>
@@ -506,6 +512,7 @@ async function runAttempt(
     statesComplete: boolean;
     states: StatesHeard;
     offersLeftOut: boolean;
+    reread?: boolean;
     window?: MessageWindow;
   }): PollContext => ({
     src,
@@ -520,7 +527,7 @@ async function runAttempt(
       permit: attempt.permit,
       ...(replacements ? { replacements } : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
-      answered: partsAnswered(src, deps.roles, attemptAt),
+      answered: partsAnswered(src, deps.roles, attemptAt, true),
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
@@ -528,6 +535,7 @@ async function runAttempt(
     statesComplete: opts.statesComplete,
     states: opts.states,
     offersLeftOut: opts.offersLeftOut,
+    ...(opts.reread ? { reread: true } : {}),
     atomicCandidate: slot.atomicCandidate === true,
     ...(opts.window ? { window: opts.window } : {}),
   });
@@ -593,6 +601,12 @@ async function runAttempt(
   const failParse = (err: unknown) =>
     failAttemptStage("parse", src, credentials, start, recordStatus, err);
 
+  let swept: SweptParts;
+  try {
+    swept = await sweptParts(deps.sql, src.id);
+  } catch (err) {
+    return failFetch(err);
+  }
   const fetched = await fetchDataRoles({
     spent: spentBy(attempt.permit),
     src,
@@ -608,6 +622,7 @@ async function runAttempt(
     facts,
     ...(feedCapture ? { feedCapture } : {}),
     statusState,
+    swept,
     recordStatus,
     failFetch,
   });
@@ -615,7 +630,11 @@ async function runAttempt(
   steps.lap("fetch");
   // Only new bodies replace another worker's copy. Include a previously
   // unread body now being accepted, but never a stand-in or a bare 304.
-  const newAnswers = deps.scheduled ? Object.keys(fetched.keptRoles?.unaccepted ?? {}) : [];
+  const newAnswers = deps.scheduled
+    ? Object.entries(fetched.keptRoles?.unaccepted ?? {}).flatMap(([role, { confirmed }]) =>
+        confirmed ? [] : [role],
+      )
+    : [];
   if (newAnswers.length) replacements = newAnswers.map((role) => pollKey(src, role));
 
   return parseAndFinishRoles({
@@ -631,6 +650,7 @@ async function runAttempt(
     ...(fetched.keptRoles ? { keptRoles: fetched.keptRoles } : {}),
     reference,
     facts,
+    reread: fetched.reread,
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     buildPollContext: (decodedBy, window) =>
       buildPollContext({
@@ -645,6 +665,7 @@ async function runAttempt(
         statesComplete: fetched.statesComplete,
         states: fetched.states,
         offersLeftOut: fetched.offersLeftOut,
+        reread: fetched.reread,
         ...(window ? { window } : {}),
       }),
     failFetch,

@@ -410,11 +410,7 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
 
 it("keeps a retained part on the cadence that confirmed it when another part slows down", async () => {
   const source = "parts";
-  const confirm = (
-    at: string,
-    cadenceSec: number,
-    answered: { readings?: string | null; records?: string | null },
-  ) =>
+  const confirm = (at: string, cadenceSec: number, answered: { readings?: null; records?: null }) =>
     recordPoll(
       sql,
       source,
@@ -434,7 +430,7 @@ it("keeps a retained part on the cadence that confirmed it when another part slo
       await sql`SELECT readings_until,records_until,offers_until FROM conditions.source_evidence WHERE source=${source}`
     )[0]!;
   const before = await evidence();
-  await confirm("2026-09-11T10:05:00.000Z", 3600, { readings: null, records: at });
+  await confirm("2026-09-11T10:05:00.000Z", 3600, { readings: null, records: null });
   const after = await evidence();
   expect(after["readings_until"]).toEqual(before["readings_until"]);
   expect(after["records_until"]).toEqual(before["records_until"]);

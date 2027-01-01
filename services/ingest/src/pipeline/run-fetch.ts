@@ -28,9 +28,11 @@ import {
   type AttemptStatusState,
   acceptedAnswer,
   dataRoles,
+  evidenceRoles,
   fetchOrder,
   guardedFeedFetch,
   holdAll,
+  liveRoles,
   type RawCaptureTarget,
   type RoleState,
   type RunDeps,
@@ -40,7 +42,7 @@ import {
   type StatesHeard,
   statingRoles,
 } from "./run-types.js";
-import type { SourceStatusUpdate } from "./source-status.js";
+import type { SourceStatusUpdate, SweptParts } from "./source-status.js";
 
 /** How far before the last answer a role of changes asks from. */
 const CHANGES_OVERLAP_MS = 60_000;
@@ -62,6 +64,8 @@ export interface FetchRolesInput {
   facts: Facts;
   feedCapture?: RawCaptureTarget;
   statusState: AttemptStatusState;
+  /** What the sweep ended since it was last published. */
+  swept?: SweptParts;
   recordStatus: (update: SourceStatusUpdate) => Promise<void>;
   failFetch: (err: unknown) => Promise<RunResult>;
 }
@@ -82,6 +86,8 @@ interface FetchedRoles {
   states: StatesHeard;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
   offersLeftOut: boolean;
+  /** What the sweep ended is confirmed: everything held is read again, whatever came. */
+  reread: boolean;
   /** The messages of a rolling bulletin the poll acquired. */
   bulletin?: readonly BulletinMessage[];
 }
@@ -161,6 +167,17 @@ export function waitingForInput(
     : undefined;
 }
 
+/** The roles whose answers say that what the sweep ended still stands. */
+function sweptRoles(src: CatalogFeed, swept: SweptParts): Set<string> {
+  const roles = evidenceRoles(src);
+  // A part no role states by itself comes with any of them.
+  const of = (part: readonly string[]) => (part.length > 0 ? part : dataRoles(src));
+  return new Set([
+    ...(swept.records ? of(roles.records) : []),
+    ...(swept.offers ? of(roles.offers) : []),
+  ]);
+}
+
 /**
  * Fetches every due data role for a non-streaming feed, managing held payloads,
  * tolerant URL stand-ins, per-item caches, raw archive capture, and partial or
@@ -194,6 +211,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const accepts = new Map<string, (decodedBy: string) => void>();
   /** An unchanged answer was last read another way than now: the held payloads are decoded again. */
   let unread = false;
+  const awaited = sweptRoles(src, input.swept ?? {});
   const { keptRoles, holdsPayload } = retainedInputs(src, slot, deps.roles, Date.parse(attemptAt));
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
@@ -365,6 +383,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         );
         const received =
           deps.roles && input.spent ? beginTransfer(input.spent, src, role) : undefined;
+        const holdsAnswer =
+          keptRoles !== undefined && acceptedAnswer(keptRoles, role) !== undefined;
         result = await fetchEndpoint(
           src,
           role,
@@ -376,9 +396,10 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
               listGeneration(importers, src, index, fetchedAt, deps.signal),
             state: deps.fetchState,
             requestKey: answerKeys(src)[role],
-            forceBody: input.spent?.storage?.forceBody,
+            // What the sweep ended cannot be written again from "not modified" alone.
+            forceBody: input.spent?.storage?.forceBody || (awaited.size > 0 && !holdsAnswer),
             reader,
-            holdsAnswer: keptRoles !== undefined && acceptedAnswer(keptRoles, role) !== undefined,
+            holdsAnswer,
             decodesHeld: keptRoles !== undefined,
             resolvers: domainOf(src).resolvers,
             interpret: interpretWith(importers),
@@ -630,6 +651,12 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           : await holdAll(buffers);
       }
       deps.signal?.throwIfAborted();
+      const live = liveRoles(src);
+      // The index places the states of the base it was built from, not of this one.
+      if (Object.keys(prepared).some((role) => !live.includes(role))) {
+        delete keptRoles.statusIndex;
+        delete keptRoles.statusIndexWhole;
+      }
       // Their validators are accepted with them, and not before.
       for (const role of Object.keys(prepared)) {
         keptRoles.unaccepted[role] = {
@@ -683,6 +710,25 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         if (fetched.includes(role)) deps.roles.incomplete[role] = why;
       }
     }
+    // An answer that confirms what the sweep ended is news: what is held of it
+    // is published again, and waits for that like a new one if this poll fails.
+    const reread = [...awaited].some(
+      (role) => renewed.has(role) || keptRoles?.unaccepted[role] !== undefined,
+    );
+    if (keptRoles) {
+      const live = liveRoles(src);
+      for (const role of awaited) {
+        const before = acceptedAnswer(keptRoles, role);
+        if (!renewed.has(role) || live.includes(role) || before === undefined) continue;
+        keptRoles.unaccepted[role] ??= {
+          before,
+          accept: accepts.get(role) ?? (() => {}),
+          failures: 0,
+          confirmed: true,
+        };
+        accepts.delete(role);
+      }
+    }
     const byRole = (doubts: Record<string, string>) =>
       Object.entries(doubts).map(([role, why]) => `${role}: ${why}`);
     const trouble = [...warnings, ...byRole(incomplete)].join("; ");
@@ -718,7 +764,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     const doubts = byRole({ ...keptRoles?.incomplete, ...incomplete });
     const warning = [...warnings, ...doubts].join("; ");
     statusState.sourceClockNetworkValidated = renewed.size > 0 && trouble === "";
-    if (fetched.length === 0 && !unread && !slot.sourceClock && !slot.reparseUnchanged) {
+    if (fetched.length === 0 && !unread && !reread && !slot.sourceClock && !slot.reparseUnchanged) {
       if (!states.confirmed && warnings.length > 0) {
         // The publisher confirmed what there is, and how it stands is not known.
         const error = warnings.join("; ");
@@ -728,6 +774,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           attemptAt,
           networkValidated: true,
           publicationFresh: false,
+          basesOnly: !slot.coherent,
           durationMs: Date.now() - start,
           error,
         });
@@ -742,6 +789,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         attemptAt,
         networkValidated: true,
         publicationFresh: states.confirmed,
+        basesOnly: !states.confirmed,
         durationMs: Date.now() - start,
         ...(warning !== "" ? { error: warning } : {}),
       });
@@ -772,6 +820,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       statesComplete,
       states,
       offersLeftOut,
+      reread,
       ...(bulletin !== undefined ? { bulletin } : {}),
     };
   } catch (err) {

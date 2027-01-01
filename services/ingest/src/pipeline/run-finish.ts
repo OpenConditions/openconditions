@@ -121,6 +121,7 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
     model: writeModel(poll.deps.model),
     statesConfirmed: poll.states.confirmed || poll.session !== undefined,
     incompleteAcquisition: poll.incomplete !== undefined,
+    reread: poll.reread === true,
     ...(poll.session ? { session: poll.session } : {}),
   };
 }
@@ -400,6 +401,9 @@ async function finishFlowPoll(
       attemptAt: poll.identity.at,
       networkValidated: true,
       publicationFresh: poll.states.confirmed,
+      basesOnly: !poll.states.confirmed,
+      // It was read whole, and says that there is nothing to write again.
+      restated: { records: true, offers: true },
       durationMs: Date.now() - poll.start,
       ...(poll.warning ? { error: poll.warning } : {}),
     });

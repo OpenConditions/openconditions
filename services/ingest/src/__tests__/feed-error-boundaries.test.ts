@@ -21,6 +21,7 @@ vi.mock("../pipeline/source-status.js", async (original) => ({
   ...(await original<typeof import("../pipeline/source-status.js")>()),
   recordAttempt: vi.fn(async () => {}),
   upsertSourceStatus: vi.fn(async () => ({})),
+  sweptParts: vi.fn(async () => ({})),
 }));
 
 const secret = "fixture-subscription-7f02";
@@ -44,7 +45,7 @@ const failure = (marker = "upstream failed") => {
   error.stack = `private stack ${secret}`;
   return error;
 };
-// Status writes are mocked. Only the transaction identity check reaches SQL.
+// The source status is mocked. Only the transaction identity check reaches SQL.
 function transaction(parts: TemplateStringsArray) {
   expect(parts[0]).toContain("pg_current_xact_id_if_assigned()");
   return [{ xid: null, pid: 1 }];
