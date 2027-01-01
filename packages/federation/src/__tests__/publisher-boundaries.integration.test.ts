@@ -168,18 +168,22 @@ function afterSnapshot(effect: () => Promise<unknown>) {
 }
 
 it.each(["current", "events", "checks"])(
-  "discards a prepared %s response on erasure",
+  "has the permit withhold a %s answer whose record is erased while it is made",
   async (kind) => {
     await write();
     await exchange.ask([history]);
     await exchange.walk(EVENTS);
+    // As the service does: taken before the read, asked once the answer is signed.
+    const permit = await publicationPermit(a.sql);
+    expect(await permit.valid()).toBe(true);
     const ran = afterSnapshot(erase);
-    if (kind === "current") expect((await exchange.fetchPage(EVENTS)).answer.ok).toBe(false);
-    if (kind === "events")
-      expect((await readEvents(exchange.publisher, B, await eventRequest())).ok).toBe(false);
-    if (kind === "checks")
-      expect((await exchange.check()).answer.results[0]?.status).not.toBe("unchanged");
+    if (kind === "current") await exchange.fetchPage(EVENTS);
+    if (kind === "events") await readEvents(exchange.publisher, B, await eventRequest());
+    if (kind === "checks") await exchange.check();
     expect(ran()).toBe(true);
+    expect(await permit.valid()).toBe(false);
+    // The next answer is made without it.
+    expect(await (await publicationPermit(a.sql)).valid()).toBe(true);
   },
 );
 

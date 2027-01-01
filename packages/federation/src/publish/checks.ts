@@ -154,19 +154,6 @@ export async function readChecks(
     checkedAt: at,
     results: results.map((result, i) => {
       const now = after[i];
-      if (
-        now?.ok &&
-        resolved[i]?.ok &&
-        now.source.restrictedRevision !== resolved[i].source.restrictedRevision
-      ) {
-        return {
-          grant: result.grant,
-          status: "stale",
-          reason: "generation",
-          controls: true,
-          events: false,
-        };
-      }
       if (now === undefined || now.ok || resolved[i]?.ok !== true) return result;
       return {
         grant: result.grant,

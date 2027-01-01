@@ -960,6 +960,61 @@ it("names what it holds in every request for grants, whatever became of the last
   ]);
 });
 
+it.each(["/peer/checks", "/peer/current", "/peer/events"])(
+  "has the peer ask again, and hide nothing else, when a record is erased while %s is answered",
+  async (path) => {
+    const wanted = [{ selection: { source: EVENTS, coverage: { situation: "events" as const } } }];
+    const pull = await b.settle(A, b.pull(A, wanted));
+    const visible = async () =>
+      (
+        await b.sql<{ id: string }[]>`
+          SELECT id FROM conditions.peer_situations(${clock.now()}) ORDER BY id`
+      ).map((row) => row.id.split(":").at(-1));
+    expect(await visible()).toEqual(["erased", "stays"]);
+    ahead += CHECK_SEC;
+    await poll(a, EVENTS, clock.now(), {
+      situations: ["stays", "erased", "new"].map((name) => situationDraft(name)),
+    });
+    // The erasure commits between the snapshot an answer is made from and its signature.
+    const begin = a.sql.begin;
+    let armed = false;
+    a.sql.begin = (async (...args: unknown[]) => {
+      const made = await (begin as (...args: unknown[]) => Promise<unknown>).apply(a.sql, args);
+      if (armed && String(args[0]).includes("read only")) {
+        armed = false;
+        await eraseRecord(
+          a.sql,
+          { class: "situation", id: situationDraft("erased").id },
+          { registry, instanceId: A, now: clock.now() },
+        );
+      }
+      return made;
+    }) as typeof begin;
+    const send = pull.deps.fetchImpl;
+    let first = true;
+    pull.deps.fetchImpl = async (input, init) => {
+      if (first && String(input).endsWith(path)) {
+        first = false;
+        armed = true;
+      }
+      return send(input, init);
+    };
+    asked.length = 0;
+    net.seen.length = 0;
+    await pull.round(known());
+    a.sql.begin = begin;
+    expect(asked.filter((e) => e.path === path)[0]).toEqual({ path, status: 503 });
+    expect(await visible()).toContain("stays");
+    // The next check tells of it, as of any erasure.
+    ahead += CHECK_SEC;
+    await b.settle(A, pull);
+    expect(await visible()).toEqual(["new", "stays"]);
+    // Nothing was asked for anew, and only what changed was read.
+    expect(asked.some((e) => e.path === "/peer/grants")).toBe(false);
+    expect(net.seen.some(({ body }) => body.includes('"baseVersion":null'))).toBe(false);
+  },
+);
+
 it("takes over nothing while the instance is held, and asks for all of it again", async () => {
   const both = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
   const pull = b.pull(A, both);

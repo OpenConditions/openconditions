@@ -112,7 +112,6 @@ export interface PublishedSource {
   repairFloor: number;
   eventFloor: number;
   eventFloors: Partial<Record<RecordClass, EventPosition>>;
-  restrictedRevision: string;
   journalled: RevisionedClass[];
   eventsSince: Partial<Record<RevisionedClass, number>>;
   /** What is stored of it is not yet what its publisher says now: its rights or who speaks for it changed, or it was restored. */
@@ -154,7 +153,6 @@ interface SourceRow extends SourceTerms {
   policy_generation: string | null;
   event_generation: string | null;
   authority_generation: number | null;
-  restricted_revision: string;
   journalled: RevisionedClass[];
   events_since: Partial<Record<RevisionedClass, number>> | null;
   pending: boolean | null;
@@ -191,7 +189,6 @@ export async function loadPublishedSources(
            p.repair_floor::text AS repair_floor, p.event_floor::text AS event_floor,
            p.event_floors, s.policy_generation, p.event_generation,
            (SELECT generation FROM conditions.source_authority WHERE source_id = q.id) AS authority_generation,
-           COALESCE((SELECT restricted_revision FROM conditions.instance_state), 0)::text AS restricted_revision,
            ARRAY(SELECT DISTINCT record_class FROM conditions.event_publication
                   WHERE source_id IN ('*', q.id)) AS journalled,
            p.events_since, (p.pending OR s.pending_removal IS NOT NULL) AS pending,
@@ -253,7 +250,6 @@ function sourceOf(row: SourceRow): PublishedSource {
     repairFloor: Number(row.repair_floor ?? 0),
     eventFloor: Number(row.event_floor ?? 0),
     eventFloors: row.event_floors ?? {},
-    restrictedRevision: row.restricted_revision,
     journalled: row.journalled,
     eventsSince: row.events_since ?? {},
     rebuilding:
@@ -759,7 +755,8 @@ export type Answered<T> = { ok: true; value: T } | { ok: false; refusal: GrantRe
 /**
  * Makes an answer under a grant from one snapshot, and lets it go only if the
  * grant still stands once it is made: a denial committed while a page was
- * read or serialized withholds it, however long that took.
+ * read or serialized withholds it, however long that took. What else may not
+ * leave any more, an erased record among it, is for `publicationPermit` to see.
  */
 export async function answerUnder<T>(
   ctx: PublisherContext,
@@ -770,25 +767,19 @@ export async function answerUnder<T>(
     held: { grant: GrantRow; source: PublishedSource; head: Envelope },
   ) => Promise<Answered<T>>,
 ): Promise<Answered<T>> {
-  let revision: string | undefined;
   const made = (await ctx.sql.begin("isolation level repeatable read read only", async (tx) => {
     await tx`SET LOCAL statement_timeout = '5s'`;
     const resolved = await resolveGrant(tx, ctx, audience, ref);
     const head = await envelope(tx, ctx, audience);
     if (!resolved.ok) return { ok: false, refusal: refusal(head, ref.grant, resolved) };
-    revision = resolved.source.restrictedRevision;
     return read(tx, { ...resolved, head });
   })) as Answered<T>;
   if (!made.ok) return made;
   const after = await resolveGrant(ctx.sql, ctx, audience, ref);
-  if (after.ok && revision === after.source.restrictedRevision) return made;
+  if (after.ok) return made;
   return {
     ok: false,
-    refusal: refusal(
-      await envelope(ctx.sql, ctx, audience),
-      ref.grant,
-      after.ok ? { status: "stale", reason: "generation" } : after,
-    ),
+    refusal: refusal(await envelope(ctx.sql, ctx, audience), ref.grant, after),
   };
 }
 
