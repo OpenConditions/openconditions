@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseIbi511, parseIbi511Conditions } from "../ibi511.js";
+import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 
 const SRC: SourceDescriptor = {
@@ -151,8 +152,37 @@ describe("parseIbi511 — Ontario construction projects", () => {
   it("reads the epoch-seconds validity window and update time", () => {
     const [ev] = parseIbi511([RECORD], CONSTRUCTION_SRC);
     expect(ev!.validFrom).toBe(new Date(1652241600 * 1000).toISOString());
-    expect(ev!.validTo).toBe(new Date(1782792000 * 1000).toISOString());
+    expect(ev!.validTo).toBeNull();
+    expect(ev!.situation?.estimatedEnd).toBe(new Date(1782792000 * 1000).toISOString());
     expect(ev!.dataUpdatedAt).toBe(new Date(1784846059 * 1000).toISOString());
+  });
+
+  it("ends a project at its planned end only until the publisher updates it past that", () => {
+    const validity = (over: Partial<typeof RECORD>) => {
+      const events = parseIbi511([{ ...RECORD, ...over }], CONSTRUCTION_SRC);
+      const [draft] = situationDrafts(events, { source: CONSTRUCTION_SRC });
+      return draft!["validity"];
+    };
+    const start = "2022-05-11T04:00:00.000Z";
+    const planned = "2026-06-30T04:00:00.000Z";
+    // Updated on 23 July and still listed, so the works outlast the plan.
+    expect(validity({})).toEqual({ status: "active", start, estimatedEnd: planned });
+    expect(validity({ LastUpdated: 1782705600 })).toEqual({
+      status: "active",
+      start,
+      end: planned,
+    });
+  });
+
+  it("states no direction where the platform says there is none to state", () => {
+    const direction = (DirectionOfTravel: string) => {
+      const events = parseIbi511([{ ...RECORD, DirectionOfTravel }], CONSTRUCTION_SRC);
+      const [draft] = situationDrafts(events, { source: CONSTRUCTION_SRC });
+      return (draft!["location"] as { direction?: object }).direction;
+    };
+    for (const none of ["N/A", "None", "Unknown"]) expect(direction(none), none).toBeUndefined();
+    expect(direction("Both Directions")).toMatchObject({ value: "both" });
+    expect(direction("Northbound")).toMatchObject({ compass: "N" });
   });
 
   it("keeps the construction-only recurrence fields in sourceRaw", () => {
