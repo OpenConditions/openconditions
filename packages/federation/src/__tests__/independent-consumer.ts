@@ -17,7 +17,7 @@ const PROTOCOL = "0.4";
 const WEEK_MS = 7 * 86_400_000;
 /**
  * History goes by the instant each change was journalled, however often its
- * grant is renewed. The period is the one in docs/federation-onboarding.md.
+ * grant is renewed or the event is read again.
  */
 const HISTORY_MS = 37 * 86_400_000;
 /** Every instance has a source of this name, so its records are named after the instance. */
@@ -237,6 +237,11 @@ const key = (cls: string, at: number) => `${cls} ${at}`;
 const ms = (instant: string) => Date.parse(instant);
 const later = (a: At, b: At) =>
   a.version > b.version || (a.version === b.version && a.ordinal > b.ordinal);
+/** The position just before one: nothing lies between the two. */
+const before = (at: At): At =>
+  at.ordinal > 0
+    ? { version: at.version, ordinal: at.ordinal - 1 }
+    : { version: at.version - 1, ordinal: 2147483647 };
 const same = (a?: At | null, b?: At | null) =>
   a?.version === b?.version && a?.ordinal === b?.ordinal;
 
@@ -512,7 +517,7 @@ export class Subscriber {
         this.#happened(request, answer, now);
         return;
       case "ControlsPage":
-        this.#erase(request, answer);
+        this.#erase(request, answer, now);
         return;
       case "GrantRefusal": {
         const g = this.#byId(answer["grant"]);
@@ -836,7 +841,7 @@ export class Subscriber {
     this.#belongs(record["id"], cls, g);
     this.#own(record);
     if (
-      this.#suppressed(g, place, record["id"], record) ||
+      this.#suppressed(g, place, record["id"], now, record) ||
       (g.ended.get(place) ?? -1) >= item["version"] ||
       (g.records.get(place)?.version ?? -1) > item["version"]
     )
@@ -912,18 +917,26 @@ export class Subscriber {
       must(event["record"] === undefined || event["record"].id === event["id"], "another record");
       if (event["record"]) this.#own(event["record"]);
     }
-    const events = (page["events"] as Json[]).filter(
-      (event) =>
-        !this.#suppressed(g, key(event["class"], event["position"]), event["id"], event["record"]),
+    const events: Json[] = [];
+    const naming: Json[] = [];
+    for (const event of page["events"] as Json[]) {
+      const place = key(event["class"], event["position"]);
+      if (!this.#suppressed(g, place, event["id"], now, event["record"])) events.push(event);
+      else if (!this.#gone(event["id"], event["record"])) naming.push(event);
+    }
+    // The page speaks for every single event of its stretch. One still kept out stays a gap.
+    const noted = g.gaps.filter((gap) => naming.some((event) => same(gap["through"], event["at"])));
+    g.gaps = g.gaps.filter(
+      (gap) =>
+        noted.includes(gap) ||
+        !same(gap["after"], before(gap["through"])) ||
+        later(after ?? { version: 0, ordinal: 0 }, gap["after"]) ||
+        later(gap["through"], page["through"]),
     );
-    // Written before an erasure the page still names what was erased. What it says of any
-    // other record is said again without it, so the position cannot move past it.
-    if (
-      (page["events"] as Json[]).some(
-        (event) => !events.includes(event) && !this.#erased.has(event["id"]),
-      )
-    )
-      return;
+    // Written before an erasure, a page can still name what was erased. Ask once more for what
+    // it says of any other record. What comes back as it was is left out for good.
+    const again = naming.filter((event) => !noted.some((gap) => same(gap["through"], event["at"])));
+    for (const event of again) this.#missed(g, event["at"], event["class"]);
     for (const event of events) {
       this.#arrived([g.epoch, event["at"]], now);
       if (g.events.some((held) => same(held.at, event["at"]))) continue;
@@ -939,21 +952,25 @@ export class Subscriber {
       });
     }
     for (const gap of page["gaps"]) {
-      if (
-        !g.gaps.some(
-          (old) =>
-            old["reason"] === gap.reason &&
-            old["class"] === gap.class &&
-            same(old["after"], gap.after),
-        )
-      ) {
-        g.gaps.push(structuredClone(gap));
-      }
+      const held = g.gaps.find(
+        (old) =>
+          old["reason"] === gap.reason &&
+          old["class"] === gap.class &&
+          same(old["after"], gap.after),
+      );
+      if (held === undefined) g.gaps.push(structuredClone(gap));
+      else if (later(gap.through, held["through"])) held["through"] = gap.through;
     }
-    g.eventsTo = page["through"];
+    g.eventsTo = again[0] ? before(again[0]["at"]) : page["through"];
   }
 
-  #erase(request: Json, page: Json): void {
+  /** An event that is still this subscriber's, and has to be told again without a reference. */
+  #missed(g: Grant, at: At, cls: string): void {
+    if (!g.gaps.some((gap) => gap["reason"] === "refused" && same(gap["through"], at)))
+      g.gaps.push({ reason: "refused", class: cls, after: before(at), through: at });
+  }
+
+  #erase(request: Json, page: Json, now: string): void {
     const asked = this.#byId(request["grant"]);
     if (asked === undefined || this.#issued.get(request)?.controls !== asked.controlRevision)
       return;
@@ -969,7 +986,7 @@ export class Subscriber {
     }
     must(!last || !later(last, page["through"]), "control cursor went backwards");
     for (const control of page["controls"] as Json[])
-      this.#eraseAt(asked, control["class"], control["position"]);
+      this.#eraseAt(asked, control["class"], control["position"], now);
     asked.controlsTo = page["through"];
     asked.controls = page["more"] ? "drain" : "clear";
     asked.controlRevision++;
@@ -979,15 +996,16 @@ export class Subscriber {
     return JSON.stringify([g.selection["source"], g.epoch, place]);
   }
 
-  #suppressed(g: Grant, place: string, id: string, record?: Json) {
+  #suppressed(g: Grant, place: string, id: string, now: string, record?: Json) {
     if (this.#erasedPlaces.has(this.#position(g, place)) && !this.#erased.has(id)) {
       this.#erased.add(id);
-      this.#purge();
+      this.#purge(now);
     }
     return this.#mentionsErased(id, record);
   }
 
-  #mentionsErased(id: string, record?: Json) {
+  /** Whether it went with an erased record: as that one, of it, or derived from it. */
+  #gone(id: string, record?: Json) {
     const subject = record?.["subject"];
     const names = [
       id,
@@ -995,13 +1013,20 @@ export class Subscriber {
       subject?.situationId,
       subject?.id,
       ...(record?.["provenance"]?.derivedFrom?.records ?? []).map((r: Json) => r["id"]),
-      ...(record?.["relations"] ?? []).map((r: Json) => r["ref"]?.id),
     ];
     return names.some((name) => this.#erased.has(name));
   }
 
+  /** A signed body cannot be redacted, so one that only refers to an erased record goes too. */
+  #mentionsErased(id: string, record?: Json) {
+    return (
+      this.#gone(id, record) ||
+      (record?.["relations"] ?? []).some((r: Json) => this.#erased.has(r["ref"]?.id))
+    );
+  }
+
   /** Both channels erase the same position. Only a control page advances controlsTo. */
-  #eraseAt(source: Grant, cls: string, at: number) {
+  #eraseAt(source: Grant, cls: string, at: number, now: string) {
     const place = key(cls, at);
     const position = this.#position(source, place);
     if (this.#erasedPlaces.has(position)) return;
@@ -1026,18 +1051,24 @@ export class Subscriber {
         g.events = kept;
       }
     }
-    this.#purge();
+    this.#purge(now);
   }
 
-  #purge() {
+  #purge(now: string) {
     for (const g of this.grants.values()) {
       for (const [where, { record }] of g.records) {
         if (this.#mentionsErased(record["id"], record)) g.records.delete(where);
       }
       const events = g.events.filter((e) => !this.#mentionsErased(e.id, e.record));
-      // A signed body cannot be redacted. Where it was another record's, only the
-      // publisher can say that event again without the reference.
-      if (g.events.some((e) => !events.includes(e) && !this.#erased.has(e.id))) delete g.eventsTo;
+      // Another record's event is still this subscriber's. Its publisher keeps it at its place
+      // without the reference, so it is a gap until it is read again from just before it.
+      const naming = g.events
+        .filter((e) => !events.includes(e) && !this.#gone(e.id, e.record))
+        .filter((e) => ms(e.journalledAt) >= ms(now) - HISTORY_MS)
+        .sort((x, y) => (later(x.at, y.at) ? 1 : -1));
+      for (const e of naming) this.#missed(g, e.at, e.place.split(" ")[0] as string);
+      const first = naming[0] && before(naming[0].at);
+      if (first && g.eventsTo && later(g.eventsTo, first)) g.eventsTo = first;
       g.events = events;
     }
   }
@@ -1051,18 +1082,20 @@ export class Subscriber {
         if (g.selection["source"] !== entry["sourceId"] || g.epoch !== entry["sourceEpoch"])
           continue;
         if (operation === "erase") {
-          this.#eraseAt(g, cls, position);
+          this.#eraseAt(g, cls, position, now);
           break;
         }
-        if (g.controls !== "clear" || g.state === "ended" || g.until <= ms(now)) continue;
-        if (
-          g.selection["coverage"][cls] === undefined ||
-          version <= Math.max(g.baseVersion ?? 0, g.walk?.startVersion ?? 0)
-        )
+        if (g.state === "ended" || g.until <= ms(now)) continue;
+        if (g.selection["coverage"][cls] === undefined) continue;
+        const ends = operation === "exit" || operation === "delete" || !this.#covers(g, record);
+        // An end can name nothing that an erasure forbids, and is not sent again once it was
+        // acknowledged. It waits for no erasure, and for no walk that has not finished.
+        if (!ends && g.controls !== "clear") continue;
+        if (version <= Math.max(g.baseVersion ?? 0, ends ? 0 : (g.walk?.startVersion ?? 0)))
           continue;
         const place = key(cls, position);
         const held = g.records.get(place);
-        if (operation === "exit" || operation === "delete" || !this.#covers(g, record)) {
+        if (ends) {
           const through = operation === "exit" ? version - 1 : version;
           if (operation === "exit") g.received = Math.max(version, g.received ?? 0);
           g.ended.set(place, Math.max(through, g.ended.get(place) ?? 0));

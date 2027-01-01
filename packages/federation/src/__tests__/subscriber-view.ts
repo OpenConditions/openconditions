@@ -104,7 +104,7 @@ function shownOf(expected: ExpectedRecord, shown: Json, name: string): string[] 
 }
 
 const gapName = (gap: Json) =>
-  `gap ${gap["reason"]} ${gap["class"] ?? ""} after ${said(gap["after"])}`;
+  `gap ${gap["reason"]} ${gap["class"] ?? ""} after ${gap["after"].version}.${gap["after"].ordinal}`;
 
 /** Where the two differ, in words; nothing when they agree. */
 export function differences(expected: Expected, seen: Seen): string[] {

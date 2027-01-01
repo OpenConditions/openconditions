@@ -240,6 +240,22 @@ const erase = (local: string) =>
     { class: "situation", id: `oc:situation:${EVENTS}:${local}` },
     { registry, instanceId: A, now: clock.advance(1) },
   );
+/** Entries of the publisher's journal, as a webhook pushes them. */
+const entries = async (operation: string, ...names: string[]): Promise<Rec> => {
+  const rows = await a.sql<Rec[]>`
+    SELECT o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch", o.version::int AS version,
+           o.ordinal, o.position::int AS position, o.operation, o.record_class AS "recordClass",
+           o.record_id AS "recordId", o.snapshot AS record, o.tombstone_reason AS reason
+      FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
+     WHERE o.operation = ${operation}
+       AND o.record_id = ANY(${names.map((name) => `oc:situation:${EVENTS}:${name}`)}::text[])
+     ORDER BY o.version, o.ordinal`;
+  expect(rows).toHaveLength(names.length);
+  const orderedItems = rows.map((row) =>
+    Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)),
+  );
+  return { orderedItems: JSON.parse(JSON.stringify(orderedItems)) as Rec[] };
+};
 const local = (id: string) => id.split(":").at(-1);
 const historyOf = (client: Subscriber) =>
   client.events(clock.now).map((e) => [e.operation, local(e.id)]);
@@ -591,7 +607,7 @@ it("drops a page of history that an erasure overtook and reads on from the last 
 
 it("recovers the events of others that named an erased record, as a new reader is told them", async () => {
   const selection: Selection = { source: EVENTS, coverage: { situation: "events" } };
-  const { client, exchange, ask, page, events } = pair([selection]);
+  const { client, exchange, ask, check, page, controls, events } = pair([selection]);
   const relations = [
     { relation: "related", ref: { class: "situation", id: `oc:situation:${EVENTS}:base` } },
   ];
@@ -614,8 +630,14 @@ it("recovers the events of others that named an erased record, as a new reader i
   expect(historyOf(client)).toHaveLength(whole.length);
 
   await erase("base");
-  // How many rounds the receiver takes, and how it marks what it has to read again, is its own affair.
-  for (let i = 0; i < 4; i += 1) await exchange.round();
+  await check("an erasure is waiting");
+  await controls("what it was");
+  // Only the end names nothing. Each of the two creations is a gap of its own until it is told again.
+  expect(historyOf(client)).toEqual([["delete", "ended"]]);
+  expect(client.gaps(clock.now).map((gap) => gap["reason"])).toEqual(["refused", "refused"]);
+  await page("the one that is left, without the reference", selection);
+  await events("the same history without it");
+  expect(client.gaps(clock.now)).toEqual([]);
   // A third reader, with nothing but what the publisher says now, sets what is expected.
   const fresh = new Subscriber(B, A, [selection], () => crypto.randomUUID());
   const read = async (reader: Subscriber) => {
@@ -638,15 +660,53 @@ it("recovers the events of others that named an erased record, as a new reader i
       ["delete", "ended"],
     ]),
   );
-  await b.setClock(clock.now);
   const seen = await seenBy(b, clock.now);
   expect(JSON.stringify(seen)).not.toContain(":base");
   const contents = ({ events }: { events: { receivedAt: unknown }[] }) =>
     events.map(({ receivedAt: _receivedAt, ...event }) => event);
-  // Either every surviving event is back, or a gap says that it is not.
-  if (seen.gaps.length === 0)
-    expect(contents(seen)).toEqual(contents(expectedOf(fresh, clock.now)));
-  else expect(seen.gaps.length).toBeGreaterThan(fresh.gaps(clock.now).length);
+  expect(contents(seen)).toEqual(contents(expectedOf(fresh, clock.now)));
+  expect(seen.gaps).toEqual(fresh.gaps(clock.now));
+});
+
+it("takes a pushed end at once while erasures or a walk are still to be read", async () => {
+  const selection: Selection = { source: EVENTS, coverage: { situation: "events" } };
+  const { client, ask, check, page, controls, push } = pair([selection]);
+  const names = ["one", "two", "three", "four"];
+  const some = (...wanted: string[]) => wanted.map((name) => closure(name, START));
+  const shown = () => client.holds(clock.now).map((r) => r.says);
+  await report(...some(...names));
+  await ask("four situations");
+  await page("all of them", selection);
+
+  // An erasure is announced and not read yet. Meanwhile one ends and another begins.
+  await erase("one");
+  await check("an erasure is waiting");
+  clock.advance(5);
+  await report(...some("two", "three", "five"));
+  await push("a beginning waits for it", await entries("create", "five"));
+  expect(shown()).toEqual(["four", "one", "three", "two"]);
+  await push("an end does not", await entries("delete", "four"));
+  expect(shown()).toEqual(["one", "three", "two"]);
+  await push("nor does a delayed creation undo it", await entries("create", "four"));
+  await controls("the erasure");
+  await push("still not", await entries("create", "four"));
+  expect(shown()).toEqual(["three", "two"]);
+
+  await page("the one that had to wait", selection);
+  expect(shown()).toEqual(["five", "three", "two"]);
+
+  // A walk begins after the next end and has not come to it. It may have to wait a while yet.
+  clock.advance(5);
+  const changed = (name: string) =>
+    closure(name, START, { headline: [{ lang: "en", text: `${name}, changed` }] });
+  await report(changed("two"), changed("three"));
+  await page("the first page", selection, undefined, { items: 1, more: true });
+  expect(shown()).toEqual(["five", "three", "two, changed"]);
+  await push("the end that it will cover", await entries("delete", "five"));
+  expect(shown()).toEqual(["three", "two, changed"]);
+  await page("the rest", selection);
+  expect(shown()).toEqual(["three, changed", "two, changed"]);
+  await check("nothing is left to read");
 });
 
 it("holds shapes of every kind against the area, in a page stated whole and in a push", async () => {
@@ -727,16 +787,7 @@ it("holds shapes of every kind against the area, in a page stated whole and in a
   // Two at once by push: the one that only surrounds the area with its box is not taken.
   clock.advance(60);
   await report(...drafts({ ...gone, outside: around, inside: through }));
-  const rows = await a.sql<Rec[]>`
-    SELECT o.source_id AS "sourceId", p.epoch::text AS "sourceEpoch", o.version::int AS version,
-           o.ordinal, o.position::int AS position, o.operation, o.record_class AS "recordClass",
-           o.record_id AS "recordId", o.snapshot AS record
-      FROM conditions.federation_outbox o JOIN conditions.source_publication p USING (source_id)
-     WHERE o.operation = 'create'
-       AND o.record_id = ANY(${["outside", "inside"].map((name) => `oc:situation:${EVENTS}:${name}`)}::text[])
-     ORDER BY o.version, o.ordinal`;
-  expect(rows).toHaveLength(2);
-  await push("two new lines", { orderedItems: JSON.parse(JSON.stringify(rows)) as Rec[] });
+  await push("two new lines", await entries("create", "outside", "inside"));
   expect(names()).toEqual(["edge", "inside"]);
   await check("the push is ahead of the base");
   await page("the same by a page", selection);

@@ -152,7 +152,8 @@ function talk(source: string, over: Json = {}) {
         at(now),
       );
     },
-    quiet(now: number) {
+    /** A check that finds the source as it was, and may say that an erasure is to be read. */
+    quiet(now: number, controls = false) {
       const request = subscriber.check();
       subscriber.take(
         request,
@@ -162,6 +163,7 @@ function talk(source: string, over: Json = {}) {
           results: request["checks"].map((check: Json) => ({
             grant: check["grant"],
             status: "unchanged",
+            controls,
             evidence: source === "crowd" ? null : evidence(at(now + 3600)),
           })),
         },
@@ -304,11 +306,18 @@ describe("an erased record that others name", () => {
     return talking;
   }
 
+  const gaps = (subscriber: Subscriber, now: number) =>
+    subscriber.gaps(at(now)).map((g) => [g["reason"], g["class"], g["after"], g["through"]]);
+  const LAST = 2147483647;
+  const lost = [["refused", "situation", { version: 2, ordinal: 0 }, { version: 2, ordinal: 1 }]];
+
   it("asks again for the history that named it, and ends with what a new reader is told", () => {
     const { subscriber, erase, events } = caughtUp();
     erase(1, 4, 10);
     expect(names(subscriber, 11)).toEqual([[3, "delete", "other"]]);
-    expect(subscriber.askForEvents(ROADS)["after"]).toBeUndefined();
+    // Its end names nothing. The event before it is a gap until it is told again.
+    expect(gaps(subscriber, 11)).toEqual(lost);
+    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 2, ordinal: 0 });
     events([event(2, 2, without), ending(3, 2, without)], 4, 20);
     const fresh = talk(ROADS);
     fresh.grant(0);
@@ -318,6 +327,7 @@ describe("an erased record that others name", () => {
       one.events(at(21)).map(({ receivedAt: _receivedAt, ...rest }) => rest);
     expect(told(subscriber)).toEqual(told(fresh.subscriber));
     expect(JSON.stringify(told(subscriber))).not.toContain("erased");
+    expect(gaps(subscriber, 21)).toEqual([]);
   });
 
   it("does not move past an event whose page was written before the erasure", () => {
@@ -330,11 +340,40 @@ describe("an erased record that others name", () => {
     );
     events([event(1, 1, erased)], 1, 0);
     erase(1, 3, 10);
-    events([event(2, 2, naming)], 2, 11);
-    expect(names(subscriber, 12)).toEqual([]);
-    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 1, ordinal: 2147483647 });
-    events([event(2, 2, without)], 3, 13);
-    expect(names(subscriber, 14)).toEqual([[2, "create", "other"]]);
+    // A page from before the erasure. What else it says is taken.
+    const third = situation(ROADS, "third");
+    events([event(2, 2, naming), event(3, 3, third)], 3, 11);
+    expect(names(subscriber, 12)).toEqual([[3, "create", "third"]]);
+    expect(gaps(subscriber, 12)).toEqual(lost);
+    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 2, ordinal: 0 });
+    events([event(2, 2, without), event(3, 3, third)], 3, 13);
+    expect(names(subscriber, 14)).toEqual([
+      [2, "create", "other"],
+      [3, "create", "third"],
+    ]);
+    expect(gaps(subscriber, 14)).toEqual([]);
+  });
+
+  it("leaves a gap and reads on when the event names it a second time", () => {
+    const { subscriber, erase, events } = caughtUp();
+    erase(1, 4, 10);
+    events([event(2, 2, naming), ending(3, 2, naming)], 4, 20);
+    expect(names(subscriber, 21)).toEqual([[3, "delete", "other"]]);
+    expect(gaps(subscriber, 21)).toEqual(lost);
+    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 4, ordinal: LAST });
+  });
+
+  it("does not go back for what is past its own history", () => {
+    const { subscriber, erase, grant, quiet } = caughtUp();
+    for (let day = 3; day <= 36; day += 3) {
+      grant(day * DAY);
+      quiet(day * DAY);
+    }
+    grant(38 * DAY);
+    quiet(38 * DAY);
+    erase(1, 4, 38 * DAY);
+    expect(subscriber.gaps(at(38 * DAY))).toEqual([]);
+    expect(subscriber.askForEvents(ROADS)["after"]).toEqual({ version: 3, ordinal: LAST });
   });
 
   it("keeps its place when nothing else named it", () => {
@@ -348,6 +387,82 @@ describe("an erased record that others name", () => {
       version: 2,
       ordinal: 2147483647,
     });
+  });
+});
+
+describe("a push that arrives while something is still to be read", () => {
+  const [one, two, three] = ["one", "two", "three"].map((name) => situation(ROADS, name)) as [
+    Json,
+    Json,
+    Json,
+  ];
+  const item = (place: number, version: number, record: Json) => ({ at: place, version, record });
+  const entry = (operation: string, position: number, version: number, record: Json): Json => ({
+    orderedItems: [
+      {
+        operation,
+        sourceId: ROADS,
+        sourceEpoch: uuid(3),
+        recordClass: "situation",
+        recordId: record["id"],
+        position,
+        version,
+        ...(operation === "create" || operation === "update" ? { record } : {}),
+      },
+    ],
+  });
+  const headlines = (subscriber: Subscriber, now: number) =>
+    subscriber.holds(at(now)).map((r) => r.says);
+  function reading() {
+    const talking = talk(ROADS);
+    talking.grant(0);
+    const items = [item(1, 1, one), item(2, 1, two), item(3, 1, three)];
+    talking.page({ intervals: [{ through: 3, items }] }, 0);
+    return talking;
+  }
+
+  it.each(["delete", "exit"])(
+    "takes a %s at once while erasures wait, and no record",
+    (operation) => {
+      const { subscriber, quiet, erase, page } = reading();
+      quiet(10, true);
+      subscriber.pushed(entry(operation, 2, 2, two), at(10));
+      subscriber.pushed(entry("create", 9, 3, situation(ROADS, "new")), at(10));
+      expect(headlines(subscriber, 11)).toEqual(["one", "three"]);
+      erase(1, 3, 12);
+      expect(headlines(subscriber, 13)).toEqual(["three"]);
+      // An older creation that was still on its way does not bring it back.
+      subscriber.pushed(entry("create", 2, operation === "exit" ? 1 : 2, two), at(13));
+      expect(headlines(subscriber, 13)).toEqual(["three"]);
+      page({ version: 3, intervals: [{ mode: "changes", through: 3, ends: [1, 2] }] }, 14);
+      expect(headlines(subscriber, 15)).toEqual(["three"]);
+    },
+  );
+
+  it("takes an end that only a running walk would cover, and no record of it", () => {
+    const { subscriber, page } = reading();
+    // The walk began at version 2, which ended the third and changed the first.
+    const changed = { ...one, headline: [{ lang: "en", text: "one, changed" }] };
+    page(
+      {
+        version: 2,
+        next: "b",
+        intervals: [{ mode: "changes", through: 1, items: [item(1, 2, changed)] }],
+      },
+      10,
+    );
+    expect(headlines(subscriber, 11)).toEqual(["one, changed", "three", "two"]);
+    subscriber.pushed(entry("delete", 3, 2, three), at(11));
+    subscriber.pushed(entry("create", 9, 2, situation(ROADS, "new")), at(11));
+    expect(headlines(subscriber, 11)).toEqual(["one, changed", "two"]);
+    page({ version: 2, intervals: [{ mode: "changes", after: 1, through: 9, ends: [3] }] }, 12);
+    expect(headlines(subscriber, 13)).toEqual(["one, changed", "two"]);
+  });
+
+  it("leaves an end alone that the last finished walk covered", () => {
+    const { subscriber } = reading();
+    subscriber.pushed(entry("delete", 2, 1, two), at(10));
+    expect(headlines(subscriber, 11)).toEqual(["one", "three", "two"]);
   });
 });
 
