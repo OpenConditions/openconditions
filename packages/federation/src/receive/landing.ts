@@ -564,6 +564,8 @@ async function finishWalk(
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, state.evidence, true);
+  // A known change still needs reading before a handover or a scheduling decision.
+  if (overlap !== null) return;
   if (held.source_id !== CROWD_SOURCE_ID) {
     await settleAuthority(tx, held.source_id, state.receivedAt);
   }

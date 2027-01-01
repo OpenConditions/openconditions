@@ -637,8 +637,10 @@ export class PeerPull {
     if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
     const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
-    if (!(await this.#schedule(ctx, done))) return false;
-    return Object.keys(done?.missing ?? {}).length > 0 || done?.walk != null;
+    // Resolve known changes and missing positions before scheduling another quiet check.
+    if (done?.walk != null || Object.keys(done?.missing ?? {}).length > 0) return true;
+    await this.#schedule(ctx, done);
+    return false;
   }
 
   async #events(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {

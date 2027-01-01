@@ -164,6 +164,11 @@ async function landEntry(
       // version can still be stated under a wider current grant.
       const through = entry.operation === "exit" ? version - 1 : version;
       await markEnded(tx, held.ref, cls, [{ at: position, version: through }]);
+      if (entry.operation === "exit" && version > held.received_version) {
+        // The replacement did not come with the exit. Even an empty check
+        // cannot settle whether it belongs to this grant at the new version.
+        await tx`UPDATE conditions.peer_grant SET received_version = ${version} WHERE ref = ${held.ref}`;
+      }
       if (item === undefined || item.version > through) return "unused";
       await tx`
         DELETE FROM conditions.peer_member

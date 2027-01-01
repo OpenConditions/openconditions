@@ -310,6 +310,9 @@ it("resolves a subscription exit independently for narrow and broad current gran
   expect(await push(earlier)).toMatchObject({ unused: 1 });
   expect(await held()).toEqual([]);
   expect(await alerts()).toEqual([]);
+  const check = checksRequest(exchange.receiver, A, await exchange.grants());
+  expect(check.checks.map((entry) => entry.base)).toEqual([undefined, undefined]);
+  expect((await exchange.check()).due).toMatchObject([{ walk: true }, { walk: true }]);
   await walkBoth();
   expect(await held()).toEqual([]);
   expect(await alerts()).toEqual([{ id: id("n1") }]);
