@@ -109,7 +109,6 @@ export class FeedJob {
   /** The bytes the last poll had no room for; 0 when that was not about its size. */
   #heldBytes = 0;
   #heldFor: HoldReason | undefined;
-  #qualificationHold: Hold | undefined;
   #ended = new AbortController();
   /** The answers last written to the volume, by their clocks and revisions; undefined before the first look. */
   #written: string | undefined;
@@ -156,7 +155,6 @@ export class FeedJob {
   adopt(feed: PermittedFeed, importers?: ImporterRunner): void {
     const before = this.#feed;
     this.#feed = feed;
-    this.#qualificationHold = undefined;
     this.#importers = importers ?? this.#importers;
     if (executionDigest(before) !== executionDigest(feed)) {
       forgetReferences(before.id);
@@ -225,7 +223,7 @@ export class FeedJob {
       }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
-    const held = this.#qualificationHold ?? this.#ctx.held?.(this.#heldBytes, this.feed);
+    const held = this.#ctx.held?.(this.#heldBytes, this.feed);
     if (held !== undefined) return this.#hold(feed, held);
     this.#heldTicks = 0;
     this.#heldBytes = 0;
@@ -258,11 +256,6 @@ export class FeedJob {
         this.#heldTicks = 1;
         this.#heldBytes = result.held.bytes;
         this.#heldFor = result.held.reason;
-        if (result.held.qualification && this.#feed === feed)
-          this.#qualificationHold = {
-            reason: result.held.reason,
-            message: result.error ?? "held: storage qualification",
-          };
       }
     } finally {
       // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
@@ -281,11 +274,7 @@ export class FeedJob {
 
   /** Whether it waited for room and there is enough now. */
   get hasRoomAgain(): boolean {
-    return (
-      this.waitsForRoom &&
-      !this.#qualificationHold &&
-      this.#ctx.held?.(this.#heldBytes, this.feed) === undefined
-    );
+    return this.waitsForRoom && this.#ctx.held?.(this.#heldBytes, this.feed) === undefined;
   }
 
   /** Says once for each reason that the feed stands still: a row for every tick would take the room that is missing. */

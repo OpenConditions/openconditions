@@ -99,7 +99,7 @@ export interface RunResult {
    * Set when there was no room for what the poll fetched, `bytes` of it if its size was
    * the reason: none of it is kept, and it is fetched again once there is.
    */
-  held?: { bytes: number; reason: HoldReason; qualification?: true };
+  held?: { bytes: number; reason: HoldReason };
   outcome?: SourcePollOutcome;
   activeEvents?: number;
   inserted?: number;
