@@ -398,14 +398,14 @@ test.each([false, true])(
       "cor-value": "CCB",
       processed_date_tm: "2026-11-08T01:26:00Z",
     });
-    at = "2026-11-08T01:30:00Z";
+    at = "2026-11-08T01:35:00Z";
     expect((await run()).error).toBeUndefined();
     expect((await temp())[0].result.value).toBe(0);
     const [restored] =
       await db.sql`SELECT series_id FROM conditions.observation_latest WHERE source_id=${isolated.id} AND property='weather.air_temperature'`;
     expect(restored!.series_id).toBe(initial!.series_id);
     currentStatus = structuredClone(status);
-    at = "2026-11-08T01:40:00Z";
+    at = "2026-11-08T01:45:00Z";
     expect((await run()).error).toBeUndefined();
     expect((await temp())[0].result.value).toBe(0);
     // Equal rank conflict is refused atomically across polls.
@@ -415,7 +415,7 @@ test.each([false, true])(
       processed_date_tm: "2026-11-08T01:26:00Z",
     });
     const before = deserialize(serialize(state));
-    at = "2026-11-08T01:45:00Z";
+    at = "2026-11-08T01:55:00Z";
     expect((await run()).error).toContain("ambiguous");
     expect(state).toEqual(before);
     expect((await temp())[0].result.value).toBe(0);
@@ -429,7 +429,7 @@ test.each([false, true])(
     });
     delete currentStatus.features[0].properties.rel_hum;
     delete currentStatus.features[0].properties["rel_hum-qa"];
-    at = "2026-11-08T01:50:00Z";
+    at = "2026-11-08T01:56:00Z";
     expect((await run()).error).toBeUndefined();
     expect((await temp())[0].result.value).toBe(3);
     expect(await latest()).toHaveLength(5);
