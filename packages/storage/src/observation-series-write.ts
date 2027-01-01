@@ -234,6 +234,7 @@ export async function writeSeries(
     sourceId,
     "observation_latest",
     [...expiryMoved].map(([key, expiresAt]) => ({ key, expiresAt })),
+    ctx.now,
   );
   lap("readings/restated");
 

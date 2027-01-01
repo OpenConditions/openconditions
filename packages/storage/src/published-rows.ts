@@ -168,15 +168,18 @@ export interface Deadline {
  * Moves the deadlines of rows whose content stands, in the column and in the
  * stored text alike. An earlier deadline takes something away, so it is a
  * change like any other; a later one only says the row holds for longer
- * (`deadline_version`).
+ * (`deadline_version`). A reading moved by a poll is dated by it (`now`): a fusion
+ * it is in lapses with it, and is refreshed for that as for a new one.
  */
 export async function moveDeadlines(
   publication: SourcePublication,
   sourceId: string,
   table: PublishedTable,
   deadlines: readonly Deadline[],
+  now?: string,
 ): Promise<void> {
   if (deadlines.length === 0) return;
+  const dated = table === "observation_latest" && now !== undefined;
   const [key, type, json] =
     table === "observation_latest" ? ["series_id", "bigint", "reading"] : ["id", "text", "record"];
   await publication.write(sourceId, async (version) => {
@@ -191,7 +194,7 @@ export async function moveDeadlines(
                 publication_version = CASE
                   WHEN COALESCE(n.expires_at, 'infinity') < COALESCE(r.expires_at, 'infinity')
                   THEN ${version} ELSE r.publication_version END,
-                deadline_version = ${version}
+                deadline_version = ${version}${dated ? ", updated_at = $3" : ""}
            FROM (SELECT x.key, x.expires_at::timestamptz AS expires_at, x.expires_at AS expires_text
                    FROM jsonb_to_recordset($1::text::jsonb) AS x(key ${type}, expires_at text)) n
           WHERE r.${key} = n.key AND r.source_id = $2
@@ -203,6 +206,7 @@ export async function moveDeadlines(
             batch.map((d) => ({ key: d.key, expires_at: d.expiresAt })),
           ),
           sourceId,
+          ...(dated ? [now] : []),
         ],
       );
       count += moved.count;

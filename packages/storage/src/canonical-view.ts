@@ -647,8 +647,8 @@ export interface CanonicalTouch {
  * clusters that vanished are dropped, and the fused rows of every cluster
  * relinked, of every feature with a fusable reading written now and of every
  * series the write ended are recomputed. A reading only counts when it moved
- * its series in this write (`updated_at` is the write's time), so a feed
- * re-sending unchanged prices costs one indexed lookup and no fusion. The
+ * its series or its deadline in this write (`updated_at` is the write's time), so
+ * a feed re-sending unchanged prices costs one indexed lookup and no fusion. The
  * links are locked before the fused rows, and the fused rows in one round
  * ({@link lockKeys}): a writer refreshing fused rows apart from this would
  * take them in an order another writer can wait on in a cycle.

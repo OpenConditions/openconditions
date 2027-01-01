@@ -383,6 +383,39 @@ describe("a contributor's poll that ran long", () => {
   });
 });
 
+describe("a reading restated with another deadline", () => {
+  test("takes the fusion it is in along, to a later one and to an earlier one", async () => {
+    const poll = (now: string, expiresAt?: string) => {
+      const { expiresAt: _was, ...fetched } = twinE5["freshness"] as Rec;
+      const freshness = { ...fetched, ...(expiresAt === undefined ? {} : { expiresAt }) };
+      return writeSnapshot(
+        sql,
+        RESTRICTED,
+        { observations: [{ ...twinE5, freshness }] },
+        { ...ctx, now, complete: false },
+      );
+    };
+    const deadline = async () =>
+      ((await fullE5()).record["freshness"] as { expiresAt?: string }).expiresAt;
+    try {
+      await poll("2026-09-22T12:06:00.000Z", "2026-09-22T13:06:00.000Z");
+      expect(await deadline()).toBe("2026-09-22T13:06:00.000Z");
+      for (const [now, until] of [
+        ["2026-09-22T12:36:00.000Z", "2026-09-22T13:36:00.000Z"],
+        ["2026-09-22T12:37:00.000Z", "2026-09-22T12:50:00.000Z"],
+      ] as const) {
+        const { observations } = await poll(now, until);
+        // The reading itself is the same one, and is not written again.
+        expect(observations).toMatchObject({ unchanged: 1, latest: 0 });
+        expect(await deadline()).toBe(until);
+      }
+    } finally {
+      await poll("2026-09-22T12:38:00.000Z");
+    }
+    expect(await deadline()).toBeUndefined();
+  });
+});
+
 describe("a series a complete poll ends", () => {
   test("leaves the fusion it won to the next contributor, and wins it back when stated again", async () => {
     expect(amountOf(await fullE5())).toBe("1.999");
