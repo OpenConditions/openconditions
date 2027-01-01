@@ -133,12 +133,15 @@ export async function lockGrant(tx: Tx, ref: number): Promise<HeldGrant | undefi
  * Whether what was asked for under `asked` may still land: the same grant,
  * generation, epoch and baseline, the origin still the one chosen by the same
  * choice, and the peer not blocked here meanwhile. The choice is locked with
- * the grant until the landing commits.
+ * the grant until the landing commits, and before it, as whoever changes the
+ * choice does: that closes the grants after it.
  */
 export async function stillHeld(
   tx: Tx,
-  asked: Pick<HeldGrant, "ref" | "grant_id" | "generation" | "epoch" | "baseline">,
+  asked: Pick<HeldGrant, "ref" | "source_id" | "grant_id" | "generation" | "epoch" | "baseline">,
 ): Promise<HeldGrant | undefined> {
+  const chosen =
+    asked.source_id === CROWD_SOURCE_ID ? undefined : await heldAuthority(tx, asked.source_id);
   const now = await lockGrant(tx, asked.ref);
   if (
     now === undefined ||
@@ -150,11 +153,11 @@ export async function stillHeld(
   ) {
     return undefined;
   }
-  if (now.source_id !== CROWD_SOURCE_ID) {
-    const authority = await heldAuthority(tx, now.source_id);
-    if (authority?.origin !== now.origin || authority.generation !== now.authority_generation) {
-      return undefined;
-    }
+  if (
+    now.source_id !== CROWD_SOURCE_ID &&
+    (chosen?.origin !== now.origin || chosen.generation !== now.authority_generation)
+  ) {
+    return undefined;
   }
   return (await isPeerBlocked(tx as unknown as postgres.Sql, now.origin)) ? undefined : now;
 }
