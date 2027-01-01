@@ -8,8 +8,10 @@
       "name": "DriveBC (British Columbia)",
       "tier": "authoritative",
       "format": "open511",
-      // Open511 schedule intervals are local time without an offset.
-      "timezone": "America/Vancouver",
+      // DriveBC writes its intervals in UTC without an offset: an event "until Sat Nov 7 at
+      // 11:45 PM PST" ends at `2026-11-08T07:45`. The times of a recurring schedule are
+      // local ones, and take the zone of the event's place.
+      "timezone": "UTC",
       "endpoints": {
         "main": {
           "url": "https://api.open511.gov.bc.ca/events?format=json&limit=500",

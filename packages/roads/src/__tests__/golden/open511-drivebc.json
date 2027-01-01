@@ -90,8 +90,8 @@
     ],
     "validity": {
       "status": "active",
-      "start": "2026-04-30T01:34:00.000Z",
-      "end": "2026-10-02T13:59:00.000Z"
+      "start": "2026-04-29T18:34:00.000Z",
+      "end": "2026-10-02T06:59:00.000Z"
     },
     "effects": [],
     "details": {
@@ -102,7 +102,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "2eef17e18253a780a89ddb97ec3fb664f525f8a8b0e3caf553de262dc6c0e87a"
+    "contentHash": "44a95d5aaad9f29dfce3fd95e8a0e7b86f7eb1c92543e892ebc490e99676ea0e"
   },
   {
     "id": "oc:situation:ca-bc-drivebc-events:DBC-81533",
@@ -253,8 +253,8 @@
     ],
     "validity": {
       "status": "active",
-      "start": "2025-09-17T14:00:00.000Z",
-      "end": "2026-11-08T14:45:00.000Z"
+      "start": "2025-09-17T07:00:00.000Z",
+      "end": "2026-11-08T07:45:00.000Z"
     },
     "effects": [],
     "details": {
@@ -265,7 +265,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "397915f5bf5ef6fa1476edd5e71e5cb6cbe8814737b4e51e424cc6457cbf263a"
+    "contentHash": "fa68707333904c559b31d52c28e759956993452809b2a275e1c8b0a4c9155e97"
   },
   {
     "id": "oc:situation:ca-bc-drivebc-events:DBC-71712",
@@ -511,8 +511,8 @@
     ],
     "validity": {
       "status": "active",
-      "start": "2026-08-03T10:00:00.000Z",
-      "end": "2026-08-04T13:59:00.000Z"
+      "start": "2026-08-03T03:00:00.000Z",
+      "end": "2026-08-04T06:59:00.000Z"
     },
     "effects": [],
     "details": {
@@ -523,6 +523,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "a50e1e91677a803ec128b45ceef688f908ba6de2a27c5aa21647fb34b8daf95e"
+    "contentHash": "d578d24674b81e13fc41653cf32dd0c4f28119773fbf54607c4eb643319fce66"
   }
 ]
