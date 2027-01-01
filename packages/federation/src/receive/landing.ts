@@ -1,6 +1,7 @@
 import { CROWD_SOURCE_ID } from "@openconditions/core";
 import { erasureKeptUntil, standingErasures } from "@openconditions/core/server";
 import { type RecordClass, sha256Hex } from "@openconditions/model";
+import { lockPeerErasures, sharePeerErasures } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   type CurrentPage,
@@ -163,7 +164,7 @@ function namedIn(
 export async function erasedAmong(
   tx: Tx,
   origin: string,
-  sent: readonly { id: string; record?: Record<string, unknown> | undefined }[],
+  sent: readonly { id: string; record?: Record<string, unknown> | null }[],
   now: string,
 ): Promise<Set<string>> {
   const erased = await erasedById(
@@ -174,7 +175,7 @@ export async function erasedAmong(
   );
   const standing = await standingErasures(tx);
   for (const { id, record } of standing.none ? [] : sent) {
-    if (record !== undefined && standing.concern(record)) erased.add(id);
+    if (record != null && standing.concern(record)) erased.add(id);
   }
   return erased;
 }
@@ -206,9 +207,6 @@ async function erasedById(
   return new Set(rows.flatMap((row) => byHash.get(row.record_id_hash) ?? []));
 }
 
-/** What every landing holds shared and every erasure alone. */
-const ERASURES = "peer_erasure";
-
 /**
  * Taken by everything that stores what was received, before it looks at what
  * it goes by. No erasure is then under way, and nobody else stores anything of
@@ -217,7 +215,7 @@ const ERASURES = "peer_erasure";
  * locked before this, never after.
  */
 export async function lockReceived(tx: Tx, origin: string, sourceId: string): Promise<void> {
-  await tx`SELECT pg_advisory_xact_lock_shared(hashtextextended(${ERASURES}, 0))`;
+  await sharePeerErasures(tx);
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${origin}:${sourceId}`}, 0))`;
 }
 
@@ -225,8 +223,7 @@ export async function lockReceived(tx: Tx, origin: string, sourceId: string): Pr
  * Taken by an erasure before it looks for what there is to delete: a landing
  * under way is finished then, and the next one finds the erasure committed.
  */
-export const lockErasures = (tx: Tx) =>
-  tx`SELECT pg_advisory_xact_lock(hashtextextended(${ERASURES}, 0))`;
+export const lockErasures = lockPeerErasures;
 
 /** Places taken out of a grant by one landing; any more are voided then, and deleted by the reclaim. */
 const MAX_DROPPED = 5000;
@@ -746,15 +743,7 @@ export async function landEventsPage(
       return { status: "stale" };
     }
     await lockReceived(tx, held.origin, held.source_id);
-    const erased = await erasedAmong(
-      tx,
-      held.origin,
-      taken.map(({ id, record }) => ({
-        id,
-        record: record as Record<string, unknown> | undefined,
-      })),
-      receivedAt,
-    );
+    const erased = await erasedAmong(tx, held.origin, taken, receivedAt);
     const kept = taken.filter((event) => !erased.has(event.id));
     await tx`
       INSERT INTO conditions.peer_event

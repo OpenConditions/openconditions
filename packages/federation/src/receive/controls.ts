@@ -87,34 +87,6 @@ export async function eraseAt(
   return gone;
 }
 
-/**
- * The operator's erasure of a record received from peers: deleted whoever
- * sent it, and kept out whoever sends it. Returns the peers it was from.
- */
-export async function eraseReceivedHere(
-  sql: postgres.Sql,
-  cls: RecordClass,
-  id: string,
-  now: string,
-): Promise<string[]> {
-  return sql.begin(async (tx) => {
-    await lockErasures(tx);
-    const held = await tx<{ origin: string }[]>`
-      SELECT origin FROM conditions.peer_record WHERE class = ${cls} AND record_id = ${id}
-      UNION
-      SELECT g.origin FROM conditions.peer_event e
-        JOIN conditions.peer_grant g ON g.ref = e.grant_ref
-       WHERE e.class = ${cls} AND e.record_id = ${id}
-      ORDER BY 1`;
-    for (const { origin } of held) await deleteReceived(tx, origin, cls, id);
-    // What peers sent about it goes too; the next pages leave it out.
-    await tx`DELETE FROM conditions.peer_series WHERE feature_id = ${id}`;
-    await tx`DELETE FROM conditions.peer_record WHERE subject_id = ${id}`;
-    if (held.length > 0) await recordErasure(tx, id, now);
-    return held.map((row) => row.origin);
-  }) as Promise<string[]>;
-}
-
 /** Deletes a peer's record and every event of it. Returns how many rows went. */
 async function deleteReceived(
   tx: Tx,

@@ -23,7 +23,10 @@
  * non-zero. Nothing secret is read or printed.
  */
 import { pathToFileURL } from "node:url";
-import { eraseRecord, liftRecord } from "@openconditions/contributions-api/federation/tombstone";
+import {
+  eraseRecordWithOrigins,
+  liftRecord,
+} from "@openconditions/contributions-api/federation/tombstone";
 import {
   coreLog,
   type RevisionedClass,
@@ -32,7 +35,6 @@ import {
 } from "@openconditions/core/server";
 import {
   blockPeer,
-  eraseReceivedHere,
   listBlockedPeers,
   suspectedOverlaps,
   switchAuthority,
@@ -122,8 +124,11 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
     const { registry, instanceId } = deps;
     const now = deps.now();
     const ref = { class: cls as RevisionedClass, id: recordId };
-    const outcome = await eraseRecord(deps.sql, ref, { registry, instanceId, now });
-    const from = await eraseReceivedHere(deps.sql, ref.class, recordId, now);
+    const { outcome, from } = await eraseRecordWithOrigins(deps.sql, ref, {
+      registry,
+      instanceId,
+      now,
+    });
     const own =
       outcome === "kept out" && from.length === 0
         ? "nothing is held of it here: kept out from now on"

@@ -6,7 +6,6 @@ export {
 } from "./authority.js";
 export {
   controlsRequest,
-  eraseReceivedHere,
   landControlsPage,
   type Reclaimed,
   reclaimReceived,

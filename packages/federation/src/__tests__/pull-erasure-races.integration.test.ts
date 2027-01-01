@@ -1,13 +1,9 @@
+import { eraseRecordWithOrigins } from "@openconditions/storage";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
 import { readEvents } from "../publish/index.js";
-import {
-  eraseReceivedHere,
-  landEventsPage,
-  landPushedPage,
-  switchAuthority,
-} from "../receive/index.js";
+import { landEventsPage, landPushedPage, switchAuthority } from "../receive/index.js";
 import {
   A,
   B,
@@ -22,6 +18,7 @@ import {
   publishCatalogue,
   publisherOf,
   receiverOf,
+  registry,
   shown,
   startInstance,
 } from "./pull-fixtures.integration.js";
@@ -99,7 +96,14 @@ async function meanwhile<T, U>(
 /** Stops whoever writes the table next. */
 const writing = (table: string) => `LOCK TABLE conditions.${table} IN SHARE MODE`;
 
-const erase = () => eraseReceivedHere(b.sql, "situation", ERASED, clock.now);
+const erase = async () =>
+  (
+    await eraseRecordWithOrigins(
+      b.sql,
+      { class: "situation", id: ERASED },
+      { registry, instanceId: B, now: clock.now },
+    )
+  ).from;
 
 async function fetchEvents() {
   const held = await exchange.grant(EVENTS);

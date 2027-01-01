@@ -4,4 +4,9 @@
  * {@link eraseRecord} of the storage package.
  */
 
-export { type ErasureOutcome, eraseRecord, liftRecord } from "@openconditions/storage";
+export {
+  type ErasureOutcome,
+  eraseRecord,
+  eraseRecordWithOrigins,
+  liftRecord,
+} from "@openconditions/storage";

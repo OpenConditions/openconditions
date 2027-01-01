@@ -118,6 +118,27 @@ describe("the federation admin command", () => {
     ]);
 
     const id = "oc:situation:nl-rws:theirs";
+    // A failed removal may not commit a successful erasure beside a readable peer copy.
+    const before = await sql`SELECT revision, restricted_revision FROM conditions.instance_state`;
+    const erasures =
+      await sql`SELECT record_id_hash FROM conditions.federation_tombstone ORDER BY 1`;
+    await sql`CREATE FUNCTION conditions.refuse_removal() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'could not erase the peer copy'; END $$`;
+    await sql`CREATE TRIGGER refuse_removal BEFORE DELETE ON conditions.peer_record
+      FOR EACH ROW EXECUTE FUNCTION conditions.refuse_removal()`;
+    try {
+      await expect(run("erase", "situation", id)).rejects.toThrow("could not erase the peer copy");
+      expect(
+        await sql`SELECT revision, restricted_revision FROM conditions.instance_state`,
+      ).toEqual(before);
+      expect(
+        await sql`SELECT record_id_hash FROM conditions.federation_tombstone ORDER BY 1`,
+      ).toEqual(erasures);
+      expect((await shownSituations(sql)).has(id)).toBe(true);
+    } finally {
+      await sql`DROP TRIGGER refuse_removal ON conditions.peer_record`;
+      await sql`DROP FUNCTION conditions.refuse_removal()`;
+    }
     expect(await run("erase", "situation", id)).toEqual({
       code: 0,
       lines: ["erased what was received from peer.example.net"],

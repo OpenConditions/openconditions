@@ -19,7 +19,7 @@ import type postgres from "postgres";
 import { insertRows, writeBatches } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { type RemovalTx, removeDerived, stopDerivations } from "./derivations.js";
-import { advanceInstanceRevision } from "./instance-state.js";
+import { advanceInstanceRevision, lockInstanceRevision } from "./instance-state.js";
 import { deleteSeriesHistory } from "./observation-partitions.js";
 import { CROWD_SOURCE_ID, openSourcePublication, type SourcePublication } from "./publication.js";
 import { removeRows, restateRecords } from "./published-rows.js";
@@ -114,10 +114,41 @@ function bySource<T extends { source_id: string }>(rows: readonly T[]): [string,
   return [...grouped];
 }
 
+/** Peer landings share this lock. Removals wait for the landing and prevent a later write. */
+const PEER_ERASURE = "peer_erasure";
+export const lockPeerErasures = (tx: Tx) =>
+  tx`SELECT pg_advisory_xact_lock(hashtextextended(${PEER_ERASURE}, 0))`;
+export const sharePeerErasures = (tx: Tx) =>
+  tx`SELECT pg_advisory_xact_lock_shared(hashtextextended(${PEER_ERASURE}, 0))`;
+
+/** Members name both records and series. A series owns its reading by cascade. */
+async function removeReceived(tx: Tx, id: string): Promise<string[]> {
+  const origins = await tx<{ origin: string }[]>`
+    WITH records AS (
+      DELETE FROM conditions.peer_record WHERE record_id = ${id} OR subject_id = ${id}
+      RETURNING origin, class, ref, record_id
+    ), series AS (
+      DELETE FROM conditions.peer_series WHERE feature_id = ${id} RETURNING origin, ref
+    ), members AS (
+      DELETE FROM conditions.peer_member m USING (
+        SELECT class, ref FROM records UNION ALL SELECT 'observation', ref FROM series
+      ) gone WHERE m.class = gone.class AND m.item = gone.ref
+    ), events AS (
+      DELETE FROM conditions.peer_event e USING conditions.peer_grant g
+      WHERE g.ref = e.grant_ref AND (e.record_id = ${id} OR e.record_id IN (SELECT record_id FROM records)
+        OR e.record #>> '{subject,featureId}' = ${id} OR e.record #>> '{subject,situationId}' = ${id})
+      RETURNING g.origin
+    )
+    SELECT origin FROM records UNION SELECT origin FROM series UNION SELECT origin FROM events ORDER BY 1`;
+  return origins.map((row) => row.origin);
+}
+
 /** What the record `id` says, by its digest; null where it is not held, or is not told by that. */
 async function statementOf(tx: Tx, id: string): Promise<string | null> {
   const [row] = await tx<{ record: Rec }[]>`
-    SELECT record FROM conditions.situation WHERE id = ${id}`;
+    SELECT record FROM conditions.situation WHERE id = ${id}
+    UNION ALL SELECT record FROM conditions.peer_record WHERE class = 'situation' AND record_id = ${id}
+    LIMIT 1`;
   return (row && statementDigest(row.record)) ?? null;
 }
 
@@ -291,6 +322,7 @@ async function publishingAll<T>(
   for (let attempt = 1; ; attempt++) {
     try {
       return (await sql.begin(async (tx) => {
+        await lockInstanceRevision(tx);
         const named = new Set([
           ...sources,
           CROWD_SOURCE_ID,
@@ -327,19 +359,32 @@ export async function eraseRecord(
   ref: { class: RevisionedClass; id: string },
   ctx: EraseContext,
 ): Promise<ErasureOutcome> {
+  return (await eraseRecordWithOrigins(sql, ref, ctx)).outcome;
+}
+
+/** Removes local and received copies together and reports the peers that supplied them. */
+export async function eraseRecordWithOrigins(
+  sql: postgres.Sql,
+  ref: { class: RevisionedClass; id: string },
+  ctx: EraseContext,
+): Promise<{ outcome: ErasureOutcome; from: string[] }> {
   const parts = parseRecordId(ref.id);
   if (parts?.class !== ref.class) throw new TypeError("record id and class disagree");
   return publishingAll(sql, [parts.namespace], [ref.id], async (publication, holding) => {
     const { tx } = publication;
+    await lockPeerErasures(tx);
     const stood = (await standingErasures(tx)).names(ref.id);
-    const held = holding.records.length + holding.series.length + holding.referring.length > 0;
-    if (stood && !held) return "already erased";
+    const statement = await statementOf(tx, ref.id);
+    const from = await removeReceived(tx, ref.id);
+    const held =
+      from.length + holding.records.length + holding.series.length + holding.referring.length > 0;
+    if (stood && !held) return { outcome: "already erased", from };
     const removal = await stopDerivations(tx);
-    await recordErasure(tx, ref.id, ctx.now, "", await statementOf(tx, ref.id));
+    await recordErasure(tx, ref.id, ctx.now, "", statement);
     await removeHolding(publication, removal, [ref.id], holding, ctx);
     await tx`DELETE FROM conditions.archive_file`;
     await advanceInstanceRevision(tx, { restricts: true });
-    return held ? "erased" : "kept out";
+    return { outcome: held ? "erased" : "kept out", from };
   });
 }
 
@@ -350,6 +395,7 @@ export async function eraseRecord(
  */
 export async function liftRecord(sql: postgres.Sql, id: string): Promise<boolean> {
   return sql.begin(async (tx) => {
+    await lockInstanceRevision(tx);
     if (!(await liftErasure(tx, id))) return false;
     await advanceInstanceRevision(tx);
     return true;
