@@ -66,8 +66,11 @@ export async function releaseUnserviceable(sql: postgres.Sql, grant: HeldGrant, 
 export const MIN_SLOT_SEC = 8;
 export const CONTROL_TIMEOUT_MS = 2000;
 
-/** Never less often than this, however slow the source: how long a denial may wait. */
+/** How long a grant stands without an answered check, however slow the source: how long a denial may wait. */
 export const MAX_QUIET_SEC = 300;
+
+/** Never less often than this, so that lost answers can be asked for again before that limit. */
+export const QUIET_CHECK_SEC = 240;
 
 /** How often a source nobody polls is asked: the crowd reports at any time. */
 const UNPOLLED_SEC = 60;
@@ -181,7 +184,7 @@ export interface NextCheck {
 function cycleOf(started: number, cadenceSec: number, deadline: number | null, o: Overheads) {
   const poll = started + cadenceSec * 1000;
   const margin = ((deadline ?? Infinity) - poll) / 1000;
-  const relaxed = Math.min(MAX_QUIET_SEC, Math.max(15, cadenceSec / 4));
+  const relaxed = Math.min(QUIET_CHECK_SEC, Math.max(15, cadenceSec / 4));
   const slotSec = Math.min(
     relaxed,
     Math.max(MIN_SLOT_SEC, Math.ceil((margin - fixedDelay(o)) / 2) - 1),
@@ -194,7 +197,7 @@ export function nextCheck(clock: GrantClock, now: number, o: Overheads = OVERHEA
   const soonest = (...times: (number | null)[]) =>
     Math.max(
       now + MIN_SLOT_SEC * 1000,
-      Math.min(now + MAX_QUIET_SEC * 1000, ...times.filter((t): t is number => t !== null)),
+      Math.min(now + QUIET_CHECK_SEC * 1000, ...times.filter((t): t is number => t !== null)),
     );
   if (clock.cadenceSec <= 0 || clock.polledAt === null) {
     return {

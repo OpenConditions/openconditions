@@ -50,5 +50,6 @@ export {
   MAX_QUIET_SEC,
   MIN_SLOT_SEC,
   nextCheck,
+  QUIET_CHECK_SEC,
   releaseUnserviceable,
 } from "./schedule.js";

@@ -59,6 +59,7 @@ import {
   type PeerRecord,
   PROTOCOL_VERSION,
   peerRouteUrl,
+  QUIET_CHECK_SEC,
   reclaimReceived,
   recordAvailability,
   recordPeerFailure,
@@ -688,7 +689,7 @@ export class PeerPull {
     }
     this.#due.set(
       grant.ref,
-      Math.min(next.at + this.#random() * next.jitterSec * 1000, now + MAX_QUIET_SEC * 1000),
+      Math.min(next.at + this.#random() * next.jitterSec * 1000, now + QUIET_CHECK_SEC * 1000),
     );
   }
 

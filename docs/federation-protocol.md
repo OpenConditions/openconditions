@@ -436,7 +436,7 @@ End a grant on your side without waiting for the publisher when you no longer wa
 
 ### When to ask
 
-Batch the checks due for each peer. Check a few seconds after the source's next poll is due and repeat until the poll shows. The reference subscriber schedules ordinary checks 8 seconds to five minutes apart. It retries a lost check after two seconds, then four, then eight. Checks and erasures can proceed during a slow data request. A changed answer wakes the data reader so it can update current records before fetching more history.
+Batch the checks due for each peer. Check a few seconds after the source's next poll is due and repeat until the poll shows. The reference subscriber schedules ordinary checks 8 seconds to four minutes apart, so it can repeat a lost check before its five-minute limit. It retries a lost check after two seconds, then four, then eight. Checks and erasures can proceed during a slow data request. A changed answer wakes the data reader so it can update current records before fetching more history.
 
 Allow time for clock skew, a lost answer and the page that carries the change. Use the earliest deadline of the grant, the selected products and the records that need renewal, including records requested by position. If a situation or offer reaches `validity.end` or a reading reaches `validUntil` by the time its freshness expires, let it end without requiring the whole selection to renew by then. Check again when a walk finishes or a check shortens a deadline.
 

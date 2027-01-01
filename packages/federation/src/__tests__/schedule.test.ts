@@ -7,8 +7,10 @@ import {
   canRepair,
   canServe,
   grantClock,
+  MAX_QUIET_SEC,
   nextCheck,
   OVERHEADS,
+  QUIET_CHECK_SEC,
   worstDelaySec,
 } from "../receive/schedule.js";
 
@@ -95,7 +97,9 @@ describe("the latency model of a source polled every 120 s whose records stand 1
 describe("the next check", () => {
   it("of a source polled once a day comes within minutes, for the denial that may be waiting", () => {
     const daily = { polledAt: NOW, cadenceSec: 86_400, deadline: null, boundary: null };
-    expect(nextCheck(daily, sec(1)).at).toBe(sec(301));
+    expect(nextCheck(daily, sec(1)).at).toBe(sec(1 + QUIET_CHECK_SEC));
+    // A lost answer and its first repeats still fit before the grant is suspended.
+    expect(MAX_QUIET_SEC - QUIET_CHECK_SEC).toBeGreaterThanOrEqual(2 + 4 + 8 + 8);
   });
 
   it("comes when what was read changes by itself", () => {

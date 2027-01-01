@@ -679,6 +679,32 @@ describe("without an answer to its checks", () => {
     expect(await visible()).toBe(2);
   });
 
+  it("asks again for one lost check of a quiet source and hides nothing", async () => {
+    await a.sql`UPDATE conditions.source SET cadence_sec = 86400 WHERE id = ${EVENTS}`;
+    await a.sql`
+      UPDATE conditions.source_status
+         SET accepted_cadence_sec = 86400, accepted_slowest_cadence_sec = 86400
+       WHERE source = ${EVENTS}`;
+    const pull = b.pull(A, wanted);
+    await b.settle(A, pull);
+    const wait = (await pull.round(known())) / 1000;
+    expect(wait).toBeGreaterThan(200);
+    ahead += wait;
+    net.seen.length = 0;
+    net.tamper = async () => {
+      net.tamper = undefined;
+      throw new Error("connection refused");
+    };
+    const retry = (await pull.round(known())) / 1000;
+    expect(retry).toBeLessThanOrEqual(2);
+    expect(await visible()).toBe(2);
+    ahead += retry;
+    await pull.round(known());
+    expect(await visible()).toBe(2);
+    expect(await reasons()).toEqual([{ state: "current", reason: null }]);
+    expect(net.take(B, A, "/peer/grants")).toEqual([]);
+  });
+
   it("gives a process that was away longer than that no time of its own", async () => {
     ahead += 300;
     expect(await visible()).toBe(2);
