@@ -10,6 +10,8 @@ import {
   type FeedDecision,
   type FeedState,
   type HeldUse,
+  movedApprovals,
+  movedPolicies,
   type NextState,
   nextState,
   planAcquisition,
@@ -30,6 +32,7 @@ import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
 import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from "./basis.js";
 import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
 import { type FeedStanding, outputsGranted, servesNothing } from "./consumers.js";
+import { configurationDifferences, type Difference } from "./difference.js";
 
 /** What a change does to one feed. */
 type FeedAction =
@@ -150,8 +153,15 @@ export interface Preview {
   /** Identifies everything decided on here; an apply names it. */
   digest: string;
   change: Change;
+  /**
+   * Whether an apply would leave everything as it is: nothing is stored otherwise, and no
+   * approval, right of a source or reader moves.
+   */
+  unchanged: boolean;
+  /** Everything the configuration holds otherwise afterwards, and nothing else of it does. */
+  differences: Difference[];
   release?: ReleasePreview;
-  /** The feeds the change does something to, and those that wait. */
+  /** What follows for the feeds: those the change does something to, and those that wait. */
   feeds: FeedPreview[];
   /** What is taken away first, and stays so even where the rest fails. */
   restricts: Restriction[];
@@ -239,9 +249,17 @@ export function prepare(
     ...releaseBlockers(ctx, basis, change, target, release, options.now ?? new Date()),
     ...feedBlockers(basis, change, target, configuration, plan),
   ];
+  const differences = configurationDifferences(basis.configuration, configuration);
   const draft: Omit<Preview, "digest"> = {
     revision: basis.revision.revision,
     change,
+    unchanged:
+      release === undefined &&
+      differences.length +
+        movedApprovals(stored, next).length +
+        movedPolicies(stored, next).length ===
+        0,
+    differences,
     ...(release ? { release } : {}),
     feeds,
     restricts: restrictionsOf(basis, target, next, configuration),

@@ -6,7 +6,7 @@ description: Switch on the administration listener, give a trusted server its ow
 
 # Administer an instance over HTTP
 
-The administration API does what the [`instance` command](feeds.md#approve-feeds) does, with the same previews, checks and results. Use it to build administration into a server you run, such as the admin area of a map. For work on the host, the command is enough and needs nothing switched on.
+The administration API does what the [`instance` command](feeds.md#approve-feeds) does for a running instance, with the same previews, checks and results. [Saving and restoring the setup](#what-stays-on-the-host) stays on the host. Use the API to build administration into a server you run, such as the admin area of a map. For work on the host, the command is enough and needs nothing switched on.
 
 **Whoever holds the token controls the instance.** They can change which publishers it contacts, install importers and enter credentials. Give it to one trusted server. Never put it into a browser, an extension or a program that only reads data.
 
@@ -43,10 +43,19 @@ Decisions take two requests. The first shows what would happen and changes nothi
 ```bash
 change='{"feeds": {"fi-digitraffic-events": {}}}'
 call "$admin/preview" -d "{\"change\": $change}" > preview.json
-jq '{revision, digest, blockers, feeds}' preview.json
+jq '{revision, digest, unchanged, differences, restricts, blockers, feeds}' preview.json
 ```
 
-Show a person the terms, destinations and requests under `feeds` and everything under `blockers`. If they accept, send the same change with the `revision` and `digest` of that preview.
+Show a person all of it before they decide.
+
+- `differences` lists everything the configuration would hold otherwise, with the value before and after. Nothing else of it changes. This matters most for a whole `configuration`, which takes out the feeds, limits and definitions it does not name.
+- `feeds` says what follows for each feed, with the terms, destinations and requests of an approval. `restricts` is what is taken away first.
+- `blockers` keep the change from being applied.
+- `unchanged` is `true` if applying it would change nothing.
+
+A feed with `held` has records whose use is held back. To give it back, name the feed under `retained` beside the same `change` or `configuration` and preview again. Only do this if the evidence covers the records you already have, as `held` describes them.
+
+If the person accepts, send the same request with the `revision` and `digest` of that preview.
 
 ```bash
 jq --argjson change "$change" '{change: $change, expected: {revision, digest},
@@ -56,8 +65,32 @@ jq --argjson change "$change" '{change: $change, expected: {revision, digest},
 
 - `committed` means that the change is in force. `restricted` means that only the part that takes something away is. `refused` changed nothing, and `result.blockers` says why.
 - HTTP 409 with `stale` means that something else changed since the preview. Preview again and show the new one.
-- If you lose the answer, send the same request again. It returns the decision already made, a `restricted` one as well, and applies nothing twice. While a `restricted` change is still being tried, its only blocker is `undecided`. Ask for the decision again later.
 - A new importer release can need your approval of its code. The preview lists it under `release.code`. Send its publisher and digests under `code`, and allow a minute for the answer, since each ingest process tries the importers first.
+
+### If you lose the answer
+
+Every request that decides something takes an optional `request`. Make up a name of 16 to 64 letters, digits, `-` and `_` for each attempt, such as a random UUID. If the connection breaks, the request times out or you get a 5xx status, the decision may still have been made. Ask under that name, or under the digest of the preview you applied.
+
+```bash
+call "$admin/attempts/${ATTEMPT:?Set the name of the attempt or the digest}" | jq
+```
+
+- `decided` comes with the `decision`.
+- `running` means that it is still being worked on. An included `decision` is what already holds. Ask again later and send nothing new meanwhile.
+- `none` means that it is not being worked on and left no decision. Look at the current state before you send a new one.
+
+Sending the same attempt again is safe. It waits for the one that is running or returns its decision.
+
+### Decide about what you saw
+
+Someone else can decide in between. Send along what the person saw, so that their decision doesn't land on something else.
+
+- To enter credentials or end a login, send the account's `version` and `identity` from `GET /credentials` as `seen`.
+- To have a paused feed go on, send its `version` from `GET /feeds`.
+
+If it changed, you get HTTP 409 with `stale` and nothing happens. Show the current state and ask again. Pausing, denying and revoking need none of this. They only take away and always take effect.
+
+If your server keeps anything made of the instance's data, read `GET /status` every few seconds. Its `restricted` is another number after each denial, revocation and withdrawal. Drop what you kept then. Erasing a single record does not change it, so keep nothing longer than a few minutes.
 
 `actor` is the person your server has authenticated. The instance records it as `api:<actor>` with the reason, beside the decisions made on the command line. Read them with `GET /decisions`.
 
@@ -70,19 +103,35 @@ All paths start with `/admin/v1`.
 | See the instance and what stands still                      | `GET /status`                                                                          |
 | List feeds, read one with its terms                         | `GET /feeds`, `GET /feeds/{id}`                                                        |
 | Review and apply a change                                   | `POST /preview`, `POST /apply`, `GET /decisions/{digest}`                              |
+| Find out what became of a request                           | `GET /attempts/{name}`                                                                 |
 | Get [importers](importer-releases.md)                       | `POST /check`, `POST /import`                                                          |
 | Go back to the release before                               | `GET /rollback`, then preview and apply what it returns                                |
 | Stop a feed, or let it go on                                | `POST /pause`, `POST /resume`                                                          |
 | [Deny a feed](feeds.md#change-or-stop-a-feed) at once       | `POST /deny`                                                                           |
 | Enter or revoke [credentials](credentials.md)               | `GET /credentials`, `PUT /credentials/{account}`, `POST /credentials/{account}/revoke` |
-| [Log in](credentials.md#log-in-to-an-account) to an account | `POST /logins/{account}`, `POST /logins`, `POST /logins/{account}/import`              |
+| [Log in](credentials.md#log-in-to-an-account) to an account | `POST /logins/{account}`, then `/complete` or `/import` below it                       |
 | Repair, list decisions, keep the choices                    | `POST /repair`, `GET /decisions`, `GET /configuration`                                 |
+
+In the status, three facts about a feed are easy to confuse. `adoption` says whether the process that should work for it has taken it up. `running` is a request under way at this moment, and there is none between polls. `data` says how current what it brought is.
 
 `GET /feeds/{id}` lists under `choices` what you can set for a feed, such as the outputs you can leave out and the shortest interval of each endpoint. `settings` holds what is set now. Messages are in English. To word them yourself, use the `code`, `why` or `reason` beside them.
 
 `GET /openapi.json` describes every request and answer. The [same document](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/admin-openapi.json) is in the repository for generating a client. Ignore fields you don't know, since answers can gain some. A change that would break a client gets another path than `/admin/v1`.
 
-Credentials only go in. No answer contains a credential, a provider token or the administration token. [Saving and restoring the setup](backup-restore-upgrade.md#save-the-setup) is not part of the API, because it needs the recovery key. Run it on the host.
+Credentials only go in. No answer contains a credential, a provider token or the administration token.
+
+## What stays on the host
+
+These operations of the `instance` command have no counterpart in the API.
+
+| Operation                                                                              | Why                                                                                                                                            |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`setup export` and `setup verify`](backup-restore-upgrade.md#save-the-setup)          | They need the recovery key. Together with the export it opens every credential, so it must not pass through a server that browsers talk to.    |
+| [`setup restore`](backup-restore-upgrade.md#restore-the-setup)                         | It needs the same key and an empty database, which has no running service yet.                                                                 |
+| [`setup hold`](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped)  | It belongs to restoring a database, before any service starts.                                                                                 |
+| [`setup erased` and `setup resume`](backup-restore-upgrade.md#have-the-instance-go-on) | Whoever resumes vouches that no process of the earlier installation runs and that later erasures are in. Both can be checked only on the host. |
+
+`GET /status` shows their state. `setup` names the last export and says with `current` whether anything was decided since. It is missing if there never was one. For a restored instance, `recovery` says from what it was restored, what it waits for under `holds` and what it still has to be given under `needs`.
 
 ## If a request is refused
 
@@ -94,11 +143,12 @@ Refusals have the form `{"error": "<kind>", "message": "<text>"}`.
 |    401 | The token is missing or wrong. The operator and metrics tokens don't work here.                                                                        |
 |    403 | The request comes from a browser. It carries a cookie, an `Origin` or a `Sec-Fetch` header other than `Sec-Fetch-Mode`. Call the API from your server. |
 |    404 | The path, feed, account or decision doesn't exist. The installed release defines which feeds and accounts there are.                                   |
-|    409 | `stale` asks for a new preview. `busy` means that another import is running.                                                                           |
+|    409 | `stale` means that something was decided since the preview or since what you saw. Look again. `busy` means that another import is running.             |
 |    413 | The body is too large. The limit is 256 KiB, 4 MiB for a preview or apply and the size of a release for an import.                                     |
 |    421 | The `openconditions-instance` header is missing or names another instance.                                                                             |
 |    422 | The instance can't do what you ask, for example because a credential field is unknown. The message says what to change.                                |
 |    429 | More than 120 requests a minute, or more than 10 without a valid token. Wait for `Retry-After`.                                                        |
-|    502 | The publisher or provider that had to be asked didn't answer usefully.                                                                                 |
+|    500 | The service failed. [Look up](#if-you-lose-the-answer) what became of the request.                                                                     |
+|    502 | The publisher or provider that had to be asked didn't answer usefully. Nothing was decided.                                                            |
 
 If nothing listens, check that the port is set on **primary** ingest. The [second process](ingest.md#a-second-ingest-process) has no administration API. A weak or reused token stops ingest at startup with a message that names the variable.

@@ -46,7 +46,7 @@ async function open(recoveryKey: SecretsKey, file: Uint8Array): Promise<OpenedSe
 }
 
 /** What a restored instance has to be given again, since no export can carry it. */
-interface SetupNeeds {
+export interface SetupNeeds {
   /** Accounts to log in to. */
   logins: string[];
   /** Credentials the lost deployment provisioned, by name, that this one does not. */
@@ -93,6 +93,23 @@ function needsOf({ references, sections }: SetupContents, env: NodeJS.ProcessEnv
     peers: peers.flatMap(({ instanceId }) => instanceId ?? []),
     issuerKeys: references.issuerKeys.length,
   };
+}
+
+/** What of it the restored instance has not been given yet; undefined once nothing is left. */
+export function stillNeeded(
+  needs: SetupNeeds,
+  env: NodeJS.ProcessEnv,
+  loggedIn: (account: string) => boolean,
+): SetupNeeds | undefined {
+  const settings = rememberedSettings(env);
+  const open: SetupNeeds = {
+    ...needs,
+    logins: needs.logins.filter((account) => !loggedIn(account)),
+    credentials: needs.credentials.filter((name) => !provisioned(name, env)),
+    settings: needs.settings.filter(({ name, was }) => settings[name] !== was),
+  };
+  const { issuerKeys: _, ...lists } = open;
+  return Object.values(lists).some((list) => list.length > 0) ? open : undefined;
 }
 
 /** Opens the check value of the export with the key of this deployment. */
@@ -197,19 +214,38 @@ async function occupied(tx: postgres.TransactionSql): Promise<string[]> {
   return found;
 }
 
-/** The directories of this process that still hold files of before the loss. */
-async function leftovers(env: NodeJS.ProcessEnv): Promise<string[]> {
+/** What a filesystem puts into a volume by itself. */
+const OF_THE_VOLUME = new Set(["lost+found", ".snapshot", ".zfs"]);
+
+/**
+ * Throws unless every directory of this process is there and empty, or not
+ * there at all. One that cannot be looked into may hold files of before the loss as well as
+ * one that does: a wrong path, a file in its place or a volume of another user is refused.
+ */
+async function assertNoLeftovers(env: NodeJS.ProcessEnv): Promise<void> {
   const directories = [
     rawArchiveOptionsFromEnv(env).dir,
     archiveDir(env["OPENCONDITIONS_ARCHIVE_DIR"]),
   ];
-  const held = await Promise.all(
-    directories.map(async (directory) => {
-      const entries = await readdir(directory).catch(() => []);
-      return entries.some((name) => !name.startsWith(".") && name !== "lost+found");
-    }),
-  );
-  return directories.filter((_, i) => held[i]);
+  const taken: string[] = [];
+  for (const directory of new Set(directories)) {
+    let entries: string[];
+    try {
+      entries = await readdir(directory);
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if (code === "ENOENT") continue;
+      throw new UnusableExport(
+        `${directory} cannot be looked into (${code ?? (err as Error).message}), so it may hold files of before the loss: give an empty directory this process can read`,
+      );
+    }
+    if (entries.some((name) => !OF_THE_VOLUME.has(name))) taken.push(directory);
+  }
+  if (taken.length > 0) {
+    throw new UnusableExport(
+      `${taken.join(" and ")} still hold files of before the loss, which no record accounts for any more: move them away and give empty ones`,
+    );
+  }
 }
 
 /** Sections that are of no use without the key they were sealed with. */
@@ -266,12 +302,7 @@ export async function restoreSetup(
   if (problems.length > 0) {
     throw new UnusableExport(problems.map(({ message }) => message).join("; "));
   }
-  const left = await leftovers(ctx.env);
-  if (left.length > 0) {
-    throw new UnusableExport(
-      `${left.join(" and ")} still hold files of before the loss, which no record accounts for any more: move them away and give empty ones`,
-    );
-  }
+  await assertNoLeftovers(ctx.env);
   await runMigrations(request.databaseUrl);
   await ctx.sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'), hashtext('restore'))`;

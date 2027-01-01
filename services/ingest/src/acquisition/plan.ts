@@ -7,6 +7,7 @@ import {
   type PolicyTransition,
   policyRights,
   type StandingPolicy,
+  sameHold,
   transitionPolicy,
   withholdsFromPublic,
 } from "@openconditions/ingest-framework";
@@ -227,6 +228,28 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
   }
   return { approvals, policies };
 }
+
+/** The approvals of `next` that `stored` does not hold as they are. */
+export const movedApprovals = (stored: StoredState, next: NextState): [string, Approval][] =>
+  [...next.approvals].filter(([id, approval]) => {
+    const prior = stored.approvals.get(id);
+    return (
+      prior?.epoch !== approval.epoch ||
+      prior.review !== approval.review ||
+      prior.delegated !== approval.delegated ||
+      prior.generation !== approval.generation ||
+      prior.schedule !== approval.schedule ||
+      prior.blocked !== approval.blocked
+    );
+  });
+
+/** The sources whose policy or hold `next` moves, new ones left out. */
+export const movedPolicies = (stored: StoredState, next: NextState): [string, PolicyTransition][] =>
+  [...next.policies].filter(
+    ([id, { changed, policy }]) =>
+      stored.policies.has(id) &&
+      (changed || !sameHold(policy.hold, stored.policies.get(id)?.policy.hold)),
+  );
 
 /** What a source's definition makes of its policy, and what it would be with the held uses restored. */
 export type PolicyStep = PolicyTransition & { restored: () => PolicyTransition };

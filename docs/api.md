@@ -132,6 +132,8 @@ Only trusted server clients should send `Authorization: Bearer <operator token>`
 
 Keep operator tokens out of browsers, query strings, logs and shared caches. Honor `Vary: Authorization` and `Cache-Control: private, no-store`.
 
+A use of data can be withdrawn at any time, for instance when a publisher changes its terms. If you keep answers or build something from them, read `GET /status` every few seconds. Its `restricted` is another number after each withdrawal. Drop what you kept and read it again then.
+
 - **400** usually identifies an invalid or unknown parameter. Read `issues` if present.
 - **404** can mean the record has expired, was erased, is hidden from your scope or never existed.
 - **413** means the answer would hold too much. Ask for a smaller `limit`, area or selection.

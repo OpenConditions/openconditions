@@ -198,13 +198,47 @@ export function changeTo(current: Configuration, file: ConfigurationFile): Chang
   };
 }
 
+/**
+ * The same change, whose reviews cover the material kept of `ids` as well: the one
+ * thing that is added to it. Throws {@link InvalidChange} for a feed it does not approve.
+ */
+export function retaining(change: Change, ids: readonly string[]): Change {
+  if (ids.length === 0) return change;
+  const feeds = { ...change.feeds };
+  for (const id of ids) {
+    const feed = feeds[id];
+    if (feed == null || feed.approve === false) {
+      throw new InvalidChange(
+        `${id}: the change does not approve it, so nothing that is held back of it can be restored`,
+      );
+    }
+    feeds[id] = { ...feed, retained: true };
+  }
+  return { ...change, feeds };
+}
+
 /** A change that cannot be made, whatever anyone approves. */
 export class InvalidChange extends Error {}
 
+/** What a union says of itself where nobody gave it words of its own. */
+const NO_FORM_FITS = "Invalid input";
+
 /** What is wrong with something malformed, and where; neither a value nor a name that was made up for it. */
-export function malformedAt(error: z.ZodError): string {
-  const [issue] = error.issues;
+export function malformedAt({ issues }: Pick<z.ZodError, "issues">): string {
+  const [issue] = issues;
   if (issue === undefined) return "it is malformed";
+  if (issue.code === "invalid_union" && issue.message === NO_FORM_FITS) {
+    // Of several forms the one that is meant says more than that none of them fits.
+    const strangers = (form: readonly z.core.$ZodIssue[]) =>
+      form.reduce(
+        (n, i) => n + (i.code === "unrecognized_keys" && i.path.length === 0 ? i.keys.length : 0),
+        0,
+      );
+    const meant = issue.errors.toSorted((a, b) => strangers(a) - strangers(b))[0] ?? [];
+    return malformedAt({
+      issues: meant.map((i) => ({ ...i, path: [...issue.path, ...i.path] })) as z.core.$ZodIssue[],
+    });
+  }
   const strange = issue.code === "invalid_key" || issue.code === "unrecognized_keys";
   const path = issue.code === "invalid_key" ? issue.path.slice(0, -1) : issue.path;
   const at = path.length > 0 ? `${path.join(".")}: ` : "";

@@ -72,6 +72,7 @@ import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
 import { cleanUpAfterPolicyChange } from "./restriction-cleanup.js";
 import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
 import { checkIngestSecrets, readIngestSecretsKey } from "./secrets-boot.js";
+import { databaseMarker, holdUnnoted, unnotedRestore } from "./setup/database-mark.js";
 import { type BackgroundJob, exitAfter, InFlight, onceShutdown, shutdown } from "./shutdown.js";
 import { registerStatusRoute } from "./status-route.js";
 import { createTrustProxy } from "./trust-proxy.js";
@@ -146,18 +147,21 @@ async function boot() {
     if (lease.signal.aborted) lost();
     else lease.signal.addEventListener("abort", lost, { once: true });
   };
+  const markDatabase = databaseMarker(sql, { role, instanceId, env: process.env });
   const take = async () =>
     takeRole(leaseSql, {
       role,
       store: authoritySql,
       onRevision: (revision) => void follow?.(revision),
       onRenewed: () => {
+        markDatabase();
         if (held !== undefined && follow !== undefined) answerPreflights(held.owner);
       },
       ...(timeoutMs
         ? { compatibility: handoverCompatibility({ role, networkJobs }), timeoutMs }
         : {}),
     });
+  const unnoted = await unnotedRestore(leaseSql, instanceId, process.env);
   // A conflicting process must fail before it changes the running service's
   // schema; only a database that has no roles yet is migrated first.
   let takeover = timeoutMs > 0 || (await rolesKnown(leaseSql)) ? await take() : undefined;
@@ -179,6 +183,7 @@ async function boot() {
     if (primary) validatePrimarySchedules();
   } else {
     await sealInstanceId(sql, instanceId);
+    if (unnoted !== undefined) await holdUnnoted(sql, unnoted);
     if (primary) await settleInstance(instance);
   }
   // A standby answers from storage under what the running process committed. It
@@ -247,6 +252,7 @@ async function boot() {
     handover: timeoutMs > 0,
     recovering: () => view.held,
     halted: () => view.report.halted !== undefined,
+    restricted: () => view.revision.restrictedRevision,
   });
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();

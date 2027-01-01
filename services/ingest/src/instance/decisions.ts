@@ -8,6 +8,8 @@ export interface Actor {
   /** `cli:<user>`, `api:<account>`, `image:<release>`, `publisher:<name>`. */
   actor: string;
   reason: string;
+  /** What whoever asks calls this attempt, by which they look it up when its answer was lost. */
+  request?: string | undefined;
 }
 
 /** One decision about the instance as it is kept. */
@@ -39,7 +41,7 @@ export async function recordDecision(
   decision: Omit<Decision, "id" | "at">,
   opened?: Decision,
 ): Promise<Decision> {
-  const { actor, reason, action, baseRevision, revision, preview, outcome } = decision;
+  const { actor, reason, action, baseRevision, revision, preview, request, outcome } = decision;
   if (opened !== undefined) {
     const changed = await sql`
       UPDATE conditions.instance_decision
@@ -52,9 +54,9 @@ export async function recordDecision(
   }
   const [row] = await sql<{ id: string; at: Date }[]>`
     INSERT INTO conditions.instance_decision
-      (actor, reason, action, base_revision, revision, preview, outcome, review, result)
+      (actor, reason, action, base_revision, revision, preview, request, outcome, review, result)
     VALUES (${text(actor)}, ${text(reason)}, ${action}, ${baseRevision}, ${revision ?? null},
-            ${preview ?? null}, ${outcome}, ${sql.json(decision.review as never)},
+            ${preview ?? null}, ${request ?? null}, ${outcome}, ${sql.json(decision.review as never)},
             ${sql.json(decision.result as never)})
     RETURNING id, at`;
   if (row === undefined) throw new Error("the decision was not recorded");
@@ -70,6 +72,7 @@ interface DecisionRow {
   base_revision: string;
   revision: string | null;
   preview: string | null;
+  request: string | null;
   outcome: DecisionOutcome;
   review: unknown;
   result: unknown;
@@ -84,6 +87,7 @@ const decisionOf = (row: DecisionRow): Decision => ({
   baseRevision: Number(row.base_revision),
   ...(row.revision === null ? {} : { revision: Number(row.revision) }),
   ...(row.preview === null ? {} : { preview: row.preview }),
+  ...(row.request === null ? {} : { request: row.request }),
   outcome: row.outcome,
   review: row.review,
   result: row.result,
@@ -98,6 +102,13 @@ export async function readDecisions(sql: Sql, limit = 20): Promise<Decision[]> {
 
 /** Whether anything of a decision is in force: it is never made again then. */
 export const isInForce = ({ outcome }: Decision): boolean => outcome !== "refused";
+
+/** The decision an attempt came to, by the name its caller gave it; undefined while there is none. */
+export async function findRequest(sql: Sql, request: string): Promise<Decision | undefined> {
+  const [row] = await sql<DecisionRow[]>`
+    SELECT * FROM conditions.instance_decision WHERE request = ${request}`;
+  return row && decisionOf(row);
+}
 
 /** What became of what a preview showed: the decision that took effect, else the last attempt at it. */
 export async function findDecision(sql: Sql, preview: string): Promise<Decision | undefined> {

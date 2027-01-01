@@ -110,6 +110,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'conditions' ORDER BY 1`;
     expect(functions.map((f) => f.name)).toEqual([
+      "after_restore",
       "federation_is_own",
       "federation_may_carry",
       "federation_situation_snapshot",
@@ -126,6 +127,8 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "flow_receipt_permissions",
       "flow_source_credit",
       "grant_consumer_roles",
+      "instance_identity_place",
+      "instance_is_held",
       "iso_instant",
       "observation_fusion_provenance",
       "observation_record",
@@ -140,6 +143,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "segment_flow",
       "segment_speeds_current",
       "source_is_received",
+      "this_database",
     ]);
     // OpenMapX renders traffic tiles through this signature.
     const [tile] = await db.sql<{ body: string }[]>`

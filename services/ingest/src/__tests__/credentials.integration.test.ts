@@ -1,4 +1,5 @@
 import { SecretsKey } from "@openconditions/core/server";
+import { StaleRevisionError } from "@openconditions/storage";
 import { dumpHolds, dumpTable } from "@openconditions/test-database";
 import { afterEach, describe, expect, it } from "vitest";
 import { requestDigest } from "../acquisition/execution.js";
@@ -161,7 +162,7 @@ describe("credentials entered here", () => {
     expect(inUse["pt-keyed.password"]).toBe(SECRETS.password);
     expect((await held())["pt-keyed.password"]).toBe(SECOND.password);
     expect(await approvalOf(ALFA)).toEqual(before);
-    expect(await standing()).toMatchObject({ version: 2, changes: 0 });
+    expect(await standing()).toMatchObject({ version: 2, identity: 1 });
   });
 
   it("of another account end the approvals under it, and carry nothing over", async () => {
@@ -352,6 +353,57 @@ describe("a revocation", () => {
   });
 });
 
+describe("an account that somebody else changed since it was seen", () => {
+  const THIRD = { user: "third@example.test", password: "password-third" };
+
+  it("keeps the approvals of its new identity from being given to the old one's values", async () => {
+    t = await keyed();
+    await t.approve(ALFA);
+    await set(SECRETS);
+    // One administrator opens the account; another one switches it and approves its feeds under that.
+    const { version, identity } = await standing();
+    await set(SECOND, "changed");
+    await t.approve(ALFA);
+    const approved = await approvalOf(ALFA);
+    const before = await revision();
+    const stale = t.operations.setCredentials({
+      ...WHO,
+      account: ACCOUNT,
+      values: THIRD,
+      access: "same",
+      seen: { version, identity },
+    });
+    await expect(stale).rejects.toThrow(StaleRevisionError);
+    await expect(stale).rejects.toThrow(/were changed meanwhile: look at them again/);
+    expect([await revision(), await held()]).toEqual([
+      before,
+      { "pt-keyed.user": SECOND.user, "pt-keyed.password": SECOND.password },
+    ]);
+    expect(await approvalOf(ALFA)).toEqual(approved);
+
+    // As it is now, the same is taken, and says whose feeds it concerns.
+    const now = await standing();
+    expect(now).toMatchObject({ version: 2, identity: 2, selected: [ALFA], approved: [ALFA] });
+    const { review } = await t.operations.setCredentials({
+      ...WHO,
+      account: ACCOUNT,
+      values: THIRD,
+      access: "same",
+      seen: { version: now.version, identity: now.identity },
+    });
+    expect(review).toMatchObject({ account: ACCOUNT, access: "same" });
+  });
+
+  it("is revoked all the same: that only takes away", async () => {
+    t = await keyed();
+    await set(SECRETS);
+    await set(SECOND, "changed");
+    const { result } = await t.operations.revokeCredentials({ ...WHO, account: ACCOUNT });
+    expect(result).toMatchObject({ version: 3 });
+    expect(await standing()).toMatchObject({ authority: "none", version: 3, identity: 2 });
+  });
+});
+
 describe("a login", () => {
   const TOKENS = { access: "access-token-1f", refresh: "refresh-token-2e" };
   /** The provider's token endpoint, and what it was asked. */
@@ -386,7 +438,7 @@ describe("a login", () => {
     expect(await revision()).toBe(2);
     const asked = provider(granted);
     const finish = (answer: string, handle = login) =>
-      t.operations.completeLogin({ ...WHO, login: handle, answer });
+      t.operations.completeLogin({ ...WHO, account: LOGIN, login: handle, answer });
     await expect(finish("code=c&state=somebody-elses")).rejects.toThrow(/belongs to another login/);
     await expect(finish("code", `${login.slice(0, -4)}AAAA`)).rejects.toThrow(/not begun here/);
     expect(asked).toEqual([]);
@@ -432,6 +484,26 @@ describe("a login", () => {
       access: "same",
     });
     expect(await held(LOGGED_IN)).toEqual({});
+  });
+
+  it("is ended for the account it was begun for alone, before the provider is asked", async () => {
+    t = await keyed();
+    await t.approve(LOGGED_IN);
+    const asked = provider(granted);
+    const { login, url } = await t.operations.beginLogin(LOGIN);
+    const answer = `code=c&state=${new URL(url).searchParams.get("state")}`;
+    const before = await revision();
+    await expect(
+      t.operations.completeLogin({ ...WHO, account: ACCOUNT, login, answer }),
+    ).rejects.toThrow(/begun for another account than pt-keyed/);
+    expect([asked, await revision()]).toEqual([[], before]);
+    // And for the account as it was seen: another login meanwhile spends no code.
+    const seen = { version: 0, identity: 0 };
+    await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "elsewhere", seen });
+    await expect(
+      t.operations.completeLogin({ ...WHO, account: LOGIN, login, answer, access: "same", seen }),
+    ).rejects.toThrow(/were changed meanwhile/);
+    expect(asked).toHaveLength(1);
   });
 
   it("the provider refuses changes nothing, and its answer is not repeated", async () => {

@@ -1,6 +1,6 @@
 {
-  "id": "334b0de3-270a-4851-bc17-84fbaf35eb97",
-  "prevId": "aac24562-4f2b-44b2-909d-3de4ffc10964",
+  "id": "91d173a7-bcef-46f0-8ada-adc6a72d1df1",
+  "prevId": "f570c657-adf9-47d1-afbb-9a860489e58f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -905,6 +905,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "request": {
+          "name": "request",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "outcome": {
           "name": "outcome",
           "type": "text",
@@ -955,6 +961,22 @@
           "method": "btree",
           "where": "\"conditions\".\"instance_decision\".\"outcome\" = 'committed'",
           "concurrently": false
+        },
+        "instance_decision_request_key": {
+          "name": "instance_decision_request_key",
+          "columns": [
+            {
+              "expression": "request",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"conditions\".\"instance_decision\".\"request\" IS NOT NULL",
+          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -980,11 +1002,18 @@
           "notNull": true,
           "default": 1
         },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'setup'"
+        },
         "export_digest": {
           "name": "export_digest",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "exported_at": {
           "name": "exported_at",
@@ -1028,6 +1057,14 @@
         "instance_recovery_id_check": {
           "name": "instance_recovery_id_check",
           "value": "\"conditions\".\"instance_recovery\".\"id\" = 1"
+        },
+        "instance_recovery_origin_check": {
+          "name": "instance_recovery_origin_check",
+          "value": "\"origin\" IN ('setup', 'database')"
+        },
+        "instance_recovery_digest_check": {
+          "name": "instance_recovery_digest_check",
+          "value": "(\"conditions\".\"instance_recovery\".\"origin\" = 'setup') = (\"conditions\".\"instance_recovery\".\"export_digest\" IS NOT NULL)"
         },
         "instance_recovery_order_check": {
           "name": "instance_recovery_order_check",
@@ -7896,6 +7933,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "database_oid": {
+          "name": "database_oid",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "system_identifier": {
+          "name": "system_identifier",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

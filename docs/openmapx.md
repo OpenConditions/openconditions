@@ -49,6 +49,8 @@ For a keyed source, open **Credentials** on the page, or find the [account](feed
 openmapx services logs openconditions-ingest --tail 100
 ```
 
+Some tasks are only possible on the host, because they need the recovery key, or because whoever confirms them has to see what only the host shows. These are saving and restoring the setup, erasing records, blocking peers and releasing a restored instance. The page says when a setup export is missing or outdated, and what a restored instance waits for. [What stays on the host](administration-api.md#what-stays-on-the-host) lists each with its reason.
+
 Look for a successful poll and compare a known event in the coverage area with the map. A traffic-flow layer also needs a flow provider and Martin. For routing, [configure road coverage](routing.md) and wait for Data Manager to finish its work.
 
 ## Read another server's data
@@ -82,6 +84,10 @@ Remote reads don't supply local traffic feeds to Data Manager, Martin tiles or f
 Change `remoteEndpoint` under **Admin → Extensions → Installed → OpenConditions → Settings**. A configured endpoint takes precedence even during an outage and leaves local services running. Clear it to return to local reads. With no ingest and no usable endpoint, the integration remains unconfigured.
 
 Updates preserve service choices, including an older installation's selection, instance ID and secrets. A fresh install applies defaults, so repeat both skip flags when reinstalling for remote use. Before updating, read the [release notes](https://github.com/OpenConditions/openconditions/releases) and [back up the host](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/administration/backup-and-restore.md).
+
+### After a restore of OpenMapX
+
+`openmapx backup restore` brings back an earlier state of the whole database, without what you denied, revoked, erased or blocked since. OpenMapX tells the restored database so before any service connects to it, and the instance holds itself: it contacts no publisher, answers with HTTP 503 and shows no speeds in the traffic tiles. Older OpenMapX hosts don't do this. Ingest then notices most restores by itself, but hold the instance with [`instance setup hold`](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped) to be sure. Repeat the later decisions, then [have the instance go on](backup-restore-upgrade.md#have-the-instance-go-on).
 
 ## Older hosts
 

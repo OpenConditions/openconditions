@@ -1,7 +1,7 @@
 import { lockInstanceRevision } from "@openconditions/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
-import { InvalidChange } from "../instance/configuration.js";
+import { InvalidChange, retaining } from "../instance/configuration.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
@@ -193,13 +193,212 @@ describe("settings", () => {
   it("pause a feed at once, void its work, and let it go on under the same approval", async () => {
     t = await testInstance();
     await t.approve(IRVE);
-    const paused = await t.operations.pause([IRVE], true, WHO);
+    const paused = await t.operations.pause([IRVE], WHO);
     expect(paused.outcome).toBe("committed");
     expect(await approvalOf(IRVE)).toMatchObject({ blocked: "paused", generation: 2 });
     expect((await readRoleView(t.ctx, "primary")).plan.bulk).toEqual([]);
-    await t.operations.pause([IRVE], false, WHO);
+    await t.operations.resumeFeeds([{ id: IRVE }], WHO);
     expect(await approvalOf(IRVE)).toMatchObject({ blocked: null, epoch: 0, generation: 2 });
-    await expect(t.operations.pause([MINETUR], true, WHO)).rejects.toThrow("not selected");
+    await expect(t.operations.pause([MINETUR], WHO)).rejects.toThrow("not selected");
+  });
+
+  it("say in the status when a use of data was last taken back, and not when one is given", async () => {
+    t = await testInstance();
+    const taken = async () => (await t.operations.status()).restricted;
+    const before = await taken();
+    await t.approve(IRVE);
+    expect(await taken()).toBe(before);
+    const { revision: denied } = await t.operations.deny({
+      ...WHO,
+      ids: [IRVE],
+      uses: ["display"],
+    });
+    expect(await taken()).toBe(denied);
+  });
+
+  it("let a feed go on only as it was seen, and stop it whatever was decided meanwhile", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, GEONET);
+    const seen = async (id: string) =>
+      (await t.operations.feeds()).find((feed) => feed.id === id)!.version;
+    await t.operations.pause([IRVE], WHO);
+    const version = await seen(IRVE);
+    // Somebody lets it go on and stops it again, for a reason the first one never saw.
+    await t.operations.resumeFeeds([{ id: IRVE, version }], WHO);
+    await t.operations.pause([IRVE], { ...WHO, reason: "it reports nonsense" });
+    await expect(t.operations.resumeFeeds([{ id: IRVE, version }], WHO)).rejects.toThrow(
+      StalePreview,
+    );
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: "paused" });
+    // What was decided about another feed is no reason to refuse.
+    const now = await seen(IRVE);
+    await t.operations.pause([GEONET], WHO);
+    await t.operations.resumeFeeds([{ id: IRVE, version: now }], WHO);
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: null });
+
+    const decisions = await Promise.all([
+      t.operations.pause([IRVE], WHO),
+      t.operations.deny({ ...WHO, ids: [GEONET], uses: ["display"] }),
+      t.operations.repair(WHO),
+    ]);
+    expect(decisions[0]).toMatchObject({ outcome: "committed" });
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: "paused" });
+  });
+
+  it("say exactly what is stored otherwise, also where nothing follows from it", async () => {
+    t = await testInstance();
+    // Selected and not approved: nothing of it runs, and nothing stops when it goes.
+    await t.apply({ feeds: { [IRVE]: { approve: false } } });
+    expect(await approvalOf(IRVE)).toBeUndefined();
+    const away = await t.operations.preview({ feeds: { [IRVE]: null } });
+    expect([away.feeds, away.restricts, away.blockers]).toEqual([[], [], []]);
+    expect(away).toMatchObject({
+      unchanged: false,
+      differences: [{ part: "feed", feed: IRVE, setting: "selected", was: true, now: false }],
+    });
+    await t.apply({ feeds: { [IRVE]: null } });
+    expect((await t.operations.status()).feeds).toEqual([]);
+
+    await t.apply({ capacity: { databaseBytes: 2e11, downloadPerDay: 5e9 } });
+    const limit = await t.operations.preview({ capacity: { databaseBytes: 3.33e11 } });
+    expect(limit).toMatchObject({ unchanged: false, feeds: [] });
+    expect(limit.differences).toEqual([
+      { part: "limit", setting: "databaseBytes", was: 2e11, now: 3.33e11 },
+    ]);
+  });
+
+  it("says what a file takes out, and keeps all of it when the material kept is covered", async () => {
+    t = await testInstance();
+    await t.apply({
+      feeds: { [IRVE]: { role: "heavy", options: { keepRaw: false } }, [GEONET]: {} },
+      capacity: { databaseBytes: 2e11, area: [8, 49, 9, 50] },
+      release: { pinned: true },
+    });
+    await t.operations.deny({ ...WHO, ids: [GEONET], uses: ["display"] });
+    await t.apply({ feeds: { [GEONET]: { approve: false } } });
+    const file = {
+      format: "openconditions-configuration/1" as const,
+      release: { pinned: false },
+      feeds: { [GEONET]: {}, [MINETUR]: { paused: true, cadence: { main: 3600 } } },
+      capacity: { databaseBytes: 9e9 },
+    };
+    const change = await t.operations.changeOf(file);
+    const { differences, feeds } = await t.operations.preview(change);
+    expect(differences).toEqual([
+      { part: "release", setting: "pinned", was: true, now: false },
+      { part: "limit", setting: "area", was: [8, 49, 9, 50] },
+      { part: "limit", setting: "databaseBytes", was: 2e11, now: 9e9 },
+      { part: "feed", feed: MINETUR, setting: "selected", was: false, now: true },
+      { part: "feed", feed: MINETUR, setting: "cadence.main", now: 3600 },
+      { part: "feed", feed: MINETUR, setting: "paused", now: true },
+      { part: "feed", feed: IRVE, setting: "selected", was: true, now: false },
+      { part: "feed", feed: IRVE, setting: "options.keepRaw", was: false },
+      { part: "feed", feed: IRVE, setting: "role", was: "heavy" },
+    ]);
+    expect(feeds.find(({ id }) => id === GEONET)).toMatchObject({
+      actions: ["wait"],
+      held: { uses: ["display"], reason: "operator" },
+    });
+
+    // Saying that the evidence covers what is kept of one feed adds that, and takes nothing away.
+    const covered = await t.operations.preview(retaining(change, [GEONET]));
+    expect(covered.differences).toEqual(differences);
+    expect(covered.feeds.find(({ id }) => id === GEONET)).toMatchObject({ actions: ["approve"] });
+    expect(covered.feeds.length).toBe(feeds.length);
+    expect(() => retaining(change, [IRVE])).toThrow(/the change does not approve it/);
+    expect(() => retaining({}, [GEONET])).toThrow(InvalidChange);
+  });
+
+  it("show a definition of one's own as a whole when it comes or goes, and else what changes of it", async () => {
+    t = await testInstance();
+    const own = (name: string) =>
+      ownDefinition("feeds/fuel/es.jsonc", { operator: "mirror", name });
+    const id = "es-mirror-fuel";
+    const first = await t.operations.preview({ local: { [id]: own("A mirror") } });
+    expect(first.differences).toEqual([
+      { part: "definition", feed: id, now: own("A mirror").definition },
+    ]);
+    await t.apply({ local: { [id]: own("A mirror") } });
+    const renamed = await t.operations.preview({ local: { [id]: own("Another") } });
+    expect(renamed.differences).toEqual([
+      { part: "definition", feed: id, setting: "name", was: "A mirror", now: "Another" },
+    ]);
+    const file = { format: "openconditions-configuration/1" as const, feeds: {} };
+    const gone = await t.operations.preview(await t.operations.changeOf(file));
+    expect(gone.differences).toEqual([
+      { part: "definition", feed: id, was: own("A mirror").definition },
+    ]);
+  });
+
+  it("is said to change nothing where that is so, and then records nothing", async () => {
+    t = await testInstance();
+    const change = {
+      feeds: {
+        [IRVE]: {
+          cadence: { status: 900 },
+          options: { uses: ["display" as const], keepRaw: false as const },
+        },
+      },
+      capacity: { databaseBytes: 2e11 },
+    };
+    expect(await t.operations.preview(change)).toMatchObject({ unchanged: false });
+    await t.apply(change);
+    const at = await revision();
+    const again = await t.operations.preview(change);
+    expect(again).toMatchObject({ unchanged: true, differences: [], feeds: [] });
+    expect(await t.apply(change)).toMatchObject({
+      outcome: "committed",
+      result: { unchanged: true },
+    });
+    expect(await revision()).toBe(at);
+  });
+
+  it("is looked up by the name its caller gave it", async () => {
+    t = await testInstance();
+    const request = "a-page-of-its-own-1";
+    await t.operations.repair({ ...WHO, request });
+    expect(await t.operations.requested(request)).toMatchObject({ action: "repair", request });
+    expect(await t.operations.requested("another-page-0001")).toBeUndefined();
+    await t.approve(IRVE);
+    const denied = { ...WHO, request: "a-page-of-its-own-2", ids: [IRVE] };
+    await t.operations.deny({ ...denied, uses: ["display"] });
+    expect(await t.operations.requested(denied.request)).toMatchObject({
+      action: "deny",
+      result: { denied: [IRVE] },
+    });
+  });
+});
+
+describe("the status", () => {
+  it("tells whether a feed is taken up apart from whether it is asked just now", async () => {
+    t = await testInstance();
+    await t.apply({ feeds: { [IRVE]: {}, [GEONET]: { role: "heavy" }, [MINETUR]: {} } });
+    await t.operations.pause([MINETUR], WHO);
+    const adoption = async () =>
+      Object.fromEntries((await t.operations.status()).feeds.map((feed) => [feed.id, feed]));
+    const primary = (report: object, behind = 0) => t.sql`
+      UPDATE conditions.ingest_role_lease SET report = ${t.sql.json(report as never)},
+        adopted_revision = (SELECT revision - ${behind} FROM conditions.instance_state)
+       WHERE role = 'primary'`;
+    // Nobody runs: no feed is taken up, and that is no standstill an operator asked for.
+    expect(await adoption()).toMatchObject({
+      [IRVE]: { adoption: "absent" },
+      [GEONET]: { adoption: "absent" },
+      [MINETUR]: { adoption: "none" },
+    });
+    await t.hold("primary");
+    await primary({});
+    const between = await adoption();
+    // Between two polls nothing is under way, and it is taken up all the same.
+    expect(between[IRVE]).toMatchObject({ adoption: "taken_up" });
+    expect(between[IRVE]).not.toHaveProperty("running");
+    expect(between[GEONET]).toMatchObject({ role: "heavy", adoption: "absent" });
+    await primary({}, 1);
+    expect((await adoption())[IRVE]).toMatchObject({ adoption: "behind" });
+    await primary({ problems: { [IRVE]: { code: "importer", message: "it does not run" } } });
+    expect((await adoption())[IRVE]).toMatchObject({ adoption: "refused" });
+    await primary({ halted: "no importer can run on this host" });
+    expect((await adoption())[IRVE]).toMatchObject({ adoption: "refused" });
   });
 });
 
@@ -430,7 +629,7 @@ describe("a publisher's release", () => {
       outcome: "restricted",
     });
     // Neither an edit, nor the very release again, brings it back.
-    await t.operations.pause([IRVE], false, WHO);
+    await t.operations.resumeFeeds([{ id: IRVE }], WHO);
     expect(await approvalOf(IRVE)).toMatchObject({ blocked: "withdrawn" });
     const forward = testRelease(3, { readers: readers({ irve: irveReader("irve 3") }) });
     await t.operations.import(await t.publisher.publish(forward, { previous: notice }), WHO);
@@ -580,11 +779,11 @@ describe("state its reader keeps", () => {
       },
     ]);
     // What the remedy says works, and the state is left as it is.
-    await t.operations.pause([GEONET], true, WHO);
+    await t.operations.pause([GEONET], WHO);
     expect((await t.apply(back)).outcome).toBe("committed");
     await t.operations.import(await t.publisher.publish(newest, { previous: first }), WHO);
     await t.apply({ release: { digest: newest.digest } });
-    await t.operations.pause([GEONET], false, WHO);
+    await t.operations.resumeFeeds([{ id: GEONET }], WHO);
     expect((await t.operations.status()).feeds).toMatchObject([{ id: GEONET, approved: true }]);
     expect(await t.sql`SELECT version, revision::int FROM conditions.importer_checkpoint`).toEqual([
       { version: 2, revision: 7 },

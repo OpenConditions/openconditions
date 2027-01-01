@@ -2,6 +2,7 @@ import type { HeldUse } from "../acquisition/plan.js";
 import type { ReviewDescription } from "../acquisition/review.js";
 import type { CredentialGap } from "../credentials/source.js";
 import type { AccountStanding } from "../instance/accounts.js";
+import type { Difference } from "../instance/difference.js";
 import type { FeedDetail, FeedView } from "../instance/feeds.js";
 import type { RetainedMaterial } from "../instance/material.js";
 import type {
@@ -12,6 +13,7 @@ import type {
   ReleasePreview,
 } from "../instance/preview.js";
 import type { InstanceStatus } from "../instance/status.js";
+import type { SetupNeeds } from "../setup/restore.js";
 import { capacityLines } from "./capacity-text.js";
 
 /** What the instance commands say to a terminal. */
@@ -205,11 +207,11 @@ function releaseLines({
 const blockerLines = (blockers: readonly Blocker[]): string[] =>
   blockers.flatMap(({ message, remedy }) => [`  - ${message}`, `    ${remedy}`]);
 
-export const changesNothing = ({ change, release, feeds, blockers, pin }: Preview): boolean =>
-  release === undefined &&
-  pin === undefined &&
-  change.capacity === undefined &&
-  feeds.length + blockers.length === 0;
+/** One thing that is stored otherwise, as `es-minetur-fuel options.uses: nothing -> ["display"]`. */
+const differenceLine = ({ part, feed, setting, was, now }: Difference): string =>
+  `  - ${[feed ?? part, feed && part === "definition" ? "definition" : "", setting ?? ""]
+    .filter(Boolean)
+    .join(" ")}: ${text(was)} -> ${text(now)}`;
 
 /** A preview in full, without how to apply it. */
 export function previewLines(
@@ -217,9 +219,12 @@ export function previewLines(
   material: ReadonlyMap<string, RetainedMaterial> = new Map(),
   options: { feeds: boolean } = { feeds: false },
 ): string[] {
-  const { release, feeds, restricts, blockers, pin, capacity } = preview;
+  const { release, feeds, restricts, blockers, pin, capacity, differences, unchanged } = preview;
   const cost = capacity ? capacityLines(capacity, options) : [];
   return [
+    ...(differences.length > 0
+      ? ["Stored otherwise afterwards:", ...differences.map(differenceLine), ""]
+      : []),
     ...(release ? [...releaseLines(release), ""] : []),
     ...(pin === undefined
       ? []
@@ -234,7 +239,7 @@ export function previewLines(
       : []),
     ...(cost.length > 0 ? [...cost, ""] : []),
     ...(blockers.length > 0 ? ["It cannot be applied:", ...blockerLines(blockers), ""] : []),
-    ...(changesNothing(preview) ? ["Nothing would change.", ""] : []),
+    ...(unchanged ? ["Nothing would change.", ""] : []),
   ];
 }
 
@@ -274,6 +279,29 @@ export const feedDetailLines = (feed: FeedDetail): string[] => [
   ...(feed.held ? heldLines(feed.held, feed.kept) : []),
 ];
 
+const ORIGINS: Record<NonNullable<InstanceStatus["recovery"]>["origin"], string> = {
+  setup: "an export",
+  database: "a backup",
+};
+const HOLDS: Record<NonNullable<InstanceStatus["recovery"]>["holds"][number], string> = {
+  release: "a release this service can run: import and apply one",
+  restrictions_current: "your word that later denials, revocations, erasures and blocks are in",
+  previous_stopped: "your word that nothing of the earlier installation runs any more",
+};
+
+/** What a restored instance has to be given again, since nothing it was restored from holds it. */
+export const needLines = (needs: SetupNeeds | undefined): string[] =>
+  needs === undefined
+    ? []
+    : [
+        ...needs.logins.map((account) => `  log in again: ${account}`),
+        ...needs.credentials.map((name) => `  the deployment provisioned ${name}: give it again`),
+        ...needs.settings.map(({ name, was }) => `  the deployment had ${name}=${was}`),
+        ...(needs.peers.length > 0
+          ? [`  give the federation service its peers again: ${needs.peers.join(", ")}`]
+          : []),
+      ];
+
 /** The last setup export, and how far a restored instance is. */
 export const recoveryLines = ({
   setup,
@@ -287,7 +315,9 @@ export const recoveryLines = ({
   ),
   ...(recovery
     ? [
-        `Restored ${recovery.restoredAt} from an export of ${recovery.exportedAt}: ${recovery.state}`,
+        `Restored ${recovery.restoredAt} from ${ORIGINS[recovery.origin]} of ${recovery.exportedAt}: ${recovery.state}`,
+        ...recovery.holds.flatMap((hold) => line("waits for", HOLDS[hold])),
+        ...needLines(recovery.needs),
         ...recovery.products.flatMap(({ product, state, rebuilding, waiting }) => [
           `  ${product}: ${state}${rebuilding.length > 0 ? ` (${rebuilding.join(", ")})` : ""}`,
           ...waiting.map(({ id, why }) => `    ${id}: ${why}`),
@@ -328,6 +358,15 @@ export function accountLines(accounts: readonly AccountStanding[]): string[] {
   ]);
 }
 
+/** What is worth saying of who works for a feed: a live process that does is the rule. */
+const ADOPTIONS: Record<InstanceStatus["feeds"][number]["adoption"], string> = {
+  taken_up: "",
+  behind: " (which has not followed the last change yet)",
+  refused: " (which cannot work for it)",
+  absent: " (which does not run)",
+  none: "",
+};
+
 /** The instance's status: what is committed, what each process took up, what runs. */
 export function statusLines(status: InstanceStatus): string[] {
   const { release, previous, staged, image, trust } = status;
@@ -358,12 +397,12 @@ export function statusLines(status: InstanceStatus): string[] {
       ),
     ]),
     "",
-    ...status.feeds.map(({ id, role, approved, blocked, running, waiting }) => {
+    ...status.feeds.map(({ id, role, approved, adoption, blocked, running, waiting }) => {
       const state = blocked ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";
-      return `${id}: ${state}, ${role}${work}`;
+      return `${id}: ${state}, ${role}${ADOPTIONS[adoption]}${work}`;
     }),
     "",
     ...status.decisions.flatMap(decisionLines),

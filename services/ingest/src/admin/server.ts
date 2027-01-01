@@ -17,6 +17,8 @@ import { type InstanceOperations, StalePreview } from "../instance/operations.js
 import { clientKey, RateLimiter } from "../rate-limit.js";
 import { MAX_BUNDLE_BYTES } from "../releases/bundle.js";
 import { UntrustedRelease } from "../releases/trust.js";
+import { Attempts } from "./attempts.js";
+import { decisionSchema } from "./contract.js";
 import { adminApiDocument, INSTANCE_HEADER } from "./openapi.js";
 import { ADMIN_BASE, ADMIN_ROUTES, type AdminRoute, apiActor, NotFound } from "./routes.js";
 
@@ -63,6 +65,25 @@ function parsed(schema: z.ZodType | undefined, given: unknown, where: string): u
   const read = schema.safeParse(given ?? {});
   if (read.success) return read.data;
   throw new Refused(400, "malformed", `${where}: ${malformedAt(read.error)}`);
+}
+
+/**
+ * An answer with what its schema describes and nothing else: whatever a
+ * result holds beside that, now or after a later change, stays here.
+ */
+function described(route: AdminRoute, answer: unknown): unknown {
+  const read = route.response.safeParse(answer);
+  if (read.success) return read.data;
+  throw new Error(`its answer is not what it says: ${malformedAt(read.error)}`);
+}
+
+/** The names an attempt is looked up under: what its caller called it, and the preview it applies. */
+function namesOf({ query, body }: { query: unknown; body: unknown }): string[] {
+  const { request, expected } = { ...(query as object), ...(body as object) } as {
+    request?: string;
+    expected?: { digest: string };
+  };
+  return [request, expected?.digest].filter((name) => name !== undefined);
 }
 
 /** What a failure is answered with; an unknown one says nothing of itself. */
@@ -185,6 +206,7 @@ export function createAdminServer({
 
   /** Who asked, once the request was read as one this API takes. */
   const actors = new WeakMap<FastifyRequest, string>();
+  const attempts = new Attempts();
   let importing = false;
   app.addContentTypeParser("application/octet-stream", (_req, body, done) => done(null, body));
   app.get(`${ADMIN_BASE}/openapi.json`, async () => adminApiDocument());
@@ -202,13 +224,25 @@ export function createAdminServer({
         const { actor } = { ...(given.query as Partial<Actor>), ...(given.body as Partial<Actor>) };
         // On one line, whatever the name holds.
         if (actor !== undefined) actors.set(req, apiActor(actor).replace(/[\p{C}\p{Z}]+/gu, " "));
-        if (!route.file) return route.run(operations, { ...given, file: "" });
+        const answer = (file: string) =>
+          attempts.run(namesOf(given), async () => {
+            const { request } = { ...(given.query as object), ...(given.body as object) } as Actor;
+            const earlier =
+              route.response === decisionSchema && request !== undefined
+                ? await operations.requested(request)
+                : undefined;
+            return described(
+              route,
+              earlier ?? (await route.run(operations, { ...given, file }, attempts)),
+            );
+          });
+        if (!route.file) return answer("");
         const body = req.body as AsyncIterable<Uint8Array> | undefined;
         if (body === undefined) throw new Refused(400, "malformed", "the body is the bundle");
         if (importing) throw new Refused(409, "busy", "another bundle is being taken in");
         importing = true;
         try {
-          return await withFile(body, (file) => route.run(operations, { ...given, file }));
+          return await withFile(body, answer);
         } finally {
           importing = false;
         }

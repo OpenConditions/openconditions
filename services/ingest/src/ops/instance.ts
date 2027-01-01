@@ -30,12 +30,12 @@ import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
 import { readPlainFile } from "../releases/release.js";
+import { holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
 import { type Ask, askTerminal, readPipe } from "./ask.js";
 import { capacityLines } from "./capacity-text.js";
 import { runSetup } from "./instance-setup.js";
 import {
   accountLines,
-  changesNothing,
   decisionLines,
   feedDetailLines,
   feedLine,
@@ -77,6 +77,7 @@ const USAGE = `usage: instance status
        instance setup export --out <file> --recovery-key <file> --reason <text>
        instance setup verify <file> --recovery-key <file>
        instance setup restore <file> --recovery-key <file> [--bundle <file>] [--without-sealed] --reason <text>
+       instance setup hold [--backup <name>] [--taken-at <instant>]
        instance setup erased <record id>... --reason <text>
        instance setup resume --previous-stopped --restrictions-current --reason <text>
        instance setup status
@@ -118,7 +119,9 @@ same access, or changed: then the feeds that read by it are reviewed again.
 
 A setup export holds what the instance was set up as, and nothing that was
 collected. It is restored into an empty database, and the instance then held until
-it is resumed.
+it is resumed. A database that was restored from a backup is held the same way:
+"setup hold" does that before the services start, and they do it themselves where
+they notice.
 
   --costs  show what each feed takes to run, not just all of them together
   --json   print the result as JSON
@@ -172,6 +175,8 @@ const OPTIONS = {
   "without-sealed": flag,
   "previous-stopped": flag,
   "restrictions-current": flag,
+  backup: one,
+  "taken-at": one,
   reason: one,
   actor: one,
   costs: flag,
@@ -548,6 +553,8 @@ async function dispatch(call: Invocation): Promise<number> {
   if (!unowned && (await verifyInstanceId(sql, instanceId)) !== "match") {
     throw new Error("the database belongs to no instance yet: start the primary once");
   }
+  const unnoted = unowned ? undefined : await unnotedRestore(sql, instanceId, env);
+  if (unnoted !== undefined) await holdUnnoted(sql, unnoted);
   const opened = await openInstance(sql, instanceId, secretsKeyFromEnv(env), env);
   const ctx = { ...opened, ...(deps.fetch ? { fetch: deps.fetch } : {}) };
   const operations = new InstanceOperations(ctx);
@@ -587,7 +594,7 @@ async function dispatch(call: Invocation): Promise<number> {
       }
       say({ token, ...preview }, () => [
         ...previewLines(preview, material, { feeds: values.costs === true }),
-        ...(preview.blockers.length > 0 || changesNothing(preview)
+        ...(preview.blockers.length > 0 || preview.unchanged
           ? []
           : applyLines(preview, token, options)),
       ]);
@@ -629,8 +636,14 @@ async function dispatch(call: Invocation): Promise<number> {
       return 1;
     }
     case "pause":
+      return decided(await operations.pause(named(rest), actorOf(values)));
     case "resume":
-      return decided(await operations.pause(named(rest), command === "pause", actorOf(values)));
+      return decided(
+        await operations.resumeFeeds(
+          named(rest).map((id) => ({ id })),
+          actorOf(values),
+        ),
+      );
     case "repair":
       return decided(await operations.repair(actorOf(values)));
     case "export":
@@ -697,7 +710,7 @@ async function dispatch(call: Invocation): Promise<number> {
       deps.err("Open this address, log in, and paste the authorization code it shows:");
       deps.err(url);
       const answer = await ask("Authorization code: ", { secret: false });
-      return decided(await operations.completeLogin({ ...who, login, answer, ...access }));
+      return decided(await operations.completeLogin({ ...who, account, login, answer, ...access }));
     }
     default:
       throw new UsageError(`there is no command "${command}"`);
@@ -764,6 +777,8 @@ async function credentials(
     await operations.setCredentials({
       ...who,
       account,
+      // Asked about as it was when the command began, which may be a while ago.
+      ...(known ? { seen: { version: known.version, identity: known.identity } } : {}),
       ...(Object.keys(given).length > 0 ? { values: given } : {}),
       ...accessFrom(values),
     }),

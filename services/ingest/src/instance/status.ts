@@ -1,6 +1,7 @@
 import type { FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
-import type { FeedProblem, RoleReport } from "../authority/lease.js";
+import type { Approval } from "../acquisition/stored.js";
+import type { FeedProblem, ProcessHolder, RoleReport } from "../authority/lease.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { readSourceOperationalStatus, type SourcePollOutcome } from "../pipeline/source-status.js";
 import type { ReleaseVoucher } from "../releases/release.js";
@@ -30,15 +31,27 @@ interface RoleStatus {
   halted?: string;
 }
 
+/**
+ * Whether the process that should work for a feed does, whatever it does at this moment:
+ * - `taken_up`: it lives and works by what is committed of the feed now;
+ * - `behind`: it lives, and has not followed the last change yet;
+ * - `refused`: it lives and cannot work for it; `problem` or the role's `halted` says why;
+ * - `absent`: no process holds the role, so nobody asks for the feed;
+ * - `none`: nothing is to be done for it: it is not approved, or stands still.
+ */
+export const FEED_ADOPTIONS = ["taken_up", "behind", "refused", "absent", "none"] as const;
+type FeedAdoption = (typeof FEED_ADOPTIONS)[number];
+
 /** One selected feed: what is committed of it, and what actually runs. */
 interface FeedStatus {
   id: string;
   role: IngestRole;
   approved: boolean;
+  adoption: FeedAdoption;
   /** `on_demand`: its data is as old as the last read of it; absent where no release knows the feed. */
   accessMode?: NonNullable<CatalogFeed["accessMode"]>;
   blocked?: FeedBlock;
-  /** Work of it under way, and whether it is the work that is committed now. */
+  /** Work of it under way at this moment, and whether it is the work that is committed now; between polls there is none. */
   running?: { since: string; role: IngestRole; current: boolean };
   /** Why the process that should work for it does not. */
   problem?: FeedProblem;
@@ -58,6 +71,8 @@ export interface InstanceStatus {
   instance: string;
   /** The revision committed last. */
   revision: number;
+  /** The one that took a use of data away last. Whoever keeps answers drops them when it moves. */
+  restricted: number;
   release?: KnownRelease & { pinned: boolean };
   /** Why the installed release cannot be read by this version of the service. */
   unreadable?: string;
@@ -81,6 +96,19 @@ export interface InstanceStatus {
   recovery?: RecoveryStatus;
   /** The last decisions, the newest first. */
   decisions: Decision[];
+}
+
+function adoptionOf(
+  approval: Approval | undefined,
+  holder: ProcessHolder | undefined,
+  id: string,
+  revision: number,
+): FeedAdoption {
+  if (approval?.review == null || approval.blocked !== null) return "none";
+  if (holder?.live !== true) return "absent";
+  const { halted, problems } = holder.report;
+  if (halted !== undefined || problems?.[id] !== undefined) return "refused";
+  return holder.adoptedRevision === revision ? "taken_up" : "behind";
 }
 
 async function lastExport(
@@ -127,6 +155,7 @@ export async function readInstanceStatus(
   return {
     instance: ctx.instanceId,
     revision: revision.revision,
+    restricted: revision.restrictedRevision,
     ...(installed ? { release: { ...installed, pinned: configuration.pinned } } : {}),
     ...(basis.unreadable === undefined ? {} : { unreadable: basis.unreadable }),
     ...(previous ? { previous } : {}),
@@ -162,6 +191,7 @@ export async function readInstanceStatus(
         id,
         role,
         approved: approval?.review != null,
+        adoption: adoptionOf(approval, roles.get(role), id, revision.revision),
         ...(accessMode ? { accessMode } : {}),
         ...(approval?.blocked ? { blocked: approval.blocked } : {}),
         ...(work
