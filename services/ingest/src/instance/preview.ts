@@ -591,7 +591,7 @@ function releasePreview(
   const { manifest, voucher, digest } = target.release;
   const from = installed?.release.manifest;
   const known = new Set(
-    [...ctx.image.manifest.artifacts, ...(from?.artifacts ?? [])].map((a) => a.digest),
+    [...(ctx.image?.manifest.artifacts ?? []), ...(from?.artifacts ?? [])].map((a) => a.digest),
   );
   const code = manifest.artifacts
     .filter((artifact) => voucher.origin === "publisher" && !known.has(artifact.digest))
@@ -747,10 +747,10 @@ function releaseBlockers(
   }
   // A removed auxiliary reader contributes no new family to the trial list.
   // Keep the operations this host still uses, including those with no selected feed.
-  const prior = installed?.release.manifest ?? ctx.image.manifest;
+  const prior = installed?.release.manifest ?? ctx.image?.manifest;
   const missing = [...AUXILIARY.values()].find(
     (key) =>
-      Object.hasOwn(prior.auxiliary, key) &&
+      (!prior || Object.hasOwn(prior.auxiliary, key)) &&
       !manifest.artifacts.some((reader) => reader.auxiliary?.includes(key)),
   );
   if (missing)
@@ -778,7 +778,7 @@ function releaseBlockers(
     });
   }
   // What the image carries came with the image; anything else has to be on offer still.
-  if (voucher.origin === "publisher" && digest !== ctx.image.digest) {
+  if (voucher.origin === "publisher" && digest !== ctx.image?.digest) {
     if (trust.length && decisionExpiry(trust) <= now) {
       blockers.push({
         code: "trust_expired",

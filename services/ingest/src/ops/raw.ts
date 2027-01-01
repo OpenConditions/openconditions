@@ -1,6 +1,7 @@
 import { coreLog } from "@openconditions/core/server";
 import { type Catalog, requireCredential } from "@openconditions/ingest-framework";
 import postgres from "postgres";
+import { closeImporters } from "../importers/installed.js";
 import { ingestRoleFromEnv } from "../ingest-role.js";
 import { useInstalledRelease } from "../instance/context.js";
 import { createOpenlrClient } from "../pipeline/run.js";
@@ -233,8 +234,10 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((error) => {
-    coreLog.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
+  main()
+    .finally(closeImporters)
+    .catch((error) => {
+      coreLog.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    });
 }

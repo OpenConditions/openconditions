@@ -243,26 +243,27 @@ export class ExecutionCache {
 /** No release goes by the digest here that this instance's seal vouches for. */
 export class UnknownRelease extends Error {}
 
-/**
- * A release as the database holds it. Throws unless it is there and its
- * voucher opens; every part is checked each time it is read. What the image
- * carries too is taken from there, and a reader is otherwise run from `cache`.
- */
+/** Once held, a release's executables come from its own verified storage, including shared digests. */
+export function storedLocator(sql: Sql, cache: ExecutionCache): Release["locate"] {
+  return async (artifact) => ({
+    ...artifact,
+    path: await cache.file(artifact, () => storedContent(sql, artifact.digest)),
+  });
+}
+
+/** A release whose voucher opens. Every part is checked each time it is read. */
 export async function storedRelease(
   sql: Sql,
   key: SecretsKey,
   digest: string,
   cache: ExecutionCache,
-  image?: Release,
 ): Promise<Release & { held: HeldRelease }> {
   const held = (await heldReleases(sql, key)).find((release) => release.digest === digest);
   if (held === undefined) {
     throw new UnknownRelease(`no release ${digest.slice(0, 12)} is held that anyone vouches for`);
   }
-  if (image?.digest === digest) return { ...image, held };
   const bytes = await storedContent(sql, digest);
   const manifest = parseRelease(bytes, HOST_SUPPORT);
-  const shipped = new Map(image?.manifest.artifacts.map((a) => [a.digest, a] as const));
   return {
     digest,
     manifest,
@@ -274,14 +275,7 @@ export async function storedRelease(
       assertContent(path, data, content);
       return data;
     },
-    locate: async (artifact) => {
-      const own = shipped.get(artifact.digest);
-      if (image !== undefined && own !== undefined) {
-        return { ...artifact, path: (await image.locate(own)).path };
-      }
-      const read = () => storedContent(sql, artifact.digest);
-      return { ...artifact, path: await cache.file(artifact, read) };
-    },
+    locate: storedLocator(sql, cache),
   };
 }
 

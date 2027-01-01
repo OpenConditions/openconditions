@@ -121,7 +121,7 @@ async function boot() {
   );
   const model = productionRegistry();
   const { sql, apiSql, maintenanceSql, authoritySql, leaseSql } = openIngestDatabase();
-  // An image whose own release is not whole fails here, before it takes a role.
+  // Validate the bundled manifest, if present, before taking a role.
   const instance = await openInstance(sql, instanceId, secretsKey);
   const credentials = credentialSource(sql, instance);
   if (timeoutMs) await assertHandoverSchema(leaseSql);

@@ -27,6 +27,7 @@ import {
   type HeldRelease,
   heldReleases,
   readWithdrawals,
+  storedLocator,
   storedRelease,
   storedTrust,
   UnknownRelease,
@@ -44,7 +45,7 @@ export interface InstanceContext {
   instanceId: string;
   secretsKey: SecretsKey;
   /** The release the image this runs from carries. */
-  image: Release;
+  image?: Release;
   cache: ExecutionCache;
   /** Tries readers out before anything depends on them. */
   importers: ImporterRunner;
@@ -101,23 +102,31 @@ export interface Basis {
   recoverySequence?: number;
 }
 
-const IMAGE: ReleaseVoucher = { origin: "image" };
+/** Before installation, a process can only use a release its own image carries. */
+export function requireImage(
+  { image }: Pick<InstanceContext, "image">,
+  why?: string,
+): VouchedRelease {
+  if (!image)
+    throw new Error(
+      why ?? "no importer release is installed or bundled: import and apply a release",
+    );
+  return { ...image, voucher: { origin: "image" } };
+}
 
 /** The image's own release, or one the instance holds; throws {@link InvalidChange} when it is neither. */
 export async function resolveRelease(
-  ctx: InstanceContext,
+  ctx: Pick<InstanceContext, "image" | "sql" | "secretsKey" | "cache">,
   digest: string,
-  sql: Sql = ctx.sql,
+  source: "candidate" | "stored" = "candidate",
 ): Promise<VouchedRelease> {
-  if (digest === ctx.image.digest) return { ...ctx.image, voucher: IMAGE };
+  if (digest === ctx.image?.digest) {
+    // The local manifest vouches for this digest even if its database seal needs repair.
+    const image = requireImage(ctx);
+    return source === "candidate" ? image : { ...image, locate: storedLocator(ctx.sql, ctx.cache) };
+  }
   try {
-    const { held, ...release } = await storedRelease(
-      sql,
-      ctx.secretsKey,
-      digest,
-      ctx.cache,
-      ctx.image,
-    );
+    const { held, ...release } = await storedRelease(ctx.sql, ctx.secretsKey, digest, ctx.cache);
     return { ...release, voucher: held.voucher };
   } catch (err) {
     const asked = err instanceof UnknownRelease || err instanceof UnsupportedRelease;
@@ -212,7 +221,10 @@ export async function readBasis(ctx: InstanceContext, retained?: string): Promis
     };
   }
   try {
-    const installed = await viewOf(await resolveRelease(ctx, release), facts.configuration);
+    const installed = await viewOf(
+      await resolveRelease(ctx, release, "stored"),
+      facts.configuration,
+    );
     if (withdrawnFrom(installed, facts.withdrawals).whole) ctx.importers.refuse([release]);
     return { ...facts, installed };
   } catch (err) {

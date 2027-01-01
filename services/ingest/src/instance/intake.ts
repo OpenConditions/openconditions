@@ -92,8 +92,9 @@ async function openCarried(
     throw new Error(`release ${sequence} calls itself ${manifest.sequence}`);
   }
   const contents = releaseContents(manifest);
+  const { image } = ctx;
   const shipped = new Map(
-    releaseContents(ctx.image.manifest).map(({ digest, path }) => [digest, path]),
+    (image ? releaseContents(image.manifest) : []).map(({ digest, path }) => [digest, path]),
   );
   const known = await ctx.sql<{ digest: string }[]>`
     SELECT digest FROM conditions.release_content
@@ -115,8 +116,8 @@ async function openCarried(
       const part = content && bundle.content.get(content.digest);
       if (part !== undefined) return part;
       const own = content && shipped.get(content.digest);
-      if (own === undefined) throw new Error(`the bundle lacks ${path}`);
-      return ctx.image.read(own);
+      if (!image || own === undefined) throw new Error(`the bundle lacks ${path}`);
+      return image.read(own);
     },
     locate: async () => {
       throw new Error("a release is run once it is stored");

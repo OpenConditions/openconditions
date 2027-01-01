@@ -579,7 +579,7 @@ export const statusSchema = describes<ShownStatus>()(
     unreadable: z.string().optional(),
     previous: knownRelease.optional(),
     staged: knownRelease.optional(),
-    image: knownRelease,
+    image: knownRelease.optional(),
     trust: z
       .object({
         current: z.boolean(),

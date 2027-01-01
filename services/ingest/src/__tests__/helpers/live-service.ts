@@ -164,6 +164,8 @@ export interface LiveService {
   launch(role: IngestRole, env?: NodeJS.ProcessEnv, dist?: string): ServiceProcess;
   /** Runs the operator's command, and returns what it printed with its exit code. */
   instance(...args: string[]): Promise<{ code: number; out: string; err: string }>;
+  /** Runs the command from a separate package against an empty execution cache. */
+  raw(dist: string, ...args: string[]): Promise<{ code: number; out: string; err: string }>;
   /** Previews a change on the command line and applies it with what the preview printed. */
   change(...args: string[]): Promise<{ code: number; decision: Record<string, unknown> }>;
   /** Writes a bundle with only what the image does not have, and says where. */
@@ -233,6 +235,17 @@ export async function liveService({
       ["--import", pathToFileURL(join(directory, "preload.mjs")).href, join(dist, script), ...args],
       { cwd: directory, env: { ...env, ...over } },
     );
+  const output = async (child: ReturnType<typeof run>) => {
+    const text = { out: "", err: "" };
+    child.stdout.on("data", (chunk) => {
+      text.out += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      text.err += chunk;
+    });
+    const [code] = await once(child, "close");
+    return { code: Number(code), ...text };
+  };
   const service: LiveService = {
     db,
     provider,
@@ -276,20 +289,17 @@ export async function liveService({
     },
     async instance(...args) {
       const child = run("instance.js", args, { OPENCONDITIONS_STATE_DIR: join(directory, "cli") });
-      const text = { out: "", err: "" };
-      child.stdout.on("data", (chunk) => {
-        text.out += chunk;
-      });
-      child.stderr.on("data", (chunk) => {
-        text.err += chunk;
-      });
-      const [code] = await once(child, "close");
-      return { code: Number(code), ...text };
+      return output(child);
+    },
+    async raw(dist, ...args) {
+      const cache = await mkdtemp(join(directory, "raw-cli-"));
+      return output(run("raw.js", args, { OPENCONDITIONS_STATE_DIR: cache }, dist));
     },
     async change(...args) {
       const shown = await service.instance("preview", "--json", ...args);
       const preview = JSON.parse(shown.out || "{}") as {
         token?: string;
+        capacity?: { uncertain: string[] };
         release?: { to: { publisher?: string }; code: { digest: string }[] };
       };
       if (preview.token === undefined) throw new Error(shown.err);
@@ -302,6 +312,7 @@ export async function liveService({
         preview.token,
         "--reason",
         "a live test",
+        ...(preview.capacity?.uncertain.length ? ["--accept-uncertain-cost"] : []),
         ...(code.length > 0
           ? [
               "--code-publisher",

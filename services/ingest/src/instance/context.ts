@@ -3,9 +3,9 @@ import { resolveInstanceId, type SecretsKey, secretsKeyFromEnv } from "@opencond
 import type { Catalog } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { releaseArtifacts } from "../importers/artifacts.js";
-import { imageRelease, importers, useArtifacts } from "../importers/installed.js";
+import { bundledRelease, importers, useArtifacts } from "../importers/installed.js";
 import { ExecutionCache } from "../releases/store.js";
-import { type InstanceContext, readBasis, viewOf } from "./basis.js";
+import { type InstanceContext, readBasis, requireImage, viewOf } from "./basis.js";
 
 /** What the instance's operations work with in this process, by its deployment's settings. */
 export async function openInstance(
@@ -18,7 +18,7 @@ export async function openInstance(
     sql,
     instanceId,
     secretsKey,
-    image: await imageRelease(),
+    image: await bundledRelease(),
     cache: new ExecutionCache(join(env["OPENCONDITIONS_STATE_DIR"] || "/data", "importers")),
     importers: importers(),
     env,
@@ -37,8 +37,7 @@ export async function useInstalledRelease(
   const ctx = await openInstance(sql, resolveInstanceId(env), secretsKeyFromEnv(env), env);
   const { installed, unreadable, configuration } = await readBasis(ctx);
   if (unreadable !== undefined) throw new Error(unreadable);
-  const image = { ...ctx.image, voucher: { origin: "image" as const } };
-  const { release, catalog } = installed ?? (await viewOf(image, configuration));
+  const { release, catalog } = installed ?? (await viewOf(requireImage(ctx), configuration));
   useArtifacts(releaseArtifacts(release));
   return catalog;
 }

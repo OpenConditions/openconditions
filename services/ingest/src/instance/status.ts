@@ -89,7 +89,7 @@ export interface InstanceStatus {
   /** Taken in and not installed. */
   staged?: KnownRelease;
   /** What the image this runs from carries. */
-  image: KnownRelease;
+  image?: KnownRelease;
   trust?: {
     current: boolean;
     currentUntil: string;
@@ -200,7 +200,15 @@ export async function readInstanceStatus(
     ...(basis.unreadable === undefined ? {} : { unreadable: basis.unreadable }),
     ...(previous ? { previous } : {}),
     ...(staged ? { staged } : {}),
-    image: { digest: ctx.image.digest, sequence: ctx.image.manifest.sequence, origin: "image" },
+    ...(ctx.image
+      ? {
+          image: {
+            digest: ctx.image.digest,
+            sequence: ctx.image.manifest.sequence,
+            origin: "image" as const,
+          },
+        }
+      : {}),
     ...(trust.length > 0
       ? {
           trust: {
