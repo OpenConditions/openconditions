@@ -127,6 +127,8 @@ export interface HostSupport {
   pair: HostPair;
   /** Earlier immutable releases requalified by this host after publication. */
   testedPin?(bytes: Uint8Array): boolean;
+  /** What this host cannot serve, even for a release tested on this version. */
+  readerMismatch?(release: ReleaseManifest): string | undefined;
   protocol: number;
   capabilities: readonly string[];
   model: string;
@@ -310,6 +312,8 @@ export function parseRelease(bytes: Uint8Array, host: HostSupport): ReleaseManif
     ) {
       throw new UnsupportedRelease(`release ${release.data.sequence} was not tested with ${key}`);
     }
+    const mismatch = host.readerMismatch?.(release.data);
+    if (mismatch) throw new UnsupportedRelease(mismatch);
     return release.data;
   }
   const [issue] = release.error.issues;

@@ -6,8 +6,12 @@ import { hazardsDomain } from "@openconditions/hazards/descriptor";
 import {
   type AuxiliaryDescriptor,
   auxiliaryAgreement,
+  capabilitiesOf,
   decodersOf,
+  type ImporterArtifact,
+  NATIVE_PLATFORMS,
   type ReleaseManifest,
+  type ServedSlot,
   type SlotDescriptor,
   slotAgreement,
   slotKey,
@@ -72,14 +76,90 @@ export function slotMismatch(
     SLOTS.get(key) ?? (declared && ordinarySlot(DOMAINS, key, declared.products, slots[key]));
   if (!slot) return builtAgainstAnother(sequence, key);
   if (jcs(slots[key] ?? {}) !== jcs(slotAgreement(slot))) return builtAgainstAnother(sequence, key);
-  if (!slot.state?.checked) return undefined;
-  const written = artifacts.flatMap((artifact) =>
-    artifact.slots.flatMap((served) => (served.slot === key ? (served.state?.version ?? []) : [])),
+  const expected = servedSlot(key, slot);
+  const family = slotKey(key.slice(0, key.indexOf("/")), slot.family);
+  const owners = artifacts.flatMap((artifact) =>
+    artifact.slots.filter(({ slot }) => slot === key).map((served) => ({ artifact, served })),
   );
-  const unread = written.find((version) => !slot.state?.reads.includes(version));
-  return unread === undefined
-    ? undefined
-    : `release ${sequence} writes the state of ${key} in version ${unread}, which this service cannot check`;
+  const target = slot.target ?? "node";
+  const platforms = target === "node" ? ["node"] : [...NATIVE_PLATFORMS];
+  const actual = owners
+    .map(({ artifact }) => (artifact.target === "node" ? "node" : artifact.platform))
+    .sort();
+  const mismatch = `release ${sequence} needs ${family} to serve ${key} as declared on ${platforms.join(", ")}`;
+  const first = owners[0];
+  if (!first || actual.join() !== platforms.sort().join()) return mismatch;
+  for (const { artifact, served } of owners) {
+    if (
+      artifact.family !== family ||
+      !hasCapabilities(artifact) ||
+      served.modes.join() !== expected.modes.join() ||
+      served.decoders.join() !== expected.decoders.join() ||
+      served.plan !== expected.plan ||
+      !!served.state !== !!expected.state ||
+      (served.state && !served.state.reads.includes(served.state.version)) ||
+      (served !== first.served && jcs(served) !== jcs(first.served))
+    )
+      return mismatch;
+    if (slot.state?.checked && served.state && !slot.state.reads.includes(served.state.version)) {
+      return `release ${sequence} writes the state of ${key} in version ${served.state.version}, which this service cannot check`;
+    }
+  }
+  return undefined;
+}
+
+function hasCapabilities(artifact: ImporterArtifact): boolean {
+  return artifact.capabilities.join() === capabilitiesOf(artifact.slots, artifact.auxiliary).join();
+}
+
+/** The builder and the host derive the same operations from the trusted descriptor. */
+export function servedSlot(slot: string, descriptor: SlotDescriptor): ServedSlot {
+  const decoders = decodersOf(descriptor).sort();
+  const modes: ServedSlot["modes"] = (["full", "status", "cell", "stream"] as const).filter(
+    (mode) => descriptor.modes.includes(mode),
+  );
+  if (decoders.length) modes.push("reference");
+  return {
+    slot,
+    modes,
+    decoders,
+    plan: descriptor.operations !== undefined,
+    ...(descriptor.state
+      ? { state: { version: descriptor.state.version, reads: [...descriptor.state.reads] } }
+      : {}),
+  };
+}
+
+/** Run at manifest intake, including image, database and operator reads. */
+export function readerMismatch(manifest: ReleaseManifest): string | undefined {
+  const bySlot = new Map<string, ImporterArtifact[]>();
+  for (const artifact of manifest.artifacts) {
+    for (const { slot } of artifact.slots)
+      bySlot.set(slot, [...(bySlot.get(slot) ?? []), artifact]);
+  }
+  for (const key of Object.keys(manifest.slots)) {
+    const why = slotMismatch({ ...manifest, artifacts: bySlot.get(key) ?? [] }, key);
+    if (why) return why;
+  }
+  const keys = Object.keys(manifest.auxiliary);
+  const why = auxiliaryMismatch(manifest, keys);
+  if (why) return why;
+  for (const key of keys) {
+    const op = AUXILIARY_BY_KEY.get(key);
+    const owners = manifest.artifacts.filter((a) => a.auxiliary?.includes(key));
+    const owner = owners[0];
+    if (
+      !op ||
+      owners.length !== 1 ||
+      !owner ||
+      owner.target !== "node" ||
+      owner.family !== slotKey(key.slice(0, key.indexOf("/")), op.family) ||
+      !hasCapabilities(owner) ||
+      owner.auxiliary?.filter((k) => k === key).length !== 1
+    )
+      return builtAgainstAnother(manifest.sequence, key);
+  }
+  return undefined;
 }
 
 /** As {@link slotMismatch}, of the auxiliary operations a reader package has. */

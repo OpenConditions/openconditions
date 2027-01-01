@@ -682,17 +682,16 @@ describe("a publisher's release", () => {
     expect(refused).toContain(release.digest);
   });
 
-  it("for another platform alone leaves the feeds it reads out, by name", async () => {
+  it("refuses a native reader for a Node slot before staging it", async () => {
     t = await testInstance();
     await t.approve(IRVE);
     const platform = process.arch === "arm64" ? "linux-x64-static" : "linux-arm64-static";
     const native = { ...irveReader("irve native"), platform } as const;
     const release = testRelease(2, { readers: readers({ irve: native }) });
-    await t.operations.import(await t.publisher.publish(release), WHO);
-    const { blockers } = await t.operations.preview({ release: { digest: release.digest } });
-    expect(blockers).toMatchObject([
-      { code: "no_importer", feed: IRVE, message: expect.stringContaining("is native") },
-    ]);
+    const intake = await t.operations.import(await t.publisher.publish(release), WHO);
+    expect(intake.unsupported).toContain("charging/irve");
+    expect(intake.release).toBeUndefined();
+    expect((await t.operations.status()).release?.sequence).toBe(1);
   });
 
   it("is believed from the database only under the instance's own seal", async () => {
