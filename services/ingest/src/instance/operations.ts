@@ -305,6 +305,7 @@ export class InstanceOperations {
       "intent" in request ? request.intent : request.change,
       request.code ?? null,
       request.uncertainCost ?? false,
+      request.credentialHosts ?? null,
     ];
     if (wellFormed(input) !== input) throw new InvalidChange("expected valid Unicode");
     const binding = this.requestFingerprint(jcs(input));
@@ -344,7 +345,11 @@ export class InstanceOperations {
     const activated = await activate(this.ctx, {
       ...first,
       record,
-      accepts: { code: request.code, uncertainCost: request.uncertainCost },
+      accepts: {
+        code: request.code,
+        uncertainCost: request.uncertainCost,
+        credentialHosts: request.credentialHosts,
+      },
       again: (accepted) => this.#prepare(change, accepted),
     });
     if ("blockers" in activated) {

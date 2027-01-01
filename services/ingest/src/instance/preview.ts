@@ -41,6 +41,7 @@ import {
 } from "./basis.js";
 import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
 import { type FeedStanding, outputsGranted, servesNothing } from "./consumers.js";
+import { credentialHosts, type SentCredentials } from "./credential-hosts.js";
 import { configurationDifferences, type Difference } from "./difference.js";
 import { type RetainedImpact, retainedImpact } from "./material.js";
 
@@ -102,6 +103,8 @@ export interface FeedPreview {
   held?: HeldUse;
   /** Counts for the single approval of retained material, bound to this preview. */
   retained?: RetainedImpact;
+  /** Whose credentials go along with its requests, and to which hosts. */
+  sends?: SentCredentials[];
   /** What the feed has no credentials to go by for, by name; it waits for them without a request. */
   credentials?: CredentialGap;
   /** Configured poll interval and excess over the health window, in seconds. */
@@ -131,6 +134,8 @@ export interface Blocker {
     | "setting"
     | "requalify"
     | "code_approval"
+    /** A definition of the instance's own sends an account where nothing else does. */
+    | "credential_host"
     | "over_capacity"
     /** It may take more than there is, or nobody can tell, and its operator did not accept that. */
     | "uncertain_cost"
@@ -261,10 +266,11 @@ export function prepare(
   const plan = planAcquisition(selection, next.approvals, standingPolicies(stored, next));
   const before = decisionsBefore(ctx, basis);
 
+  const sent = credentialHosts(ctx, basis, target.catalog, configuration.local, before);
   const feeds = [...new Set([...configuration.feeds.keys(), ...stored.approvals.keys()])]
     .sort()
     .flatMap(
-      (id) => feedPreview(basis, id, { before, plan, next, target, selection, unused }) ?? [],
+      (id) => feedPreview(basis, id, { before, plan, next, target, selection, unused, sent }) ?? [],
     );
   const release =
     installed?.release.digest === target.release.digest
@@ -453,6 +459,7 @@ interface Comparison {
   target: ReleaseView;
   selection: Selection;
   unused: ReadonlyMap<string, string> | undefined;
+  sent: (feed: CatalogFeed) => Pick<FeedPreview, "sends">;
 }
 
 const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | undefined =>
@@ -461,7 +468,7 @@ const feedOf = (plan: AcquisitionPlan | undefined, id: string): CatalogFeed | un
 function feedPreview(
   { stored, kept, installed, standings, inventory, configuration }: Basis,
   id: string,
-  { before, plan, next, target, selection, unused }: Comparison,
+  { before, plan, next, target, selection, unused, sent }: Comparison,
 ): FeedPreview | undefined {
   const was = stored.approvals.get(id);
   const now = next.approvals.get(id) ?? was;
@@ -516,6 +523,7 @@ function feedPreview(
     ...(restoring && standing && after && inventory?.id === id
       ? { retained: retainedImpact(inventory, standing.withheld, withheldExits(after.policy)) }
       : {}),
+    ...(feed && shown ? sent(feed) : {}),
     ...(unprovided ? { credentials: unprovided } : {}),
     ...(feed && approved ? intervalOf(feed, prior, was !== undefined) : {}),
     ...(feed ? outputsOf(feed, was?.review == null ? undefined : prior, standings?.get(id)) : {}),

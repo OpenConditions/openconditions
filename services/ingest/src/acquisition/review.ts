@@ -41,9 +41,12 @@ function shownAddress(value: string): string {
 }
 
 /** The hosts the feed contacts, including any override for a shared service. */
-function destinationsOf(feed: CatalogFeed, { plan, beside = [] }: FeedRequests): string[] {
+export function contactedHosts(
+  feed: CatalogFeed,
+  { plan, beside = [] }: FeedRequests = requestsOf(feed),
+): string[] {
   const urls = Object.values(feed.endpoints).flatMap((endpoint) => {
-    if (endpoint.reference) return [endpoint.reference.kind];
+    if (endpoint.reference) return [];
     // A per-item address is the listing's, filled in at fetch time.
     const written = endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
     if (endpoint.expand && feed.settingRefs?.includes(endpoint.expand))
@@ -60,6 +63,13 @@ function destinationsOf(feed: CatalogFeed, { plan, beside = [] }: FeedRequests):
     ),
   );
 }
+
+/** What the feed asks: the hosts, and the reference data this service keeps of its own. */
+const destinationsOf = (feed: CatalogFeed, requests: FeedRequests): string[] =>
+  sorted([
+    ...contactedHosts(feed, requests),
+    ...Object.values(feed.endpoints).flatMap(({ reference }) => reference?.kind ?? []),
+  ]);
 
 function termsOf(feed: CatalogFeed): { [key: string]: Json | undefined } {
   return {

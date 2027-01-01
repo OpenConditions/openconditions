@@ -71,6 +71,7 @@ jq --argjson change "$change" '{change: $change, expected: {revision, digest},
 - HTTP 409 with `stale` means that something else changed since the preview. Preview again and show the new one.
 - A new importer release can need your approval of its code. The preview lists it under `release.code`. Send its publisher and digests under `code`, and allow a minute for the answer, since each ingest process tries the importers first.
 - A change can cost more than anyone can tell. The preview lists this under `capacity.uncertain`. Show it to the operator and send `uncertainCost: true` if they accept it. If the list changes, preview again and ask the operator to review the new risks. The decision records what the operator accepted.
+- Each feed to approve lists under `sends` whose credentials go to which hosts. `elsewhere` names hosts that neither the release nor an approval in force sends that account to, which only a [definition of your own](configuration.md#catalogue-overrides) can cause. Warn the operator: whoever runs such a host receives the credentials. If they accept it, send the account with each host under `credentialHosts`, for example `{"mobilithek": ["proxy.example.org"]}`. Without it the change is refused with the blocker `credential_host`.
 
 ### If you lose the answer
 

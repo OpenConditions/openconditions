@@ -119,6 +119,7 @@ const blockerSchema = z
       "setting",
       "requalify",
       "code_approval",
+      "credential_host",
       "over_capacity",
       "uncertain_cost",
       "preflight",
@@ -283,6 +284,10 @@ const resultSchema = z.object({
     .array(z.string())
     .optional()
     .describe("The uncertain costs the operator accepted"),
+  credentialHosts: z
+    .record(z.string(), z.array(z.string()))
+    .optional()
+    .describe("The hosts the operator accepted for the credentials of an account"),
   unchanged: z.literal(true).optional(),
   denied: ids.optional(),
   blocked: ids.optional(),
@@ -517,6 +522,21 @@ export const previewSchema = describes<Preview>()(
         changes: changesSchema.optional(),
         held: heldSchema.optional(),
         retained: retainedSchema.optional(),
+        sends: z
+          .array(
+            z.object({
+              account: z.string(),
+              hosts: z.array(z.string()),
+              elsewhere: z
+                .array(z.string())
+                .optional()
+                .describe(
+                  "Hosts that neither the release nor an approval in force takes this account to. Approving the feed needs each of them in credentialHosts",
+                ),
+            }),
+          )
+          .optional()
+          .describe("Whose credentials go along with the feed's requests, and where"),
         credentials: gapSchema.optional(),
         interval: z
           .object({
@@ -885,6 +905,16 @@ export const applyRequest = changeRequest({
     .literal(true)
     .optional()
     .describe("Accepts the uncertain costs listed in the preview and records that choice"),
+  credentialHosts: z
+    .record(
+      // By its form alone: a client generator takes no other rule for a name.
+      z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+      z.array(z.string().min(1).max(300)).min(1).max(100),
+    )
+    .optional()
+    .describe(
+      "Accepts, by account, the hosts the preview lists under sends.elsewhere. Each of them receives the account's credentials",
+    ),
   ...whoFields,
 }).refine(oneMarker, ONE_MARKER);
 export const feedsRequest = z.strictObject({

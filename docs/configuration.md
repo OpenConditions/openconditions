@@ -70,7 +70,11 @@ docker compose exec -T ingest sh -c 'cat > /tmp/feed.jsonc' < feed.jsonc
 instance preview --define /tmp/feed.jsonc --approve fi-example-events
 ```
 
-The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, ask any of its endpoints more often, allow more requests a minute or a day than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it. `--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
+The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, ask any of its endpoints more often, allow more requests a minute or a day than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it.
+
+A definition of your own can use an account that the release already knows, such as a shared key. Its credentials then go to the hosts you write into it. Entered credentials are never shown, so a wrong host here is the way they could leak. The preview lists under `sends` which account goes to which hosts. For a host that no feed of the release sends this account to, the apply command needs `--accept-credential <account>=<host>`, which the printed command already contains. Accept it only if you trust that host with the account. The decision records it. The same goes for a feed's own account once it holds credentials.
+
+`--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
 
 A later image or importer release can lower what its definition allows or disable the feed. Yours is then in the way of the whole release, which [stays out](importer-releases.md#with-a-new-image) until you adapt or remove it.
 

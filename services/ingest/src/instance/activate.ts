@@ -8,6 +8,7 @@ import { storeRelease } from "../releases/store.js";
 import { withCapacity } from "./admission.js";
 import type { Basis, InstanceContext, ReleaseView } from "./basis.js";
 import { type CommitRecord, commitPrepared, commitRestrictions } from "./commit.js";
+import { type CredentialHosts, unacceptedHosts } from "./credential-hosts.js";
 import { type Decision, recordDecision } from "./decisions.js";
 import {
   type CheckedOwners,
@@ -30,6 +31,8 @@ export interface Acceptance {
    * The record of the decision says what was accepted by it.
    */
   uncertainCost?: true | undefined;
+  /** Accepts that a definition of the instance's own sends the credentials of an account to these hosts. */
+  credentialHosts?: CredentialHosts | undefined;
 }
 
 /** A change about to be put in force, whoever asked for it. */
@@ -102,6 +105,7 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
       ...(change.blockers ?? []),
       ...blockers,
       ...unapprovedCode(preview, accepts.code),
+      ...unacceptedHosts(preview, accepts.credentialHosts),
       // Even a new warning between validation and admission needs its own consent.
       ...(accepts.uncertainCost && change.record.preview === digest
         ? []
@@ -131,12 +135,16 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
       throw new StaleRevisionError("the retained review changed: preview the change again");
     }
     if (last.prepared.preview.blockers.length) return await refuse(last.prepared.preview.blockers);
-    const unapproved = unapprovedCode(last.prepared.preview, accepts.code);
+    const unapproved = [
+      ...unapprovedCode(last.prepared.preview, accepts.code),
+      ...unacceptedHosts(last.prepared.preview, accepts.credentialHosts),
+    ];
     if (unapproved.length) return await refuse(unapproved);
     const result = {
       waiting: trial.waiting,
       restricted: preview.restricts,
       ...(accepts.code ? { code: accepts.code } : {}),
+      ...(accepts.credentialHosts ? { credentialHosts: accepts.credentialHosts } : {}),
       ...(uncertain.length > 0 ? { uncertainCost: uncertain } : {}),
     };
     const record = { ...change.record, result };

@@ -157,6 +157,15 @@ function feedLines(feed: FeedPreview): string[] {
         )
       : []),
     ...(feed.description ? reviewLines(feed.description, feed.credentials) : []),
+    ...(feed.sends ?? []).flatMap(({ account, hosts, elsewhere }) => [
+      ...line("sends", `the credentials of ${account} to ${hosts.join(", ")}`),
+      ...(elsewhere
+        ? line(
+            "new host",
+            `${account} to ${elsewhere.join(", ")}: no feed of the release does that`,
+          )
+        : []),
+    ]),
     ...line("waits", feed.credentials?.message),
     ...(held ? heldLines(held, feed.retained?.kept, feed.retained) : []),
   ];

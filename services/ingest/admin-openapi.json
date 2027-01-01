@@ -248,6 +248,7 @@
               "setting",
               "requalify",
               "code_approval",
+              "credential_host",
               "over_capacity",
               "uncertain_cost",
               "preflight",
@@ -1518,6 +1519,32 @@
                 "retained": {
                   "$ref": "#/components/schemas/RetainedImpact"
                 },
+                "sends": {
+                  "description": "Whose credentials go along with the feed's requests, and where",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "account": {
+                        "type": "string"
+                      },
+                      "hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "elsewhere": {
+                        "description": "Hosts that neither the release nor an approval in force takes this account to. Approving the feed needs each of them in credentialHosts",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": ["account", "hosts"]
+                  }
+                },
                 "credentials": {
                   "$ref": "#/components/schemas/CredentialGap"
                 },
@@ -2357,6 +2384,19 @@
                 "type": "array",
                 "items": {
                   "type": "string"
+                }
+              },
+              "credentialHosts": {
+                "description": "The hosts the operator accepted for the credentials of an account",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "unchanged": {
@@ -5368,6 +5408,24 @@
                         "type": "boolean",
                         "const": true
                       },
+                      "credentialHosts": {
+                        "description": "Accepts, by account, the hosts the preview lists under sends.elsewhere. Each of them receives the account's credentials",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        },
+                        "additionalProperties": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                          }
+                        }
+                      },
                       "actor": {
                         "type": "string",
                         "minLength": 1,
@@ -5661,6 +5719,24 @@
                         "description": "Accepts the uncertain costs listed in the preview and records that choice",
                         "type": "boolean",
                         "const": true
+                      },
+                      "credentialHosts": {
+                        "description": "Accepts, by account, the hosts the preview lists under sends.elsewhere. Each of them receives the account's credentials",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                        },
+                        "additionalProperties": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                          }
+                        }
                       },
                       "actor": {
                         "type": "string",

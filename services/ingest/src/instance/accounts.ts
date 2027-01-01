@@ -41,6 +41,7 @@ import { writeGrant } from "../oauth-grants.js";
 import { commandWork } from "../ops/command-work.js";
 import { type Basis, type InstanceContext, readBasis } from "./basis.js";
 import { InvalidChange } from "./configuration.js";
+import { releaseFeeds } from "./credential-hosts.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
 
 /**
@@ -506,9 +507,12 @@ function loginOf(
 ): { feed: CatalogFeed; request: GrantRequest; snapshot: LoginSnapshot } {
   requirementOf(basis, account);
   const catalog = basis.installed?.catalog;
-  const feeds = [...(catalog?.feeds ?? []), ...(catalog?.disabled ?? [])].filter(
-    (feed) => feedLogin(feed) === account,
-  );
+  const { local } = basis.configuration;
+  const goingBy = (found: readonly CatalogFeed[]) =>
+    found.filter((feed) => feedLogin(feed) === account);
+  // A definition of one's own says where a login goes only for an account the release does not have.
+  const published = catalog ? goingBy(releaseFeeds(catalog, local)) : [];
+  const feeds = published.length > 0 ? published : goingBy(catalog?.feeds ?? []);
   const feed = feeds.find(({ id }) => basis.configuration.feeds.has(id)) ?? feeds[0];
   if (feed === undefined) {
     throw new InvalidChange(`${account} is no account one logs in to: enter its credentials`);

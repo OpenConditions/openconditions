@@ -66,6 +66,7 @@ const USAGE = `usage: instance status
        instance apply <change> --preview <token> --reason <text>
                       [--code-publisher <name> --code <digest>...]
                       [--accept-uncertain-cost]
+                      [--accept-credential <account>=<host>]...
        instance decision <token>
        instance interrupt <token> --reason <text>
        instance pause <feed>... --reason <text>
@@ -175,6 +176,7 @@ const OPTIONS = {
   "code-publisher": one,
   code: list,
   "accept-uncertain-cost": flag,
+  "accept-credential": list,
   use: list,
   value: list,
   access: one,
@@ -229,6 +231,17 @@ function assigned(option: string, given: string): [string, string] {
   const at = given.lastIndexOf("=");
   if (at <= 0 || at === given.length - 1) throw new UsageError(`--${option} takes <feed>=<value>`);
   return [given.slice(0, at), given.slice(at + 1)];
+}
+
+/** The hosts each account is accepted for. */
+function hostsFrom(given: readonly string[]): Record<string, string[]> {
+  const hosts = new Map<string, string[]>();
+  for (const pair of given) {
+    const [, account, host] = /^([a-z0-9-]+)=(.+)$/.exec(pair) ?? [];
+    if (!account || !host) throw new UsageError("--accept-credential takes <account>=<host>");
+    hosts.set(account, [...(hosts.get(account) ?? []), host]);
+  }
+  return Object.fromEntries(hosts);
 }
 
 function wholeNumber(option: string, value: string): number {
@@ -694,6 +707,9 @@ async function dispatch(call: Invocation): Promise<number> {
           expected,
           ...(publisher === undefined ? {} : { code: { publisher, digests: values.code ?? [] } }),
           ...(values["accept-uncertain-cost"] ? { uncertainCost: true as const } : {}),
+          ...(values["accept-credential"]
+            ? { credentialHosts: hostsFrom(values["accept-credential"]) }
+            : {}),
         }),
       );
     }
@@ -883,17 +899,33 @@ async function revoke({ rest, values, sql, env, deps }: Invocation, instanceId: 
 }
 
 function applyLines(
-  { release, capacity }: Preview,
+  { release, capacity, feeds }: Preview,
   token: string,
   options: readonly string[],
 ): string[] {
   const code = release?.code ?? [];
   const publisher = release?.to.publisher ?? "";
+  const hosts = new Set(
+    feeds
+      .filter(({ actions }) => actions.includes("approve"))
+      .flatMap(({ sends = [] }) =>
+        sends.flatMap(({ account, elsewhere = [] }) =>
+          elsewhere.map((host) => `${account}=${host}`),
+        ),
+      ),
+  );
   return [
     ...(code.length > 0
       ? [
           `This runs ${code.length} new importer(s) of ${publisher} that this image does not carry.`,
           "Approve them only if you trust that publisher.",
+          "",
+        ]
+      : []),
+    ...(hosts.size > 0
+      ? [
+          "This sends credentials to hosts that no feed of the release takes them to.",
+          "Accept them only if you trust each host with the account.",
           "",
         ]
       : []),
@@ -905,6 +937,7 @@ function applyLines(
         ? [`--code-publisher ${quoted(publisher)}`, ...code.map(({ digest }) => `--code ${digest}`)]
         : []),
       ...(capacity?.uncertain.length ? ["--accept-uncertain-cost"] : []),
+      ...[...hosts].map((pair) => `--accept-credential ${quoted(pair)}`),
       '--reason "<why>"',
     ].join(" \\\n    ")}`,
   ];

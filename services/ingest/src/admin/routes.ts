@@ -189,7 +189,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     bodyLimit: CONFIGURATION_BYTES,
     response: decisionSchema,
     run: async (operations, { body }) => {
-      const { expected, code, uncertainCost } = body;
+      const { expected, code, uncertainCost, credentialHosts } = body;
       return decided(
         operations.apply({
           ...recorded(body),
@@ -198,6 +198,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
           expected,
           ...(code ? { code } : {}),
           ...(uncertainCost ? { uncertainCost } : {}),
+          ...(credentialHosts ? { credentialHosts } : {}),
         }),
       );
     },
