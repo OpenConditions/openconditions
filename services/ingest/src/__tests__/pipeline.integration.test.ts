@@ -86,11 +86,11 @@ async function liveSituations(source: string): Promise<number> {
   return row!.n;
 }
 
-function pollFixture(feed: CatalogFeed, body: BodyInit) {
+function pollFixture(feed: CatalogFeed, body: BodyInit, at = new Date()) {
   return runSource(feed, {
     sql,
     fetch: async () => new Response(body),
-    now: () => new Date().toISOString(),
+    now: () => at.toISOString(),
     lookup: fakeLookup,
   });
 }
@@ -785,7 +785,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
   );
   const emptyEvents = JSON.stringify({ events: [] });
 
-  it("clears the last event only after the declared complete snapshot validates empty", async () => {
+  it("holds an empty list back whether or not the feed declares it complete", async () => {
     // Seed N rows for this source from the real DriveBC fixture.
     const seedResult = await pollFixture(shrinkFeed, readFileSync(DRIVEBC_FIXTURE_PATH));
     expect(seedResult.count).toBeGreaterThan(0);
@@ -796,7 +796,7 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     `;
     expect(status[0]!.last_row_count).toBe(seededCount);
 
-    // With no complete-snapshot contract, a sudden empty response must retain the rows.
+    // A sudden empty response must retain the rows.
     const guarded = await pollFixture(shrinkFeed, emptyEvents);
     expect(guarded.count).toBe(0);
     expect(guarded.error).toBeDefined();
@@ -810,13 +810,18 @@ describe("pipeline — shrink tripwire (event feed)", () => {
     `;
     expect(statusAfterGuarded[0]!.last_row_count).toBe(seededCount);
 
-    // A structural complete-snapshot contract proves this is a real empty
-    // source response, so the same response now legitimately clears the rows.
+    // That it is all there is says nothing of whether the publisher is well: it
+    // has to say so for ten minutes, as of any other drop.
     const massClearFeed: CatalogFeed = {
       ...shrinkFeed,
       snapshot: { completeness: "complete", recordsPath: "events" },
     };
-    const cleared = await pollFixture(massClearFeed, emptyEvents);
+    const start = Date.now();
+    const empty = (minute: number) =>
+      pollFixture(massClearFeed, emptyEvents, new Date(start + minute * 60_000));
+    for (const minute of [1, 6]) expect((await empty(minute)).error).toMatch(/shrank/i);
+    expect(await liveSituations("shrink-test-src")).toBe(seededCount);
+    const cleared = await empty(11);
     expect(cleared.error).toBeUndefined();
     expect(cleared.deleted).toBe(seededCount);
     expect(await liveSituations("shrink-test-src")).toBe(0);

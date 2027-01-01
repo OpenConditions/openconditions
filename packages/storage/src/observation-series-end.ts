@@ -120,7 +120,7 @@ export async function endUnstatedSeries(
     const shrink = await noteShrink(tx, sourceId, "series", {
       stated: stating,
       held: held.length,
-      evidence: [ending.sort()],
+      evidence: [held.length, stating, ending.sort()],
       now: ctx.now,
     });
     if (!shrink.confirmed) {

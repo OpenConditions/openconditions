@@ -160,10 +160,25 @@ export function shrinkRatioOf(slot: SlotDescriptor, env?: NodeJS.ProcessEnv): nu
  */
 const LEAST_REPLACED = { feature: 2, situation: 20 } as const;
 
-/** How many stored records a snapshot would end, and begin in their place. */
+/** What an answer lists besides the records there is a draft of. */
+export interface AlsoListed {
+  /** How many nobody could read. */
+  unread: number;
+  /**
+   * How many it gives an account of without a draft: one that has ended or is not
+   * for the public, or that its licence keeps from others.
+   */
+  settled?: number;
+  /** The ids some of those are stored under. */
+  settledIds?: readonly string[];
+  /** Whether its reader accounts for every record it read, so that only an answer that lists none says nothing. */
+  accounted?: boolean;
+}
+
+/** How many stored records a snapshot would end, and begin in their place. One past its own expiry has ended already. */
 interface Turnover {
   held: number;
-  /** Of the held ones, those the snapshot states again. */
+  /** Of the held ones, those the snapshot names again. */
   stated: number;
   begun: number;
 }
@@ -172,15 +187,18 @@ async function turnoverOf(
   { deps: { sql, now }, src }: PollContext,
   cls: keyof typeof LEAST_REPLACED,
   drafts: readonly RecordDraft[],
+  settledIds: readonly string[],
 ): Promise<Turnover> {
-  const ids = [...new Set(drafts.map((draft) => String(draft["id"])))];
-  const [row] = await sql<{ held: number; stated: number }[]>`
-    SELECT count(*)::int AS held, count(*) FILTER (WHERE id = ANY(${ids}::text[]))::int AS stated
+  const ids = new Set(drafts.map((draft) => String(draft["id"])));
+  const drafted = ids.size;
+  for (const id of settledIds) ids.add(id);
+  const [row] = await sql<{ held: number; stated: number; begun: number }[]>`
+    SELECT count(*)::int AS held, count(*) FILTER (WHERE id = ANY(${[...ids]}::text[]))::int AS stated
       FROM conditions.${sql(cls)}
      WHERE source_id = ${src.id} AND tombstoned_at IS NULL
        AND (expires_at IS NULL OR expires_at > ${now()}::timestamptz)`;
   const { held = 0, stated = 0 } = row ?? {};
-  return { held, stated, begun: ids.length - stated };
+  return { held, stated, begun: Math.max(0, drafted - stated) };
 }
 
 /** Whether a source's ids stand for the same things from one answer to the next. */
@@ -189,12 +207,14 @@ export const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsId
 
 /**
  * Why a snapshot that is whole is held back all the same, or undefined where it
- * may take effect: it lists hardly anything of what the source had, or it puts
- * other ids in the place of more than half of what is stored, which a count
- * cannot see: another publication in the place of the reviewed one, or the same
- * things renumbered. Either is published once consecutive complete polls have
- * kept stating it for long enough ({@link noteShrink}). Explicit ends, and the
- * end of a few records among many, are never held back.
+ * may take effect: it lists nothing, or hardly anything, of what the source had, or
+ * it puts other ids in the place of more than half of what is stored, which a
+ * count cannot see: another publication in the place of the reviewed one, or the
+ * same things renumbered. Records it lists and nobody can read stand for such others,
+ * for they may be the very ones it seems to lack. It is published once consecutive
+ * complete polls have kept stating it for long enough ({@link noteShrink}).
+ * Explicit ends, a record's own expiry, and the end of a few records among many
+ * are never held back.
  */
 export async function heldBack(
   poll: PollContext,
@@ -202,39 +222,43 @@ export async function heldBack(
   cls: keyof typeof LEAST_REPLACED,
   what: string,
   drafts: readonly RecordDraft[],
-  /** False where the decode accounts for every record it read, so their number proves nothing. */
-  { counted = true }: { counted?: boolean } = {},
+  { unread, settled = 0, settledIds = [], accounted = false }: AlsoListed,
 ): Promise<string | undefined> {
   const { src, deps } = poll;
-  const fresh = drafts.length;
-  const ratio = shrinkRatioOf(slot);
-  const { count: previous, revision } = await lastPublication(deps.sql, src.id);
+  const { held, stated, begun } = await turnoverOf(poll, cls, drafts, settledIds);
+  if (held === 0) return undefined;
+  const last = await lastPublication(deps.sql, src.id);
+  const previous = last.count ?? 0;
+  const listed = drafts.length + settled;
+  const ratio = accounted ? 0 : shrinkRatioOf(slot);
   const stable = keepsIds(slot, src);
-  let change:
-    | { reason: "count" | "turnover"; stated: number; held: number; text: string }
-    | undefined;
-  if (counted && previous != null && previous > 0 && fresh <= previous * ratio) {
-    const text = `${what} feed shrank from ${previous} to ${fresh} ${cls}s (tripwire ratio ${ratio}`;
-    change = { reason: "count", stated: fresh, held: previous, text };
-  } else if (stable) {
-    const { held, stated, begun } = await turnoverOf(poll, cls, drafts);
-    const replaced = Math.min(held - stated, begun);
-    if (replaced >= LEAST_REPLACED[cls] && 2 * replaced > held) {
-      const text = `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others (turnover of ids`;
-      change = { reason: "turnover", stated, held, text };
-    }
-  }
-  if (change === undefined) return undefined;
-  const { reason, stated, held, text } = change;
-  const { approvalEpoch, generation } = poll.attempt.permit;
+  const lacked = held - stated;
+  // Places stay as they are. Events come and go beside the ones a publisher never
+  // writes readably, so of those only more of them than before say anything.
+  const unseen = cls === "feature" ? unread : Math.max(0, unread - last.unread);
+  const replaced = Math.min(lacked, unseen + (stable ? begun : 0));
+  const unseenMost = 2 * Math.min(lacked, unseen) > held;
+  let text: string;
+  // What has to be the same from one of the polls to the next.
+  let evidence: Parameters<typeof noteShrink>[3]["evidence"];
   // A renewed ID is not a stable signal. These feeds confirm only the count.
   const ids = stable ? [...new Set(drafts.map((draft) => String(draft["id"])))].sort() : null;
+  if (previous > 0 && listed <= previous * ratio) {
+    text = `${what} feed shrank from ${previous} to ${listed} ${cls}s (tripwire ratio ${ratio}`;
+    evidence = ["count", listed, previous, ids];
+  } else if (replaced >= (unseenMost ? 2 : LEAST_REPLACED[cls]) && 2 * replaced > held) {
+    const others = unseen > 0 ? `${unseen} more that nobody can read` : `${begun} others`;
+    const why = unseen > 0 ? "they may be the ones it lacks" : "turnover of ids";
+    text = `${what} feed states ${stated} of the ${held} stored ${cls}s and ${others} (${why}`;
+    evidence = stable ? ["turnover", stated, held, ids] : ["unread"];
+  } else return undefined;
+  const { approvalEpoch, generation } = poll.attempt.permit;
   const shrink = await poll.attempt.commit((tx) =>
     noteShrink(tx, src.id, "records", {
-      stated,
+      stated: Math.min(listed, held),
       held,
       now: deps.now(),
-      evidence: [cls, reason, revision, approvalEpoch, generation, ids],
+      evidence: [cls, last.revision, approvalEpoch, generation, ...evidence],
     }),
   );
   if (!shrink.confirmed) {

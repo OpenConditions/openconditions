@@ -309,12 +309,16 @@ async function finishEventPoll(
   const whole = wholeIn(poll, slot, parse);
   // A complete snapshot withdraws every situation it does not hold, so a suspicious
   // one is as dangerous as a parse error. Checks that held every record against
-  // the publisher's own state leave nothing to suspect, and an accounted snapshot,
-  // whose every input record has an explicit disposition, no count: the unlocatable
-  // check inside the publication transaction protects a still-published record.
+  // the publisher's own state leave nothing to suspect. Of an accounted snapshot,
+  // whose every input record has an explicit disposition, an empty one alone is:
+  // the unlocatable check inside the publication transaction protects a
+  // still-published record.
   if (whole.situations && poll.session?.accounted !== true) {
-    const counted = accounting === undefined && inspection?.completeEmpty !== true;
-    const why = await heldBack(poll, slot, "situation", "event", situations, { counted });
+    const why = await heldBack(poll, slot, "situation", "event", situations, {
+      unread: dropped + parseRejected,
+      accounted: accounting !== undefined,
+      settled: accounting === undefined ? 0 : accounting.terminal + accounting.unlocatable,
+    });
     if (why !== undefined) return failHeldBack(poll, why);
   }
 
@@ -463,7 +467,9 @@ async function finishFlowPoll(
     return fail(poll, "error", error);
   }
   if (whole.features) {
-    const why = await heldBack(poll, slot, "feature", "flow", output.features);
+    const why = await heldBack(poll, slot, "feature", "flow", output.features, {
+      unread: unusable,
+    });
     if (why !== undefined) return failHeldBack(poll, why);
   }
   const left = leftOutOf(src);
@@ -585,9 +591,12 @@ async function finishFeaturePoll(
     if (!poll.statesComplete || poll.warning)
       return fail(poll, "failed", "source-clock snapshot requires successful current roles");
   }
-  // One that says itself that there is nothing leaves nothing to suspect.
-  if (whole.features && !(parse.featuresComplete === true && parse.features.length === 0)) {
-    const why = await heldBack(poll, slot, "feature", "features", parse.features);
+  if (whole.features) {
+    const why = await heldBack(poll, slot, "feature", "features", parse.features, {
+      unread: unusable - (skipped.unlicensed ?? 0),
+      settled: parse.unlicensed?.sites.length ?? 0,
+      settledIds: parse.unlicensed?.sites ?? [],
+    });
     if (why !== undefined) return failHeldBack(poll, why);
   }
 

@@ -80,6 +80,7 @@ it("keeps a quiet four-part inventory measured through 304s, identical bodies an
   expect((await poll("missing")).error).toBeDefined();
   expect(await sql`SELECT 1 FROM conditions.situation WHERE tombstoned_at IS NULL`).toHaveLength(4);
   says.payload = { ...says.payload, features: [] };
+  for (let n = 0; n < 2; n++) expect((await poll()).error).toMatch(/shrank from 4 to 0/);
   expect(await poll()).toMatchObject({ outcome: "complete_empty", deleted: 4 });
   expect(await sql`SELECT 1 FROM conditions.situation WHERE tombstoned_at IS NULL`).toHaveLength(0);
   expect(await state()).toBe("qualified");

@@ -349,7 +349,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     await expectLive(feed);
 
     // 6. Qualified complete CIFS feed refuses HTTP 200 failure envelopes (including string "503")
-    //    and only withdraws on a recognized empty 200 snapshot
+    //    and only withdraws on a recognized empty 200 snapshot it repeats for ten minutes
     const completeFeed = cifsFeed("de-test-cifs-complete", {
       snapshot: { completeness: "complete" },
     });
@@ -364,8 +364,13 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     const heldId = await expectLive(completeFeed);
 
     mode = "empty";
+    for (const minute of ["02", "07"]) {
+      const held = await pollComplete(`2026-09-06T10:${minute}:00Z`);
+      expect(held.error).toMatch(/shrank from 1 to 0/);
+      await expectLive(completeFeed);
+    }
     const completeEmpty = await meteredPoll(completeFeed, () =>
-      pollComplete("2026-09-06T10:02:00Z"),
+      pollComplete("2026-09-06T10:12:00Z"),
     );
     expect(completeEmpty.error).toBeUndefined();
     expect(completeEmpty).toMatchObject({ outcome: "complete_empty", deleted: 1 });
@@ -375,7 +380,7 @@ describe("CIFS pipeline acquisition, TTL renewal, and withdrawal authority", () 
     expect(rows).toEqual([
       {
         id: heldId,
-        tombstoned_at: new Date("2026-09-06T10:02:00Z"),
+        tombstoned_at: new Date("2026-09-06T10:12:00Z"),
         tombstone_reason: "withdrawn",
       },
     ]);

@@ -29,6 +29,8 @@ export interface ShrinkState {
  * {@link SHRINK_CONFIRM_POLLS} consecutive complete polls have stated it,
  * the first at least {@link SHRINK_CONFIRM_SEC} before this one. A confirmed
  * shrink is cleared, so a later one is counted from its own first poll.
+ * `stated` and `held` are kept for whoever looks, and agree only by being
+ * part of the `evidence`.
  */
 export async function noteShrink(
   db: Sql,
@@ -38,13 +40,11 @@ export async function noteShrink(
     stated: number;
     held: number;
     now: string;
-    /** Agreed baseline and reason, with stable identities in deterministic order. */
+    /** What one poll has to say as the last did: the baseline, the reason, the numbers, the ids in order. */
     evidence: readonly (string | number | null | readonly string[])[];
   },
 ): Promise<ShrinkState> {
-  const evidence = createHash("sha256")
-    .update(JSON.stringify([poll.held, poll.stated, ...poll.evidence]))
-    .digest("hex");
+  const evidence = createHash("sha256").update(JSON.stringify(poll.evidence)).digest("hex");
   const [row] = await db<{ polls: number; since: Date }[]>`
     INSERT INTO conditions.source_shrink AS pending (source_id, scope, since, polls, stated, held, evidence)
     VALUES (${sourceId}, ${scope}, ${poll.now}, 1, ${poll.stated}, ${poll.held}, ${evidence})

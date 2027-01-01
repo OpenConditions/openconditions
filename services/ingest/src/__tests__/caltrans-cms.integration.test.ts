@@ -179,11 +179,18 @@ it("retains subset/empty/failure last-good independently, clears blank/offline t
     ).toBe(true);
     expect(JSON.stringify(body.latest)).not.toContain("DRIVE SAFELY");
   }
-  expect((await poll(12, [], true)).error).toBeUndefined();
+  // Signs end, and then their readings, once 3 polls over at least 10 minutes say so.
+  const tenMinutesOn = () => {
+    now = new Date(Date.parse(now) + 600000).toISOString();
+  };
+  for (let n = 0; n < 2; n++) {
+    expect((await poll(12, [], true)).error).toMatch(/shrank from 2 to 0/);
+    expect(await live(12)).toBe(2);
+  }
+  tenMinutesOn();
+  for (let n = 0; n < 2; n++) expect((await poll(12, [], true)).error).toBeUndefined();
   expect(await live(12)).toBe(0);
-  // Preserve the existing series shrink confirmation: 3 polls over at least 10 minutes.
-  expect((await poll(12, [], true)).error).toBeUndefined();
-  now = new Date(Date.parse(now) + 600000).toISOString();
+  tenMinutesOn();
   expect((await poll(12, [], true)).error).toBeUndefined();
   const [endedSeries] =
     await db.sql`SELECT count(*)::int AS n FROM conditions.observation_latest WHERE source_id=${feed(12).id} AND NOT (reading ? 'validUntil')`;

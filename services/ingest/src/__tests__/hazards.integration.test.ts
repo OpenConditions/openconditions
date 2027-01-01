@@ -157,6 +157,30 @@ const notFound = () =>
     headers: { "content-type": "application/problem+json" },
   });
 
+/** A zone of NWS with some shape. */
+const zone = (url: string) => ({
+  type: "Feature",
+  geometry: {
+    type: "Polygon",
+    coordinates: [
+      [
+        [-87, 30],
+        [-86, 30],
+        [-86, 31],
+        [-87, 30],
+      ],
+    ],
+  },
+  properties: { "@id": url },
+});
+
+/** What the status of a feed says is wrong. */
+async function said(feed: CatalogFeed): Promise<string | null> {
+  const [status] = await sql<{ error: string | null }[]>`
+    SELECT last_error AS error FROM conditions.source_status WHERE source = ${feed.id}`;
+  return status?.error ?? null;
+}
+
 async function get(url: string, headers: Record<string, string> = {}) {
   const res = await app.inject({ method: "GET", url, headers });
   expect(res.statusCode).toBe(200);
@@ -254,21 +278,6 @@ describe("hazards alerts through the pipeline", () => {
       };
       const zones = listed.features.flatMap((f: Rec) => (f["properties"] as Rec)["affectedZones"]);
       const gone = new Set(zones.slice(0, dead));
-      const zone = (url: string) => ({
-        type: "Feature",
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [-87, 30],
-              [-86, 30],
-              [-86, 31],
-              [-87, 30],
-            ],
-          ],
-        },
-        properties: { "@id": url },
-      });
       let body = listed;
       const nws = harness("us-nws-alerts", (url) => {
         if (!url.includes("/zones/")) return Response.json(body);
@@ -284,11 +293,9 @@ describe("hazards alerts through the pipeline", () => {
       const live = await nws.live();
       expect(live).toHaveLength(4);
       expect(live.filter((s) => s.endsWith(id) || s.endsWith(watch.properties.id))).toEqual([]);
-      const [status] = await sql<{ error: string | null }[]>`
-        SELECT last_error AS error FROM conditions.source_status WHERE source = ${nws.feed.id}`;
       // What is missing is still said.
-      if (dead === 0) expect(status!.error).toBeNull();
-      else expect(status!.error).toContain("zones: 1/16 items failed");
+      if (dead === 0) expect(await said(nws.feed)).toBeNull();
+      else expect(await said(nws.feed)).toContain("zones: 1/16 items failed");
     },
     60_000,
   );
@@ -310,10 +317,93 @@ describe("hazards alerts through the pipeline", () => {
     zip = storedZip(entries.filter((e) => !e.name.includes(".1791478140000.")));
     expect(await dwd.poll(later(T, 300))).toMatchObject({ outcome: "changed", deleted: 1 });
     expect(await dwd.live()).toHaveLength(1);
-    const [status] = await sql<{ error: string | null }[]>`
-      SELECT last_error AS error FROM conditions.source_status WHERE source = ${dwd.feed.id}`;
-    expect(status!.error).toMatch(/^areas: .*left out/);
+    expect(await said(dwd.feed)).toMatch(/^areas: .*left out/);
     await sql`DELETE FROM conditions.situation WHERE source_id = ${dwd.feed.id}`;
+  }, 60_000);
+
+  it.each([
+    {
+      what: "lists them in a shape nobody can read",
+      T: "2026-10-08T21:30:00.000Z",
+      change: (f: Rec, i: number) =>
+        i === 0 ? [f] : [{ ...f, properties: { ...(f["properties"] as Rec), sent: null } }],
+      why: /states 1 of the 5 stored situations and 5 more that nobody can read/,
+    },
+    {
+      what: "lists none of them",
+      T: "2026-10-08T21:50:00.000Z",
+      change: () => [],
+      why: /shrank from 5 to 0 situations/,
+    },
+  ])(
+    "us-nws-alerts: warnings stay in force until NWS has said for ten minutes that it $what",
+    async ({ T, change, why }) => {
+      let body = JSON.parse(fixtureText("nws-alerts-active.json"));
+      const nws = harness("us-nws-alerts", (url) =>
+        Response.json(url.includes("/zones/") ? zone(url) : body),
+      );
+      await sql`DELETE FROM conditions.situation WHERE source_id = ${nws.feed.id}`;
+      expect((await nws.poll(T)).error).toBeUndefined();
+      expect(await nws.live()).toHaveLength(5);
+      body = { ...body, features: body.features.flatMap(change) };
+      const left = body.features.length === 0 ? 0 : 1;
+      for (const minute of [2, 4, 6, 8, 10]) {
+        expect((await nws.poll(later(T, minute * 60))).error, `${minute} min`).toMatch(why);
+        expect(await nws.live()).toHaveLength(5);
+        expect(await said(nws.feed)).toMatch(why);
+      }
+      expect((await nws.poll(later(T, 720))).error).toBeUndefined();
+      expect(await nws.live()).toHaveLength(left);
+      expect(await said(nws.feed)).toBeNull();
+    },
+    60_000,
+  );
+
+  it("de-dwd-alerts: the last warning ends ten minutes after it left the list, and at once when cancelled or over", async () => {
+    const entries = unzipEntries(fixture("dwd-stat-mul.zip"), {
+      maxEntries: 10,
+      maxBytes: 1 << 20,
+    });
+    const gusts = entries.find((e) => e.name.includes(".1791478140000."))!;
+    let zip = storedZip([gusts]);
+    const dwd = harness("de-dwd-alerts", () => new Response(new Uint8Array(zip)));
+    const T = "2026-10-08T18:00:00.000Z";
+    const one = async (at: string) => {
+      zip = storedZip([gusts]);
+      expect((await dwd.poll(at)).error).toBeUndefined();
+      expect(await dwd.live()).toHaveLength(1);
+    };
+
+    await one(T);
+    zip = storedZip([]);
+    for (const minute of [5, 10]) {
+      expect((await dwd.poll(later(T, minute * 60))).error).toMatch(/shrank from 1 to 0/);
+      expect(await dwd.live()).toHaveLength(1);
+    }
+    expect(await dwd.poll(later(T, 900))).toMatchObject({ outcome: "complete_empty", deleted: 1 });
+    expect(await dwd.live()).toEqual([]);
+
+    await one(later(T, 1200));
+    const xml = gusts.data.toString("utf8");
+    const [identifier, sender, sent] = ["identifier", "sender", "sent"].map(
+      (tag) => xml.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))![1]!,
+    );
+    const cancel = xml
+      .replace(identifier!, `${identifier}.cancel`)
+      .replace(/<msgType>[^<]*/, "<msgType>Cancel")
+      .replace(/<references>[^<]*<\/references>/, "")
+      .replace(/<info>[\s\S]*<\/info>/, `<references>${sender},${identifier},${sent}</references>`);
+    zip = storedZip([{ name: "cancel.xml", data: Buffer.from(cancel) }]);
+    expect((await dwd.poll(later(T, 1500))).error).toBeUndefined();
+    expect(await dwd.live()).toEqual([]);
+
+    await one(later(T, 1800));
+    const [{ over }] = await sql<[{ over: Date }]>`
+      SELECT expires_at AS over FROM conditions.situation
+       WHERE source_id = ${dwd.feed.id} AND tombstoned_at IS NULL`;
+    zip = storedZip([]);
+    expect((await dwd.poll(later(over.toISOString(), 60))).error).toBeUndefined();
+    expect(await dwd.live()).toEqual([]);
   }, 60_000);
 
   it("de-dwd-alerts: a warning missing from the next status zip is withdrawn", async () => {

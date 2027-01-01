@@ -614,11 +614,21 @@ export async function pruneSourcePollAttempts(
 /** The accepted record baseline. Failed and withheld attempts do not advance it. */
 export async function lastPublication(sql: Sql, sourceId: string) {
   const [row] = await sql<
-    { last_row_count: number | null; publication_revision: string | number }[]
+    {
+      last_row_count: number | null;
+      publication_revision: string | number;
+      last_rejected: number | null;
+    }[]
   >`
-    SELECT last_row_count, publication_revision FROM conditions.source_status WHERE source = ${sourceId}
+    SELECT last_row_count, publication_revision, last_rejected
+      FROM conditions.source_status WHERE source = ${sourceId}
   `;
-  return { count: row?.last_row_count ?? null, revision: row?.publication_revision ?? null };
+  return {
+    count: row?.last_row_count ?? null,
+    revision: row?.publication_revision ?? null,
+    /** How many records of it nobody could read or store. */
+    unread: row?.last_rejected ?? 0,
+  };
 }
 
 export async function readSourceOperationalStatus(
