@@ -15,6 +15,12 @@ interface At {
 
 const PROTOCOL = "0.4";
 const WEEK_MS = 7 * 86_400_000;
+/** History goes by the instant each change was journalled, however often its grant is renewed. */
+const HISTORY_MS = 37 * 86_400_000;
+/** Every instance has a source of this name, so its records are named after the instance. */
+const CROWD = "crowd";
+/** Weakest first. */
+const EVIDENCE = ["self_reported", "corroborated", "externally_resolved"];
 const CLASSES = ["feature", "situation", "observation", "offer"];
 const JOURNAL = ["feature", "situation", "offer"];
 const USES = ["display", "alerts", "routing"];
@@ -27,6 +33,46 @@ interface Held {
   /** This grant's own limit in ms, or Infinity. A renewal changes only freshness. */
   deadline: number;
   renewed?: number;
+}
+
+/** A current record with all a reader can tell of it. */
+export interface ExpectedRecord {
+  source: string;
+  class: string;
+  id: string;
+  version: number;
+  /** As it was sent, less what is never kept. */
+  raw: Json;
+  /** When it ends, by its own renewed deadline, the evidence and the grant. */
+  until: string;
+  /** Who it came from, and every instant at which exactly this body did. */
+  origin: string;
+  receivedAt: string[];
+}
+
+export interface ExpectedEvent {
+  version: number;
+  ordinal: number;
+  position: number;
+  class: string;
+  id: string;
+  operation: string;
+  revision: number;
+  journalledAt: string;
+  reason: string | null;
+  record: Json | null;
+  receivedAt: string[];
+}
+
+interface Event {
+  at: At;
+  place: string;
+  operation: string;
+  id: string;
+  revision: number;
+  journalledAt: string;
+  reason?: string;
+  record?: Json;
 }
 
 interface Shown {
@@ -81,10 +127,102 @@ interface Grant {
   evidence?: Limits | null;
   /** Highest version seen on a page or push, even if a walk finished behind it. */
   received?: number;
-  events: { at: At; place: string; operation: string; id: string; record?: Json }[];
+  events: Event[];
   gaps: Json[];
   eventsTo?: At;
   controlsTo?: At;
+}
+
+// Whether a GeoJSON geometry meets a box, its edge included, from the definition alone.
+
+type Point = readonly [number, number];
+type Box = readonly [west: number, south: number, east: number, north: number];
+interface Geometry {
+  type: string;
+  coordinates?: unknown;
+  geometries?: Geometry[];
+}
+
+const inside = ([x, y]: Point, [w, s, e, n]: Box) => x >= w && x <= e && y >= s && y <= n;
+
+/** Clips the segment to the box, one side after the other (Liang and Barsky). */
+function crosses([ax, ay]: Point, [bx, by]: Point, [w, s, e, n]: Box): boolean {
+  let from = 0;
+  let to = 1;
+  const sides: [number, number][] = [
+    [ax - bx, ax - w],
+    [bx - ax, e - ax],
+    [ay - by, ay - s],
+    [by - ay, n - ay],
+  ];
+  for (const [step, room] of sides) {
+    if (step === 0) {
+      if (room < 0) return false;
+      continue;
+    }
+    const t = room / step;
+    if (step < 0) from = Math.max(from, t);
+    else to = Math.min(to, t);
+    if (from > to) return false;
+  }
+  return true;
+}
+
+const along = (line: readonly Point[], box: Box) =>
+  line.length === 1
+    ? inside(line[0] as Point, box)
+    : line.slice(1).some((point, i) => crosses(line[i] as Point, point, box));
+
+/** By the crossings of a ray to the east. */
+function within([x, y]: Point, ring: readonly Point[]): boolean {
+  let odd = false;
+  for (const [i, [bx, by]] of ring.entries()) {
+    const [ax, ay] = ring.at(i - 1) as Point;
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) odd = !odd;
+  }
+  return odd;
+}
+
+/** A ring runs through the box, or the whole box lies in the outer ring and in no hole. */
+const covers = ([outer, ...holes]: readonly (readonly Point[])[], box: Box) =>
+  outer !== undefined &&
+  ([outer, ...holes].some((ring) => along(ring, box)) ||
+    (within([box[0], box[1]], outer) && !holes.some((hole) => within([box[0], box[1]], hole))));
+
+function meets({ type, coordinates, geometries }: Geometry, box: Box): boolean {
+  const at = coordinates as never;
+  switch (type) {
+    case "Point":
+      return inside(at, box);
+    case "MultiPoint":
+      return (at as Point[]).some((point) => inside(point, box));
+    case "LineString":
+      return along(at, box);
+    case "MultiLineString":
+      return (at as Point[][]).some((line) => along(line, box));
+    case "Polygon":
+      return covers(at, box);
+    case "MultiPolygon":
+      return (at as Point[][][]).some((polygon) => covers(polygon, box));
+    case "GeometryCollection":
+      return (geometries ?? []).some((one) => meets(one, box));
+    default:
+      throw new Error(`no such geometry as ${type}`);
+  }
+}
+
+/** West of more than east crosses the antimeridian. A record without a place is in no area. */
+export function meetsBox(geometry: unknown, [w, s, e, n]: readonly number[] | Box): boolean {
+  if (geometry == null) return false;
+  const box = [w, s, e, n] as unknown as Box;
+  const boxes: Box[] =
+    box[0] <= box[2]
+      ? [box]
+      : [
+          [box[0], box[1], 180, box[3]],
+          [-180, box[1], box[2], box[3]],
+        ];
+  return boxes.some((one) => meets(geometry as Geometry, one));
 }
 
 export class ProtocolError extends Error {}
@@ -123,10 +261,15 @@ export function selectionName(selection: Json): string {
     .slice(0, 32);
 }
 
-/** What is stored of a record: never who reported it. */
+/** What is stored of a record: never who reported it, nor that it may steer traffic here. */
 function kept(record: Json): Json {
   const { reporter: _reporter, ...provenance } = record["provenance"];
-  return { ...record, provenance };
+  const { evidence } = record;
+  return {
+    ...record,
+    provenance,
+    ...(evidence === undefined ? {} : { evidence: { ...evidence, routingEligible: false } }),
+  };
 }
 
 const limit = (instant?: string | null) => (instant == null ? Infinity : ms(instant));
@@ -177,6 +320,8 @@ export class Subscriber {
   readonly #issued = new WeakMap<Json, { baseline: number; controls: number }>();
   readonly #resets = new Map<string, { tx: bigint; seq: number }>();
   readonly #switching = new Map<string, string[]>();
+  /** When each exact body or event arrived, which outlives every grant it came under. */
+  readonly #arrivals = new Map<string, string[]>();
 
   constructor(
     readonly self: string,
@@ -205,6 +350,13 @@ export class Subscriber {
       g.controls === "clear" && sent?.baseline === g.baseline && sent.controls === g.controlRevision
     );
   }
+
+  #arrived(what: unknown, now: string): void {
+    const name = JSON.stringify(sorted(what));
+    const instants = this.#arrivals.get(name) ?? [];
+    if (!instants.includes(now)) this.#arrivals.set(name, [...instants, now]);
+  }
+  #arrivalsOf = (what: unknown) => this.#arrivals.get(JSON.stringify(sorted(what))) ?? [];
 
   #complete(g: Grant): boolean {
     return (
@@ -607,7 +759,7 @@ export class Subscriber {
         : new Set<string>();
     for (const p of page["gone"] ?? []) gone.add(key(p.class, p.at));
     for (const body of page["bodies"] ?? []) {
-      if (asked.has(key(body.class, body.at))) this.#store(g, body.class, body);
+      if (asked.has(key(body.class, body.at))) this.#store(g, body.class, body, now);
     }
     for (const place of page["gone"] ?? []) leave(key(place.class, place.at));
     g.missing = g.missing.filter((p) => !answered.includes(key(p.class, p.at)));
@@ -615,7 +767,7 @@ export class Subscriber {
     for (const interval of intervals) {
       const inside = (at: number) => at > interval.after && at <= interval.through;
       const stated = new Set<number>(interval.items.map((item: Json) => item["at"]));
-      for (const item of interval.items) this.#store(g, interval.class, item);
+      for (const item of interval.items) this.#store(g, interval.class, item, now);
       const held = [...g.records].filter(([place]) => {
         const [of, at] = place.split(" ");
         return of === interval.class && inside(Number(at)) && !stated.has(Number(at));
@@ -675,10 +827,11 @@ export class Subscriber {
     this.#settle(g.selection["source"], now);
   }
 
-  #store(g: Grant, cls: string, item: Json): void {
+  #store(g: Grant, cls: string, item: Json, now: string): void {
     const place = key(cls, item["at"]);
     const record = item["record"] as Json;
     this.#belongs(record["id"], cls, g);
+    this.#own(record);
     if (
       this.#suppressed(g, place, record["id"], record) ||
       (g.ended.get(place) ?? -1) >= item["version"] ||
@@ -690,6 +843,7 @@ export class Subscriber {
       record: kept(record),
       deadline: deadlineOf(record, record["freshness"]?.expiresAt),
     };
+    this.#arrived(incoming.record, now);
     // The position names one current body. A different body retires the old
     // memberships, even when it came through an alerts-only selection.
     for (const other of this.grants.values()) {
@@ -720,9 +874,16 @@ export class Subscriber {
     g.records.set(place, incoming);
   }
 
-  /** An ID is its source's, or one source could replace another's records. */
+  /** An ID is its source's, or one source could replace another's records. A crowd report's is its instance's. */
   #belongs(id: string, cls: string, g: Grant): void {
-    must(id.startsWith(`oc:${cls}:${g.selection["source"]}:`), `${id} is another source's`);
+    const source = g.selection["source"];
+    const namespace = source === CROWD ? this.publisher : source;
+    must(id.startsWith(`oc:${cls}:${namespace}:`), `${id} is not one of ${namespace}`);
+  }
+
+  /** Nothing is relayed: a peer sends what it published itself. */
+  #own(record: Json): void {
+    must(record["provenance"].instanceId === this.publisher, "another instance's record");
   }
 
   #happened(request: Json, page: Json, now: string): void {
@@ -746,16 +907,31 @@ export class Subscriber {
       must(g.selection["coverage"][event["class"]] === "events", "events of another class");
       this.#belongs(event["id"], event["class"], g);
       must(event["record"] === undefined || event["record"].id === event["id"], "another record");
+      if (event["record"]) this.#own(event["record"]);
     }
-    for (const event of page["events"] as Json[]) {
-      const place = key(event["class"], event["position"]);
-      if (this.#suppressed(g, place, event["id"], event["record"])) continue;
+    const events = (page["events"] as Json[]).filter(
+      (event) =>
+        !this.#suppressed(g, key(event["class"], event["position"]), event["id"], event["record"]),
+    );
+    // Written before an erasure the page still names what was erased. What it says of any
+    // other record is said again without it, so the position cannot move past it.
+    if (
+      (page["events"] as Json[]).some(
+        (event) => !events.includes(event) && !this.#erased.has(event["id"]),
+      )
+    )
+      return;
+    for (const event of events) {
+      this.#arrived([g.epoch, event["at"]], now);
       if (g.events.some((held) => same(held.at, event["at"]))) continue;
       g.events.push({
         at: event["at"],
-        place,
+        place: key(event["class"], event["position"]),
         operation: event["operation"],
         id: event["id"],
+        revision: event["revision"],
+        journalledAt: event["journalledAt"],
+        ...(event["reason"] === undefined ? {} : { reason: event["reason"] }),
         ...(event["record"] === undefined ? {} : { record: kept(event["record"]) }),
       });
     }
@@ -855,7 +1031,11 @@ export class Subscriber {
       for (const [where, { record }] of g.records) {
         if (this.#mentionsErased(record["id"], record)) g.records.delete(where);
       }
-      g.events = g.events.filter((e) => !this.#mentionsErased(e.id, e.record));
+      const events = g.events.filter((e) => !this.#mentionsErased(e.id, e.record));
+      // A signed body cannot be redacted. Where it was another record's, only the
+      // publisher can say that event again without the reference.
+      if (g.events.some((e) => !events.includes(e) && !this.#erased.has(e.id))) delete g.eventsTo;
+      g.events = events;
     }
   }
 
@@ -887,7 +1067,7 @@ export class Subscriber {
         } else {
           if (g.state !== "current" || (held && held.version >= version)) continue;
           must(record.id === recordId, "another record than it names");
-          this.#store(g, cls, { at: position, version, record });
+          this.#store(g, cls, { at: position, version, record }, now);
           if (g.records.get(place)?.version === version)
             g.received = Math.max(version, g.received ?? 0);
         }
@@ -907,17 +1087,17 @@ export class Subscriber {
     }
   }
 
-  /** Whether a record is in the selection; of areas, points are enough for these vectors. */
+  /** Whether a record is in the selection. */
   #covers(g: Grant, record: Json): boolean {
-    const { kinds, area } = g.selection as { kinds?: string[]; area?: number[] };
-    const [lon, lat] = record["location"].geometry.coordinates;
-    const [w, s, e, n] = area ?? [-180, -90, 180, 90];
+    const { kinds, properties, area, minEvidenceTier } = g.selection;
+    const wanted = record["class"] === "observation" ? properties : kinds;
+    const is = record["class"] === "observation" ? record["property"] : record["kind"];
     return (
-      (kinds === undefined || kinds.includes(record["kind"])) &&
-      lon >= (w as number) &&
-      lon <= (e as number) &&
-      lat >= (s as number) &&
-      lat <= (n as number)
+      (wanted === undefined || wanted.includes(is)) &&
+      (area === undefined || meetsBox(record["location"]?.geometry, area)) &&
+      (record["provenance"].origin !== CROWD ||
+        EVIDENCE.indexOf(record["evidence"]?.state) >=
+          EVIDENCE.indexOf(minEvidenceTier ?? "corroborated"))
     );
   }
 
@@ -932,34 +1112,62 @@ export class Subscriber {
     );
   }
 
-  holds(now: string, use = "display"): Shown[] {
-    const shown = new Map<string, Shown>();
+  /** The records shown, each by the grant that carries it longest. */
+  #current(now: string, use: string) {
+    const shown = new Map<string, { g: Grant; place: string; held: Held; until: number }>();
     for (const g of this.grants.values()) {
       if (!this.#visible(g, now, use)) continue;
-      for (const [place, { record, deadline }] of g.records) {
+      for (const [place, held] of g.records) {
         const cls = place.split(" ")[0] as string;
         const carried =
-          g.evidence == null || record["provenance"].origin === "crowd"
+          g.evidence == null || held.record["provenance"].origin === CROWD
             ? null
             : cls === "observation"
               ? g.evidence.readings
               : cls === "offer"
                 ? g.evidence.offers
                 : g.evidence.records;
-        const until = Math.min(g.until, deadline, carried ?? Infinity);
+        const until = Math.min(g.until, held.deadline, carried ?? Infinity);
         const position = this.#position(g, place);
         const previous = shown.get(position);
-        if (until <= ms(now) || (previous && ms(previous.until) >= until)) continue;
-        shown.set(position, {
-          source: g.selection["source"] as string,
-          class: cls,
-          id: record["id"] as string,
-          says: record["headline"]?.[0]?.text ?? record["result"]?.value ?? null,
-          until: new Date(until).toISOString(),
-        });
+        if (until <= ms(now) || (previous && previous.until >= until)) continue;
+        shown.set(position, { g, place, held, until });
       }
     }
-    return [...shown.values()].sort((x, y) => (x.id < y.id ? -1 : 1));
+    return [...shown.values()].sort((x, y) => (x.held.record["id"] < y.held.record["id"] ? -1 : 1));
+  }
+
+  /** In short, as the vectors tell it. */
+  holds(now: string, use = "display"): Shown[] {
+    return this.#current(now, use).map(({ g, place, held: { record }, until }) => ({
+      source: g.selection["source"] as string,
+      class: place.split(" ")[0] as string,
+      id: record["id"] as string,
+      says: record["headline"]?.[0]?.text ?? record["result"]?.value ?? null,
+      until: new Date(until).toISOString(),
+    }));
+  }
+
+  /** In full. A body stands at the latest version any grant was told it at. */
+  records(now: string, use = "display"): ExpectedRecord[] {
+    return this.#current(now, use).map(({ g, place, held, until }) => {
+      const position = this.#position(g, place);
+      const latest = [...this.grants.values()]
+        .flatMap((other) =>
+          this.#position(other, place) === position ? (other.records.get(place) ?? []) : [],
+        )
+        .reduce((x, y) => (y.version > x.version ? y : x), held);
+      return {
+        source: g.selection["source"] as string,
+        class: place.split(" ")[0] as string,
+        id: held.record["id"] as string,
+        version: latest.version,
+        raw: latest.record,
+        until: new Date(until).toISOString(),
+        origin: this.publisher,
+        receivedAt: this.#arrivalsOf(latest.record),
+      };
+    });
   }
 
   #history(now: string | undefined, use: string) {
@@ -972,12 +1180,37 @@ export class Subscriber {
     return this.#history(now, use).flatMap((g) => g.gaps);
   }
 
+  #events(now: string | undefined, use: string) {
+    const since = now === undefined ? -Infinity : ms(now) - HISTORY_MS;
+    return this.#history(now, use)
+      .flatMap((g) => g.events.map((event) => ({ g, event })))
+      .filter(({ event }) => ms(event.journalledAt) >= since)
+      .sort((x, y) => (later(x.event.at, y.event.at) ? 1 : -1));
+  }
+
   /** The stored history, or just what is visible at a given instant. */
   happenings(now?: string, use = "display"): [string, string][] {
-    return this.#history(now, use)
-      .flatMap((g) => g.events)
-      .sort((x, y) => (later(x.at, y.at) ? 1 : -1))
-      .map(({ operation, id }) => [operation, id]);
+    return this.#events(now, use).map(({ event: { operation, id } }) => [operation, id]);
+  }
+
+  /** The visible history in full. */
+  events(now: string, use = "display"): ExpectedEvent[] {
+    return this.#events(now, use).map(({ g, event }) => {
+      const [cls, position] = event.place.split(" ") as [string, string];
+      return {
+        version: event.at.version,
+        ordinal: event.at.ordinal,
+        position: Number(position),
+        class: cls,
+        id: event.id,
+        operation: event.operation,
+        revision: event.revision,
+        journalledAt: event.journalledAt,
+        reason: event.reason ?? null,
+        record: event.record ?? null,
+        receivedAt: this.#arrivalsOf([g.epoch, event.at]),
+      };
+    });
   }
 
   #of(source: string | Json): Grant {
