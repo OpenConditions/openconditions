@@ -1,4 +1,4 @@
-import { jcs, type Registry } from "@openconditions/model";
+import { jcs, type RecordClass, type Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import {
   type ChecksAnswer,
@@ -10,6 +10,7 @@ import {
   type Grant,
   type GrantsAnswer,
   MAX_NAMED_BODIES,
+  type Place,
 } from "../contract/messages.js";
 import {
   eventClassesOf,
@@ -436,7 +437,7 @@ export async function nextPageRequest(
   })) as HeldGrant | undefined;
   if (held?.walk == null) return undefined;
   const { walk } = held;
-  const bodies = walk.page === 1 ? namedMissing(held.missing) : [];
+  const bodies = namedMissing(held.missing);
   return {
     grant: held,
     request: {
@@ -457,22 +458,23 @@ export async function nextPageRequest(
 }
 
 /** As many missing records as one request may name. */
-function namedMissing(missing: Record<string, number[]>): NonNullable<CurrentRequest["bodies"]> {
-  let room = MAX_NAMED_BODIES;
-  const named: NonNullable<CurrentRequest["bodies"]> = [];
-  for (const [cls, positions] of Object.entries(missing)) {
-    const at = positions.slice(0, room);
-    if (at.length === 0) continue;
-    room -= at.length;
-    named.push({ class: cls as NonNullable<CurrentRequest["bodies"]>[number]["class"], at });
-  }
-  return named;
-}
+const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
+  Object.entries(missing)
+    .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
+    .slice(0, MAX_NAMED_BODIES);
+
+/** Whether the grant still lacks something its base speaks for: a record to ask for, or a walk to finish. */
+const lacking = (g: Pick<HeldGrant, "walk" | "missing">): boolean =>
+  g.walk !== null || Object.keys(g.missing).length > 0;
 
 const positionOf = (version: number | null, ordinal: number | null): EventPosition | undefined =>
   version === null || ordinal === null ? undefined : { version, ordinal };
 
-/** One check for each grant given, as far as each has been read. */
+/**
+ * One check for each grant given, as far as each has been read. The base is
+ * sent only for a grant that has all of it: nothing that is missing here is
+ * ever said to be unchanged.
+ */
 export function checksRequest(
   ctx: ReceiverContext,
   origin: string,
@@ -490,7 +492,7 @@ export function checksRequest(
         grant: g.grant_id,
         generation: g.generation,
         epoch: g.epoch,
-        ...(g.base === null ? {} : { base: g.base }),
+        ...(g.base === null || lacking(g) ? {} : { base: g.base }),
         ...(controls === undefined ? {} : { controls }),
         ...(eventClassesOf(g.selection).length === 0
           ? {}
@@ -592,6 +594,10 @@ export async function takeChecks(
         case "pending":
           return;
         case "unchanged": {
+          if (lacking(held)) {
+            todo.walk = true;
+            return;
+          }
           if (held.base !== grant.base || held.base_version === null) return;
           const covered = result.version ?? held.base_version;
           if (result.base !== undefined && covered > held.base_version) {
@@ -600,7 +606,6 @@ export async function takeChecks(
                WHERE ref = ${held.ref}`;
           }
           await takeEvidence(tx, held.ref, result.evidence);
-          todo.walk = Object.keys(held.missing).length > 0;
         }
       }
     });

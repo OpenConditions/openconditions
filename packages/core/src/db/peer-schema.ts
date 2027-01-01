@@ -154,9 +154,9 @@ export const peerGrant = conditionsSchema.table(
     walk: jsonb("walk"),
     /** Something was received at a version past the base's: a push, or a page read after the walk began. */
     ahead: boolean("ahead").notNull().default(false),
-    /** Positions the publisher extended whose records are not held, by class, to be asked for by name. */
+    /** Positions the publisher extended whose records are not held, by class, asked for by name until it answered for each. */
     missing: jsonb("missing").$type<Record<string, number[]>>().notNull().default(sql`'{}'::jsonb`),
-    /** Records of the last finished walk this instance could not take. */
+    /** Records of the last finished walk this instance could not take, or its publisher could not send. */
     refused: integer("refused").notNull().default(0),
     polledAt: tstz("polled_at"),
     cadenceSec: integer("cadence_sec").notNull().default(0),

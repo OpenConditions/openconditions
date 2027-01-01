@@ -385,6 +385,11 @@ export class PeerPull {
           `among them ${first.id}: ${first.reason}`,
       );
     }
+    if (landed.withheld > 0) {
+      this.deps.log.warn(
+        `${landed.withheld} records of ${grant.source_id} of ${peer.instanceId} are too large for it to send`,
+      );
+    }
     if (!landed.done) return true;
     const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
     this.#schedule(done);

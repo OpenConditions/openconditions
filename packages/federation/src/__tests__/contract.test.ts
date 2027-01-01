@@ -1,8 +1,11 @@
 import { SecretsKey } from "@openconditions/core/server";
+import { RECORD_CLASSES } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { boxStanding, meetsArea } from "../contract/area.js";
 import {
   CurrentPage,
+  CurrentRequest,
+  contractSchemas,
   type PublishedRecord,
   projectRecord,
   Selection,
@@ -290,4 +293,26 @@ it("a page either goes on or ends, and a whole interval states records only", ()
   expect(ending(interval)).toBe(true);
   expect(ending({ ...interval, ends: [3] })).toBe(false);
   expect(ending({ ...interval, mode: "changes", ends: [3] })).toBe(true);
+});
+
+it("a request names no more records than a page answers for, whatever their classes", () => {
+  const request = (bodies: unknown) => ({
+    type: "CurrentRequest",
+    protocol: "0.4",
+    origin: "a.example.org",
+    audience: "b.example.org",
+    grant: "0b7d9a52-5a1e-4a3c-9a55-2f1d7c1f6b11",
+    generation: 1,
+    epoch: "6f0e9a8c-7d1f-4f0e-8a93-0f2b7d3f9c10",
+    walk: "7a1f1d3e-3b42-4f3a-8b0f-6a1a0f0f0c55",
+    page: 1,
+    bodies,
+  });
+  const named = (n: number) =>
+    Array.from({ length: n }, (_, at) => ({ class: RECORD_CLASSES[at % 4], at }));
+  const accepts = (n: number) => CurrentRequest.safeParse(request(named(n))).success;
+  expect([0, 1, 200, 201].map(accepts)).toEqual([false, true, true, false]);
+  // The published schema says so too, so an implementation that only has that refuses the same.
+  const schema = contractSchemas().get("CurrentRequest") as { properties: { bodies: object } };
+  expect(schema.properties.bodies).toMatchObject({ minItems: 1, maxItems: 200 });
 });

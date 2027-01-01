@@ -190,6 +190,7 @@
       }
     },
     "bodies": {
+      "maxItems": 200,
       "type": "array",
       "items": {
         "type": "object",
@@ -226,6 +227,59 @@
           "version",
           "record",
           "class"
+        ]
+      }
+    },
+    "gone": {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "class": {
+            "type": "string",
+            "enum": [
+              "feature",
+              "situation",
+              "observation",
+              "offer"
+            ]
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "class",
+          "at"
+        ]
+      }
+    },
+    "withheld": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "class": {
+            "type": "string",
+            "enum": [
+              "feature",
+              "situation",
+              "observation",
+              "offer"
+            ]
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "class",
+          "at"
         ]
       }
     },

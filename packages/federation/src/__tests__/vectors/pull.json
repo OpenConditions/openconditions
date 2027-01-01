@@ -228,7 +228,19 @@
         "bodies": [
           {
             "class": "situation",
-            "at": [11]
+            "at": 11
+          },
+          {
+            "class": "situation",
+            "at": 12
+          },
+          {
+            "class": "situation",
+            "at": 13
+          },
+          {
+            "class": "situation",
+            "at": 14
           }
         ]
       }
@@ -280,6 +292,50 @@
             "through": 72,
             "mode": "whole",
             "items": []
+          }
+        ],
+        "next": "BBBB"
+      }
+    },
+    {
+      "name": "sends one record asked for, says one is gone, withholds one and leaves one to be asked for again",
+      "message": {
+        "type": "CurrentPage",
+        "protocol": "0.4",
+        "origin": "a.example.org",
+        "audience": "b.example.org",
+        "grant": "0b7d9a52-5a1e-4a3c-9a55-2f1d7c1f6b11",
+        "generation": 1,
+        "epoch": "6f0e9a8c-7d1f-4f0e-8a93-0f2b7d3f9c10",
+        "source": "nl-ndw-events",
+        "walk": "7a1f1d3e-3b42-4f3a-8b0f-6a1a0f0f0c55",
+        "page": 1,
+        "baseVersion": 12,
+        "startVersion": 20,
+        "version": 21,
+        "at": "2026-10-01T10:00:00.000Z",
+        "intervals": [],
+        "bodies": [
+          {
+            "class": "situation",
+            "at": 11,
+            "version": 15,
+            "record": {
+              "id": "oc:situation:nl-ndw-events:e2",
+              "class": "situation"
+            }
+          }
+        ],
+        "gone": [
+          {
+            "class": "situation",
+            "at": 12
+          }
+        ],
+        "withheld": [
+          {
+            "class": "situation",
+            "at": 13
           }
         ],
         "next": "BBBB"

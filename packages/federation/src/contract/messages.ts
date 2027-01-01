@@ -26,7 +26,7 @@ export const MESSAGE_MAX_BYTES = 1_048_576;
 export const MAX_SELECTIONS = 50;
 export const MAX_CHECKS = 200;
 
-/** Bodies a request may name by position. */
+/** Records a request may ask for by their position. */
 export const MAX_NAMED_BODIES = 200;
 
 /** Controls one page carries at most. */
@@ -87,6 +87,10 @@ const answer = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
  * run, has the earlier and is refused.
  */
 const History = z.object({ epoch: Epoch, startedAt: Instant });
+
+/** One row of a source: the position its publisher gave it when it was stored. */
+const Place = z.object({ class: Class, at: RowPosition });
+export type Place = z.output<typeof Place>;
 
 /** What every request about a grant binds: another generation or epoch is refused. */
 const grantRef = { grant: GrantId, generation: z.int().min(1), epoch: Epoch };
@@ -265,11 +269,8 @@ export const CurrentRequest = request("CurrentRequest", {
   base: Token.optional(),
   /** On every later page: the `next` of the page before. */
   next: Token.optional(),
-  /** Bodies the requester lacks though a page extended them, by position. */
-  bodies: z
-    .array(z.strictObject({ class: Class, at: z.array(RowPosition).min(1) }))
-    .max(RECORD_CLASSES.length)
-    .optional(),
+  /** On any page: records the requester lacks though a page extended them. */
+  bodies: z.array(z.strictObject(Place.shape)).min(1).max(MAX_NAMED_BODIES).optional(),
 });
 export type CurrentRequest = z.output<typeof CurrentRequest>;
 
@@ -277,8 +278,8 @@ const Item = z.object({ at: RowPosition, version: Version, record: RecordBody })
 
 /**
  * A stretch of a source's rows in the order they were inserted, after `after`
- * and up to `through`. `whole` states every record of the grant in it, so one
- * held and not listed is gone. `changes` states what became of it since the
+ * and up to `through`. `whole` states every record of the grant in it but
+ * those the page withholds, so one held and not listed is gone. `changes` states what became of it since the
  * base: records created or changed, the positions that ended, and those whose
  * deadline alone moved. A record held there at a version after the base that
  * is not restated is gone too.
@@ -318,8 +319,22 @@ export const CurrentPage = answer("CurrentPage", {
   /** The publisher's clock this page was read at. */
   at: Instant,
   intervals: z.array(Interval),
-  /** The bodies asked for by position, of the records still in the grant. */
-  bodies: z.array(Item.extend({ class: Class })).optional(),
+  /**
+   * The records asked for by position, as many as fit, the first asked for
+   * first. One that is neither here nor in `gone` nor in `withheld` was not
+   * answered, and is to be asked for again. Some are, on every page asked for any.
+   */
+  bodies: z
+    .array(Item.extend({ class: Class }))
+    .max(MAX_NAMED_BODIES)
+    .optional(),
+  /** What was asked for by position and is not in the grant any more. */
+  gone: z.array(Place).max(MAX_NAMED_BODIES).optional(),
+  /**
+   * Records in the grant that no page can carry, asked for or in an interval
+   * of this page: they stand, and the requester cannot have them as they are.
+   */
+  withheld: z.array(Place).optional(),
   next: Token.optional(),
   /** On the last page only. */
   done: z

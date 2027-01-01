@@ -58,7 +58,8 @@
       "pattern": "^[A-Za-z0-9_-]+$"
     },
     "bodies": {
-      "maxItems": 4,
+      "minItems": 1,
+      "maxItems": 200,
       "type": "array",
       "items": {
         "type": "object",
@@ -73,13 +74,9 @@
             ]
           },
           "at": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            }
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [

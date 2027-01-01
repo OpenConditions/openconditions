@@ -277,21 +277,24 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
   };
 }
 
-/** The records at the given positions of a source, as they stand in this snapshot. */
+/** The records at the given positions of a source, as they stand in this snapshot at `at`. */
 export async function loadRows(
   tx: Tx,
   cls: RecordClass,
   source: string,
   positions: readonly number[],
+  at: string,
 ): Promise<Map<number, { version: number; record: PublishedRecord }>> {
   if (positions.length === 0) return new Map();
   const { table, position, record } = ROWS[cls];
+  const { values, p } = parameters();
   const rows = await tx.unsafe<{ at: string; version: string; record: PublishedRecord }[]>(
     `SELECT r.${position}::text AS at, GREATEST(r.publication_version, r.deadline_version)::text AS version,
             ${record} AS record
        FROM conditions.${table} r
-      WHERE r.source_id = $1 AND r.${position} = ANY($2::bigint[])`,
-    [source, positions as number[]],
+      WHERE r.source_id = ${p(source)} AND r.${position} = ANY(${p(positions)}::bigint[])
+        AND NOT (${cls === "observation" ? upcoming(cls, p(at)) : "false"})`,
+    values,
   );
   return new Map(
     rows.map((row) => [Number(row.at), { version: Number(row.version), record: row.record }]),

@@ -244,7 +244,7 @@ The answers to grants and checks carry `history`, with the `epoch` of the publis
 
 ### Checks
 
-Send the `base` from the last finished read of each grant, plus the last control and event positions. The publisher answers without building a page.
+Send the `base` from the last finished read of each grant, plus the last control and event positions. Leave `base` out while you still lack a record you were told of, or while a read is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
 
 - `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which says what the publisher's last accepted poll of the source carries and until when.
 - `changed` means a read would say something new.
@@ -270,10 +270,20 @@ A read of a source is a walk over its records in the order they were first store
 
 Each page holds `intervals`, which are stretches of one class from `after` to `through`.
 
-- `whole` states every record of the grant in the stretch. Drop any held record it doesn't list.
+- `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any held record it doesn't list.
 - `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`. Drop a held record that arrived after the base and isn't stated again.
 
-`at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold. If a renewal names a position you hold no record for, ask for it in `bodies` on the next request.
+`at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold.
+
+A record past its own deadline isn't stated, and its source can renew it later. So a renewal can name a position you hold no record for. Keep such positions and ask for them in `bodies`, a list of `class` and `at`, on the next request for any page. The publisher goes through the list in order until the page is full. Each position it reaches is in exactly one of these fields.
+
+| Field      | Meaning                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| `bodies`   | The record                                                                                                   |
+| `gone`     | It isn't in the grant any more. Drop it.                                                                     |
+| `withheld` | It stands, but is larger than a page can be. Drop what you hold of it, since you can't have it as it is now. |
+
+Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
 
 Apply a page and its progress in one transaction. Before storing anything, compare the grant, generation, epoch, walk and page again and discard an answer that no longer matches. A lost page can be asked for again. Don't show a source until its first walk finishes. Keep `done.base` for the next check.
 
@@ -529,7 +539,7 @@ Changes including renewals, deletion, expiry, a block or loss of key trust close
 | Grants one peer can hold               | 500                                                       |
 | Grant lifetime                         | 7 days, extended by asking again                          |
 | A page of current state                | 8192 rows, 2000 records, 900,000 bytes, 2 seconds         |
-| Records asked for by position          | 200 in one request                                        |
+| Records asked for by position          | 200 in one request, all classes together                  |
 | Outbox page size (`limit`)             | default 100, at most 500                                  |
 | Entries of one outbox page             | 900,000 bytes total. Skip individually oversized entries. |
 | Request body (inbox, subscriptions)    | 1 MiB (the server answers `413` above)                    |

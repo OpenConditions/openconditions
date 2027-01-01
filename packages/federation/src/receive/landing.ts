@@ -9,6 +9,7 @@ import {
   type EventsRequest,
   type Interval,
   LAST_ORDINAL,
+  type Place,
 } from "../contract/messages.js";
 import { classesOf } from "../contract/selection.js";
 import {
@@ -45,8 +46,10 @@ export type Landed =
       written: number;
       ended: number;
       refused: { id: string; reason: string }[];
-      /** Records withheld because this instance or the peer erased them. */
+      /** Records kept out because this instance or the peer erased them. */
       erased: number;
+      /** Records the publisher has and can send in no page. */
+      withheld: number;
       /** The walk covers everything the grant had when it began. */
       done: boolean;
     }
@@ -101,6 +104,39 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
     }
   }
   return undefined;
+}
+
+/** A page's word on the records named to it, by class. */
+interface NamedAnswer {
+  items: Interval["items"];
+  /** Every position the page settles: sent, gone or withheld. */
+  settled: number[];
+}
+
+/**
+ * What a page says of the records it was asked for by position, and of those
+ * it withholds. One it leaves out stays asked for; a page that leaves out
+ * every one would be asked for ever, so it is undefined.
+ */
+function namedIn(
+  request: CurrentRequest,
+  page: CurrentPage,
+): Map<RecordClass, NamedAnswer> | undefined {
+  const keyOf = (place: Place) => `${place.class} ${place.at}`;
+  const asked = new Set((request.bodies ?? []).map(keyOf));
+  const answers = new Map<RecordClass, NamedAnswer>();
+  const settle = (place: Place): NamedAnswer => {
+    const answer = answers.get(place.class) ?? { items: [], settled: [] };
+    answers.set(place.class, answer);
+    answer.settled.push(place.at);
+    asked.delete(keyOf(place));
+    return answer;
+  };
+  const unanswered = asked.size;
+  for (const body of page.bodies ?? []) if (asked.has(keyOf(body))) settle(body).items.push(body);
+  for (const place of page.gone ?? []) if (asked.has(keyOf(place))) settle(place);
+  for (const place of page.withheld ?? []) settle(place);
+  return unanswered > 0 && asked.size === unanswered ? undefined : answers;
 }
 
 /** The ids among `ids` erased by this instance or by the peer they come from. */
@@ -193,13 +229,17 @@ export async function landCurrentPage(
     interval,
     items: take(interval.class, interval.items),
   }));
-  const bodies = (request.bodies ?? []).map(({ class: cls, at }) => ({
+  const answers = namedIn(request, page);
+  if (answers === undefined) {
+    return {
+      status: "malformed",
+      reason: "the page says nothing of the records asked for by name",
+    };
+  }
+  const named = [...answers].map(([cls, answer]) => ({
     cls,
-    asked: at,
-    items: take(
-      cls,
-      (page.bodies ?? []).filter((b) => b.class === cls && at.includes(b.at)),
-    ),
+    settled: new Set(answer.settled),
+    items: take(cls, answer.items),
   }));
 
   return ctx.sql.begin(async (tx): Promise<Landed> => {
@@ -210,7 +250,7 @@ export async function landCurrentPage(
     const erased = await erasedAmong(
       tx,
       held.origin,
-      [...intervals, ...bodies].flatMap(({ items }) => items.map((item) => item.id)),
+      [...intervals, ...named].flatMap(({ items }) => items.map((item) => item.id)),
       receivedAt,
     );
     await lockReceived(tx, held.origin, held.source_id);
@@ -220,6 +260,11 @@ export async function landCurrentPage(
     const left = (cls: RecordClass, items: readonly number[]) => {
       counts.ended += items.length;
       if (items.length > 0) ended.set(cls, [...(ended.get(cls) ?? []), ...items]);
+    };
+    const found = (cls: RecordClass, settled: (at: number) => boolean) => {
+      const rest = (missing[cls] ?? []).filter((at) => !settled(at));
+      if (rest.length > 0) missing[cls] = rest;
+      else delete missing[cls];
     };
     let ahead = held.walk.ahead;
     const store = async (cls: RecordClass, items: readonly TakenItem[]) => {
@@ -231,28 +276,25 @@ export async function landCurrentPage(
       if (kept.some((item) => item.version > page.startVersion)) ahead = true;
       return kept;
     };
-    for (const { cls, asked, items } of bodies) {
-      const kept = await store(cls, items);
-      const found = new Set(kept.map((item) => item.at));
-      // One asked for by name and not sent is in the grant no longer.
+    for (const { cls, settled, items } of named) {
+      const kept = new Set((await store(cls, items)).map((item) => item.at));
+      // Gone, too large to send or not taken here: none of it stands here as it was.
       left(
         cls,
         await leaveAt(
           tx,
           held,
           cls,
-          asked.filter((at) => !found.has(at)),
+          [...settled].filter((at) => !kept.has(at)),
         ),
       );
-      const rest = (missing[cls] ?? []).filter((at) => !asked.includes(at));
-      if (rest.length > 0) missing[cls] = rest;
-      else delete missing[cls];
+      found(cls, (at) => settled.has(at));
     }
     // A grant proved empty hides what it held at once, however much, and is reclaimed in batches.
     const cleared =
       page.page === 1 &&
       page.done !== undefined &&
-      bodies.length === 0 &&
+      request.bodies === undefined &&
       page.intervals.every((i) => i.mode === "whole" && i.items.length === 0);
     if (cleared) {
       await tx`
@@ -266,11 +308,7 @@ export async function landCurrentPage(
       const stated = kept.flatMap((item) => (item.at === null ? [] : [item.at]));
       if (interval.mode === "whole") {
         left(cls, await leaveUnstated(tx, held, interval, stated, page.version));
-        const rest = (missing[cls] ?? []).filter(
-          (at) => at <= interval.after || at > interval.through,
-        );
-        if (rest.length > 0) missing[cls] = rest;
-        else delete missing[cls];
+        found(cls, (at) => at > interval.after && at <= interval.through);
         continue;
       }
       // What this instance cannot take, or erased, does not stand as it was either.
@@ -309,7 +347,8 @@ export async function landCurrentPage(
         null,
       );
     const last = page.intervals.at(-1);
-    const refusals = held.walk.refused + refused.length;
+    const withheld = page.withheld?.length ?? 0;
+    const refusals = held.walk.refused + refused.length + withheld;
     if (page.done === undefined) {
       const next: WalkState = {
         ...held.walk,
@@ -340,6 +379,7 @@ export async function landCurrentPage(
       ...counts,
       refused,
       erased: erased.size,
+      withheld,
       done: page.done !== undefined,
     };
   }) as Promise<Landed>;
