@@ -421,8 +421,9 @@ function siteOf(stationId: string, pool: Pool, unread: Unread): SiteInput {
   const bays: BayInput[] = [
     ...new Set(pool.records.flatMap((r) => textOf(field(r, "Address"), "ParkingSpot") ?? [])),
   ].map((spot) => ({ key: spot, physicalReference: spot, details: {} }));
+  // Fastned writes "n/a" for the house number its street already ends with.
   const street = [textOf(address, "Street"), textOf(address, "HouseNum")]
-    .filter((p) => p !== undefined)
+    .filter((p) => p !== undefined && p.toLowerCase() !== "n/a")
     .join(" ");
   const twentyFourSeven = field(first, "IsOpen24Hours") === true;
   const hours = twentyFourSeven

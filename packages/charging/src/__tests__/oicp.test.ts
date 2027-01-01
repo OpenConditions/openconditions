@@ -46,6 +46,11 @@ describe("oicp", () => {
     expect(statusOf(out, "CH*CCI*E22896")).toEqual(category("available"));
     expect(statusOf(out, "CH*CCI*E22078")).toEqual(category("unknown"));
     expect(statusOf(out, "CHFASE410051")).toEqual(category("unknown"));
+    // Fastned writes "n/a" for the house number its street already ends with.
+    const fastned = out.features.find((f) => components(f).some((c) => c.key === "CHFASE410051"));
+    expect(fastned).toMatchObject({
+      location: { address: { street: "Gennersbrunnerstraße 64", postalCode: "8207" } },
+    });
     // The status file carries no times: a reading is as of the fetch.
     expect(
       out.observations.every(
