@@ -139,7 +139,7 @@ export function stubImporters(domain: StubDomain): ImporterRunner {
           facts: rest,
           counts: {},
           skips: drainSkipped(feed.id),
-          inspection: { complete: false, completeEmpty: false },
+          inspection: { complete: false },
         },
         records: {
           situations,

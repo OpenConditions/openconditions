@@ -131,7 +131,6 @@ describe("inspectSnapshotCompleteness", () => {
     expect(inspectSnapshotCompleteness(source, [Buffer.from('{"events":[]}')])).toEqual({
       complete: true,
       inputRecords: 0,
-      completeEmpty: true,
     });
   });
 
@@ -181,7 +180,6 @@ describe("inspectSnapshotCompleteness", () => {
     expect(inspectSnapshotCompleteness(datex, [xml])).toEqual({
       complete: true,
       inputRecords: 0,
-      completeEmpty: true,
     });
   });
 
@@ -211,7 +209,6 @@ describe("inspectSnapshotCompleteness — a DATEX II v3 publication at the root"
     expect(inspectSnapshotCompleteness(cita, [xml])).toEqual({
       complete: true,
       inputRecords: 7,
-      completeEmpty: false,
     });
   });
 
@@ -236,7 +233,6 @@ describe("inspectSnapshotCompleteness — the real NDW descriptor", () => {
     expect(inspectSnapshotCompleteness(ndw, [xml])).toEqual({
       complete: true,
       inputRecords: 6,
-      completeEmpty: false,
     });
   });
 
@@ -249,7 +245,6 @@ describe("inspectSnapshotCompleteness — the real NDW descriptor", () => {
     expect(inspectSnapshotCompleteness(ndw, [empty])).toEqual({
       complete: true,
       inputRecords: 0,
-      completeEmpty: true,
     });
   });
 

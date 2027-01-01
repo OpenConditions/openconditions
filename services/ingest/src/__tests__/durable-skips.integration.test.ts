@@ -43,7 +43,7 @@ test("a separate primary sees parser reasons, independent of rejections, until t
       },
       slotOf(src),
       { ...emptyParseOutput(), situations: [situationDraft("one", {}, src.id)] },
-      { heldPayload: false, skipped, snapshotInspection: { complete: true, completeEmpty: false } },
+      { heldPayload: false, skipped, snapshotInspection: { complete: true } },
     );
   };
   try {

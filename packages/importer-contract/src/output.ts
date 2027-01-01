@@ -67,8 +67,7 @@ export type SnapshotAccounting = z.infer<typeof snapshotAccountingSchema>;
 
 /**
  * What a complete-snapshot feed's payload says about itself: whether the feed
- * declares a snapshot contract, how many records it holds, and whether it is a
- * complete snapshot of none.
+ * declares a snapshot contract, and how many records it holds.
  */
 export const snapshotInspectionSchema = z.strictObject({
   complete: z.boolean(),
@@ -78,7 +77,6 @@ export const snapshotInspectionSchema = z.strictObject({
    * publisher counts one twice or gave it in place of another nobody can tell.
    */
   repeated: z.int().positive().optional(),
-  completeEmpty: z.boolean(),
 });
 
 export type SnapshotInspection = z.infer<typeof snapshotInspectionSchema>;

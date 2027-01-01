@@ -35,7 +35,7 @@ async function parseSample(feed: CatalogFeed, buffers: readonly Buffer[], at: st
   }
   const timestamp = new Date(at).toISOString();
   const { output: parsed, inspection } = await parseMainPayloads(feed, buffers, timestamp);
-  const snapshot = inspection ?? { complete: false, completeEmpty: false };
+  const snapshot = inspection ?? { complete: false };
   return { parsed, snapshot, timestamp };
 }
 

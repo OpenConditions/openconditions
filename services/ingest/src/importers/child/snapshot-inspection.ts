@@ -58,7 +58,7 @@ export function inspectSnapshotCompleteness(
   buffers: readonly Buffer[],
 ): SnapshotInspection {
   const contract = src.snapshot;
-  if (!contract) return { complete: false, completeEmpty: false };
+  if (!contract) return { complete: false };
   if (contract.qualification === "pending") {
     throw new Error("snapshot completeness: inventory qualification pending");
   }
@@ -97,7 +97,6 @@ export function inspectSnapshotCompleteness(
     return {
       complete: contract.completeness === "complete",
       inputRecords: records.length,
-      completeEmpty: false,
     };
   }
   if (contract.recordElement) {
@@ -138,9 +137,9 @@ export function inspectSnapshotCompleteness(
         inputRecords += countXmlRecordElements(publication, contract.recordElement);
       }
     }
-    return { complete: true, inputRecords, completeEmpty: inputRecords === 0 };
+    return { complete: true, inputRecords };
   }
-  if (!contract.recordsPath) return { complete: true, completeEmpty: buffers.length === 0 };
+  if (!contract.recordsPath) return { complete: true };
 
   let inputRecords = 0;
   let declaredTotal: number | undefined;
@@ -183,6 +182,5 @@ export function inspectSnapshotCompleteness(
     complete: true,
     inputRecords,
     ...(repeated > 0 ? { repeated } : {}),
-    completeEmpty: inputRecords === 0,
   };
 }

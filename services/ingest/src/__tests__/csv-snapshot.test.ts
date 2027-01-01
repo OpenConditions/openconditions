@@ -35,7 +35,6 @@ describe("qualified CSV inventory publication", () => {
     expect(inspectSnapshotCompleteness({ snapshot }, [Buffer.from("id\n1\n2\n")])).toEqual({
       complete: true,
       inputRecords: 2,
-      completeEmpty: false,
     });
   });
 });
@@ -46,5 +45,5 @@ test("partial CSV validates input without granting withdrawal authority", () => 
       { snapshot: { completeness: "partial", csv: true, minimumRecords: 2 } },
       [Buffer.from("id\n1\n2\n")],
     ),
-  ).toEqual({ complete: false, inputRecords: 2, completeEmpty: false });
+  ).toEqual({ complete: false, inputRecords: 2 });
 });
