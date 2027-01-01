@@ -161,7 +161,7 @@ function afterSnapshot(effect: () => Promise<unknown>) {
       };
     },
   });
-  return () => expect(ran).toBe(true);
+  return () => ran;
 }
 
 it.each(["current", "events", "checks"])(
@@ -176,7 +176,7 @@ it.each(["current", "events", "checks"])(
       expect((await readEvents(exchange.publisher, B, await eventRequest())).ok).toBe(false);
     if (kind === "checks")
       expect((await exchange.check()).answer.results[0]?.status).not.toBe("unchanged");
-    ran();
+    expect(ran()).toBe(true);
   },
 );
 
@@ -190,7 +190,7 @@ it("voids a grant even if withdrawal and restoration both happen between checks"
     await transition(false);
   });
   expect((await exchange.fetchPage(EVENTS)).answer.ok).toBe(false);
-  ran();
+  expect(ran()).toBe(true);
   await exchange.ask([history]);
   const current = await exchange.grant(EVENTS);
   expect(current.generation).toBeGreaterThan(original.generation);
