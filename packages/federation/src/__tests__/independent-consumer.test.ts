@@ -237,6 +237,93 @@ describe("controls and retained history", () => {
   });
 });
 
+describe("overlapping readings", () => {
+  const { at, answer: initial } = vector.steps.find((s) =>
+    /sites and their readings/.test(s.name),
+  )!;
+  const grants = vector.steps.find((s) => s.answer?.["type"] === "GrantsAnswer")!.answer!;
+  const flow = vector.selections[1]!;
+  const broad = { ...flow, coverage: { observation: "current" } };
+  const narrow = { ...broad, area: [4.7, 52.2, 5.1, 52.5] };
+  const alerts = { ...broad, uses: ["alerts"] };
+  const selections = [broad, narrow, alerts];
+  const short = "2026-10-01T10:03:00.000Z";
+  const validUntil = "2026-10-01T10:05:00.000Z";
+  const long = "2026-10-01T10:09:00.000Z";
+  function start() {
+    const subscriber = new Subscriber(vector.subscriber, vector.publisher, selections, () =>
+      crypto.randomUUID(),
+    );
+    const results = selections.map((selection, i) => ({
+      granted: {
+        ...grants["results"][1].granted,
+        grant: crypto.randomUUID(),
+        selection: selectionName(selection),
+        uses: i === 2 ? ["alerts"] : ["display"],
+      },
+    }));
+    subscriber.take(subscriber.askForGrants(), { ...grants, results }, at);
+    const send = (selection: Json, interval: Json, version = 98) => {
+      const request = subscriber.page(selection);
+      subscriber.take(
+        request,
+        {
+          ...initial,
+          grant: request["grant"],
+          walk: request["walk"],
+          baseVersion: request["base"] ? version - 1 : null,
+          startVersion: version,
+          version,
+          intervals: [interval],
+        },
+        at,
+      );
+    };
+    const whole = structuredClone(initial!["intervals"][1]);
+    const reading = whole.items[0].record;
+    reading.freshness.expiresAt = short;
+    reading.validUntil = validUntil;
+    return { subscriber, send, whole };
+  }
+
+  it.each([long, null])("caps a renewal to %s at the reading's own validity", (expiresAt) => {
+    const { subscriber, send, whole } = start();
+    send(broad, whole);
+    const until = (use = "display") => subscriber.holds(at, use).map((r) => r.until);
+    expect(until()).toEqual([short]);
+    const renew = (selection: Json, expiry: string | null) =>
+      send(
+        selection,
+        {
+          ...whole,
+          mode: "changes",
+          items: [],
+          renewals: [{ expiresAt: expiry, at: [whole.items[0].at] }],
+        },
+        99,
+      );
+    renew(broad, expiresAt);
+    expect(until()).toEqual([validUntil]);
+    send(narrow, whole);
+    expect(until()).toEqual([validUntil]);
+    send(alerts, whole);
+    expect(until("alerts")).toEqual([short]);
+    expect(subscriber.holds(validUntil)).toEqual([]);
+  });
+
+  it("uses the longest eligible proof once and never borrows a different use's body", () => {
+    const { subscriber, send, whole } = start();
+    send(narrow, whole);
+    send(broad, whole);
+    expect(subscriber.holds(at).map((r) => r.until)).toEqual([short]);
+    send(alerts, whole);
+    const next = vector.steps.find((s) => /reads the new speed/.test(s.name))!.answer!;
+    send(alerts, next["intervals"][1], 99);
+    expect(subscriber.holds(at)).toEqual([]);
+    expect(subscriber.holds(at, "alerts").map((r) => r.says)).toEqual([95]);
+  });
+});
+
 it("discards a walk even when only the last page withheld a record", () => {
   const index = vector.steps.findIndex((s) => /last page, and shows/.test(s.name));
   const subscriber = follow(index);

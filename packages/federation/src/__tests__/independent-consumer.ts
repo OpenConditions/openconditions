@@ -23,8 +23,17 @@ const DELETES = ["withdrawn", "unknown"];
 interface Held {
   version: number;
   record: Json;
-  /** Its own deadline, as last renewed (ms); null for none. */
-  deadline: number | null;
+  /** This grant's own limit in ms, or Infinity. A renewal changes only freshness. */
+  deadline: number;
+  renewed?: number;
+}
+
+interface Shown {
+  source: string;
+  class: string;
+  id: string;
+  says: unknown;
+  until: string;
 }
 
 interface Limits {
@@ -118,10 +127,15 @@ function kept(record: Json): Json {
   return { ...record, provenance };
 }
 
-const deadlineOf = (record: Json): number | null => {
-  const ends = [record["freshness"]?.expiresAt, record["validUntil"]].filter(Boolean).map(ms);
-  return ends.length === 0 ? null : Math.min(...ends);
-};
+const limit = (instant?: string | null) => (instant == null ? Infinity : ms(instant));
+const deadlineOf = (record: Json, expiresAt: string | null | undefined) =>
+  Math.min(limit(expiresAt), limit(record["validUntil"]));
+
+/** Everything except the one field a renewal may replace. */
+function bodyOf(record: Json) {
+  const { expiresAt: _expiresAt, ...freshness } = record["freshness"];
+  return JSON.stringify(sorted({ ...record, freshness }));
+}
 
 export class Subscriber {
   readonly grants = new Map<string, Grant>();
@@ -567,9 +581,11 @@ export class Subscriber {
           const place = key(interval.class, at);
           const record = g.records.get(place);
           renewed.add(place);
-          if (record && record.version <= version)
-            record.deadline = expiresAt === null ? null : ms(expiresAt);
-          else if (!gone.has(place) && !g.missing.some((p) => key(p.class, p.at) === place)) {
+          if (record) {
+            if (record.version > version) continue;
+            record.deadline = deadlineOf(record.record, expiresAt);
+            record.renewed = version;
+          } else if (!gone.has(place) && !g.missing.some((p) => key(p.class, p.at) === place)) {
             g.missing.push({ class: interval.class, at });
           }
         }
@@ -612,11 +628,39 @@ export class Subscriber {
       (g.records.get(place)?.version ?? -1) > item["version"]
     )
       return;
-    g.records.set(place, {
+    const incoming: Held = {
       version: item["version"],
       record: kept(record),
-      deadline: deadlineOf(record),
-    });
+      deadline: deadlineOf(record, record["freshness"]?.expiresAt),
+    };
+    // The position names one current body. A different body retires the old
+    // memberships, even when it came through an alerts-only selection.
+    for (const other of this.grants.values()) {
+      if (other.epoch !== g.epoch || other.selection["source"] !== g.selection["source"]) continue;
+      const held = other.records.get(place);
+      if (!held) continue;
+      if (held.version === incoming.version) {
+        must(
+          JSON.stringify(sorted(held.record)) === JSON.stringify(sorted(incoming.record)),
+          "conflicting bodies",
+        );
+        if (other === g) return;
+        continue;
+      }
+      if (other === g) continue;
+      const newer = incoming.version > held.version;
+      if (bodyOf(held.record) !== bodyOf(incoming.record)) {
+        if (!newer) return;
+        other.records.delete(place);
+        continue;
+      }
+      // Another selection can shorten a proof, never extend it.
+      if (!newer)
+        incoming.deadline = Math.min(incoming.deadline, limit(held.record["freshness"]?.expiresAt));
+      else if ((held.renewed ?? 0) < incoming.version)
+        held.deadline = Math.min(held.deadline, incoming.deadline);
+    }
+    g.records.set(place, incoming);
   }
 
   /** An ID is its source's, or one source could replace another's records. */
@@ -816,25 +860,25 @@ export class Subscriber {
 
   // What to show.
 
-  holds(
-    now: string,
-  ): { source: string; class: string; id: string; says: unknown; until: string }[] {
-    const shown = [];
+  holds(now: string, use = "display"): Shown[] {
+    const shown = new Map<string, Shown>();
     for (const g of this.grants.values()) {
-      if (g.state !== "current") continue;
+      if (g.state !== "current" || !g.uses.includes(use)) continue;
       for (const [place, { record, deadline }] of g.records) {
         const cls = place.split(" ")[0] as string;
         const carried =
-          g.evidence == null
+          g.evidence == null || record["provenance"].origin === "crowd"
             ? null
             : cls === "observation"
               ? g.evidence.readings
               : cls === "offer"
                 ? g.evidence.offers
                 : g.evidence.records;
-        const until = Math.min(g.until, deadline ?? Infinity, carried ?? Infinity);
-        if (until <= ms(now)) continue;
-        shown.push({
+        const until = Math.min(g.until, deadline, carried ?? Infinity);
+        const position = this.#position(g, place);
+        const previous = shown.get(position);
+        if (until <= ms(now) || (previous && ms(previous.until) >= until)) continue;
+        shown.set(position, {
           source: g.selection["source"] as string,
           class: cls,
           id: record["id"] as string,
@@ -843,7 +887,7 @@ export class Subscriber {
         });
       }
     }
-    return shown.sort((x, y) => (x.id < y.id ? -1 : 1));
+    return [...shown.values()].sort((x, y) => (x.id < y.id ? -1 : 1));
   }
 
   #history(now: string | undefined, use: string) {
