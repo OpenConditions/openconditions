@@ -206,6 +206,8 @@ The origin also decides who fetches the source and who passes it on. With the co
 
 Run `node dist/admin.js received` after the restart. The new peer takes over the display only when every selection for the source has a current grant and a complete read that the subscriber can keep up to date. If `received` reports missing grants or says `waiting for all selected scopes before display`, check the log for refusals. To accept less coverage, narrow `receive` explicitly and restart federation. Check for a known record from the new peer in the read API.
 
+When you switch back to local collection, `origin` and `received` name each approved bulk feed that still needs a complete poll. This includes other IDs for the same source. If a feed is `paused`, [check its pause version and resume it](feeds.md#change-or-stop-a-feed). If it is `unused`, [choose a use it can serve](capacity.md#collect-a-feed-for-routing-only). You can deselect a feed you no longer need. Keep at least one local feed running. After the next complete polls, check that the wait has cleared and that a known record in the API names your instance in `provenance.instanceId`.
+
 Records from the previous origin remain visible only while they are still permitted and current. Nothing extends their deadlines during the switch, so they can run out first. If you move from one peer to another, removing the source from the old peer's `receive` hides its records when the service restarts. Expect a gap until the new peer has been read.
 
 **The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.

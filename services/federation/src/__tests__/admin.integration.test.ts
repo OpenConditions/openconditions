@@ -148,6 +148,29 @@ describe("the federation admin command", () => {
     expect(await push("theirs", 2)).toEqual({ landed: 0, unused: 1, skipped: [] });
   });
 
+  it("names the approved alias blocking a return to local data until it can poll", async () => {
+    const id = "nl-ndw-events";
+    const alias = "events-mirror";
+    await sql`INSERT INTO conditions.source_approval (source_id,review,reviewed,execution,schedule,blocked)
+      VALUES (${id},'approved','{}','poll','main=60','paused')`;
+    await run("origin", alias, PEER, "--alias", id);
+    const changed = await run("origin", alias, "local");
+    const paused = expect.stringContaining(
+      `${alias} awaits a complete local poll of ${id} (paused)`,
+    );
+    expect(changed.lines).toContainEqual(paused);
+    expect((await run("received")).lines).toContainEqual(paused);
+    expect((await run("origin", alias, "local")).lines).toContainEqual(paused);
+    await sql`UPDATE conditions.source_approval SET blocked='unused' WHERE source_id=${id}`;
+    expect((await run("received")).lines).toContainEqual(expect.stringContaining(`${id} (unused)`));
+    await sql`UPDATE conditions.source_approval SET blocked=NULL WHERE source_id=${id}`;
+    expect((await run("received")).lines).toContain(
+      `${alias} awaits a complete local poll of ${id}`,
+    );
+    await sql`UPDATE conditions.source_approval SET review=NULL WHERE source_id=${id}`;
+    expect((await run("received")).lines.join("\n")).not.toContain(`poll of ${id}`);
+  });
+
   it("chooses who a source is read from, by every name it has here", async () => {
     await sql`INSERT INTO conditions.source_authority
       (source_id, logical_id, origin, chosen_at, chosen_by)

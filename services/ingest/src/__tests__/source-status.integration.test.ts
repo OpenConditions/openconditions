@@ -66,6 +66,19 @@ describe("durable source operational status", () => {
     },
   );
 
+  it.each(["paused", "unused"])(
+    "keeps the previous origin until a %s alias resumes and answers",
+    async (block) => {
+      const waiting = await beginHandback();
+      await sql`UPDATE conditions.source_approval SET blocked=${block} WHERE source_id='local-b'`;
+      await recordPoll(sql, "local-a", success);
+      expect(await waiting()).toHaveLength(3);
+      await sql`UPDATE conditions.source_approval SET blocked=NULL WHERE source_id='local-b'`;
+      await recordPoll(sql, "local-b", success);
+      expect(await waiting()).toEqual([]);
+    },
+  );
+
   it("settles the group when the two local polls finish on overlapping transactions", async () => {
     const waiting = await beginHandback();
     const first = await openAttempt(sql, "local-a");

@@ -167,16 +167,18 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
     });
     const names = chosen.sources.join(", ");
     const from = origin === "local" ? "this instance's own collection" : origin;
+    // Publication follows the choice immediately, before the display switches.
+    if (chosen.changed) await reconcileFederation(deps.sql);
+    const waiting = origin === "local" ? await localWaits(deps.sql, chosen.sources) : [];
     if (!chosen.changed) {
-      deps.out(`${names}: already read from ${from}`);
-      return 0;
+      if (!waiting.length) deps.out(`${names}: already read from ${from}`);
+    } else {
+      deps.out(
+        `${names}: read from ${from} from now on; what was there before is shown until ${from} ` +
+          "has been read whole, as long as it stands by itself",
+      );
     }
-    // What is published of them follows at once: peers and readers of the journal are told.
-    await reconcileFederation(deps.sql);
-    deps.out(
-      `${names}: read from ${from} from now on; what was there before is shown until ${from} ` +
-        "has been read whole, as long as it stands by itself",
-    );
+    for (const line of waiting) deps.out(line);
     return 0;
   }
 
@@ -203,6 +205,32 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
   }
 
   return usage();
+}
+
+/** Show each approved bulk alias still needed by settle_authority, even after the peer lapses. */
+async function localWaits(sql: postgres.Sql, sources?: string[]): Promise<string[]> {
+  const waits = await sql<{ logical_id: string; source_id: string; blocked: string | null }[]>`
+    SELECT a.logical_id, a.source_id, f.blocked
+      FROM conditions.source_authority a
+      JOIN conditions.source_approval f ON f.source_id = a.source_id AND f.review IS NOT NULL
+      JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
+      LEFT JOIN conditions.source_status p ON p.source = a.source_id
+     WHERE a.origin IS NULL AND a.shown_generation < a.generation
+       AND (${sources ?? null}::text[] IS NULL OR a.source_id = ANY(${sources ?? null}::text[]))
+       AND (p.accepted_finished_at IS NULL
+         OR LEAST(p.accepted_finished_at,p.accepted_readings_at,p.accepted_offers_at,p.accepted_records_at) < a.chosen_at)
+     ORDER BY a.logical_id, a.source_id`;
+  return waits.map(({ logical_id, source_id, blocked }) => {
+    const wait = `${logical_id} awaits a complete local poll of ${source_id}`;
+    if (!blocked) return wait;
+    const hint =
+      blocked === "paused"
+        ? "check the pause version and resume the feed"
+        : blocked === "unused"
+          ? "choose a use the feed can serve"
+          : "check the feed status";
+    return `${wait} (${blocked}). In ingest, ${hint} or deselect the feed if it is no longer needed.`;
+  });
 }
 
 /** One line for each source read from a peer, then one for each pair that may be one source. */
@@ -259,6 +287,7 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
     lines.push(
       `${row.source_id} from ${row.origin} awaits ${row.missing} required grants before handover`,
     );
+  lines.push(...(await localWaits(sql)));
   if (lines.length === 0) lines.push("no source is read from a peer");
   for (const o of await suspectedOverlaps(sql)) {
     lines.push(
