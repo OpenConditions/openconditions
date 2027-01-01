@@ -239,6 +239,8 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
 
 /** Whether what a poll fetched stands for the next one, by how it ended; undefined: it threw. */
 function takesOver(slot: SlotDescriptor, result: RunResult | undefined): boolean {
+  // Nothing of it was read: it stays due, or a daily feed would lose its day.
+  if (result?.held !== undefined) return false;
   if (slot.atomicCandidate || slot.atomicMeasurements || slot.coherent) {
     return (
       result !== undefined &&

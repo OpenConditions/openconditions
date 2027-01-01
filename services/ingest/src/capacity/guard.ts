@@ -65,7 +65,15 @@ export function pressureOf({ free, reserve }: Room, before: Pressure): Pressure 
 }
 
 /** Work that was not begun, or was ended, for want of room. */
-export class NoRoom extends Error {}
+export class NoRoom extends Error {
+  /** `bytes` is what a large job would have written; 0 where its size was not what stopped it. */
+  constructor(
+    message: string,
+    readonly bytes = 0,
+  ) {
+    super(message);
+  }
+}
 
 /** Reads how much room each place has; one that cannot be told is left out. */
 export type RoomReader = () => Promise<Partial<Record<Place, Room>>>;
@@ -217,10 +225,16 @@ export class StorageGuard {
   async admit(work: Work, place: Place = "database", bytes = 0): Promise<void> {
     if (this.#now() - this.#lookedAt > FRESH_MS) await this.look();
     this.check(work);
+    const lacking = this.lacks(place, bytes);
+    if (lacking !== undefined) throw new NoRoom(lacking, bytes);
+  }
+
+  /** Why `bytes` have no place in `place` now; undefined when they leave its reserve alone. */
+  lacks(place: Place, bytes: number): string | undefined {
     const room = this.#rooms.get(place);
-    if (room !== undefined && room.free - bytes < room.reserve) {
-      throw new NoRoom(`held: it takes ${bytes} bytes, and the ${place} has not that much room`);
-    }
+    return room !== undefined && room.free - bytes < room.reserve
+      ? `held: it takes ${bytes} bytes, and the ${place} has not that much room`
+      : undefined;
   }
 
   /** Throws {@link NoRoom} where the work may not go on. */

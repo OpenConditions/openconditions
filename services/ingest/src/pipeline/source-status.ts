@@ -17,7 +17,7 @@ export type SourcePollOutcome =
   | "failed"
   | "skipped_overlap"
   | "missing_configuration"
-  /** The instance has no room for it: nothing was asked, and what is stored goes stale. */
+  /** The instance has no room for it: nothing was written, and what is stored goes stale. */
   | "held";
 
 interface PublicationFacts {

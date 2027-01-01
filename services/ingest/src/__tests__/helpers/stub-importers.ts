@@ -85,7 +85,12 @@ export function stubImporters(domain: StubDomain): ImporterRunner {
         plan: false,
       })),
     }),
-    async run(_artifact, { invoke, bodies }) {
+    async run(_artifact, { invoke, bodies, bytes, turn }) {
+      await turn?.begin(
+        undefined,
+        { bytes, large: true },
+        { interactive: false, group: turn.group },
+      );
       if (invoke.operation !== "decode") throw new Error("a stub only decodes");
       const format = domain.formats[invoke.slot.slice(domain.id.length + 1)]!;
       const feed = invoke.feed as unknown as CatalogFeed;

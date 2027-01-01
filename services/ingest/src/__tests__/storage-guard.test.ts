@@ -15,6 +15,7 @@ import { decodeRoom, heldPoll } from "../capacity/held-polls.js";
 import { FeedJob } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
+import type { RunResult } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
 import type { RawArchive } from "../raw/archive.js";
 import { repoFeed } from "./helpers/catalog.js";
@@ -155,7 +156,7 @@ describe("a feed without room", () => {
       sql: {} as never,
       statusStore,
       deps: { sql: {} as never, authority: stubAuthority() } as never,
-      held: () => heldPoll(READINGS, guard),
+      held: (bytes) => heldPoll(READINGS, guard, bytes),
       metrics,
       runSource,
     });
@@ -180,6 +181,34 @@ describe("a feed without room", () => {
     expect(eased).toHaveBeenCalledTimes(1);
     await job.trigger();
     expect(runSource).toHaveBeenCalledTimes(1);
+    expect(job.waitsForRoom).toBe(false);
+  });
+
+  it("does not fetch again what had no room before it fits", async () => {
+    const runSource = vi
+      .fn<() => Promise<RunResult>>()
+      .mockResolvedValueOnce({ count: 0, durationMs: 1, error: "held", held: { bytes: 41 * GB } })
+      .mockResolvedValue({ count: 1, durationMs: 1 });
+    const job = new FeedJob(READINGS, {
+      sql: {} as never,
+      statusStore: new FeedStatusStore(),
+      deps: { sql: {} as never, authority: stubAuthority() } as never,
+      held: (bytes) => heldPoll(READINGS, guard, bytes),
+      runSource,
+    });
+    jobs.push(job);
+    await database(50);
+    await job.trigger();
+    expect(job.hasRoomAgain).toBe(false);
+    await job.trigger();
+    expect(runSource).toHaveBeenCalledTimes(1);
+    // The poll has said so itself.
+    expect(recordUnpolled).not.toHaveBeenCalled();
+
+    await database(60);
+    expect(job.hasRoomAgain).toBe(true);
+    await job.trigger();
+    expect(runSource).toHaveBeenCalledTimes(2);
     expect(job.waitsForRoom).toBe(false);
   });
 });

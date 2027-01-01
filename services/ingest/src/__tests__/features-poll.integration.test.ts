@@ -20,6 +20,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { NoRoom } from "../capacity/guard.js";
 import { createRoleState } from "../pipeline/run.js";
 import { ORPHAN_MAX_AGE_SEC } from "../record-jobs.js";
 import { runSource } from "./helpers/authority.js";
@@ -462,6 +463,8 @@ describe("features poll with a slow endpoint", () => {
       sitesUnchanged: false,
       /** How many 304s the sites answered. */
       notModified: 0,
+      /** The bytes the instance has room for. */
+      room: Number.POSITIVE_INFINITY,
     };
     const requested: string[] = [];
     /** Each status request's URL, query included. */
@@ -488,7 +491,10 @@ describe("features poll with a slow endpoint", () => {
         ),
       );
     }) as typeof globalThis.fetch;
-    const tick = tickFor(feed, { sql, fetch, roles, registry, at });
+    const room = async ({ bytes }: { bytes: number }) => {
+      if (bytes > answer.room) throw new NoRoom("held: the database has not that much room", bytes);
+    };
+    const tick = tickFor(feed, { sql, fetch, roles, room, registry, at });
     const liveFeatures = async () =>
       (
         await sql<{ id: string }[]>`
@@ -752,6 +758,30 @@ describe("features poll with a slow endpoint", () => {
     expect(h.requested).toEqual(["sites", "status"]);
     expect(await h.liveFeatures()).toHaveLength(2);
     expect(await h.prices()).toEqual(["1.700"]);
+  }, 60_000);
+
+  it("what there was no room to decode stays due, and is fetched again once there is", async () => {
+    const h = sitesHarness("no-room");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await h.tick(0);
+    h.answer.ids = ["a", "b", "c"];
+    h.answer.room = 10;
+    expect(await h.tick(DAY)).toMatchObject({
+      outcome: "held",
+      held: { bytes: expect.any(Number) },
+    });
+    expect(h.roles.lastFetchedAt).toEqual({ sites: T0, status: T0 });
+    expect(await h.lastAttempt()).toMatchObject({
+      outcome: "held",
+      error: "held: the database has not that much room",
+    });
+    expect(await h.liveFeatures()).toHaveLength(2);
+
+    h.answer.room = Number.POSITIVE_INFINITY;
+    h.requested.length = 0;
+    expect((await h.tick(DAY + 300_000)).error).toBeUndefined();
+    expect(h.requested).toEqual(["sites", "status"]);
+    expect(await h.liveFeatures()).toHaveLength(3);
   }, 60_000);
 
   it("the failed role is retried on the next tick", async () => {

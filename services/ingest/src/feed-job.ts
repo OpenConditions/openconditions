@@ -41,8 +41,11 @@ export interface FeedJobContext {
   bindingDrain?: Pick<BindingDrain, "request">;
   /** Where the feed's polls are measured. */
   metrics?: FeedMetrics;
-  /** Why the feed may not be polled now, for want of room; absent, it always may. */
-  held?: () => string | undefined;
+  /**
+   * Why the feed may not be polled now, for want of room, `bytes` of it where its last
+   * poll did not fit; absent, it always may.
+   */
+  held?: (bytes: number) => string | undefined;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -80,8 +83,10 @@ export class FeedJob {
   #fetchState: RunDeps["fetchState"];
   #loaded = false;
   #running = false;
-  /** Ticks passed while there was no room for a poll. */
+  /** Ticks passed while there was no room for a poll, or for what it fetched. */
   #heldTicks = 0;
+  /** The bytes the last poll had no room for; 0 when that was not about its size. */
+  #heldBytes = 0;
   #ended = new AbortController();
   /** What the next poll goes on from, where the feed is read another way since the last one. */
   #moved: FeedMemory | undefined;
@@ -132,6 +137,8 @@ export class FeedJob {
       this.#moved ??= this.#memory(before);
       this.#ended.abort(new Error(`${feed.id} is read another way now`));
       this.#ended = new AbortController();
+      // Read another way, it may take less.
+      this.#heldBytes = 0;
       this.#say("replaced");
     }
     const expression = feedCron(feed.id, feed.cadenceSec, feed.product);
@@ -190,9 +197,10 @@ export class FeedJob {
       }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
-    const held = this.#ctx.held?.();
+    const held = this.#ctx.held?.(this.#heldBytes);
     if (held !== undefined) return this.#hold(feed, held);
     this.#heldTicks = 0;
+    this.#heldBytes = 0;
     this.#running = true;
     const retired = this.#ended.signal;
     let result: RunResult | undefined;
@@ -216,6 +224,10 @@ export class FeedJob {
         ...(metrics ? { metrics } : {}),
         ...(runSource ? { runSource } : {}),
       });
+      if (result?.held !== undefined && !retired.aborted) {
+        this.#heldTicks = 1;
+        this.#heldBytes = result.held.bytes;
+      }
     } finally {
       // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
       if (result !== undefined && !result.superseded && !retired.aborted) {
@@ -228,6 +240,11 @@ export class FeedJob {
   /** Whether ticks passed without a poll for want of room, which one of its own then makes up for. */
   get waitsForRoom(): boolean {
     return this.#heldTicks > 0;
+  }
+
+  /** Whether it waited for room and there is enough now. */
+  get hasRoomAgain(): boolean {
+    return this.waitsForRoom && this.#ctx.held?.(this.#heldBytes) === undefined;
   }
 
   /** Says once that the feed stands still: a row for every tick would take the room that is missing. */

@@ -89,7 +89,7 @@ An apply that adds load is refused if even the low end of the range passes a lim
 | Less than the reserve      | Polls of readings, facilities and prices                                             |
 | Less than half the reserve | Polls of road events, warnings and other situations                                  |
 
-Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped.
+Ingest keeps deleting expired data, applying withdrawals and answering reads from storage. A feed that stands still has `lastOutcome` `held` in `/feeds/status` with the reason. Its records expire as usual and are never shown as current. Nothing you selected is thinned out. Work goes on by itself once there is a quarter more room than the point where it stopped. If a large download turns out not to fit, ingest drops it and fetches it again once it does.
 
 The raw file and archive volumes are checked in the same way, with a reserve of a tenth of the volume and at most 5 GiB. A full raw volume stops raw files and never the polls, except for feeds that build on files they keep there.
 

@@ -41,7 +41,7 @@ export function tickFor(
     registry,
     at,
     ...deps
-  }: Pick<RunDeps, "sql" | "fetch" | "roles"> & {
+  }: Pick<RunDeps, "sql" | "fetch" | "roles" | "room"> & {
     registry: Registry;
     at: (offsetMs: number) => string;
   },

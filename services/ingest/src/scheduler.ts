@@ -369,7 +369,7 @@ export function startScheduler(
         },
         ...(inFlight ? { inFlight } : {}),
         ...(bindingDrain ? { bindingDrain } : {}),
-        ...(guard ? { held: () => heldPoll(feed, guard) } : {}),
+        ...(guard ? { held: (bytes) => heldPoll(feed, guard, bytes) } : {}),
         ...(opts.metrics ? { metrics: opts.metrics } : {}),
         ...(plan.unprovided ? { unprovided: plan.unprovided } : {}),
         ...(opts.runSource ? { runSource: opts.runSource } : {}),
@@ -424,7 +424,7 @@ export function startScheduler(
   // A feed of one poll a day would else wait for tomorrow's. Spread as at a start.
   const stopWaiting = guard?.onEased(() => {
     for (const job of feeds.values()) {
-      if (!job.waitsForRoom || heldPoll(job.feed, guard) !== undefined) continue;
+      if (!job.hasRoomAgain) continue;
       catchUps.get(job.feed.id)?.();
       const timer = setTimeout(() => {
         if (!job.isStopped() && job.waitsForRoom) void job.trigger();

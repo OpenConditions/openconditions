@@ -7,14 +7,17 @@ import type { StorageGuard, Work } from "./guard.js";
 const workOf = (feed: CatalogFeed): Work =>
   slotOf(feed).kind === "situations" ? "events" : "readings";
 
-/** Why a feed may not be polled now; undefined when it may. */
-export function heldPoll(feed: CatalogFeed, guard: StorageGuard): string | undefined {
+/**
+ * Why a feed may not be polled now; undefined when it may. `bytes` is what its
+ * last poll fetched and had no room for: it is not fetched again before it fits.
+ */
+export function heldPoll(feed: CatalogFeed, guard: StorageGuard, bytes = 0): string | undefined {
   const raw = guard.pressure("raw");
   // One that builds on files it keeps on the volume cannot go on without it.
   if (factsOf(feed).retention.acquisition === "disk" && (raw === "full" || raw === "critical")) {
     return `held: the raw volume is ${raw} on room, and its polls keep their files there`;
   }
-  return guard.holds(workOf(feed));
+  return guard.holds(workOf(feed)) ?? (bytes > 0 ? guard.lacks("database", bytes) : undefined);
 }
 
 /**

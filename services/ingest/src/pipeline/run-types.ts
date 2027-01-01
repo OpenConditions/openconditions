@@ -30,6 +30,7 @@ import type postgres from "postgres";
 import type { WorkAuthority } from "../authority/lease.js";
 import type { Refusal, WorkPermit } from "../authority/permit.js";
 import type { Work } from "../authority/work.js";
+import { NoRoom } from "../capacity/guard.js";
 import type { CredentialSource } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
@@ -85,6 +86,11 @@ export interface RunResult {
   refused?: Refusal;
   /** Set when the poll lost its authority on the way: it changed nothing, and its attempt says so. */
   superseded?: true;
+  /**
+   * Set when there was no room for what the poll fetched, `bytes` of it if its size was
+   * the reason: none of it is kept, and it is fetched again once there is.
+   */
+  held?: { bytes: number };
   outcome?: SourcePollOutcome;
   activeEvents?: number;
   inserted?: number;
@@ -433,7 +439,10 @@ export function createOpenlrClient(): MapMatchClient | null {
 export const holdAll = (buffers: readonly Buffer[]): Promise<HeldPayload[]> =>
   Promise.all(buffers.map(holdPayload));
 
-/** Logs and records a fetch, stream or parse stage failure, preserving last-good publication. */
+/**
+ * Logs and records a fetch, stream or parse stage failure, preserving last-good
+ * publication. One for want of room is no failure of the feed: it is held.
+ */
 export async function failAttemptStage(
   stage: "fetch" | "stream" | "parse",
   src: CatalogFeed,
@@ -444,6 +453,12 @@ export async function failAttemptStage(
 ): Promise<RunResult> {
   const error = feedErrorMessage(src, err, credentials);
   coreLog.error(`[ingest] ${stage} failed for source ${src.id}:`, error);
-  await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
-  return { count: 0, durationMs: Date.now() - start, error };
+  const held =
+    err instanceof NoRoom ? { held: { bytes: err.bytes }, outcome: "held" as const } : {};
+  await recordStatus({
+    freshnessWindowSec: src.freshnessWindowSec,
+    outcome: held.outcome ?? "error",
+    error,
+  });
+  return { count: 0, durationMs: Date.now() - start, error, ...held };
 }
