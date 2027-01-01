@@ -116,16 +116,31 @@ describe("the credentials of an account", () => {
 
   it("are not sent to the token address of a definition of one's own", async () => {
     const auth = { ...catalogue[2]!.auth, tokenUrl: `https://${ELSEWHERE}/token` };
-    const change = selecting(own(2, { ...at("gama.example.test"), auth }));
-    expect(sends(await t.operations.preview(change))).toMatchObject([
+    const elsewhere = { ...at("gama.example.test"), auth };
+    // Beside a feed of the release that logs in to the account, it has to log in alike.
+    await expect(t.operations.preview(selecting(own(2, elsewhere)))).rejects.toThrow(
+      /differs from that of/,
+    );
+
+    // Over the only one, it could say where the login goes.
+    await t.close();
+    const files = keyedFiles();
+    const alone = JSON.parse(files["feeds/fuel/pt.jsonc"]!);
+    alone.feeds = alone.feeds.filter(({ operator }: { operator: string }) => operator !== "delta");
+    files["feeds/fuel/pt.jsonc"] = JSON.stringify(alone);
+    t = await testInstance({ image: testRelease(1, { files }) });
+    const authorizeUrl = `https://${ELSEWHERE}/authorize`;
+    const over = own(2, {
+      ...elsewhere,
+      operator: "gama",
+      auth: { ...auth, authorizeUrl },
+    });
+    const change = selecting(over, LOGGED_IN);
+    expect(sends(await t.operations.preview(change), LOGGED_IN)).toMatchObject([
       { account: LOGIN, elsewhere: [ELSEWHERE] },
     ]);
     // Defined and not approved, it takes no part in a login either.
-    const authorizeUrl = `https://${ELSEWHERE}/authorize`;
-    await apply({
-      local: { [OWN]: own(2, { ...at("gama.example.test"), auth: { ...auth, authorizeUrl } }) },
-      feeds: { [OWN]: DEFINED },
-    });
+    await apply({ ...change, feeds: { [LOGGED_IN]: DEFINED } });
     expect(new URL((await t.operations.beginLogin(LOGIN)).url).host).toBe("login.example.test");
     expect(await approved(LOGGED_IN)).toBe(false);
   });
