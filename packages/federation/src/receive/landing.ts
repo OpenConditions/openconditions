@@ -21,6 +21,7 @@ import {
   readWhole,
   stillHeld,
   takeEvidence,
+  voidBaseline,
   type WalkState,
 } from "./grants.js";
 import {
@@ -337,9 +338,16 @@ export async function landCurrentPage(
   }));
 
   const landing = ctx.sql.begin(async (tx): Promise<Landed> => {
-    const held = await stillHeld(tx, grant, receivedAt, { settles: page.done !== undefined });
+    const held = await stillHeld(tx, grant, () => ctx.now(), { settles: page.done !== undefined });
     if (held?.walk == null || held.walk.id !== walk.id || held.walk.page !== walk.page) {
       return { status: "stale" };
+    }
+    const withheld = page.withheld?.length ?? 0;
+    if (refused.length > 0 || withheld > 0) {
+      // No part of this page proves the interval. Discard its continuation too:
+      // a later successful page cannot repair a hole behind it.
+      await voidBaseline(tx, held.ref, "incomplete", refused.length + withheld);
+      return { status: "landed", written: 0, ended: 0, refused, erased: 0, withheld, done: false };
     }
     await lockReceived(tx, held.origin, held.source_id);
     const erased = await erasedAmong(
@@ -448,8 +456,6 @@ export async function landCurrentPage(
         null,
       );
     const last = page.intervals.at(-1);
-    const withheld = page.withheld?.length ?? 0;
-    const refusals = held.walk.refused + refused.length + withheld;
     if (page.done === undefined) {
       const next: WalkState = {
         ...held.walk,
@@ -458,7 +464,6 @@ export async function landCurrentPage(
         startVersion: page.startVersion,
         class: last?.class ?? held.walk.class,
         through: last?.through ?? held.walk.through,
-        refused: refusals,
         deadline,
       };
       await tx`
@@ -471,7 +476,6 @@ export async function landCurrentPage(
       await finishWalk(tx, held, page, page.done, {
         missing,
         received,
-        refused: refusals,
         receivedAt,
         deadline,
       });
@@ -505,29 +509,38 @@ async function finishWalk(
   state: {
     missing: Record<string, number[]>;
     received: number;
-    refused: number;
     receivedAt: string;
     deadline: string | null;
   },
 ): Promise<void> {
+  const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
+  if (lost > 0) {
+    // Ask for the missing bodies from the last proven base. Until they arrive,
+    // a shorter deadline applies but nothing renews the whole source.
+    await tx`
+      UPDATE conditions.peer_grant
+         SET walk = NULL, missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
+             received_version = ${state.received}, answered_at = ${state.receivedAt}
+       WHERE ref = ${held.ref}`;
+    await takeEvidence(tx, held.ref, page.evidence, false);
+    if (lost > MAX_MISSING) await readWhole(tx, held.ref);
+    return;
+  }
   await tx`
     DELETE FROM conditions.peer_mark
      WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}`;
-  const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = COALESCE(${state.deadline}::timestamptz, deadline_at),
            received_version = ${state.received},
-           missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
-           refused = ${state.refused}, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
+           missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
   await takeEvidence(tx, held.ref, page.evidence, true);
   if (held.source_id !== CROWD_SOURCE_ID) {
     await settleAuthority(tx, held.source_id, state.receivedAt);
   }
-  if (lost > MAX_MISSING) await readWhole(tx, held.ref);
 }
 
 /** Has the grant hold the items, writing no row that says so already. */
@@ -749,7 +762,7 @@ export async function landEventsPage(
     });
   }
   return ctx.sql.begin(async (tx): Promise<EventsLanded> => {
-    const held = await stillHeld(tx, grant, receivedAt);
+    const held = await stillHeld(tx, grant, () => ctx.now());
     if (
       held === undefined ||
       held.event_version !== grant.event_version ||

@@ -176,7 +176,7 @@ describe("a record no page can carry", () => {
     await exchange.ask([closures]);
     const { pages } = await exchange.walk(EVENTS);
     expect(pages.flatMap((p) => p.withheld ?? [])).toMatchObject([{ class: "situation" }]);
-    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
     clock.advance(60);
     await poll(a, EVENTS, clock.now, {
       situations: [closure("one", START), closure("big", START)],
@@ -195,10 +195,10 @@ describe("a record no page can carry", () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("one", START), big()] });
     const { pages } = await exchange.walk(EVENTS);
     expect(pages.flatMap((p) => p.withheld ?? [])).toHaveLength(1);
-    expect(await state()).toEqual({ shown: 1, missing: 0, refused: 1 });
+    expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
   });
 
-  it("is withheld by name when asked for, and not asked for again", async () => {
+  it("cannot complete a walk when a named body is too large", async () => {
     const until = () => new Date(Date.parse(clock.now) + 600_000).toISOString();
     await poll(a, EVENTS, clock.now, { situations: [big({ expiresAt: until() })] });
     clock.advance(1200);
@@ -211,6 +211,7 @@ describe("a record no page can carry", () => {
     const { pages } = await exchange.walk(EVENTS);
     expect(pages.flatMap((p) => p.withheld ?? [])).toHaveLength(1);
     expect(await state()).toEqual({ shown: 0, missing: 0, refused: 1 });
-    expect((await exchange.check()).answer.results[0]?.status).toBe("unchanged");
+    expect(await exchange.grant(EVENTS)).toMatchObject({ state: "pending", base_version: null });
+    expect((await exchange.check()).answer.results[0]?.status).toBe("changed");
   });
 });

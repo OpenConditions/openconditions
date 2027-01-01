@@ -37,7 +37,7 @@ $$;
 CREATE FUNCTION "conditions".settle_authority(src text, at timestamptz) RETURNS void
 LANGUAGE sql AS $$
   WITH grants AS (
-    SELECT bool_or(g.state = 'current') AND NOT bool_or(g.state = 'pending') AS read_whole
+    SELECT bool_or(g.state = 'current') AND NOT bool_or(g.state = 'pending' OR g.missing <> '{}' OR g.refused <> 0) AS read_whole
       FROM "conditions".source_authority a
       JOIN "conditions".source_authority s ON s.logical_id = a.logical_id
       JOIN "conditions".peer_grant g ON g.source_id = s.source_id AND g.origin = s.origin
@@ -409,6 +409,39 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
+-- A backup cannot prove what was revoked since it was taken. Keep only the
+-- grant handles for late controls. Reopening one requires a new baseline and
+-- replay of its history. Erasure digests outlive the grants.
+CREATE FUNCTION "conditions".reset_received(at timestamptz) RETURNS void LANGUAGE sql AS $$
+  UPDATE "conditions".peer_grant SET state = 'closed', reason = 'restored',
+    closed_at = COALESCE(closed_at, at), baseline = baseline + 1,
+    walk = NULL, base = NULL, base_version = NULL, base_at = NULL, missing = '{}',
+    event_version = NULL, event_ordinal = NULL, control_version = NULL, control_ordinal = NULL,
+    polled_at = NULL, readings_until = NULL, records_until = NULL, offers_until = NULL,
+    received_version = 0, deadline_at = NULL, boundary_at = NULL
+$$;
+--> statement-breakpoint
+-- Close the old grant synchronously, including grants under other local
+-- names of the source. Otherwise a denial and its reversal between checks
+-- would leave the old baseline and in-flight work valid.
+CREATE FUNCTION "conditions".reconsider_received() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.withheld IS DISTINCT FROM OLD.withheld THEN
+    UPDATE conditions.peer_grant g
+       SET state = 'closed', reason = 'policy', closed_at = now(), walk = NULL
+     WHERE g.state <> 'closed' AND (g.source_id = NEW.id OR EXISTS (
+       SELECT FROM conditions.source_authority a
+       JOIN conditions.source_authority b USING (logical_id)
+       WHERE a.source_id = NEW.id AND b.source_id = g.source_id));
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER reconsider_received AFTER UPDATE ON "conditions"."source"
+  FOR EACH ROW EXECUTE FUNCTION "conditions".reconsider_received();
+--> statement-breakpoint
 -- What a host calls in a database it restored from a backup, as its owner and
 -- before any service connects: the instance is held from then on, and what it had
 -- under way is over. OpenMapX calls a function of this name and these arguments
@@ -433,6 +466,7 @@ BEGIN
     DELETE FROM conditions.instance_recovery;
     INSERT INTO conditions.instance_recovery (origin, exported_at, exported_revision, report)
     VALUES ('database', since, base, jsonb_strip_nulls(jsonb_build_object('backup', backup)));
+    PERFORM conditions.reset_received(now());
     UPDATE conditions.source_approval SET generation = generation + 1, updated_at = now(),
       blocked = CASE WHEN blocked = 'unused' THEN blocked ELSE 'recovering' END
      WHERE review IS NOT NULL;
@@ -544,13 +578,26 @@ CREATE FUNCTION "conditions".iso_instant(t timestamptz) RETURNS text LANGUAGE sq
   SELECT to_char(t AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 $$;
 --> statement-breakpoint
+-- A local denial applies under every name chosen here for the source.
+CREATE FUNCTION "conditions".peer_source_allows(src text, purpose text)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT purpose IN ('read', 'share', 'derive', 'share_derived', 'keep')
+    AND NOT EXISTS (
+      SELECT FROM "conditions".source s
+       WHERE s.id IN (
+         SELECT src UNION ALL
+         SELECT b.source_id FROM "conditions".source_authority a
+           JOIN "conditions".source_authority b USING (logical_id) WHERE a.source_id = src)
+         AND s.withheld && ARRAY['read', purpose])
+$$;
+--> statement-breakpoint
 -- The grants whose records may be shown at `at`: read whole at least once,
 -- not run out, neither now nor by then, their peer not blocked here, and the
 -- origin that is shown of the source, by the same choice. The crowd's reports
 -- are each instance's own, so no choice is made between them. `readings_until`,
 -- `offers_until` and `records_until` are how long the publisher's polls of the
 -- source carry each (`source_evidence` there); null for a source nobody polls.
-CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz, use text DEFAULT 'display')
+CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, origin text, source_id text, epoch uuid, baseline integer, expires_at timestamptz,
   readings_until timestamptz, offers_until timestamptz, records_until timestamptz)
 LANGUAGE sql STABLE AS $$
@@ -558,6 +605,8 @@ LANGUAGE sql STABLE AS $$
          g.records_until
     FROM "conditions".peer_grant g
    WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
+     AND NOT "conditions".instance_is_held()
+     AND "conditions".peer_source_allows(g.source_id, purpose)
      AND COALESCE(g.terms -> 'uses', '["display"]') ? use
      AND NOT EXISTS (SELECT 1 FROM "conditions".federation_blocklist b WHERE b.peer_id = g.origin)
      AND (g.source_id = 'crowd' OR EXISTS (
@@ -585,7 +634,7 @@ $$;
 --> statement-breakpoint
 -- The received situations, features and offers that hold at `at`. A record in
 -- several grants holds as long as the longest of them carries it.
-CREATE FUNCTION "conditions".peer_records(at timestamptz, use text DEFAULT 'display')
+CREATE FUNCTION "conditions".peer_records(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, class text, id text, instance_id text, source_id text, origin text,
   kind text, type text, subtype text, domain text, subject_id text, geom geometry, reach geometry,
   expires_at timestamptz, record jsonb)
@@ -601,17 +650,19 @@ LANGUAGE sql STABLE AS $$
                 THEN CASE WHEN r.class = 'offer' THEN g.offers_until ELSE g.records_until END END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
-       JOIN "conditions".peer_grants_in_force(at, use) g
+       JOIN "conditions".peer_grants_in_force(at, use, purpose) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
       WHERE m.class = r.class AND m.item = r.ref AND m.body_version = r.version
         AND g.epoch = r.epoch AND g.origin = r.origin AND g.source_id = r.source_id) held
    WHERE held.until > at
+     AND (r.record_origin <> 'derived' OR "conditions".peer_source_allows(r.source_id,
+          CASE WHEN purpose IN ('share', 'share_derived') THEN 'share_derived' ELSE 'derive' END))
 $$;
 --> statement-breakpoint
 -- The received readings that hold at `at`, each at most as long as the
 -- source's polls carry one, as at its publisher. A state without an end of its
 -- own says that end as its validity.
-CREATE FUNCTION "conditions".peer_readings(at timestamptz, use text DEFAULT 'display')
+CREATE FUNCTION "conditions".peer_readings(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, instance_id text, source_id text, origin text, subject_key text,
   property text, qualifier_key text, subject_kind text, feature_id text, component_key text,
   effective_from timestamptz, value_num double precision, geom geometry, template jsonb,
@@ -630,7 +681,7 @@ LANGUAGE sql STABLE AS $$
               CASE WHEN s.source_id <> 'crowd' THEN g.readings_until END,
               g.expires_at)) AS until
        FROM "conditions".peer_member m
-       JOIN "conditions".peer_grants_in_force(at, use) g
+       JOIN "conditions".peer_grants_in_force(at, use, purpose) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
       WHERE m.class = 'observation' AND m.item = s.ref AND m.body_version = d.version
         AND g.epoch = d.epoch AND g.origin = s.origin AND g.source_id = s.source_id) held
@@ -638,7 +689,7 @@ LANGUAGE sql STABLE AS $$
 $$;
 --> statement-breakpoint
 -- The received situations with the columns of `situation` a reader filters by.
-CREATE FUNCTION "conditions".peer_situations(at timestamptz, use text DEFAULT 'display')
+CREATE FUNCTION "conditions".peer_situations(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   subtype text, domain text, geom geometry, reach geometry, severity text, validity_status text,
   valid_from timestamptz, valid_to timestamptz, expires_at timestamptz, record jsonb)
@@ -647,18 +698,18 @@ LANGUAGE sql STABLE AS $$
          p.record #>> '{severity,label}', p.record #>> '{validity,status}',
          (p.record #>> '{validity,start}')::timestamptz,
          (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
-    FROM "conditions".peer_records(at, use) p WHERE p.class = 'situation'
+    FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'situation'
 $$;
 --> statement-breakpoint
-CREATE FUNCTION "conditions".peer_features(at timestamptz, use text DEFAULT 'display')
+CREATE FUNCTION "conditions".peer_features(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   domain text, geom geometry, expires_at timestamptz, record jsonb)
 LANGUAGE sql STABLE AS $$
   SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.expires_at, p.record
-    FROM "conditions".peer_records(at, use) p WHERE p.class = 'feature'
+    FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'feature'
 $$;
 --> statement-breakpoint
-CREATE FUNCTION "conditions".peer_offers(at timestamptz, use text DEFAULT 'display')
+CREATE FUNCTION "conditions".peer_offers(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
 RETURNS TABLE (ref bigint, id text, source_id text, origin text, kind text, type text,
   domain text, geom geometry, subject_id text, valid_from timestamptz, valid_to timestamptz,
   expires_at timestamptz, record jsonb)
@@ -666,8 +717,34 @@ LANGUAGE sql STABLE AS $$
   SELECT p.ref, p.id, p.source_id, p.origin, p.kind, p.type, p.domain, p.geom, p.subject_id,
          (p.record #>> '{validity,start}')::timestamptz,
          (p.record #>> '{validity,end}')::timestamptz, p.expires_at, p.record
-    FROM "conditions".peer_records(at, use) p WHERE p.class = 'offer'
+    FROM "conditions".peer_records(at, use, purpose) p WHERE p.class = 'offer'
 $$;
+--> statement-breakpoint
+-- History has the same current authorization as display, plus retention.
+-- Grant a reader EXECUTE on these functions alone, never the underlying tables.
+CREATE FUNCTION "conditions".peer_events(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
+RETURNS SETOF "conditions".peer_event LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+  SELECT e.* FROM conditions.peer_grants_in_force(at, use, purpose) g
+    JOIN conditions.peer_event e ON e.grant_ref = g.ref AND e.epoch = g.epoch
+   WHERE conditions.peer_source_allows(g.source_id, 'keep')
+     AND e.journalled_at >= conditions.trusted_now() - interval '37 days'
+     AND (e.record #>> '{provenance,origin}' IS DISTINCT FROM 'derived'
+          OR conditions.peer_source_allows(g.source_id,
+             CASE WHEN purpose IN ('share', 'share_derived') THEN 'share_derived' ELSE 'derive' END))
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "conditions".peer_events(timestamptz, text, text) FROM PUBLIC;
+--> statement-breakpoint
+CREATE FUNCTION "conditions".peer_event_gaps(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
+RETURNS SETOF "conditions".peer_event_gap LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $$
+  SELECT e.* FROM conditions.peer_grants_in_force(at, use, purpose) g
+    JOIN conditions.peer_event_gap e ON e.grant_ref = g.ref AND e.epoch = g.epoch
+   WHERE conditions.peer_source_allows(g.source_id, 'keep')
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "conditions".peer_event_gaps(timestamptz, text, text) FROM PUBLIC;
 --> statement-breakpoint
 -- A received series keeps its description out of line, and its reading in a
 -- narrow row whose updates find room on its page.

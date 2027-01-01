@@ -127,7 +127,7 @@ async function landEntry(
   const leaves = admitted === undefined || (!admitted.ok && admitted.uncovered === true);
   if (admitted !== undefined && !admitted.ok && !leaves) return { refused: admitted.reason };
   const landing = ctx.sql.begin(async (tx) => {
-    const held = await stillHeld(tx, grant, now);
+    const held = await stillHeld(tx, grant, () => ctx.now());
     if (held === undefined) return "unused";
     // What the last walk covered, and what the one under way will, they say themselves.
     const covered = Math.max(held.base_version ?? 0, held.walk?.startVersion ?? 0);

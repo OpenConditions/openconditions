@@ -221,7 +221,7 @@ export async function reclaimReceived(
       `SELECT m.ctid FROM conditions.peer_grant g
          JOIN conditions.peer_member m ON m.grant_ref = g.ref
         WHERE g.origin = $1 AND g.source_id = $2
-          AND (g.state = 'closed' OR g.baseline <> m.baseline)`,
+          AND (g.state = 'closed' OR (g.baseline <> m.baseline AND g.reason IS DISTINCT FROM 'rebuilding'))`,
       [],
     );
     await leave(

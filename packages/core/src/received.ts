@@ -6,13 +6,13 @@
 // instance's own and never read these.
 import { parseRecordId } from "@openconditions/model";
 import type { QueryRunner } from "./query-runner.js";
-import { binder } from "./record-filters.js";
-import { type GrantedUse, grantedUse } from "./source-exits.js";
+import { binder, readExit, type Scope } from "./record-filters.js";
+import { grantedUse, type ReceivedExit } from "./source-exits.js";
 
 type Rec = Record<string, unknown>;
 
-const relation = (name: string) => (at: string, use: GrantedUse) =>
-  `conditions.${name}(${at}::timestamptz, '${use}')`;
+const relation = (name: string) => (at: string, exit: ReceivedExit) =>
+  `conditions.${name}(${at}::timestamptz, '${grantedUse(exit)}', '${exit}')`;
 
 /**
  * The relation of the received records of a class that hold at `at` (a
@@ -104,11 +104,12 @@ export async function readReceivedRecord(
   cls: "situation" | "feature" | "offer",
   id: string,
   at: Date,
+  scope: Scope = "operator",
 ): Promise<Rec | undefined> {
   const params: unknown[] = [];
   const p = binder(params);
   const [row] = await db.execute<{ record: Rec }[]>(
-    `SELECT r.record FROM ${receivedRelation[cls](p(at.toISOString()), grantedUse("read"))} r
+    `SELECT r.record FROM ${receivedRelation[cls](p(at.toISOString()), readExit(scope))} r
       WHERE r.id = ${p(id)} ORDER BY r.ref LIMIT 1`,
     params,
   );
