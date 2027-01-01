@@ -66,7 +66,10 @@ export async function unblockPeer(sql: Sql, peerId: string): Promise<void> {
 }
 
 /** Whether a peer is currently blocked. */
-export async function isPeerBlocked(sql: Sql, peerId: string): Promise<boolean> {
+export async function isPeerBlocked(
+  sql: Sql | postgres.TransactionSql,
+  peerId: string,
+): Promise<boolean> {
   const rows = await sql<{ one: number }[]>`
     SELECT 1 AS one FROM conditions.federation_blocklist WHERE peer_id = ${peerId} LIMIT 1`;
   return rows.length > 0;

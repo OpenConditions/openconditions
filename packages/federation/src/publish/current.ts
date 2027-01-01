@@ -199,7 +199,10 @@ async function buildPage(
   while (index < classes.length && !full()) {
     const cls = classes[index] as RecordClass;
     const fence = walk.start.fence[cls] ?? 0;
-    if (after === 0 && (walk.base?.empty ?? true) && (await provenApart(tx, cls, selection))) {
+    if (
+      fence === 0 ||
+      (after === 0 && (walk.base?.empty ?? true) && (await provenApart(tx, cls, selection)))
+    ) {
       intervals.push({ class: cls, after: 0, through: fence, mode: "whole", items: [] });
       index += 1;
       continue;

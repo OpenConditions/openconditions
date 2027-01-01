@@ -24,6 +24,7 @@ export async function sendSigned(
   reply: FastifyReply,
   status: number,
   message: { type: ContractMessage },
+  valid: () => Promise<boolean>,
 ) {
   const body = Buffer.from(JSON.stringify(message));
   if (body.byteLength > MESSAGE_MAX_BYTES[message.type]) {
@@ -45,5 +46,10 @@ export async function sendSigned(
     status,
     request: answered,
   });
+  if (!(await valid()))
+    return reply
+      .status(503)
+      .header("Retry-After", "1")
+      .send({ error: "publication changed, retry" });
   return reply.status(status).headers(signed.headers).send(body);
 }

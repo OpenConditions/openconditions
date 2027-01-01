@@ -12,6 +12,7 @@ export {
   type Answered,
   closeLapsedGrants,
   EVENT_WINDOW_SEC,
+  grantsStand,
   type OfferTerms,
   type PeerOffer,
   type PublisherContext,

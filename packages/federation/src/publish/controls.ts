@@ -6,7 +6,6 @@ import {
   type EventPosition,
   LAST_ORDINAL,
 } from "../contract/messages.js";
-import { classesOf } from "../contract/selection.js";
 import {
   type Answered,
   envelope,
@@ -32,7 +31,7 @@ export const controlsFrom = (grant: GrantRow, read: EventPosition | undefined): 
  * The erasures of a grant's source, in order, each by the place of the erased
  * record. They are read apart from everything else, so no history and no page
  * ever stands in front of one, and a grant that ended is still told of them.
- * Every one of a class the grant covers is told, whether the record was in the
+ * Every position of the source is told, including dependencies outside the
  * grant or not: who holds it has its place, and the place alone is no name.
  */
 export async function readControls(
@@ -63,7 +62,6 @@ export async function readControls(
       SELECT e.version::text AS version, e.ordinal, e.record_class, e.position::text AS position
         FROM conditions.federation_erasure e
        WHERE e.source_id = ${grant.source_id}
-         AND e.record_class = ANY(${classesOf(grant.selection)}::text[])
          AND (e.version, e.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
        ORDER BY e.version, e.ordinal LIMIT ${limit + 1}`;
     const page = rows.slice(0, limit);
