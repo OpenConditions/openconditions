@@ -36,6 +36,8 @@ Both commands check the publisher's signatures, the age of the information and e
 
 If the command reports that the release needs a capability or has not been tested with your version of Core, it leaves the release unstaged. Use a release qualified for this image or [upgrade the service](backup-restore-upgrade.md#upgrading). Ingest still applies any signed withdrawals it received.
 
+If the command prints `Withdrawal committed at revision`, the affected feeds have already stopped. The command can still exit with code 1 if it cannot stage the replacement. Run `instance status --json` and compare the digest under `staged` with the release you expected. If it is missing or different, check the bundle or available storage as directed, then repeat the check or import. The withdrawal stays in force.
+
 ## Install it
 
 ```bash
@@ -61,6 +63,8 @@ An ended approval stays ended after going back. [Review the feed again](feeds.md
 ## With a new image
 
 When you start a newer image, it installs its own release by the same rules. It tries the new importers first, also in the heavy process if that runs, and checks the [limits you declared](capacity.md#declare-limits). The start can take a minute longer for this. Feeds whose terms or requests changed wait for your review. If the release cannot take over, for example because an importer does not run here or it cannot read stored state, the service keeps the installed one. The log and `instance status` say why and what to do. What the new terms no longer allow ends all the same. If a [definition of your own](configuration.md#catalogue-overrides) is in the way, the reason names the feed. Adapt the definition or take it back with `--undefine <feed>`, then restart ingest or apply `--release image`. An image with an older release never replaces a newer one.
+
+When changing images, follow the [upgrade order](backup-restore-upgrade.md#upgrading). Stop the heavy worker before the primary and start the new primary first. Wait for a healthy `GET /status` before starting the matching heavy worker. If an older worker was still running, it may have refused the new release even when the importer files were identical. Once both processes support the release, run `instance preview --release image`, review the result and apply the command it prints. Check `instance status` for the expected release and both processes marked `up to date`.
 
 To keep the installed release whatever the image carries, add `--pin` to a preview and apply it. `--unpin` follows the images again. To install the release of the running image yourself, use `--release image`.
 
