@@ -42,9 +42,10 @@ export async function scheduledWorker(
   let result: RunResult | undefined;
   const asked: string[] = [];
   const roleOf = (url: URL) => {
-    const roles = Object.entries(feed.endpoints).filter(
-      ([, endpoint]) =>
-        endpoint.url !== undefined && new URL(endpoint.url).pathname === url.pathname,
+    const roles = Object.entries(feed.endpoints).filter(([, endpoint]) =>
+      [endpoint.url ?? [], endpoint.urls ?? []]
+        .flat()
+        .some((address) => new URL(address).pathname === url.pathname),
     );
     // A role of changes asks the address of its list, from an instant on.
     const since = (param: string | undefined) => param !== undefined && url.searchParams.has(param);
