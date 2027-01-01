@@ -558,6 +558,15 @@ CREATE TABLE "conditions"."peer_member" (
 	CONSTRAINT "peer_member_class_check" CHECK ("class" IN ('feature', 'situation', 'observation', 'offer'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."peer_push_reset" (
+	"origin" text NOT NULL,
+	"scope" text NOT NULL,
+	"epoch" uuid NOT NULL,
+	"txid" "xid8" NOT NULL,
+	"seq" bigint NOT NULL,
+	CONSTRAINT "peer_push_reset_pkey" PRIMARY KEY("origin","scope")
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."peer_reading" (
 	"series" bigint PRIMARY KEY NOT NULL,
 	"version" bigint NOT NULL,
@@ -1661,6 +1670,7 @@ ALTER TABLE "conditions"."observation_rollup_hourly" ADD CONSTRAINT "observation
 ALTER TABLE "conditions"."peer_event" ADD CONSTRAINT "peer_event_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_event_gap" ADD CONSTRAINT "peer_event_gap_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_mark" ADD CONSTRAINT "peer_mark_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."peer_push_reset" ADD CONSTRAINT "peer_push_reset_origin_fkey" FOREIGN KEY ("origin") REFERENCES "conditions"."peer_history"("peer_instance_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_reading" ADD CONSTRAINT "peer_reading_series_fkey" FOREIGN KEY ("series") REFERENCES "conditions"."peer_series"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."feature_component" ADD CONSTRAINT "feature_component_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."feature_revision" ADD CONSTRAINT "feature_revision_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

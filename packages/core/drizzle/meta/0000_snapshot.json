@@ -1,5 +1,5 @@
 {
-  "id": "a9097a5e-6fc5-41b5-9563-abd5e7408562",
+  "id": "85b40b09-1f26-4c9e-bb52-84b963b9e9e0",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -4228,6 +4228,72 @@
           "value": "\"class\" IN ('feature', 'situation', 'observation', 'offer')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "conditions.peer_push_reset": {
+      "name": "peer_push_reset",
+      "schema": "conditions",
+      "columns": {
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "txid": {
+          "name": "txid",
+          "type": "xid8",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "peer_push_reset_origin_fkey": {
+          "name": "peer_push_reset_origin_fkey",
+          "tableFrom": "peer_push_reset",
+          "tableTo": "peer_history",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "origin"
+          ],
+          "columnsTo": [
+            "peer_instance_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "peer_push_reset_pkey": {
+          "name": "peer_push_reset_pkey",
+          "columns": [
+            "origin",
+            "scope"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "conditions.peer_reading": {
