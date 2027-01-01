@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { domainOf } from "../domains.js";
 import { runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
-import { importers } from "../importers/installed.js";
 import { type RunDeps, runSource } from "../pipeline/run.js";
 import { recordAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
+import { stubImporters } from "./helpers/stub-importers.js";
 
 vi.mock("../authority/work.js", async (original) =>
   (await import("./helpers/stub-authority.js")).admittingAll(await original()),
@@ -43,9 +44,16 @@ const failure = (marker = "upstream failed") => {
   error.stack = `private stack ${secret}`;
   return error;
 };
+// Status writes are mocked. Only the transaction identity check reaches SQL.
+function transaction(parts: TemplateStringsArray) {
+  expect(parts[0]).toContain("pg_current_xact_id_if_assigned()");
+  return [{ xid: null, pid: 1 }];
+}
+const readers = stubImporters({ ...domainOf(feed), formats: {} });
 const deps = (over: Partial<RunDeps> = {}): RunDeps => ({
   authority: stubAuthority(),
-  sql: { begin: async (run: (tx: object) => unknown) => run({}) } as never,
+  sql: { begin: async (run: (tx: typeof transaction) => unknown) => run(transaction) } as never,
+  importers: readers,
   now: () => "2026-10-28T00:00:00.000Z",
   credentials,
   lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -85,7 +93,7 @@ describe("feed error disclosure boundaries", () => {
           ? {
               fetch: async () => new Response("<payload/>"),
               importers: {
-                ...importers(),
+                ...readers,
                 run: async () => {
                   throw failure();
                 },
@@ -97,6 +105,10 @@ describe("feed error disclosure boundaries", () => {
       expect(result.count).toBe(0);
       expectSafe(result.error);
       expectSafe(log.mock.calls);
+      const stage = kind === "buffered" ? "fetch" : kind === "streamed" ? "stream" : "parse";
+      expect(log.mock.calls.flat()).toContain(
+        `[ingest] ${stage} failed for source ${selected.id}:`,
+      );
       expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[1].error);
       expect(log.mock.calls.flat().every((arg) => typeof arg === "string")).toBe(true);
     },

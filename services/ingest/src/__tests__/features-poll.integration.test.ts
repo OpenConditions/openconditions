@@ -1480,6 +1480,7 @@ describe("status-only polls", () => {
     await h.tick(0);
     const roles = h.roles();
     expect(Object.keys(roles).sort()).toEqual([
+      "acceptedRevision",
       "answers",
       "failing",
       "incomplete",
@@ -1490,6 +1491,8 @@ describe("status-only polls", () => {
       "unaccepted",
       "urls",
     ]);
+    // Only scheduled polls record revisions for other workers.
+    expect(roles.acceptedRevision).toEqual({});
     expect(roles.unaccepted).toEqual({});
     const held = roles.payloads as Record<string, readonly HeldPayload[]>;
     expect(Object.keys(held).sort()).toEqual(["sites", "status"]);

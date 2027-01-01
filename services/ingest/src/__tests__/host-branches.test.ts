@@ -2,8 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { bindOrdinary, slotOf } from "../domains.js";
 import { SLOTS } from "../importers/registry.js";
-import { REPO_CATALOG } from "./helpers/catalog.js";
+import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
+import { slot } from "./helpers/river.js";
 
 /**
  * What the host still decides by the name of a format or a feed. Everything
@@ -12,6 +14,8 @@ import { REPO_CATALOG } from "./helpers/catalog.js";
  * stays only for a check that must not be a reader's to answer.
  */
 const NAMED_IN_HOST: Readonly<Record<string, string>> = {
+  "services/ingest/src/domains.ts bound.slot.id":
+    "checks that a copied feed still names the ordinary slot bound by its release",
   "services/ingest/src/scheduler.ts fintraffic-tms":
     "authorizes the nightly requests for one publisher's sensor constants, which the review lists apart",
   "services/ingest/src/pipeline/trusted-checks.ts hazards/jma-xml":
@@ -90,4 +94,12 @@ it("sees a comparison in either order, a switch and a feed's id", () => {
     "c",
     "xx-test-feed",
   ]);
+});
+
+it("uses a bound slot only while the copied feed still has its domain and format", () => {
+  const feed = testFeed({ format: slot.id });
+  bindOrdinary(feed, slot);
+  expect(slotOf({ ...feed })).toBe(slot);
+  expect(() => slotOf({ ...feed, format: "other-format" })).toThrow(/unknown roads format/);
+  expect(() => slotOf({ ...feed, domain: "parking" })).toThrow(/unknown parking format/);
 });
