@@ -86,10 +86,12 @@ export async function denySources(
     const touched = new Set([...policies.keys(), ...approvals.map(([id]) => id)]);
     const denied = ids.filter((id) => touched.has(id));
     const unchanged = ids.filter((id) => !touched.has(id));
-    if (denied.length === 0) return { revision, denied, unchanged };
-    await applySourcePolicies(tx, policies);
-    await writeApprovals(tx, approvals);
-    const advanced = await advanceInstanceRevision(tx, { restricts: true });
+    let advanced = revision;
+    if (denied.length > 0) {
+      await applySourcePolicies(tx, policies);
+      await writeApprovals(tx, approvals);
+      advanced = await advanceInstanceRevision(tx, { restricts: true });
+    } else if (!request.request) return { revision, denied, unchanged };
     await recordDecision(tx, {
       actor: request.actor,
       reason: request.reason,
@@ -97,9 +99,9 @@ export async function denySources(
       action: "deny",
       baseRevision: revision,
       revision: advanced,
-      outcome: "restricted",
+      outcome: denied.length > 0 ? "restricted" : "committed",
       review: { ids: request.ids, uses: request.uses },
-      result: { denied },
+      result: { denied, ...(request.request ? { alreadyDenied: unchanged } : {}) },
     });
     return { revision: advanced, denied, unchanged };
   });

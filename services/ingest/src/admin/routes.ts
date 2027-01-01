@@ -184,14 +184,12 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     path: "/apply",
     operationId: "applyChange",
     summary:
-      "Applies exactly what was previewed. Sent again with the same `expected` it waits for the attempt under way, or answers with the decision already made. Answers 409 when something else changed meanwhile. It can take a minute: every process at work tries new importers first.",
+      "Applies exactly what was previewed. An identical retry can recover the same decision. A reused name or preview with different inputs returns 409. Allow a minute for each active process to try new importers.",
     body: applyRequest,
     bodyLimit: CONFIGURATION_BYTES,
     response: decisionSchema,
     run: async (operations, { body }) => {
       const { expected, code, uncertainCost } = body;
-      const earlier = await operations.made(expected.digest);
-      if (earlier !== undefined) return shownDecision(earlier);
       return decided(
         operations.apply({
           ...recorded(body),
@@ -208,15 +206,14 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     path: "/attempts/{key}",
     operationId: "getAttempt",
     summary:
-      "What became of a request whose answer was lost: ask again while it is `running`, and send nothing anew before it is `none`.",
+      "Look up a lost reply. Ask again while running. Even if none is visible, retry only the same request under the same name.",
     params: attemptParams,
     response: attemptSchema,
     run: async (operations, { params: { key } }, attempts) => {
       // Looked at first: one that ends meanwhile has left its decision by then.
       const running = attempts.isRunning(key);
-      const found = /^[0-9a-f]{64}$/.test(key)
-        ? await operations.decision(key)
-        : await operations.requested(key);
+      const found =
+        key.length === 64 ? await operations.decision(key) : await operations.requested(key);
       return {
         state: running ? ("running" as const) : found ? ("decided" as const) : ("none" as const),
         ...(found ? { decision: shownDecision(found) } : {}),

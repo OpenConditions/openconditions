@@ -28,7 +28,13 @@ import {
   verifyTrust,
 } from "../releases/trust.js";
 import type { InstanceContext } from "./basis.js";
-import { type Actor, type Decision, findRequest, recordDecision } from "./decisions.js";
+import {
+  type Actor,
+  type Decision,
+  findRequest,
+  RequestConflict,
+  recordDecision,
+} from "./decisions.js";
 
 /** What a bundle brought. */
 export interface Intake {
@@ -168,7 +174,6 @@ export async function takeBundle(
     ? await takeDecision(ctx, decision, known, who, summary, carriedRelease(bundle) !== undefined)
     : { intake: summary };
   if (taken === undefined) return takeBundle(ctx, bundle, who);
-  if ("replay" in taken) return taken.replay;
   const { intake, opened } = taken;
   let staging = false;
   try {
@@ -181,7 +186,7 @@ export async function takeBundle(
     };
     const voucher = { origin: "publisher" as const, publisher: decision.publisher };
     return await knownCommit(ctx.sql, async (tx) => {
-      await lockInstanceRevision(tx);
+      const { revision } = await lockInstanceRevision(tx);
       const held = await heldReleases(tx, ctx.secretsKey);
       const [installed] = await tx<{ release: string | null }[]>`
         SELECT release FROM conditions.instance_state`;
@@ -191,6 +196,7 @@ export async function takeBundle(
         await storeRelease(tx, ctx.secretsKey, release, voucher, true);
       }
       if (opened) await finishIntake(tx, opened, staged);
+      else await recordIntake(tx, who, revision, staged);
       return staged;
     });
   } catch (err) {
@@ -204,6 +210,12 @@ export async function takeBundle(
     else result.stagingFailure = staging ? "storage" : "invalid_content";
     // A failure to update the receipt cannot turn the withdrawal into a refusal.
     if (opened) await finishIntake(ctx.sql, opened, result).catch(() => undefined);
+    else if (who.request) {
+      await knownCommit(ctx.sql, async (tx) => {
+        const { revision } = await lockInstanceRevision(tx);
+        await recordIntake(tx, who, revision, result);
+      });
+    }
     return result;
   }
 }
@@ -216,18 +228,23 @@ async function finishIntake(
   await recordDecision(sql, { ...opened, result: { blocked: intake.blocked, intake } }, opened);
 }
 
-/** A retry after losing an answer must not depend on a working network or the original file. */
-export async function previousIntake(
-  sql: Parameters<typeof findRequest>[0],
+/** A named check or upload also needs a receipt when nothing was withdrawn. */
+async function recordIntake(
+  sql: Parameters<typeof recordDecision>[0],
   who: Actor,
-): Promise<Intake | undefined> {
-  if (!who.request) return undefined;
-  const prior = await findRequest(sql, who.request);
-  if (!prior) return undefined;
-  const { intake } = prior.result as { intake?: Intake };
-  if (prior.action !== "withdraw" || !intake)
-    throw new UntrustedRelease("the request name was already used");
-  return intake;
+  baseRevision: number,
+  intake: Intake,
+) {
+  if (who.request) {
+    await recordDecision(sql, {
+      ...who,
+      action: "intake",
+      baseRevision,
+      outcome: "committed",
+      review: {},
+      result: { intake },
+    });
+  }
 }
 
 /**
@@ -244,11 +261,10 @@ async function takeDecision(
   who: Actor,
   summary: Intake,
   staging: boolean,
-): Promise<{ intake: Intake; opened?: Decision } | { replay: Intake } | undefined> {
+): Promise<{ intake: Intake; opened?: Decision } | undefined> {
   return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
-    const replay = await previousIntake(tx, who);
-    if (replay) return { replay };
+    if (who.request && (await findRequest(tx, who.request))) throw new RequestConflict();
     const stored = await storedTrust(tx);
     if (!isSameTrust(stored, known)) return undefined;
     const gone = listedReleases(stored).filter(
@@ -257,7 +273,10 @@ async function takeDecision(
     await storeTrust(tx, decision.metadata);
     const withdrawn = await storeWithdrawals(tx, decision.withdrawn);
     const { blocked, ended } = await stopWithdrawn(tx, await readWithdrawals(tx));
-    if (withdrawn.length + gone.length + blocked.length + ended === 0) return { intake: summary };
+    if (withdrawn.length + gone.length + blocked.length + ended === 0) {
+      if (!staging) await recordIntake(tx, who, revision, summary);
+      return { intake: summary };
+    }
     const advanced = await advanceInstanceRevision(tx);
     const opened = await recordDecision(tx, {
       actor: `publisher:${decision.publisher}`,

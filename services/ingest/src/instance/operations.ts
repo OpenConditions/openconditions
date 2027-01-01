@@ -67,16 +67,19 @@ import {
 import { readStandings, weighedFeeds } from "./consumers.js";
 import {
   type Actor,
+  checkRequest,
+  claimRequest,
   type Decision,
   findDecision,
   findRequest,
   isInForce,
+  RequestConflict,
   readDecisions,
   recordDecision,
 } from "./decisions.js";
 import { exportOf } from "./export.js";
 import { type FeedDetail, type FeedView, feedDetail, feedVersion, feedViews } from "./feeds.js";
-import { type Intake, previousIntake, requireTrustRoot, takeBundle } from "./intake.js";
+import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
 import { type Preset, presetOf } from "./presets.js";
 import { type Prepared, type Preview, prepare } from "./preview.js";
 import { type InstanceStatus, readInstanceStatus } from "./status.js";
@@ -103,6 +106,29 @@ export class StalePreview extends Error {}
 export class InstanceOperations {
   constructor(private readonly ctx: InstanceContext) {}
 
+  requestFingerprint(input: string): string {
+    return this.ctx.secretsKey.fingerprint(
+      input,
+      `administration request for ${this.ctx.instanceId}`,
+    );
+  }
+
+  claimRequest(name: string, fingerprint: string) {
+    return claimRequest(this.ctx.sql, name, fingerprint);
+  }
+
+  /** An unnamed apply can be retried by preview only after it took effect. */
+  async applied(preview: string, fingerprint: string) {
+    const earlier = await this.made(preview);
+    if (earlier) await checkRequest(this.ctx.sql, preview, fingerprint);
+    return earlier;
+  }
+
+  async rememberApply(preview: string, fingerprint: string) {
+    await this.ctx.sql`
+      INSERT INTO conditions.instance_request (name, fingerprint) VALUES (${preview}, ${fingerprint})`;
+  }
+
   status(): Promise<InstanceStatus> {
     return readInstanceStatus(this.ctx);
   }
@@ -112,16 +138,14 @@ export class InstanceOperations {
    * never installed. This is the only operation that leaves the host.
    */
   async check(who: Actor, signal?: AbortSignal): Promise<Intake> {
-    const prior = await previousIntake(this.ctx.sql, who);
-    if (prior) return prior;
+    if (who.request && (await this.requested(who.request))) throw new RequestConflict();
     await requireTrustRoot(this.ctx);
     return takeBundle(this.ctx, await downloadBundle(this.ctx.env, signal ? { signal } : {}), who);
   }
 
   /** Takes in a bundle that came as a file. */
   async import(bundle: string | Bundle, who: Actor, signal?: AbortSignal): Promise<Intake> {
-    const prior = await previousIntake(this.ctx.sql, who);
-    if (prior) return prior;
+    if (who.request && (await this.requested(who.request))) throw new RequestConflict();
     const opened = typeof bundle === "string" ? await readBundleFile(bundle, signal) : bundle;
     return takeBundle(this.ctx, opened, who);
   }
@@ -266,7 +290,12 @@ export class InstanceOperations {
     const change = parsed(request.change);
     const { digest, revision } = request.expected;
     const earlier = await this.made(digest);
-    if (earlier !== undefined) return earlier;
+    if (earlier !== undefined) {
+      // The API checks the full request before calling apply. A preview
+      // committed by a different attempt in the meantime is not its answer.
+      if (request.actor.startsWith("api:")) throw new RequestConflict();
+      return earlier;
+    }
 
     const first = await this.#prepare(change);
     // Only previews with a cost warning have a second, cost-bound digest. A plain

@@ -73,6 +73,7 @@ const describes =
 const jsonValue = z.unknown();
 const count = z.int().nonnegative();
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const requestName = z.string().regex(/^[\w-]{16,63}$/);
 const instant = z.iso.datetime();
 const revision = z.int().nonnegative();
 const feedId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -92,12 +93,10 @@ const whoFields = {
     .regex(/\S/)
     .describe("Who decides, as the caller authenticated them; recorded as api:<actor>"),
   reason: z.string().trim().min(1).max(1_000).regex(/\S/).describe("Why, for the record"),
-  request: z
-    .string()
-    .regex(/^[\w-]{16,64}$/)
+  request: requestName
     .optional()
     .describe(
-      "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+      "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
     ),
 };
 export const whoSchema = z.strictObject(whoFields);
@@ -313,8 +312,8 @@ export const decisionSchema = describes<ShownDecision>()(
     action: z.string().describe("update, rollback, pin, configure, deny, repair, credentials, …"),
     baseRevision: revision.describe("The revision it was made against"),
     revision: revision.optional().describe("The revision it is in force from"),
-    preview: z.string().optional().describe("The digest of the preview it applied"),
-    request: z.string().optional().describe("The name its caller gave the attempt"),
+    preview: digest.optional().describe("The digest of the preview it applied"),
+    request: requestName.optional().describe("The name its caller gave the attempt"),
     outcome: z
       .enum(DECISION_OUTCOMES)
       .describe(
@@ -330,7 +329,7 @@ export const attemptSchema = z
     state: z
       .enum(["decided", "running", "none"])
       .describe(
-        "decided: it ended, in `decision`. running: it is being worked on; `decision` is what of it is in force so far. none: it is not under way here and left no record, so it did not arrive, ended without a decision, or the service stopped before it came to one",
+        "decided: the recorded decision. running: work is under way here and any decision shown is already in force. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive.",
       ),
     decision: decisionSchema.optional(),
   })
@@ -871,7 +870,7 @@ export const previewParams = z.strictObject({ preview: digest });
 export const attemptParams = z.strictObject({
   key: z
     .string()
-    .regex(/^[\w-]{16,64}$/)
+    .regex(/^(?:[\w-]{16,63}|[0-9a-f]{64})$/)
     .describe("The `request` the attempt was made under, or the digest of the preview it applied"),
 });
 export const presetParams = z.strictObject({ kind: z.enum(PRESET_NAMES) });

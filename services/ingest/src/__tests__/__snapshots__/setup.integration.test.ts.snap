@@ -34,6 +34,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "instance_decision",
   "instance_identity",
   "instance_recovery",
+  "instance_request",
   "instance_state",
   "issuer_key",
   "jma_budget",

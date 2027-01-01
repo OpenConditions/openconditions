@@ -1,3 +1,4 @@
+import { sha256Hex } from "@openconditions/model";
 import type { FastifyInstance } from "fastify";
 import { afterEach, expect, it } from "vitest";
 import { Attempts } from "../admin/attempts.js";
@@ -85,7 +86,9 @@ it("gives out of a result what the contract describes, and nothing else it may h
 it("passes explicit cost acceptance to apply and reports which costs were accepted", async () => {
   const uncertainCost = ["No measurement for this feed"];
   const call = serve({
-    made: async () => undefined,
+    requestFingerprint: sha256Hex,
+    applied: async () => undefined,
+    rememberApply: async () => {},
     apply: async (request: { uncertainCost?: true }) => ({
       ...decision,
       action: "apply",
@@ -118,6 +121,8 @@ it("says of an attempt whether it runs, what it came to, or that there is none",
   let asked = 0;
   let recorded: object | undefined;
   const call = serve({
+    requestFingerprint: sha256Hex,
+    claimRequest: async () => recorded,
     requested: async () => recorded,
     repair: () => {
       asked += 1;
@@ -133,6 +138,14 @@ it("says of an attempt whether it runs, what it came to, or that there is none",
   expect(await attempt()).toEqual({ state: "none" });
   const first = call("POST", "/repair", { ...who, request });
   await expect.poll(attempt).toEqual({ state: "running" });
+  for (const other of [
+    call("POST", "/repair", { ...who, actor: "other", request }),
+    call("POST", "/repair", { ...who, reason: "changed", request }),
+    call("POST", "/pause", { ...who, request, ids: ["a"] }),
+  ]) {
+    const answer = await other;
+    expect([answer.statusCode, answer.json().error]).toEqual([409, "conflict"]);
+  }
   // Sent again while it runs, and once it is over, it is the same attempt.
   const second = call("POST", "/repair", { ...who, request });
   await new Promise((done) => setTimeout(done, 20));
@@ -144,11 +157,11 @@ it("says of an attempt whether it runs, what it came to, or that there is none",
   expect(asked).toBe(1);
 });
 
-it("forgets an attempt that failed, so that it can be made again", async () => {
+it("releases local running entries after failure", async () => {
   const attempts = new Attempts();
-  const failing = attempts.run(["a", "b"], () => Promise.reject(new Error("no")));
+  const failing = attempts.run(["a", "b"], "proof", () => Promise.reject(new Error("no")));
   expect([attempts.isRunning("a"), attempts.isRunning("b")]).toEqual([true, true]);
   await expect(failing).rejects.toThrow("no");
   expect([attempts.isRunning("a"), attempts.isRunning("b")]).toEqual([false, false]);
-  expect(await attempts.run(["a"], async () => "yes")).toBe("yes");
+  expect(await attempts.run(["a"], "proof", async () => "yes")).toBe("yes");
 });

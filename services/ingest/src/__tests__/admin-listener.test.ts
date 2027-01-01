@@ -44,6 +44,35 @@ describe("the administration API's listener", () => {
 });
 
 describe("the administration API's document", () => {
+  it("keeps request names and preview digests disjoint in the generated contract", () => {
+    const { paths, components } = adminApiDocument();
+    const parameter = (path: string, method: string, name: string) => {
+      const operation = paths[`/admin/v1${path}`]?.[method] as {
+        parameters: { name?: string; schema: { pattern: string } }[];
+      };
+      return operation.parameters.find((p) => p.name === name)!.schema.pattern;
+    };
+    const { Decision } = components.schemas as unknown as {
+      Decision: { properties: { preview: { pattern: string }; request: { pattern: string } } };
+    };
+    const request = parameter("/import", "post", "request");
+    const preview = parameter("/decisions/{preview}", "get", "preview");
+    const lookup = parameter("/attempts/{key}", "get", "key");
+    expect(Decision.properties.request.pattern).toBe(request);
+    expect(Decision.properties.preview.pattern).toBe(preview);
+    for (const [key, isRequest, isPreview] of [
+      ["a".repeat(15), false, false],
+      ["-".repeat(16), true, false],
+      ["a".repeat(63), true, false],
+      ["a".repeat(64), false, true],
+      ["z".repeat(64), false, false],
+    ] as const) {
+      expect(new RegExp(request).test(key)).toBe(isRequest);
+      expect(new RegExp(preview).test(key)).toBe(isPreview);
+      expect(new RegExp(lookup).test(key)).toBe(isRequest || isPreview);
+    }
+  });
+
   it("matches the checked-in copy (UPDATE_OPENAPI=1 rewrites it, never under CI)", () => {
     const generated = `${JSON.stringify(adminApiDocument(), null, 2)}\n`;
     if (process.env["UPDATE_OPENAPI"] === "1") {
