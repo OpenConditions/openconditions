@@ -137,6 +137,8 @@ export interface AccountStanding {
     variable?: string;
   }[];
   authority: Authority;
+  /** Whether replacing credentials needs an explicit decision about access. */
+  accessRequired: boolean;
   /** Advances with every replacement and revocation of what was entered here; 0 before the first. */
   version: number;
   /** Advances when another account takes this one's place; 0 while none was ever entered. */
@@ -165,6 +167,7 @@ export function accountStandings(ctx: CredentialContext, basis: Basis): AccountS
   const { installed, credentials, configuration, stored } = basis;
   if (installed === undefined) return [];
   const feeds = new Map(installed.catalog.feeds.map((feed) => [feed.id, feed]));
+  const previous = new Set([...stored.approvals.values()].flatMap(({ accounts }) => accounts));
   return [...requiredAccounts(installed.catalog).values()].map((required): AccountStanding => {
     const { account, login } = required;
     const set = credentials.sets.get(account);
@@ -183,6 +186,12 @@ export function accountStandings(ctx: CredentialContext, basis: Basis): AccountS
         };
       }),
       authority: entered ? (given ? "both" : "entered") : given ? "deployment" : "none",
+      accessRequired:
+        set !== undefined ||
+        grant !== undefined ||
+        given ||
+        (previous.has(account) &&
+          required.fields.some(({ name }) => variableOf(name) !== undefined)),
       ...seenOf(set),
       ...(set === undefined
         ? {}

@@ -700,6 +700,11 @@ export const accountStandingSchema = describes<AccountStanding>()(
       }),
     ),
     authority: z.enum(["entered", "deployment", "both", "none"]),
+    accessRequired: z
+      .boolean()
+      .describe(
+        "Replacing credentials requires a decision on whether the account and permissions remain the same",
+      ),
     version: count.describe(
       "Advances with every replacement and revocation of what was entered here; 0 before the first",
     ),

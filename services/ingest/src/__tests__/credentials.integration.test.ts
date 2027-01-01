@@ -94,6 +94,7 @@ describe("credentials entered here", () => {
 
     expect(await standing()).toMatchObject({
       authority: "none",
+      accessRequired: false,
       feeds: [...KEYED],
       waiting: [],
       fields: [
@@ -310,10 +311,16 @@ describe("the two places credentials may come from", () => {
     t = await keyed(files());
     const account = "us-oh-ohgo";
     t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-1";
+    expect(await standing(account)).toMatchObject({ version: 0, accessRequired: true });
     await expect(set(undefined, undefined, account)).rejects.toThrow(/say whether/);
     await t.approve(ALFA);
     const before = await approvalOf(ALFA);
     delete t.ctx.env["US_OH_OHGO_API_KEY"];
+    expect(await standing(account)).toMatchObject({
+      authority: "none",
+      version: 0,
+      accessRequired: true,
+    });
     await expect(set({ api_key: "new" }, undefined, account)).rejects.toThrow(/say whether/);
     await set({ api_key: "new" }, "same", account);
     expect(await approvalOf(ALFA)).toEqual(before);
