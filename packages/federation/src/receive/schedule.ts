@@ -64,8 +64,11 @@ export const QUIET_CHECK_SEC = 240;
 /** How old the changes may be that a selection not shown yet still has to read. */
 const MAX_OVERLAP_SEC = 300;
 
-/** How often a source nobody polls is asked: the crowd reports at any time. */
-const UNPOLLED_SEC = 60;
+/**
+ * How often a source nobody polls is asked. The crowd reports at any time, and
+ * a hazard ahead or its end is worth four small requests a minute.
+ */
+const UNPOLLED_SEC = 15;
 
 /** How long after a poll begins its publication is expected. */
 const SETTLE_SEC = 3;

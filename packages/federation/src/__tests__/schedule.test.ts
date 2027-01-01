@@ -108,7 +108,7 @@ describe("the next check", () => {
 
   it("of a source nobody polls does not wait for a poll", () => {
     const crowd = { polledAt: null, cadenceSec: 0, deadline: null, boundary: null };
-    expect(nextCheck(crowd, NOW).at).toBe(sec(60));
+    expect(nextCheck(crowd, NOW).at).toBe(sec(15));
   });
 });
 
