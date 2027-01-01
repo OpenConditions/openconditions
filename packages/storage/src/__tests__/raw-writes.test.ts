@@ -10,7 +10,6 @@ import { expect, it } from "vitest";
  * or changes only what no reader is shown.
  */
 const WRITERS: Record<string, string> = {
-  "packages/federation/src/receive/grants.ts": "the events and ends of a grant begun anew, by name",
   "packages/federation/src/receive/items.ts": "the peer tables, by name",
   "packages/federation/src/receive/landing.ts": "the peer tables, by name",
   "packages/storage/src/published-rows.ts": "stamps what it writes",
@@ -19,6 +18,8 @@ const WRITERS: Record<string, string> = {
   "packages/storage/src/fused-rows.ts": "fused readings, which no source publishes",
   "packages/storage/src/erase.ts":
     "the traces of an erased record in tables of its name, none of these",
+  "packages/storage/src/left-out.ts":
+    "clears only retention_days when a source stops keeping history",
   "packages/storage/src/observation-rollup.ts": "the rollup tables, by name",
   "packages/storage/src/sweep.ts": "lapsed crowd evidence, in a publication's write, and reporters",
   "services/contributions-api/src/landing/land.ts": "a reviewer's flag",

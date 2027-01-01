@@ -3,13 +3,14 @@ import { expect, it } from "vitest";
 import { pruneOutbox } from "../outbox-retention.js";
 
 it("terminates with a positive batch limit even when the override is less than one", async () => {
-  const limits: number[] = [];
+  const limits: unknown[] = [];
   const query = (parts: TemplateStringsArray, ...values: unknown[]) => {
     if (parts[0]?.includes("SELECT DISTINCT source_id")) return [{ source_id: "events" }];
     if (!parts[0]?.includes("DELETE FROM conditions.federation_outbox")) return [];
     if (limits.length > 1) throw new Error("pruning continued after an empty batch");
-    limits.push(values.at(-1) as number);
-    return limits.length === 1 ? [{ version: "1" }] : [];
+    const limit = parts.findIndex((part) => /\bLIMIT\s*$/i.test(part));
+    limits.push(values[limit]);
+    return [{ count: limits.length === 1 ? 1 : 0 }];
   };
   const sql = Object.assign(query, {
     begin: async (work: (tx: typeof query) => Promise<unknown>) => work(query),
