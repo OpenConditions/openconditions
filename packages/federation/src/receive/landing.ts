@@ -139,7 +139,11 @@ function namedIn(
   return unanswered > 0 && asked.size === unanswered ? undefined : answers;
 }
 
-/** The ids among `ids` erased by this instance or by the peer they come from. */
+/**
+ * The ids among `ids` erased by this instance or by the peer they come from.
+ * Asked under {@link lockReceived} only: what was looked up before the lock
+ * may be erased by the time it is held.
+ */
 export async function erasedAmong(
   tx: Tx,
   origin: string,
@@ -167,12 +171,27 @@ export async function erasedAmong(
   return new Set(rows.flatMap((row) => byHash.get(row.record_id_hash) ?? []));
 }
 
+/** What every landing holds shared and every erasure alone. */
+const ERASURES = "peer_erasure";
+
 /**
- * Serializes what is stored of one source of one peer. Two grants of it share
- * their records, so one must not delete a record the other is taking up.
+ * Taken by everything that stores what was received, before it looks at what
+ * it goes by. No erasure is then under way, and nobody else stores anything of
+ * the same source of the same peer: two grants of it share their records, so
+ * one must not delete a record the other is taking up. A grant's row is
+ * locked before this, never after.
  */
-export const lockReceived = (tx: Tx, origin: string, sourceId: string) =>
-  tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${origin}:${sourceId}`}, 0))`;
+export async function lockReceived(tx: Tx, origin: string, sourceId: string): Promise<void> {
+  await tx`SELECT pg_advisory_xact_lock_shared(hashtextextended(${ERASURES}, 0))`;
+  await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${origin}:${sourceId}`}, 0))`;
+}
+
+/**
+ * Taken by an erasure before it looks for what there is to delete: a landing
+ * under way is finished then, and the next one finds the erasure committed.
+ */
+export const lockErasures = (tx: Tx) =>
+  tx`SELECT pg_advisory_xact_lock(hashtextextended(${ERASURES}, 0))`;
 
 /** Records deleted with the landing that ended them; more are left to the reclaim. */
 const MAX_DROPPED = 5000;
@@ -247,13 +266,13 @@ export async function landCurrentPage(
     if (held?.walk == null || held.walk.id !== walk.id || held.walk.page !== walk.page) {
       return { status: "stale" };
     }
+    await lockReceived(tx, held.origin, held.source_id);
     const erased = await erasedAmong(
       tx,
       held.origin,
       [...intervals, ...named].flatMap(({ items }) => items.map((item) => item.id)),
       receivedAt,
     );
-    await lockReceived(tx, held.origin, held.source_id);
     const missing: Record<string, number[]> = structuredClone(held.missing);
     const counts = { written: 0, ended: 0 };
     const ended = new Map<RecordClass, number[]>();
@@ -630,6 +649,7 @@ export async function landEventsPage(
     ) {
       return { status: "stale" };
     }
+    await lockReceived(tx, held.origin, held.source_id);
     const erased = await erasedAmong(
       tx,
       held.origin,

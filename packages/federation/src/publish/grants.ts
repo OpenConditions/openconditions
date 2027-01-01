@@ -579,7 +579,9 @@ export async function closeLapsedGrants(ctx: PublisherContext): Promise<number> 
     if (judged.ok || judged.status !== "ended") continue;
     const done = await ctx.sql`
       UPDATE conditions.federation_grant SET closed_at = ${now}, closed_reason = ${judged.reason as string}
-       WHERE id = ${row.id} AND closed_at IS NULL`;
+       WHERE id = ${row.id} AND closed_at IS NULL
+         -- Asked for again since it was judged, it is another grant.
+         AND generation = ${row.generation} AND expires_at = ${row.expires_at}`;
     closed += done.count;
   }
   await ctx.sql`

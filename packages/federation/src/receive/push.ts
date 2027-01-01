@@ -9,6 +9,7 @@ import {
   erasedAmong,
   itemSource,
   joinMembers,
+  lockErasures,
   lockReceived,
   type PageContext,
 } from "./landing.js";
@@ -79,7 +80,7 @@ export async function landPushedPage(
 
 async function erase(ctx: PageContext, origin: string, entry: InboundEntry): Promise<boolean> {
   return ctx.sql.begin(async (tx) => {
-    await lockReceived(tx, origin, entry.sourceId);
+    await lockErasures(tx);
     return (await eraseReceived(tx, origin, entry.recordClass, entry.recordId, ctx.now())) > 0;
   }) as Promise<boolean>;
 }

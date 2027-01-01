@@ -4,7 +4,7 @@ import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
 import { type HeldGrant, lockGrant, type ReceiverContext, voidBaseline } from "./grants.js";
-import { lockReceived } from "./landing.js";
+import { lockErasures, lockReceived } from "./landing.js";
 
 /**
  * Erasures a peer tells of, applied before anything else it sends. They bind
@@ -28,7 +28,7 @@ export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): Control
   };
 }
 
-/** Deletes a peer's record wherever it was received, and keeps the peer's out from now on. */
+/** Deletes a peer's record wherever it was received, and keeps the peer's out from now on. Called under {@link lockErasures}. */
 export async function eraseReceived(
   tx: Tx,
   origin: string,
@@ -51,19 +51,17 @@ export async function eraseReceivedHere(
   now: string,
 ): Promise<string[]> {
   return sql.begin(async (tx) => {
-    const held = await tx<{ origin: string; source_id: string }[]>`
-      SELECT origin, source_id FROM conditions.peer_record WHERE class = ${cls} AND record_id = ${id}
+    await lockErasures(tx);
+    const held = await tx<{ origin: string }[]>`
+      SELECT origin FROM conditions.peer_record WHERE class = ${cls} AND record_id = ${id}
       UNION
-      SELECT g.origin, g.source_id FROM conditions.peer_event e
+      SELECT g.origin FROM conditions.peer_event e
         JOIN conditions.peer_grant g ON g.ref = e.grant_ref
        WHERE e.class = ${cls} AND e.record_id = ${id}
-      ORDER BY 1, 2`;
-    for (const { origin, source_id: sourceId } of held) {
-      await lockReceived(tx, origin, sourceId);
-      await deleteReceived(tx, origin, cls, id);
-    }
+      ORDER BY 1`;
+    for (const { origin } of held) await deleteReceived(tx, origin, cls, id);
     if (held.length > 0) await recordErasure(tx, id, now);
-    return [...new Set(held.map((row) => row.origin))];
+    return held.map((row) => row.origin);
   }) as Promise<string[]>;
 }
 
@@ -116,7 +114,7 @@ export async function landControlsPage(
     ) {
       return { status: "stale" };
     }
-    await lockReceived(tx, held.origin, held.source_id);
+    await lockErasures(tx);
     let erased = 0;
     let repaired = false;
     for (const control of page.controls) {
