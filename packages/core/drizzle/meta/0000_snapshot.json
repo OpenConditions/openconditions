@@ -1,5 +1,5 @@
 {
-  "id": "4be28122-5246-4057-adb4-db42516ba64d",
+  "id": "9d233376-0661-4daa-953b-170e567bd201",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -3830,12 +3830,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "deadline_at": {
-          "name": "deadline_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "walk": {
           "name": "walk",
           "type": "jsonb",
@@ -3971,8 +3965,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "answered_at": {
-          "name": "answered_at",
+        "checked_at": {
+          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -11348,6 +11342,24 @@
         "accepted_freshness_window_sec": {
           "name": "accepted_freshness_window_sec",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_inputs": {
+          "name": "accepted_inputs",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "records_swept_at": {
+          "name": "records_swept_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "offers_swept_at": {
+          "name": "offers_swept_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
