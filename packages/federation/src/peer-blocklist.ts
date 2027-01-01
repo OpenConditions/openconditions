@@ -54,6 +54,8 @@ export interface BlockPeerInput {
 /** Blocks a peer (idempotent: re-blocking refreshes the reason and operator). */
 export async function blockPeer(sql: Sql, input: BlockPeerInput): Promise<void> {
   await sql.begin(async (tx) => {
+    // Serialize with the publisher before it checks the block or issues a grant.
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`federation_grant:${input.peerId}`}, 0))`;
     await lockInstanceRevision(tx);
     await tx`
     INSERT INTO conditions.federation_blocklist (peer_id, reason, created_by, created_at)
