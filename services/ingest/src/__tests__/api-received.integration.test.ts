@@ -27,9 +27,11 @@ import {
   trustedClock,
 } from "@openconditions/test-database";
 import Fastify from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
 import { readCompletePublicSnapshot } from "../api/traff.js";
+import * as queries from "../query-runner.js";
+import { RecordStreams, type StreamRequest } from "../record-stream.js";
 import { draft } from "./helpers/flow-series.js";
 import { registry, situationDraft } from "./helpers/situations.js";
 
@@ -338,15 +340,111 @@ it("withholds from the public what its own catalogue restricts, whoever sent it"
   }
 });
 
+// Commit a real change on a second connection after the local statement
+// returns and before the route can ask for received rows, including lookahead.
+async function duringList(
+  url: string,
+  change: () => Promise<void>,
+  pollStream?: () => Promise<Rec>,
+) {
+  const create = queries.runner;
+  const barrier = vi.fn(change);
+  const spy = vi.spyOn(queries, "runner").mockImplementation((...args) => {
+    const db = create(...args);
+    return {
+      async execute<T>(query: string, params?: unknown[]) {
+        const rows = await db.execute<T>(query, params);
+        if (query.includes("FROM conditions.situation s") && !barrier.mock.calls.length)
+          await barrier();
+        return rows;
+      },
+    };
+  });
+  const server = Fastify();
+  try {
+    registerApiRoutes(server, ours.sql, { registry, now: () => new Date(now) });
+    const answer = await server.inject({ method: "GET", url });
+    expect(answer.statusCode, answer.body).toBe(200);
+    const page = pollStream ? await pollStream() : (answer.json() as Rec);
+    expect(barrier).toHaveBeenCalledTimes(1);
+    return page;
+  } finally {
+    spy.mockRestore();
+    await server.close();
+  }
+}
+
 it("shows this instance's own again once the operator said so and it was collected", async () => {
   await chooses(EVENTS, null);
   // What the peer sent stays until the source has been collected here again.
   expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("n1"), events("n2")]);
   now = "2026-09-06T10:02:00.000Z";
   await ours.sql`UPDATE conditions.source_status SET accepted_finished_at = ${now} WHERE source = ${EVENTS}`;
-  await ours.sql`SELECT conditions.settle_authority(${EVENTS}, ${now})`;
+  const before = await duringList(`/situations?source=${EVENTS}`, async () => {
+    await ours.sql`SELECT conditions.settle_authority(${EVENTS}, ${now})`;
+  });
+  expect(idsOf(before)).toEqual([events("n1"), events("n2")]);
+  for (const record of before["records"] as Rec[])
+    expect(record).toMatchObject({ provenance: { instanceId: PEER } });
   expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("mine")]);
   expect(await status(`/situations/${encodeURIComponent(events("n1"))}`)).toBe(404);
+});
+
+it("keeps local records and lookahead together when a peer takes over mid-page", async () => {
+  now = "2026-09-06T10:03:00.000Z";
+  await chooses(EVENTS, PEER);
+  const before = await duringList("/situations?limit=3", async () => {
+    await pull([{ source: EVENTS, coverage: { situation: "current" } }]);
+  });
+  expect(idsOf(before)).toEqual([
+    `oc:situation:${OWN}:d1`,
+    `oc:situation:${OWN}:d2`,
+    events("mine"),
+  ]);
+  expect(before["next"]).toBeNull();
+  expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("n1"), events("n2")]);
+});
+
+it("keeps a stream refresh on one origin even when the new origin shares an id", async () => {
+  now = "2026-09-06T10:04:00.000Z";
+  await chooses(EVENTS, null);
+  await poll(ours, INSTANCE, EVENTS, {
+    situations: [situationDraft("mine", {}, EVENTS), situationDraft("n1", {}, EVENTS)],
+  });
+  await ours.sql`UPDATE conditions.source_status SET accepted_finished_at = ${now} WHERE source = ${EVENTS}`;
+  // Capture the route's actual poll. Keep networking out of the barrier.
+  let read: StreamRequest["read"] | undefined;
+  const open = vi.spyOn(RecordStreams.prototype, "open").mockImplementation((request) => {
+    read = request.read;
+    request.output.end();
+    return () => {};
+  });
+  try {
+    const before = await duringList(
+      `/stream?source=${EVENTS}`,
+      async () => {
+        await ours.sql`SELECT conditions.settle_authority(${EVENTS}, ${now})`;
+      },
+      async () => {
+        if (!read) throw new Error("no stream poll registered");
+        const records: Rec[] = [];
+        await read((page) => {
+          records.push(...page);
+          return true;
+        });
+        return { records };
+      },
+    );
+    expect(idsOf(before)).toEqual([events("n1"), events("n2")]);
+    for (const record of before["records"] as Rec[])
+      expect(record).toMatchObject({ provenance: { instanceId: PEER } });
+    expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([
+      events("mine"),
+      events("n1"),
+    ]);
+  } finally {
+    open.mockRestore();
+  }
 });
 
 it("shows nothing received once the peer has been silent too long", async () => {

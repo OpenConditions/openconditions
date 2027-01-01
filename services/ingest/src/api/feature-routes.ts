@@ -18,6 +18,7 @@ import { FeatureExportQuery, FeatureListQuery, FeatureQuery, OfferListQuery } fr
 import { mustRevalidate } from "./revalidation.js";
 import {
   type ApiContext,
+  type ApiReader,
   canonicalEgress,
   currentAt,
   egress,
@@ -39,14 +40,14 @@ import { scopeOf } from "./scope.js";
  * offer collection/single-record routes.
  */
 export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { sql, db, deps, now, readOnDemand, servable, withheldFeatures, readCurrent } = ctx;
+  const { deps, now, readOnDemand } = ctx;
 
   /**
    * One page of features as the egress serves them in `scope`: per source,
    * or the canonical view (one feature per cluster, with the members it is
    * built from); components only when asked.
    */
-  async function featurePage(q: FeatureExportQuery, scope: Scope, at: Date) {
+  async function featurePage({ db }: ApiReader, q: FeatureExportQuery, scope: Scope, at: Date) {
     const query = {
       scope,
       at,
@@ -83,6 +84,7 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    * fused one stands in for included).
    */
   async function expansions(
+    { db }: ApiReader,
     features: readonly ExpandedFeature[],
     opts: { canonical: boolean; expand: Set<string>; scope: Scope; at: Date },
   ) {
@@ -117,7 +119,8 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    * not withheld by source or licence), in cluster order; and the on-demand
    * records it would have served had they not expired.
    */
-  async function readFeature(id: string, scope: Scope, at: Date) {
+  async function readFeature(reader: ApiReader, id: string, scope: Scope, at: Date) {
+    const { sql, db, servable, withheldFeatures, readCurrent } = reader;
     const own = await readCanonical(sql, id);
     // A withheld member is not even read: one of a source withheld from the
     // scope, or whose source is read from a peer.
@@ -164,12 +167,15 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
 
     const at = q.at ? new Date(q.at) : now();
     const expand = expansionsOf(q.expand);
-    const { records, features, next } = await featurePage(q, scope, at);
-    const { latest, offers, served } = await expansions(features, {
-      canonical: q.canonical === "1",
-      expand,
-      scope,
-      at,
+    const { records, next, latest, offers, served } = await ctx.snapshot(async (reader) => {
+      const { records, features, next } = await featurePage(reader, q, scope, at);
+      const expanded = await expansions(reader, features, {
+        canonical: q.canonical === "1",
+        expand,
+        scope,
+        at,
+      });
+      return { records, next, ...expanded };
     });
     mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([...records, ...served]));
@@ -189,7 +195,9 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     app.get(path, async (req, reply) => {
       const q = parse(FeatureExportQuery, req.query, reply);
       if (!q) return reply;
-      const { records, next } = await featurePage(q, "public", q.at ? new Date(q.at) : now());
+      const { records, next } = await ctx.snapshot((reader) =>
+        featurePage(reader, q, "public", q.at ? new Date(q.at) : now()),
+      );
       mustRevalidate(reply);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
@@ -204,24 +212,33 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = q.at ? new Date(q.at) : now();
-    let read = await readFeature(id, scope, at);
+    const expand = expansionsOf(q.expand);
+    const lookup = () =>
+      ctx.snapshot(async (reader) => {
+        const found = await readFeature(reader, id, scope, at);
+        const expanded =
+          found.record === undefined
+            ? undefined
+            : await expansions(reader, [found.feature], {
+                canonical: found.canonical,
+                expand,
+                scope,
+                at,
+              });
+        return { ...found, expanded };
+      });
+    let read = await lookup();
     const expired = read.expired.flatMap((record) => {
       if ((record["provenance"] as Rec)["accessMode"] !== "on_demand") return [];
       const point = pointOf(record);
       return point ? [{ source: sourceIdOf(record), kind: record["kind"] as string, point }] : [];
     });
     const coverage = expired.length ? await readOnDemand(req, q, expired) : undefined;
-    if (coverage) read = await readFeature(id, scope, at);
-    const { cluster, canonical, record, feature, memberIds } = read;
-    if (record === undefined)
+    if (coverage) read = await lookup();
+    const { cluster, record, expanded, memberIds } = read;
+    if (record === undefined || expanded === undefined)
       return reply.status(404).send({ error: "no such feature", ...withCoverage(reply, coverage) });
-    const expand = expansionsOf(q.expand);
-    const { latest, offers, served } = await expansions([feature], {
-      canonical,
-      expand,
-      scope,
-      at,
-    });
+    const { latest, offers, served } = expanded;
     mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record, ...served]));
     return reply.send({
@@ -248,14 +265,16 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const scope = scopeOf(req);
     const coverage = await readOnDemand(req, q, "offer");
 
-    const read = await listOffers(db, {
-      scope,
-      at: q.at ? new Date(q.at) : now(),
-      limit: q.limit,
-      ...filtersOf(q),
-      ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
-      ...(q.cursor ? { cursor: q.cursor } : {}),
-    });
+    const read = await ctx.snapshot(({ db }) =>
+      listOffers(db, {
+        scope,
+        at: q.at ? new Date(q.at) : now(),
+        limit: q.limit,
+        ...filtersOf(q),
+        ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+      }),
+    );
     const records = egress(read.records, scope);
     mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));
@@ -266,9 +285,11 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = now();
-    const stored = await readCurrent("offer", id, at, scope);
-    const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
-    const [record] = egress(await servable(live, scope), scope);
+    const [record] = await ctx.snapshot(async ({ readCurrent, servable }) => {
+      const stored = await readCurrent("offer", id, at, scope);
+      const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
+      return egress(await servable(live, scope), scope);
+    });
     if (record === undefined) return reply.status(404).send({ error: "no such offer" });
     mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf([record]));

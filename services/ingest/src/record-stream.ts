@@ -19,8 +19,8 @@ export interface StreamRequest {
   /** Who it counts for; the operator's count for nobody. */
   client: string | undefined;
   output: Writable;
-  /** Everything the filter matches now, page by page. */
-  read: () => AsyncIterable<readonly Rec[]>;
+  /** Read one snapshot in pages, stopping as soon as accept returns false. */
+  read: (accept: (page: readonly Rec[]) => boolean) => Promise<void>;
   onError: (error: unknown) => void;
 }
 
@@ -149,7 +149,7 @@ class Snapshot {
   bytes = 0;
   timer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly read: () => AsyncIterable<readonly Rec[]>) {}
+  constructor(private readonly read: StreamRequest["read"]) {}
 
   /** Takes in what matches now, up to `mostBytes` of it, and tells the streams. */
   async poll(mostBytes: number, wanted: () => boolean): Promise<void> {
@@ -157,8 +157,8 @@ class Snapshot {
     const seen = new Set<string>();
     const found: [string, Entry][] = [];
     let bytes = 0;
-    reading: for await (const page of this.read()) {
-      if (!wanted()) return;
+    await this.read((page) => {
+      if (!wanted()) return false;
       for (const record of page) {
         const id = String(record["id"]);
         const signature = recordSignature(record);
@@ -172,11 +172,12 @@ class Snapshot {
                 changedAt: at,
               };
         bytes += entry.frame.length;
-        if (bytes > mostBytes) break reading;
+        if (bytes > mostBytes) return false;
         seen.add(id);
         if (entry !== known) found.push([id, entry]);
       }
-    }
+      return true;
+    });
     if (!wanted()) return;
     for (const id of this.entries.keys()) {
       if (seen.has(id)) continue;

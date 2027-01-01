@@ -51,12 +51,12 @@ async function serve(snapshots: Rec[][][]): Promise<{ url: string; requests: Inc
       filter: String(requests.length),
       client: undefined,
       output: res,
-      read: async function* () {
+      read: async (accept) => {
         const records = reads[Math.min(read, reads.length - 1)]!;
         read += 1;
         // The last snapshot of a connection ends it, so the client reconnects.
         if (read === reads.length) setTimeout(() => stop(), 50);
-        yield records;
+        accept(records);
       },
       onError: (error) => {
         throw error;

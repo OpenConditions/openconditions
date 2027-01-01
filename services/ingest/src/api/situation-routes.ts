@@ -12,7 +12,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { z } from "zod";
 import { clientKey } from "../rate-limit.js";
-import { RecordStreams } from "../record-stream.js";
+import { RecordStreams, type StreamRequest } from "../record-stream.js";
 import {
   AtQuery,
   CifsQuery,
@@ -82,7 +82,7 @@ const STREAM_MAX = 20_000;
  * revision history.
  */
 export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { sql, db, deps, now, servable, readCurrent } = ctx;
+  const { sql, db, deps, now, servable } = ctx;
 
   /**
    * Parses a situation collection query, answering 400 for a time window
@@ -102,37 +102,42 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
   /** One page of situations as the egress serves them in `scope`, and the instant they were read at. */
   async function page(q: z.output<typeof SituationListQuery>, scope: Scope, reply: FastifyReply) {
     const at = q.at ? new Date(q.at) : now();
-    const read = await listSituations(db, {
-      scope,
-      at,
-      limit: q.limit,
-      ...filtersOf(q),
-      ...(q.subtype ? { subtypes: q.subtype } : {}),
-      ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
-      ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
-      ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
-      ...(q.cursor ? { cursor: q.cursor } : {}),
-    });
+    const read = await ctx.snapshot(({ db }) =>
+      listSituations(db, {
+        scope,
+        at,
+        limit: q.limit,
+        ...filtersOf(q),
+        ...(q.subtype ? { subtypes: q.subtype } : {}),
+        ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
+        ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
+        ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+      }),
+    );
     return { at, records: folded(reply, q, egress(read.records, scope)), next: read.next };
   }
 
   /** Every live situation a stream query matches now, as the public egress serves them, up to a cap. */
-  async function* liveSituations(q: StreamQuery): AsyncGenerator<Rec[]> {
-    const at = new Date();
-    let left = STREAM_MAX;
-    let cursor: string | null = null;
-    do {
-      const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
-        scope: "public",
-        at,
-        limit: Math.min(STREAM_PAGE, left),
-        ...filtersOf(q),
-        ...(cursor !== null ? { cursor } : {}),
+  function liveSituations(q: StreamQuery): StreamRequest["read"] {
+    return (accept) =>
+      ctx.snapshot(async ({ db }) => {
+        const at = now();
+        let left = STREAM_MAX;
+        let cursor: string | null = null;
+        do {
+          const read: Awaited<ReturnType<typeof listSituations>> = await listSituations(db, {
+            scope: "public",
+            at,
+            limit: Math.min(STREAM_PAGE, left),
+            ...filtersOf(q),
+            ...(cursor !== null ? { cursor } : {}),
+          });
+          if (!accept(egress(read.records, "public"))) return;
+          left -= read.records.length;
+          cursor = read.next;
+        } while (cursor !== null && left > 0);
       });
-      yield egress(read.records, "public");
-      left -= read.records.length;
-      cursor = read.next;
-    } while (cursor !== null && left > 0);
   }
 
   const streams = new RecordStreams({
@@ -281,7 +286,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       filter,
       client,
       output: reply.raw,
-      read: () => liveSituations(q),
+      read: liveSituations(q),
       onError: (err) => req.log.error(err, "[stream] poll failed"),
     });
     return reply;
@@ -293,28 +298,33 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     const { id } = req.params as { id: string };
     const scope = scopeOf(req);
     const at = q.at ? new Date(q.at) : now();
-    const stored = await readCurrent("situation", id, at, scope);
-    const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
-    const [record] = egress(await servable(live, scope), scope);
-    if (record === undefined) return reply.status(404).send({ error: "no such situation" });
-    // The situation's place binds as effect '', and each effect with a place
-    // or a direction of its own binds on its own: that binding is the one
-    // routing reads. A record a peer sent is bound to nothing here.
-    const bindings = await sql<
-      {
-        effect_id: string;
-        status: string;
-        confidence: number | null;
-        direction_mode: string;
-        reason: string | null;
-        bound_at: Date;
-      }[]
-    >`
+    const found = await ctx.snapshot(async ({ sql, readCurrent, servable }) => {
+      const stored = await readCurrent("situation", id, at, scope);
+      const live = stored !== undefined && currentAt(stored, at) ? [stored] : [];
+      const [record] = egress(await servable(live, scope), scope);
+      if (record === undefined) return undefined;
+      // The situation's place binds as effect '', and each effect with a place
+      // or a direction of its own binds on its own: that binding is the one
+      // routing reads. A record a peer sent is bound to nothing here.
+      const bindings = await sql<
+        {
+          effect_id: string;
+          status: string;
+          confidence: number | null;
+          direction_mode: string;
+          reason: string | null;
+          bound_at: Date;
+        }[]
+      >`
       SELECT effect_id, status, confidence, direction_mode, reason, bound_at
         FROM conditions.record_binding
        WHERE record_class = 'situation' AND record_id = ${id}
          AND NOT conditions.source_is_received(${sourceIdOf(record)})
        ORDER BY effect_id`;
+      return { record, bindings };
+    });
+    if (!found) return reply.status(404).send({ error: "no such situation" });
+    const { record, bindings } = found;
     // `reason` says why a location was not bound, or why a binding was kept
     // off routing; null on a binding that needs no explaining.
     const shown = (b: (typeof bindings)[number]) => ({

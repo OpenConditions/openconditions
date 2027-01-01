@@ -47,8 +47,8 @@ function liveClauses(t: string, at: string, f: RecordFilters, p: (v: unknown) =>
 /**
  * The live features matching `q`, one keyset page: this instance's own
  * ordered by id, then those received from peers, each whole (components
- * included). Each part of a page is one statement, so a walk never returns a
- * feature twice and never skips one that exists throughout it.
+ * included). Use one snapshot for both parts of the page. A new
+ * request can see a different origin.
  */
 export async function listFeatures(db: QueryRunner, q: FeatureQuery): Promise<FeaturePage> {
   const page = await pageOverBoth(

@@ -157,9 +157,8 @@ export interface LatestObservationPage {
  * instance's own ordered by series id, then those received from peers. The
  * series id is the cursor because a series keeps
  * it for life while its reading (and so the record id) moves on with every
- * poll: a walk never returns a series twice and never skips one that exists
- * throughout it, and a series that moved mid-walk may appear in either
- * state. A crowd reading carries its evidence summary; one whose evidence
+ * poll. Use one snapshot for both origins on a page. A new request can
+ * see a different origin. A crowd reading carries its evidence summary; one whose evidence
  * expired or was negated is no longer current. A polled feed's reading of a
  * change-only property, and a fusion of such readings, carries the validity
  * its sources' polling gives it (`withPolledValidity`): their polling now,

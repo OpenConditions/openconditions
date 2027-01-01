@@ -34,10 +34,10 @@ function writer(stalled = false) {
 
 /** What each poll finds: the records of each in turn, and the last ones from then on. */
 const finding = (...polls: (Rec[] | Error)[]) =>
-  vi.fn(async function* () {
+  vi.fn<StreamRequest["read"]>(async (accept) => {
     const found = polls.length > 1 ? polls.shift() : polls[0];
     if (found instanceof Error) throw found;
-    yield found ?? [];
+    accept(found ?? []);
   });
 
 const open: RecordStreams[] = [];
@@ -85,8 +85,8 @@ describe("a stream of records", () => {
   it("does not poll while the last poll is under way", async () => {
     const first = deferred<Rec[]>();
     const { output, frames } = writer();
-    const read = vi.fn(async function* () {
-      yield await first.promise;
+    const read = vi.fn<StreamRequest["read"]>(async (accept) => {
+      accept(await first.promise);
     });
     streamsOf().open(request({ output, read }));
     await vi.advanceTimersByTimeAsync(100);
@@ -103,8 +103,8 @@ describe("a stream of records", () => {
   it("leaves nothing behind once its connection closes", async () => {
     const pending = deferred<Rec[]>();
     const { output, frames } = writer();
-    const read = vi.fn(async function* () {
-      yield await pending.promise;
+    const read = vi.fn<StreamRequest["read"]>(async (accept) => {
+      accept(await pending.promise);
     });
     const streams = streamsOf();
     streams.open(request({ output, read }));
@@ -259,11 +259,11 @@ describe("what all streams may hold", () => {
     let most = 0;
     const streams = streamsOf();
     for (let i = 0; i < 4; i++) {
-      const read = async function* () {
+      const read: StreamRequest["read"] = async (accept) => {
         most = Math.max(most, ++reading);
         await new Promise((resolve) => setTimeout(resolve, 5));
         reading--;
-        yield [];
+        accept([]);
       };
       streams.open(request({ output: writer().output, read, filter: `f${i}` }));
     }

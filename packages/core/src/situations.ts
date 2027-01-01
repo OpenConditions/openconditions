@@ -117,9 +117,8 @@ function situationPageSql(
  * cancelled. With a window (`from`, `to`), a situation is listed when its
  * validity overlaps the window, ended or not: an earthquake of last week,
  * a burn scar mapped yesterday. A cancelled one never is, nor one past its
- * own expiry at `at`. Each page is one statement, so a walk never returns a
- * record twice and never skips one that exists throughout it; a record
- * changed mid-walk may appear in either state.
+ * own expiry at `at`. A page reads both origins in separate statements. Use a single
+ * snapshot for both. The origin may change between requests.
  */
 export async function listSituations(db: QueryRunner, q: SituationQuery): Promise<SituationPage> {
   const page = await pageOverBoth(

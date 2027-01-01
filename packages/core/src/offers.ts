@@ -32,9 +32,8 @@ export interface OfferPage {
 
 /**
  * The live offers matching `q`, one keyset page: this instance's own ordered
- * by id, then those received from peers. Each part of a page is one
- * statement, so a walk never returns an offer twice and never skips one that
- * exists throughout it.
+ * by id, then those received from peers. Use one snapshot for both
+ * parts of the page. A new request can see a different origin.
  */
 export async function listOffers(db: QueryRunner, q: OfferQuery): Promise<OfferPage> {
   const page = await pageOverBoth(

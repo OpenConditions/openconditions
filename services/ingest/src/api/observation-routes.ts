@@ -32,20 +32,22 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
     if (!q) return reply;
     const scope = scopeOf(req);
     const coverage = await readOnDemand(req, q, "observation");
-    const read = await listLatestObservations(db, deps.registry, {
-      scope,
-      at: q.at ? new Date(q.at) : now(),
-      limit: q.limit,
-      canonical: q.canonical === "1",
-      ...(q.bbox ? { bbox: q.bbox } : {}),
-      ...(q.property ? { properties: q.property } : {}),
-      ...(q.domain ? { domain: q.domain } : {}),
-      ...(q.source ? { sources: q.source } : {}),
-      ...(q.origin ? { origins: q.origin } : {}),
-      ...(q.since ? { since: new Date(q.since) } : {}),
-      ...(q.minConfidence ? { minConfidence: q.minConfidence } : {}),
-      ...(q.cursor ? { cursor: q.cursor } : {}),
-    });
+    const read = await ctx.snapshot(({ db }) =>
+      listLatestObservations(db, deps.registry, {
+        scope,
+        at: q.at ? new Date(q.at) : now(),
+        limit: q.limit,
+        canonical: q.canonical === "1",
+        ...(q.bbox ? { bbox: q.bbox } : {}),
+        ...(q.property ? { properties: q.property } : {}),
+        ...(q.domain ? { domain: q.domain } : {}),
+        ...(q.source ? { sources: q.source } : {}),
+        ...(q.origin ? { origins: q.origin } : {}),
+        ...(q.since ? { since: new Date(q.since) } : {}),
+        ...(q.minConfidence ? { minConfidence: q.minConfidence } : {}),
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+      }),
+    );
     const records = egress(read.records, scope);
     mustRevalidate(reply);
     reply.header("X-Data-License", licensesOf(records));

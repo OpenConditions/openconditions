@@ -270,6 +270,14 @@ export interface ApiContext {
     q: OnDemandRequest,
     target: Target,
   ) => Promise<OnDemandCoverage | undefined>;
+  servable: ApiReader["servable"];
+  snapshot<T>(read: (reader: ApiReader) => Promise<T>): Promise<T>;
+}
+
+/** All parts of one response see the same local and received origins. */
+export interface ApiReader {
+  sql: postgres.Sql | postgres.TransactionSql;
+  db: QueryRunner;
   servable: (records: readonly Rec[], scope: Scope, opts?: { past?: boolean }) => Promise<Rec[]>;
   withheldFeatures: (featureIds: readonly string[], scope: Scope) => Promise<Set<string>>;
   readCurrent: (
@@ -281,7 +289,7 @@ export interface ApiContext {
 }
 
 export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiContext {
-  const db = runner(sql, () => new ReadAllowance(readBytes()));
+  const { db, servable } = recordReader(sql);
   const now = deps.now ?? (() => new Date());
 
   /** A failed refresh never blocks the stored read. Report its coverage as incomplete. */
@@ -353,6 +361,20 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     }
   }
 
+  // Acquire on demand before opening this transaction. Never hold the
+  // snapshot across a provider request or while writing to a client.
+  async function snapshot<T>(read: (reader: ApiReader) => Promise<T>): Promise<T> {
+    const result = await sql.begin("isolation level repeatable read read only", async (tx) => ({
+      value: await read(recordReader(tx)),
+    }));
+    return result.value;
+  }
+  return { sql, db, deps, now, readOnDemand, servable, snapshot };
+}
+
+function recordReader(sql: ApiReader["sql"]): ApiReader {
+  const db = runner(sql, () => new ReadAllowance(readBytes()));
+
   /**
    * The single records `scope` may see, before the licence egress: none of a
    * source withheld from it, as the list readers leave them out, and with
@@ -409,14 +431,5 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     return (await readOwnRecord(db, cls, id, at)) ?? readReceivedRecord(db, cls, id, at, scope);
   }
 
-  return {
-    sql,
-    db,
-    deps,
-    now,
-    readOnDemand,
-    servable,
-    withheldFeatures,
-    readCurrent,
-  };
+  return { sql, db, servable, withheldFeatures, readCurrent };
 }
