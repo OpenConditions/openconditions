@@ -380,7 +380,13 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(scheduled.egress ? { dispatch: scheduled.egress.gate } : {}),
           },
         );
-        if (result.status !== "partial") received?.();
+        // An HTTP success can still leave an incomplete snapshot. Keep its
+        // cost with failed work until we have a complete endpoint transfer.
+        if (
+          result.status === "not-modified" ||
+          (result.status === "fetched" && result.incomplete === undefined)
+        )
+          received?.();
       } catch (err) {
         deps.acquisitionCheck?.();
         const reason = feedErrorMessage(src, err, credentials);

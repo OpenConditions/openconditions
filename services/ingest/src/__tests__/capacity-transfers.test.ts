@@ -17,7 +17,7 @@ const daily = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 86_40
 const bodies = { main: 100_000, status: 1000, tariffs: 10_000 };
 
 // Run the real role fetches, retaining accepted answers across timer edits.
-function worker() {
+function worker(incompleteRole?: string) {
   const roles = createRoleState();
   const fetchState = createFetchState();
   return async (src: CatalogFeed, sizes: Record<string, number>, prior?: TrialSample) => {
@@ -43,7 +43,10 @@ function worker() {
             expect(new Headers(init?.headers).get("If-None-Match")).toBe('"v1"');
             return new Response(null, { status: 304 });
           }
-          return new Response(Buffer.alloc(bytes, 120), { headers: { etag: '"v1"' } });
+          const headers = new Headers({ etag: '"v1"' });
+          if (incompleteRole === name)
+            headers.set("link", '<https://example.org/next>; rel="next"');
+          return new Response(Buffer.alloc(bytes, 120), { headers });
         },
       },
       importers: {} as never,
@@ -170,4 +173,9 @@ it("discards the previous account's peaks in qualification and recent history", 
   // Admission sees the new reading before the poll closing it joins the window.
   const history = { ...window, byRole: observedRoles([first.transfers.byRole], 1) };
   expect(recurringCosts(600, history, next, scheduleKey(other)).downloads?.high).toBe(7600);
+});
+
+it("keeps an incomplete daily answer on the poll interval, even when the HTTP response succeeded", async () => {
+  const reading = await worker("main")(feed, { main: 100, status: 30, tariffs: 200 });
+  expect(costs(feed, reading)).toEqual([289, 18_920]);
 });
