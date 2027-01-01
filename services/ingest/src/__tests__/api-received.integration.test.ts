@@ -21,6 +21,7 @@ import {
 } from "@openconditions/storage";
 import {
   createTestDatabase,
+  setPermissions,
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
@@ -310,13 +311,13 @@ it("writes nothing a peer sent into this instance's own tables", async () => {
 });
 
 it("withholds from the public what its own catalogue restricts, whoever sent it", async () => {
-  await ours.sql`UPDATE conditions.source SET restricted = true WHERE id = ${FLOW}`;
+  await setPermissions(ours.sql, FLOW, { redistribute: "no" });
   try {
     expect(idsOf(await get("/features?kind=measurement_site"))).toEqual([]);
     expect(idsOf(await get("/observations/latest?property=traffic.speed"))).toEqual([]);
     expect(await status(`/features/${encodeURIComponent(SITE)}`)).toBe(404);
   } finally {
-    await ours.sql`UPDATE conditions.source SET restricted = false WHERE id = ${FLOW}`;
+    await setPermissions(ours.sql, FLOW);
   }
 });
 

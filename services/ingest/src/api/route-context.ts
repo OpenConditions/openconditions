@@ -2,8 +2,12 @@ import {
   canonicalFeatureRecord,
   type ExpandedFeature,
   type QueryRunner,
+  readExit,
   readReceivedRecord,
+  recordMayTake,
+  recordWithheld,
   type Scope,
+  type SourceExit,
 } from "@openconditions/core";
 import {
   type CanonicalFeature,
@@ -124,7 +128,7 @@ export function cacheRecords(reply: FastifyReply): void {
 /**
  * Records as the egress serves them in `scope`: in the public scope records
  * whose licence is not public are withheld; in every scope a crowd
- * reporter's key is stripped. A restricted source's records are withheld
+ * reporter's key is stripped. A withheld source's records are left out
  * by the reader, or by `servable` for a single record.
  */
 export function egress(records: readonly Rec[], scope: Scope): Rec[] {
@@ -283,8 +287,7 @@ export interface ApiContext {
   deps: ApiRoutesDeps;
   now: () => Date;
   readOnDemand: (req: FastifyRequest, q: OnDemandRequest) => Promise<OnDemandCoverage | undefined>;
-  restrictedOf: (sourceIds: readonly string[]) => Promise<Set<string>>;
-  servable: (records: readonly Rec[], scope: Scope) => Promise<Rec[]>;
+  servable: (records: readonly Rec[], scope: Scope, opts?: { past?: boolean }) => Promise<Rec[]>;
   withheldFeatures: (featureIds: readonly string[], scope: Scope) => Promise<Set<string>>;
   readCurrent: (cls: RevisionedClass, id: string, at: Date) => Promise<Rec | undefined>;
 }
@@ -340,32 +343,33 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
   }
 
   /**
-   * The ids of `sourceIds` the catalogue marks restricted. Read from
-   * `conditions.source`, so an inactive source keeps its mark and a peer's
-   * or the crowd's source, which it does not hold, is not restricted.
+   * The single records `scope` may see, before the licence egress: none of a
+   * source withheld from it, as the list readers leave them out, and with
+   * `past` none of a source whose past states may not be kept. Read from
+   * `conditions.source`, which an inactive source stays in; a peer's or the
+   * crowd's source, which it does not hold, is not withheld.
    */
-  async function restrictedOf(sourceIds: readonly string[]): Promise<Set<string>> {
-    const distinct = [...new Set(sourceIds)];
-    if (distinct.length === 0) return new Set();
-    const rows = await sql<{ id: string }[]>`
-      SELECT id FROM conditions.source WHERE id = ANY(${distinct}::text[]) AND restricted`;
-    return new Set(rows.map((r) => r.id));
+  async function servable(
+    records: readonly Rec[],
+    scope: Scope,
+    { past = false }: { past?: boolean } = {},
+  ): Promise<Rec[]> {
+    if (records.length === 0) return [];
+    const rows = await sql<{ id: string; withheld: SourceExit[] }[]>`
+      SELECT id, withheld FROM conditions.source
+       WHERE id = ANY(${[...new Set(records.map(sourceIdOf))]}::text[])
+         AND cardinality(withheld) > 0`;
+    const withheld = new Map(rows.map((r) => [r.id, r.withheld]));
+    return records.filter((r) => {
+      const exits = withheld.get(sourceIdOf(r)) ?? [];
+      const origin = (r["provenance"] as Rec)["origin"];
+      return !recordWithheld(exits, origin, readExit(scope)) && !(past && exits.includes("keep"));
+    });
   }
 
   /**
-   * The single records `scope` may see, before the licence egress: in the
-   * public scope none of a restricted source, as the list readers withhold
-   * them; in the operator scope all of them.
-   */
-  async function servable(records: readonly Rec[], scope: Scope): Promise<Rec[]> {
-    if (scope === "operator" || records.length === 0) return [...records];
-    const restricted = await restrictedOf(records.map(sourceIdOf));
-    return records.filter((r) => !restricted.has(sourceIdOf(r)));
-  }
-
-  /**
-   * The ids of `featureIds` that `scope` is not served: in the public scope
-   * those of a restricted source, in either those of a source read from a peer.
+   * The ids of `featureIds` that `scope` is not served: those of a source
+   * withheld from it or read from a peer.
    */
   async function withheldFeatures(
     featureIds: readonly string[],
@@ -374,9 +378,9 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     if (featureIds.length === 0) return new Set();
     const rows = await sql<{ id: string }[]>`
       SELECT f.id FROM conditions.feature f
-        LEFT JOIN conditions.source s ON s.id = f.source_id
        WHERE f.id = ANY(${[...featureIds]}::text[])
-         AND ((${scope === "public"} AND s.restricted) OR conditions.source_is_received(f.source_id))`;
+         AND (NOT (${sql.unsafe(recordMayTake("f", readExit(scope)))})
+              OR conditions.source_is_received(f.source_id))`;
     return new Set(rows.map((r) => r.id));
   }
 
@@ -400,7 +404,6 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
     deps,
     now,
     readOnDemand,
-    restrictedOf,
     servable,
     withheldFeatures,
     readCurrent,

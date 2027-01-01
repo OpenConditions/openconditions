@@ -1,4 +1,5 @@
 import { syncSources } from "@openconditions/storage";
+import { setPermissions } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
@@ -137,7 +138,7 @@ it("counts a site once across ways, overlaps and lanes and separates selection, 
   expect(new Set(sites.filter((group) => group.length === 1).flat()).size).toBe(1);
   expect((await app.inject("/segments/speed.csv?coverage=2")).statusCode).toBe(400);
   // A losing source still controls public eligibility on both ways.
-  await sql`UPDATE conditions.source SET restricted=true WHERE id='other'`;
+  await setPermissions(sql, "other", { redistribute: "no" });
   await refreshSegmentSpeed(sql, now);
   expect((await readSpeedCoverage(sql)).get(src)).toMatchObject({
     selected: 3,

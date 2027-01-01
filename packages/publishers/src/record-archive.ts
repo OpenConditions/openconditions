@@ -66,14 +66,14 @@ function current(r: ArchivableRecord, now: string): boolean {
 export interface ArchiveOptions {
   /** Whether a source opted in to sharing its allow-listed extras (the source registry's `extrasFederate`). */
   federateExtras?: (sourceId: string) => boolean;
-  /** Whether a source is restricted (the source registry's `restricted`): none of its records is archived. */
-  restricted?: (sourceId: string) => boolean;
+  /** Whether the records of an origin of a source are withheld from copies (`recordWithheld`). */
+  withheld?: (sourceId: string, origin: string) => boolean;
 }
 
 /**
  * The records the archive may mirror, in one class: records a peer could
  * receive (this instance's own — a peer's copy is that peer's to federate —
- * no on-demand answers, no fused rows, nothing of a restricted source), not
+ * no on-demand answers, no fused rows, nothing of a source withheld from copies), not
  * tombstoned, current for their class, and — for crowd records
  * — corroborated or better and not yet decayed, as the federation's default
  * filter asks. Then the public projection: records whose licence is not
@@ -90,7 +90,7 @@ export function publishedRecords<T extends ArchivableRecord>(
   const kept = records.filter((r) => {
     if (r.class !== cls || !federationEligible(r) || r.tombstone !== undefined) return false;
     if ((r.provenance.originChain?.length ?? 0) > 0) return false;
-    if (opts.restricted?.(r.provenance.sourceId)) return false;
+    if (opts.withheld?.(r.provenance.sourceId, r.provenance.origin)) return false;
     const crowd =
       r.provenance.origin === "crowd" || r.provenance.privacy.class === "crowd_pseudonym";
     if (
@@ -401,6 +401,7 @@ export interface ArchiveRowKey {
   id: string;
   canonicalId: string;
   sourceId: string;
+  origin: string;
 }
 
 /**
@@ -418,12 +419,13 @@ export async function pruneRecordArchive(
 ): Promise<number> {
   const file = await asyncBufferFromFile(filePath);
   const keys = (
-    await parquetReadObjects({ file, columns: ["id", "canonical_id", "source_id"] })
+    await parquetReadObjects({ file, columns: ["id", "canonical_id", "source_id", "origin"] })
   ).map(
     (r): ArchiveRowKey => ({
       id: r["id"] as string,
       canonicalId: r["canonical_id"] as string,
       sourceId: r["source_id"] as string,
+      origin: r["origin"] as string,
     }),
   );
   const dropped = keys.filter(drop).length;

@@ -135,13 +135,14 @@ CREATE FUNCTION "conditions".federation_is_own(rec jsonb, access_mode text) RETU
      AND jsonb_array_length(COALESCE(rec #> '{provenance,originChain}', '[]'::jsonb)) = 0
 $$ LANGUAGE sql IMMUTABLE;
 --> statement-breakpoint
--- A restricted source's records never leave the instance, as an on-demand
--- answer or a peer's record does not.
+-- The records of a source withheld from copies never leave the instance, as an
+-- on-demand answer or a peer's record does not.
 CREATE FUNCTION "conditions".federation_may_carry(rec jsonb, access_mode text, src text)
 RETURNS boolean AS $$
   SELECT "conditions".federation_is_own(rec, access_mode)
      AND NOT EXISTS (
-       SELECT 1 FROM "conditions"."source" s WHERE s.id = src AND s.restricted)
+       SELECT 1 FROM "conditions"."source" s WHERE s.id = src AND (s.withheld @> '{copy}'
+          OR (rec #>> '{provenance,origin}' = 'derived' AND s.withheld @> '{share_derived}')))
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
 -- A situation as a peer is told of it: the stored record with its evidence.
@@ -156,11 +157,11 @@ RETURNS jsonb AS $$
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
 -- Whether the journal may have told of this instance's record `rec_id`, whose source may
--- be restricted now: it has events, or its class is published and it was
--- stored by the time its source last turned restricted (events a peer read
--- while the source was public may since have been pruned). A record stored
--- since its source turned restricted, or of a source restricted since it was
--- added, never reached a peer: nothing of it, not even a delete, is said.
+-- be withheld from copies now: it has events, or its class is published and it
+-- was stored by the time its source was last withheld (events a peer read
+-- before that may since have been pruned). A record stored since, or of a
+-- source withheld since it was added, never reached a peer: nothing of it, not
+-- even a delete, is said.
 CREATE FUNCTION "conditions".federation_was_shared(
   cls text, rec_id text, rec_created_at timestamptz, src text)
 RETURNS boolean AS $$
@@ -170,7 +171,8 @@ RETURNS boolean AS $$
       OR (EXISTS (SELECT 1 FROM "conditions"."event_publication" e WHERE e.record_class = cls)
           AND EXISTS (
            SELECT 1 FROM "conditions"."source" s
-            WHERE s.id = src AND (NOT s.restricted OR rec_created_at <= s.restricted_since)))
+            WHERE s.id = src
+              AND (NOT s.withheld @> '{copy}' OR rec_created_at <= s.copy_withheld_since)))
 $$ LANGUAGE sql STABLE;
 --> statement-breakpoint
 -- Flow credits and permissions. Credits are captured when a measurement is
@@ -314,8 +316,8 @@ $$;
 --> statement-breakpoint
 -- The traffic-flow vector tile OpenMapX serves through Martin; its signature
 -- is the contract. Measurements are shown only where every licence the
--- measurement depends on is public and no contributing source is restricted;
--- the OpenStreetMap geometry is always shown.
+-- measurement depends on is public and every contributing source lets products
+-- of its data be passed on; the OpenStreetMap geometry is always shown.
 CREATE FUNCTION conditions.segment_flow(z integer, x integer, y integer, query_params json)
 RETURNS bytea AS $$
 DECLARE bounds geometry := ST_TileEnvelope(z, x, y); mvt bytea;
@@ -332,7 +334,7 @@ BEGIN
     LEFT JOIN conditions.segment_speed sp ON sp.segment_id = s.segment_id
       AND conditions.flow_public_licenses(sp.permission_licenses)
       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-        WHERE scope_source.id = ANY(sp.contributing) AND scope_source.restricted)
+        WHERE scope_source.id = ANY(sp.contributing) AND scope_source.withheld @> '{share_derived}')
     WHERE s.min_zoom <= z AND s.geom && ST_Transform(bounds, 4326)
   ) t WHERE t.geom IS NOT NULL;
   RETURN COALESCE(mvt, ''::bytea);

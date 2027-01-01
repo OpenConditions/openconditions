@@ -316,7 +316,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments.geojson",
     operationId: "listSegmentsGeoJson",
     summary:
-      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, with a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. In the public scope a speed any restricted source contributed to is withheld: the segment keeps its geometry without speed properties." +
+      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, with a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties." +
       LICENSE_HEADER,
     query: z.object({ bbox: PublishBbox }),
     produces: ["application/geo+json"],
@@ -350,7 +350,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments/profiles.json",
     operationId: "getSegmentProfiles",
     summary:
-      "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. In the public scope a stretch is left out whole when any of its buckets was built from a restricted source or from no recorded source." +
+      "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. A stretch is left out whole when any of its buckets was built from a source withheld from the scope or, in the public scope, from no recorded source." +
       LICENSE_HEADER,
     query: z.object({
       coverage: z
@@ -503,7 +503,7 @@ export function openApiDocument() {
       title: "OpenConditions",
       version: API_VERSION,
       description:
-        "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds nothing. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract.",
+        "Road conditions as model records, and the routing, speed and status products built from them. Collections are paginated by a keyset cursor: a walk is complete when `next` is null. GET /traff.xml returns one complete bounded feed or 413 when filters must be narrowed. POST /traff.xml supports subscriptions. A request without a bearer token reads in the public scope, which withholds restricted sources and licences that are not public; the operator token reads in the operator scope, which withholds only what may not be displayed or, for products of several sources, derived. The emitters always read in the public scope. Paths never break: a path keeps its meaning, and its responses gain members but never lose or change one. A breaking change gets a new path, and the old path keeps its contract.",
     },
     components: {
       securitySchemes: {

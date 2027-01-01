@@ -2,13 +2,13 @@
  * The federation outbox journal read (`conditions.federation_outbox`): the
  * events of the records this instance publishes, each written with its change
  * by the publishing transaction (`SourcePublication` in the storage package),
- * and by the boot's reconcile of a source whose `restricted` flag flipped. A
+ * and by the reconcile of a source that was withheld from copies or opened again. A
  * reading has none, so a page never carries one.
  *
  * An entry holds the record as the public could see it at that change. It is
  * checked again when it is read, against what the instance may tell now:
  * extras only from a source that federates them, nothing of a source now
- * restricted, only public licences, and only what the subscriber's filter
+ * withheld from copies, only public licences, and only what the subscriber's filter
  * keeps (`applyRecordFilter`). Delete entries carry the reason and the
  * revision the record ended at, and no record.
  *
@@ -43,6 +43,7 @@
  * sent, so a page reads little more than it carries.
  */
 import { createHash } from "node:crypto";
+import { recordWithheld, type SourceExit } from "@openconditions/core";
 import { federatedSnapshot } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
@@ -238,7 +239,8 @@ interface JournalRow {
   created_at: Date;
   source_epoch: string | null;
   extras_federate: boolean | null;
-  restricted: boolean | null;
+  /** The exits closed to the source now; null for one the catalogue does not hold. */
+  withheld: SourceExit[] | null;
 }
 
 /** Records read at once. */
@@ -246,12 +248,12 @@ const SNAPSHOTS_AT_ONCE = 32;
 
 /**
  * Whether an entry may be sent, as far as it says so without its record: a
- * change of a source restricted since is not, while a delete always is, so a
+ * change of a source withheld since is not, while a delete always is, so a
  * subscriber ends its copy.
  */
 function maySend(row: JournalRow, filter: RecordFilter | undefined): boolean {
   if (row.operation === "delete") return true;
-  if (row.restricted === true) return false;
+  if (row.withheld?.includes("copy")) return false;
   if (filter?.classes !== undefined && !filter.classes.includes(row.record_class)) return false;
   if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind)) return false;
   if (filter?.domains !== undefined && !filter.domains.includes(row.domain)) return false;
@@ -290,8 +292,9 @@ function rowToEntry(
       ...(row.revision === null ? {} : { revision: row.revision }),
     };
   }
+  const origin = (snapshot as { provenance?: { origin?: string } } | undefined)?.provenance?.origin;
   const record =
-    snapshot === undefined
+    snapshot === undefined || recordWithheld(row.withheld ?? [], origin, "copy")
       ? undefined
       : federatedSnapshot(snapshot, { federateExtras: row.extras_federate === true });
   return record === undefined ? undefined : { ...base, operation: row.operation, record };
@@ -376,7 +379,7 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
     SELECT o.seq::text AS seq, o.txid::text AS txid, o.source_id, o.version::text AS version,
            o.ordinal, o.operation, o.record_class, o.record_id, o.canonical_id, o.kind, o.domain,
            o.after, o.tombstone_reason, o.revision, o.created_at, p.epoch::text AS source_epoch,
-           src.extras_federate, src.restricted
+           src.extras_federate, src.withheld
     FROM conditions.federation_outbox o
     LEFT JOIN conditions.source src ON src.id = o.source_id
     LEFT JOIN conditions.source_publication p ON p.source_id = o.source_id

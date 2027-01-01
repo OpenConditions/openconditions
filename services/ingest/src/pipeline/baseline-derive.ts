@@ -1,4 +1,4 @@
-import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, noneWithheld } from "@openconditions/core";
 import { histogramPercentileKph } from "@openconditions/storage";
 import type postgres from "postgres";
 
@@ -38,7 +38,8 @@ const BASELINE_BATCH_SITES = 1000;
  * The lineage (receipts, licences, contributing sources) is that of the hours
  * with a moving speed. Their receipts' permissions are worked out once per
  * distinct receipt set of a series, not once per hour: the sets are few.
- * Sites are derived {@link BASELINE_BATCH_SITES} at a time.
+ * Sites are derived {@link BASELINE_BATCH_SITES} at a time, none of a source
+ * whose data may not be worked into products.
  */
 export async function deriveBaselines(
   sql: Sql,
@@ -48,9 +49,10 @@ export async function deriveBaselines(
   const minSamples = opts.minSamples ?? 30;
   const batchSites = opts.batchSites ?? BASELINE_BATCH_SITES;
   const p85 = histogramPercentileKph(sql, 0.85);
+  const derivable = sql.unsafe(noneWithheld("observation_latest.source_id", "derive"));
   const sites = await sql<{ subject_key: string }[]>`
     SELECT DISTINCT subject_key FROM conditions.observation_latest
-     WHERE property = 'traffic.speed' AND component_key IS NULL
+     WHERE property = 'traffic.speed' AND component_key IS NULL AND ${derivable}
      ORDER BY subject_key`;
   let upserted = 0;
   for (let i = 0; i < sites.length; i += batchSites) {
@@ -61,7 +63,7 @@ export async function deriveBaselines(
       WITH series AS MATERIALIZED (
         SELECT series_id, subject_key, source_id AS source FROM conditions.observation_latest
          WHERE subject_key = ANY(${keys}::text[]) AND property = 'traffic.speed'
-           AND component_key IS NULL
+           AND component_key IS NULL AND ${derivable}
       ), binned AS (
         SELECT h.series_id, u.bin, sum(u.cnt)::bigint AS c
           FROM conditions.observation_rollup_hourly h

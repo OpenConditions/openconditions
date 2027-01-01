@@ -10,7 +10,12 @@
  * a fresh feed, and the feed may be what is wrong.
  */
 
-import { canonicalKeyOf, recordFromHistory, withPolledValidity } from "@openconditions/core";
+import {
+  canonicalKeyOf,
+  noneWithheld,
+  recordFromHistory,
+  withPolledValidity,
+} from "@openconditions/core";
 import {
   type AgreeingObservation,
   observationConfirms,
@@ -102,15 +107,15 @@ export async function crossValidateObservation(
 /**
  * The feed series of the subjects a crowd reading's canonical subject stands
  * for: of a feature, every member's (and the member component its canonical
- * component stands for); of a place, the series of that place. A
- * restricted source's series never does: the public evidence state and the
+ * component stands for); of a place, the series of that place. The
+ * series of a source whose products may not be passed on never does: the public evidence state and the
  * reporter's trust a match earns would publish what it holds.
  */
 async function feedSeries(sql: Sql, crowd: CrowdRow): Promise<FeedSeries[]> {
   const own = sql`
     l.source_id NOT IN ('crowd', '@fused', '@fused-public')
     AND l.template #>> '{provenance,origin}' = 'feed'
-    AND NOT EXISTS (SELECT 1 FROM conditions.source s WHERE s.id = l.source_id AND s.restricted)
+    AND ${sql.unsafe(noneWithheld("l.source_id", "share_derived"))}
     AND l.property = ${crowd.property} AND l.qualifier_key = ${crowd.qualifier_key}`;
   if (crowd.feature_id === null) {
     return sql<FeedSeries[]>`

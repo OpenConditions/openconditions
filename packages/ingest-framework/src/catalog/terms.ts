@@ -1,3 +1,4 @@
+import { type SourceExit, withheldExits } from "@openconditions/core";
 import { licenseInfo } from "./licenses.js";
 
 /** A feed's own terms, which override its licence field by field. A key that is
@@ -114,11 +115,10 @@ function permissionsFrom(rights: EffectiveRights, established: boolean): Permiss
   };
 }
 
-/** Whether a feed's data is withheld from the public scope: share-alike, or
- *  redistribution not established (denied, unknown, or granted on an unchecked
- *  claim). The public scope passes the source data itself on to anyone. */
-export function isRestricted(r: EffectiveRights, evidence: LicenseEvidence | null): boolean {
-  return r.shareAlike || permissionsOf(r, evidence).redistribute !== "yes";
+/** Whether what a feed declares withholds its records from the public scope,
+ *  which passes the source data itself on to anyone (`SOURCE_EXITS`). */
+export function isRestricted(rights: EffectiveRights, evidence: LicenseEvidence | null): boolean {
+  return withholdsFromPublic(declaredPolicy({ rights, evidence }));
 }
 
 /** Whether a feed's data may be offered to a catalogue's children: redistribution,
@@ -263,9 +263,19 @@ function strictest(a: SourcePolicy, b: SourcePolicy): SourcePolicy {
 const widerUses = (a: SourcePolicy, b: SourcePolicy): DataUse[] =>
   DATA_USES.filter((use) => RANK[a.permissions[use]] > RANK[b.permissions[use]]);
 
-/** Whether a policy withholds its source from the public scope; see `isRestricted`. */
-export const withholdsFromPublic = ({ permissions, duties }: SourcePolicy): boolean =>
-  duties.shareAlike || permissions.redistribute !== "yes";
+/** Whether a policy withholds its source's records from the public scope. */
+export const withholdsFromPublic = (policy: SourcePolicy): boolean =>
+  withheldExits(policy).includes("share");
+
+/** The exits a feed's own definition closes to its data, whatever its policy says by now. */
+export const feedWithheld = (feed: {
+  permissions: Permissions;
+  rights: Pick<EffectiveRights, "shareAlike">;
+}): SourceExit[] =>
+  withheldExits({
+    permissions: feed.permissions,
+    duties: { shareAlike: feed.rights.shareAlike },
+  });
 
 /** A policy as the grants and duties a reader of the source is shown. */
 export function policyRights({ permissions, duties }: SourcePolicy): EffectiveRights {

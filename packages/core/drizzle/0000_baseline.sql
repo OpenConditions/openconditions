@@ -443,7 +443,7 @@ CREATE TABLE "conditions"."source_publication" (
 	"repair_floor" bigint DEFAULT 0 NOT NULL,
 	"event_floor" bigint DEFAULT 0 NOT NULL,
 	"events_since" jsonb DEFAULT '{}'::jsonb NOT NULL,
-	"restricted" boolean DEFAULT false NOT NULL,
+	"withheld" boolean DEFAULT false NOT NULL,
 	"pending" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "source_publication_floor_check" CHECK (0 <= "conditions"."source_publication"."repair_floor" AND "conditions"."source_publication"."repair_floor" <= "conditions"."source_publication"."version"
         AND 0 <= "conditions"."source_publication"."event_floor" AND "conditions"."source_publication"."event_floor" <= "conditions"."source_publication"."version")
@@ -1299,9 +1299,9 @@ CREATE TABLE "conditions"."source" (
 	"effective_policy" jsonb DEFAULT '{"permissions":{"display":"unknown","redistribute":"unknown","derive":"unknown","retain":"unknown","commercial":"unknown"},"duties":{"attributionRequired":null,"changeNotice":null,"shareAlike":false,"notices":[]},"denied":[],"hold":null}'::jsonb NOT NULL,
 	"effective_reason" text DEFAULT 'declared' NOT NULL,
 	"effective_since" timestamp with time zone DEFAULT now() NOT NULL,
-	"restricted" boolean DEFAULT false NOT NULL,
-	"restricted_since" timestamp with time zone,
-	"fusion_restricted" boolean,
+	"withheld" text[] GENERATED ALWAYS AS (array_remove(ARRAY[CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' THEN 'read' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'share' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,retain}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'copy' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,derive}' = 'no' THEN 'derive' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{permissions,derive}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'share_derived' END, CASE WHEN "effective_policy" #>> '{permissions,retain}' = 'no' THEN 'keep' END]::text[], NULL)) STORED NOT NULL,
+	"copy_withheld_since" timestamp with time zone,
+	"fusion_withheld" text[],
 	"fusion_tier" text,
 	"fusion_licenses" text,
 	"cadence_sec" integer NOT NULL,
@@ -1448,4 +1448,5 @@ CREATE INDEX "sensor_segment_segment_id_idx" ON "conditions"."sensor_segment" US
 CREATE INDEX "source_poll_attempt_source_attempted_at_idx" ON "conditions"."source_poll_attempt" USING btree ("source","attempted_at");--> statement-breakpoint
 CREATE INDEX "source_poll_attempt_attempted_at_id_idx" ON "conditions"."source_poll_attempt" USING btree ("attempted_at","id");--> statement-breakpoint
 CREATE INDEX "source_poll_attempt_running_idx" ON "conditions"."source_poll_attempt" USING btree ("source","scope") WHERE "conditions"."source_poll_attempt"."outcome" = 'running';--> statement-breakpoint
-CREATE INDEX "spent_token_expires_at_idx" ON "conditions"."spent_token" USING btree ("expires_at");
+CREATE INDEX "spent_token_expires_at_idx" ON "conditions"."spent_token" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld");

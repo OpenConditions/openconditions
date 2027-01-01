@@ -26,6 +26,8 @@ export {
   type PublicationGuard,
 } from "./publication-guard.js";
 
+export { type StoredPermissions, setPermissions, storedPolicy } from "./source-policy.js";
+
 /** The shared server, as the global setup provides it to every suite. */
 export interface SharedPostgis {
   profile: PostgisProfile;

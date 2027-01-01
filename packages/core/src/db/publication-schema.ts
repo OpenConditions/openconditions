@@ -37,8 +37,8 @@ export const sourcePublication = conditionsSchema.table(
       .$type<Record<string, number>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
-    /** The source's `restricted` flag the journal last reflected in full. */
-    restricted: boolean("restricted").notNull().default(false),
+    /** Whether the source was withheld from copies when the journal last reflected that in full. */
+    withheld: boolean("withheld").notNull().default(false),
     /** The journal is being brought to the source's current rights: what it says is incomplete. */
     pending: boolean("pending").notNull().default(false),
   },

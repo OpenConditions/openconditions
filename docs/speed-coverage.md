@@ -143,6 +143,7 @@ The counts are of the last speed refresh. If a later poll withdraws a time, move
 
 | Reason                                                                                          | What it means                                                                                      |
 | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `not_permitted`                                                                                 | The source's policy denies building products from its data.                                        |
 | `not_attempted`                                                                                 | Not matched yet since the route, the graph or the rules changed. Wait a few rounds.                |
 | `missing_length`, `missing_geometry`, `too_short`, `too_long`, `carriageway`, `length_mismatch` | The published definition does not qualify.                                                         |
 | `no_nearby_road`, `no_continuous_path`, `ambiguous`, `search_limit`, `geometry`, `direction`    | No single path on the graph fits. Without a graph for the area, most routes have `no_nearby_road`. |

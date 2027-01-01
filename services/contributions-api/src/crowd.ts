@@ -1,3 +1,4 @@
+import { noneWithheld } from "@openconditions/core";
 import type { AgreeingSituation, Validity } from "@openconditions/model";
 import {
   CROWD_SOURCE_ID,
@@ -85,7 +86,8 @@ export async function loadSituations(db: Db, ids: readonly string[]): Promise<St
  * The live situations of a kind and type within `metres` of a geometry, the
  * candidates agreement then decides on (`situationsAgree`). Superseded
  * reports (merged into a survivor) are included when asked, so a new report
- * near one finds its survivor.
+ * near one finds its survivor. A feed whose products may not be passed on has
+ * none: a report it confirmed would publish what it holds.
  */
 export async function nearbySituations(
   db: Db,
@@ -103,6 +105,7 @@ export async function nearbySituations(
        FROM conditions.situation s
       WHERE s.kind = $1 AND s.type = $2 AND s.id <> $3
         AND s.origin = ANY($4::text[])
+        AND ${noneWithheld("s.source_id", "share_derived")}
         AND ${live}
         AND ST_DWithin(s.geom::geography, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326)::geography, $6)`,
     [

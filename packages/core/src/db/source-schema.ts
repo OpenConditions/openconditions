@@ -1,6 +1,7 @@
 import { ACCESS_MODES, enumCheckSql, SOURCE_TIERS } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, jsonb, text } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, text } from "drizzle-orm/pg-core";
+import { type SourceExit, withheldExitsSql } from "../source-exits.js";
 import { bytea, conditionsSchema, sealedSecretCheck, tstz } from "./columns.js";
 
 /**
@@ -60,28 +61,31 @@ export const source = conditionsSchema.table(
     /** When what the policy allows last changed. */
     effectiveSince: tstz("effective_since").notNull().defaultNow(),
     /**
-     * Withheld from the public scope under the effective policy: share-alike,
-     * or redistribution not affirmatively granted. Its records
-     * are stored and fused like any other, but only operator reads see them,
-     * and they never reach federation or the archive.
+     * The exits the effective policy closes to the source's data
+     * (`SOURCE_EXITS`): what every statement that lets data out tests. The
+     * database works it out from the policy, so no writer can leave it behind.
      */
-    restricted: boolean("restricted").notNull().default(false),
+    withheld: text("withheld")
+      .array()
+      .$type<SourceExit[]>()
+      .notNull()
+      .generatedAlwaysAs(sql.raw(withheldExitsSql('"effective_policy"'))),
     /**
-     * When `restricted` last turned true: the policy change that withholds the
-     * source sets it, as does the source's creation when it is added restricted,
-     * and the source turning public clears it. A record stored before it may
-     * have reached a federation peer while the source was public; one stored
-     * since never did (`federation_was_shared`). Null while public.
+     * When the `copy` exit last closed: the policy change that withholds the
+     * source sets it, as does the source's creation when it is added withheld,
+     * and the exit opening clears it. A record stored before it may have
+     * reached a federation peer or an archive; one stored since never did
+     * (`federation_was_shared`). Null while the exit is open.
      */
-    restrictedSince: tstz("restricted_since"),
+    copyWithheldSince: tstz("copy_withheld_since"),
     /**
-     * The `restricted` flag, tier and licence registry classification
+     * The withheld exits, tier and licence registry classification
      * (`publicLicenseClassification`) this source's fused rows were last
      * refreshed under, set once every canonical feature it has readings on
      * has been refreshed; null until then. Where they differ from the
-     * current ones, the ingest service's boot refreshes those fusions.
+     * current ones, the ingest service refreshes those fusions.
      */
-    fusionRestricted: boolean("fusion_restricted"),
+    fusionWithheld: text("fusion_withheld").array().$type<SourceExit[]>(),
     fusionTier: text("fusion_tier"),
     fusionLicenses: text("fusion_licenses"),
     cadenceSec: integer("cadence_sec").notNull(),
@@ -96,7 +100,8 @@ export const source = conditionsSchema.table(
     active: boolean("active").notNull().default(true),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
-  () => [
+  (t) => [
+    index("source_withheld_idx").using("gin", t.withheld),
     check("source_access_mode_check", sql.raw(enumCheckSql("access_mode", ACCESS_MODES))),
     check("source_tier_check", sql.raw(enumCheckSql("tier", SOURCE_TIERS))),
   ],

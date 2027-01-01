@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { link, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { withPolledValidity } from "@openconditions/core";
+import {
+  recordWithheld,
+  type SourceExit,
+  withheldFrom,
+  withPolledValidity,
+} from "@openconditions/core";
 import { coreLog, scanLatestObservations, scanRecords } from "@openconditions/core/server";
 import { type RecordClass, type Registry, sha256Hex } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
@@ -82,6 +87,8 @@ interface Withdrawal {
   day: string;
   /** The withheld source. A file that cannot be freed of one goes whole. */
   sourceId?: string;
+  /** Only what this instance worked out of the source's data goes. */
+  derivedOnly?: true;
 }
 
 const dayOf = (at: Date) => at.toISOString().slice(0, 10);
@@ -105,17 +112,29 @@ async function erasuresInForce(sql: Sql, now: string): Promise<Withdrawal[]> {
   return [...inForce].map(([key, day]) => ({ key, day }));
 }
 
-/** The sources whose data was public here and is withheld now, each since its own instant. */
+/**
+ * The sources whose data went into archives here and is withheld from copies
+ * now, each since its own instant; of one withheld from products alone, the
+ * records derived from it.
+ */
 async function sourcesWithdrawn(sql: Sql): Promise<Withdrawal[]> {
-  const rows = await sql<{ id: string; restricted_since: Date }[]>`
-    SELECT id, restricted_since FROM conditions.source
-     WHERE restricted AND restricted_since IS NOT NULL
-       AND effective_reason IN ('terms', 'evidence', 'operator')`;
-  return rows.map(({ id, restricted_since }) => ({
-    key: sha256Hex(`source ${id} ${restricted_since.toISOString()}`),
-    day: dayOf(restricted_since),
-    sourceId: id,
-  }));
+  const copy = sql.unsafe(withheldFrom("s", "copy"));
+  const rows = await sql<{ id: string; since: Date; derived: boolean }[]>`
+    SELECT s.id, NOT (${copy}) AS derived,
+           CASE WHEN ${copy} THEN s.copy_withheld_since ELSE s.effective_since END AS since
+      FROM conditions.source s
+     WHERE s.effective_reason IN ('terms', 'evidence', 'operator')
+       AND (${sql.unsafe(withheldFrom("s", "share_derived"))} OR ${copy})`;
+  return rows.flatMap(({ id, since, derived }) =>
+    since === null
+      ? []
+      : {
+          key: sha256Hex(`${derived ? "derived" : "source"} ${id} ${since.toISOString()}`),
+          day: dayOf(since),
+          sourceId: id,
+          ...(derived ? { derivedOnly: true as const } : {}),
+        },
+  );
 }
 
 /**
@@ -151,9 +170,18 @@ export async function pruneWithdrawnArchives(sql: Sql, dir: string, now: string)
     const due = pending.filter(({ day }) => day >= fileDay);
     if (due.length === 0) continue;
     const erased = new Set(due.flatMap(({ key, sourceId }) => (sourceId ? [] : key)));
-    const withheld = new Set(due.flatMap(({ sourceId }) => sourceId ?? []));
-    const drop = ({ id, sourceId }: ArchiveRowKey) =>
-      withheld.has(sourceId) || (erased.size > 0 && erased.has(sha256Hex(id)));
+    const of = (derivedOnly: boolean) =>
+      new Set(
+        due.flatMap((w) =>
+          w.sourceId && (w.derivedOnly ?? false) === derivedOnly ? w.sourceId : [],
+        ),
+      );
+    const withheld = of(false);
+    const underived = of(true);
+    const drop = ({ id, sourceId, origin }: ArchiveRowKey) =>
+      withheld.has(sourceId) ||
+      (origin === "derived" && underived.has(sourceId)) ||
+      (erased.size > 0 && erased.has(sha256Hex(id)));
     const cls = match[1] as RecordClass;
     const file = path.join(dir, name);
     const alias = path.join(dir, latestArchiveFileName(cls));
@@ -178,7 +206,7 @@ export async function pruneWithdrawnArchives(sql: Sql, dir: string, now: string)
     } catch (err) {
       await rm(temp, { force: true }).catch(() => {});
       coreLog.error(`[archive] failed to take withdrawn records out of ${file}`, err);
-      if (withheld.size === 0) {
+      if (withheld.size === 0 && underived.size === 0) {
         failed = true;
         continue;
       }
@@ -270,7 +298,7 @@ async function putInPlace(
     const [state] = await tx<{ restricted_revision: string }[]>`
       SELECT restricted_revision FROM conditions.instance_state FOR SHARE`;
     if (Number(state?.restricted_revision ?? 0) !== restrictedRevision) {
-      throw new ArchiveOutdated("a source was restricted while the archive was built");
+      throw new ArchiveOutdated("a use was withdrawn while the archive was built");
     }
     for (const cls of ARCHIVE_CLASSES) await rename(files[cls].temp, files[cls].path);
     for (const cls of ARCHIVE_CLASSES) {
@@ -311,7 +339,7 @@ async function sameFile(a: string, b: string): Promise<boolean> {
  * with their SHA-256 as the archive peers fetch (`archive_file`). All four
  * read one repeatable-read snapshot. The writer applies the published view
  * (`publishedRecords`: no peer's copies, on-demand answers, fused rows or
- * restricted sources, nothing tombstoned or out of date, crowd records only once
+ * sources withheld from copies, nothing tombstoned or out of date, crowd records only once
  * corroborated, public licences, reporters stripped, a source's extras only
  * when the source federates them), so the artifact carries what a peer may
  * receive. A polled feed's change-only reading is dated by its source's
@@ -368,14 +396,15 @@ async function buildCurrent(
     try {
       // Read before the sources: a restriction after it is seen at the end.
       const { restrictedRevision } = await readInstanceRevision(sql);
-      const sources = await sql<{ id: string; extras_federate: boolean; restricted: boolean }[]>`
-        SELECT id, extras_federate, restricted FROM conditions.source
-         WHERE extras_federate OR restricted`;
+      const sources = await sql<{ id: string; extras_federate: boolean; withheld: SourceExit[] }[]>`
+        SELECT id, extras_federate, withheld FROM conditions.source
+         WHERE extras_federate OR cardinality(withheld) > 0`;
       const federated = new Set(sources.filter((s) => s.extras_federate).map((s) => s.id));
-      const restricted = new Set(sources.filter((s) => s.restricted).map((s) => s.id));
+      const withheld = new Map(sources.map((s) => [s.id, s.withheld]));
       const opts = {
         federateExtras: (sourceId: string) => federated.has(sourceId),
-        restricted: (sourceId: string) => restricted.has(sourceId),
+        withheld: (sourceId: string, origin: string) =>
+          recordWithheld(withheld.get(sourceId) ?? [], origin, "copy"),
       };
       const files = {} as Record<RecordClass, WrittenArchive>;
       await sql.begin("isolation level repeatable read read only", async (tx) => {

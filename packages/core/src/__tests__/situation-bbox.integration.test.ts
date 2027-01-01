@@ -9,9 +9,9 @@ beforeAll(async () => {
   db = await createTestDatabase();
   await db.sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, operator,
-      license, attribution, restricted, cadence_sec, freshness_window_sec)
+      license, attribution, cadence_sec, freshness_window_sec)
     VALUES ('private', 'roads', 'csv', 'events', 'bulk', 'operator', 'test',
-      'CC0-1.0', 'test', true, 300, 900)`;
+      'CC0-1.0', 'test', 300, 900)`;
   // The last 126 points lie in the small box, including one on each edge.
   await db.sql`
     INSERT INTO conditions.situation (publication_version, selection_version, deadline_version,

@@ -20,6 +20,17 @@ curl -fsS http://127.0.0.1:4100/sources | jq '
 
 Read the linked terms and evidence. Check each use separately, including display, retention, commercial use, redistribution and redistribution of derived results. Treat `unknown`, `NOASSERTION` and missing evidence as unresolved. A feed with no account requirement can still limit reuse. Permission to display a camera location doesn't grant permission to copy its images.
 
+Each use is checked where it is exercised. Denying one takes effect at once:
+
+| Denied use     | What stops                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `display`      | Every read of the source, with operator access too, and everything worked out from it                                           |
+| `redistribute` | Public reads and exports, federation and the nightly archive                                                                    |
+| `derive`       | Fused readings, segment speeds, weekly profiles, free-flow speeds, derived congestion and routing outputs, for the operator too |
+| `retain`       | Raw files, the documents pollers resume from, past states, federation and the nightly archive                                   |
+
+For public products of several sources `derive` also has to be granted on evidence. Commercial use is not checked, because OpenConditions doesn't know who calls it.
+
 Public reads, public exports, federation and the nightly archive exclude restricted sources. The record's own licence and all stated upstream licences must permit redistribution without share-alike terms. [Operator access](api.md#access-and-errors) can return additional records for private use. Recheck permissions before exposing results to other people or using data to calculate routes.
 
 ## Credit what you use

@@ -1,4 +1,4 @@
-import { CONTRIBUTOR_RECEIPT_VERSION, coreLog } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, coreLog, withheldFrom } from "@openconditions/core";
 import type postgres from "postgres";
 import {
   READING_LIFETIME_MIN,
@@ -176,6 +176,7 @@ export async function writeSensorObservations(
       SELECT DISTINCT subject_key, location_hash FROM conditions.sensor_segment
     ), raw AS (
       SELECT l.subject_key, l.source_id, l.series_id, l.property, l.value_num, l.value_text,
+        NOT (${sql.unsafe(withheldFrom("s", "derive"))}) AS derivable,
         (${speedState(sql, at)} = 'fresh' AND f.tombstoned_at IS NULL) AS usable_speed,
         ss.location_hash = md5((l.template->'location')::text) AS same_location,
         (l.reading #>> '{baseline,freeFlow,value}')::double precision AS free_flow,
@@ -210,7 +211,7 @@ export async function writeSensorObservations(
       WHERE m.segment_id = t.segment_id AND l.source_id = t.source))`,
     staged: sql`WITH fresh AS (
       SELECT * FROM raw
-       WHERE same_location AND (usable_speed OR (property='traffic.los'
+       WHERE derivable AND same_location AND (usable_speed OR (property='traffic.los'
          AND at >= ${at}::timestamptz - make_interval(mins => ${READING_LIFETIME_MIN})))
     ), selected AS (
       SELECT fresh.*,
@@ -331,7 +332,7 @@ export interface FuseSegmentSpeedResult {
 /**
  * Choose the highest tier and then the freshest speed for each interval.
  * A declared level of service can override the colour on that interval.
- * Keep permission checks segment-wide: a restricted source can affect
+ * Keep permission checks segment-wide: a withheld source can affect
  * the boundaries even when another source supplies the speed.
  */
 export async function fuseSegmentSpeed(

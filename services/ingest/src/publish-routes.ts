@@ -1,6 +1,8 @@
 import {
   CONTRIBUTOR_RECEIPT_VERSION,
   type Contributor,
+  derivedExit,
+  noneOfWithheld,
   type RoadConditionRoutingEvidence,
   readSegmentConditionRows,
   type Scope,
@@ -11,6 +13,7 @@ import {
   type Catalog,
   type CatalogFeed,
   type EffectiveRights,
+  feedWithheld,
   isPublicLicense,
   missingCredentials,
   resolveAttribution,
@@ -132,11 +135,12 @@ function withinPolicy(rights: RoutingRights | null, policy: StandingPolicy | und
 /**
  * Segment condition rows as `scope` may route on them, with their catalogue
  * routing source, licence link, attribution and rights, those within the
- * policy each source has now (`standings`, read from `conditions.source`). The public scope
- * drops a restricted source's rows (withheld by that policy, or a feed the
- * catalogue schedules, keeps
- * disabled or only discovered), an unscheduled catalogue child's, and rows
- * whose licence is not public; the operator scope keeps every row.
+ * policy each source has now (`standings`, read from `conditions.source`). Binding
+ * an effect to road segments makes a product of it, so either scope drops the
+ * rows of a source that policy does not let be worked into what the scope reads.
+ * The public scope also drops those a feed's own definition withholds (one the
+ * catalogue schedules, keeps disabled or only discovered), an unscheduled
+ * catalogue child's, and rows whose licence is not public.
  */
 function hydrateSegmentRows(
   rows: SegmentConditionRow[],
@@ -151,19 +155,23 @@ function hydrateSegmentRows(
   const unscheduledSourceIds = new Set(
     catalog.discovered.filter((feed) => !feedById.has(feed.id)).map((feed) => feed.id),
   );
-  const restrictedSourceIds = new Set([
-    ...[...standings].filter(([, { restricted }]) => restricted).map(([id]) => id),
-    ...[...catalog.feeds, ...catalog.discovered, ...catalog.disabled]
-      .filter((feed) => feed.restricted)
+  const exit = derivedExit(scope);
+  const withheldSourceIds = new Set(
+    [...standings].filter(([, { withheld }]) => withheld.includes(exit)).map(([id]) => id),
+  );
+  const undeclaredSourceIds = new Set(
+    [...catalog.feeds, ...catalog.discovered, ...catalog.disabled]
+      .filter((feed) => feedWithheld(feed).includes(exit))
       .map((feed) => feed.id),
-  ]);
+  );
   return rows
     .filter((row) => {
+      if (withheldSourceIds.has(row.source_id)) return false;
       if (scope === "operator") return true;
       const license = row.provenance_attribution?.license;
       return (
         !unscheduledSourceIds.has(row.source_id) &&
-        !restrictedSourceIds.has(row.source_id) &&
+        !undeclaredSourceIds.has(row.source_id) &&
         isPublicLicense(license) &&
         isPublicLicense(feedById.get(row.source_id)?.license ?? license)
       );
@@ -617,26 +625,25 @@ export function registerFeedStatusRoute(
  * Records themselves leave through the record API (`api/routes.ts`). Every
  * route here reads in the request's scope.
  *
- * The routing outputs drop, in the public scope, a restricted source's rows
- * and rows whose licence is not public (`hydrateSegmentRows`).
+ * The routing outputs drop a withheld source's rows and, in the public scope,
+ * rows whose licence is not public (`hydrateSegmentRows`).
  *
  * The speed surface (`/segments.geojson`, `/segments/speed.csv`) serves
  * `segment_speed`, a fused product: for a segment with a single contributing
- * source it is effectively that source's own reading. In the public scope a
- * speed any restricted source contributed to (`segment_speed.contributing`,
- * which a propagated estimate inherits from its measurement) is withheld:
+ * source it is effectively that source's own reading. A speed to which a source
+ * contributed that is withheld from the scope's derived products
+ * (`segment_speed.contributing`, which a propagated estimate inherits from its
+ * measurement) is left out:
  * `/segments.geojson` keeps the segment's geometry without speed properties,
- * `/segments/speed.csv` omits the row. A share-alike source is restricted, so
- * captured own/upstream permission IDs must also pass the current reviewed policy.
- * Missing permission evidence fails closed. The operator scope serves every speed.
+ * `/segments/speed.csv` omits the row. In the public scope captured own/upstream permission IDs must also pass the current reviewed policy.
+ * Missing permission evidence fails closed.
  * With `TRAVEL_TIME_ROUTING` the CSV, and only it, also carries speeds derived
  * from travel times, under the same scope rules.
  *
  * `/segments/profiles.json` serves the weekly profiles, each bucket recording
- * the sources it was built from (`segment_profile.contributing`). The public
- * scope omits a segment whose profile any restricted source contributed to, or
- * whose provenance is unrecorded;
- * the operator scope serves every profile.
+ * the sources it was built from (`segment_profile.contributing`). A
+ * segment whose profile a withheld source contributed to is left out, and in
+ * the public scope one whose provenance is unrecorded.
  */
 export function registerPublishRoutes(
   app: FastifyInstance,
@@ -810,14 +817,16 @@ export function registerPublishRoutes(
   // re-deriving a different week start on that side would silently shift
   // every region's rush hour.
   //
-  // In the public scope a stretch is omitted whole when any of its buckets was
-  // built from a restricted source, or from no recorded source: `constrained_kph`
+  // A stretch is omitted whole when any of its buckets was built from a
+  // withheld source, or for the public from no recorded source: `constrained_kph`
   // blends the daytime buckets, so a partial profile would still carry that
   // source's history.
   app.get("/segments/profiles.json", async (req, reply) => {
     const { coverage } = req.query as { coverage?: string };
     if (coverage !== undefined && coverage !== "1")
       return reply.code(400).send({ error: "coverage must be 1" });
+    const scope = scopeOf(req);
+    const allowed = noneOfWithheld("c.contributing", derivedExit(scope));
     // The same acquisition often supplies an entire week. Group identical
     // evidence first so each receipt set is checked once per stretch, while a
     // single withheld bucket still disqualifies the whole public profile.
@@ -837,12 +846,11 @@ export function registerPublishRoutes(
        ), profiles AS (
          SELECT c.*, row_number() OVER stretch AS part,
                 ${
-                  scopeOf(req) === "operator"
-                    ? "true"
+                  scope === "operator"
+                    ? `bool_and(${allowed}) OVER stretch`
                     : `bool_and(verified AND cardinality(contributing)>0
                   AND conditions.flow_public_licenses(permission_licenses)
-                  AND NOT EXISTS (SELECT FROM conditions.source s
-                    WHERE s.restricted AND s.id=ANY(c.contributing))) OVER stretch`
+                  AND ${allowed}) OVER stretch`
                 } AS allowed
          FROM checked c
          WINDOW stretch AS (PARTITION BY segment_id, from_fraction, to_fraction)
@@ -957,8 +965,8 @@ export function registerPublishRoutes(
 
   // Routing feed of the BOUND effects in effect at `at` (default now), one row
   // per effect keyed by directed OSM way spans, for the OpenMapX live traffic
-  // writer. In the public scope a restricted source's rows and rows whose
-  // licence is not public are dropped; the operator scope routes on all. Only
+  // writer. A withheld source's rows are dropped, and in the public scope rows
+  // whose licence is not public. Only
   // `exact`/`likely` bindings are read; see `readSegmentConditionRows` for the
   // span geometry.
   app.get("/segments/conditions.json", async (req, reply) => {

@@ -1,4 +1,5 @@
 import { syncSources } from "@openconditions/storage";
+import { setPermissions } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -263,11 +264,11 @@ describe("a refresh of the segment speeds", () => {
     expect(mixed.operator.filter((line) => line.startsWith("1,"))).toHaveLength(3);
 
     // A restriction withholds its speeds without a row changing.
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'open'`;
+    await setPermissions(sql, "open", { redistribute: "no" });
     const restricted = await refreshAsRebuilt(3);
     expect(restricted.changes).toEqual([]);
     expect(restricted.routing.some((line) => /^[1-4],/.test(line))).toBe(false);
-    await sql`UPDATE conditions.source SET restricted = false WHERE id = 'open'`;
+    await setPermissions(sql, "open");
 
     // The continuing way gets a station, so its measurement takes the estimate's place.
     await read("open", 4, { a: { speed: 50 }, b: { speed: 70 }, d: { speed: 65 } });

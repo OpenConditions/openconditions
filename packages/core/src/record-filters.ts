@@ -1,9 +1,18 @@
+import { noneWithheld, type RecordExit, recordMayTake, type SourceExit } from "./source-exits.js";
+
 /**
- * Who a read is for. The public scope withholds every record of a restricted
- * source (see `conditions.source.restricted`); the operator scope, granted
- * to the instance's operator alone, withholds nothing.
+ * Who a read is for: anyone, or the instance's operator alone, whose
+ * application shows the data to its users. Either leaves out the sources
+ * withheld from it (`conditions.source.withheld`).
  */
 export type Scope = "public" | "operator";
+
+/** What a read of a source's own records is to that source. */
+export const readExit = (scope: Scope): RecordExit => (scope === "operator" ? "read" : "share");
+
+/** What a read of a product sources were worked into is to each of them. */
+export const derivedExit = (scope: Scope): SourceExit =>
+  scope === "operator" ? "derive" : "share_derived";
 
 /** Filters every record collection takes, on a class table's promoted kernel columns. */
 export interface RecordFilters {
@@ -33,16 +42,16 @@ export function hasOnlySourceFilter(f: RecordFilters): boolean {
 
 /**
  * The WHERE clauses `scope` adds over the table aliased `t`, which has a
- * `source_id`: none for the operator, and for the public no record of a
- * restricted source. A source the catalogue does not know (a peer's, the
- * crowd's) is not restricted.
+ * `source_id`: nothing of a source withheld from it. A source the
+ * catalogue does not know (a peer's, the crowd's) is not withheld.
  */
 export function scopeClauses(t: string, scope: Scope): string[] {
-  if (scope === "operator") return [];
-  return [
-    `NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                  WHERE scope_source.id = ${t}.source_id AND scope_source.restricted)`,
-  ];
+  return [noneWithheld(`${t}.source_id`, readExit(scope))];
+}
+
+/** {@link scopeClauses} over a class table, whose records can be derived ones. */
+export function recordScopeClauses(t: string, scope: Scope): string[] {
+  return [recordMayTake(t, readExit(scope))];
 }
 
 /**
@@ -54,7 +63,7 @@ export function recordFilterClauses(
   f: RecordFilters,
   p: (value: unknown) => string,
 ): string[] {
-  const clauses = scopeClauses(t, f.scope);
+  const clauses = recordScopeClauses(t, f.scope);
   if (f.bbox) clauses.push(inBox(`${t}.geom`, f.bbox, p));
   if (f.kinds?.length) clauses.push(`${t}.kind = ANY(${p([...f.kinds])}::text[])`);
   if (f.types?.length) clauses.push(`${t}.type = ANY(${p([...f.types])}::text[])`);

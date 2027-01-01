@@ -12,6 +12,7 @@ import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
 import { pageOverBoth, receivedRelation } from "./received.js";
 import { binder, inBox, type Scope, scopeClauses } from "./record-filters.js";
+import { noneWithheld } from "./source-exits.js";
 import { validWhilePolled, withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;
@@ -208,7 +209,7 @@ async function receivedReadingPage(
   if (q.cursor !== undefined) clauses.push(`l.ref > ${p(q.cursor)}::bigint`);
   const rows = await db.execute<{ ref: string; record: Rec }[]>(
     `SELECT l.ref::text AS ref, l.record FROM ${receivedRelation.observation("$1")} l
-      WHERE ${clauses.length === 0 ? "true" : clauses.join(" AND ")}
+      WHERE ${clauses.join(" AND ")}
       ORDER BY l.ref LIMIT ${p(q.limit + 1)}`,
     params,
   );
@@ -554,7 +555,8 @@ const iso = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOS
  * rollup page's the last period's start. A fused row keeps no history, so it
  * is never a series here. A polled feed's raw reading of a change-only
  * property is valid until the next change of its series, the one in effect
- * as long as its source's polling gives it (`withPolledValidity`).
+ * as long as its source's polling gives it (`withPolledValidity`). A source
+ * whose data may not be kept has no history to read.
  */
 export async function readSeries(
   db: QueryRunner,
@@ -572,9 +574,7 @@ export async function readSeries(
        FROM conditions.observation_latest l
       WHERE l.subject_key = $1 AND l.property = $2 AND l.qualifier_key = $3
         AND l.source_id <> ALL($4::text[]) AND ($5::text IS NULL OR l.source_id = $5)
-        ${scopeClauses("l", selector.scope)
-          .map((c) => `AND ${c}`)
-          .join(" ")}
+        AND ${[...scopeClauses("l", selector.scope), noneWithheld("l.source_id", "keep")].join(" AND ")}
       ORDER BY l.source_id`,
     [
       selector.subjectKey,
@@ -589,7 +589,8 @@ export async function readSeries(
     const [received] = await db.execute<{ one: number }[]>(
       `SELECT 1 AS one FROM ${receivedRelation.observation("$1")} l
         WHERE l.subject_key = $2 AND l.property = $3 AND l.qualifier_key = $4
-          AND ($5::text IS NULL OR l.source_id = $5) LIMIT 1`,
+          AND ($5::text IS NULL OR l.source_id = $5)
+          AND ${scopeClauses("l", selector.scope).join(" AND ")} LIMIT 1`,
       [
         (q.now ?? new Date()).toISOString(),
         selector.subjectKey,

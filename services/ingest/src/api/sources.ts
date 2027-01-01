@@ -82,7 +82,7 @@ function imageHostsOf(feed: CatalogFeed): string[] | undefined {
  * the definition can grant more than the instance may still do with what it
  * holds, and an operator can have denied a use since the service started.
  */
-type Standings = ReadonlyMap<string, Pick<SourceStanding, "policy" | "restricted">>;
+type Standings = ReadonlyMap<string, Pick<SourceStanding, "policy" | "withheld">>;
 
 function sourceOf(definition: CatalogFeed, at: Date, standings: Standings): Source {
   const standing = standings.get(definition.id);
@@ -93,7 +93,7 @@ function sourceOf(definition: CatalogFeed, at: Date, standings: Standings): Sour
           ...definition,
           rights: policyRights(standing.policy),
           permissions: standing.policy.permissions,
-          restricted: standing.restricted,
+          restricted: standing.withheld.includes("share"),
         };
   const imageHosts = imageHostsOf(feed);
   const terms = {

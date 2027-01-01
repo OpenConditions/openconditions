@@ -1,3 +1,4 @@
+import { withheldFrom } from "@openconditions/core";
 import { REVISIONED_CLASSES, type RevisionedClass } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
@@ -82,16 +83,16 @@ async function journalPage(
 }
 
 /**
- * Brings what is published of each source up to its current `restricted`
- * flag. A source is reconciled when its flag differs from the one its
- * publication reflects (`source_publication.restricted`), because a catalogue
- * sync flipped it or an earlier reconcile did not finish, or when an earlier
+ * Brings what is published of each source up to whether it is withheld from
+ * copies now. A source is reconciled when that differs from what its
+ * publication reflects (`source_publication.withheld`), because a policy
+ * change flipped it or an earlier reconcile did not finish, or when an earlier
  * reconcile journalled part of its records (`pending`): even if a flip back
  * since made the two agree again, those records are brought to the flag.
  * Toward the flag:
- *  - turned restricted, a delete is journalled for each record a peer may
+ *  - withheld, a delete is journalled for each record a peer may
  *    hold, so subscribers end their copies;
- *  - turned public, a create is journalled for each live record of the
+ *  - open again, a create is journalled for each live record of the
  *    classes that have events.
  * Either way the source takes a version no earlier one can be compared with
  * ({@link SourcePublication.reset}): who may see its rows and readings changed
@@ -111,11 +112,12 @@ export async function reconcileFederation(
   opts: FederationReconcileOptions = {},
 ): Promise<FederationReconcileCounts> {
   const size = maintenanceBatchSize(opts.batchSize);
-  const flips = await sql<{ id: string; restricted: boolean }[]>`
-    SELECT s.id, s.restricted
+  const copyWithheld = sql.unsafe(withheldFrom("s", "copy"));
+  const flips = await sql<{ id: string; withheld: boolean }[]>`
+    SELECT s.id, ${copyWithheld} AS withheld
       FROM conditions.source s
       JOIN conditions.source_publication p ON p.source_id = s.id
-     WHERE p.restricted <> s.restricted OR p.pending
+     WHERE p.withheld <> (${copyWithheld}) OR p.pending
      ORDER BY s.id`;
   const counts: FederationReconcileCounts = {
     sources: flips.map((f) => f.id),
@@ -123,7 +125,7 @@ export async function reconcileFederation(
     settled: [],
   };
   opts.onStart?.({ sources: counts.sources });
-  for (const { id, restricted } of flips) {
+  for (const { id, withheld } of flips) {
     let first = true;
     for (const cls of REVISIONED_CLASSES) {
       let after: number | undefined = 0;
@@ -136,12 +138,12 @@ export async function reconcileFederation(
             await publication.tx`
               UPDATE conditions.source_publication SET pending = true WHERE source_id = ${id}`;
           }
-          const mode = restricted ? "retract" : "publish";
+          const mode = withheld ? "retract" : "publish";
           const done = await journalPage(publication, id, cls, mode, from, size);
           if (done.next === undefined && cls === REVISIONED_CLASSES.at(-1)) {
             await publication.tx`
               UPDATE conditions.source_publication
-                 SET restricted = ${restricted}, pending = false WHERE source_id = ${id}`;
+                 SET withheld = ${withheld}, pending = false WHERE source_id = ${id}`;
             counts.settled.push(id);
           }
           return done;

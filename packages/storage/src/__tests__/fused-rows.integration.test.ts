@@ -553,18 +553,18 @@ describe("a restricted flip at boot", () => {
   ];
   const basisOf = async (id: string) => {
     const [row] = await sql`
-      SELECT fusion_restricted, fusion_tier FROM conditions.source WHERE id = ${id}`;
+      SELECT fusion_withheld, fusion_tier FROM conditions.source WHERE id = ${id}`;
     return row;
   };
 
   test("a source never refreshed is refreshed once, then settled", async () => {
     await syncSources(sql, baseline());
-    expect(await basisOf(RESTRICTED)).toEqual({ fusion_restricted: null, fusion_tier: null });
+    expect(await basisOf(RESTRICTED)).toEqual({ fusion_withheld: null, fusion_tier: null });
     const first = await refreshOutdated();
     expect(first.sources).toEqual([RELAY, RESTRICTED, PUBLIC].sort());
     expect(first.settled).toEqual(first.sources);
     expect(await basisOf(RESTRICTED)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
     expect((await fusedOf("e5")).map((r) => r.source_id)).toEqual([
@@ -644,7 +644,7 @@ describe("a restricted flip at boot", () => {
     expect(counts.sources).toEqual([RESTRICTED]);
     expect(counts).toMatchObject({ settled: [RESTRICTED], features: 1, total: 1 });
     expect(await basisOf(RESTRICTED)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "aggregator",
     });
   });
@@ -652,7 +652,7 @@ describe("a restricted flip at boot", () => {
   test("a refresh stopped part-way resumes on the next boot", async () => {
     await boot(aggregator());
     expect(await basisOf(RESTRICTED)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "aggregator",
     });
     const stop = new AbortController();
@@ -674,7 +674,7 @@ describe("a restricted flip at boot", () => {
     // The register's other station is not yet refreshed: it stays outdated.
     expect(counts.settled).not.toContain(PUBLIC);
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: false,
+      fusion_withheld: [],
       fusion_tier: "authoritative",
     });
 
@@ -683,7 +683,7 @@ describe("a restricted flip at boot", () => {
     expect(resumed.settled).toEqual(resumed.sources);
     expect(resumed).toMatchObject({ features: 2, total: 2 });
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
     const e5 = await fusedOf("e5");
@@ -694,7 +694,7 @@ describe("a restricted flip at boot", () => {
   test("a refresh that fails part-way resumes on the next boot", async () => {
     await boot(restrictedRegister());
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
     const sources = baseline();
@@ -712,7 +712,7 @@ describe("a restricted flip at boot", () => {
     expect(committed).toEqual([1]);
     // The failed batch rolled back with the register's basis.
     expect(await basisOf(PUBLIC)).toEqual({
-      fusion_restricted: true,
+      fusion_withheld: ["share", "copy", "share_derived"],
       fusion_tier: "authoritative",
     });
 

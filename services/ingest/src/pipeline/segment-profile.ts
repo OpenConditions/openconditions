@@ -1,4 +1,4 @@
-import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, noneWithheld } from "@openconditions/core";
 import { histogramPercentileKph, rollupRetentionDaysFromEnv } from "@openconditions/storage";
 import type postgres from "postgres";
 import { loadOsmRegions, type OsmRegion } from "./osm-import.js";
@@ -41,7 +41,8 @@ function regionTzCase(sql: Sql, regions: OsmRegion[]) {
  *
  * Each bucket records the distinct sources whose readings fed its median
  * (`contributing`, the rollup series' source ids), so the public export can
- * withhold a profile a restricted source helped shape.
+ * withhold a profile shaped by a source whose products may not be passed on. A
+ * source whose data may not be worked into products feeds none.
  *
  * The median comes off each hour's merged histogram rather than a sort over raw
  * readings — raw speed history only keeps a few days, so this window exists
@@ -79,6 +80,7 @@ export async function deriveSegmentProfiles(
       FROM conditions.observation_rollup_hourly h
       JOIN conditions.observation_latest l ON l.series_id = h.series_id
         AND l.property = 'traffic.speed' AND l.component_key IS NULL
+        AND ${sql.unsafe(noneWithheld("l.source_id", "derive"))}
         -- A move within an hour leaves an inseparable histogram. Drop the whole hour.
         AND (l.location_changed_at IS NULL OR h.hour_utc >= l.location_changed_at)
       -- A counter measures a point. Only links supply a travel speed.

@@ -1,7 +1,7 @@
 import { FUSED_SOURCE_IDS } from "@openconditions/model";
 import type { QueryRunner } from "./query-runner.js";
 import { ownOriginClause, receivedRelation } from "./received.js";
-import { type Scope, scopeClauses } from "./record-filters.js";
+import { recordScopeClauses, type Scope, scopeClauses } from "./record-filters.js";
 
 /** What one country, subdivision, class, kind (or property) and access mode holds now. */
 export interface CoverageRow {
@@ -29,8 +29,8 @@ const iso = (v: unknown) =>
  * Live record counts per country, subdivision, record class, kind and access
  * mode, and live series per property, with the sources behind them and how
  * fresh those sources are, as of `at` (default now), as `scope` may see
- * them: the public scope counts no record of a restricted source and names
- * none. A record counts while it is not tombstoned and not past its expiry,
+ * them: no record of a source withheld from it is counted and no such source
+ * named. A record counts while it is not tombstoned and not past its expiry,
  * as a reading does. A reading has no country of its own: it counts
  * under its source's catalogue country (none for crowd readings, nor for one
  * a peer sent). What peers sent counts beside this instance's own and says
@@ -46,9 +46,9 @@ export async function readCoverage(
       `${t}.tombstoned_at IS NULL`,
       `(${t}.expires_at IS NULL OR ${t}.expires_at > $1::timestamptz)`,
       ownOriginClause(t),
-      ...scopeClauses(t, opts.scope),
+      ...recordScopeClauses(t, opts.scope),
     ].join(" AND ");
-  const received = (t: string) => ["true", ...scopeClauses(t, opts.scope)].join(" AND ");
+  const received = recordScopeClauses("r", opts.scope).join(" AND ");
   const currentReadings = [
     "l.source_id <> ALL($2::text[])",
     "(l.expires_at IS NULL OR l.expires_at > $1::timestamptz)",
@@ -82,10 +82,11 @@ export async function readCoverage(
              SELECT r.record #>> '{location,admin,country}',
                     r.record #>> '{location,admin,subdivision}', r.class, r.kind, NULL, 'bulk',
                     r.source_id, NULL
-               FROM conditions.peer_records($1::timestamptz) r WHERE ${received("r")}
+               FROM conditions.peer_records($1::timestamptz) r WHERE ${received}
              UNION ALL
              SELECT NULL, NULL, 'observation', 'observation', l.property, 'bulk', l.source_id, NULL
-               FROM ${receivedRelation.observation("$1")} l WHERE ${received("l")}) c
+               FROM ${receivedRelation.observation("$1")} l
+              WHERE ${scopeClauses("l", opts.scope).join(" AND ")}) c
        LEFT JOIN conditions.source_status ss ON ss.source = c.polled
       GROUP BY c.country, c.subdivision, c.class, c.kind, c.property, c.access_mode
       ORDER BY c.country NULLS LAST, c.subdivision NULLS FIRST, c.class, c.kind,

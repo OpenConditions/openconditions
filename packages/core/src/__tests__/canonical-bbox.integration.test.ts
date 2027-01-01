@@ -47,9 +47,9 @@ beforeAll(async () => {
   // the box, one restricted member and two matching members.
   await sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, operator,
-      license, attribution, restricted, cadence_sec, freshness_window_sec)
+      license, attribution, cadence_sec, freshness_window_sec)
     VALUES ('private', 'charging', 'csv', 'sites', 'bulk', 'operator', 'test', 'test', 'test',
-            true, 300, 900)`;
+            300, 900)`;
   await sql`UPDATE conditions.feature SET source_id = 'private'
              WHERE id IN ('oc:feature:de-register:59992', 'oc:feature:de-register:59996')`;
   await sql`UPDATE conditions.feature SET expires_at = '2026-01-01T00:00:00Z'

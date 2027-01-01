@@ -118,13 +118,15 @@ describe("syncSources", () => {
 
   it("syncSources stores whether a source is restricted", async () => {
     await syncSources(sql, [ndw, { ...longdo, license: "NOASSERTION", restricted: true }]);
-    const rows = await sql`SELECT id, restricted FROM conditions.source ORDER BY id`;
+    const rows =
+      await sql`SELECT id, withheld @> '{share}' AS restricted FROM conditions.source ORDER BY id`;
     expect(rows).toEqual([
       { id: "nl-ndw-events", restricted: false },
       { id: "th-longdo-events", restricted: true },
     ]);
     await syncSources(sql, [ndw, longdo]);
-    const [row] = await sql`SELECT restricted FROM conditions.source WHERE id = ${longdo.id}`;
+    const [row] =
+      await sql`SELECT withheld @> '{share}' AS restricted FROM conditions.source WHERE id = ${longdo.id}`;
     expect(row).toEqual({ restricted: false });
   });
 
@@ -136,7 +138,7 @@ describe("syncSources", () => {
       VALUES (${ndw.id}, 'h', 'u', 1, 1, now(), now(), 'hot', 'k')`;
     const standing = async () => {
       const [row] = await sql`
-        SELECT restricted, restricted_since IS NOT NULL AS dated, effective_reason AS reason,
+        SELECT withheld @> '{share}' AS restricted, copy_withheld_since IS NOT NULL AS dated, effective_reason AS reason,
                effective_policy->'hold'->'uses' AS held
           FROM conditions.source WHERE id = ${ndw.id}`;
       return row;
@@ -159,26 +161,26 @@ describe("syncSources", () => {
   it("leaves the basis a source's fusions were refreshed under alone", async () => {
     await syncSources(sql, [ndw, longdo]);
     await sql`
-      UPDATE conditions.source SET fusion_restricted = false, fusion_tier = 'authoritative'
+      UPDATE conditions.source SET fusion_withheld = '{}', fusion_tier = 'authoritative'
        WHERE id = ${ndw.id}`;
     const fresh = { ...ndw, id: "nl-ndw-flow", product: "flow" };
     await syncSources(sql, [{ ...ndw, restricted: true, tier: "operator" }, longdo, fresh]);
     const rows = await sql`
-      SELECT id, restricted, tier, fusion_restricted, fusion_tier FROM conditions.source
+      SELECT id, withheld @> '{share}' AS restricted, tier, fusion_withheld, fusion_tier FROM conditions.source
        WHERE id IN (${ndw.id}, ${fresh.id}) ORDER BY id`;
     expect(rows).toEqual([
       {
         id: ndw.id,
         restricted: true,
         tier: "operator",
-        fusion_restricted: false,
+        fusion_withheld: [],
         fusion_tier: "authoritative",
       },
       {
         id: fresh.id,
         restricted: false,
         tier: "authoritative",
-        fusion_restricted: null,
+        fusion_withheld: null,
         fusion_tier: null,
       },
     ]);

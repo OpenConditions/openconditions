@@ -1,5 +1,5 @@
 import { FUSED_PUBLIC_SOURCE_ID, FUSED_SOURCE_ID, isFusedSourceId } from "@openconditions/model";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { createTestDatabase, storedPolicy, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type LatestReading, latestOfFeatures, offersOfFeatures } from "../feature-expand.js";
@@ -148,9 +148,9 @@ beforeAll(async () => {
     await sql`
       INSERT INTO conditions.source
         (id, domain, format, product, access_mode, tier, operator, license, attribution,
-         restricted, cadence_sec, freshness_window_sec)
+         effective_policy, cadence_sec, freshness_window_sec)
       VALUES (${id}, 'fuel', 'test', 'fuel', 'bulk', 'authoritative', ${id}, 'CC-BY-4.0', ${id},
-              ${restricted}, 300, 900)`;
+              ${sql.json(storedPolicy({ redistribute: restricted ? "no" : "yes" }))}, 300, 900)`;
   }
   await sql`
     INSERT INTO conditions.feature_canonical

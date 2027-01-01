@@ -10,9 +10,9 @@ beforeAll(async () => {
   db = await createTestDatabase();
   await db.sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
-      operator, license, attribution, restricted, cadence_sec, freshness_window_sec)
+      operator, license, attribution, cadence_sec, freshness_window_sec)
     VALUES ('private', 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0',
-            'Demo', true, 300, 900)`;
+            'Demo', 300, 900)`;
   await db.sql`
     INSERT INTO conditions.feature (publication_version, selection_version, deadline_version,
         id, record, canonical_id, kind, domain, temporality,

@@ -1,3 +1,4 @@
+import { type SourceExit, withheldFrom } from "@openconditions/core";
 import {
   type ConfirmedScope,
   REVISIONED_CLASSES,
@@ -29,7 +30,7 @@ interface SourceState {
   taken: boolean;
   /** Events written so far. */
   events: number;
-  restricted: boolean;
+  withheld: readonly SourceExit[];
   federateExtras: boolean;
   captured: readonly RevisionedClass[];
   eventsSince: Record<string, number>;
@@ -94,14 +95,14 @@ export class SourcePublication {
       {
         version: string;
         events_since: Record<string, number>;
-        restricted: boolean;
+        withheld: SourceExit[];
         extras_federate: boolean;
         captured: RevisionedClass[];
       }[]
     >`
       SELECT COALESCE(p.version, 0) + 1 AS version,
              COALESCE(p.events_since, '{}'::jsonb) AS events_since,
-             COALESCE(s.restricted, false) AS restricted,
+             COALESCE(s.withheld, '{}') AS withheld,
              COALESCE(s.extras_federate, false) AS extras_federate,
              ARRAY(SELECT e.record_class FROM conditions.event_publication e) AS captured
         FROM (SELECT ${sourceId}::text AS id) q
@@ -112,7 +113,7 @@ export class SourcePublication {
       version: Number(row.version),
       taken: false,
       events: 0,
-      restricted: row.restricted,
+      withheld: row.withheld,
       federateExtras: row.extras_federate,
       captured: row.captured,
       eventsSince: row.events_since,
@@ -127,8 +128,8 @@ export class SourcePublication {
       state.captured.map((cls) => [cls, state.eventsSince[cls] ?? state.version]),
     );
     const taken = await this.tx`
-      INSERT INTO conditions.source_publication AS p (source_id, version, restricted, events_since)
-      VALUES (${sourceId}, ${state.version}, ${state.restricted}, ${this.tx.json(since)})
+      INSERT INTO conditions.source_publication AS p (source_id, version, withheld, events_since)
+      VALUES (${sourceId}, ${state.version}, ${state.withheld.includes("copy")}, ${this.tx.json(since)})
       ON CONFLICT (source_id) DO UPDATE
         SET version = excluded.version, events_since = excluded.events_since
         WHERE p.version = excluded.version - 1`;
@@ -199,7 +200,7 @@ export class SourcePublication {
   /**
    * Journals the end of records of the source whose rights are gone, to those
    * who may still hold a copy: a delete is told though the record had ended,
-   * or its source is restricted now. A record nobody ever held has none. An
+   * or its source is withheld now. A record nobody ever held has none. An
    * erased record also loses its earlier events.
    */
   async retract(
@@ -219,7 +220,8 @@ export class SourcePublication {
              LEFT JOIN conditions.source s ON s.id = g.source_id
             WHERE g.source_id = r.source_id
               AND COALESCE(g.closed_at, 'infinity') >= r.created_at
-              AND (s.restricted IS NOT TRUE OR r.created_at <= s.restricted_since))`
+              AND ((${withheldFrom("s", "copy")}) IS NOT TRUE
+                OR r.created_at <= s.copy_withheld_since))`
       : "";
     const rows = await this.tx.unsafe<{ id: string }[]>(
       `SELECT r.id FROM conditions.${cls} r

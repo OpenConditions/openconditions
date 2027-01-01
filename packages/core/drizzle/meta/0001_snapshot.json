@@ -1,6 +1,6 @@
 {
-  "id": "0b38900c-ed07-4081-ad4f-ff4e7db6d200",
-  "prevId": "ba1048ac-27c4-49b8-ba24-c1d1f1af8d14",
+  "id": "cae7971e-561f-4eec-be99-d644214057cf",
+  "prevId": "b175606e-5451-4c05-8956-f0cfc3a8128a",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3422,8 +3422,8 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "restricted": {
-          "name": "restricted",
+        "withheld": {
+          "name": "withheld",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -9564,22 +9564,25 @@
           "notNull": true,
           "default": "now()"
         },
-        "restricted": {
-          "name": "restricted",
-          "type": "boolean",
+        "withheld": {
+          "name": "withheld",
+          "type": "text[]",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "generated": {
+            "type": "stored",
+            "as": "array_remove(ARRAY[CASE WHEN \"effective_policy\" #>> '{permissions,display}' = 'no' THEN 'read' END, CASE WHEN \"effective_policy\" #>> '{permissions,display}' = 'no' OR \"effective_policy\" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR \"effective_policy\" #>> '{duties,shareAlike}' = 'true' THEN 'share' END, CASE WHEN \"effective_policy\" #>> '{permissions,display}' = 'no' OR \"effective_policy\" #>> '{permissions,retain}' = 'no' OR \"effective_policy\" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR \"effective_policy\" #>> '{duties,shareAlike}' = 'true' THEN 'copy' END, CASE WHEN \"effective_policy\" #>> '{permissions,display}' = 'no' OR \"effective_policy\" #>> '{permissions,derive}' = 'no' THEN 'derive' END, CASE WHEN \"effective_policy\" #>> '{permissions,display}' = 'no' OR \"effective_policy\" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR \"effective_policy\" #>> '{permissions,derive}' IS DISTINCT FROM 'yes' OR \"effective_policy\" #>> '{duties,shareAlike}' = 'true' THEN 'share_derived' END, CASE WHEN \"effective_policy\" #>> '{permissions,retain}' = 'no' THEN 'keep' END]::text[], NULL)"
+          }
         },
-        "restricted_since": {
-          "name": "restricted_since",
+        "copy_withheld_since": {
+          "name": "copy_withheld_since",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
-        "fusion_restricted": {
-          "name": "fusion_restricted",
-          "type": "boolean",
+        "fusion_withheld": {
+          "name": "fusion_withheld",
+          "type": "text[]",
           "primaryKey": false,
           "notNull": false
         },
@@ -9666,7 +9669,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "source_withheld_idx": {
+          "name": "source_withheld_idx",
+          "columns": [
+            {
+              "expression": "withheld",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gin",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

@@ -77,7 +77,7 @@ async function receivedFeaturePage(
   if (q.cursor !== undefined) clauses.push(`f.id > ${p(q.cursor)}`);
   const rows = await db.execute<{ id: string; record: Rec }[]>(
     `SELECT f.id, f.record FROM ${relation} f
-      WHERE ${clauses.length === 0 ? "true" : clauses.join(" AND ")}
+      WHERE ${clauses.join(" AND ")}
       ORDER BY f.id LIMIT ${p(q.limit + 1)}`,
     params,
   );

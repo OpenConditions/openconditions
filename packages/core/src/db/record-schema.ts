@@ -102,7 +102,7 @@ function kernelColumns() {
     tombstonedAt: tstz("tombstoned_at"),
     /**
      * When this instance first stored the record, by the database clock that
-     * also stamps a source's `restricted_since`; never rewritten.
+     * also stamps a source's `copy_withheld_since`; never rewritten.
      */
     createdAt: tstz("created_at").notNull().defaultNow(),
     ...publicationColumns(),

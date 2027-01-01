@@ -10,7 +10,7 @@ import type {
   SkipCounts,
   StatusOutput,
 } from "@openconditions/ingest-framework";
-import { resolveAttribution, skippedRecords } from "@openconditions/ingest-framework";
+import { feedWithheld, resolveAttribution, skippedRecords } from "@openconditions/ingest-framework";
 import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
 import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
 import { WorkSuperseded } from "../authority/permit.js";
@@ -350,6 +350,14 @@ async function finishEventPoll(
   };
 }
 
+/** A flow reader's output without the situations it worked out from the readings. */
+const withoutDerived = (parse: FlowOutput): FlowOutput => ({
+  ...parse,
+  situations: parse.situations.filter(
+    (s) => (s["provenance"] as { origin?: string } | undefined)?.origin !== "derived",
+  ),
+});
+
 /**
  * The last stages of a flow feed's poll: apply the stored free-flow
  * baselines, stamp the catalogue's rights, write the measurement sites, their
@@ -372,15 +380,18 @@ async function finishFlowPoll(
   }
   const { completeness, update } = slotFacts(slot);
   const { src, deps } = poll;
-  let output = parse;
+  // Congestion and a level of service worked out from a speed are products of
+  // the source's data: one whose data may not be worked into any has none.
+  const derives = !feedWithheld(src).includes("derive");
+  let output = derives ? parse : withoutDerived(parse);
   // Best-effort: a baseline-load failure must never throw away a good fetch —
   // fall back to the unenriched readings rather than reverting the feed. The
   // poll then cannot tell a cleared queue from an unknown one, so it keeps the
   // congestion it derived last instead of withdrawing it.
   let baselinesLoaded = true;
   try {
-    const baselines = await loadBaselineMap(deps.sql, src.id);
-    if (baselines.size > 0) {
+    const baselines = derives ? await loadBaselineMap(deps.sql, src.id) : undefined;
+    if (baselines !== undefined && baselines.size > 0) {
       const attribution = resolveAttribution(src.attribution, new Date(poll.attempt.at));
       output = enrichReadings(output, baselines, {
         source: { ...src, attribution },

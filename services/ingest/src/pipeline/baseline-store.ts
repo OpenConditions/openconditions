@@ -1,4 +1,4 @@
-import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, withheldFrom } from "@openconditions/core";
 import { type Attribution, type MergedSource, publicAttributionOf } from "@openconditions/model";
 import type { FlowBaseline } from "@openconditions/road-network";
 import type postgres from "postgres";
@@ -45,7 +45,8 @@ export async function loadBaselineMap(
         AND conditions.flow_public_licenses(permission_licenses)
         AND conditions.flow_receipt_permissions(contributor_receipt_ids,lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) IS NOT NULL
         AND contributing = ARRAY[b.source]
-        AND NOT EXISTS(SELECT 1 FROM unnest(contributing) ids LEFT JOIN conditions.source s ON s.id=ids WHERE s.id IS NULL OR s.restricted)))
+        AND NOT EXISTS(SELECT 1 FROM unnest(contributing) ids LEFT JOIN conditions.source s ON s.id=ids WHERE s.id IS NULL
+          OR ${sql.unsafe(withheldFrom("s", "share_derived"))})))
     ORDER BY subject_key, (CASE method WHEN 'native' THEN 0 WHEN 'derived' THEN 1 ELSE 2 END)`;
   return new Map(
     rows.map((r) => {

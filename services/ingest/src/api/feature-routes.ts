@@ -128,8 +128,8 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    */
   async function readFeature(id: string, scope: Scope, at: Date) {
     const own = await readCanonical(sql, id);
-    // A withheld member is not even read: a restricted source's in the public
-    // scope, and in either one whose source is read from a peer.
+    // A withheld member is not even read: one of a source withheld from the
+    // scope, or whose source is read from a peer.
     const withheld = await withheldFeatures(own?.memberIds ?? [], scope);
     const visible = own?.memberIds.filter((m) => !withheld.has(m)) ?? [];
     const sent = visible.length > 0 ? undefined : await readReceivedRecord(db, "feature", id, at);

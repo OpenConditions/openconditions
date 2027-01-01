@@ -1,7 +1,11 @@
 import { type Catalog, effectiveRights } from "@openconditions/ingest-framework";
 import { RESOLVER_VERSION } from "@openconditions/road-network";
 import { syncSources } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -129,7 +133,7 @@ beforeAll(async () => {
     source(SEG_STORED_RESTRICTED, true),
   ]);
   await writeFacilities(sql);
-  await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+  await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
 
   await writeSituations(sql, PUBLIC_SOURCE, [licensed(PUBLIC_SOURCE, "open", "DL-DE-BY-2.0")]);
   await writeSituations(sql, RESTRICTED_SOURCE, [

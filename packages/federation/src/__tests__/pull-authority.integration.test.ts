@@ -5,6 +5,7 @@ import {
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
+import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../index.js";
@@ -368,8 +369,7 @@ describe("the grant", () => {
       {
         ...racing,
         now: () => {
-          raced ??=
-            a.sql`UPDATE conditions.source SET restricted = true, restricted_since = now() WHERE id = ${EVENTS}`.execute();
+          raced ??= setPermissions(a.sql, EVENTS, { redistribute: "no" });
           return clock.now;
         },
       },

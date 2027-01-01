@@ -89,7 +89,7 @@ it("keeps a paused feed's records, and applies a restriction that comes with its
   );
   const [row] = await sql<
     { active: boolean; restricted: boolean; rights: { redistribution: boolean } }[]
-  >`SELECT active, restricted, rights FROM conditions.source WHERE id = ${FEED}`;
+  >`SELECT active, withheld @> '{share}' AS restricted, rights FROM conditions.source WHERE id = ${FEED}`;
   expect(row).toMatchObject({ active: false, restricted: true, rights: { redistribution: false } });
   // Before the repair ran: withheld from the public and from peers, kept for the operator.
   expect([await served(), await served(operator)]).toEqual([0, 1]);

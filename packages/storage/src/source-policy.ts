@@ -1,16 +1,13 @@
-import {
-  type PolicyTransition,
-  type StandingPolicy,
-  withholdsFromPublic,
-} from "@openconditions/ingest-framework";
+import { type SourceExit, withheldExits, withheldFrom } from "@openconditions/core";
+import type { PolicyTransition, StandingPolicy } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import type { Sql } from "./bulk.js";
 
 /** A source's policy in force and when what it allows last changed. */
 export interface SourceStanding {
   policy: StandingPolicy;
-  /** Withheld from the public scope: what every SQL read goes by. */
-  restricted: boolean;
+  /** The exits that policy closes to the source's data: what every SQL read goes by. */
+  withheld: readonly SourceExit[];
   since: Date;
 }
 
@@ -25,9 +22,9 @@ export async function readSourceStandings(
       effective_policy: Omit<StandingPolicy, "reason">;
       effective_reason: StandingPolicy["reason"];
       effective_since: Date;
-      restricted: boolean;
+      withheld: SourceExit[];
     }[]
-  >`SELECT id, effective_policy, effective_reason, effective_since, restricted
+  >`SELECT id, effective_policy, effective_reason, effective_since, withheld
       FROM conditions.source
      ${ids === undefined ? sql`` : sql`WHERE id = ANY(${[...ids]}::text[])`}`;
   return new Map(
@@ -35,7 +32,7 @@ export async function readSourceStandings(
       r.id,
       {
         policy: { ...r.effective_policy, reason: r.effective_reason },
-        restricted: r.restricted,
+        withheld: r.withheld,
         since: r.effective_since,
       },
     ]),
@@ -72,8 +69,8 @@ export async function sourceDescendants(sql: Sql, ids: readonly string[]): Promi
  * Puts the policies `transitions` came to in force, in the caller's
  * transaction: every read that commits after it sees them. A source that takes
  * a use away also withdraws the archive a peer fetches, which may hold its
- * records; the queued changes of a source now withheld stay in the outbox,
- * where every reader leaves them out. Takes no source's writer lock, so a
+ * records; the queued changes of a source now withheld from copies stay in the
+ * outbox, where every reader leaves them out. Takes no source's writer lock, so a
  * restriction never waits for a publication.
  */
 export async function applySourcePolicies(
@@ -84,33 +81,33 @@ export async function applySourcePolicies(
   const rows = [...transitions]
     .map(([id, { policy, changed }]) => {
       const { reason, ...stored } = policy;
-      return { id, policy: stored, reason, changed, restricted: withholdsFromPublic(policy) };
+      const copies = !withheldExits(policy).includes("copy");
+      return { id, policy: stored, reason, changed, copies };
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));
-  const before = await tx<{ id: string; restricted: boolean }[]>`
-    SELECT id, restricted FROM conditions.source
+  const before = await tx<{ id: string; withheld: SourceExit[] }[]>`
+    SELECT id, withheld FROM conditions.source
      WHERE id = ANY(${rows.map((r) => r.id)}::text[]) ORDER BY id FOR UPDATE`;
   await tx`
     UPDATE conditions.source s SET
       effective_policy = c.policy, effective_reason = c.reason,
       effective_since = CASE WHEN c.changed THEN now() ELSE s.effective_since END,
-      restricted = c.restricted,
-      restricted_since = CASE WHEN NOT c.restricted THEN NULL
-                              WHEN s.restricted THEN s.restricted_since
-                              ELSE now() END,
+      copy_withheld_since = CASE WHEN c.copies THEN NULL
+                                 WHEN ${tx.unsafe(withheldFrom("s", "copy"))} THEN s.copy_withheld_since
+                                 ELSE now() END,
       updated_at = now()
      FROM jsonb_to_recordset(${tx.json(rows as never)})
-       AS c(id text, policy jsonb, reason text, changed boolean, restricted boolean)
+       AS c(id text, policy jsonb, reason text, changed boolean, copies boolean)
     WHERE s.id = c.id`;
-  const wasPublic = new Set(before.filter((r) => !r.restricted).map((r) => r.id));
-  if ([...transitions].some(([id, step]) => step.tightened && wasPublic.has(id))) {
+  const copied = new Set(before.filter((r) => !r.withheld.includes("copy")).map((r) => r.id));
+  if ([...transitions].some(([id, step]) => step.tightened && copied.has(id))) {
     await tx`DELETE FROM conditions.archive_file`;
   }
   await requestRawPurges(tx);
 }
 
 /** A source whose raw files may not be kept, by its policy or by its definition. */
-export const RAW_FORBIDDEN = `(s.effective_policy #>> '{permissions,retain}' = 'no' OR s.raw_retention = 'none')`;
+export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention = 'none')`;
 
 /**
  * Deletes what the database itself holds of the documents of the sources whose

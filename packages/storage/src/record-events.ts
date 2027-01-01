@@ -1,3 +1,4 @@
+import { recordWithheld, type SourceExit } from "@openconditions/core";
 import type { RevisionedClass } from "@openconditions/core/server";
 import {
   type FederableRecord,
@@ -68,7 +69,8 @@ export const EVENT_COLUMNS: ColumnSpec[] = [
 
 /** The rights of a record's source an event is made under. */
 interface SourceRights {
-  restricted: boolean;
+  /** The exits closed to the source; a peer's copy is one. */
+  withheld: readonly SourceExit[];
   federateExtras: boolean;
 }
 
@@ -78,12 +80,14 @@ function selectionOf(
   record: Rec | undefined,
   rights: SourceRights,
 ): SelectionFacts | null {
-  if (record === undefined || record["tombstone"] !== undefined || rights.restricted) return null;
+  if (record === undefined || record["tombstone"] !== undefined) return null;
+  const { origin } = record["provenance"] as { origin?: string };
+  if (recordWithheld(rights.withheld, origin, "copy")) return null;
   const stated = record as unknown as FederableRecord;
   if (!federationEligible(stated) || !isPublicRecord(stated)) return null;
   const evidence = (record["evidence"] as { state?: string } | undefined)?.state;
   // A crowd report claims nothing until its evidence is weighed.
-  if ((record["provenance"] as Rec)["origin"] === "crowd" && evidence === undefined) return null;
+  if (origin === "crowd" && evidence === undefined) return null;
   return {
     bbox: bboxOf((record["location"] as { geometry?: unknown } | undefined)?.geometry),
     priority: cls === "situation" && isUrgent(record),
@@ -181,7 +185,7 @@ export function eventOf(
 
 /**
  * The delete that ends a record for whoever could see it before. A source
- * restricted since was public when it was told of.
+ * withheld since was not when it was told of.
  */
 export function endOf(
   cls: RevisionedClass,
@@ -193,7 +197,7 @@ export function endOf(
     operation: "delete",
     snapshot: null,
     tombstone_reason: reasonOf(after),
-    before: selectionOf(cls, before, { ...rights, restricted: false }),
+    before: selectionOf(cls, before, { ...rights, withheld: [] }),
     after: null,
   };
 }

@@ -52,18 +52,18 @@ async function syncRestricted(...restricted: string[]) {
 /** What the source's publication reflects; nothing for a source never published. */
 async function publicationOf(id: string) {
   const [row] = await sql<
-    { restricted: boolean; pending: boolean; version: number; repair_floor: number }[]
+    { withheld: boolean; pending: boolean; version: number; repair_floor: number }[]
   >`
-    SELECT restricted, pending, version::int AS version, repair_floor::int AS repair_floor
+    SELECT withheld, pending, version::int AS version, repair_floor::int AS repair_floor
       FROM conditions.source_publication WHERE source_id = ${id}`;
   return row;
 }
-const basisOf = async (id: string) => (await publicationOf(id))?.restricted;
+const basisOf = async (id: string) => (await publicationOf(id))?.withheld;
 const pendingOf = async (id: string) => (await publicationOf(id))?.pending;
 
 /** Takes every source as reconciled under its present flag. */
 const settle = () => sql`
-  UPDATE conditions.source_publication p SET restricted = s.restricted, pending = false
+  UPDATE conditions.source_publication p SET withheld = s.withheld @> '{copy}', pending = false
     FROM conditions.source s WHERE s.id = p.source_id`;
 
 /** A reconcile stopped once a page of `source` has journalled more than `after` entries. */
@@ -213,12 +213,12 @@ describe("reconcileFederation", () => {
     // No event says who may see the readings now: no version from before the
     // flip can be told what changed since.
     const flow = (await publicationOf(FLOW))!;
-    expect(flow).toMatchObject({ restricted: true, pending: false, version: 2, repair_floor: 2 });
+    expect(flow).toMatchObject({ withheld: true, pending: false, version: 2, repair_floor: 2 });
     // The unchanged source is left alone.
     expect(await operations(offerId("p1"))).toEqual([["create", null]]);
     expect(await basisOf(EVENTS)).toBe(true);
     expect(await basisOf(FLOW)).toBe(true);
-    expect(await publicationOf(PARKING)).toMatchObject({ restricted: false, repair_floor: 0 });
+    expect(await publicationOf(PARKING)).toMatchObject({ withheld: false, repair_floor: 0 });
 
     expect(await reconcile()).toEqual({ sources: [], journalled: 0, settled: [] });
   });
@@ -362,7 +362,7 @@ describe("reconcileFederation", () => {
     expect(await publicationOf(PARKING)).toBeUndefined();
     // Its first change is published under the flag it has then.
     await write(offerDraft("p1"));
-    expect(await publicationOf(PARKING)).toMatchObject({ restricted: true, pending: false });
+    expect(await publicationOf(PARKING)).toMatchObject({ withheld: true, pending: false });
     expect(await reconcile()).toEqual({ sources: [], journalled: 0, settled: [] });
   });
 
@@ -451,11 +451,11 @@ describe("a source restricted since it was added", () => {
   });
 });
 
-describe("restricted_since", () => {
+describe("copy_withheld_since", () => {
   async function since(id: string): Promise<Date | null> {
-    const [row] = await sql<{ restricted_since: Date | null }[]>`
-      SELECT restricted_since FROM conditions.source WHERE id = ${id}`;
-    return row!.restricted_since;
+    const [row] = await sql<{ copy_withheld_since: Date | null }[]>`
+      SELECT copy_withheld_since FROM conditions.source WHERE id = ${id}`;
+    return row!.copy_withheld_since;
   }
 
   test("is when a source turned restricted, kept while it stays so, and cleared when public", async () => {

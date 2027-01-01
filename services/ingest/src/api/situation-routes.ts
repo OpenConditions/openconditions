@@ -59,7 +59,7 @@ const STREAM_MAX = 20_000;
  * revision history.
  */
 export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { sql, db, deps, now, restrictedOf, servable, readCurrent } = ctx;
+  const { sql, db, deps, now, servable, readCurrent } = ctx;
 
   /**
    * Parses a situation collection query, answering 400 for a time window
@@ -258,7 +258,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       "X-Accel-Buffering": "no",
       // Later ticks may add sources, so no licence list up front; every
       // record sent passes the same egress as the collections.
-      "X-Data-License": "public (restricted sources and licences withheld)",
+      "X-Data-License": "public (withheld sources and licences left out)",
     });
     const stop = startRecordStream({
       output: reply.raw,
@@ -326,12 +326,15 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     if (!cls) return reply;
     const scope = scopeOf(req);
     const stored = await readRevisions(sql, cls, id);
-    const restricted =
-      scope === "operator"
-        ? new Set<string>()
-        : await restrictedOf(stored.map((r) => sourceIdOf(r.record)));
+    const shown = new Set(
+      await servable(
+        stored.map((r) => r.record),
+        scope,
+        { past: true },
+      ),
+    );
     const revisions = stored.flatMap((r) => {
-      if (restricted.has(sourceIdOf(r.record))) return [];
+      if (!shown.has(r.record)) return [];
       const [record] = egress([r.record], scope);
       return record === undefined ? [] : [{ ...r, record }];
     });

@@ -9,6 +9,8 @@ import {
   coarseCell,
   coarseCellCentre,
   type GeoJsonGeometry,
+  type SourceExit,
+  withheldFrom,
 } from "@openconditions/core";
 import {
   crowdLocalId,
@@ -66,10 +68,10 @@ const refused = (path: string[], code: string, message: string) =>
  * member's location (see `resolveSubject`). A place lands only where a feed
  * already publishes a series of that property for it, and takes a public
  * series' location. The public scope serves crowd rows, so a crowd row never
- * takes a restricted source's location: with no public member it sits at the
+ * takes the location of a source whose products may not be passed on: with no public member it sits at the
  * centre of the reporter's area cell, and with no public series at the place
  * the reporter named. Either way the reporter must stand within reach of
- * where the restricted source puts it. The crowd row is written under the crowd
+ * where that source puts it. The crowd row is written under the crowd
  * lock with its `report` evidence (`details.localId` keys replays: a
  * reading's id is its subject and instant, not its reporter), its evidence
  * recomputed into the row and the subject's fused row recomputed.
@@ -247,8 +249,8 @@ async function heldReading(
  * centre of the reporter's area cell at low resolution, with its reach
  * measured from a live member's location. A place claim is placed on the
  * feed series of its property already published for that place, a public
- * series first, whose location it takes; when only restricted sources
- * publish one, it keeps the place the reporter named (one keyed by its
+ * series first, whose location it takes; when only sources withheld from
+ * passed on products publish one, it keeps the place the reporter named (one keyed by its
  * geocode placed at the centre of its centroid's area cell, at low
  * resolution), with its reach measured from the series' location. With no
  * series it names nothing this
@@ -272,15 +274,16 @@ async function resolveSubject(
     } catch {
       throw refused(["subject"], "unknown_subject", "the place names no location");
     }
-    const [series] = await tx<{ location: LocationRef; restricted: boolean }[]>`
-      SELECT l.template->'location' AS location, COALESCE(s.restricted, false) AS restricted
+    const [series] = await tx<{ location: LocationRef; withheld: boolean }[]>`
+      SELECT l.template->'location' AS location,
+             COALESCE(${tx.unsafe(withheldFrom("s", "share_derived"))}, false) AS withheld
         FROM conditions.observation_latest l
         LEFT JOIN conditions.source s ON s.id = l.source_id
        WHERE l.subject_key = ${key} AND l.property = ${claim.property}
          AND l.qualifier_key = ${qualifierKey(claim.qualifiers)}
          AND l.source_id NOT IN ('crowd', '@fused', '@fused-public')
          AND l.template #>> '{provenance,origin}' = 'feed'
-       ORDER BY COALESCE(s.restricted, false), l.effective_from DESC LIMIT 1`;
+       ORDER BY withheld, l.effective_from DESC LIMIT 1`;
     if (series === undefined) {
       throw refused(
         ["subject"],
@@ -288,11 +291,11 @@ async function resolveSubject(
         `no feed publishes ${claim.property} for this place`,
       );
     }
-    // Only restricted feeds publish it: the reporter's own place, reached
+    // Only withheld feeds publish it: the reporter's own place, reached
     // from the series'. A place keyed by its geocode is keyed apart from its
     // geometry, which may then be the device's point: it is kept only as the
     // centre of the area cell its centroid falls in, at low resolution.
-    if (series.restricted) {
+    if (series.withheld) {
       const named = claim.subject.location;
       if (named.admin?.geocodes?.[0] === undefined || named.geometry === null) {
         return { claim, placeReachFrom: series.location };
@@ -316,11 +319,11 @@ async function resolveSubject(
       id: string;
       location: LocationRef;
       source_id: string;
-      restricted: boolean | null;
+      withheld: SourceExit[] | null;
       record: Rec;
     }[]
   >`
-    SELECT f.id, f.record->'location' AS location, f.source_id, s.restricted,
+    SELECT f.id, f.record->'location' AS location, f.source_id, s.withheld,
            jsonb_build_object('provenance', f.record->'provenance') AS record
       FROM conditions.feature f
       LEFT JOIN conditions.source s ON s.id = f.source_id
@@ -334,7 +337,7 @@ async function resolveSubject(
   const publicMember = ordered.find(
     (m) =>
       m !== undefined &&
-      isPublicCandidate({ restricted: m.restricted, record: m.record, sourceId: m.source_id }),
+      isPublicCandidate({ withheld: m.withheld, record: m.record, sourceId: m.source_id }),
   );
   const placed = ordered.find((m) => m?.location.geometry != null);
   const [lon, lat] = claim.geometry.coordinates;

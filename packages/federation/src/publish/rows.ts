@@ -1,3 +1,4 @@
+import { recordMayTake } from "@openconditions/core";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import { boxesOf } from "../contract/area.js";
@@ -92,7 +93,9 @@ const overlaps = (geom: string, area: NonNullable<Selection["area"]>, p: Bind): 
 /** Whether the row stands and may leave this instance, wherever and whatever it is. */
 function stands(cls: RecordClass, selection: Selection, p: Bind): string {
   const clauses = ["r.access_mode = 'bulk'"];
-  if (cls !== "observation") clauses.push("r.tombstoned_at IS NULL");
+  if (cls !== "observation") {
+    clauses.push("r.tombstoned_at IS NULL", recordMayTake("r", "copy"));
+  }
   if (selection.source === CROWD_SOURCE_ID && (cls === "situation" || cls === "observation")) {
     clauses.push(`r.evidence_state = ANY(${p(admittedEvidence(selection))}::text[])`);
   }

@@ -1,18 +1,17 @@
-import type { Scope } from "@openconditions/core";
+import { derivedExit, noneOfWithheld, type Scope } from "@openconditions/core";
 import type postgres from "postgres";
 
 /**
  * The SQL condition, over a table with a `contributing` source-id array
  * (`segment_speed` aliased `sp`, or whichever `alias` names), under which
- * `scope` may read a derived value: the operator any, the public none a
- * restricted source contributed to, and all captured measurement licences are public.
+ * `scope` may read a derived value: no contributing source is withheld from
+ * it, and for the public all captured measurement licences are public.
  */
 export function speedScopeClause(scope: Scope, alias = "sp"): string {
+  const allowed = noneOfWithheld(`${alias}.contributing`, derivedExit(scope));
   return scope === "operator"
-    ? "true"
-    : `conditions.flow_public_licenses(${alias}.permission_licenses)
-       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
-                    WHERE scope_source.id = ANY(${alias}.contributing) AND scope_source.restricted)`;
+    ? allowed
+    : `conditions.flow_public_licenses(${alias}.permission_licenses) AND ${allowed}`;
 }
 
 type Sql = postgres.Sql | postgres.TransactionSql;

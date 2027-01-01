@@ -1,6 +1,10 @@
 import { latestOfFeatures } from "@openconditions/core";
 import { FUSED_SOURCE_ID, landClaim } from "@openconditions/model";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { rekeyCrowdSeries } from "../canonical-view.js";
@@ -174,7 +178,7 @@ it("moves both sets of votes when two crowd components swap keys at the same ins
 it("recovers after a partially committed refresh and a reversal to the previous restriction", async () => {
   const opts = { registry, instanceId: ctx.instanceId, now: () => ctx.now, batchSize: 1 };
   const restrict = (value: boolean) =>
-    sql`UPDATE conditions.source SET restricted=${value} WHERE id=${source}`;
+    setPermissions(sql, source, { redistribute: value ? "no" : "yes" });
   await restrict(true);
   await refreshOutdatedFusions(sql, opts);
   await restrict(false);
@@ -211,7 +215,7 @@ it("withholds a crowd price as soon as the source providing its location becomes
   expect(await read("public")).toMatchObject([
     { source: FUSED_SOURCE_ID, contributors: ["crowd"] },
   ]);
-  await sql`UPDATE conditions.source SET restricted=true WHERE id=${source}`;
+  await setPermissions(sql, source, { redistribute: "no" });
   expect(await read("public")).toEqual([]);
   expect(await read("operator")).toMatchObject([
     { source: FUSED_SOURCE_ID, contributors: ["crowd"] },

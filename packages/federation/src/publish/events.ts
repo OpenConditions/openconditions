@@ -1,3 +1,4 @@
+import { recordWithheld } from "@openconditions/core";
 import type { RecordClass, TOMBSTONE_REASONS } from "@openconditions/model";
 import type postgres from "postgres";
 import {
@@ -265,7 +266,7 @@ async function tell(
     journalledAt: row.created_at.toISOString(),
   };
   const shown = (record: PublishedRecord | null | undefined) =>
-    record == null
+    record == null || recordWithheld(source.withheld, record.provenance.origin, "copy")
       ? undefined
       : projectRecord(record, grant.selection, { federateExtras: source.extrasFederate });
   if (meaning === "state") {

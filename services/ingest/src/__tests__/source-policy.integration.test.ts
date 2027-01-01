@@ -241,7 +241,7 @@ describe("feed-deny", () => {
     for (const id of [FEED, OTHER]) {
       expect((await readApprovals(sql)).get(id)).toMatchObject({ epoch: 1, review: null });
       expect((await readState(sql)).policies.get(id)).toMatchObject({
-        restricted: true,
+        withheld: ["read", "share", "copy", "derive", "share_derived"],
         policy: { reason: "operator", permissions: { redistribute: "no", retain: "yes" } },
       });
     }
@@ -260,6 +260,28 @@ describe("feed-deny", () => {
     expect((await start(reviewed(FEED))).bulk).toEqual([]);
     expect(await served()).toBe(0);
   });
+
+  it.each([
+    ["display", [0, 0]],
+    ["redistribute", [0, 1]],
+    ["derive", [1, 1]],
+  ] as const)(
+    "taking only %s away leaves what does not need it",
+    async (use, [anyone, operator]) => {
+      await published();
+      expect((await deny("--use", use, FEED)).code).toBe(0);
+      const asOperator = await app.inject({
+        url: `/situations?source=${FEED}`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      expect([
+        await served(),
+        (asOperator.json() as { records: unknown[] }).records.length,
+      ]).toEqual([anyone, operator]);
+      expect((await shared()).operations).toEqual(anyone === 0 ? [] : ["create"]);
+      expect(await served(OTHER)).toBe(1);
+    },
+  );
 
   it("holds a feed that was never approved as well", async () => {
     await start("");

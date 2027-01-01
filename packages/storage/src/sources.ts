@@ -1,3 +1,4 @@
+import { withheldFrom } from "@openconditions/core";
 import {
   type EffectiveRights,
   isPublicLicense,
@@ -6,7 +7,6 @@ import {
   type PolicyTransition,
   type RightsDeclaration,
   transitionPolicy,
-  withholdsFromPublic,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { applySourcePolicies, readSourceStandings, sourcesWithMaterial } from "./source-policy.js";
@@ -38,7 +38,7 @@ export interface SourceEntry {
   evidence?: LicenseEvidence | null;
   /** Every definition that names the source; without them, the entry's own rights. */
   declarations?: readonly RightsDeclaration[];
-  /** Withheld from the public scope as declared (see `isRestricted`). */
+  /** Withheld from the public scope as declared (see `isRestricted`); the policy decides what is. */
   restricted: boolean;
   /** How often the source is polled: its smallest data-endpoint cadence. */
   cadenceSec: number;
@@ -90,9 +90,9 @@ export function declarationsOf(entry: SourceEntry): readonly RightsDeclaration[]
  * inserted or refreshed and marked active, every other row is marked inactive
  * (kept, because records still name it). One transaction, so a reader never
  * sees a half-synced catalogue. The basis a source's fusions were refreshed
- * under (`fusion_restricted`, `fusion_tier`, `fusion_licenses`) is left alone: where it no
+ * under (`fusion_withheld`, `fusion_tier`, `fusion_licenses`) is left alone: where it no
  * longer matches, `refreshOutdatedFusions` refreshes them. So is the flag a source's
- * publication reflects (`source_publication.restricted`): `reconcileFederation` catches it up.
+ * publication reflects (`source_publication.withheld`): `reconcileFederation` catches it up.
  * What each source's data may be used for follows `transitionPolicy`: a source
  * with material keeps the stricter policy, whatever its definition says now,
  * unless `restore` lifts what is held as the review of a retained use would.
@@ -133,11 +133,8 @@ export async function syncSourcesIn(
   sources: readonly SourceEntry[],
   policies: ReadonlyMap<string, PolicyTransition>,
 ) {
-  const policyOf = (id: string) => {
-    const step = policies.get(id);
-    if (step === undefined) throw new Error(`no policy was decided for source ${id}`);
-    return step.policy;
-  };
+  const undecided = sources.find((s) => !policies.has(s.id));
+  if (undecided) throw new Error(`no policy was decided for source ${undecided.id}`);
   const rows = sources.map((s) => ({
     id: s.id,
     active: s.active ?? true,
@@ -156,7 +153,6 @@ export async function syncSourcesIn(
     credit_url: s.homepage ?? null,
     credit_notice: s.notice ?? s.terms?.notice ?? null,
     rights: s.rights ?? null,
-    restricted: withholdsFromPublic(policyOf(s.id)),
     cadence_sec: s.cadenceSec,
     freshness_window_sec: s.freshnessWindowSec,
     raw_retention: s.rawRetention ?? null,
@@ -179,13 +175,13 @@ export async function syncSourcesIn(
     await tx`
       INSERT INTO conditions.source (
         id, domain, format, product, access_mode, tier, country, subdivision, operator,
-        license, license_url, attribution, rights, restricted, restricted_since, cadence_sec,
+        license, license_url, attribution, rights, cadence_sec,
         freshness_window_sec, raw_retention, extras_allow, extras_federate, lane_numbering,
         parent_source_id, policy_ids, selection_state, credit_name, credit_url, credit_notice, active, updated_at
       )
       SELECT r.id, r.domain, r.format, r.product, r.access_mode, r.tier, r.country,
         r.subdivision, r.operator, r.license, r.license_url, r.attribution, r.rights,
-        r.restricted, CASE WHEN r.restricted THEN now() END, r.cadence_sec, r.freshness_window_sec, r.raw_retention,
+        r.cadence_sec, r.freshness_window_sec, r.raw_retention,
         ARRAY(SELECT jsonb_array_elements_text(r.extras_allow)), r.extras_federate,
         r.lane_numbering, r.parent_source_id,
         CASE WHEN r.policy_ids IS NULL THEN NULL
@@ -194,7 +190,7 @@ export async function syncSourcesIn(
       FROM jsonb_to_recordset(${tx.json(rows as never)}) AS r(
         id text, domain text, format text, product text, access_mode text, tier text,
         country text, subdivision text, operator text, license text, license_url text,
-        attribution text, rights jsonb, restricted boolean, cadence_sec int, freshness_window_sec int,
+        attribution text, rights jsonb, cadence_sec int, freshness_window_sec int,
         raw_retention text, extras_allow jsonb, extras_federate boolean, lane_numbering text,
         parent_source_id text, policy_ids jsonb, selection_state text, credit_name text, credit_url text, credit_notice text, active boolean
       )
@@ -215,6 +211,9 @@ export async function syncSourcesIn(
   await tx`
     UPDATE conditions.source SET active = false, updated_at = now()
     WHERE active AND NOT (id = ANY(${rows.map((r) => r.id)}::text[]))`;
-  // The insert above gave a new row its flag; from here every row's policy decides it.
+  // A new row grants nothing yet, so it counts as withheld since now, not since never.
+  await tx`
+    UPDATE conditions.source s SET copy_withheld_since = now()
+     WHERE copy_withheld_since IS NULL AND ${tx.unsafe(withheldFrom("s", "copy"))}`;
   await applySourcePolicies(tx, policies);
 }

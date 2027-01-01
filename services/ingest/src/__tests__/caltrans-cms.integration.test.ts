@@ -9,7 +9,11 @@ import {
   retentionClasses,
   syncSources,
 } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
@@ -124,13 +128,13 @@ it("retains subset/empty/failure last-good independently, clears blank/offline t
   });
   expect(JSON.stringify(shown.json().latest)).toContain("DRIVE SAFELY");
   expect(JSON.stringify(shown.json().latest)).toContain("Caltrans");
-  await db.sql`UPDATE conditions.source SET restricted=true WHERE id=${feed(12).id}`;
+  await setPermissions(db.sql, feed(12).id, { redistribute: "no" });
   const hidden = await app.inject({
     method: "GET",
     url: `/features?source=${feed(12).id}&expand=latest`,
   });
   expect(hidden.json().records).toHaveLength(0);
-  await db.sql`UPDATE conditions.source SET restricted=false WHERE id=${feed(12).id}`;
+  await setPermissions(db.sql, feed(12).id);
   await db.sql`UPDATE conditions.feature SET record=jsonb_set(record,'{provenance,upstream}','[{"publisher":"Unknown upstream","license":"NOASSERTION"}]'::jsonb) WHERE source_id=${feed(12).id}`;
   const upstreamHidden = await app.inject({
     method: "GET",

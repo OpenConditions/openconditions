@@ -1,4 +1,4 @@
-import { CONTRIBUTOR_RECEIPT_VERSION, type Scope } from "@openconditions/core";
+import { CONTRIBUTOR_RECEIPT_VERSION, type Scope, withheldFrom } from "@openconditions/core";
 import type postgres from "postgres";
 import { CLOCK_SKEW_SECONDS, READING_LIFETIME_MIN, speedScopeClause } from "./speed-coverage.js";
 import { MAX_TRAVEL_TIME_METRES, TRAVEL_TIME_RULES_VERSION } from "./travel-time-match.js";
@@ -161,12 +161,14 @@ export async function deriveTravelTimeSpeeds(
 ): Promise<number> {
   const [result] = await sql<{ routes: number }[]>`
     WITH clock AS (SELECT ${at}::timestamptz AS at), feeds AS (
-      SELECT id FROM conditions.source WHERE domain='roads' AND product='traveltimes'
+      SELECT id, ${sql.unsafe(withheldFrom("source", "derive"))} AS withheld
+      FROM conditions.source WHERE domain='roads' AND product='traveltimes'
     ), judged AS MATERIALIZED (
       SELECT f.id AS feature_id, f.source_id, l.series_id, l.contributor_receipt_id,
         l.effective_until AS observed_at, l.expires_at, b.length_m, b.spans, b.definition_hash,
         3.6 * b.length_m / NULLIF(l.value_num,0) AS kph,
-        CASE WHEN b.feature_id IS NULL THEN 'not_attempted'
+        CASE WHEN feeds.withheld THEN 'not_permitted'
+          WHEN b.feature_id IS NULL THEN 'not_attempted'
           WHEN b.reason IS NOT NULL THEN b.reason
           ELSE ${sql.unsafe(readingRejection("(SELECT at FROM clock)"))} END AS reason
       FROM conditions.feature f

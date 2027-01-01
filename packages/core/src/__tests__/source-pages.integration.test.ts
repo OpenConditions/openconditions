@@ -15,9 +15,9 @@ beforeAll(async () => {
   // one (a) alternate. The second record of z expires exactly at the read.
   await db.sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
-      operator, license, attribution, restricted, cadence_sec, freshness_window_sec)
+      operator, license, attribution, cadence_sec, freshness_window_sec)
     VALUES ('a', 'roads', 'csv', 'flow', 'bulk', 'authoritative', 'AT', 'Demo', 'CC0-1.0',
-            'Demo', true, 300, 900)`;
+            'Demo', 300, 900)`;
   for (const [table, columns, values] of [
     ["feature", "lifecycle", "'operational'"],
     ["offer", "subject_class, subject_id, currency", "'feature', 'site', 'EUR'"],

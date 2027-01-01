@@ -3,6 +3,7 @@
  * publishes, B receives from it, and C receives from A another area and asks
  * B for what B was given.
  */
+
 import { listLatestObservations, listSituations } from "@openconditions/core";
 import { observationId, schemaVersions } from "@openconditions/model";
 import {
@@ -11,6 +12,7 @@ import {
   retentionClasses,
   tombstoneRecords,
 } from "@openconditions/storage";
+import { setPermissions } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PageLane, PULL_ROUTES } from "../pull-routes.js";
@@ -375,12 +377,12 @@ describe("two services", () => {
       SELECT count(*)::int AS n FROM conditions.peer_event WHERE record_id LIKE '%:private'`;
     expect(left?.n).toBe(0);
 
-    await a.sql`UPDATE conditions.source SET restricted = true, restricted_since = now() WHERE id = ${EVENTS}`;
+    await setPermissions(a.sql, EVENTS, { redistribute: "no" });
     ahead += 305;
     await b.settle(A, pull);
     expect(await situations(b)).toEqual([]);
     expect(await speeds(b)).toEqual([62]);
-    await a.sql`UPDATE conditions.source SET restricted = false, restricted_since = NULL WHERE id = ${EVENTS}`;
+    await setPermissions(a.sql, EVENTS);
   });
 });
 

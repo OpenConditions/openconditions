@@ -9,6 +9,7 @@ import {
   retentionClasses,
   writeSnapshot,
 } from "@openconditions/storage";
+import { storedPolicy } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { historyRegistry } from "./history-registry.js";
 
@@ -32,9 +33,9 @@ export async function seedFlowSource(
 ): Promise<void> {
   await sql`
     INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
-      operator, license, attribution, cadence_sec, freshness_window_sec)
+      operator, license, attribution, cadence_sec, freshness_window_sec, effective_policy)
     VALUES (${id}, ${domain}, 'datex2-measured', 'flow', 'bulk', 'authoritative', 'NL', 'test',
-      'CC0-1.0', 'Test', 60, 300)
+      'CC0-1.0', 'Test', 60, 300, ${sql.json(storedPolicy())})
     ON CONFLICT (id) DO NOTHING`;
 }
 

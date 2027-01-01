@@ -1,4 +1,4 @@
-import { MIN_POLLED_VALIDITY_SEC } from "@openconditions/core";
+import { MIN_POLLED_VALIDITY_SEC, type SourceExit } from "@openconditions/core";
 import type { ConfirmedScope, RevisionedClass, SecretsKey } from "@openconditions/core/server";
 import { isPublicLicense } from "@openconditions/ingest-framework";
 import { isFusedSourceId, type RecordClass, sha256Hex } from "@openconditions/model";
@@ -78,6 +78,8 @@ export interface PublishedSource {
   slowestCadenceSec: number;
   freshnessSec: number;
   extrasFederate: boolean;
+  /** The exits its policy closes, among them those of records derived from it. */
+  withheld: readonly SourceExit[];
   /** It may leave this instance at all. */
   open: boolean;
   rightsDigest: string;
@@ -105,7 +107,7 @@ interface SourceRow {
   cadence_sec: number | null;
   slowest_cadence_sec: number | null;
   freshness_window_sec: number | null;
-  restricted: boolean | null;
+  withheld: SourceExit[] | null;
   access_mode: string | null;
   rights: unknown;
   extras_federate: boolean | null;
@@ -139,10 +141,10 @@ async function loadPublishedSources(
            COALESCE(ss.accepted_cadence_sec, s.cadence_sec) AS cadence_sec,
            COALESCE(ss.accepted_slowest_cadence_sec, s.cadence_sec) AS slowest_cadence_sec,
            COALESCE(ss.accepted_freshness_window_sec, s.freshness_window_sec) AS freshness_window_sec,
-           s.restricted, s.access_mode, s.rights,
+           s.withheld, s.access_mode, s.rights,
            s.extras_federate, p.epoch::text AS epoch, p.version::text AS version,
            p.repair_floor::text AS repair_floor, p.event_floor::text AS event_floor,
-           p.events_since, p.pending, p.restricted AS reflected,
+           p.events_since, p.pending, p.withheld AS reflected,
            ss.accepted_finished_at AS polled_at,
            (SELECT jsonb_agg(jsonb_build_object('scope', c.scope, 'version', c.version,
                       'polledAt', conditions.iso_instant(c.polled_at)) ORDER BY c.scope)
@@ -157,7 +159,7 @@ async function loadPublishedSources(
 
 function sourceOf(row: SourceRow): PublishedSource {
   const crowd = row.id === CROWD_SOURCE_ID;
-  const restricted = row.restricted === true;
+  const withheld = row.withheld?.includes("copy") === true;
   return {
     id: row.id,
     aliases: row.aliases,
@@ -172,27 +174,22 @@ function sourceOf(row: SourceRow): PublishedSource {
     slowestCadenceSec: row.slowest_cadence_sec ?? 0,
     freshnessSec: row.freshness_window_sec ?? 0,
     extrasFederate: row.extras_federate === true,
+    withheld: row.withheld ?? [],
     open:
       crowd ||
-      (!restricted &&
+      (!withheld &&
         row.access_mode === "bulk" &&
         !isFusedSourceId(row.id) &&
         isPublicLicense(row.license ?? "")),
     rightsDigest: sha256Hex(
-      JSON.stringify([
-        row.restricted,
-        row.license,
-        row.rights,
-        row.access_mode,
-        row.extras_federate,
-      ]),
+      JSON.stringify([row.withheld, row.license, row.rights, row.access_mode, row.extras_federate]),
     ).slice(0, 32),
     epoch: row.epoch,
     version: Number(row.version ?? 0),
     repairFloor: Number(row.repair_floor ?? 0),
     eventFloor: Number(row.event_floor ?? 0),
     eventsSince: row.events_since ?? {},
-    rebuilding: row.pending === true || (row.reflected !== null && row.reflected !== restricted),
+    rebuilding: row.pending === true || (row.reflected !== null && row.reflected !== withheld),
     polledAt: row.polled_at?.toISOString() ?? null,
     confirmed: row.confirmed ?? [],
   };

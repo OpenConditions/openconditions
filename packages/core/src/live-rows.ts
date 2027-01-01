@@ -4,7 +4,8 @@
 // `offersOfFeatures`.
 import { FUSED_PUBLIC_SOURCE_ID, FUSED_SOURCE_ID } from "@openconditions/model";
 import { ownOriginClause } from "./received.js";
-import { type Scope, scopeClauses } from "./record-filters.js";
+import { derivedExit, type Scope, scopeClauses } from "./record-filters.js";
+import { withheldFrom } from "./source-exits.js";
 
 /** The source id of every crowd row. */
 export const CROWD_SOURCE_ID = "crowd";
@@ -15,22 +16,25 @@ export const CROWD_SOURCE_ID = "crowd";
  * property and qualifiers). The operator reads the `@fused` row, the fusion
  * of every contributor. The public reads the fused row flagged
  * `fused_public`: an `@fused` row all of whose contributors are public, or
- * else the `@fused-public` row beside it. Besides a restricted source's own
- * readings, it also withholds a fused reading any restricted source
- * contributed to (`fused_sources`), which covers a source restricted since
- * the row was fused. The feature supplying the location may have contributed
- * no reading. Until its source is known to be public, withhold the fusion.
+ * else the `@fused-public` row beside it. Either scope leaves out the
+ * readings of a source withheld from it, and a fused reading to which a source
+ * contributed (`fused_sources`) or lent its place (`fused_location_source`)
+ * that may not be worked into what the scope reads, which covers a denial since
+ * the row was fused. The public row also needs the place's source to be one
+ * the catalogue holds: until then nothing says it may be passed on.
  */
 function latestScopeClauses(t: string, scope: Scope): string[] {
-  if (scope === "operator") return [`${t}.source_id <> '${FUSED_PUBLIC_SOURCE_ID}'`];
+  const exit = derivedExit(scope);
+  const fused = `${t}.source_id IN ('${FUSED_SOURCE_ID}', '${FUSED_PUBLIC_SOURCE_ID}')`;
   return [
     ...scopeClauses(t, scope),
-    `(${t}.source_id NOT IN ('${FUSED_SOURCE_ID}', '${FUSED_PUBLIC_SOURCE_ID}') OR
-      (${t}.fused_public AND EXISTS (SELECT 1 FROM conditions.source location_source
-        WHERE location_source.id = ${t}.fused_location_source AND NOT location_source.restricted)))`,
-    `NOT EXISTS (SELECT 1 FROM unnest(${t}.fused_sources) contributor(id)
+    `NOT EXISTS (SELECT 1 FROM unnest(${t}.fused_sources || ${t}.fused_location_source) contributor(id)
        JOIN conditions.source scope_source ON scope_source.id = contributor.id
-      WHERE scope_source.restricted)`,
+      WHERE ${withheldFrom("scope_source", exit)})`,
+    scope === "operator"
+      ? `${t}.source_id <> '${FUSED_PUBLIC_SOURCE_ID}'`
+      : `(NOT ${fused} OR (${t}.fused_public AND EXISTS (SELECT 1 FROM conditions.source location_source
+          WHERE location_source.id = ${t}.fused_location_source)))`,
   ];
 }
 

@@ -13,8 +13,8 @@ export type OutdatedRefresh = (
  * many canonical features they touch, progress at most every 30 s, then the
  * outcome; nothing when no canonical feature needs refreshing. A
  * failure is logged, not thrown: the service keeps serving, the read-time
- * check on `fused_sources` keeps withholding a public fused reading a
- * now-restricted source contributed to, and the next boot resumes where this
+ * check on `fused_sources` keeps withholding a fused reading a source
+ * contributed to that no longer may, and the next boot resumes where this
  * one left off.
  */
 export function startFusedRefresh(

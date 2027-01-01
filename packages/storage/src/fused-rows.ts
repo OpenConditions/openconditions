@@ -1,4 +1,10 @@
-import { canonicalKeyOf, fusableProperties, seriesKeyOf } from "@openconditions/core";
+import {
+  canonicalKeyOf,
+  fusableProperties,
+  noneWithheld,
+  type SourceExit,
+  seriesKeyOf,
+} from "@openconditions/core";
 import {
   type EgressRecord,
   isPublicRecord,
@@ -35,21 +41,23 @@ type Rec = Record<string, unknown>;
 
 /**
  * Whether a fusion candidate may feed the fusion the public scope reads: its
- * source is one this catalogue holds and does not restrict
- * (`conditions.source.restricted`, the catalogue's effective rights; a source
- * the catalogue does not hold has no row, `restricted` null, and is not
+ * source is one this catalogue holds and whose products may be passed on
+ * (the `share_derived` exit of `conditions.source.withheld`; a source
+ * the catalogue does not hold has no row, `withheld` null, and is not
  * public), and its record passes the public licence gate every egress
  * applies (`isPublicRecord`: its own licence and every upstream licence
  * public). A crowd row has no catalogue source and is judged by its record's
  * licence alone.
  */
 export function isPublicCandidate(row: {
-  restricted: boolean | null;
+  withheld: readonly SourceExit[] | null;
   record: Rec;
   sourceId: string;
 }): boolean {
   const licensed = isPublicRecord(row.record as unknown as EgressRecord);
-  return row.sourceId === CROWD_SOURCE_ID ? licensed : row.restricted === false && licensed;
+  return row.sourceId === CROWD_SOURCE_ID
+    ? licensed
+    : row.withheld?.includes("share_derived") === false && licensed;
 }
 
 /** One row of `feature_canonical`, as fusion and landing read it. */
@@ -130,7 +138,7 @@ interface CandidateRow {
   record: Rec;
   evidence_state: EvidenceState | null;
   tier: SourceTier | null;
-  restricted: boolean | null;
+  withheld: SourceExit[] | null;
   stale: boolean;
 }
 
@@ -182,7 +190,8 @@ const comparable = (record: Rec) => {
  * mapped through the stored canonical components, and the crowd rows on the
  * canonical subject compete in `fuse`. A feed row's tier is its source's
  * (`conditions.source.tier`; a source the catalogue does not hold,
- * does not fuse here), a crowd row's its evidence; a source is stale when its
+ * or whose data may not be worked into products, does not fuse here nor lend
+ * its place), a crowd row's its evidence; a source is stale when its
  * last successful poll finished at least the freshness window it was admitted with ago (a source with no
  * status row yet has never failed one, and counts as fresh). The winner is
  * written as the subject's `@fused` row (latest only: it never enters history
@@ -193,7 +202,7 @@ const comparable = (record: Rec) => {
  * other candidates would not change the fusion. Otherwise the fusion of the
  * public candidates alone is written beside it as the `@fused-public` row,
  * flagged `fused_public`, when any of them qualifies. A public row takes its
- * location only from a public member (its source held unrestricted, its
+ * location only from a public member (its source held and passing products on, its
  * record's licences public): the winner's feature, else the survivor, else
  * the first public member in member order. With none, the public row is not
  * written, and an all-public fusion is written unflagged. A fused row whose
@@ -350,7 +359,7 @@ async function refreshCanonical(
   const rows = await tx<CandidateRow[]>`
     SELECT l.feature_id, l.component_key, l.source_id, l.property,
            l.qualifier_key, conditions.observation_record(l.template, l.reading) AS record,
-           l.evidence_state, s.tier, s.restricted,
+           l.evidence_state, s.tier, s.withheld,
            COALESCE(l.source_id <> ALL(${fresh as string[]}::text[]) AND ss.source IS NOT NULL
              AND (ss.accepted_finished_at IS NULL
                OR ss.accepted_finished_at <= ${ctx.now}::timestamptz
@@ -360,6 +369,7 @@ async function refreshCanonical(
       LEFT JOIN conditions.source_status ss ON ss.source = l.source_id
      WHERE l.property = ANY(${[...fusable]}::text[])
        AND l.source_id <> ALL(${[...FUSED_SOURCE_IDS]}::text[])
+       AND ${tx.unsafe(noneWithheld("l.source_id", "derive"))}
        AND ((l.source_id <> ${CROWD_SOURCE_ID} AND l.feature_id = ANY(${[...memberOf.keys()]}::text[]))
          OR (l.source_id = ${CROWD_SOURCE_ID}
              AND l.feature_id = ANY(${[...byCanonical.keys()]}::text[])))
@@ -410,7 +420,7 @@ async function refreshCanonical(
       row,
       candidate,
       public: isPublicCandidate({
-        restricted: row.restricted,
+        withheld: row.withheld,
         record: row.record,
         sourceId: row.source_id,
       }),
@@ -430,22 +440,23 @@ async function refreshCanonical(
           id: string;
           location: LocationRef | null;
           source_id: string;
-          restricted: boolean | null;
+          withheld: SourceExit[] | null;
           record: Rec;
         }[]
       >`
-        SELECT f.id, f.record->'location' AS location, f.source_id, s.restricted,
+        SELECT f.id, f.record->'location' AS location, f.source_id, s.withheld,
                jsonb_build_object('provenance', f.record->'provenance') AS record
           FROM conditions.feature f
           LEFT JOIN conditions.source s ON s.id = f.source_id
-         WHERE f.id = ANY(${canonical.flatMap((c) => c.memberIds)}::text[])`
+         WHERE f.id = ANY(${canonical.flatMap((c) => c.memberIds)}::text[])
+           AND ${tx.unsafe(noneWithheld("f.source_id", "derive"))}`
     ).map((r) => [
       r.id,
       {
         sourceId: r.source_id,
         location: r.location ?? undefined,
         public: isPublicCandidate({
-          restricted: r.restricted,
+          withheld: r.withheld,
           record: r.record,
           sourceId: r.source_id,
         }),
@@ -619,12 +630,12 @@ export interface OutdatedRefreshCounts extends FusedCounts {
 }
 
 /**
- * Brings every source's fusions up to its current `restricted` flag and tier
+ * Brings every source's fusions up to its current withheld exits and tier
  * and the licence registry's public classification
  * ({@link publicLicenseClassification}). A source's fusions are outdated when
- * the basis they were last refreshed under (`fusion_restricted`,
+ * the basis they were last refreshed under (`fusion_withheld`,
  * `fusion_tier`, `fusion_licenses`; a null licence basis marks a partial or missing refresh)
- * differs from its current one: a catalogue sync flipped it, a release
+ * differs from its current one: a policy changed them, a release
  * reclassified a licence (every source then), or an earlier refresh did not
  * finish. The fused rows of every canonical feature an outdated source has a
  * member feature or a fusable reading in are refreshed (a member that only
@@ -656,10 +667,10 @@ export async function refreshOutdatedFusions(
   // The basis each source is refreshed under, as read now: a sync in between
   // leaves its source outdated again.
   const licenses = opts.licenses ?? publicLicenseClassification();
-  const outdated = await sql<{ id: string; restricted: boolean; tier: string }[]>`
-    SELECT id, restricted, tier FROM conditions.source
-     WHERE (restricted, tier, ${licenses}::text)
-           IS DISTINCT FROM (fusion_restricted, fusion_tier, fusion_licenses)
+  const outdated = await sql<{ id: string; withheld: SourceExit[]; tier: string }[]>`
+    SELECT id, withheld, tier FROM conditions.source
+     WHERE (withheld, tier, ${licenses}::text)
+           IS DISTINCT FROM (fusion_withheld, fusion_tier, fusion_licenses)
      ORDER BY id`;
   counts.sources = outdated.map((s) => s.id);
   const fusable = [...fusableProperties(opts.registry)];
@@ -704,10 +715,11 @@ export async function refreshOutdatedFusions(
        ORDER BY id FOR NO KEY UPDATE`;
     await tx`
       UPDATE conditions.source s
-         SET fusion_restricted = CASE WHEN b.settled THEN b.restricted ELSE s.fusion_restricted END,
+         SET fusion_withheld = CASE WHEN b.settled
+               THEN ARRAY(SELECT jsonb_array_elements_text(b.withheld)) ELSE s.fusion_withheld END,
              fusion_tier = CASE WHEN b.settled THEN b.tier ELSE s.fusion_tier END,
              fusion_licenses = CASE WHEN b.settled THEN ${licenses}::text END
-        FROM jsonb_to_recordset(${tx.json(basis)}) AS b(id text, restricted boolean, tier text, settled boolean)
+        FROM jsonb_to_recordset(${tx.json(basis)}) AS b(id text, withheld jsonb, tier text, settled boolean)
        WHERE s.id = b.id`;
     counts.settled.push(...basis.filter((b) => b.settled).map((b) => b.id));
   };

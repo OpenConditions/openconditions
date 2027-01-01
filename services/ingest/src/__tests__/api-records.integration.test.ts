@@ -1,7 +1,11 @@
 import { listCanonicalFeatures } from "@openconditions/core";
 import { observationId } from "@openconditions/model";
 import { refreshFused, writeSnapshot } from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import {
+  createTestDatabase,
+  setPermissions,
+  type TestDatabase,
+} from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -369,7 +373,7 @@ describe("GET /features with expand=latest and offers", () => {
   });
 
   it("expand honours public scope for readings and offers", async () => {
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+    await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
     await sql`UPDATE conditions.offer
                  SET record = jsonb_set(record, '{provenance,attribution,license}', '"ODbL-1.0"')
                WHERE id = 'oc:offer:de-bw-mobidata-charging:72555:138586'`;
@@ -404,7 +408,7 @@ describe("GET /features with expand=latest and offers", () => {
       expect(publicOffers.res.headers["x-data-license"]).not.toContain("ODbL-1.0");
       expect(offersOf((await as(offersUrl, true)).body)).toHaveLength(2);
     } finally {
-      await sql`UPDATE conditions.source SET restricted = false WHERE id = 'es-fuel-test'`;
+      await setPermissions(sql, "es-fuel-test");
       await sql`UPDATE conditions.offer
                    SET record = jsonb_set(record, '{provenance,attribution,license}', '"DL-DE-BY-2.0"')
                  WHERE id = 'oc:offer:de-bw-mobidata-charging:72555:138586'`;
@@ -423,7 +427,7 @@ describe("GET /features with expand=latest and offers", () => {
           now: READ_AT,
         }),
       );
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+    await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
     await refresh();
     try {
       const url = `/features?canonical=1&${STATION_BOX}&expand=latest`;
@@ -452,7 +456,7 @@ describe("GET /features with expand=latest and offers", () => {
       const fullE5 = await fusedE5(true);
       expect(fullE5.map((r) => (r["provenance"] as Rec)["sourceId"])).toEqual(["@fused"]);
     } finally {
-      await sql`UPDATE conditions.source SET restricted = false WHERE id = 'es-fuel-test'`;
+      await setPermissions(sql, "es-fuel-test");
       await refresh();
     }
   });
@@ -481,7 +485,7 @@ describe("GET /features with expand=latest and offers", () => {
       { registry: facilitiesRegistry, instanceId: INSTANCE, now: NOW, complete: false },
     );
     expect(written.rejected).toEqual([]);
-    await sql`UPDATE conditions.source SET restricted = true WHERE id = 'es-fuel-test'`;
+    await setPermissions(sql, "es-fuel-test", { redistribute: "no" });
     try {
       const url = `/features?canonical=1&${STATION_BOX}&expand=offers,latest`;
       const offersOf = (body: Rec) =>
@@ -494,7 +498,7 @@ describe("GET /features with expand=latest and offers", () => {
       expect(JSON.stringify(shown.body)).not.toContain(TWIN);
       expect(offersOf((await as(url, true)).body)).toEqual(["oc:offer:es-minetur-fuel:twin-card"]);
     } finally {
-      await sql`UPDATE conditions.source SET restricted = false WHERE id = 'es-fuel-test'`;
+      await setPermissions(sql, "es-fuel-test");
       await sql`DELETE FROM conditions.offer WHERE id = 'oc:offer:es-minetur-fuel:twin-card'`;
     }
   });

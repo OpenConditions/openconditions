@@ -1,9 +1,9 @@
+import { withheldExits } from "@openconditions/core";
 import {
   type Catalog,
   effectiveRights,
   permissionsOf,
   resolveEndpointUrls,
-  withholdsFromPublic,
 } from "@openconditions/ingest-framework";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { logAcquisition } from "../acquisition/log.js";
@@ -400,7 +400,7 @@ describe("a use withdrawn from a feed with material", () => {
         policies: new Map(
           [...policies].map(([id, policy]) => [
             id,
-            { policy, restricted: withholdsFromPublic(policy), since: new Date() },
+            { policy, withheld: withheldExits(policy), since: new Date() },
           ]),
         ),
       },

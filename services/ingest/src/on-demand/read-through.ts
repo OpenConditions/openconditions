@@ -313,7 +313,7 @@ async function publicSources<T extends { feed: CatalogFeed }>(
     ),
   );
   if (standings === undefined) return [];
-  return open.filter(({ feed }) => standings.get(feed.id)?.restricted !== true);
+  return open.filter(({ feed }) => !standings.get(feed.id)?.withheld.includes("share"));
 }
 
 /** What a source's cells came to, the shortfall a reader can do most about first. */
