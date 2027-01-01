@@ -551,10 +551,10 @@ $$;
 -- `offers_until` and `records_until` are how long the publisher's polls of the
 -- source carry each (`source_evidence` there); null for a source nobody polls.
 CREATE FUNCTION "conditions".peer_grants_in_force(at timestamptz, use text DEFAULT 'display')
-RETURNS TABLE (ref bigint, origin text, source_id text, baseline integer, expires_at timestamptz,
+RETURNS TABLE (ref bigint, origin text, source_id text, epoch uuid, baseline integer, expires_at timestamptz,
   readings_until timestamptz, offers_until timestamptz, records_until timestamptz)
 LANGUAGE sql STABLE AS $$
-  SELECT g.ref, g.origin, g.source_id, g.baseline, g.expires_at, g.readings_until, g.offers_until,
+  SELECT g.ref, g.origin, g.source_id, g.epoch, g.baseline, g.expires_at, g.readings_until, g.offers_until,
          g.records_until
     FROM "conditions".peer_grant g
    WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
@@ -603,7 +603,8 @@ LANGUAGE sql STABLE AS $$
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
-      WHERE m.class = r.class AND m.item = r.ref) held
+      WHERE m.class = r.class AND m.item = r.ref AND m.body_version = r.version
+        AND g.epoch = r.epoch AND g.origin = r.origin AND g.source_id = r.source_id) held
    WHERE held.until > at
 $$;
 --> statement-breakpoint
@@ -631,7 +632,8 @@ LANGUAGE sql STABLE AS $$
        FROM "conditions".peer_member m
        JOIN "conditions".peer_grants_in_force(at, use) g
          ON g.ref = m.grant_ref AND g.baseline = m.baseline
-      WHERE m.class = 'observation' AND m.item = s.ref) held
+      WHERE m.class = 'observation' AND m.item = s.ref AND m.body_version = d.version
+        AND g.epoch = d.epoch AND g.origin = s.origin AND g.source_id = s.source_id) held
    WHERE held.until > at
 $$;
 --> statement-breakpoint

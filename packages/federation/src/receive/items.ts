@@ -328,6 +328,9 @@ async function storedBodies(
   return new Map(rows.map((row) => [row.key.replaceAll("\u0001", SEPARATOR), row]));
 }
 
+/** No grant may authorize a different body by repeating another grant's version. */
+export class ConflictingBody extends Error {}
+
 export interface StoredItems {
   /** The `ref` of each item's row, in the order given. */
   refs: number[];
@@ -353,6 +356,9 @@ export async function storeItems(
     const fresh = batch.filter((item) => !held.has(item.key));
     const newer = batch.filter((item) => {
       const row = held.get(item.key);
+      if (row?.epoch === from.epoch && row.version === item.version && row.digest !== item.digest) {
+        throw new ConflictingBody("different records at the same publication version");
+      }
       return row !== undefined && (row.epoch !== from.epoch || row.version < item.version);
     });
     const same = newer.filter((item) => held.get(item.key)?.digest === item.digest);

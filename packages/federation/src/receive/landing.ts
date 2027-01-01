@@ -26,6 +26,7 @@ import {
 import {
   admitEvent,
   admitItem,
+  ConflictingBody,
   type ItemSource,
   storeItems,
   type TakenEvent,
@@ -335,7 +336,7 @@ export async function landCurrentPage(
     items: take(cls, answer.items),
   }));
 
-  return ctx.sql.begin(async (tx): Promise<Landed> => {
+  const landing = ctx.sql.begin(async (tx): Promise<Landed> => {
     const held = await stillHeld(tx, grant, receivedAt, { settles: page.done !== undefined });
     if (held?.walk == null || held.walk.id !== walk.id || held.walk.page !== walk.page) {
       return { status: "stale" };
@@ -383,6 +384,7 @@ export async function landCurrentPage(
           tx,
           held,
           cls,
+          page.version,
           [...settled].filter((at) => !kept.has(at)),
         ),
       );
@@ -393,6 +395,7 @@ export async function landCurrentPage(
       page.page === 1 &&
       page.done !== undefined &&
       request.bodies === undefined &&
+      held.received_version <= page.version &&
       page.intervals.every((i) => i.mode === "whole" && i.items.length === 0);
     if (cleared) {
       await tx`
@@ -411,7 +414,7 @@ export async function landCurrentPage(
       }
       // What this instance cannot take, or erased, does not stand as it was either.
       const untaken = interval.items.map((item) => item.at).filter((at) => !stated.includes(at));
-      left(cls, await leaveAt(tx, held, cls, [...(interval.ends ?? []), ...untaken]));
+      left(cls, await leaveAt(tx, held, cls, page.version, [...(interval.ends ?? []), ...untaken]));
       const absent = await renew(tx, held, cls, interval.renewals ?? [], page.version);
       if (absent.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...absent])];
       if (walk.baseVersion !== null && held.received_version > walk.baseVersion) {
@@ -481,6 +484,10 @@ export async function landCurrentPage(
       withheld,
       done: page.done !== undefined,
     };
+  });
+  return landing.catch((error: unknown) => {
+    if (error instanceof ConflictingBody) return { status: "malformed", reason: error.message };
+    throw error;
   }) as Promise<Landed>;
 }
 
@@ -531,26 +538,31 @@ export async function joinMembers(
   items: readonly TakenItem[],
   refs: readonly number[],
 ): Promise<void> {
-  const rows = items.map((item, i) => ({ item: refs[i], position: item.at }));
+  const rows = items.map((item, i) => ({
+    item: refs[i],
+    position: item.at,
+    version: item.version,
+  }));
   const params = [JSON.stringify(rows), held.ref, cls, held.baseline] as never[];
-  const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint)`;
+  const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint, version bigint)`;
   // A position is one row's of the publisher's: whatever else stood there is gone.
   await tx.unsafe(
     `DELETE FROM conditions.peer_member m USING ${wanted}
       WHERE m.grant_ref = $2 AND m.class = $3 AND m.position = n.position AND m.item <> n.item
-        AND $4::integer IS NOT NULL`,
+        AND (m.baseline <> $4 OR m.body_version <= n.version)`,
     params,
   );
   await tx.unsafe(
-    `INSERT INTO conditions.peer_member AS held (grant_ref, class, item, position, baseline)
-     SELECT $2, $3, n.item, n.position, $4 FROM ${wanted}
+    `INSERT INTO conditions.peer_member AS held (grant_ref, class, item, position, baseline, body_version)
+     SELECT $2, $3, n.item, n.position, $4, n.version FROM ${wanted}
       WHERE NOT EXISTS (
         SELECT 1 FROM conditions.peer_member m
          WHERE m.grant_ref = $2 AND m.class = $3 AND m.item = n.item AND m.baseline = $4
-           AND m.position = n.position)
+           AND m.position = n.position AND m.body_version = n.version)
      ON CONFLICT (grant_ref, class, item) DO UPDATE
        SET position = excluded.position, baseline = excluded.baseline,
-           renewed_version = NULL, expires_at = NULL`,
+           body_version = excluded.body_version, renewed_version = NULL, expires_at = NULL
+       WHERE held.baseline <> excluded.baseline OR held.body_version <= excluded.body_version`,
     params,
   );
 }
@@ -560,12 +572,14 @@ async function leaveAt(
   tx: Tx,
   held: HeldGrant,
   cls: RecordClass,
+  version: number,
   positions: readonly number[],
 ): Promise<number[]> {
   if (positions.length === 0) return [];
   const gone = await tx<{ item: string }[]>`
     DELETE FROM conditions.peer_member
      WHERE grant_ref = ${held.ref} AND class = ${cls} AND position = ANY(${positions as number[]}::bigint[])
+       AND (baseline <> ${held.baseline} OR body_version <= ${version})
     RETURNING item::text AS item`;
   return gone.map((row) => Number(row.item));
 }
@@ -654,10 +668,11 @@ async function renew(
   const absent: number[] = [];
   for (const { expiresAt, at } of renewals) {
     const rows = await tx<{ position: string }[]>`
-      UPDATE conditions.peer_member
+      UPDATE conditions.peer_member m
          SET expires_at = ${expiresAt}, renewed_version = ${version}
        WHERE grant_ref = ${held.ref} AND class = ${cls} AND baseline = ${held.baseline}
          AND position = ANY(${at}::bigint[])
+         AND body_version = ${tx.unsafe(bodyVersion(cls))} AND body_version <= ${version}
       RETURNING position::text AS position`;
     const found = new Set(rows.map((row) => Number(row.position)));
     absent.push(...at.filter((position) => !found.has(position)));

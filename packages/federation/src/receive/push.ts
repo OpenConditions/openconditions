@@ -3,7 +3,7 @@ import type postgres from "postgres";
 import { type InboundEntry, readInboundEntry } from "../admit.js";
 import { eraseAt } from "./controls.js";
 import { type HeldGrant, heldGrants, lockSourceGrants, stillHeld } from "./grants.js";
-import { admitItem, storeItems } from "./items.js";
+import { admitItem, ConflictingBody, storeItems } from "./items.js";
 import {
   dropOrphans,
   erasedAmong,
@@ -102,9 +102,8 @@ async function erase(ctx: PageContext, grant: HeldGrant, entry: Erasure): Promis
 /** The record a grant holds at a place, with the version it is held at. */
 async function heldAt(tx: Tx, grant: HeldGrant, cls: RecordClass, position: number) {
   const [row] = await tx<{ ref: string; version: string }[]>`
-    SELECT r.ref::text AS ref, r.version::text AS version
+    SELECT m.item::text AS ref, m.body_version::text AS version
       FROM conditions.peer_member m
-      JOIN conditions.peer_record r ON r.class = m.class AND r.ref = m.item
      WHERE m.grant_ref = ${grant.ref} AND m.class = ${cls} AND m.position = ${position}
        AND m.baseline = ${grant.baseline}`;
   return row === undefined ? undefined : { ref: Number(row.ref), version: Number(row.version) };
@@ -127,7 +126,7 @@ async function landEntry(
   // A change that takes a record out of the grant ends it there, as a delete does.
   const leaves = admitted === undefined || (!admitted.ok && admitted.uncovered === true);
   if (admitted !== undefined && !admitted.ok && !leaves) return { refused: admitted.reason };
-  return ctx.sql.begin(async (tx) => {
+  const landing = ctx.sql.begin(async (tx) => {
     const held = await stillHeld(tx, grant, now);
     if (held === undefined) return "unused";
     // What the last walk covered, and what the one under way will, they say themselves.
@@ -157,5 +156,9 @@ async function landEntry(
       UPDATE conditions.peer_grant SET received_version = GREATEST(received_version, ${version})
        WHERE ref = ${held.ref}`;
     return "landed";
-  }) as Promise<"landed" | "unused">;
+  });
+  return landing.catch((error: unknown) => {
+    if (error instanceof ConflictingBody) return { refused: error.message };
+    throw error;
+  }) as Promise<"landed" | "unused" | { refused: string }>;
 }

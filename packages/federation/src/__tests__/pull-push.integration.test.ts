@@ -231,3 +231,25 @@ it("takes an erasure whatever else holds, and nothing of another history or anot
   expect(await push(page)).toMatchObject({ landed: 0 });
   expect(await held()).toEqual([id("n1")]);
 });
+
+it("attaches a pushed change to each matching grant and detaches the one it leaves", async () => {
+  const broad: Selection = { source: EVENTS, coverage: { situation: "current" }, uses: ["alerts"] };
+  await exchange.ask([AMSTERDAM, broad]);
+  for (const grant of await exchange.grants()) {
+    const only = new Exchange(exchange.publisher, exchange.receiver);
+    only.grant = async () => (await exchange.grants()).find((g) => g.ref === grant.ref) ?? grant;
+    await only.walk(EVENTS);
+  }
+  const alerts = () => b.sql`SELECT id FROM conditions.peer_situations(${clock.now},'alerts')`;
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 4.8 })] });
+  const first = await pushed(base);
+  await push(first);
+  expect(await alerts()).toEqual([{ id: id("n1") }]);
+  expect(await held()).toEqual([id("n1")]);
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 6.5 })] });
+  await push(await pushed(base));
+  await push(first);
+  expect(await alerts()).toEqual([{ id: id("n1") }]);
+  expect(await held()).toEqual([]);
+});

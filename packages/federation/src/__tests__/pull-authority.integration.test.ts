@@ -714,6 +714,73 @@ describe("the grant", () => {
     expect(await count(b, "peer_record")).toBe(1);
   });
 
+  it.each([HISTORY, SPEEDS])(
+    "never gives the display grant a moved $source body from the alerts grant",
+    async (selection) => {
+      const readings = selection.source === FLOW;
+      const publish = async (lon: number) =>
+        readings
+          ? poll(a, FLOW, clock.now, { observations: [speed("one", 30, clock.now, { lon })] })
+          : poll(a, EVENTS, clock.now, { situations: [closure("one", clock.now, { lon })] });
+      await publish(4.9);
+      const area: Selection = { ...selection, area: AMSTERDAM };
+      await exchange.ask([{ ...selection, uses: ["alerts"] }, area]);
+      const narrow = new Exchange(exchange.publisher, exchange.receiver);
+      narrow.grant = async () => {
+        const found = (await exchange.grants()).find((g) => g.selection.area);
+        if (!found) throw new Error("missing narrow grant");
+        return found;
+      };
+      const display = () => shown(b, readings ? "observation" : "situation", clock.now);
+      await exchange.walk(selection.source);
+      await narrow.walk(selection.source);
+      expect((await display()).size).toBe(1);
+      clock.advance(5);
+      await publish(4.8);
+      const late = await narrow.fetchPage(selection.source);
+      if (!late.answer.ok) throw new Error("refused");
+      clock.advance(5);
+      await publish(6.5);
+      await exchange.walk(selection.source);
+      expect((await display()).size).toBe(0);
+      await narrow.land(late.held, late.request, late.answer.value);
+      expect((await display()).size).toBe(0);
+      const alerts = readings
+        ? await b.sql`SELECT 1 FROM conditions.peer_readings(${clock.now},'alerts')`
+        : await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now},'alerts')`;
+      expect(alerts).toHaveLength(1);
+      await exchange.ask([area]);
+      expect((await display()).size).toBe(0);
+      clock.advance(5);
+      await publish(4.9);
+      await narrow.walk(selection.source);
+      expect((await display()).size).toBe(1);
+    },
+  );
+
+  it("rejects two bodies at the same version even through different grants", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("one", clock.now)] });
+    await exchange.ask([CLOSURES, { ...CLOSURES, area: AMSTERDAM }]);
+    const narrow = new Exchange(exchange.publisher, exchange.receiver);
+    narrow.grant = async () => (await exchange.grants())[1]!;
+    const early = await narrow.fetchPage(EVENTS);
+    if (!early.answer.ok) throw new Error("refused");
+    await poll(a, EVENTS, clock.advance(5), {
+      situations: [closure("one", clock.now, { lon: 6.5 })],
+    });
+    await exchange.walk(EVENTS);
+    const version = (await exchange.grant(EVENTS)).base_version!;
+    const page = early.answer.value;
+    page.intervals[0]!.items[0]!.version = version;
+    page.version = version;
+    expect(await narrow.land(early.held, early.request, page)).toMatchObject({
+      status: "malformed",
+    });
+    expect((await narrow.grant(EVENTS)).base_version).toBeNull();
+    await exchange.ask([{ ...CLOSURES, area: AMSTERDAM }]);
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+  });
+
   it("hides everything of a peer the moment it is blocked here", async () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("e", clock.now)] });
     await exchange.ask([CLOSURES]);
