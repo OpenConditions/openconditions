@@ -184,12 +184,13 @@ describe("two services", () => {
     expect(await situations(b)).toEqual(["lasting"]);
     expect(await speeds(b)).toEqual([80]);
 
-    // B is away while a road is closed and opened again.
-    ahead += 1800;
+    // B misses two polls while a road closes and reopens. Its original
+    // confirmation is still valid when it asks for the intervening events.
+    ahead += 125;
     await poll(a, EVENTS, clock.now(), {
       situations: [situationDraft("lasting"), situationDraft("closed")],
     });
-    ahead += 1800;
+    ahead += 125;
     await poll(a, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
     await b.settle(A, pull);
     expect(await situations(b)).toEqual(["lasting"]);
@@ -215,6 +216,36 @@ describe("two services", () => {
       );
       expect(row?.n, table).toBe(0);
     }
+  });
+
+  it("withdraw expired coverage after an hour away and recover the intervening events", async () => {
+    const pull = await b.settle(A);
+    ahead += 1800;
+    await poll(a, EVENTS, clock.now(), {
+      situations: [situationDraft("lasting"), situationDraft("hour-away")],
+    });
+    ahead += 1800;
+    await poll(a, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
+    await b.settle(A, pull);
+    expect(await situations(b)).toEqual([]);
+    expect(b.log.join()).toContain(`${EVENTS} of ${A} was released`);
+
+    // Let the refusal retry interval elapse, then supply current evidence.
+    ahead += 601;
+    await poll(a, EVENTS, clock.now(), { situations: [situationDraft("lasting")] });
+    await poll(
+      a,
+      FLOW,
+      clock.now(),
+      { observations: [speed("s1", 80, clock.now())] },
+      { complete: false },
+    );
+    await b.settle(A, pull);
+    expect(await situations(b)).toEqual(["lasting"]);
+    const events = await b.sql<{ operation: string }[]>`
+      SELECT operation FROM conditions.peer_event WHERE record_id = ${`oc:situation:${EVENTS}:hour-away`}
+       ORDER BY version, ordinal`;
+    expect(events.map((e) => e.operation)).toEqual(["create", "delete"]);
   });
 
   it("send a disjoint subscriber no reading, and journal none for anybody", async () => {
@@ -352,9 +383,7 @@ describe("two services", () => {
         startVersion: null,
         class: null,
         through: 0,
-        refused: 0,
-        ahead: false,
-        deadline: null,
+        evidence: null,
       })} WHERE source_id = ${EVENTS} AND state = 'current'`;
     expect(await wholeReads(305)).toBe(1);
     expect(await situations(b)).toEqual(shownBefore);

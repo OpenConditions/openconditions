@@ -52,8 +52,6 @@ beforeAll(async () => {
   peerB = await generateInstanceKey(now);
   peerC = await generateInstanceKey(now);
   stranger = await generateInstanceKey(now);
-  await holdGrant(db.sql, "peer-a", A_SOURCE);
-  await holdGrant(db.sql, "peer-b", B_SOURCE);
   // Peers A and B have had their actor documents verified; peer C has not.
   await storePeerVersions(sql, "peer-a", schemaVersions(registry), now);
   await storePeerVersions(sql, "peer-b", schemaVersions(registry), now);
@@ -77,6 +75,12 @@ it("starts a journal epoch as the service's own role", async () => {
 });
 
 describe("POST /peer/inbox — the trust boundary", () => {
+  beforeAll(async () => {
+    // A new journal epoch invalidates every grant from the previous history.
+    await holdGrant(db.sql, "peer-a", A_SOURCE);
+    await holdGrant(db.sql, "peer-b", B_SOURCE);
+  });
+
   it("rejects an unsigned page with 401", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
@@ -302,7 +306,7 @@ describe("POST /peer/inbox — the trust boundary", () => {
     }
   }, 30_000);
 
-  it("refuses a blocked peer with 403 and restores it on unblock (transport control, not truth)", async () => {
+  it("resumes transport after unblocking without restoring the previous grant", async () => {
     const app = await build({ sql, env: enabledEnv, logger: false });
     try {
       await blockPeer(sql, {
@@ -337,6 +341,8 @@ describe("POST /peer/inbox — the trust boundary", () => {
       const req2 = await signed(peerA, "POST", "/peer/inbox", page2);
       const restored = await app.inject({ method: "POST", url: "/peer/inbox", ...req2 });
       expect(restored.statusCode).toBe(200);
+      expect(restored.json()).toEqual({ landed: 0, unused: 1, skipped: [] });
+      expect(await countRows(idOf("blk-2"))).toBe(0);
     } finally {
       await app.close();
     }
