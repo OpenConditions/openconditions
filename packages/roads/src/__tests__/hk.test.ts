@@ -35,6 +35,7 @@ describe("parseHkDetectors", () => {
       geometry: { type: "Point", coordinates: [114.152525, 22.248091] },
       name: "Aberdeen Praya Road",
       nameLang: "en",
+      direction: "South East",
     });
   });
 });
@@ -48,6 +49,9 @@ describe("HK TD raw speed and volume", () => {
     expect((site(out, FEED, "AID01101")!["location"] as { geometry: unknown }).geometry).toEqual({
       type: "Point",
       coordinates: [114.152525, 22.248091],
+    });
+    expect(site(out, FEED, "AID01101")!["location"]).toMatchObject({
+      direction: { basis: "compass", compass: "SE", text: "South East" },
     });
     // The document date plus the period, in Hong Kong time.
     expect(readings(out, FEED, "AID01101", "traffic.speed")[0]!["phenomenonTime"]).toEqual({

@@ -690,15 +690,16 @@ const COVERAGE: Record<string, Coverage> = {
           // put on one carriageway without knowing the ring.
           "inner-loop": { value: "unknown", basis: "text", loop: "inner" },
           "outer-loop": { value: "unknown", basis: "text", loop: "outer" },
-          unknown: { value: "unknown" },
+          unknown: null,
           // No signed direction: the geometry's order is the direction of travel.
           undefined: { value: "positive", basis: "geometry" },
-        } as Record<string, Json>,
+        } as Record<string, Json | null>,
         (value, meant) => {
           const read_ = readWorkZone(_version, { core: { direction: value } });
           const direction = (read_?.draft["location"] as Json | undefined)?.["direction"] as
             | Json
             | undefined;
+          if (meant === null) return read_ !== undefined && direction === undefined;
           return (
             matches(direction, meant) &&
             (meant["compass"] ?? null) === (direction?.["compass"] ?? null)

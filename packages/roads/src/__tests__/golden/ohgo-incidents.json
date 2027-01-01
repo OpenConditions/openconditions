@@ -23,6 +23,12 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "compass",
+        "compass": "N",
+        "text": "Northbound"
+      },
       "admin": {
         "country": "US"
       }
@@ -77,6 +83,12 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "N",
+          "text": "Northbound"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -92,7 +104,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "58ea622ca08d1ec88936d15c2855aca14f336e3e08b9667d1456561790029166"
+    "contentHash": "fa109facb937acb2e1849be9241614b921b8cb354938b5b2b1e8bf9c951eccc9"
   },
   {
     "id": "oc:situation:us-oh-ohgo-events:OH-INC-2002",

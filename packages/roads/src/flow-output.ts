@@ -25,6 +25,8 @@ export interface FlowSite {
   name?: string;
   /** The language of `name`, when the table states it. */
   nameLang?: string;
+  /** The direction of the traffic it measures, as the registry writes it. */
+  direction?: string;
   /** Lanes of the carriageway the site measures (for DATEX lane conversion). */
   laneCount?: number;
   /** The detector technology, as a `measurement_site` equipment value. */

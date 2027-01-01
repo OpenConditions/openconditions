@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseOhgoEvents } from "../ohgo-events.js";
+import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 
 const SRC: SourceDescriptor = {
@@ -99,6 +100,29 @@ describe("parseOhgoEvents — incidents", () => {
     // The published wrapper client and the live responses disagree on casing.
     expect(parseOhgoEvents(load("incidents"), INCIDENT_SRC)).toHaveLength(3);
     expect(parseOhgoEvents(load("construction"), SRC)).toHaveLength(2);
+  });
+});
+
+describe("the direction OHGO states", () => {
+  const draft = (direction: string) => {
+    const closure = {
+      id: "1",
+      latitude: 41.5,
+      longitude: -81.7,
+      routeName: "I-90",
+      roadStatus: "Closed",
+    };
+    const body = JSON.stringify({ Results: [{ ...closure, direction }] });
+    return situationDrafts(parseOhgoEvents(body, SRC), { source: SRC })[0]!;
+  };
+
+  it("is the location's, and the closure's", () => {
+    const westbound = { value: "unknown", basis: "compass", compass: "W", text: "Westbound" };
+    expect(draft("Westbound")["location"]).toMatchObject({ direction: westbound });
+    expect(draft("Westbound")["effects"]).toMatchObject([
+      { kind: "closure", direction: westbound },
+    ]);
+    expect(draft("Both Directions")["location"]).toMatchObject({ direction: { value: "both" } });
   });
 });
 

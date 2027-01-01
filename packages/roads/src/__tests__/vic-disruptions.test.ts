@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { __resetSkips, drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
+import { situationDrafts } from "../situation/assemble.js";
 import type { SourceDescriptor } from "../types.js";
 import { parseVicDisruptions } from "../vic-disruptions.js";
 
@@ -124,6 +125,57 @@ describe("parseVicDisruptions — unplanned v2", () => {
   it("skips a feature with null geometry", () => {
     const events = parseVicDisruptions(load("unplanned"), UNPLANNED);
     expect(events).toHaveLength(2);
+  });
+});
+
+describe("Victoria's local days and directions", () => {
+  const planned = (start: string, end: string) => {
+    const disruption = {
+      id: "P",
+      eventType: "Roadworks",
+      roadName: "Hume Highway",
+      impact: { direction: "Southbound" },
+      duration: {
+        start,
+        end,
+        recurrences: [{ startDay: 0, daysDuration: 5, startTime: "07:00", duration: "PT9H" }],
+      },
+      geometry: { type: "Point", coordinates: [145, -37] },
+    };
+    const body = JSON.stringify({ disruptions: [disruption] });
+    const [draft] = situationDrafts(parseVicDisruptions(body, PLANNED), { source: PLANNED });
+    return draft as { validity: { periods: object[] }; location: object };
+  };
+
+  it("starts a recurrence on the day it is in Melbourne", () => {
+    // Monday 3 August, 07:00 in Melbourne, is Sunday evening in UTC.
+    const works = planned("2026-08-02T21:00:00Z", "2026-08-28T06:00:00Z");
+    expect(works.validity.periods).toMatchObject([
+      { startDate: "2026-08-03", endDate: "2026-08-28", scheduleTimezone: "Australia/Melbourne" },
+    ]);
+    // A day named as such is that day.
+    expect(planned("2026-08-03", "2026-08-28").validity.periods).toMatchObject([
+      { startDate: "2026-08-03", endDate: "2026-08-28" },
+    ]);
+  });
+
+  it("publishes the direction both datasets state", () => {
+    expect(planned("2026-08-03", "2026-08-28").location).toMatchObject({
+      direction: { basis: "compass", compass: "S" },
+    });
+    const feature = {
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [145, -37] },
+      properties: {
+        id: "U",
+        eventType: "Crash",
+        roadName: "Flinders Street",
+        direction: "Eastbound",
+      },
+    };
+    const body = JSON.stringify({ type: "FeatureCollection", features: [feature] });
+    const [draft] = situationDrafts(parseVicDisruptions(body, UNPLANNED), { source: UNPLANNED });
+    expect(draft!["location"]).toMatchObject({ direction: { basis: "compass", compass: "E" } });
   });
 });
 

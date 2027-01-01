@@ -23,6 +23,12 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "compass",
+        "compass": "E",
+        "text": "Eastbound"
+      },
       "admin": {
         "country": "US"
       }
@@ -80,6 +86,12 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "E",
+          "text": "Eastbound"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "lane_restriction",
@@ -95,7 +107,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "96f084b3d685f8464e619b16b690c48fb0fa153ac5ec9065c0b24360783e869c"
+    "contentHash": "c705dac134fc50b3e9d662aa14a492800f5e4ccec7d46323a59163e7111509a4"
   },
   {
     "id": "oc:situation:us-oh-ohgo-construction-events:OH-CON-1002",
@@ -121,6 +133,12 @@
           ]
         }
       ],
+      "direction": {
+        "value": "unknown",
+        "basis": "compass",
+        "compass": "W",
+        "text": "Westbound"
+      },
       "admin": {
         "country": "US"
       }
@@ -177,6 +195,12 @@
         "applicability": {
           "kind": "all"
         },
+        "direction": {
+          "value": "unknown",
+          "basis": "compass",
+          "compass": "W",
+          "text": "Westbound"
+        },
         "compliance": "mandatory",
         "normalization": "complete",
         "kind": "closure",
@@ -192,6 +216,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "edc20a6b6a8d81a1628e99d2294dac246ae6d52bd4754883d6aea306cf067a9c"
+    "contentHash": "38b28cc199fcaf9889838fc749ea081a4aabae59c49bee2ff73f4957d3cf26b1"
   }
 ]

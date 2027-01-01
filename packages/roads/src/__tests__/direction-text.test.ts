@@ -8,6 +8,12 @@ describe("directionFromText", () => {
     }
   });
 
+  it("reads no direction where the publisher says it has none", () => {
+    for (const text of ["N/A", "NONE", "Unknown", "undefined", " ", undefined]) {
+      expect(directionFromText(text, false), text).toBeUndefined();
+    }
+  });
+
   it("leaves one side it does not name an unknown direction", () => {
     expect(directionFromText("Einseitig", false)).toEqual({
       value: "unknown",

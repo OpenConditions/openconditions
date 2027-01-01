@@ -17,7 +17,7 @@ import { num } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /**
- * Build the detector sites (point and road name) from the HK TD detector-locations CSV
+ * Build the detector sites (point, road name and the direction measured) from the HK TD detector-locations CSV
  * (`traffic_speed_volume_occ_info.csv`). The id column is `AID_ID_Number` and
  * geometry is the WGS84 `Latitude`/`Longitude` columns. The file carries a UTF-8
  * BOM and unquoted road-name fields; coordinates are validated to Hong Kong's
@@ -36,6 +36,7 @@ export function parseHkDetectors(input: string | Buffer): FlowSites {
   const iLat = header.indexOf("Latitude");
   const iLon = header.indexOf("Longitude");
   const iRoad = header.indexOf("Road_EN");
+  const iDirection = header.indexOf("Direction");
   if (iId < 0 || iLat < 0 || iLon < 0) return map;
 
   for (let i = 1; i < lines.length; i++) {
@@ -49,9 +50,11 @@ export function parseHkDetectors(input: string | Buffer): FlowSites {
     // Hong Kong bounds — guards against a comma-shifted row.
     if (lat == null || lon == null || lat < 22 || lat > 23 || lon < 113 || lon > 115) continue;
     const road = iRoad >= 0 ? cells[iRoad]?.trim() : undefined;
+    const direction = iDirection >= 0 ? cells[iDirection]?.trim() : undefined;
     map.set(id, {
       geometry: { type: "Point", coordinates: [lon, lat] },
       ...(road ? { name: road, nameLang: "en" } : {}),
+      ...(direction ? { direction } : {}),
     });
   }
   return map;
@@ -178,6 +181,7 @@ export function parseHkRawFlow(
         ...(occupancy !== undefined ? { occupancy } : {}),
         channels,
         declaredChannels,
+        ...(site.direction !== undefined ? { direction: site.direction } : {}),
         ...(site.name !== undefined ? { name: site.name } : {}),
         ...(site.nameLang !== undefined ? { nameLang: site.nameLang } : {}),
       });

@@ -78,7 +78,14 @@ const COMPASS: Record<string, DirectionRef["compass"]> = {
   est: "E",
   sud: "S",
   ouest: "W",
+  northeast: "NE",
+  southeast: "SE",
+  southwest: "SW",
+  northwest: "NW",
 };
+
+/** A heading as the keys above write it: `South East` and `south-east` as `southeast`. */
+const headingKey = (text: string) => text.replace(/[\s-]+/g, "");
 
 /** Ring-road loops as sources write them (WZDx `inner-loop`, `outer-loop`). */
 const LOOPS: Record<string, DirectionRef["loop"]> = {
@@ -105,6 +112,9 @@ const BOTH = new Set([
   "est et ouest",
 ]);
 
+/** What publishers write where they have no direction to state. */
+const NO_DIRECTION = new Set(["n/a", "none", "undefined", "unknown"]);
+
 /**
  * A parser's free-text direction as a DirectionRef. A bearing becomes basis
  * `bearing`, a compass token basis `compass`, an Alert-C direction on a
@@ -112,11 +122,20 @@ const BOTH = new Set([
  * `loop` beside the verbatim text; anything else stays verbatim text with
  * value `unknown` (or `both` when it says so). Only an Alert-C direction
  * carries an axis, so only it may be positive or negative. A direction the
- * parser already read from a coded value (`directionRef`) is taken as it is.
+ * parser already read from a coded value (`directionRef`) is taken as it is. An
+ * event that states its direction on its roads alone has the one they agree on:
+ * a road reference has no member for it, and a closure of one carriageway
+ * without its direction would close both.
  */
 export function directionOf(event: RoadEvent): DirectionRef | undefined {
   if (event.directionRef !== undefined) return event.directionRef;
-  return directionFromText(event.direction, event.externalRefs?.tmc !== undefined);
+  const onRoads = new Set(
+    (event.roads ?? []).map(({ direction }) => direction?.trim() || undefined),
+  );
+  const [only] = onRoads;
+  const agreed = onRoads.size === 1 ? only : undefined;
+  const alertC = event.externalRefs?.tmc !== undefined;
+  return directionFromText(event.direction, alertC) ?? directionFromText(agreed, alertC);
 }
 
 /**
@@ -128,8 +147,8 @@ export function directionFromText(
   alertC: boolean,
 ): DirectionRef | undefined {
   const raw = value?.trim();
-  if (!raw) return undefined;
-  const lower = raw.toLowerCase();
+  const lower = raw?.toLowerCase();
+  if (!raw || !lower || NO_DIRECTION.has(lower)) return undefined;
   if (alertC && (lower === "positive" || lower === "negative" || lower === "both")) {
     return { value: lower, basis: "alert_c" };
   }
@@ -137,7 +156,7 @@ export function directionFromText(
     const bearingDeg = Number(raw) % 360;
     return { value: "unknown", basis: "bearing", bearingDeg };
   }
-  const compass = entryOf(COMPASS, lower);
+  const compass = entryOf(COMPASS, headingKey(lower));
   if (compass) return { value: "unknown", basis: "compass", compass, text: raw };
   const loop = entryOf(LOOPS, lower);
   if (loop) return { value: "unknown", basis: "text", loop, text: raw };

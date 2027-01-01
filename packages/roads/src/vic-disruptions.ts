@@ -1,5 +1,5 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
-import { type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
+import { localDateInZone, type Schedule, Schedule as ScheduleSchema } from "@openconditions/model";
 import { VIC_SITUATIONS, vicClassification } from "@openconditions/model-roads";
 import type { Geometry } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
@@ -97,6 +97,14 @@ function unwrapGeometry(raw: unknown): Geometry | undefined {
   return usableGeometry(g);
 }
 
+/** The day in Melbourne a bound of a `duration` falls on, or the one it names. */
+function localDay(bound: unknown, timeZone: string | undefined): string | undefined {
+  const raw = str(bound)?.trim();
+  if (raw === undefined || /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const at = toIsoTimestamp(raw, timeZone);
+  return at === undefined ? undefined : localDateInZone(new Date(at), TIMEZONE);
+}
+
 /**
  * Map one `duration.recurrences[]` entry to the canonical Schedule. The feed
  * gives a first day plus a span in days, which becomes the `byDay` set; times
@@ -126,8 +134,8 @@ function toSchedule(
   const schedule: Schedule = {
     scheduleTimezone: TIMEZONE,
     ...(byDay.length > 0 ? { byDay } : {}),
-    ...(startDate ? { startDate: startDate.slice(0, 10) } : {}),
-    ...(endDate ? { endDate: endDate.slice(0, 10) } : {}),
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
     ...(allDay ? { startTime: "00:00", duration: "P1D" } : {}),
     ...(!allDay && startTime ? { startTime } : {}),
     ...(!allDay && duration ? { duration } : {}),
@@ -197,9 +205,12 @@ function parsePlanned(records: unknown[], src: SourceDescriptor, now: string): R
     const validFrom = validityBound(duration?.start, "start", { timeZone: src.timeZone });
     const validTo = validityBound(duration?.end, "end", { timeZone: src.timeZone });
     const recurrences = Array.isArray(duration?.recurrences) ? duration.recurrences : [];
+    const [firstDay, lastDay] = [duration?.start, duration?.end].map((bound) =>
+      localDay(bound, src.timeZone),
+    );
     const read = recurrences.map((rec) => {
       const recObj = obj(rec);
-      return recObj ? toSchedule(recObj, str(duration?.start), str(duration?.end)) : undefined;
+      return recObj ? toSchedule(recObj, firstDay, lastDay) : undefined;
     });
     unknownValues += read.filter((s) => s === null).length;
     const schedule = read.filter((s): s is Schedule => s != null);
