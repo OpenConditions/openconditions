@@ -255,19 +255,18 @@ export function parseGeofa(
             : "unknown";
       if (resolved && new Set(ids.map(evseKey)).size !== ids.length)
         throw new Error("GeoFA: conflicting EVSE component key");
+      // A plug label is the facility's: it names a plug where that is one EVSE.
+      const label = text(p["stiktype"]);
+      const plugged =
+        resolved && ids.length === 1 && label !== undefined && /^type\s*2$/i.test(label);
+      if (label !== undefined && !plugged) recordSkipped(feed.id, "unknown_value");
       const evses: EvseInput[] = resolved
-        ? ids.map((id) => {
-            // A facility-wide plug label cannot assign connectors among several EVSEs.
-            const standard = /^type\s*2$/i.test(text(p["stiktype"]) ?? "")
-              ? "IEC_62196_T2"
-              : undefined;
-            return {
-              key: id,
-              evseId: id,
-              lifecycle,
-              connectors: ids.length === 1 && standard ? [{ id: "1", standard }] : [],
-            };
-          })
+        ? ids.map((id) => ({
+            key: id,
+            evseId: id,
+            lifecycle,
+            connectors: plugged ? [{ id: "1", standard: "IEC_62196_T2" }] : [],
+          }))
         : [];
       const draft = siteDraft(
         feed,

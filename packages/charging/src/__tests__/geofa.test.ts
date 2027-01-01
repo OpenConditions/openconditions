@@ -1,4 +1,4 @@
-import { digestPayload } from "@openconditions/ingest-framework";
+import { digestPayload, drainSkipped } from "@openconditions/ingest-framework";
 import { expect, test } from "vitest";
 import { catalogFeed, fixture, parseContext } from "./helpers/charging-feed.js";
 import { chargingReaders } from "./helpers/readers.js";
@@ -320,6 +320,29 @@ test("all five captured duplicate facilities preserve agreeing payloads and both
   }
   expect(out.features).toEqual(parsePartial([...features].reverse()).features);
   expect(sealFailures(out.features)).toEqual([]);
+});
+
+test("a plug label that assigns no plug is counted", () => {
+  const counted = (body: Parameters<typeof parsePartial>[0]) => {
+    drainSkipped("dk-geofa-charging");
+    const [site] = parsePartial(body).features;
+    const plugs = ((site?.["components"] ?? []) as { kind: string }[]).filter(
+      (c) => c.kind === "connector",
+    );
+    return [plugs.length, drainSkipped("dk-geofa-charging")];
+  };
+  const one = { antal_ladepunkter: 1, internationalt_id: "DK*SPA*E1", internationalt_id1: "" };
+  expect(counted([row({ ...one, stiktype: "Type 2" })])).toEqual([1, {}]);
+  expect(counted([row({ ...one, stiktype: "" })])).toEqual([0, {}]);
+  // "CCS" does not say which of the two it is.
+  expect(counted([row({ ...one, stiktype: "CCS" })])).toEqual([0, { unknown_value: 1 }]);
+  // One label of a facility of two charge points is neither's.
+  const two = {
+    antal_ladepunkter: 2,
+    internationalt_id: "DK*SPA*E1",
+    internationalt_id1: "DK*SPA*E2",
+  };
+  expect(counted([row({ ...two, stiktype: "Type 2" })])).toEqual([0, { unknown_value: 1 }]);
 });
 
 test("agreeing coordinates in different CRSs cannot coalesce a facility", () => {
