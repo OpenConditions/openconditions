@@ -48,7 +48,11 @@ export type RemovalTx = Tx & { readonly [stopped]: true };
  * Waits for the derivations under way and keeps new ones out until `tx` ends.
  * Removals do not keep each other out.
  */
-export async function stopDerivations(tx: Tx): Promise<RemovalTx> {
+export async function stopDerivations(tx: Tx, { nowait = false } = {}): Promise<RemovalTx> {
+  if (nowait) {
+    await tx.unsafe(`LOCK TABLE ${GATE} IN SHARE MODE NOWAIT`);
+    return tx as RemovalTx;
+  }
   await tx.unsafe(`SET LOCAL lock_timeout = '${WAIT}'`);
   await tx.unsafe(`LOCK TABLE ${GATE} IN SHARE MODE`);
   await tx`SET LOCAL lock_timeout TO DEFAULT`;

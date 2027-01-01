@@ -31,7 +31,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.observation_latest, conditions.observation, conditions.feature,
+  await sql`TRUNCATE conditions.observation_latest, conditions.observation_descriptor, conditions.observation, conditions.feature,
     conditions.observation_rollup_progress, conditions.federation_tombstone CASCADE`;
   const speed = (at: string) =>
     observationDraft(
@@ -99,7 +99,7 @@ describe("a summary under way while what it read is removed", () => {
     ["the erasure of its site", () => eraseRecord(sql, { class: "feature", id: SITE }, writing)],
   ])("does not survive %s", async (_what, remove) => {
     await removedMeanwhile(remove);
-    for (const table of ["observation", "observation_rollup_hourly"]) {
+    for (const table of ["observation", "observation_descriptor", "observation_rollup_hourly"]) {
       expect(await sql`SELECT 1 FROM ${sql(`conditions.${table}`)}`, table).toHaveLength(0);
     }
   });

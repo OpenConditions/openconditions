@@ -1,5 +1,5 @@
 import { type SQL, sql } from "drizzle-orm";
-import { customType, pgSchema, timestamp } from "drizzle-orm/pg-core";
+import { customType, index, type PgColumn, pgSchema, timestamp } from "drizzle-orm/pg-core";
 
 /** The service's Postgres schema; every OpenConditions table lives in it. */
 export const conditionsSchema = pgSchema("conditions");
@@ -47,3 +47,17 @@ export const xid8 = customType<{ data: string }>({
     return "xid8";
   },
 });
+
+/**
+ * Most aggregates have one receipt. A compact scalar lookup avoids a GIN
+ * entry for every ordinary hour. Only the uncommon sets need membership
+ * indexing. Cleanup always rechecks the full id after the hash lookup.
+ */
+export function receiptIndexes(table: string, ids: PgColumn) {
+  return [
+    index(`${table}_single_receipt_idx`)
+      .on(sql`hashtext(${ids}[array_lower(${ids},1)])`)
+      .where(sql`cardinality(${ids}) = 1`),
+    index(`${table}_multiple_receipts_idx`).using("gin", ids).where(sql`cardinality(${ids}) > 1`),
+  ];
+}

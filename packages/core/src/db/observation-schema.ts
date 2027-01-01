@@ -21,7 +21,7 @@ import {
   text,
   unique,
 } from "drizzle-orm/pg-core";
-import { conditionsSchema, geometry, tstz } from "./columns.js";
+import { conditionsSchema, geometry, receiptIndexes, tstz } from "./columns.js";
 
 /** Immutable versioned display receipts shared by actual acquired readings. Never catalogue-backfilled. */
 export const contributorReceipt = conditionsSchema.table("contributor_receipt", {
@@ -48,6 +48,7 @@ export const observationDescriptor = conditionsSchema.table(
     template: jsonb("template").notNull(),
   },
   (t) => [
+    index("observation_descriptor_receipt_hash_idx").on(sql`hashtext(${t.receiptId})`),
     unique("observation_descriptor_series_id_template_hash_receipt_id_key").on(
       t.seriesId,
       t.templateHash,
@@ -165,6 +166,7 @@ export const observationLatest = conditionsSchema.table(
     // id is also its position among them: taken at insertion and never
     // changed. Neither column changes on a reading's update, which stays
     // heap-only.
+    index("observation_latest_receipt_hash_idx").on(sql`hashtext(${t.contributorReceiptId})`),
     index("observation_latest_source_id_series_id_idx").on(t.sourceId, t.seriesId),
     index("observation_latest_feature_id_component_key_idx").on(t.featureId, t.componentKey),
     index("observation_latest_value_money_fuel_price_idx")
@@ -204,6 +206,7 @@ export const observationRollupHourly = conditionsSchema.table(
     counts: integer("counts").array(),
   },
   (t) => [
+    ...receiptIndexes("observation_rollup_hourly", t.contributorReceiptIds),
     primaryKey({ name: "observation_rollup_hourly_pkey", columns: [t.seriesId, t.hourUtc] }),
     foreignKey({
       name: "observation_rollup_hourly_series_id_fkey",
@@ -229,6 +232,7 @@ export const observationRollupDaily = conditionsSchema.table(
     mean: doublePrecision("mean").notNull(),
   },
   (t) => [
+    ...receiptIndexes("observation_rollup_daily", t.contributorReceiptIds),
     primaryKey({ name: "observation_rollup_daily_pkey", columns: [t.seriesId, t.dayUtc] }),
     foreignKey({
       name: "observation_rollup_daily_series_id_fkey",
@@ -238,6 +242,13 @@ export const observationRollupDaily = conditionsSchema.table(
     index("observation_rollup_daily_day_utc_idx").on(t.dayUtc),
   ],
 );
+
+/** One bounded maintenance scan per kind. Keep the end fixed until the scan wraps. */
+export const observationCleanup = conditionsSchema.table("observation_cleanup", {
+  kind: text("kind").primaryKey(),
+  afterId: text("after_id"),
+  throughId: text("through_id"),
+});
 
 /** Where each rollup period has been aggregated up to (exclusive). */
 export const observationRollupProgress = conditionsSchema.table("observation_rollup_progress", {

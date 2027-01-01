@@ -52,6 +52,16 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   feature_id_bytes_idx: "feature",
   feature_id_rights_revoked_idx: "feature",
   instance_decision_committed_key: "instance_decision",
+  observation_descriptor_receipt_hash_idx: "observation_descriptor",
+  observation_latest_receipt_hash_idx: "observation_latest",
+  observation_rollup_hourly_single_receipt_idx: "observation_rollup_hourly",
+  observation_rollup_hourly_multiple_receipts_idx: "observation_rollup_hourly",
+  observation_rollup_daily_single_receipt_idx: "observation_rollup_daily",
+  observation_rollup_daily_multiple_receipts_idx: "observation_rollup_daily",
+  sensor_baseline_single_receipt_idx: "sensor_baseline",
+  sensor_baseline_multiple_receipts_idx: "sensor_baseline",
+  segment_profile_single_receipt_idx: "segment_profile",
+  segment_profile_multiple_receipts_idx: "segment_profile",
   observation_latest_series_key: "observation_latest",
   observation_latest_value_money_fuel_price_idx: "observation_latest",
   offer_id_bytes_idx: "offer",
@@ -269,7 +279,13 @@ describe("schema conventions", () => {
         AND c.contype IN ('p', 'u', 'x'))
       ORDER BY 1, 2`;
     expect(objects.map((row) => row.table)).toEqual(
-      expect.arrayContaining(["observation", "observation_latest", "situation"]),
+      expect.arrayContaining([
+        "observation",
+        "observation_cleanup",
+        "observation_descriptor",
+        "observation_latest",
+        "situation",
+      ]),
     );
     const misnamed: string[] = [];
     const byPurpose: string[] = [];

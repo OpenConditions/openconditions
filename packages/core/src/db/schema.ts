@@ -24,7 +24,14 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { WORK_ROLES } from "./authority-schema.js";
-import { bytea, conditionsSchema, geometry, sealedSecretCheck, xid8 } from "./columns.js";
+import {
+  bytea,
+  conditionsSchema,
+  geometry,
+  receiptIndexes,
+  sealedSecretCheck,
+  xid8,
+} from "./columns.js";
 import { feature, REVISIONED_CLASSES } from "./record-schema.js";
 
 /** A segment's level of service, worst last but `unknown`. */
@@ -263,6 +270,7 @@ export const sensorBaseline = conditionsSchema.table(
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    ...receiptIndexes("sensor_baseline", t.contributorReceiptIds),
     primaryKey({
       name: "sensor_baseline_pkey",
       columns: [t.subjectKey, t.dowBucket, t.todBucket, t.method],
@@ -540,6 +548,7 @@ export const segmentProfile = conditionsSchema.table(
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    ...receiptIndexes("segment_profile", t.contributorReceiptIds),
     primaryKey({
       name: "segment_profile_pkey",
       columns: [t.segmentId, t.fromFraction, t.toFraction, t.dow, t.todHour],
