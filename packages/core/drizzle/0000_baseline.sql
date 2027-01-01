@@ -87,8 +87,10 @@ CREATE TABLE "conditions"."storage_qualification" (
 	"attempt_id" bigint NOT NULL,
 	"measured_at" timestamp with time zone,
 	"sample" jsonb,
+	"prior_sample" jsonb,
 	CONSTRAINT "storage_qualification_role_check" CHECK ("role" IN ('primary', 'heavy')),
-	CONSTRAINT "storage_qualification_sample_check" CHECK (("conditions"."storage_qualification"."measured_at" IS NULL) = ("conditions"."storage_qualification"."sample" IS NULL))
+	CONSTRAINT "storage_qualification_sample_check" CHECK (("conditions"."storage_qualification"."measured_at" IS NULL) = ("conditions"."storage_qualification"."sample" IS NULL)),
+	CONSTRAINT "storage_qualification_prior_check" CHECK ("conditions"."storage_qualification"."sample" IS NULL OR "conditions"."storage_qualification"."prior_sample" IS NULL)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."storage_reservation" (

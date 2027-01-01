@@ -1,6 +1,6 @@
 {
-  "id": "bb1941a1-6201-406c-9df9-f588373512ef",
-  "prevId": "905b6330-f659-4e35-947e-117f00a647b4",
+  "id": "de771d4a-ee9c-429c-840c-2b0dad329c7b",
+  "prevId": "4be28122-5246-4057-adb4-db42516ba64d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -603,6 +603,12 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "prior_sample": {
+          "name": "prior_sample",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -618,6 +624,10 @@
         "storage_qualification_sample_check": {
           "name": "storage_qualification_sample_check",
           "value": "(\"conditions\".\"storage_qualification\".\"measured_at\" IS NULL) = (\"conditions\".\"storage_qualification\".\"sample\" IS NULL)"
+        },
+        "storage_qualification_prior_check": {
+          "name": "storage_qualification_prior_check",
+          "value": "\"conditions\".\"storage_qualification\".\"sample\" IS NULL OR \"conditions\".\"storage_qualification\".\"prior_sample\" IS NULL"
         }
       },
       "isRLSEnabled": false
