@@ -403,10 +403,10 @@ For each control, in the transaction that saves `through`, do the following.
 
 1. Remember the erased position with its publisher, source, epoch and class even if you have never seen the record. Keep it across completed walks and renewed grants.
 2. Look for its ID in current records, readings and events under every grant of that source from the publisher, including grants that ended.
-3. If you find the ID, keep its digest. Remove the record, its history, dependent readings and offers, and any signed bodies that name it.
+3. If you find the ID, keep its digest. Immediately remove the record, its history, dependent readings and offers, and any signed bodies that name it from all reads. Invalidate cached results. If you delete the stored copies in batches, save the cleanup work in this transaction too.
 4. If you can't identify an erased parent, hide the affected grants and read the source again in full. Discard history that could still refer to the parent and request those events again.
 
-Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
+Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Keep accepting controls during cleanup. Wait to store new data pages from the affected publisher until you have deleted the stored copies. Other publishers can continue sending data. The reference receiver resumes unfinished batches after a restart, even when exchange is disabled.
 
 Erasures begin at the version at which you were first given the selection, so you learn nothing of what was erased before. Send `through` as `after`, with the epoch it came with. A grant that ended and that you ask for again goes on from where it was.
 
@@ -622,14 +622,15 @@ Process entries first, including erasures on a retry. For each peer and channel,
 
 The receiver requires a signature on `POST /peer/inbox`. It applies a pushed entry only under a current grant it holds of the peer for that source, epoch, class and area. The entry has to be newer than the version the last finished walk covers, than the record held at its position and than any end known of that position. Otherwise an old creation that arrives late would bring back what has ended. Remember an authoritative delete even if you hold nothing at that position. For an `exit`, refresh the affected selection under its grant. A covering current read can still include that record at the same version. A push extends no deadline and moves no base. The next walk states the record again or removes it. An erasure always applies, also under a grant that ended.
 
-| Status | When                                                                                                                       |
-| ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `200`  | Page applied. `{ landed, unused, skipped: [{ recordId?, reason }] }`                                                       |
-| `400`  | the body is not JSON, has no `orderedItems` array or carries an invalid reset                                              |
-| `401`  | the signature failed (§4)                                                                                                  |
-| `403`  | the peer is blocked here, or fails mutual TLS                                                                              |
-| `429`  | the peer is over its rate budget (§9)                                                                                      |
-| `503`  | the receiver has not yet verified the peer's actor document (`Federation-Reason: capabilities-unknown`, `Retry-After: 60`) |
+| Status | When                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `200`  | Page applied. `{ landed, unused, skipped: [{ recordId?, reason }] }`                                                            |
+| `400`  | the body is not JSON, has no `orderedItems` array or carries an invalid reset                                                   |
+| `401`  | the signature failed (§4)                                                                                                       |
+| `403`  | the peer is blocked here, or fails mutual TLS                                                                                   |
+| `429`  | the peer is over its rate budget (§9)                                                                                           |
+| `503`  | the receiver has not yet verified the peer's actor document (`Federation-Reason: capabilities-unknown`, `Retry-After: 60`)      |
+| `503`  | the receiver is still deleting data for this publisher. Keep the cursor and retry the page after one second (`Retry-After: 1`). |
 
 `unused` counts entries no newer than what is held or outside every grant. The `skipped` list identifies entries refused individually in an otherwise accepted page.
 
