@@ -5,11 +5,13 @@ import {
   UnsupportedRelease,
 } from "@openconditions/importer-contract";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
-import { knownCommit } from "../authority/known-commit.js";
+import { CommitUnknown, knownCommit } from "../authority/known-commit.js";
 import type { Bundle } from "../releases/bundle.js";
+import { stopWithdrawn } from "../releases/dependencies.js";
 import { assertContent, HOST_SUPPORT, type Release, sha256 } from "../releases/release.js";
 import {
   heldReleases,
+  readWithdrawals,
   storedTrust,
   storeRelease,
   storeTrust,
@@ -25,11 +27,16 @@ import {
   verifyStoredTrust,
   verifyTrust,
 } from "../releases/trust.js";
-import { type InstanceContext, readBasis, withdrawnFrom } from "./basis.js";
-import { type Actor, recordDecision } from "./decisions.js";
+import type { InstanceContext } from "./basis.js";
+import { type Actor, type Decision, findRequest, recordDecision } from "./decisions.js";
 
 /** What a bundle brought. */
 export interface Intake {
+  request?: string;
+  /** A withdrawal already in force, even if staging failed. */
+  decision?: { id: number; revision: number };
+  /** Unknown while staging or if the outcome could not be established. */
+  stagingFailure?: "invalid_content" | "storage" | "unknown";
   publisher: string;
   /** Until when the publisher's decision counts as current. */
   currentUntil: string;
@@ -149,37 +156,78 @@ export async function takeBundle(
     const offered = decision && carriedRelease(bundle);
     if (decision === undefined || !offered || !decision.releases.has(offered.sequence)) throw err;
   }
-  const taken = fresh
-    ? await takeDecision(ctx, decision, known, who)
-    : { withdrawn: [] as string[], blocked: [] as string[] };
-  if (taken === undefined) return takeBundle(ctx, bundle, who);
   const summary: Intake = {
     publisher: decision.publisher,
     currentUntil: decisionExpiry(decision.metadata).toISOString(),
     offered: listedReleases(decision.metadata),
-    ...taken,
+    ...(who.request ? { request: who.request } : {}),
+    withdrawn: [],
+    blocked: [],
   };
-  let release: Release | undefined;
+  const taken = fresh
+    ? await takeDecision(ctx, decision, known, who, summary, carriedRelease(bundle) !== undefined)
+    : { intake: summary };
+  if (taken === undefined) return takeBundle(ctx, bundle, who);
+  if ("replay" in taken) return taken.replay;
+  const { intake, opened } = taken;
+  let staging = false;
   try {
-    release = await openCarried(ctx, bundle, decision.releases, HOST_SUPPORT);
+    const release = await openCarried(ctx, bundle, decision.releases, HOST_SUPPORT);
+    if (release === undefined) return intake;
+    staging = true;
+    const staged = {
+      ...intake,
+      release: { sequence: release.manifest.sequence, digest: release.digest },
+    };
+    const voucher = { origin: "publisher" as const, publisher: decision.publisher };
+    return await knownCommit(ctx.sql, async (tx) => {
+      await lockInstanceRevision(tx);
+      const held = await heldReleases(tx, ctx.secretsKey);
+      const [installed] = await tx<{ release: string | null }[]>`
+        SELECT release FROM conditions.instance_state`;
+      const same = held.find(({ digest }) => digest === release.digest);
+      // What is installed or staged already stays as it is.
+      if (!same || (!same.staged && installed?.release !== release.digest)) {
+        await storeRelease(tx, ctx.secretsKey, release, voucher, true);
+      }
+      if (opened) await finishIntake(tx, opened, staged);
+      return staged;
+    });
   } catch (err) {
-    if (err instanceof UnsupportedRelease) return { ...summary, unsupported: err.message };
-    throw err;
+    if (err instanceof CommitUnknown) {
+      if (!opened) throw err;
+      return { ...intake, stagingFailure: "unknown" };
+    }
+    const result: Intake = { ...intake };
+    if (err instanceof UnsupportedRelease) result.unsupported = err.message;
+    else if (!opened) throw err;
+    else result.stagingFailure = staging ? "storage" : "invalid_content";
+    // A failure to update the receipt cannot turn the withdrawal into a refusal.
+    if (opened) await finishIntake(ctx.sql, opened, result).catch(() => undefined);
+    return result;
   }
-  if (release === undefined) return summary;
-  const voucher = { origin: "publisher" as const, publisher: decision.publisher };
-  const opened = release;
-  await knownCommit(ctx.sql, async (tx) => {
-    await lockInstanceRevision(tx);
-    const held = await heldReleases(tx, ctx.secretsKey);
-    const installed = await tx<{ release: string | null }[]>`
-      SELECT release FROM conditions.instance_state`;
-    const same = held.find(({ digest }) => digest === opened.digest);
-    // What is installed or staged already stays as it is.
-    if (same !== undefined && (same.staged || installed[0]?.release === opened.digest)) return;
-    await storeRelease(tx, ctx.secretsKey, opened, voucher, true);
-  });
-  return { ...summary, release: { sequence: release.manifest.sequence, digest: release.digest } };
+}
+
+async function finishIntake(
+  sql: Parameters<typeof recordDecision>[0],
+  opened: Decision,
+  intake: Intake,
+) {
+  await recordDecision(sql, { ...opened, result: { blocked: intake.blocked, intake } }, opened);
+}
+
+/** A retry after losing an answer must not depend on a working network or the original file. */
+export async function previousIntake(
+  sql: Parameters<typeof findRequest>[0],
+  who: Actor,
+): Promise<Intake | undefined> {
+  if (!who.request) return undefined;
+  const prior = await findRequest(sql, who.request);
+  if (!prior) return undefined;
+  const { intake } = prior.result as { intake?: Intake };
+  if (prior.action !== "withdraw" || !intake)
+    throw new UntrustedRelease("the request name was already used");
+  return intake;
 }
 
 /**
@@ -194,34 +242,24 @@ async function takeDecision(
   decision: TrustDecision,
   known: readonly VerifiedMetadata[],
   who: Actor,
-): Promise<Pick<Intake, "withdrawn" | "blocked"> | undefined> {
-  // Read before the lock: which feeds rest on what follows from the installed release alone.
-  const basis = await readBasis(ctx);
+  summary: Intake,
+  staging: boolean,
+): Promise<{ intake: Intake; opened?: Decision } | { replay: Intake } | undefined> {
   return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
+    const replay = await previousIntake(tx, who);
+    if (replay) return { replay };
     const stored = await storedTrust(tx);
-    if (revision !== basis.revision.revision || !isSameTrust(stored, known)) return undefined;
+    if (!isSameTrust(stored, known)) return undefined;
     const gone = listedReleases(stored).filter(
       ({ sequence, digest }) => decision.releases.get(sequence)?.digest !== digest,
     );
     await storeTrust(tx, decision.metadata);
     const withdrawn = await storeWithdrawals(tx, decision.withdrawn);
-    if (withdrawn.length + gone.length === 0) return { withdrawn, blocked: [] };
-    const rests = basis.installed
-      ? withdrawnFrom(basis.installed, new Map(withdrawn.map((digest) => [digest, ""]))).feed
-      : () => false;
-    const ids = (basis.installed?.catalog.feeds ?? []).filter(rests).map(({ id }) => id);
-    const rows = await tx<{ source_id: string }[]>`
-      SELECT source_id FROM conditions.source_approval
-       WHERE review IS NOT NULL AND blocked IS DISTINCT FROM 'withdrawn'
-         AND source_id = ANY(${ids}::text[]) ORDER BY source_id FOR UPDATE`;
-    const blocked = rows.map(({ source_id }) => source_id);
-    await tx`
-      UPDATE conditions.source_approval SET blocked = 'withdrawn', generation = generation + 1,
-        updated_at = now()
-       WHERE source_id = ANY(${blocked}::text[])`;
+    const { blocked, ended } = await stopWithdrawn(tx, await readWithdrawals(tx));
+    if (withdrawn.length + gone.length + blocked.length + ended === 0) return { intake: summary };
     const advanced = await advanceInstanceRevision(tx);
-    await recordDecision(tx, {
+    const opened = await recordDecision(tx, {
       actor: `publisher:${decision.publisher}`,
       reason: who.reason,
       request: who.request,
@@ -235,7 +273,14 @@ async function takeDecision(
       },
       result: { blocked },
     });
-    return { withdrawn, blocked };
+    const intake = {
+      ...summary,
+      withdrawn,
+      blocked,
+      decision: { id: opened.id, revision: advanced },
+    };
+    await finishIntake(tx, opened, staging ? { ...intake, stagingFailure: "unknown" } : intake);
+    return { intake, opened };
   });
 }
 

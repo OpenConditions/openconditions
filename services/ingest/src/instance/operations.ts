@@ -14,7 +14,7 @@ import type { Capacity } from "../capacity/limits.js";
 import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
-import { listedReleases } from "../releases/trust.js";
+import { verifiedOffers } from "../releases/trust.js";
 import { type ExportedSetup, exportSetup } from "../setup/export.js";
 import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
 import {
@@ -76,7 +76,7 @@ import {
 } from "./decisions.js";
 import { exportOf } from "./export.js";
 import { type FeedDetail, type FeedView, feedDetail, feedVersion, feedViews } from "./feeds.js";
-import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
+import { type Intake, previousIntake, requireTrustRoot, takeBundle } from "./intake.js";
 import { type Preset, presetOf } from "./presets.js";
 import { type Prepared, type Preview, prepare } from "./preview.js";
 import { type InstanceStatus, readInstanceStatus } from "./status.js";
@@ -111,14 +111,18 @@ export class InstanceOperations {
    * Asks the publisher's fixed origin what it offers and takes that in: staged,
    * never installed. This is the only operation that leaves the host.
    */
-  async check(who: Actor): Promise<Intake> {
+  async check(who: Actor, signal?: AbortSignal): Promise<Intake> {
+    const prior = await previousIntake(this.ctx.sql, who);
+    if (prior) return prior;
     await requireTrustRoot(this.ctx);
-    return takeBundle(this.ctx, await downloadBundle(this.ctx.env), who);
+    return takeBundle(this.ctx, await downloadBundle(this.ctx.env, signal ? { signal } : {}), who);
   }
 
   /** Takes in a bundle that came as a file. */
-  async import(bundle: string | Bundle, who: Actor): Promise<Intake> {
-    const opened = typeof bundle === "string" ? await readBundleFile(bundle) : bundle;
+  async import(bundle: string | Bundle, who: Actor, signal?: AbortSignal): Promise<Intake> {
+    const prior = await previousIntake(this.ctx.sql, who);
+    if (prior) return prior;
+    const opened = typeof bundle === "string" ? await readBundleFile(bundle, signal) : bundle;
     return takeBundle(this.ctx, opened, who);
   }
 
@@ -224,11 +228,12 @@ export class InstanceOperations {
     const read = await readBasis(this.ctx, accepted ? undefined : retainedFeed(change));
     const basis = { ...read, standings: await standingsFor(this.ctx.sql, read, change) };
     const target = await this.#target(basis, change);
-    const offers = new Map(
-      listedReleases(basis.trust).map(({ sequence, digest }) => [sequence, { digest, bytes: 0 }]),
-    );
+    const offers =
+      target.release.digest === basis.configuration.release
+        ? undefined
+        : await verifiedOffers(this.ctx.env, basis.trust, target.release.voucher);
     const prepared = prepare(this.ctx, basis, change, target, {
-      offers,
+      ...(offers ? { offers } : {}),
       ...(accepted ? { accepted } : {}),
     });
     return { basis, prepared, preview: prepared.preview };

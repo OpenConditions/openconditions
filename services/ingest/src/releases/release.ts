@@ -80,19 +80,36 @@ export function assertContent(
   }
 }
 
-/** Reads a regular file of at most `limit` bytes, never through a link. */
-export async function readPlainFile(path: string, limit: number): Promise<Buffer> {
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+/** Keep a bounded, no-follow descriptor open until its consumer has finished with the bytes. */
+export async function withPlainFile<T>(
+  path: string,
+  limit: number,
+  use: (bytes: Buffer, fd: number) => Promise<T>,
+): Promise<T> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const { size } = await file.stat().then((stat) => {
-      if (!stat.isFile()) throw new Error(`${path} is no regular file`);
-      return stat;
-    });
+    const stat = await file.stat();
+    if (!stat.isFile()) throw new Error(`${path} is no regular file`);
+    const { size } = stat;
     if (size > limit) throw new Error(`${path} is larger than ${limit} bytes`);
-    return await file.readFile();
+    // Never let a change after stat expand a read. Leave the descriptor offset at zero.
+    const bytes = Buffer.alloc(size + 1);
+    let at = 0;
+    while (at <= size) {
+      const { bytesRead } = await file.read(bytes, at, bytes.length - at, at);
+      if (!bytesRead) break;
+      at += bytesRead;
+    }
+    if (at !== size) throw new Error(`${path} changed size while being read`);
+    return await use(bytes.subarray(0, size), file.fd);
   } finally {
     await file.close();
   }
+}
+
+/** Reads a regular file of at most `limit` bytes, never through a link. */
+export function readPlainFile(path: string, limit: number): Promise<Buffer> {
+  return withPlainFile(path, limit, async (bytes) => bytes);
 }
 
 /** The listed part of a release at `path`; throws when it lists none there. */

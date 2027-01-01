@@ -17,7 +17,9 @@ import {
   writeApprovals,
 } from "../acquisition/stored.js";
 import { knownCommit } from "../authority/known-commit.js";
-import { storeRelease } from "../releases/store.js";
+import { dependenciesOf } from "../releases/dependencies.js";
+import { storedTrust, storeRelease } from "../releases/store.js";
+import { decisionExpiry, readTrustRoot, verifiedOffers } from "../releases/trust.js";
 import { catalogueSources } from "../sources.js";
 import { type Basis, type InstanceContext, readKeptStates } from "./basis.js";
 import { type Configuration, writeConfiguration } from "./configuration.js";
@@ -25,6 +27,7 @@ import { readStandings } from "./consumers.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
 import { configurationDifferences } from "./difference.js";
 import { retainedInventory } from "./material.js";
+import { type CheckedOwners, holdOwners } from "./preflight.js";
 import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./preview.js";
 
 /**
@@ -33,7 +36,11 @@ import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./prev
  * approvals held no publication, admission or request of any feed either.
  * What a poll moves on by itself is read again after this.
  */
-async function holdBasis(tx: postgres.TransactionSql, basis: Basis): Promise<void> {
+async function holdBasis(
+  tx: postgres.TransactionSql,
+  basis: Basis,
+  owners?: CheckedOwners,
+): Promise<void> {
   const { revision } = basis.revision;
   const now = await lockInstanceRevision(tx);
   if (now.revision !== revision) {
@@ -41,6 +48,7 @@ async function holdBasis(tx: postgres.TransactionSql, basis: Basis): Promise<voi
       `the instance is at revision ${now.revision}, not ${revision}: preview the change again`,
     );
   }
+  if (owners?.size) await holdOwners(tx, owners);
   await tx`SELECT 1 FROM conditions.source_approval ORDER BY source_id FOR UPDATE`;
   const { approvals } = basis.stored;
   const stands = await readApprovals(tx);
@@ -54,6 +62,44 @@ async function holdBasis(tx: postgres.TransactionSql, basis: Basis): Promise<voi
       `the approval of ${moved} changed meanwhile: preview the change again`,
     );
   }
+}
+
+/**
+ * Replay signatures outside the write transaction. Under the instance lock,
+ * check that the deployment root and the decision still match and that the
+ * clock has not passed the signed deadline. A refresh can leave revision alone.
+ */
+async function publisherGuard(
+  env: NodeJS.ProcessEnv,
+  basis: Basis,
+  { target: { release } }: Prepared,
+) {
+  const { voucher, manifest, digest } = release;
+  if (voucher.origin !== "publisher" || basis.configuration.release === digest) return undefined;
+  const root = await readTrustRoot(env);
+  const offers = await verifiedOffers(env, basis.trust, voucher, root);
+  const stale = () =>
+    new StaleRevisionError("the publisher's decision changed or expired: preview the change again");
+  if (!root || offers?.get(manifest.sequence)?.digest !== digest) throw stale();
+  return async (tx: postgres.TransactionSql) => {
+    const current = await storedTrust(tx);
+    if (
+      current.length !== basis.trust.length ||
+      current.some(
+        (row) => !basis.trust.find(({ name }) => name === row.name)?.data.equals(row.data),
+      )
+    )
+      throw stale();
+    if (!(await readTrustRoot(env))?.equals(root)) throw stale();
+    const until = Math.min(
+      decisionExpiry(current).getTime(),
+      decisionExpiry(basis.trust).getTime(),
+    );
+    const [row] = await tx<
+      { current: boolean }[]
+    >`SELECT clock_timestamp() < ${new Date(until)} AS current`;
+    if (!row?.current || Date.now() >= until) throw stale();
+  };
 }
 
 /** What a commit records beside what it changes. */
@@ -79,6 +125,7 @@ export async function commitRestrictions(
   basis: Basis,
   prepared: Prepared,
   record: CommitRecord,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<Decision | undefined> {
   const { stored, configuration: before, revision } = basis;
   const { next, configuration, preview, target } = prepared;
@@ -125,6 +172,7 @@ export async function commitRestrictions(
       }),
     ),
   };
+  const guard = tightened.size ? await publisherGuard(env, basis, prepared) : undefined;
   return knownCommit(sql, async (tx) => {
     await holdBasis(tx, basis);
     await applySourcePolicies(tx, tightened);
@@ -134,7 +182,13 @@ export async function commitRestrictions(
       expected: revision.revision,
       restricts: tightened.size > 0,
     });
-    return recordDecision(tx, { ...record, revision: advanced, outcome: "restricted" });
+    const decision = await recordDecision(tx, {
+      ...record,
+      revision: advanced,
+      outcome: "restricted",
+    });
+    await guard?.(tx);
+    return decision;
   });
 }
 
@@ -148,22 +202,29 @@ export async function commitRestrictions(
  * was nothing to change, which is not recorded either.
  */
 export async function commitPrepared(
-  ctx: Pick<InstanceContext, "sql" | "secretsKey">,
+  ctx: Pick<InstanceContext, "sql" | "secretsKey" | "env">,
   basis: Basis,
   prepared: Prepared,
   record: CommitRecord,
   opened?: Decision,
+  owners?: CheckedOwners,
 ): Promise<Decision | undefined> {
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
+  const dependencies = dependenciesOf(target);
+  const guard = await publisherGuard(ctx.env, basis, prepared);
   return knownCommit(ctx.sql, async (tx) => {
-    await holdBasis(tx, basis);
+    await holdBasis(tx, basis, owners);
     await assertStillDecided(tx, basis, prepared);
     const { release } = target;
     const replaced = before.release !== release.digest;
     if (replaced || basis.held.every(({ digest }) => digest !== release.digest)) {
       await storeRelease(tx, ctx.secretsKey, release, release.voucher, false);
     }
+    await tx`
+      UPDATE conditions.importer_release SET dependencies = d.parts
+        FROM (SELECT ${tx.json(dependencies)}::jsonb AS parts) d
+       WHERE digest = ${release.digest} AND dependencies IS DISTINCT FROM d.parts`;
     const approvals = movedApprovals(stored, next);
     const policies = movedPolicies(stored, next);
     await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);
@@ -187,7 +248,13 @@ export async function commitPrepared(
       expected: revision.revision,
       restricts: policies.some(([, step]) => step.tightened),
     });
-    return recordDecision(tx, { ...record, revision: advanced, outcome: "committed" }, opened);
+    const decision = await recordDecision(
+      tx,
+      { ...record, revision: advanced, outcome: "committed" },
+      opened,
+    );
+    await guard?.(tx);
+    return decision;
   });
 }
 

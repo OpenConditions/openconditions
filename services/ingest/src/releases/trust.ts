@@ -14,7 +14,7 @@ import { BaseFetcher, Updater } from "tuf-js";
 import { DownloadHTTPError } from "tuf-js/dist/error.js";
 import { z } from "zod";
 import type { Bundle } from "./bundle.js";
-import { assertContent, readPlainFile } from "./release.js";
+import { assertContent, type ReleaseVoucher, readPlainFile } from "./release.js";
 
 /**
  * Who may publish importers. The checks a client of signed metadata has to make
@@ -113,6 +113,8 @@ export interface VerifiedMetadata {
   version: number;
   data: Buffer;
   expiresAt: Date;
+  /** Intermediate signed roots needed to replay rotations from the deployment root offline. */
+  rotations?: readonly Buffer[];
 }
 
 /** What the publisher says now: which releases stand and what was taken back. */
@@ -193,8 +195,16 @@ export async function verifyTrust(
         `it knows root ${versionOf(metadata, "root")}, and root ${versionOf(stored, "root")} replaced that`,
       );
     }
-    const [trusted] = metadata;
-    const { publisher } = checkRoot((trusted as VerifiedMetadata).data, env);
+    const trusted = metadata[0];
+    if (!trusted) throw new UntrustedRelease("missing verified root");
+    const { publisher } = checkRoot(trusted.data, env);
+    const start = signedRoot.parse(json(root)).signed.version;
+    if (trusted.version > start + 1) {
+      trusted.rotations = [...bundle.metadata].flatMap(([name, data]) => {
+        const version = Number(/^(\d+)\.root\.json$/.exec(name)?.[1]);
+        return version > start && version < trusted.version ? [data] : [];
+      });
+    }
     const { releases, withdrawals } = releaseTargets(metadata);
     const withdrawn =
       options.withdrawals === "known" ? [] : withdrawalsOf(withdrawals, bundle.targets);
@@ -216,10 +226,32 @@ export async function verifyStoredTrust(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<TrustDecision> {
   const metadata = new Map(older.metadata);
-  for (const { name, version, data } of stored) {
+  for (const { name, version, data, rotations } of stored) {
+    for (const previous of rotations ?? []) {
+      metadata.set(`${signedRoot.parse(json(previous)).signed.version}.root.json`, previous);
+    }
     metadata.set(name === "root" ? `${version}.root.json` : `${name}.json`, data);
   }
   return verifyTrust(root, stored, { metadata, targets: new Map() }, env, { withdrawals: "known" });
+}
+
+/** A new installation needs the actual deployment root, also for a data-only update. */
+export async function verifiedOffers(
+  env: NodeJS.ProcessEnv,
+  stored: readonly VerifiedMetadata[],
+  voucher: ReleaseVoucher,
+  anchor?: Buffer,
+): Promise<TrustDecision["releases"] | undefined> {
+  if (voucher.origin !== "publisher") return undefined;
+  try {
+    const root = anchor ?? (await readTrustRoot(env));
+    if (!root || checkRoot(root, env).publisher !== voucher.publisher) return undefined;
+    const verified = await verifyStoredTrust(root, stored, { metadata: new Map() }, env);
+    if (verified.publisher === voucher.publisher) return verified.releases;
+  } catch {
+    // An absent or unreadable root or an unverifiable history authorizes no change.
+  }
+  return undefined;
 }
 
 /** The releases verified metadata lists, the newest first. */

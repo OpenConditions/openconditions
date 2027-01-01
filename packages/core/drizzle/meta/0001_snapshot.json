@@ -1,6 +1,6 @@
 {
-  "id": "161fe26f-1fa1-4701-a885-97c0d645c745",
-  "prevId": "dde65a7c-e068-4131-ad29-67ef74465b39",
+  "id": "b3f9bced-e5a2-4dbd-90c6-4b095d2f3419",
+  "prevId": "aba7662b-40c4-416f-824e-54b388c3cae3",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -6746,6 +6746,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "dependencies": {
+          "name": "dependencies",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "staged": {
           "name": "staged",
           "type": "boolean",
@@ -9788,6 +9794,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'poll'"
+        },
+        "release_dependencies": {
+          "name": "release_dependencies",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
         },
         "scope": {
           "name": "scope",

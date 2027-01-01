@@ -1,11 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { INGEST_ROLES, type IngestRole, type WorkRole } from "@openconditions/core/server";
+import { slotKey } from "@openconditions/importer-contract";
+import { StaleRevisionError } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
-import { releaseArtifacts } from "../importers/artifacts.js";
+import { shareRole } from "../authority/lock-order.js";
+import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
+import { auxiliaryMismatch, slotMismatch } from "../importers/registry.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import type { Release } from "../releases/release.js";
+
+import { readKeptStates } from "./basis.js";
+import { type Prepared, roleFeeds } from "./preview.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -38,18 +45,58 @@ export async function tryRelease(
   return undefined;
 }
 
-/** A release another process was asked to try. */
-export interface PreflightRequest {
+/** Check compatibility on each host even if no new reader needs starting. */
+interface RoleChecks {
+  families: string[];
+  slots: { id: string; slot: string }[];
+}
+
+export function checksFor({ preview, plan }: Prepared): Record<IngestRole, RoleChecks> {
+  return Object.fromEntries(
+    INGEST_ROLES.map((role) => [
+      role,
+      {
+        families: preview.preflight[role],
+        slots: roleFeeds(plan, role).map(({ id, domain, format }) => ({
+          id,
+          slot: slotKey(domain, format),
+        })),
+      },
+    ]),
+  ) as Record<IngestRole, RoleChecks>;
+}
+
+export async function checkRole(
+  sql: Sql,
+  release: Release,
+  checks: RoleChecks,
+): Promise<string | undefined> {
+  const { manifest } = release;
+  const auxiliary = auxiliaryMismatch(manifest, Object.keys(manifest.auxiliary));
+  if (auxiliary) return auxiliary;
+  const kept = await readKeptStates(sql);
+  for (const { id, slot } of checks.slots) {
+    const mismatch = slotMismatch(manifest, slot);
+    if (mismatch) return mismatch;
+    const reader = manifest.artifacts.find((a) => a.slots.some((s) => s.slot === slot));
+    if (!reader) return `no importer is installed for ${slot}`;
+    const artifact = artifactFor(manifest.artifacts, reader.family);
+    const state = artifact.slots.find((s) => s.slot === slot)?.state;
+    const held = kept.find((s) => s.sourceId === id);
+    if (held && state && !state.reads.includes(held.version))
+      return `${id} keeps a state of version ${held.version} which this reader cannot use`;
+  }
+  return undefined;
+}
+
+interface PreflightRequest extends RoleChecks {
   id: string;
   release: string;
-  families: readonly string[];
 }
 
 /** What an owner was asked to try and has not answered yet. */
 export async function openPreflights(sql: Sql, owner: RoleOwner): Promise<PreflightRequest[]> {
-  const rows = await sql<
-    { id: string; release: string; families: Partial<Record<WorkRole, string[]>> }[]
-  >`
+  const rows = await sql<{ id: string; release: string; families: Record<WorkRole, RoleChecks> }[]>`
     SELECT id, release, families FROM conditions.release_preflight p
      WHERE expires_at > clock_timestamp()
        AND NOT EXISTS (SELECT 1 FROM conditions.release_preflight_answer a
@@ -58,7 +105,7 @@ export async function openPreflights(sql: Sql, owner: RoleOwner): Promise<Prefli
   return rows.map(({ id, release, families }) => ({
     id,
     release,
-    families: families[owner.role] ?? [],
+    ...families[owner.role],
   }));
 }
 
@@ -76,8 +123,22 @@ export async function answerPreflight(
     ON CONFLICT DO NOTHING`;
 }
 
+export type CheckedOwners = ReadonlyMap<IngestRole, number | undefined>;
+
+/** Hold the same owners (including absent ones) from the commit check through selection. */
+export async function holdOwners(tx: postgres.TransactionSql, owners: CheckedOwners) {
+  for (const role of owners.keys()) await shareRole(tx, role);
+  const held = await readProcessHolders(tx);
+  for (const [role, incarnation] of owners) {
+    const now = held.get(role);
+    if (now?.live && now.incarnation !== incarnation)
+      throw new StaleRevisionError(`the ${role} process changed: preview the change again`);
+  }
+}
+
 /** What the processes at work made of a release. */
 export interface PreflightOutcome {
+  owners: CheckedOwners;
   /** Why it cannot be installed, for each role whose process cannot run it or did not say. */
   problems: { role: IngestRole; problem: string }[];
   /** The roles no process holds now: whoever takes one up tries the release itself first. */
@@ -94,16 +155,20 @@ export async function preflightRoles(
   request: {
     id: string;
     release: string;
-    families: Record<IngestRole, string[]>;
+    checks: Record<IngestRole, RoleChecks>;
+    replacement: boolean;
     /** The role of whoever asks, who tried them already. */
     except?: IngestRole;
   },
   waitMs = ANSWER_MS,
 ): Promise<PreflightOutcome> {
   const asked = INGEST_ROLES.filter(
-    (role) => role !== request.except && request.families[role].length > 0,
+    (role) =>
+      role !== request.except && (request.replacement || request.checks[role].families.length > 0),
   );
-  if (asked.length === 0) return { problems: [], waiting: [] };
+  const ownersOf = (holders: readonly ProcessHolder[]): CheckedOwners =>
+    new Map(asked.map((role) => [role, holders.find((h) => h.role === role)?.incarnation]));
+  if (asked.length === 0) return { problems: [], waiting: [], owners: new Map() };
   const live = async () => {
     const holders = await readProcessHolders(sql);
     return asked.flatMap((role) => {
@@ -112,12 +177,16 @@ export async function preflightRoles(
     });
   };
   const waitingOf = (holders: readonly ProcessHolder[]) =>
-    asked.filter((role) => !holders.some((holder) => holder.role === role));
+    asked.filter(
+      (role) =>
+        request.checks[role].families.length > 0 && !holders.some((holder) => holder.role === role),
+    );
   const first = await live();
-  if (first.length === 0) return { problems: [], waiting: waitingOf(first) };
+  if (first.length === 0)
+    return { problems: [], waiting: waitingOf(first), owners: ownersOf(first) };
   await sql`
     INSERT INTO conditions.release_preflight (id, release, families, expires_at)
-    VALUES (${request.id}, ${request.release}, ${sql.json(request.families)},
+    VALUES (${request.id}, ${request.release}, ${sql.json(request.checks as never)},
             clock_timestamp() + make_interval(secs => ${waitMs / 1000}))
     ON CONFLICT (id) DO UPDATE SET expires_at = excluded.expires_at`;
   try {
@@ -143,6 +212,7 @@ export async function preflightRoles(
             return problem === null ? [] : [{ role: holder.role, problem }];
           }),
           waiting: waitingOf(holders),
+          owners: ownersOf(holders),
         };
       }
       await sleep(Math.min(POLL_MS, waitMs));

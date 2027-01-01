@@ -5,7 +5,10 @@ import {
   guardOptionsFromEnv,
   type ProviderAccounts,
 } from "@openconditions/ingest-framework";
+import { lockInstanceRevision } from "@openconditions/storage";
+import type { ImporterRunner } from "../importers/runner.js";
 import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
+import { jobDependencies } from "../releases/dependencies.js";
 import { admitAuxiliaryIn, admitOperatorIn, admitWorkIn } from "./permit.js";
 import { storedAccounts } from "./provider-account.js";
 import { admit, carryOut, type Work, type WorkDeps } from "./work.js";
@@ -31,11 +34,14 @@ export type Job =
   | {
       /** A command an operator runs on an instance, and the feed it asks for something. */
       command: string;
+      dependencies?: readonly string[];
       instanceId: string;
       feed: CatalogFeed;
     };
 
 export interface JobDeps extends WorkDeps {
+  /** The fixed release of this scheduled job, even while the process adopts another. */
+  importers?: ImporterRunner | undefined;
   /** The transport beneath the egress guard: undici's fetch, whose sockets the guard pins. */
   fetch: typeof fetch;
 }
@@ -58,13 +64,27 @@ const nameOf = (job: Job) =>
 export async function runJob<T>(
   deps: JobDeps,
   job: Job,
-  run: (work: JobWork) => Promise<T>,
+  run: (work: JobWork & Pick<Work, "permit">) => Promise<T>,
 ): Promise<T | undefined> {
   const { authority, fetch: transport } = deps;
   const name = nameOf(job);
   const at = new Date().toISOString();
-  const admission = await admit(authority, (tx, owner, options) =>
+  // Locate the actual reader before the short admission transaction.
+  const reader =
     "command" in job
+      ? undefined
+      : await deps.importers?.artifact("name" in job ? "roads/osm" : "roads/sensors");
+  const extra = "command" in job ? (job.dependencies ?? []) : reader ? [reader.digest] : [];
+  const admission = await admit(authority, async (tx, owner, options) => {
+    await lockInstanceRevision(tx);
+    const dependencies = await jobDependencies(
+      tx,
+      "name" in job ? job.name : job.feed.id,
+      extra,
+      reader?.release,
+    );
+    if (!dependencies) return { refused: { reason: "not_approved" } };
+    const admitted = await ("command" in job
       ? admitOperatorIn(tx, owner, { feed: job.feed, instanceId: job.instanceId, at }, options)
       : "feed" in job
         ? admitWorkIn(
@@ -73,8 +93,13 @@ export async function runJob<T>(
             { feed: job.feed, purpose: "baseline", scope: "baseline", at },
             options,
           )
-        : admitAuxiliaryIn(tx, owner, { name: job.name, at }, options),
-  );
+        : admitAuxiliaryIn(tx, owner, { name: job.name, at }, options));
+    if ("permit" in admitted)
+      await tx`
+      UPDATE conditions.source_poll_attempt SET release_dependencies=${dependencies}::text[]
+       WHERE id=${admitted.permit.attemptId}`;
+    return admitted;
+  });
   if ("refused" in admission) {
     coreLog.warn(`[ingest] ${name}: not started (${admission.refused.reason})`);
     return undefined;
@@ -91,6 +116,7 @@ export async function runJob<T>(
           dispatch: gate,
         });
         return run({
+          permit: admission.permit,
           gate,
           signal,
           commit,

@@ -72,3 +72,26 @@ describe("the online check", () => {
     }
   });
 });
+
+it("cancels a stalled download before the origin deadline", async () => {
+  const stop = new AbortController();
+  let response!: () => void;
+  const responsePromise = new Promise<void>((resolve) => {
+    response = resolve;
+  });
+  const transport = async (_input: unknown, init?: RequestInit) => {
+    response();
+    await new Promise<void>((resolve) => {
+      init?.signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+    throw new Error("cancelled");
+  };
+  const download = downloadBundle(env, {
+    lookup,
+    fetch: transport as typeof fetch,
+    signal: stop.signal,
+  });
+  await responsePromise;
+  stop.abort(new Error("caller gone"));
+  await expect(download).rejects.toThrow("caller gone");
+}, 2000);

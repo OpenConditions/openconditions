@@ -161,7 +161,7 @@ export interface LiveService {
   directory: string;
   /** What the image under test carries. */
   image: Release;
-  launch(role: IngestRole, env?: NodeJS.ProcessEnv): ServiceProcess;
+  launch(role: IngestRole, env?: NodeJS.ProcessEnv, dist?: string): ServiceProcess;
   /** Runs the operator's command, and returns what it printed with its exit code. */
   instance(...args: string[]): Promise<{ code: number; out: string; err: string }>;
   /** Previews a change on the command line and applies it with what the preview printed. */
@@ -227,10 +227,10 @@ export async function liveService({
     await writeFile(path, await encodeBundle({ ...bundle, content }));
     return path;
   };
-  const run = (script: string, args: readonly string[], over: NodeJS.ProcessEnv) =>
+  const run = (script: string, args: readonly string[], over: NodeJS.ProcessEnv, dist = DIST) =>
     spawn(
       process.execPath,
-      ["--import", pathToFileURL(join(directory, "preload.mjs")).href, join(DIST, script), ...args],
+      ["--import", pathToFileURL(join(directory, "preload.mjs")).href, join(dist, script), ...args],
       { cwd: directory, env: { ...env, ...over } },
     );
   const service: LiveService = {
@@ -239,12 +239,17 @@ export async function liveService({
     publisher,
     directory,
     image,
-    launch(role, over = {}) {
-      const child = run("index.js", [], {
-        OPENCONDITIONS_INGEST_ROLE: role,
-        OPENCONDITIONS_STATE_DIR: join(directory, role),
-        ...over,
-      });
+    launch(role, over = {}, dist) {
+      const child = run(
+        "index.js",
+        [],
+        {
+          OPENCONDITIONS_INGEST_ROLE: role,
+          OPENCONDITIONS_STATE_DIR: join(directory, role),
+          ...over,
+        },
+        dist,
+      );
       let log = "";
       for (const stream of [child.stdout, child.stderr]) {
         stream.on("data", (chunk) => {

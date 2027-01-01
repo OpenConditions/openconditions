@@ -1,6 +1,7 @@
 import { coreLog } from "@openconditions/core/server";
 import { type DispatchGate, downloadLargeArtifact } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import type { ImporterRunner } from "../importers/runner.js";
 import { activateRoadGraph, beginRoadGraphRebuild } from "./graph-state.js";
 import {
   autoOsmSource,
@@ -35,6 +36,7 @@ interface SegmentRebuildSteps {
 }
 
 export interface RunSegmentRebuildDeps {
+  importers?: ImporterRunner;
   fetch: typeof fetch;
   /** What the extract downloads have to pass, which open a transport of their own. */
   gate?: DispatchGate;
@@ -91,8 +93,9 @@ export async function runSegmentRebuild(
         // Per-region source selection: regions with `pbfUrls` use the PBF-extract
         // source (deterministic, complete), the rest use Overpass. No fallback.
         source: autoOsmSource(
-          overpassSource(deps.fetch, deps.overpassUrl),
+          overpassSource(deps.fetch, deps.overpassUrl, deps.importers),
           pbfExtractSource({
+            ...(deps.importers ? { importers: deps.importers } : {}),
             download: (url) => downloadLargeArtifact(url, deps.gate ? { dispatch: deps.gate } : {}),
             logger: { info: (m) => coreLog.info(m) },
           }),

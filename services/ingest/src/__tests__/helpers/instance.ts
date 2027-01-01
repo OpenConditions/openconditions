@@ -11,11 +11,12 @@ import {
   sealInstanceId,
   sealSecretsKeyCheck,
 } from "@openconditions/core/server";
-import type { ReleaseManifest } from "@openconditions/importer-contract";
+import { auxiliaryAgreement, type ReleaseManifest } from "@openconditions/importer-contract";
 import { createTestDatabase, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { parse as parseJsonc } from "jsonc-parser";
 import { INGEST_DOMAINS, slotOf } from "../../domains.js";
 import type { InstalledArtifact } from "../../importers/artifacts.js";
+import { AUXILIARY } from "../../importers/registry.js";
 import type { ImporterRunner } from "../../importers/runner.js";
 import type { InstanceContext } from "../../instance/basis.js";
 import type { Change } from "../../instance/configuration.js";
@@ -103,6 +104,26 @@ export const testRelease = (
     files: { ...CATALOGUE, ...parts.files },
     ...(parts.over ? { over: parts.over } : {}),
   });
+
+/** An independently scheduled reader with no feed slots of its own. */
+export const osmRelease = (sequence: number) => {
+  const auxiliary = Object.fromEntries(
+    [...AUXILIARY]
+      .filter(([operation]) => operation.family === "osm")
+      .map(([operation, key]) => [key, auxiliaryAgreement(operation)]),
+  );
+  return testRelease(sequence, {
+    readers: readers({
+      osm: {
+        family: "roads/osm",
+        slots: [],
+        auxiliary: Object.keys(auxiliary),
+        code: Buffer.from(`ways ${sequence}`),
+      },
+    }),
+    over: { auxiliary },
+  });
+};
 
 /**
  * A runner that runs nothing and says every reader serves what it should, but

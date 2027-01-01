@@ -1,6 +1,7 @@
 import { lockInstanceRevision } from "@openconditions/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { createPreflightResponder } from "../instance/adoption.js";
 import { InvalidChange, retaining } from "../instance/configuration.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
@@ -724,21 +725,28 @@ describe("a publisher's release", () => {
     let previous = await t.publisher.publish(
       testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) }),
     );
-    for (const sequence of [2, 3, 4]) {
-      if (sequence > 2) {
-        previous = await t.publisher.publish(
-          testRelease(sequence, { readers: readers({ irve: irveReader(`irve ${sequence}`) }) }),
-          { previous },
-        );
+    let responder: NodeJS.Timeout | undefined;
+    try {
+      for (const sequence of [2, 3, 4]) {
+        if (sequence > 2) {
+          previous = await t.publisher.publish(
+            testRelease(sequence, { readers: readers({ irve: irveReader(`irve ${sequence}`) }) }),
+            { previous },
+          );
+        }
+        const { release } = await t.operations.import(previous, WHO);
+        if (sequence === 3) {
+          // A process still runs the first release, which would be dropped otherwise.
+          const first = (await t.operations.status()).previous!.digest;
+          const heavy = await t.hold("heavy");
+          const respond = createPreflightResponder(t.ctx);
+          responder = setInterval(() => respond(heavy), 50);
+          await t.sql`UPDATE conditions.ingest_role_lease SET release = ${first}`;
+        }
+        await t.apply({ release: { digest: release!.digest } });
       }
-      const { release } = await t.operations.import(previous, WHO);
-      if (sequence === 3) {
-        // A process still runs the first release, which would be dropped otherwise.
-        const first = (await t.operations.status()).previous!.digest;
-        await t.hold("heavy");
-        await t.sql`UPDATE conditions.ingest_role_lease SET release = ${first}`;
-      }
-      await t.apply({ release: { digest: release!.digest } });
+    } finally {
+      clearInterval(responder);
     }
     expect(await held()).toEqual([1, 3, 4]);
     await t.release("heavy");

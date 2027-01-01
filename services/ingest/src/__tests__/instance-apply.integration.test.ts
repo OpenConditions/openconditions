@@ -13,6 +13,7 @@ import {
   IRVE,
   irveReader,
   MINETUR,
+  osmRelease,
   readers,
   type TestInstance,
   testInstance,
@@ -60,6 +61,49 @@ async function updated() {
 const installed = async () => (await t.operations.status()).release?.sequence;
 
 describe("an update is tried by every process at work before it is installed", () => {
+  it("requires a live owner to read a changed manifest with identical readers", async () => {
+    t = await testInstance();
+    const release = testRelease(2);
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const heavy = await t.hold("heavy");
+    const change = { release: { digest: release.digest } };
+    const refused = await t.apply(change);
+    expect(blockersOf(refused)[0]?.message).toContain("the heavy process cannot take it up");
+    expect(await installed()).toBe(1);
+    answering(heavy);
+    expect((await t.apply(change)).outcome).toBe("committed");
+  });
+
+  it("requires the primary to try a changed auxiliary reader even without a selected feed", async () => {
+    t = await testInstance({ image: osmRelease(1) });
+    await t.approve(IRVE);
+    const release = osmRelease(2);
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    answering(await t.hold("primary"), new Map([["roads/osm", "cannot start the OSM reader"]]));
+    const refused = await t.apply({ release: { digest: release.digest }, feeds: { [IRVE]: null } });
+    expect((await approvalOf(IRVE))?.review).toBeNull();
+    expect(blockersOf(refused)[0]?.message).toContain(
+      "the primary process cannot take it up: roads/osm",
+    );
+    expect(await installed()).toBe(1);
+  });
+
+  it("refuses an update which drops the entire independent auxiliary family", async () => {
+    t = await testInstance({ image: osmRelease(1) });
+    const release = testRelease(2);
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = { release: { digest: release.digest } };
+    const preview = await t.operations.preview(change);
+    expect(preview.blockers).toContainEqual(
+      expect.objectContaining({
+        code: "no_importer",
+        message: expect.stringMatching(/roads\/osm/),
+      }),
+    );
+    expect((await t.apply(change)).outcome).toBe("refused");
+    expect(await installed()).toBe(1);
+  });
+
   it("and goes through once each says that its readers run", async () => {
     t = await testInstance();
     const change = await updated();

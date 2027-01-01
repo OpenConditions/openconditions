@@ -29,7 +29,8 @@ function imageIsDue({ configuration, installed, held }: Basis, image: VouchedRel
   if (pinned || release === image.digest) return false;
   if (release === null) return true;
   const known = held.find(({ digest }) => digest === release);
-  const sequence = installed?.release.manifest.sequence ?? known?.sequence ?? 0;
+  const sequence = installed?.release.manifest.sequence ?? known?.sequence;
+  if (sequence === undefined) return false;
   // Two builds of one sequence differ while it is worked on: the image that runs decides.
   return (
     image.manifest.sequence > sequence ||
@@ -198,7 +199,7 @@ export async function commitChange(
     review: { change, ...(release ? { release } : {}) },
     result: { restricted: restricts },
   };
-  const restricted = await commitRestrictions(ctx.sql, basis, prepared, record);
+  const restricted = await commitRestrictions(ctx.sql, basis, prepared, record, ctx.env);
   if (restricted === undefined) return commitPrepared(ctx, basis, prepared, record);
   const after = await readDecisionBasis(ctx);
   assertNext(after, restricted);

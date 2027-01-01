@@ -9,7 +9,10 @@ import { fetch as undiciFetch } from "undici";
 import { JobRefused, type JobWork, runJob } from "../authority/auxiliary.js";
 import { takeRole } from "../authority/takeover.js";
 import { credentialSource } from "../credentials/source.js";
-import { importers } from "../importers/installed.js";
+import { releaseArtifacts } from "../importers/artifacts.js";
+import { imageRelease, importers, useArtifacts } from "../importers/installed.js";
+import { viewOf } from "../instance/basis.js";
+import { type Dependencies, dependenciesOf } from "../releases/dependencies.js";
 import { readWithdrawals } from "../releases/store.js";
 
 /** What a command works with once the instance let it. */
@@ -40,6 +43,7 @@ export function commandWork(
   command: string,
   transport: typeof fetch = undiciFetch as unknown as typeof fetch,
   env: NodeJS.ProcessEnv = process.env,
+  own?: Dependencies,
 ): CommandWork {
   return async (feed, run) => {
     const taken = await takeRole(sql, { role: "operator", store: sql });
@@ -57,7 +61,19 @@ export function commandWork(
       let result: { value: Awaited<ReturnType<typeof run>> } | undefined;
       const ran = await runJob(
         { sql, authority: lease, fetch: transport },
-        { command, instanceId, feed },
+        {
+          command,
+          instanceId,
+          feed,
+          ...(own
+            ? {
+                dependencies: [
+                  ...own.shared,
+                  ...(own.consumers[feed.id] ?? Object.values(own.consumers).flat()),
+                ],
+              }
+            : {}),
+        },
         async (work) => {
           result = { value: await run({ ...work, credentials }) };
           return true;
@@ -65,7 +81,7 @@ export function commandWork(
       );
       if (ran === undefined || result === undefined) {
         throw new JobRefused(
-          `${feed.id}: not asked, or not to the end. A poll of it runs, a request of one may still be under way, its publisher asked for a pause, its display was denied, or it is read from a peer`,
+          `${feed.id}: not asked, or not to the end. A poll of it runs, a request of one may still be under way, its publisher asked for a pause, a dependency was withdrawn, its display was denied, or it is read from a peer`,
         );
       }
       return result.value;
@@ -84,7 +100,13 @@ export async function withCommandWork<T>(
   const instanceId = resolveInstanceId(env);
   const sql = postgres(requireCredential(env, "DATABASE_URL"), { max: 2 });
   try {
-    return await run(commandWork(sql, instanceId, command, undefined, env));
+    // Checkout commands can use different bytes from the running service.
+    const image = await imageRelease();
+    const own = dependenciesOf(
+      await viewOf({ ...image, voucher: { origin: "image" } }, { local: new Map() }),
+    );
+    useArtifacts(releaseArtifacts(image));
+    return await run(commandWork(sql, instanceId, command, undefined, env, own));
   } finally {
     await sql.end();
   }

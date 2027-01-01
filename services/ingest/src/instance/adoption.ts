@@ -3,7 +3,7 @@ import type { InstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { Adoption, RoleOwner } from "../authority/lease.js";
 import { type InstanceContext, resolveRelease } from "./basis.js";
-import { answerPreflight, openPreflights, tryRelease } from "./preflight.js";
+import { answerPreflight, checkRole, openPreflights, tryRelease } from "./preflight.js";
 import { logReport, type RoleView, readRoleView } from "./view.js";
 
 /** Which of the feeds a process works for it may not work for any more, whatever replaces them. */
@@ -97,9 +97,13 @@ export function createAdoption(deps: AdoptionDeps): (to: InstanceRevision) => Pr
 export function createPreflightResponder(ctx: InstanceContext): (owner: RoleOwner) => void {
   let busy = false;
   const respond = async (owner: RoleOwner) => {
-    for (const { id, release, families } of await openPreflights(ctx.sql, owner)) {
+    for (const { id, release, ...checks } of await openPreflights(ctx.sql, owner)) {
       const problem = await resolveRelease(ctx, release)
-        .then((found) => tryRelease(ctx.importers, found, families))
+        .then(
+          async (found) =>
+            (await checkRole(ctx.sql, found, checks)) ??
+            tryRelease(ctx.importers, found, checks.families),
+        )
         .catch((err: Error) => err.message);
       coreLog.info(
         `[ingest] tried release ${release.slice(0, 12)}: ${problem ?? "its importers run here"}`,

@@ -19,7 +19,7 @@ import { commitChange } from "../instance/settle.js";
 import { archiveDir } from "../pipeline/archive-build.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import type { Bundle } from "../releases/bundle.js";
-import { listedReleases } from "../releases/trust.js";
+import { verifiedOffers } from "../releases/trust.js";
 import {
   contentsSchema,
   SECTION_NAMES,
@@ -391,9 +391,7 @@ async function install(
   };
   const basis = await readBasis(ctx);
   const view = await viewOf(target, basis.configuration);
-  const offers = new Map(
-    listedReleases(basis.trust).map(({ sequence, digest }) => [sequence, { digest, bytes: 0 }]),
-  );
+  const offers = (await verifiedOffers(ctx.env, basis.trust, target.voucher)) ?? new Map();
   const prepared = prepare(ctx, basis, change, view, { offers });
   const { blockers } = prepared.preview;
   if (blockers.length > 0) {

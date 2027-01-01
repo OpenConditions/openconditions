@@ -125,7 +125,7 @@ export const instanceRecovery = conditionsSchema.table(
 export const releasePreflight = conditionsSchema.table("release_preflight", {
   id: text("id").primaryKey(),
   release: text("release").notNull(),
-  /** The families each role would run anew, by role. */
+  /** By role, the slots to check and the families to start anew. */
   families: jsonb("families").notNull(),
   requestedAt: tstz("requested_at").notNull().defaultNow(),
   expiresAt: tstz("expires_at").notNull(),

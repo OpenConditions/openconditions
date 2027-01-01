@@ -271,7 +271,9 @@ describe("what a selection keeps and costs", () => {
     expect(shown.out).toMatch(
       /^ {2}stored +unknown \(1 unknown\); the database is .* limit 200 GB$/m,
     );
-    expect(shown.out).toMatch(/^ {2}fetches +all of it \(FI\)$/m);
+    expect(shown.out).toMatch(
+      /^ {2}fetches +all of it \(FI\), extent relative to the requested area unknown, local share unknown$/m,
+    );
     const applied = await instance(...printed(shown.out));
     expect(applied.out + applied.err).toContain("Committed");
     const exported = JSON.parse((await instance("export")).out);

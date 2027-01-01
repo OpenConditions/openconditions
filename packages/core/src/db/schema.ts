@@ -188,6 +188,8 @@ export const sourcePollAttempt = conditionsSchema.table(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     /** What the work is for: a scheduled `poll`, one `cell` of a read, a `baseline` or `auxiliary` job, or an `operator`'s command. */
     purpose: text("purpose").notNull().default("poll"),
+    /** Digests used by jobs which can outlive a change of the installed release. */
+    releaseDependencies: text("release_dependencies").array(),
     /** What no two pieces of work may do at once: `source`, or the one cell. */
     scope: text("scope").notNull().default("source"),
     role: text("role").notNull().default("primary"),
