@@ -26,6 +26,8 @@ pnpm exec vitest run --project integration \
   packages/storage/src/__tests__/fused-page-writes.integration.test.ts
 ```
 
+The integration suite holds the writer to a limit on every run. [The test](../packages/storage/src/__tests__/latest-write-wal.integration.test.ts) writes the same polls to a server of its own and counts the log bytes one reading leaves, which depend on what is written and not on the machine. It also requires that every update stays heap-only and writes no template again. Raise the limit only with a change that needs it, and say why.
+
 Record the source revision, image digest, PostgreSQL version, architecture and settings with each receipt. The [profile list](../packages/test-database/src/profile.ts) defaults to `pg19`. Even with `pg18` selected, the pinned image differs from the older receipts below. Use the source and image recorded in each receipt for a historical comparison.
 
 ## Interpret the results
