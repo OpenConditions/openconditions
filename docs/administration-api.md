@@ -53,7 +53,11 @@ Show a person all of it before they decide.
 - `blockers` keep the change from being applied.
 - `unchanged` is `true` if applying it would change nothing.
 
-A feed with `held` has records whose use is held back. To give it back, name the feed under `retained` beside the same `change` or `configuration` and preview again. Only do this if the evidence covers the records you already have, as `held` describes them.
+When a feed has `held` and the action `wait`, show the withheld uses, reason and date. An ordinary approval leaves them withheld. If the operator has evidence for the stored records as well, add `"retained": ["fi-digitraffic-events"]` beside the same `change` or `configuration` and preview again. Use the exact ID of one feed the request approves. A change that marks a feed with `retained: true` cannot also name it or another feed in the list.
+
+Check for `approve` and a review ending in `+retained`. Show the original `held` alongside `retained.kept` and compare `retained.before` with `retained.after`. These count current records and latest readings the source policy allows for operator reads (`read`), public reads (`share`) and archive or federation copies (`copy`). Raw files and fused readings are listed separately. Record rights, validity and peer grants still apply. The counts do not predict delivery to peers.
+
+Include the same `retained` list when applying that preview. If the operator withdraws the choice or the preview goes stale, remove the list and preview again before asking for approval.
 
 If the person accepts, send the same request with the `revision` and `digest` of that preview.
 
