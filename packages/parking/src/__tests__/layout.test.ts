@@ -240,6 +240,18 @@ describe("csv", () => {
     });
   });
 
+  test("Madrid CSV: a mixed car park's residents' spaces are theirs, not its capacity", () => {
+    // "Plazas:   146 Residenciales 130 Rotacionales"
+    const mixed = site(parse(madridFeed(), "madrid.csv"), "13465");
+    expect(mixed?.["details"]).not.toHaveProperty("capacityTotal");
+    expect(mixed).toMatchObject({
+      components: [
+        { details: { vehicleType: "car", userGroup: "residents", capacity: 146 } },
+        { details: { vehicleType: "car", userGroup: "any", capacity: 130 } },
+      ],
+    });
+  });
+
   test("BNLS: hourly costs become a parking_rate offer; is_free=1 is free", () => {
     const out = parse(bnlsFeed(), "bnls.csv");
     expect(

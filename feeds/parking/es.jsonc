@@ -77,10 +77,24 @@
           "map": { "disuasorio": "park_and_ride" },
         },
         "defaultType": "off_street",
+        // "Plazas: 146 Residenciales 130 Rotacionales": a mixed car park
+        // counts its residents' spaces and the public ones apart.
         "capacity": {
           "field": "DESCRIPCION",
-          "pattern": "Plazas:\\s*(?:para automóviles:\\s*)?(\\d+)",
+          "pattern": "Plazas:\\s*(?:para automóviles:\\s*)?(\\d+)(?!\\d|\\s+(?:Residenciales|Rotacionales))",
         },
+        "areas": [
+          {
+            "vehicleType": "car",
+            "userGroup": "residents",
+            "capacity": { "field": "DESCRIPCION", "pattern": "(\\d+)\\s+Residenciales" },
+          },
+          {
+            "vehicleType": "car",
+            "userGroup": "any",
+            "capacity": { "field": "DESCRIPCION", "pattern": "(\\d+)\\s+Rotacionales" },
+          },
+        ],
         "address": {
           "street": "NOMBRE-VIA",
           "houseNumber": "NUM",
