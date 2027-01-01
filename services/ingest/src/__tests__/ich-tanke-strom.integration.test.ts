@@ -95,7 +95,7 @@ function harness(source = feed) {
     else expect(result.error).toBeUndefined();
     return asked.sort();
   };
-  return { answers, down, poll, restart };
+  return { answers, down, poll, restart, current: () => roles };
 }
 
 const live = async (table: "feature" | "offer") =>
@@ -245,4 +245,38 @@ describe("Switzerland's national feed in storage", () => {
     await poll(185);
     expect(await live("offer")).toEqual(offers);
   });
+});
+
+it("keeps the previous Swiss base and overlap until a smaller status list is confirmed", async () => {
+  const { answers, poll, current } = harness();
+  for (const { evses } of answers.locations)
+    for (const evse of evses) if (evse.status !== "REMOVED") evse.status = "STATIC";
+  answers.status = answers.status.filter((row) => row.location_id === "249");
+  const whole = answers.status;
+  await poll(0);
+  expect(await latest(IONITY)).toEqual(states);
+  await poll(5);
+  const { statusIndex, payloads, lastFetchedAt } = current();
+  answers.status = whole.slice(0, 2);
+  const retry = ["changes 2026-12-29T10:44:00Z", "status"];
+  expect(await poll(60)).toEqual(retry);
+  expect(current().payloads).toBe(payloads);
+  expect(current().lastFetchedAt).toBe(lastFetchedAt);
+  expect(current().statusIndex).toBe(statusIndex);
+  expect(await latest(IONITY)).toEqual(states);
+
+  answers.status = whole;
+  answers.changes = (from) =>
+    from <= "2026-12-29T11:10:00Z"
+      ? [ionity("CH*IOY*E213602", "CHARGING", "2026-12-29T11:10:00Z")]
+      : [];
+  expect(await poll(65)).toEqual(retry);
+  expect(await latest(IONITY)).toEqual({ ...states, "CH*IOY*E213602": "charging" });
+
+  answers.status = whole.slice(0, 2);
+  for (const minute of [125, 130, 135]) {
+    expect(await poll(minute)).toEqual(["changes 2026-12-29T11:44:00Z", "status"]);
+    expect(Object.keys(await latest(IONITY))).toHaveLength(minute === 135 ? 2 : 6);
+  }
+  expect(await poll(140)).toEqual(["changes 2026-12-29T12:54:00Z"]);
 });

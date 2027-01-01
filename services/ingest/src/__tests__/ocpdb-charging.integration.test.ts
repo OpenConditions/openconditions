@@ -77,7 +77,7 @@ function harness(live?: (since: string | null) => Response) {
       now: () => new Date(at).toISOString(),
       model: { registry, instanceId: "test.local" },
     });
-  return { answers, poll, roles };
+  return { answers, poll, roles, fetchState };
 }
 
 const count = async (table: "feature" | "offer") =>
@@ -180,4 +180,66 @@ it("recovers a station change inside the gap left by a partial hourly list", asy
   expect(roles.lastFetchedAt.status).toBe(at(65));
   expect(roles.lastFetchedAt.changes).toBe(at(65));
   expect(roles.payloads.changes).toHaveLength(1);
+}, 60_000);
+
+it("retries a counted but withheld hourly list from the accepted delta boundary", async () => {
+  const at = (minute: number) => START + minute * 60_000;
+  const listed = ["262347503", "262347502", "262347501", "262347500", "259994189", "259994190"].map(
+    (uid) => ({ uid, status: "AVAILABLE", status_last_updated: new Date(at(-5)).toISOString() }),
+  );
+  const missed = {
+    uid: "259994189",
+    status: "CHARGING",
+    status_last_updated: new Date(at(30)).toISOString(),
+  };
+  let minute = 0;
+  const bounds: string[] = [];
+  const { poll, roles, answers, fetchState } = harness((since) => {
+    if (since) bounds.push(since);
+    const items = since
+      ? minute === 65 && Date.parse(since) <= at(30)
+        ? [missed]
+        : []
+      : minute === 60 || minute >= 125
+        ? listed.slice(0, 2)
+        : listed;
+    return Response.json(
+      { items, total_count: items.length },
+      { headers: { etag: `"${minute}"` } },
+    );
+  });
+  // Only the live endpoint states the EVSEs' status.
+  for (const location of answers["locations"] as { evses: { status: string }[] }[])
+    for (const evse of location.evses) evse.status = "STATIC";
+  const run = (when: number) => {
+    minute = when;
+    return poll(at(when));
+  };
+  const live = async () => db.sql`
+    SELECT value_text FROM conditions.observation_latest
+     WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`;
+  expect((await run(0)).error).toBeUndefined();
+  expect(await live()).toHaveLength(6);
+  expect((await run(5)).error).toBeUndefined();
+  const { payloads, lastFetchedAt, statusIndex } = roles;
+  const validators = new Map(fetchState.conditional);
+  expect((await run(60)).withheld).toBe(4);
+  expect(roles.payloads).toBe(payloads);
+  expect(roles.statusIndex).toBe(statusIndex);
+  expect(roles.lastFetchedAt).toBe(lastFetchedAt);
+  expect(fetchState.conditional).toEqual(validators);
+  expect(await live()).toHaveLength(6);
+  expect((await run(65)).error).toBeUndefined();
+  expect(bounds.slice(-2)).toEqual(["2026-10-06T03:04:00Z", "2026-10-06T03:04:00Z"]);
+  expect(await live()).toContainEqual({ value_text: "charging" });
+  expect(roles.lastFetchedAt).toMatchObject({ status: at(65), changes: at(65) });
+
+  for (const when of [125, 130]) {
+    expect((await run(when)).withheld).toBe(4);
+    expect(roles.lastFetchedAt).toMatchObject({ status: at(65), changes: at(65) });
+  }
+  expect((await run(135)).withheld).toBeUndefined();
+  expect(bounds.slice(-3)).toEqual(Array(3).fill("2026-10-06T04:04:00Z"));
+  expect(roles.lastFetchedAt).toMatchObject({ status: at(135), changes: at(135) });
+  expect(await live()).toHaveLength(2);
 }, 60_000);

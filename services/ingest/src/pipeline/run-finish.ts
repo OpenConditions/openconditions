@@ -555,10 +555,7 @@ async function finishFeaturePoll(
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
-  // While a shrink of the series is unconfirmed, the next poll fetches anew
-  // rather than conditionally: a not-modified answer would state nothing, and
-  // so never confirm it. One then means the last answer that did not shrink.
-  if (summary.observations.withheld === undefined) poll.acceptFetch?.();
+  const settlement = settleReadings(poll, summary);
 
   const durationMs = Date.now() - poll.start;
   coreLog.info(
@@ -576,9 +573,7 @@ async function finishFeaturePoll(
     updated: counts.updated,
     deleted: counts.deleted,
     rejected: counts.rejected,
-    ...(summary.observations.withheld === undefined
-      ? {}
-      : { withheld: summary.observations.withheld }),
+    ...settlement,
     ...skipsOf(skipped),
   };
 }
@@ -620,9 +615,7 @@ export async function finishStatusPoll(
   poll.steps.lap("write");
   poll.steps.writeMs = summary.stepsMs;
   logRejections(src.id, summary);
-  // As for a full poll: the validators of an unconfirmed shrink are not kept,
-  // so that the same answer is read again rather than called not modified.
-  if (summary.observations.withheld === undefined) poll.acceptFetch?.();
+  const settlement = settleReadings(poll, summary);
 
   const durationMs = Date.now() - poll.start;
   const o = summary.observations;
@@ -642,8 +635,17 @@ export async function finishStatusPoll(
     updated: counts.updated,
     deleted: 0,
     rejected: counts.rejected,
+    ...settlement,
     ...skipsOf(skipped),
   };
+}
+
+/** Validators and the paged base move together. A withheld list must be fetched again. */
+function settleReadings(poll: PollContext, summary: WriteSummary): Pick<RunResult, "withheld"> {
+  const { withheld } = summary.observations;
+  if (withheld !== undefined) return { withheld };
+  poll.acceptFetch?.();
+  return {};
 }
 
 /** A run result's skip counts, absent when the parse skipped nothing. */
