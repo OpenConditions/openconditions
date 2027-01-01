@@ -16,7 +16,7 @@ import { type Capacity, reserveOf } from "./limits.js";
 import { largestPoll, measuredSeries, otherWork, readPollCosts } from "./measured.js";
 import { batchExcess } from "./publication.js";
 import { recurringCosts, transferPeaks } from "./recurring.js";
-import type { Allocation } from "./reservations.js";
+import type { Allocation, HoldReason } from "./reservations.js";
 import {
   largeSource,
   MAX_FRONTIER_AGE_SEC,
@@ -30,7 +30,7 @@ import { counters, databaseLoad, QUALIFICATION_DAYS, qualifications } from "./te
 
 type Tx = postgres.TransactionSql;
 export class QualificationHeld extends NoRoom {}
-const held = (why: string) => new NoRoom(`held: ${why}`);
+const held = (reason: HoldReason, why: string) => new NoRoom(reason, `held: ${why}`);
 
 /**
  * A spent trial is deliberately durable even when the owner dies before
@@ -54,6 +54,7 @@ async function startTrial(sql: postgres.Sql, feed: CatalogFeed, permit: WorkPerm
         (excluded.execution,excluded.generation,excluded.epoch,excluded.role)`;
     if (claimed.count !== 1)
       throw held(
+        "trial",
         "a new qualification requires a current selection and a fresh approval generation",
       );
   });
@@ -127,7 +128,7 @@ async function checkBudgets(
     // A feed that has not run yet can take its bounded trial. It must pass this same check to publish.
     if (!daily || (!s && !history?.polls)) continue;
     const cadence = entry.cadence ?? s?.cadenceSec ?? history?.cadenceSec;
-    if (!cadence) throw held("a measured source has no poll cadence");
+    if (!cadence) throw held("budget", "a measured source has no poll cadence");
     const costs = recurringCosts(cadence, history, s, entry.schedule);
     const runs = 86400 / cadence;
     download += history?.unmeasured ? Infinity : (costs.downloads?.high ?? 0);
@@ -139,19 +140,25 @@ async function checkBudgets(
   }
   const memory = [...peaks.values()].reduce((a, b) => a + b, 0);
   if (limits.downloadPerDay !== undefined && download > limits.downloadPerDay)
-    throw held("selected downloads exceed the daily budget or transfer telemetry is missing");
+    throw held(
+      "budget",
+      "selected downloads exceed the daily budget or transfer telemetry is missing",
+    );
   if (limits.databaseWritesPerDay !== undefined && wal > limits.databaseWritesPerDay)
-    throw held("selected WAL exceeds the daily budget");
+    throw held("budget", "selected WAL exceeds the daily budget");
   if (
     limits.deviceWritesPerDay !== undefined &&
     (limits.deviceWriteFactor === undefined ||
       wal * limits.deviceWriteFactor > limits.deviceWritesPerDay)
   )
-    throw held("estimated device writes exceed the daily budget or the device factor is missing");
+    throw held(
+      "budget",
+      "estimated device writes exceed the daily budget or the device factor is missing",
+    );
   if (limits.cpuMsPerDay !== undefined && cpu > limits.cpuMsPerDay)
-    throw held("CPU exceeds its budget or cgroup telemetry is missing");
+    throw held("budget", "CPU exceeds its budget or cgroup telemetry is missing");
   if (limits.peakMemoryBytes !== undefined && memory > limits.peakMemoryBytes)
-    throw held("memory exceeds its budget or cgroup telemetry is missing");
+    throw held("budget", "memory exceeds its budget or cgroup telemetry is missing");
   return growth;
 }
 
@@ -174,7 +181,8 @@ async function projectedHistory(tx: Tx, feed: CatalogFeed) {
     { record: 1024, latest: 1024, sample: 1024, hour: 1024, ...rows },
     { registry: productionRegistry(), hourlyDays: rollupRetentionDaysFromEnv(process.env).hourly },
   );
-  if (history.high === undefined) throw held("cannot bound the retention of a high-volume trial");
+  if (history.high === undefined)
+    throw held("trial", "cannot bound the retention of a high-volume trial");
   return Math.ceil(history.high - history.low);
 }
 
@@ -185,10 +193,11 @@ async function checkSpace(
   work: "bulk" | "events" | "readings" = "bulk",
 ) {
   if (limits.databaseBytes === undefined && work !== "bulk") return;
-  if (limits.databaseBytes === undefined) throw held("a high-volume poll needs a database limit");
+  if (limits.databaseBytes === undefined)
+    throw held("no_limit", "a high-volume poll needs a database limit");
   const load = await databaseLoad(tx);
   if (work === "bulk" && (load.rollupLagSec ?? 0) > MAX_FRONTIER_AGE_SEC)
-    throw held("hourly rollups are more than a day behind");
+    throw held("rollups", "hourly rollups are more than a day behind");
   if (
     load.databaseBytes +
       load.reservedBytes +
@@ -197,7 +206,7 @@ async function checkSpace(
       maintenanceOf(limits) >
     limits.databaseBytes
   )
-    throw held("the database cannot fit another publication and its safety reserve");
+    throw held("no_room", "the database cannot fit another publication and its safety reserve");
 }
 
 /** Claim before acquisition. Recheck staged bytes, the decode and the publication under the same claim. */
@@ -233,6 +242,7 @@ export async function pollSpace(
   const large = knownLarge || (previousBytes > 0 && isLarge(previousBytes, laneLayout()));
   if (same && !sample)
     throw new QualificationHeld(
+      "trial",
       "held: storage qualification failed, expired or is running. Check costs, then pause and resume to retry",
     );
   const trial = large && !sample;
@@ -244,7 +254,7 @@ export async function pollSpace(
   let peak = workingSet(reserved, sample?.wal);
   const work = large ? "bulk" : workOf(feed);
   const db = await guard.admit(work, "database", peak.total);
-  if (!db) throw held("a poll needs a storage reservation");
+  if (!db) throw held("interrupted", "a poll needs a storage reservation");
   let raw: Allocation | undefined;
   const release = async () => {
     await Promise.all([db.release(), raw?.release()]);
@@ -283,7 +293,7 @@ export async function pollSpace(
       if (!large && (largeDecode || seen >= LARGE_BYTES)) {
         // Persist this discovery so a fresh approval can start a bounded trial.
         await startTrial(sql, feed, permit);
-        throw held("unexpected large payload needs storage qualification");
+        throw held("trial", "unexpected large payload needs storage qualification");
       }
       charged = Math.max(charged, seen + ahead);
       peak = workingSet(charged, sample?.wal);
@@ -292,7 +302,7 @@ export async function pollSpace(
     };
     const checkTime = () => {
       if (large && limits && performance.now() - started >= limits.deadlineSec * 1000)
-        throw held("poll exceeded its acquisition deadline");
+        throw held("allowance", "poll exceeded its acquisition deadline");
     };
     let dispatches = 0;
     spent.storage = {
@@ -305,7 +315,7 @@ export async function pollSpace(
           limits &&
           (++dispatches > limits.requests || spent.receivedBytes >= limits.bytes)
         )
-          throw held("poll exhausted its acquisition allowance");
+          throw held("allowance", "poll exhausted its acquisition allowance");
       },
       async prepare(decodedBytes, overhead) {
         checkTime();
@@ -323,10 +333,10 @@ export async function pollSpace(
           limits &&
           (spent.receivedBytes > limits.bytes || spent.requests > limits.requests)
         )
-          throw held("poll exceeded its acquisition allowance");
+          throw held("allowance", "poll exceeded its acquisition allowance");
         await db.hold(tx);
         if (batchBytes !== undefined && batchBytes > peak.stageBytes)
-          throw held("a sealed batch exceeds the reserved staging space");
+          throw held("no_room", "a sealed batch exceeds the reserved staging space");
         const extra =
           batchBytes === undefined ? 0 : await batchExcess(tx, permit, batchBytes, peak.walBytes);
         await checkSpace(tx, await currentLimits(tx), extra, work);
@@ -339,7 +349,8 @@ export async function pollSpace(
           { wal: string }[]
         >`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${spent.walFrom}::pg_lsn)::bigint AS wal`;
         const wal = Number(row?.wal);
-        if (!Number.isSafeInteger(wal) || wal < 0) throw held("WAL measurement unavailable");
+        if (!Number.isSafeInteger(wal) || wal < 0)
+          throw held("unmeasured", "WAL measurement unavailable");
         const excess = Math.max(0, wal - peak.walBytes);
         await checkSpace(tx, capacity, excess, work);
         if (!large && !hasDailyBudget(capacity)) return;
@@ -359,9 +370,9 @@ export async function pollSpace(
             (terminal.outcome !== "validated_unchanged" &&
               (spent.receivedBytes > 0 || (!!transfer && terminal.published))));
         if (large && !qualifies && !sample)
-          throw held("qualification requires a complete, measured publication");
+          throw held("trial", "qualification requires a complete, measured publication");
         if (spent.unmeasured && capacity.downloadPerDay !== undefined)
-          throw held("transfer telemetry is missing");
+          throw held("budget", "transfer telemetry is missing");
         // The number of writes says nothing about the retained population or its row widths.
         const growthBytes = large ? await projectedHistory(tx, feed) : 0;
         const after = await roleCounters();
@@ -401,7 +412,8 @@ export async function pollSpace(
           sample=${tx.json(reading as never)},prior_sample=NULL WHERE source_id=${feed.id} AND generation=${permit.generation}
           AND epoch=${permit.approvalEpoch} AND execution=${executionDigest(feed)}
           AND role=${permit.role} AND (${!!sample} OR attempt_id=${permit.attemptId})`;
-        if (updated.count !== 1) throw held("qualification changed during publication");
+        if (updated.count !== 1)
+          throw held("interrupted", "qualification changed during publication");
       },
     };
     return {

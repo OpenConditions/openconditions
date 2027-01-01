@@ -1,4 +1,5 @@
 import { redactUrl, type SkipCounts } from "@openconditions/ingest-framework";
+import type { HoldReason } from "./capacity/reservations.js";
 
 /** Latest run outcome for one feed. All timestamps are ISO 8601 strings. */
 export interface FeedRunStatus {
@@ -6,6 +7,8 @@ export interface FeedRunStatus {
   lastSuccessAt?: string;
   lastError?: string;
   lastErrorAt?: string;
+  /** What it waits for, where the last poll was `held`. */
+  heldReason?: HoldReason;
   lastRowCount?: number;
   lastDurationMs?: number;
   /**

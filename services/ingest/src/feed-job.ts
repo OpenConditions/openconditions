@@ -5,6 +5,7 @@ import { Cron } from "croner";
 import type postgres from "postgres";
 import { answerKeys, executionDigest, requestDigest } from "./acquisition/execution.js";
 import { assertPermitted, type PermittedFeed } from "./acquisition/permit.js";
+import type { Hold, HoldReason } from "./capacity/reservations.js";
 import type { CredentialGap } from "./credentials/source.js";
 import { factsOf } from "./domains.js";
 import { feedCron } from "./feed-cron.js";
@@ -49,7 +50,7 @@ export interface FeedJobContext {
    * Why the feed may not be polled now, for want of room, `bytes` of it where its last
    * poll did not fit; absent, it always may.
    */
-  held?: (bytes: number, feed: PermittedFeed) => string | undefined;
+  held?: (bytes: number, feed: PermittedFeed) => Hold | undefined;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -99,7 +100,8 @@ export class FeedJob {
   #heldTicks = 0;
   /** The bytes the last poll had no room for; 0 when that was not about its size. */
   #heldBytes = 0;
-  #qualificationHold: string | undefined;
+  #heldFor: HoldReason | undefined;
+  #qualificationHold: Hold | undefined;
   #ended = new AbortController();
   /** What the next poll goes on from, where the feed is read another way since the last one. */
   #moved: FeedMemory | undefined;
@@ -244,8 +246,12 @@ export class FeedJob {
       if (result?.held !== undefined && !retired.aborted) {
         this.#heldTicks = 1;
         this.#heldBytes = result.held.bytes;
+        this.#heldFor = result.held.reason;
         if (result.held.qualification && this.#feed === feed)
-          this.#qualificationHold = result.error;
+          this.#qualificationHold = {
+            reason: result.held.reason,
+            message: result.error ?? "held: storage qualification",
+          };
       }
     } finally {
       // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
@@ -270,18 +276,20 @@ export class FeedJob {
     );
   }
 
-  /** Says once that the feed stands still: a row for every tick would take the room that is missing. */
-  async #hold(feed: PermittedFeed, error: string): Promise<void> {
+  /** Says once for each reason that the feed stands still: a row for every tick would take the room that is missing. */
+  async #hold(feed: PermittedFeed, { reason, message }: Hold): Promise<void> {
     const { sql, metrics, statusStore, deps } = this.#ctx;
     metrics?.skip(feed, "held");
     this.#heldTicks += 1;
-    if (this.#heldTicks > 1) return;
-    coreLog.error(`[scheduler] ${feed.id}: ${error}`);
-    statusStore.recordError(feed.id, new Date().toISOString(), error);
+    if (this.#heldTicks > 1 && this.#heldFor === reason) return;
+    this.#heldFor = reason;
+    coreLog.error(`[scheduler] ${feed.id}: ${message}`);
+    statusStore.recordError(feed.id, new Date().toISOString(), message);
     await recordUnpolled(sql, deps.authority.owner, feed.id, {
       freshnessWindowSec: feed.freshnessWindowSec,
       outcome: "held",
-      error,
+      held: reason,
+      error: message,
     }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: hold status failed`, err));
   }
 

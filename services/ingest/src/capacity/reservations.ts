@@ -20,8 +20,37 @@ export interface Allocation {
   release(): Promise<void>;
 }
 
-export class NoRoom extends Error {
+/** Why a poll or a job waits, by what its operator can do about it. */
+export const HOLD_REASONS = [
+  /** It needs a database limit, and none is set. */
+  "no_limit",
+  /** There is too little room before a limit or on a volume. */
+  "no_room",
+  /** Nobody could measure the room or what the work takes. */
+  "unmeasured",
+  /** The hourly rollups are more than a day behind. */
+  "rollups",
+  /** The selection would take more in a day than the operator allows. */
+  "budget",
+  /** It took more, or longer, than one poll of the feed may. */
+  "allowance",
+  /** Its bounded first poll is under way, failed or has to be approved again. */
+  "trial",
+  /** Its publisher asks for a longer interval between two requests. */
+  "interval",
+  /** It lost its reservation or its claim; the next poll begins anew. */
+  "interrupted",
+] as const;
+export type HoldReason = (typeof HOLD_REASONS)[number];
+
+export interface Hold {
+  reason: HoldReason;
+  message: string;
+}
+
+export class NoRoom extends Error implements Hold {
   constructor(
+    readonly reason: HoldReason,
     message: string,
     readonly bytes = 0,
     readonly place?: Place,
@@ -33,7 +62,7 @@ export class NoRoom extends Error {
 type Tx = postgres.TransactionSql;
 type Rooms = Awaited<ReturnType<RoomReader>>;
 type Claim = { id: string; place: Place; bytes: number };
-const lost = () => new NoRoom("held: the storage reservation or its owner expired");
+const lost = () => new NoRoom("interrupted", "held: the storage reservation or its owner expired");
 
 /** Take before reading free space. A statement that waits cannot use its old snapshot. */
 export async function lockStorage(tx: Tx) {

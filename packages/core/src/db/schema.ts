@@ -91,6 +91,8 @@ export const sourceStatus = conditionsSchema.table(
     lastPublicationAt: timestamp("last_publication_at", { withTimezone: true }),
     publicationRevision: bigint("publication_revision", { mode: "number" }).notNull().default(0),
     lastOutcome: text("last_outcome"),
+    /** What a poll of the outcome `held` waits for. */
+    heldReason: text("held_reason"),
     acceptedAttemptId: bigint("accepted_attempt_id", { mode: "number" }),
     acceptedFinishedAt: timestamp("accepted_finished_at", { withTimezone: true }),
     acceptedReadingsAt: timestamp("accepted_readings_at", { withTimezone: true }),

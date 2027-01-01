@@ -5,6 +5,7 @@ import type { RoleOwner } from "../authority/lease.js";
 import { type AttemptTerminal, guardRole } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
 import type { Work } from "../authority/work.js";
+import type { HoldReason } from "../capacity/reservations.js";
 import { scrubFeedMessage } from "../feed-error.js";
 import {
   type Acceptance,
@@ -50,6 +51,8 @@ export interface SourceStatusUpdate {
   freshnessWindowSec: number;
   outcome: SourcePollOutcome | "error";
   attemptAt?: string;
+  /** What a poll of the outcome `held` waits for. */
+  held?: HoldReason;
   networkValidated?: boolean;
   /** False when the transport answered but the publisher's own clock did not move on; default true. */
   publicationFresh?: boolean;
@@ -83,6 +86,8 @@ export interface SourceOperationalStatus {
   lastPublicationAt?: string;
   publicationRevision: number;
   lastOutcome?: SourcePollOutcome;
+  /** What it waits for, where the last poll was `held`. */
+  heldReason?: HoldReason;
   activeEvents?: number;
   lastInserted?: number;
   lastUpdated?: number;
@@ -173,7 +178,7 @@ export async function upsertSourceStatus(
   await sql`
     INSERT INTO conditions.source_status (
       source, last_attempt_at, last_success_at, last_network_success_at,
-      freshness_deadline, last_publication_at, publication_revision, last_outcome,
+      freshness_deadline, last_publication_at, publication_revision, last_outcome, held_reason,
       accepted_attempt_id, accepted_finished_at, accepted_readings_at, accepted_offers_at,
       accepted_records_at, accepted_readings_cadence_sec, accepted_readings_freshness_window_sec,
       accepted_offers_cadence_sec, accepted_records_cadence_sec, accepted_cadence_sec,
@@ -185,7 +190,7 @@ export async function upsertSourceStatus(
       ${sourceId}, ${attemptedAt}, ${fresh ? attemptedAt : null},
       ${networkValidated ? attemptedAt : null},
       ${fresh ? attemptedAt : null}::timestamptz + (${update.freshnessWindowSec} * interval '1 second'),
-      ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome},
+      ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome}, ${update.held ?? null},
       ${accepted?.attemptId ?? null},
       CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
       ${readings?.at ?? null}, ${offers?.at ?? null}, ${records?.at ?? null},
@@ -203,6 +208,8 @@ export async function upsertSourceStatus(
       last_attempt_at = GREATEST(conditions.source_status.last_attempt_at, excluded.last_attempt_at),
       last_outcome = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
         THEN excluded.last_outcome ELSE conditions.source_status.last_outcome END,
+      held_reason = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
+        THEN excluded.held_reason ELSE conditions.source_status.held_reason END,
       last_duration_ms = CASE WHEN excluded.last_attempt_at >= conditions.source_status.last_attempt_at
         THEN excluded.last_duration_ms ELSE conditions.source_status.last_duration_ms END,
       last_network_success_at = CASE WHEN excluded.last_network_success_at IS NOT NULL
@@ -597,6 +604,7 @@ export async function readSourceOperationalStatus(
       last_publication_at: Date | string | null;
       publication_revision: number | string;
       last_outcome: SourcePollOutcome | null;
+      held_reason: HoldReason | null;
       active_event_count: number | null;
       last_inserted: number | null;
       last_updated: number | null;
@@ -610,7 +618,7 @@ export async function readSourceOperationalStatus(
     }[]
   >`
     SELECT source, last_attempt_at, last_network_success_at, freshness_deadline,
-      last_publication_at, publication_revision, last_outcome, active_event_count,
+      last_publication_at, publication_revision, last_outcome, held_reason, active_event_count,
       last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
       consecutive_failures, last_error, last_error_at FROM conditions.source_status
   `;
@@ -629,6 +637,7 @@ export async function readSourceOperationalStatus(
           : {}),
         publicationRevision: Number(row.publication_revision),
         ...(row.last_outcome ? { lastOutcome: row.last_outcome } : {}),
+        ...(row.held_reason ? { heldReason: row.held_reason } : {}),
         ...(row.active_event_count != null ? { activeEvents: row.active_event_count } : {}),
         ...(row.last_inserted != null ? { lastInserted: row.last_inserted } : {}),
         ...(row.last_updated != null ? { lastUpdated: row.last_updated } : {}),

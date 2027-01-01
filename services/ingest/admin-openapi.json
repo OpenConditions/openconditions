@@ -3163,6 +3163,30 @@
                         "held"
                       ]
                     },
+                    "held": {
+                      "description": "What a feed whose last poll was held waits for. no_limit: a database limit has to be set. no_room: storage has to be freed or its limit raised. unmeasured: the storage could not be measured. rollups: the hourly rollups are more than a day behind. budget: the selection exceeds a daily budget. allowance: one poll took more than it may. trial: its first measured poll has to be approved again. interval: its publisher asks for a longer interval. interrupted: the next poll begins anew.",
+                      "type": "object",
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "no_limit",
+                            "no_room",
+                            "unmeasured",
+                            "rollups",
+                            "budget",
+                            "allowance",
+                            "trial",
+                            "interval",
+                            "interrupted"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["reason", "message"]
+                    },
                     "confirmedAt": {
                       "description": "When its publisher last confirmed what is stored",
                       "type": "string",

@@ -1,6 +1,7 @@
 import type { HeldUse } from "../acquisition/plan.js";
 import type { RequestPlan } from "../acquisition/requests.js";
 import type { ReviewDescription } from "../acquisition/review.js";
+import type { HoldReason } from "../capacity/reservations.js";
 import type { CredentialGap } from "../credentials/source.js";
 import type { AccountStanding } from "../instance/accounts.js";
 import type { Difference } from "../instance/difference.js";
@@ -423,6 +424,23 @@ const ADOPTIONS: Record<InstanceStatus["feeds"][number]["adoption"], string> = {
   none: "",
 };
 
+/** What an operator can do about a feed that waits, by what it waits for. */
+const WAITS: Record<HoldReason, string> = {
+  no_limit: "Set one with --limit database=<size>",
+  no_room: "Free storage or raise its limit; it goes on by itself once there is room",
+  unmeasured: "Check the database and the volumes; it goes on once they answer",
+  rollups: "Check the process that writes the hourly rollups; it goes on once they have caught up",
+  budget: "Compare `instance costs` with the limits that are set",
+  allowance: "See `instance costs` for what one poll of it may take",
+  trial: "See `instance costs`, correct the reason, then pause the feed and resume it",
+  interval: "It goes on by itself",
+  interrupted: "It is tried again by itself",
+};
+const waitLines = ({ approved, blocked, data }: InstanceStatus["feeds"][number]) =>
+  approved && !blocked && data?.held
+    ? line("held", `${data.held.message.replace(/^held: /, "")}. ${WAITS[data.held.reason]}.`)
+    : [];
+
 /** The instance's status: what is committed, what each process took up, what runs. */
 export function statusLines(status: InstanceStatus): string[] {
   const { release, previous, staged, image, trust } = status;
@@ -453,13 +471,14 @@ export function statusLines(status: InstanceStatus): string[] {
       ),
     ]),
     "",
-    ...status.feeds.map(({ id, role, approved, adoption, blocked, unused, running, waiting }) => {
+    ...status.feeds.flatMap((feed) => {
+      const { id, role, approved, adoption, blocked, unused, running, waiting } = feed;
       const stands = blocked && (unused === undefined ? blocked : `${blocked}: ${unused}`);
       const state = stands ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";
-      return `${id}: ${state}, ${role}${ADOPTIONS[adoption]}${work}`;
+      return [`${id}: ${state}, ${role}${ADOPTIONS[adoption]}${work}`, ...waitLines(feed)];
     }),
     "",
     ...status.decisions.flatMap(decisionLines),

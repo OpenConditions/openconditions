@@ -515,7 +515,8 @@ describe("features poll with a slow endpoint", () => {
       );
     }) as typeof globalThis.fetch;
     const room = async ({ bytes }: { bytes: number }) => {
-      if (bytes > answer.room) throw new NoRoom("held: the database has not that much room", bytes);
+      if (bytes > answer.room)
+        throw new NoRoom("no_room", "held: the database has not that much room", bytes);
     };
     const tick = tickFor(feed, { sql, fetch, roles, room, registry, at });
     const liveFeatures = async () =>
@@ -801,7 +802,7 @@ describe("features poll with a slow endpoint", () => {
     h.answer.room = 10;
     expect(await h.tick(DAY)).toMatchObject({
       outcome: "held",
-      held: { bytes: expect.any(Number) },
+      held: { bytes: expect.any(Number), reason: "no_room" },
     });
     expect(h.roles.lastFetchedAt).toEqual({ sites: T0, status: T0 });
     expect(await h.lastAttempt()).toMatchObject({

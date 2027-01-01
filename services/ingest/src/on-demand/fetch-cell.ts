@@ -23,7 +23,7 @@ import type { WorkAuthority } from "../authority/lease.js";
 import { admitWorkIn, NOTHING_PUBLISHED, type WorkPermit } from "../authority/permit.js";
 import { admit, carryOut, type Work } from "../authority/work.js";
 import { NoRoom, type StorageGuard } from "../capacity/guard.js";
-import type { Allocation } from "../capacity/reservations.js";
+import type { Allocation, Hold } from "../capacity/reservations.js";
 import { MIB, workingSet } from "../capacity/sizing.js";
 import type { CredentialSource } from "../credentials/source.js";
 import { domainOf, slotOf } from "../domains.js";
@@ -70,7 +70,7 @@ export interface FetchCellDeps {
    */
   databaseTurns?: Gate;
   /** Why no cell may be fetched now, for want of room; absent, one always may. */
-  held?: () => string | undefined;
+  held?: () => Hold | undefined;
   storage?: StorageGuard;
 }
 

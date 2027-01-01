@@ -59,6 +59,7 @@ export async function batchExcess(
       pg_wal_lsn_diff(pg_current_wal_insert_lsn(),${spentBy(permit).walFrom}::pg_lsn)::bigint AS wal`;
   if (!row?.allowed) throw new WorkSuperseded(permit, "publication stopped before the next write");
   const wal = Number(row.wal);
-  if (!Number.isSafeInteger(wal) || wal < 0) throw new NoRoom("held: WAL measurement unavailable");
+  if (!Number.isSafeInteger(wal) || wal < 0)
+    throw new NoRoom("unmeasured", "held: WAL measurement unavailable");
   return Math.max(0, wal + 2 * bytes - walBytes);
 }

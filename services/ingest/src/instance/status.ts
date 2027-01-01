@@ -4,6 +4,7 @@ import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import { familyImporters } from "../acquisition/selection.js";
 import type { Approval } from "../acquisition/stored.js";
 import type { FeedProblem, ProcessHolder, RoleReport } from "../authority/lease.js";
+import type { Hold } from "../capacity/reservations.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { readSourceOperationalStatus, type SourcePollOutcome } from "../pipeline/source-status.js";
 import type { ReleaseVoucher } from "../releases/release.js";
@@ -65,6 +66,8 @@ interface FeedStatus {
   /** How its last poll ended and how current what it brought is; absent before the first. */
   data?: {
     lastOutcome?: SourcePollOutcome;
+    /** What it waits for, where its last poll was `held`. */
+    held?: Hold;
     /** When its publisher last confirmed what is stored. */
     confirmedAt?: string;
     freshUntil?: string;
@@ -262,6 +265,9 @@ export async function readInstanceStatus(
           ? {
               data: {
                 ...(data.lastOutcome ? { lastOutcome: data.lastOutcome } : {}),
+                ...(data.heldReason
+                  ? { held: { reason: data.heldReason, message: data.lastError ?? "held" } }
+                  : {}),
                 ...(data.lastNetworkSuccessAt ? { confirmedAt: data.lastNetworkSuccessAt } : {}),
                 ...(data.freshnessDeadline ? { freshUntil: data.freshnessDeadline } : {}),
               },

@@ -125,7 +125,7 @@ describe("runSegmentRebuild", () => {
           scratch,
           recheck: async (bytes) => {
             await recheck(bytes);
-            throw new NoRoom("replacement cannot fit");
+            throw new NoRoom("no_room", "replacement cannot fit");
           },
         }),
       ).rejects.toThrow(NoRoom);

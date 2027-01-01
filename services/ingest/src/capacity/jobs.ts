@@ -118,7 +118,7 @@ export function jobCheckpoint(
         capacity.databaseBytes
       )
     )
-      throw new NoRoom("held: the job lost its database room or its role");
+      throw new NoRoom("interrupted", "held: the job lost its database room or its role");
     from ??= row.lsn;
   };
 }

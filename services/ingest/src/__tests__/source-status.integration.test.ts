@@ -158,6 +158,41 @@ describe("durable source operational status", () => {
     });
   });
 
+  it("says what a held feed waits for until its next poll", async () => {
+    const { owner } = await testAuthority(sql);
+    const at = (minute: number) => `2026-09-11T10:0${minute}:00.000Z`;
+    const read = async () => (await readSourceOperationalStatus(sql)).get("status-held");
+    await recordUnpolled(sql, owner, "status-held", {
+      attemptAt: at(5),
+      freshnessWindowSec: 900,
+      outcome: "held",
+      held: "budget",
+      error: "held: selected WAL exceeds the daily budget",
+    });
+    expect(await read()).toMatchObject({
+      lastOutcome: "held",
+      heldReason: "budget",
+      lastError: "held: selected WAL exceeds the daily budget",
+    });
+    // An attempt that ends late says nothing of the newer one.
+    await recordPoll(sql, "status-held", {
+      attemptAt: at(1),
+      freshnessWindowSec: 900,
+      outcome: "error",
+      error: "late",
+    });
+    expect(await read()).toMatchObject({ lastOutcome: "held", heldReason: "budget" });
+    await recordPoll(sql, "status-held", {
+      attemptAt: at(7),
+      freshnessWindowSec: 900,
+      outcome: "validated_unchanged",
+      networkValidated: true,
+    });
+    const after = await read();
+    expect(after).toMatchObject({ lastOutcome: "validated_unchanged" });
+    expect(after).not.toHaveProperty("heldReason");
+  });
+
   it("keeps publication facts through failures and records a complete empty publication as zero", async () => {
     await recordPoll(sql, "status-stock", {
       attemptAt: "2026-09-11T11:00:00.000Z",

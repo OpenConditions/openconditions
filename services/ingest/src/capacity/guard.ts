@@ -7,6 +7,7 @@ import type postgres from "postgres";
 import { type Capacity, reserveOf } from "./limits.js";
 import {
   type Allocation,
+  type Hold,
   NoRoom,
   PLACES,
   Reservations,
@@ -284,23 +285,36 @@ export class StorageGuard {
     );
   }
 
+  /** Without a limit an operator has to set one; with one, its storage has to answer again. */
+  #unknownDatabase(what: string): Hold {
+    return this.#seen.has("database")
+      ? { reason: "unmeasured", message: `held: ${what} needs current storage telemetry` }
+      : { reason: "no_limit", message: `held: ${what} needs a database limit` };
+  }
+
   /** Why work may not go on now; undefined when it may. */
-  holds(work: Work): string | undefined {
+  holds(work: Work): Hold | undefined {
     if (work === "rebuild" && (!this.#rooms.has("database") || this.#isStale("database")))
-      return "held: a rebuild needs a database limit and current storage telemetry";
+      return this.#unknownDatabase("a rebuild");
     if (work === "bulk") {
       const database = this.#rooms.get("database");
       if (!database || this.#isStale("database"))
-        return "held: a high-volume poll needs a database limit and current storage telemetry";
+        return this.#unknownDatabase("a high-volume poll");
       if ((database.rollupLagSec ?? 0) > MAX_FRONTIER_AGE_SEC)
-        return "held: hourly rollups are more than a day behind";
+        return { reason: "rollups", message: "held: hourly rollups are more than a day behind" };
     }
     for (const [place, from] of Object.entries(STOPS[work]) as [Place, Pressure][]) {
       if (atLeast(this.pressure(place), from)) {
         const what = place === "database" ? "database" : `${place} volume`;
         return this.#isStale(place)
-          ? `held: nobody could look at the room of the ${what} for a while`
-          : `held: the ${what} is ${this.pressure(place)} on room`;
+          ? {
+              reason: "unmeasured",
+              message: `held: nobody could look at the room of the ${what} for a while`,
+            }
+          : {
+              reason: "no_room",
+              message: `held: the ${what} is ${this.pressure(place)} on room`,
+            };
       }
     }
     return undefined;
@@ -317,37 +331,39 @@ export class StorageGuard {
       return;
     }
     const id = randomUUID();
+    const unseen = (size: number) =>
+      new NoRoom("unmeasured", `held: nobody could look at the room of the ${place}`, size);
     const reserve = async (size: number, replacing: boolean) => {
       if (!Number.isSafeInteger(size) || size <= 0)
-        throw new NoRoom("held: invalid storage estimate");
+        throw new NoRoom("unmeasured", "held: invalid storage estimate");
       const started = this.#now();
       await this.#book
         .inspect(
           this.#read,
           (rooms) => {
             if (this.#now() - started > FRESH_MS)
-              throw new NoRoom("held: stale storage measurement", size);
+              throw new NoRoom("unmeasured", "held: stale storage measurement", size);
             const room = rooms[place];
             for (const key of PLACES) {
               if (rooms[key]) this.#seen.set(key, this.#now());
               else if (rooms[key] === undefined) this.#seen.delete(key);
             }
             if (room === null || (room === undefined && place !== "database")) {
-              throw new NoRoom(`held: nobody could look at the room of the ${place}`, size);
+              throw unseen(size);
             }
             this.#take(rooms);
             this.check(work);
             const lacking = this.lacks(place, size, work);
-            if (lacking) throw new NoRoom(lacking, size);
+            if (lacking) throw new NoRoom(lacking.reason, lacking.message, size);
             this.wrote(place, size);
           },
           { id, place, bytes: size },
           replacing,
         )
         .catch((err: unknown) => {
-          if (err instanceof NoRoom) throw new NoRoom(err.message, err.bytes, place);
+          if (err instanceof NoRoom) throw new NoRoom(err.reason, err.message, err.bytes, place);
           coreLog.warn("[storage] reservation failed:", err);
-          throw new NoRoom(`held: nobody could look at the room of the ${place}`, size);
+          throw unseen(size);
         });
     };
     await reserve(bytes, false);
@@ -362,20 +378,26 @@ export class StorageGuard {
   }
 
   /** Why `bytes` have no place in `place` now; undefined when they leave its reserve alone. */
-  lacks(place: Place, bytes: number, work?: Work): string | undefined {
+  lacks(place: Place, bytes: number, work?: Work): Hold | undefined {
     if (bytes > 0 && this.#isStale(place)) {
-      return `held: it takes ${bytes} bytes, and nobody could look at the room of the ${place} for a while`;
+      return {
+        reason: "unmeasured",
+        message: `held: it takes ${bytes} bytes, and nobody could look at the room of the ${place} for a while`,
+      };
     }
     const room = this.#rooms.get(place);
     return room !== undefined && room.free - bytes < room.reserve * (work === "events" ? 0.5 : 1)
-      ? `held: it takes ${bytes} bytes, and the ${place} has not that much room`
+      ? {
+          reason: "no_room",
+          message: `held: it takes ${bytes} bytes, and the ${place} has not that much room`,
+        }
       : undefined;
   }
 
   /** Throws {@link NoRoom} where the work may not go on. */
   check(work: Work): void {
     const held = this.holds(work);
-    if (held !== undefined) throw new NoRoom(held);
+    if (held !== undefined) throw new NoRoom(held.reason, held.message);
   }
 
   /**

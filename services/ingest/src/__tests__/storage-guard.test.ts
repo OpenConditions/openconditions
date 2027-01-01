@@ -15,6 +15,7 @@ import {
 import { guardedArchive } from "../capacity/guarded-archive.js";
 import { heldPoll } from "../capacity/held-polls.js";
 import { scratchWriter } from "../capacity/jobs.js";
+import type { Hold } from "../capacity/reservations.js";
 import { FeedJob } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
@@ -151,7 +152,10 @@ describe("what stops for want of room", () => {
     expect(await held(40)).toEqual([]);
     expect(await held(19)).toEqual(["capture", "export", "rebuild", "demand"]);
     expect(await held(9)).toEqual(["capture", "export", "rebuild", "demand", "readings"]);
-    expect(heldPoll(READINGS, guard)).toBe("held: the database is full on room");
+    expect(heldPoll(READINGS, guard)).toEqual({
+      reason: "no_room",
+      message: "held: the database is full on room",
+    });
     expect(heldPoll(EVENTS, guard)).toBeUndefined();
     expect(await held(4)).toHaveLength(6);
     expect(await held(26)).toEqual([]);
@@ -164,13 +168,31 @@ describe("what stops for want of room", () => {
     rooms = { database: null };
     clock = 200_000;
     await guard.look();
-    expect(guard.holds("readings")).toBe(
-      "held: nobody could look at the room of the database for a while",
-    );
+    expect(guard.holds("readings")).toEqual({
+      reason: "unmeasured",
+      message: "held: nobody could look at the room of the database for a while",
+    });
     // No limit is declared any more.
     rooms = {};
     await guard.look();
     expect(guard.holds("readings")).toBeUndefined();
+  });
+
+  it("says whether a large poll lacks a limit, a look or room", async () => {
+    const reason = () => guard.holds("bulk")?.reason;
+    await guard.look();
+    expect(reason()).toBe("no_limit");
+    await database(500);
+    expect(reason()).toBeUndefined();
+    rooms = { database: null };
+    clock = 200_000;
+    await guard.look();
+    expect(reason()).toBe("unmeasured");
+    rooms = { database: { free: 500 * GB, reserve: 10 * GB, rollupLagSec: 200_000 } };
+    await guard.look();
+    expect(reason()).toBe("rollups");
+    await database(9);
+    expect(reason()).toBe("no_room");
   });
 
   it("is what can wait once nobody could look for a while, however much room there was", async () => {
@@ -241,7 +263,7 @@ it("aborts every request of a fan-out if a streaming storage recheck fails", asy
     send,
     undefined,
     async () => {
-      throw new NoRoom("storage full");
+      throw new NoRoom("no_room", "storage full");
     },
   );
   try {
@@ -387,6 +409,7 @@ describe("a feed without room", () => {
     expect(recordUnpolled).toHaveBeenCalledTimes(1);
     expect(vi.mocked(recordUnpolled).mock.calls[0]?.[3]).toMatchObject({
       outcome: "held",
+      held: "no_room",
       error: "held: the database is full on room",
     });
     const text = await metrics.registry.metrics();
@@ -399,10 +422,36 @@ describe("a feed without room", () => {
     expect(job.waitsForRoom).toBe(false);
   });
 
+  it("says so again once it waits for something else", async () => {
+    const job = new FeedJob(READINGS, {
+      sql: {} as never,
+      statusStore: new FeedStatusStore(),
+      deps: { sql: {} as never, authority: stubAuthority() } as never,
+      held: () => (guard.pressure("database") === "none" ? undefined : guard.holds("bulk")),
+      runSource: vi.fn(async () => ({ count: 1, durationMs: 1 })),
+    });
+    jobs.push(job);
+    const reasons = () => vi.mocked(recordUnpolled).mock.calls.map(([, , , { held }]) => held);
+    rooms = { database: { free: 15 * GB, reserve: 10 * GB, rollupLagSec: 200_000 } };
+    await guard.look();
+    await job.trigger();
+    await job.trigger();
+    expect(reasons()).toEqual(["rollups"]);
+    await database(9);
+    await job.trigger();
+    await job.trigger();
+    expect(reasons()).toEqual(["rollups", "no_room"]);
+  });
+
   it("does not fetch again what had no room before it fits", async () => {
     const runSource = vi
       .fn<() => Promise<RunResult>>()
-      .mockResolvedValueOnce({ count: 0, durationMs: 1, error: "held", held: { bytes: 41 * GB } })
+      .mockResolvedValueOnce({
+        count: 0,
+        durationMs: 1,
+        error: "held",
+        held: { bytes: 41 * GB, reason: "no_room" },
+      })
       .mockResolvedValue({ count: 1, durationMs: 1 });
     const job = new FeedJob(READINGS, {
       sql: {} as never,
@@ -437,12 +486,12 @@ describe("whoever waits for room", () => {
 
   it("is told at every look, and not only when a pressure changes", async () => {
     await database(2200);
-    const told: (string | undefined)[] = [];
+    const told: (Hold | undefined)[] = [];
     const stop = guard.onLook(() => void told.push(guard.lacks("database", 1500 * MB)));
     await database(2400);
     await database(2900);
     expect(guard.pressure("database")).toBe("none");
-    expect(told).toEqual([expect.stringMatching(/^held/), undefined]);
+    expect(told).toEqual([expect.objectContaining({ reason: "no_room" }), undefined]);
     stop();
     await database(3000);
     expect(told).toHaveLength(2);

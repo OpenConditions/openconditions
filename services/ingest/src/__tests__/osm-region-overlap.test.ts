@@ -71,7 +71,7 @@ test("rechecks the segment build inside a region before a second batch can write
       {
         region: "border",
         beforeBatch: async () => {
-          if (++checks === 2) throw new NoRoom("storage withdrawn");
+          if (++checks === 2) throw new NoRoom("no_room", "storage withdrawn");
         },
       },
     ),

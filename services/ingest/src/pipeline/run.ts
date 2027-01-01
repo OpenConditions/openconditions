@@ -230,6 +230,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           if (!(error instanceof NoRoom || error instanceof InputWait) || work.closed) throw error;
           await recordAttempt(work, {
             outcome: "held",
+            held: error instanceof NoRoom ? error.reason : "interval",
             attemptAt,
             freshnessWindowSec: src.freshnessWindowSec,
             error: error.message,
@@ -242,6 +243,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
               ? {
                   held: {
                     bytes: error.bytes,
+                    reason: error.reason,
                     ...(error instanceof QualificationHeld ? { qualification: true as const } : {}),
                   },
                 }

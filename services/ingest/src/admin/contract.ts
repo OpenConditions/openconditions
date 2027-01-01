@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Denial } from "../acquisition/deny.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
 import { capacitySchema } from "../capacity/limits.js";
+import { HOLD_REASONS } from "../capacity/reservations.js";
 import {
   type AccountStanding,
   accountSchema,
@@ -658,6 +659,12 @@ export const statusSchema = describes<ShownStatus>()(
         data: z
           .object({
             lastOutcome: z.enum(POLL_OUTCOMES).optional(),
+            held: z
+              .object({ reason: z.enum(HOLD_REASONS), message: z.string() })
+              .optional()
+              .describe(
+                "What a feed whose last poll was held waits for. no_limit: a database limit has to be set. no_room: storage has to be freed or its limit raised. unmeasured: the storage could not be measured. rollups: the hourly rollups are more than a day behind. budget: the selection exceeds a daily budget. allowance: one poll took more than it may. trial: its first measured poll has to be approved again. interval: its publisher asks for a longer interval. interrupted: the next poll begins anew.",
+              ),
             confirmedAt: instant
               .optional()
               .describe("When its publisher last confirmed what is stored"),
