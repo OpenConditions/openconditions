@@ -63,9 +63,10 @@ export function scratchWriter(claim: Allocation, signal: AbortSignal) {
   return async (bytes: number) => {
     signal.throwIfAborted();
     if (left < bytes || performance.now() >= until) {
-      left = Math.max(bytes, WINDOW);
-      await claim.resize(left);
+      const window = Math.max(bytes, WINDOW);
+      await claim.resize(window);
       signal.throwIfAborted();
+      left = window;
       until = performance.now() + 5000;
     }
     left -= bytes;

@@ -14,6 +14,7 @@ import {
 } from "../capacity/guard.js";
 import { guardedArchive } from "../capacity/guarded-archive.js";
 import { heldPoll } from "../capacity/held-polls.js";
+import { scratchWriter } from "../capacity/jobs.js";
 import { FeedJob } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
@@ -73,6 +74,28 @@ describe("the pressure of a place", () => {
 });
 
 describe("what stops for want of room", () => {
+  it("rechecks a growing scratch file before the next window and stops even within a window on cancellation", async () => {
+    const mib = 2 ** 20;
+    rooms = { scratch: { free: 64 * mib, reserve: 16 * mib } };
+    const claim = await guard.admit("scratch", "scratch", 16 * mib);
+    const abort = new AbortController();
+    const write = scratchWriter(claim!, abort.signal);
+    try {
+      await write(16 * mib);
+      rooms.scratch = { free: 30 * mib, reserve: 16 * mib };
+      await expect(write(1)).rejects.toThrow(NoRoom);
+      await expect(write(1)).rejects.toThrow(NoRoom);
+      rooms.scratch = { free: 64 * mib, reserve: 16 * mib };
+      await write(1);
+      abort.abort(new Error("job retired"));
+      await expect(write(1)).rejects.toThrow("job retired");
+    } finally {
+      await claim!.release();
+    }
+    await guard.look();
+    expect(guard.places()[0]?.free).toBe(64 * mib);
+  });
+
   it("charges scratch to its actual device and keeps the control reserve available", async () => {
     const shared = { volume: "tmp", free: 300, reserve: 100 };
     rooms = { database: { free: 300, reserve: 100 }, scratch: shared, raw: shared };
@@ -225,13 +248,15 @@ describe("a raw file", () => {
     await guard.look();
     const body = Buffer.alloc(512 * 1024, 17);
     const indexed: string[] = [];
-    let queued = 0,
+    let backing = 0,
+      queued = 0,
       peak = 0;
     const guarded = guardedArchive(
       {
         capture: async () => {},
         writer: async (meta) => ({
           async write(chunk) {
+            backing = Math.max(backing, chunk.buffer.byteLength);
             queued += chunk.length;
             peak = Math.max(peak, queued);
             await new Promise<void>((done) => setImmediate(done));
@@ -272,6 +297,7 @@ describe("a raw file", () => {
       }),
     );
     expect(peak).toBeLessThanOrEqual(2 * 65536);
+    expect(backing).toBeLessThanOrEqual(65536);
     expect(queued).toBe(0);
     expect(indexed).toEqual(["observation"]);
     await guard.look();

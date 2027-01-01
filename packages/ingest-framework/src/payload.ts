@@ -52,7 +52,11 @@ export class DigestTee extends Transform {
 
   async #capture(writer: RawPayloadWriter, buf: Buffer) {
     for (let offset = 0; offset < buf.length && !this.destroyed; offset += CAPTURE_SLICE) {
-      const pending = writer.write(buf.subarray(offset, offset + CAPTURE_SLICE));
+      // A stalled writer must not retain an entire large backing buffer.
+      const slice = buf.subarray(offset, offset + CAPTURE_SLICE);
+      const pending = writer.write(
+        slice.buffer.byteLength > CAPTURE_SLICE ? Buffer.from(slice) : slice,
+      );
       if (!pending) continue;
       let timeout: NodeJS.Timeout | undefined;
       try {
