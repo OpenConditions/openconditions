@@ -259,6 +259,38 @@ it("keeps an unsuccessful trial spent through a rate reduction and restart", asy
   expect(await qualification()).toMatchObject({ state: "failed", generation: 2 });
 }, 60_000);
 
+it("refuses schedules that outlast qualification and holds an expired sample after downtime", async () => {
+  const day = 86_400;
+  const all = (seconds: number) => ({
+    feeds: { [feed.id]: { cadence: { main: seconds, status: seconds, tariffs: seconds } } },
+  });
+  for (const days of [7, 8]) {
+    const change = all(days * day);
+    const preview = await instance.operations.preview(change);
+    expect(preview.blockers).toMatchObject([
+      { code: "over_capacity", feed: feed.id, message: expect.stringContaining("qualification") },
+    ]);
+    expect(await instance.apply(change)).toMatchObject({ outcome: "refused" });
+    expect((await readApprovals(db.sql)).has(feed.id)).toBe(false);
+    expect(await qualification()).toBeUndefined();
+  }
+  const slowTariffs = { feeds: { [feed.id]: { cadence: { tariffs: 8 * day } } } };
+  expect(await instance.apply(slowTariffs)).toMatchObject({ outcome: "committed" });
+  const primary = await worker(await installedFeed("primary"), "primary", { installed: true });
+  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
+  expect(await qualification()).toMatchObject({ state: "qualified" });
+  await db.sql`UPDATE conditions.storage_qualification
+    SET measured_at=clock_timestamp()-interval '7 days 1 second' WHERE source_id=${feed.id}`;
+  expect(await instance.apply(pacing)).toMatchObject({ outcome: "committed" });
+  primary.job.adopt(await installedFeed("primary"));
+  expect(await primary.tick(7 * day + 1)).toMatchObject({
+    outcome: "held",
+    held: { qualification: true },
+  });
+  expect(primary.calls).toEqual(["main", "status", "tariffs"]);
+  expect(await qualification()).toMatchObject({ state: "failed" });
+}, 60_000);
+
 it("claims a new reader trial and measures a complete re-decode of unchanged held answers", async () => {
   const primary = await worker(feed, "primary");
   expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });

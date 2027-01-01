@@ -105,6 +105,8 @@ Applying the printed command authorizes ingest to contact the publisher. Acknowl
 
 Run `instance costs`. Look for `qualified` after a complete publication fits the budgets. The trial reports the transfer and time for that poll, plus bytes per inserted or updated record if any changed. A complete unchanged or empty answer can qualify. A later HTTP 304 can renew that measurement. For a rolling bulletin, qualification covers the messages in the window. An alert missing from the window may still be active. A restore may also need another base download, a quota reset and time to refill history. Measure those separately.
 
+Changing only the request rate with `--per-minute` keeps the previous trial result, including a failure. If you move a feed to another worker, its trial waits until that worker can request every missing file, including optional ones.
+
 - `required` means the current selection still needs its trial. Check the database limit and the reason in `/feeds/status`.
 - `running` means the trial is underway.
 - `failed` means the trial did not complete successfully or the last qualifying publication is more than seven days old. Check the reason, correct the problem, then use `instance pause <feed> --reason "<why>"`, check the version with `instance feeds <feed>` and run `instance resume <feed>=<version> --reason "<why>"` to allow another trial. A restart alone cannot retry it.

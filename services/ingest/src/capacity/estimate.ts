@@ -21,6 +21,7 @@ import {
   trialLimits,
   workingSet,
 } from "./sizing.js";
+import { QUALIFICATION_DAYS } from "./telemetry.js";
 
 /**
  * What a selection takes to run, as far as it can be told without asking
@@ -644,16 +645,23 @@ function measuresOf({ totals, limits, databaseBytes }: CapacityPreview) {
 }
 
 export interface OverCapacity {
+  feed?: string;
   message: string;
   remedy: string;
 }
 
+// Slow feeds tick hourly. A tick exactly at expiry cannot reliably renew the measurement.
+const LAST_RENEWAL_SEC = (QUALIFICATION_DAYS * 24 - 1) * 3600;
+
 /**
- * Why a change may not go through: it takes more than before, and even the least
- * it can come to is past a declared limit, or the database is at its limit
- * already. Anything that takes less goes through however full things are.
+ * Check increased load against declared limits and the affected schedules
+ * against the lifetime of a high-volume qualification.
  */
-export function overCapacity(after: CapacityPreview, before: CapacityPreview): OverCapacity[] {
+export function overCapacity(
+  after: CapacityPreview,
+  before: CapacityPreview,
+  concerned: readonly CatalogFeed[] = [],
+): OverCapacity[] {
   const prior = new Map(
     measuresOf({ ...before, limits: after.limits }).map(({ what, total }) => [what, total]),
   );
@@ -661,17 +669,28 @@ export function overCapacity(after: CapacityPreview, before: CapacityPreview): O
   const grows =
     after.feeds.some(({ id, expands }) => !known.has(id) || expands) ||
     after.totals.requestsPerDay.low > before.totals.requestsPerDay.low;
-  const found = measuresOf(after).flatMap(({ name, what, limit, total, remedy }) => {
-    const was = prior.get(what)?.low ?? 0;
-    return total.low > limit && total.low > was
-      ? [
-          {
-            message: `${what}: at least ${total.low} of ${limit} ${name === "cpuMsPerDay" ? "ms" : "bytes"}`,
-            remedy,
-          },
-        ]
-      : [];
-  });
+  const found: OverCapacity[] = measuresOf(after).flatMap(
+    ({ name, what, limit, total, remedy }) => {
+      const was = prior.get(what)?.low ?? 0;
+      return total.low > limit && total.low > was
+        ? [
+            {
+              message: `${what}: at least ${total.low} of ${limit} ${name === "cpuMsPerDay" ? "ms" : "bytes"}`,
+              remedy,
+            },
+          ]
+        : [];
+    },
+  );
+  const trials = new Set(after.feeds.filter((feed) => feed.qualification).map((feed) => feed.id));
+  for (const { id, cadenceSec } of concerned) {
+    if (cadenceSec <= LAST_RENEWAL_SEC || !trials.has(id)) continue;
+    found.push({
+      feed: id,
+      message: `${id} has no scheduled poll before its storage qualification expires after ${QUALIFICATION_DAYS} days`,
+      remedy: `keep the shortest data interval at ${LAST_RENEWAL_SEC} seconds or less within the publisher's limits, or pause the feed`,
+    });
+  }
   const { databaseBytes: size } = after.limits;
   const room = size === undefined ? undefined : size - reserveOf(after.limits);
   if (

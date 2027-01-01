@@ -69,6 +69,8 @@ Every change works the same way. Combine options in one preview to have them tak
 | `--define <file>`                       | Adds or replaces [a feed of your own](configuration.md#catalogue-overrides).                                                               |
 | `--release <which>`                     | Installs [another importer release](importer-releases.md).                                                                                 |
 
+For a [high-volume feed](capacity.md#qualify-a-high-volume-feed), keep the shortest data interval at 601200 seconds (six days and 23 hours) or less. Ingest checks slow schedules hourly and needs a poll before the seven-day qualification expires. For example, a feed can still fetch tariffs every eight days if it checks status daily and can keep the tariff file between polls.
+
 Run `instance pause <feed> --reason "<why>"` to stop a feed and keep its approval. To resume, check the pause with `instance feeds <feed>`. Copy the displayed version into `instance resume <feed>=<version> --reason "<why>"`. If the version has changed, check the latest decision before trying again.
 
 To withdraw a feed in an emergency, run `instance deny <feed> --reason "<why>"`. It stops polling, withholds the feed's records from the public API, exports and federation, and works even if ingest is down. If it cannot confirm the denial, stop ingest, the public API and federation until it can.

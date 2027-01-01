@@ -26,7 +26,7 @@ import {
   trialLimits,
   workingSet,
 } from "./sizing.js";
-import { counters, databaseLoad, qualifications } from "./telemetry.js";
+import { counters, databaseLoad, QUALIFICATION_DAYS, qualifications } from "./telemetry.js";
 
 type Tx = postgres.TransactionSql;
 export class QualificationHeld extends NoRoom {}
@@ -94,7 +94,7 @@ async function checkBudgets(
         ON (p.source_id,p.execution,p.generation,p.epoch) =
           (q.source_id,q.execution,q.generation,q.epoch)
        AND q.role=CASE WHEN p.delegated THEN 'heavy' ELSE 'primary' END
-       AND q.measured_at BETWEEN clock_timestamp()-interval '7 days' AND clock_timestamp()
+       AND q.measured_at BETWEEN clock_timestamp()-make_interval(days=>${QUALIFICATION_DAYS}) AND clock_timestamp()
      WHERE p.blocked IS NULL AND p.review IS NOT NULL AND p.source_id<>${feed.id}
        AND (${daily} OR q.sample IS NOT NULL)`;
   const selection = [

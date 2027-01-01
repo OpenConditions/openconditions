@@ -45,7 +45,7 @@ function withStored(
  */
 export async function withCapacity(
   { sql, env }: Pick<InstanceContext, "env"> & { sql: postgres.Sql | postgres.TransactionSql },
-  { preview, plan, before, configuration }: Prepared,
+  { preview, plan, before, configuration, concerned }: Prepared,
 ): Promise<Preview> {
   const after = askedOf(plan);
   const now = new Map(askedOf(before).map((feed) => [feed.id, feed]));
@@ -91,7 +91,10 @@ export async function withCapacity(
     feeds: preview.feeds.map((feed) => withStored(feed, feeds, measured)),
     blockers: [
       ...preview.blockers,
-      ...overCapacity(cost, standing).map((over) => ({ code: "over_capacity" as const, ...over })),
+      ...overCapacity(cost, standing, concerned).map((over) => ({
+        code: "over_capacity" as const,
+        ...over,
+      })),
     ],
     capacity: { ...cost, uncertain },
   };

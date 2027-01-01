@@ -52,7 +52,7 @@ describe("a feed slower than an hour", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("is polled on the tick its cadence ends", async () => {
+  it("allows timer jitter at the weekly boundary but never polls a minute early", async () => {
     const vienna = repoFeed("at-9-vienna-parking");
     const now = Date.parse("2026-10-05T12:00:00.000Z");
     const roles = createRoleState();
@@ -60,15 +60,17 @@ describe("a feed slower than an hour", () => {
     const begin = vi.fn(() => {
       throw new Error("polled");
     });
-    await expect(
+    const poll = (elapsed: number) =>
       runSource(vienna, {
         authority: { ...stubAuthority(), store: { begin } as never },
         sql: {} as never,
         fetch: vi.fn(),
-        now: () => new Date(now).toISOString(),
+        now: () => new Date(now + elapsed).toISOString(),
         roles,
-      }),
-    ).rejects.toThrow(/^polled$/);
+      });
+    expect(await poll(0)).toMatchObject({ notDue: true });
+    expect(begin).not.toHaveBeenCalled();
+    await expect(poll(55_000)).rejects.toThrow(/^polled$/);
     expect(begin).toHaveBeenCalledOnce();
   });
 });

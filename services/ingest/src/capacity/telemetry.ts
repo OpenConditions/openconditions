@@ -4,6 +4,8 @@ import type { Qualification, TrialSample } from "./sizing.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
+export const QUALIFICATION_DAYS = 7;
+
 /** Linux cgroup v2 covers the parent, children and transient buffers. No substitution of heap size. */
 export async function counters() {
   const read = async (name: string) =>
@@ -23,7 +25,7 @@ export async function qualifications(sql: Sql, ids: readonly string[]) {
     (Omit<Qualification, "sample"> & { source_id: string; sample: TrialSample | null })[]
   >`
     SELECT q.source_id,q.execution,q.schedule,q.generation,q.epoch,q.role,q.sample,
-           CASE WHEN q.measured_at BETWEEN clock_timestamp()-interval '7 days' AND clock_timestamp()
+           CASE WHEN q.measured_at BETWEEN clock_timestamp()-make_interval(days=>${QUALIFICATION_DAYS}) AND clock_timestamp()
                THEN 'qualified'
              WHEN a.outcome='running' AND EXISTS (
                SELECT 1 FROM conditions.ingest_role_lease l WHERE l.role=a.role

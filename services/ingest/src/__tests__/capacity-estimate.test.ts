@@ -1,3 +1,4 @@
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
 import {
@@ -56,6 +57,30 @@ const measured = (over: Partial<InstanceMeasured> = {}): InstanceMeasured => ({
 const whole = flowFeed();
 
 describe("what a feed takes to run", () => {
+  it("leaves a tick to renew high-volume measurements before the seven-day limit", () => {
+    const feed = repoFeed("fr-irve-charging");
+    const week = 7 * 86_400;
+    const clean = measured({ feeds: new Map() });
+    const before = estimateCapacity([], new Map(), clean, ctx());
+    const issues = (selected: CatalogFeed) =>
+      overCapacity(estimateCapacity([selected], new Map(), clean, ctx()), before, [selected]);
+    const all = (seconds: number) =>
+      withSettings(feed, {
+        ...DEFAULT_SETTINGS,
+        cadence: { main: seconds, status: seconds, tariffs: seconds },
+      });
+    for (const seconds of [8 * 86_400, week, week - 60]) {
+      expect(issues(all(seconds))).toMatchObject([
+        { feed: feed.id, message: expect.stringContaining("qualification") },
+      ]);
+    }
+    expect(issues(all(week - 3600))).toEqual([]);
+    expect(
+      issues(withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 8 * 86_400 } })),
+    ).toEqual([]);
+    expect(issues(repoFeed("at-9-vienna-parking"))).toEqual([]);
+  });
+
   it("keeps a spent trial across a pacing edit only for the same reader and owner", () => {
     const feed = flowFeed();
     const paced = withSettings(feed, { ...DEFAULT_SETTINGS, options: { perMinute: 10 } });
