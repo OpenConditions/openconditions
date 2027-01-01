@@ -707,6 +707,9 @@ describe("irve", () => {
     `${STATUS_HEADER},etat_pdc`,
     `${STATUS_HEADER}\n"unterminated`,
     `${STATUS_HEADER}\ntruncated,record`,
+    `ignored,${STATUS_HEADER}\nunavailable`,
+    `${STATUS_HEADER}\n"bad"id,en_service,libre,${FETCHED},,,,`,
+    `${STATUS_HEADER}\nba"d,en_service,libre,${FETCHED},,,,`,
   ])("IRVE: an invalid dynamic export cannot state absence (%s)", (body) => {
     const main = [fixture("irve-static.csv")];
     const status = [Buffer.from(body)];

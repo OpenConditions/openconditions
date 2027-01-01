@@ -122,6 +122,8 @@ export function readDelimited(
           if (keeps()) cell += '"';
           continue;
         }
+        if (requiredColumns && ch !== delimiter && ch !== "\r" && ch !== "\n")
+          throw new Error("unexpected text after CSV quote");
         quoted = false;
       }
       if (quoted) {
@@ -141,7 +143,12 @@ export function readDelimited(
         if (ch === "\r") sawCr = true;
         endRecord();
       } else {
-        if (ch !== " " && ch !== "\t") cellStarted = true;
+        if (requiredColumns && ch === '"') throw new Error("unexpected quote inside CSV field");
+        if (!cellStarted && ch !== " " && ch !== "\t") {
+          cellStarted = true;
+          // A short row is still a record when its only cell is in an ignored column.
+          if (requiredColumns) touched = true;
+        }
         if (keeps()) cell += ch;
       }
     }
