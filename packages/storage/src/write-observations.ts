@@ -1,5 +1,9 @@
 import { seriesKeyOf, validWhilePolled } from "@openconditions/core";
-import { contentHasher, observationSealer } from "@openconditions/model";
+import {
+  assertObservationPrecision,
+  contentHasher,
+  observationSealer,
+} from "@openconditions/model";
 import { admitHistory } from "./observation-partitions.js";
 import { receiptCache } from "./observation-receipts.js";
 import {
@@ -115,6 +119,7 @@ export async function writeObservationsIn(
         counts.erased++;
         continue;
       }
+      assertObservationPrecision(input);
       // Its source's polling, read with it, is how long such a reading holds.
       const draft =
         input["validUntil"] !== undefined && validWhilePolled(ctx.registry, input)
