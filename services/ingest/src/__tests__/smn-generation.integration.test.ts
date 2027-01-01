@@ -39,12 +39,14 @@ function replayPoll(
   feed: CatalogFeed,
   importers: ImporterRunner,
   fetch: typeof globalThis.fetch,
+  storage?: Awaited<ReturnType<typeof testStorage>>,
 ) {
   // Replay removes the network pacer. Provider pacing is measured in the capture receipt.
   return runSource(
     { ...feed, requestLimits: undefined },
     {
       sql: db.sql,
+      ...(storage ? { storage } : {}),
       fetch,
       now: () => at,
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -280,7 +282,9 @@ for (const order of [
         { headers: { etag: version } },
       );
     }) as typeof globalThis.fetch;
-    const tick = () => replayPoll(db, registry, feed, parser, fetch);
+    await db.sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+    const storage = await testStorage(db.sql);
+    const tick = () => replayPoll(db, registry, feed, parser, fetch, storage);
     const rows = () =>
       db.sql`SELECT id, record FROM conditions.situation WHERE source_id=${feed.id} AND tombstoned_at IS NULL ORDER BY id`;
     const durable = () =>
@@ -344,7 +348,12 @@ for (const order of [
           .replace(/<info>.*<\/info>/s, ""),
       );
       version = "v3";
+      const qualification = () =>
+        db.sql`SELECT measured_at FROM conditions.storage_qualification WHERE source_id=${feed.id} AND sample IS NOT NULL`;
+      const beforeCancel = await qualification();
+      expect(beforeCancel).toHaveLength(1);
       expect((await tick()).error).toBeUndefined();
+      expect(await qualification()).toEqual(beforeCancel);
       expect(await durable()).toHaveLength(3);
       expect(await rows()).toHaveLength(0);
       const decision =
@@ -420,7 +429,9 @@ it.each(["severity", "grouped-event"])(
           : body,
         { headers: { etag: version } },
       )) as typeof globalThis.fetch;
-    const tick = () => replayPoll(db, registry, feed, parser, fetch);
+    await db.sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+    const storage = await testStorage(db.sql);
+    const tick = () => replayPoll(db, registry, feed, parser, fetch, storage);
     const originals = () => db.sql`SELECT * FROM conditions.bulletin_message ORDER BY variant`;
     const rows = () => db.sql`SELECT id,record,tombstoned_at FROM conditions.situation ORDER BY id`;
     const decisions = () => db.sql`SELECT * FROM conditions.bulletin_decision`;
