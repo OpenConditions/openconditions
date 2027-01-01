@@ -11,6 +11,7 @@ import {
   primaryKey,
   smallint,
   text,
+  uuid,
 } from "drizzle-orm/pg-core";
 import { conditionsSchema, tstz } from "./columns.js";
 import { importerRelease } from "./release-schema.js";
@@ -185,6 +186,13 @@ export const rawPurge = conditionsSchema.table(
     sourceId: text("source_id").notNull(),
     role: text("role").notNull(),
     requestedAt: tstz("requested_at").notNull().defaultNow(),
+    /** The primary's generation names new files on every volume after the lift. */
+    generation: uuid("generation").notNull().defaultRandom(),
+    /** Archive-only restrictions do not invalidate the current acquisition cache. */
+    cacheGeneration: uuid("cache_generation"),
+    /** A lift ends this restriction, never the outstanding removal. */
+    active: boolean("active").notNull().default(true),
+    throughAttempt: bigint("through_attempt", { mode: "number" }).notNull().default(0),
     includeCache: boolean("include_cache").notNull(),
     completedAt: tstz("completed_at"),
   },
@@ -192,4 +200,15 @@ export const rawPurge = conditionsSchema.table(
     primaryKey({ name: "raw_purge_pkey", columns: [t.sourceId, t.role] }),
     check("raw_purge_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
   ],
+);
+
+/** A document removal still owed for this exact revision, even if a lift has since committed. */
+export const checkpointPurge = conditionsSchema.table(
+  "checkpoint_purge",
+  {
+    sourceId: text("source_id").notNull(),
+    scope: text("scope").notNull(),
+    revision: bigint("revision", { mode: "number" }).notNull(),
+  },
+  (t) => [primaryKey({ name: "checkpoint_purge_pkey", columns: [t.sourceId, t.scope] })],
 );

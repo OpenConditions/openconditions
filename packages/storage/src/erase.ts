@@ -16,6 +16,7 @@ import {
   type Registry,
 } from "@openconditions/model";
 import type postgres from "postgres";
+import { endDirectWork } from "./attempt-authority.js";
 import { insertRows, writeBatches } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { type RemovalTx, removeDerived, stopDerivations } from "./derivations.js";
@@ -24,6 +25,7 @@ import { deleteSeriesHistory } from "./observation-partitions.js";
 import { CROWD_SOURCE_ID, openSourcePublication, type SourcePublication } from "./publication.js";
 import { removeRows, restateRecords } from "./published-rows.js";
 import { ERASURE_REASON, type RecordChange } from "./record-events.js";
+import { requestRawPurges } from "./source-policy.js";
 import { loadRecords, REVISION_COLUMNS, revisionRow, tombstoneRecords } from "./write-records.js";
 
 type Tx = postgres.TransactionSql;
@@ -382,6 +384,9 @@ export async function eraseRecordWithOrigins(
     const removal = await stopDerivations(tx);
     await recordErasure(tx, ref.id, ctx.now, "", statement);
     await removeHolding(publication, removal, [ref.id], holding, ctx);
+    // No poll admitted before the decision can replace the documents being cleared.
+    await endDirectWork(tx, [parts.namespace]);
+    await requestRawPurges(tx, [parts.namespace]);
     await tx`DELETE FROM conditions.archive_file`;
     await advanceInstanceRevision(tx, { restricts: true });
     return { outcome: held ? "erased" : "kept out", from };
@@ -396,7 +401,18 @@ export async function eraseRecordWithOrigins(
 export async function liftRecord(sql: postgres.Sql, id: string): Promise<boolean> {
   return sql.begin(async (tx) => {
     await lockInstanceRevision(tx);
-    if (!(await liftErasure(tx, id))) return false;
+    const namespace = parseRecordId(id)?.namespace;
+    if (!namespace || !(await standingErasures(tx)).names(id)) return false;
+    // A restore can supply a standing decision before any worker has seen
+    // it. Establish its cutoff while it is still visible. A normal lift
+    // leaves newer working documents intact.
+    await endDirectWork(tx, [namespace]);
+    const [queued] = await tx`
+      SELECT 1 FROM conditions.raw_purge
+       WHERE source_id = ${namespace} AND role = 'primary' AND active AND include_cache`;
+    if (!queued) await requestRawPurges(tx, [namespace]);
+    await liftErasure(tx, id);
+    await requestRawPurges(tx);
     await advanceInstanceRevision(tx);
     return true;
   }) as Promise<boolean>;

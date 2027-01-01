@@ -83,7 +83,7 @@ export class FeedJob {
   #expression: string;
   #roles: RoleState;
   #fetchState: RunDeps["fetchState"];
-  #loaded = false;
+  #cacheGeneration: string | null | undefined;
   #running = false;
   /** Ticks passed while there was no room for a poll, or for what it fetched. */
   #heldTicks = 0;
@@ -264,33 +264,51 @@ export class FeedJob {
     }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: hold status failed`, err));
   }
 
-  #cachePath(feed: PermittedFeed): string | undefined {
-    return factsOf(feed).retention.acquisition === "disk"
-      ? join(this.#env["OPENCONDITIONS_RAW_DIR"] || "./data/raw", "acquisition", `${feed.id}.cache`)
-      : undefined;
+  #cachePath(feed: PermittedFeed, generation: string | null): string {
+    return join(
+      this.#env["OPENCONDITIONS_RAW_DIR"] || "./data/raw",
+      "acquisition",
+      `${feed.id}.cache${generation ? `.${generation}` : ""}`,
+    );
   }
 
   async #loadCache(feed: PermittedFeed): Promise<void> {
-    const path = this.#cachePath(feed);
-    if (path === undefined || this.#loaded) return;
-    const cache = await loadAcquisitionCache(path, requestDigest(feed));
-    this.#fetchState = cache?.state ?? createFetchState();
-    if (cache) this.#roles = { ...createRoleState(), ...cache.roles };
-    // Previous process starts may still occupy the shared IP's request window.
-    this.#fetchState.pacers.set(feed.id, {
-      starts: Array.from({ length: feed.requestLimits?.perMinute ?? 1 }, () => Date.now()),
-      turn: Promise.resolve(),
+    if (factsOf(feed).retention.acquisition !== "disk") return;
+    const allowed = await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }) => {
+      if (this.#cacheGeneration === cacheGeneration) return true;
+      const cache = await loadAcquisitionCache(
+        this.#cachePath(feed, cacheGeneration),
+        requestDigest(feed),
+      );
+      this.#fetchState = cache?.state ?? createFetchState();
+      if (cacheGeneration || cache) this.#roles = { ...createRoleState(), ...cache?.roles };
+      // Previous process starts may still occupy the shared IP's request window.
+      this.#fetchState.pacers.set(feed.id, {
+        starts: Array.from({ length: feed.requestLimits?.perMinute ?? 1 }, () => Date.now()),
+        turn: Promise.resolve(),
+      });
+      this.#cacheGeneration = cacheGeneration;
+      return true;
     });
-    this.#loaded = true;
+    if (!allowed && this.#cacheGeneration !== undefined) {
+      this.#cacheGeneration = undefined;
+      this.#fetchState = createFetchState();
+      this.#roles = createRoleState();
+    }
   }
 
   async #saveCache(feed: PermittedFeed): Promise<void> {
-    const path = this.#cachePath(feed);
-    if (path === undefined || this.#fetchState === undefined) return;
+    if (factsOf(feed).retention.acquisition !== "disk" || this.#fetchState === undefined) return;
     const state = this.#fetchState;
-    await keepingRaw(this.#ctx.sql, feed.id, () =>
-      saveAcquisitionCache(path, requestDigest(feed), acceptedRoles(this.#roles), state),
-    ).catch((error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error));
+    await keepingRaw(this.#ctx.sql, feed.id, async ({ cacheGeneration }) => {
+      if (this.#cacheGeneration !== cacheGeneration) return;
+      await saveAcquisitionCache(
+        this.#cachePath(feed, cacheGeneration),
+        requestDigest(feed),
+        acceptedRoles(this.#roles),
+        state,
+      );
+    }).catch((error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error));
   }
 }
 

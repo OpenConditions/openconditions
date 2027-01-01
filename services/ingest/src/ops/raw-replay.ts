@@ -1,12 +1,13 @@
 import { type CatalogFeed, readRawPayload } from "@openconditions/ingest-framework";
 import { contentHash } from "@openconditions/model";
 import type { MapMatchClient } from "@openconditions/openlr";
-import { RAW_UNKEPT } from "@openconditions/storage";
+import { RAW_SOURCES, RAW_UNARCHIVED } from "@openconditions/storage";
 import type postgres from "postgres";
 import { slotOf } from "../domains.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { resolveOpenLr } from "../pipeline/resolve.js";
+import { RETIRED_RAW } from "../raw/keeping.js";
 
 /** What one archived poll reads as now, against what it stored then. */
 interface ReplayedPoll {
@@ -52,7 +53,7 @@ export async function replayRaw(
     throw new Error(`${feed.id} is a measurements feed; replay covers situation feeds`);
   }
   const [forbidden] = await sql`
-    SELECT 1 FROM conditions.source s WHERE s.id = ${feed.id} AND ${sql.unsafe(RAW_UNKEPT)}`;
+    SELECT 1 FROM ${sql.unsafe(RAW_SOURCES)} s WHERE s.id = ${feed.id} AND ${sql.unsafe(RAW_UNARCHIVED)}`;
   if (forbidden) throw new Error(`${feed.id}: no raw file of it is kept, so none is replayed`);
   // A revision is stamped with the writer's clock, as an attempt's start is;
   // `finished_at` is the database's. So the state a poll left is bounded by the
@@ -81,8 +82,11 @@ export async function replayRaw(
     };
     polls.push(poll);
     const blobs = await sql<{ hash: string; storage_key: string; evicted: boolean }[]>`
-      SELECT hash, storage_key, evicted_at IS NOT NULL AS evicted FROM conditions.raw_payload
-       WHERE source_id = ${feed.id} AND hash = ANY(${attempt.payload_hashes}::text[])`;
+      SELECT hash, storage_key, evicted_at IS NOT NULL AS evicted FROM conditions.raw_payload h
+       WHERE source_id = ${feed.id} AND hash = ANY(${attempt.payload_hashes}::text[])
+         AND NOT ${sql.unsafe(RETIRED_RAW)}
+         AND NOT EXISTS (SELECT 1 FROM conditions.raw_purge p WHERE p.source_id = h.source_id
+                          AND p.role = 'primary' AND p.through_attempt >= ${attempt.id}::bigint)`;
     const byHash = new Map(blobs.filter((b) => !b.evicted).map((b) => [b.hash, b.storage_key]));
     poll.unavailable = attempt.payload_hashes.filter((h) => !byHash.has(h));
     if (poll.unavailable.length > 0) continue;

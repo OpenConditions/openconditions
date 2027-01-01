@@ -43,11 +43,13 @@ export interface RawPayloadMeta {
   url: string;
   /** Groups the responses of one poll (the poll attempt id). */
   fetchId: string;
+  /** A new directory after a withdrawal, even for an identical response on the same day. */
+  generation?: string;
   fetchedAt: Date;
 }
 
 export interface StoredRawPayload {
-  /** Path relative to the raw root: `<source_id>/<yyyy-mm-dd>/<sha256>.zst`. */
+  /** Path relative to the raw root: `<source_id>/[<generation>/]<yyyy-mm-dd>/<sha256>.zst`. */
   storageKey: string;
   bytesStored: number;
   /** False when a blob with this hash already existed for the day. */
@@ -70,7 +72,7 @@ const SOURCE_DIR = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * Filesystem sink: zstd-compressed blobs at
- * `<dir>/<source_id>/<yyyy-mm-dd>/<sha256>.zst`, written to a temp file in the
+ * `<dir>/<source_id>/[<generation>/]<yyyy-mm-dd>/<sha256>.zst`, written to a temp file in the
  * source directory and renamed once the hash is known, so a reader never sees
  * a partial blob and a crash leaves only a `.tmp-*` file behind.
  */
@@ -79,7 +81,11 @@ export function fsRawPayloadSink(opts: { dir: string; zstdLevel?: number }): Raw
   return {
     async begin(meta) {
       if (!SOURCE_DIR.test(meta.sourceId)) throw new TypeError(`bad source id ${meta.sourceId}`);
-      const sourceDir = join(opts.dir, meta.sourceId);
+      if (meta.generation !== undefined && !/^[0-9a-f-]{36}$/.test(meta.generation)) {
+        throw new TypeError("bad raw generation");
+      }
+      const prefix = meta.generation ? `${meta.sourceId}/${meta.generation}` : meta.sourceId;
+      const sourceDir = join(opts.dir, prefix);
       await mkdir(sourceDir, { recursive: true });
       const tmp = join(sourceDir, `.tmp-${randomUUID()}.zst`);
       const zstd = createZstdCompress({ params: { [zlib.ZSTD_c_compressionLevel]: level } });
@@ -103,7 +109,7 @@ export function fsRawPayloadSink(opts: { dir: string; zstdLevel?: number }): Raw
             throw err;
           }
           const day = meta.fetchedAt.toISOString().slice(0, 10);
-          const storageKey = `${meta.sourceId}/${day}/${sha256}.zst`;
+          const storageKey = `${prefix}/${day}/${sha256}.zst`;
           const target = join(opts.dir, storageKey);
           await mkdir(join(sourceDir, day), { recursive: true });
           const existing = await stat(target).catch(() => undefined);
@@ -125,7 +131,8 @@ export function fsRawPayloadSink(opts: { dir: string; zstdLevel?: number }): Raw
   };
 }
 
-const STORAGE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{64}\.zst$/;
+const STORAGE_KEY =
+  /^[a-z0-9]+(?:-[a-z0-9]+)*\/(?:[0-9a-f-]{36}\/)?\d{4}-\d{2}-\d{2}\/[0-9a-f]{64}\.zst$/;
 
 /** The decoded body of a blob {@link fsRawPayloadSink} stored under `storageKey`. */
 export async function readRawPayload(dir: string, storageKey: string): Promise<Buffer> {
