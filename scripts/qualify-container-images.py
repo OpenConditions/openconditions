@@ -91,6 +91,12 @@ def qualify(image, output, source):
                         "--progress=plain",
                         "--file",
                         str(checkout / f"services/{image}/Dockerfile"),
+                        # The importer release the image carries names its commit.
+                        *(
+                            ["--build-arg", f"OPENCONDITIONS_SOURCE_COMMIT={source}"]
+                            if image == "ingest"
+                            else []
+                        ),
                         "--metadata-file",
                         str(output / "build-metadata.json"),
                         "--output",

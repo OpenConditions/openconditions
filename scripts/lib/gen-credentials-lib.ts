@@ -160,13 +160,6 @@ export const REQUIRED_SERVICE_FIELDS: readonly string[] = [
   "OPENCONDITIONS_INSTANCE_ID",
 ];
 
-/** The heavy-feeds process's required fields: the ingest service's, the selection and the feeds it polls of it. */
-export const FEEDS_PROCESS_REQUIRED_FIELDS: readonly string[] = [
-  ...REQUIRED_SERVICE_FIELDS,
-  "OPENCONDITIONS_INGEST_FEEDS",
-  "OPENCONDITIONS_INGEST_WORKER_FEEDS",
-];
-
 /**
  * The ingest service's own configuration, hand-written here and written into
  * `service.json` beside the fields generated from the catalogue. Under
@@ -347,26 +340,10 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
       "How long a read waits for its on-demand fetches before it answers from storage. Empty: 3000.",
     default: "",
   },
-  OPENCONDITIONS_FEEDS_REMOTE_URL: {
-    title: "Remote feed bundle URL",
+  OPENCONDITIONS_IMPORTER_ORIGIN: {
+    title: "Importer release address",
     description:
-      'URL of a remote feed bundle ({ "files": { "<domain>/<region>": <region file>, "credentials": <credentials file> } }, e.g. a published atlas/<domain>.json) to pull feeds from: the way to run a custom catalogue here, whose feeds add to or override the baked-in feeds by id. Only used when remote-pull is enabled.',
-  },
-  OPENCONDITIONS_FEEDS_REMOTE_ENABLED: {
-    title: "Enable remote feed-pull",
-    description:
-      'Set to "true" to opt the instance into remote-pull (default off). The bundle is checked like the baked catalogue and every URL is egress-guarded; a snapshot is kept on the service\'s volume so the instance survives the remote being down.',
-  },
-  OPENCONDITIONS_INGEST_FEEDS: {
-    title: "Approved feeds",
-    description:
-      "The feeds this instance may ask for data, on a schedule or on demand: comma-separated feed-id@review entries. Run node dist/feed-review.js with the feed ids in the ingest container to read their terms and requests and get this value; GET /feeds/status shows it to the operator. A feed id alone asks for a review and contacts nobody, and a review stops counting once the feed's terms or requests change. Set the same value on openconditions-ingest and openconditions-ingest-heavy. Empty: no feed.",
-    default: "",
-  },
-  OPENCONDITIONS_INGEST_WORKER_FEEDS: {
-    title: "Feeds the second process polls",
-    description:
-      "Comma-separated ids of approved feeds that openconditions-ingest-heavy polls in place of openconditions-ingest. Set the same value on both; the heavy service refuses to start without it, or with approvals other than the ones openconditions-ingest stored. Stop both before changing it. Empty: openconditions-ingest polls every approved feed.",
+      "HTTPS address of the importer bundle that instance check downloads, for a mirror of your own. Only that command contacts it, and every release is verified against the trust root of the image wherever it came from. Empty: the project's own releases.",
     default: "",
   },
   OPENCONDITIONS_INSTANCE_ID: {

@@ -5,14 +5,14 @@ import {
   guardedFetch,
   PUN_BUDGET,
 } from "@openconditions/ingest-framework";
-import { loadIngestCatalog } from "../services/ingest/src/domains.js";
+import { loadCheckoutCatalog } from "../services/ingest/src/domains.js";
 import { parseMainPayloads } from "../services/ingest/src/pipeline/parse.js";
 
 /** Full frozen mirror generation only; no publication, cache acceptance or catalogue activation. */
 export async function qualifyPun(argv: readonly string[]): Promise<void> {
   if (argv.length !== 1 || argv[0] !== "--full-generation")
     throw Error("Qualification requires explicit --full-generation flag");
-  const REPO_CATALOG = await loadIngestCatalog({});
+  const REPO_CATALOG = loadCheckoutCatalog();
   const feed = [...REPO_CATALOG.feeds, ...REPO_CATALOG.disabled].find(
     (f) => f.id === "it-agid-pun-charging",
   );

@@ -4,7 +4,7 @@ import { sealRecord } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { situationsToTraff } from "../../packages/publishers/src/situation-traff.js";
 import { writeTraffExchange } from "../../services/ingest/src/__tests__/helpers/traff-exchange.js";
-import { loadIngestCatalog } from "../../services/ingest/src/domains.js";
+import { loadCheckoutCatalog } from "../../services/ingest/src/domains.js";
 import { decode } from "../../services/ingest/src/importers/decode.js";
 import { closeImporters, importers } from "../../services/ingest/src/importers/installed.js";
 import { plainPayloads } from "../../services/ingest/src/pipeline/facts.js";
@@ -50,7 +50,7 @@ const registry = productionRegistry();
 const at = new Date("2026-09-06T10:00:00Z");
 // Synthetic v2 roadworks go through the Finnish importer and the schema.
 // Only the unqualified speed applies across the complete work zone.
-const feed = (await loadIngestCatalog({})).feeds.find(({ id }) => id === "fi-digitraffic-events");
+const feed = loadCheckoutCatalog().feeds.find(({ id }) => id === "fi-digitraffic-events");
 if (!feed) throw new Error("the catalogue has no fi-digitraffic-events");
 const timeAndDuration = { startTime: record.validity.start, endTime: record.validity.end };
 const locationDetails = {

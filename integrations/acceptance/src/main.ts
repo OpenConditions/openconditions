@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { formatResult, installSettings, type Phase, runChecks } from "./checks.js";
+import { formatResult, installConfiguration, type Phase, runChecks } from "./checks.js";
 import { httpInstance } from "./http.js";
 
 const PHASES: readonly Phase[] = ["install", "reinstall", "removed"];
 const USAGE = `Usage:
-  openmapx-acceptance.mjs --settings [--instance-id <the instanceId setting>]
+  openmapx-acceptance.mjs --settings
+  openmapx-acceptance.mjs --configuration [--instance-id <the instanceId setting>]
   openmapx-acceptance.mjs --api <base URL> --admin-cookie-file <file> --compose-file <file> --phase install|reinstall|removed
 `;
 
@@ -29,12 +30,14 @@ async function main(): Promise<void> {
   } catch (error) {
     refuse((error as Error).message);
   }
-  if (values.settings) {
-    const settings = installSettings(
+  // The extension needs no setting beyond its required ones; the host asks all the same.
+  if (values.settings) return;
+  if (values.configuration) {
+    const configuration = installConfiguration(
       values["instance-id"],
       process.env.INSTALL_SMOKE_STORE_EXTENSION_SETTINGS,
     );
-    for (const line of settings) process.stdout.write(`${line}\n`);
+    if (configuration) process.stdout.write(`${JSON.stringify(configuration, null, 2)}\n`);
     return;
   }
   const { api, phase } = values;
@@ -64,6 +67,7 @@ function parse() {
   return parseArgs({
     options: {
       settings: { type: "boolean" },
+      configuration: { type: "boolean" },
       "instance-id": { type: "string" },
       api: { type: "string" },
       "admin-cookie-file": { type: "string" },

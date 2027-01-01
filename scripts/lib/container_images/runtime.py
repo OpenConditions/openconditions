@@ -252,8 +252,6 @@ def runtime_smoke(image, identity, source, output, *, exercise=None):
             "DATABASE_URL": f"postgresql://fixture:fixture@{db}:5432/fixture",
             "HOST": "0.0.0.0",
             "OPENCONDITIONS_CROSS_VALIDATE_SWEEP": "off",
-            "OPENCONDITIONS_INGEST_FEEDS": "",
-            "OPENCONDITIONS_FEEDS_REMOTE_ENABLED": "false",
             "OPENCONDITIONS_GRANT_SECRET": uuid.uuid4().hex + uuid.uuid4().hex,
             "OPENCONDITIONS_REVIEWER_TOKEN": uuid.uuid4().hex + uuid.uuid4().hex,
             "OPENCONDITIONS_SECRETS_KEY": uuid.uuid4().hex + uuid.uuid4().hex,

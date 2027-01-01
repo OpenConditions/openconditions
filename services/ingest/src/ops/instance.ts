@@ -345,7 +345,7 @@ function intakeLines(intake: Intake): string[] {
 }
 
 const connectDefault = (url: string) =>
-  postgres(url, { max: 2, onnotice: () => {}, connect_timeout: 30 });
+  postgres(url, { max: 1, onnotice: () => {}, connect_timeout: 30 });
 
 /** Runs one command and returns its exit code: 1 when it was refused, 2 for a command it does not know. */
 export async function runInstanceCommand(
