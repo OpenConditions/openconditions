@@ -90,6 +90,8 @@ Someone else can decide in between. Send along what the person saw, so that thei
 
 If it changed, you get HTTP 409 with `stale` and nothing happens. Show the current state and ask again. Pausing, denying and revoking need none of this. They only take away and always take effect.
 
+If your server keeps anything made of the instance's data, read `GET /status` every few seconds. Its `restricted` is another number after each denial, revocation and withdrawal. Drop what you kept then. Erasing a single record does not change it, so keep nothing longer than a few minutes.
+
 `actor` is the person your server has authenticated. The instance records it as `api:<actor>` with the reason, beside the decisions made on the command line. Read them with `GET /decisions`.
 
 ## Operations

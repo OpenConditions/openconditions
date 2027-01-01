@@ -202,6 +202,20 @@ describe("settings", () => {
     await expect(t.operations.pause([MINETUR], WHO)).rejects.toThrow("not selected");
   });
 
+  it("say in the status when a use of data was last taken back, and not when one is given", async () => {
+    t = await testInstance();
+    const taken = async () => (await t.operations.status()).restricted;
+    const before = await taken();
+    await t.approve(IRVE);
+    expect(await taken()).toBe(before);
+    const { revision: denied } = await t.operations.deny({
+      ...WHO,
+      ids: [IRVE],
+      uses: ["display"],
+    });
+    expect(await taken()).toBe(denied);
+  });
+
   it("let a feed go on only as it was seen, and stop it whatever was decided meanwhile", async () => {
     t = await testInstance();
     await t.approve(IRVE, GEONET);

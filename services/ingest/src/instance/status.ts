@@ -71,6 +71,8 @@ export interface InstanceStatus {
   instance: string;
   /** The revision committed last. */
   revision: number;
+  /** The one that took a use of data away last. Whoever keeps answers drops them when it moves. */
+  restricted: number;
   release?: KnownRelease & { pinned: boolean };
   /** Why the installed release cannot be read by this version of the service. */
   unreadable?: string;
@@ -153,6 +155,7 @@ export async function readInstanceStatus(
   return {
     instance: ctx.instanceId,
     revision: revision.revision,
+    restricted: revision.restrictedRevision,
     ...(installed ? { release: { ...installed, pinned: configuration.pinned } } : {}),
     ...(basis.unreadable === undefined ? {} : { unreadable: basis.unreadable }),
     ...(previous ? { previous } : {}),
