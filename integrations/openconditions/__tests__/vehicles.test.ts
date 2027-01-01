@@ -44,6 +44,7 @@ describe("service-vehicles-openconditions", () => {
     const { vehicles, partial } = await provider.searchVehicles(BBOX);
 
     expect(http.calls[0]?.options?.params).toMatchObject({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       property: "vehicle.position",
       limit: 1000,
@@ -255,7 +256,10 @@ describe("service-vehicles-openconditions", () => {
     const { vehicles, partial } = await pages.provider.searchVehicles(BBOX);
     expect(vehicles).toHaveLength(8);
     expect(partial).toBeUndefined();
-    expect(pages.http.calls[1]?.options?.params).toMatchObject({ cursor: "4" });
+    expect(pages.http.calls[1]?.options?.params).toMatchObject({
+      acquisition: "stored",
+      cursor: "4",
+    });
 
     const endless = providerWith(() => ({ records: [], next: "more" }));
     const capped = await endless.provider.searchVehicles(BBOX);

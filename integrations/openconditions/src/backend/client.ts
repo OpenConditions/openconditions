@@ -45,16 +45,33 @@ export function createOpenConditionsClient(
   const headers: Record<string, string> = operatorToken
     ? { Authorization: `Bearer ${operatorToken}` }
     : {};
-  const optionsOf = (params?: OpenConditionsParams, opts?: OpenConditionsRequestOptions) => ({
-    ...(params ? { params } : {}),
-    headers,
-    ...(opts?.signal ? { signal: opts.signal } : {}),
-    ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-  });
+  // The pinned SDK carries result exclusions, but no trusted intent or publisher permissions.
+  // Keep every page, area re-read and detail lookup stored-only, even with an operator token.
+  const optionsOf = (
+    path: string,
+    params?: OpenConditionsParams,
+    opts?: OpenConditionsRequestOptions,
+  ) => {
+    if (
+      path === "/features" ||
+      path.startsWith("/features/") ||
+      path === "/offers" ||
+      path === "/observations/latest"
+    ) {
+      params = { ...params, acquisition: "stored" };
+      delete params.acquireSource;
+    }
+    return {
+      ...(params ? { params } : {}),
+      headers,
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    };
+  };
   return {
     async get<T>(path: string, params?: OpenConditionsParams, opts?: OpenConditionsRequestOptions) {
       return http.get<T>(`${baseUrl}${path}`, {
-        ...optionsOf(params, opts),
+        ...optionsOf(path, params, opts),
         ...(opts?.maxResponseBytes !== undefined
           ? { maxResponseBytes: opts.maxResponseBytes }
           : {}),
@@ -66,7 +83,7 @@ export function createOpenConditionsClient(
       opts?: OpenConditionsRequestOptions,
     ) {
       const res = await http.getResponse<T>(`${baseUrl}${path}`, {
-        ...optionsOf(params, opts),
+        ...optionsOf(path, params, opts),
         maxBytes: opts?.maxResponseBytes ?? DEFAULT_FETCH_JSON_MAX_BYTES,
         contentTypes: ["application/json"],
       });

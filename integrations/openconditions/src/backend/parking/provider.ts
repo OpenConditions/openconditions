@@ -18,9 +18,9 @@ const EXPAND = "components,latest,offers";
 /**
  * A `parking-sites` provider backed by the OpenConditions feature API:
  * canonical `parking_site` features with their areas, their counts in effect
- * and their tariffs. On-demand sources (OpenStreetMap) are fetched by
- * OpenConditions as the read asks for them, and their records expire, so a
- * searched site is opened from a fresh read of the box around it.
+ * and their tariffs.
+ * When stored records expire, a site's cluster can change. Reopen
+ * a searched site by reading the stored features around its last position.
  *
  * It fails closed on the live source list (`sources`), as the fuel provider
  * does: until the first list arrives it serves no site, and after it a source

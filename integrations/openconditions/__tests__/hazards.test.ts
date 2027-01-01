@@ -663,6 +663,7 @@ describe("fire detections", () => {
 
     expect(callParams(calls)).toMatchObject({
       bbox: "-180,-90,180,90",
+      acquisition: "stored",
       property: "fire.frp",
       since,
       source: VIIRS,

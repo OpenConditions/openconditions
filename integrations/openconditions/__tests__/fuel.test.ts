@@ -98,6 +98,7 @@ describe("fuel-stations-openconditions", () => {
     const { stations, partial } = await provider.searchStations(BBOX);
 
     expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "fuel_station",
       canonical: 1,
@@ -555,7 +556,10 @@ describe("fuel-stations-openconditions", () => {
     assert.isNotNull(station);
 
     expect(http.calls).toHaveLength(1);
-    expect(http.calls[0]?.options?.params).toEqual({ expand: "components,latest" });
+    expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
+      expand: "components,latest",
+    });
     expect(station).toMatchObject({
       id: TK_MEMBER,
       brand: "TotalEnergies",
@@ -635,6 +639,7 @@ describe("fuel-stations-openconditions", () => {
     const station = await provider.getStation(TK_MEMBER);
 
     expect(station).toMatchObject({ id: TK_MEMBER, brand: "TotalEnergies" });
+    expect(http.calls.every((c) => c.options?.params?.acquisition === "stored")).toBe(true);
     expect(http.calls.map((c) => c.method)).toEqual(["get", "getResponse"]);
   });
 

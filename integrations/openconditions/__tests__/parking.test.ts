@@ -118,6 +118,7 @@ describe("parking-sites-openconditions", () => {
     const { sites, partial } = await provider.searchSites(BBOX);
 
     expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
       bbox: BBOX.join(","),
       kind: "parking_site",
       canonical: 1,
@@ -446,6 +447,7 @@ describe("parking-sites-openconditions", () => {
     const { sites, partial } = await provider.searchSites(BBOX);
     expect(sites.map((site) => site.id)).toEqual([MOBIDATA_MEMBER]);
     expect(partial).toBeUndefined();
+    expect(http.calls.every((c) => c.options?.params?.acquisition === "stored")).toBe(true);
     expect(http.calls).toHaveLength(129);
   });
 
@@ -536,7 +538,10 @@ describe("parking-sites-openconditions", () => {
     assert.isNotNull(site);
 
     expect(http.calls).toHaveLength(1);
-    expect(http.calls[0]?.options?.params).toEqual({ expand: "components,latest,offers" });
+    expect(http.calls[0]?.options?.params).toEqual({
+      acquisition: "stored",
+      expand: "components,latest,offers",
+    });
     expect(site).toMatchObject({
       id: MOBIDATA_MEMBER,
       name: "Karstadt",

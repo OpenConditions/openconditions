@@ -15,6 +15,27 @@ const SERVICE = { url: "http://oc.test:4100/" };
 const INGEST_URL = "http://openmapx-openconditions-ingest:4100";
 const OPERATOR_TOKEN = "o".repeat(64);
 
+test.each([null, OPERATOR_TOKEN])(
+  "reads stored data even if a provider requests acquisition (case %#)",
+  async (token) => {
+    const http = fakeHttpClient(({ method }) => (method === "getResponse" ? httpStatus(404) : {}));
+    const client = createOpenConditionsClient(SERVICE, token, http);
+    assert.isNotNull(client);
+    const params = { acquisition: "interactive", acquireSource: "private", source: "visible" };
+    for (const path of ["/features", "/observations/latest", "/offers"]) {
+      await client.get(path, params);
+    }
+    await client.getOptional("/features/oc%3Afeature%3Atest", params);
+    for (const call of http.calls) {
+      expect(call.options?.params).toEqual({ acquisition: "stored", source: "visible" });
+    }
+    for (const path of ["/situations", "/segments/conditions.json", "/observations/grid"]) {
+      await client.get(path, { source: "visible" });
+      expect(http.calls.at(-1)?.options?.params).toEqual({ source: "visible" });
+    }
+  },
+);
+
 describe("setup", () => {
   test("reports unconfigured without polling when neither endpoint is available", async () => {
     const get = vi.fn(async () => OPERATOR_TOKEN);
