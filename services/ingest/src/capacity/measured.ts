@@ -36,7 +36,7 @@ export interface FeedMeasured {
   records: number;
   /** Of them, the situations derived from its readings. */
   derived: number;
-  /** Share of records fully in the requested area. Unknown if any record has no location. */
+  /** Share of live records and latest readings entirely inside the area. Unknown if any lacks a location. */
   insideArea?: number;
 }
 
@@ -122,19 +122,30 @@ export async function readMeasured(
     ? sql`ST_MakeEnvelope(${area[0]}, ${area[1]}, ${area[2]}, ${area[3]}, 4326)`
     : sql`NULL::geometry`;
   const records = await sql<
-    { id: string; records: number; derived: number; placed: number; inside: number }[]
+    {
+      id: string;
+      records: number;
+      derived: number;
+      population: number;
+      placed: number;
+      inside: number;
+    }[]
   >`
-    SELECT r.source_id AS id, count(*)::int AS records, count(r.geom)::int AS placed,
+    SELECT r.source_id AS id, count(*) FILTER (WHERE NOT r.reading)::int AS records,
+           count(*)::int AS population, count(r.geom)::int AS placed,
            count(*) FILTER (WHERE r.derived)::int AS derived,
            count(*) FILTER (WHERE ST_CoveredBy(r.geom, ${box}))::int AS inside
-      FROM (SELECT source_id, geom, false AS derived FROM conditions.feature
+      FROM (SELECT source_id, geom, false AS derived, false AS reading FROM conditions.feature
              WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL
             UNION ALL
-            SELECT source_id, geom, origin = 'derived' FROM conditions.situation
+            SELECT source_id, geom, origin = 'derived', false FROM conditions.situation
              WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL
             UNION ALL
-            SELECT source_id, NULL, false FROM conditions.offer
-             WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL) r
+            SELECT source_id, geom, false, false FROM conditions.offer
+             WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL
+            UNION ALL
+            SELECT source_id, geom, false, true FROM conditions.observation_latest
+             WHERE ${area !== undefined} AND source_id = ANY(${list}::text[])) r
      GROUP BY 1`;
   // A table never analyzed has no row count yet, and so no size of a row.
   const [sizes] = await sql<Record<keyof RowBytes, number | null>[]>`
@@ -176,7 +187,7 @@ export async function readMeasured(
         series: series.filter((s) => s.id === id).map(({ id: _, ...count }) => count),
         records: held?.records ?? 0,
         derived: held?.derived ?? 0,
-        ...(area && held && held.placed > 0 && held.placed === held.records
+        ...(area && held && held.placed > 0 && held.placed === held.population
           ? { insideArea: held.inside / held.placed }
           : {}),
       },
