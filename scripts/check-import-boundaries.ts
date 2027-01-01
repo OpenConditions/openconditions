@@ -59,10 +59,8 @@ const INTEGRATIONS: Boundary = {
 
 const TRANSPORT: Boundary = {
   id: "transport",
-  // `@openconditions/federation/admit` is the package's transport-free entry:
-  // admitting a peer's record reads the registry, never how the peer behaves.
   pattern:
-    /^@openconditions\/federation(?:\/(?!admit$)|$)|(?:^|\/)peer-blocklist(?:\.[cm]?[tj]s)?$|^\.\/rate(?:\.[cm]?[tj]s)?$/,
+    /^@openconditions\/federation(?:\/|$)|(?:^|\/)peer-blocklist(?:\.[cm]?[tj]s)?$|^\.\/rate(?:\.[cm]?[tj]s)?$/,
   message: "Event truth must remain independent of federation transport.",
 };
 

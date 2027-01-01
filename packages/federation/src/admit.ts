@@ -21,47 +21,21 @@ export const tombstoneReason = (reason: unknown): TombstoneReason =>
     ? (reason as TombstoneReason)
     : "withdrawn";
 
-export interface PeerReceipt {
+export interface SendingPeer {
   /** The peer the record came from; it must be the record's own instance. */
   peerInstanceId: string;
   /** The schema versions the peer advertises. */
   peerVersions: readonly string[];
-  /** The local clock at receipt. */
-  receivedAt: string;
-}
-
-interface Hop {
-  instanceId: string;
-  viaPeer?: string;
-  receivedAt: string;
-}
-
-const isHop = (value: unknown): value is Hop =>
-  typeof value === "object" &&
-  value !== null &&
-  typeof (value as Hop).instanceId === "string" &&
-  typeof (value as Hop).receivedAt === "string";
-
-/** The record's origin chain plus this receipt, each (instance, peer) hop once. */
-function withReceipt(chain: unknown, receipt: Hop): Hop[] {
-  const hops = [...(Array.isArray(chain) ? chain.filter(isHop) : []), receipt];
-  const seen = new Set<string>();
-  return hops.filter((hop) => {
-    const key = `${hop.instanceId}\u0000${hop.viaPeer ?? ""}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 /**
  * Admits one record a peer sent. The record keeps its id, canonical id,
- * instance and evidence as the peer stated them; its origin chain gains this
- * receipt. Storage assigns the local revision.
+ * instance and evidence as the peer stated them. Who sent it is this instance's
+ * word and no part of it: whoever shows the record adds that to its origin chain.
  */
 export function admitFederatedRecord(
   registry: Registry,
-  peer: PeerReceipt,
+  peer: SendingPeer,
   wire: unknown,
 ): Admission {
   if (wire === null || typeof wire !== "object" || Array.isArray(wire)) {
@@ -78,18 +52,21 @@ export function admitFederatedRecord(
       issues: [{ path: ["provenance"], code: "invalid_type", message: "provenance is missing" }],
     };
   }
-  if (provenance["instanceId"] !== peer.peerInstanceId) {
-    return {
-      admitted: false,
-      issues: [
-        {
-          path: ["provenance", "instanceId"],
-          code: "relayed",
-          message: `a peer sends its own records only; this one is ${String(provenance["instanceId"])}'s`,
-        },
-      ],
-    };
-  }
+  const relayed = (field: string, whose: string): Admission => ({
+    admitted: false,
+    issues: [
+      {
+        path: ["provenance", field],
+        code: "relayed",
+        message: `a peer sends its own records only; this one ${whose}`,
+      },
+    ],
+  });
+  const { reporter: _reporter, originChain, ...kept } = provenance;
+  const chain = originChain ?? [];
+  if (kept["instanceId"] !== peer.peerInstanceId)
+    return relayed("instanceId", `is ${String(kept["instanceId"])}'s`);
+  if (!Array.isArray(chain) || chain.length > 0) return relayed("originChain", "was given to it");
   if (!federationEligible(record as never)) {
     return {
       admitted: false,
@@ -102,17 +79,5 @@ export function admitFederatedRecord(
       ],
     };
   }
-  const { reporter: _reporter, ...kept } = provenance;
-  const received = {
-    ...record,
-    provenance: {
-      ...kept,
-      originChain: withReceipt(provenance["originChain"], {
-        instanceId: peer.peerInstanceId,
-        viaPeer: peer.peerInstanceId,
-        receivedAt: peer.receivedAt,
-      }),
-    },
-  };
-  return admitRecord(registry, peer.peerVersions, received);
+  return admitRecord(registry, peer.peerVersions, { ...record, provenance: kept });
 }

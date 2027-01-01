@@ -308,11 +308,7 @@ describe("page.json", () => {
     const admit = (peerInstanceId: string, record: unknown) =>
       admitFederatedRecord(
         registry,
-        {
-          peerInstanceId,
-          peerVersions: schemaVersions(registry),
-          receivedAt: "2026-01-01T00:30:00.000Z",
-        },
+        { peerInstanceId, peerVersions: schemaVersions(registry) },
         record,
       ).admitted;
     const changes = v.page.orderedItems.filter((e) => ["create", "update"].includes(e.operation));

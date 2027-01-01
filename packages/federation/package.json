@@ -13,11 +13,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
-    },
-    "./admit": {
-      "types": "./dist/admit.d.ts",
-      "import": "./dist/admit.js",
-      "require": "./dist/admit.cjs"
     }
   },
   "main": "./dist/index.cjs",

@@ -99,16 +99,9 @@ export function admitItem(
   if (item.record["class"] !== cls) return fault("the record is of another class");
   const foreign = foreignId(item.record["id"], cls, from.sourceId, from.origin);
   if (foreign !== undefined) return fault(foreign);
-  if (((get(item.record, "provenance", "originChain") as unknown[] | undefined) ?? []).length > 0) {
-    return fault("a peer sends its own records only; this one was given to it");
-  }
   const admission = admitFederatedRecord(
     ctx.registry,
-    {
-      peerInstanceId: from.origin,
-      peerVersions: from.peerVersions,
-      receivedAt: from.receivedAt,
-    },
+    { peerInstanceId: from.origin, peerVersions: from.peerVersions },
     item.record,
   );
   if (!admission.admitted) {
@@ -118,18 +111,16 @@ export function admitItem(
       ? fault(reason)
       : refuse(reason);
   }
-  // The receipt is stored beside the record, not in it: it is this instance's word, not the peer's.
-  const { originChain: _receipt, ...provenance } = admission.record["provenance"] as Rec;
-  const { evidence } = admission.record as Rec;
+  const { evidence, provenance } = admission.record as Rec;
   const record: Rec = {
     ...admission.record,
-    provenance,
     // Whether a report may steer traffic is decided where its evidence was weighed, for there only.
     ...(evidence === undefined
       ? {}
       : { evidence: { ...(evidence as Rec), routingEligible: false } }),
   };
-  if (provenance["sourceId"] !== from.sourceId) return fault("the record is of another source");
+  if ((provenance as Rec)["sourceId"] !== from.sourceId)
+    return fault("the record is of another source");
   const shown = projectRecord(record as unknown as PublishedRecord, from.selection, {
     federateExtras: true,
   });

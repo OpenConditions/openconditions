@@ -13,7 +13,7 @@ export {
   PEERS_WELL_KNOWN_PATH,
   parseActorConfig,
 } from "./actor.js";
-export type { PeerReceipt } from "./admit.js";
+export type { SendingPeer } from "./admit.js";
 export { admitFederatedRecord } from "./admit.js";
 export type { NegotiableCapabilities, NegotiatedCapabilities } from "./capabilities.js";
 export {

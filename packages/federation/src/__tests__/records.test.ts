@@ -260,29 +260,36 @@ describe("the subscriber filter on records", () => {
 
 describe("receiving a peer's record", () => {
   const peerVersions = schemaVersions(registry);
-  const receipt = { peerInstanceId: PEER, peerVersions, receivedAt: NOW };
+  const sender = { peerInstanceId: PEER, peerVersions };
 
-  it("keeps the record and adds the receipt to its origin chain", () => {
-    const admitted = admitFederatedRecord(registry, receipt, feedClosure());
-    expect(admitted.admitted).toBe(true);
-    if (!admitted.admitted) return;
-    expect(admitted.record["provenance"]).toMatchObject({
-      instanceId: PEER,
-      originChain: [{ instanceId: PEER, viaPeer: PEER, receivedAt: NOW }],
-    });
+  it("keeps the record as its peer has it, and takes none the peer was given", () => {
+    const closure = feedClosure();
+    const passedOn = (originChain: unknown) =>
+      admitFederatedRecord(registry, sender, {
+        ...closure,
+        provenance: { ...closure.provenance, originChain },
+      });
+    const own = { admitted: true, record: closure, stripped: [] };
+    expect(admitFederatedRecord(registry, sender, closure)).toEqual(own);
+    expect(passedOn([])).toEqual(own);
+    for (const chain of [[{ instanceId: "other.example", receivedAt: NOW }], "other.example"])
+      expect(passedOn(chain)).toMatchObject({
+        admitted: false,
+        issues: [{ path: ["provenance", "originChain"], code: "relayed" }],
+      });
   });
 
   it("never keeps a reporter's key, even when a peer sent one", () => {
     const sent = crowdAccident("corroborated");
     expect(sent.provenance.reporter).toBeDefined();
-    const admitted = admitFederatedRecord(registry, receipt, sent);
+    const admitted = admitFederatedRecord(registry, sender, sent);
     expect(admitted.admitted).toBe(true);
     if (admitted.admitted) expect(admitted.record["provenance"]).not.toHaveProperty("reporter");
   });
 
   it("refuses a record without provenance", () => {
     expect(
-      admitFederatedRecord(registry, receipt, { ...feedClosure(), provenance: null }),
+      admitFederatedRecord(registry, sender, { ...feedClosure(), provenance: null }),
     ).toMatchObject({
       admitted: false,
       issues: [{ path: ["provenance"], code: "invalid_type", message: "provenance is missing" }],
@@ -291,11 +298,7 @@ describe("receiving a peer's record", () => {
 
   it("refuses another instance's record, an on-demand answer, and a non-object", () => {
     expect(
-      admitFederatedRecord(
-        registry,
-        { ...receipt, peerInstanceId: "other.example" },
-        feedClosure(),
-      ),
+      admitFederatedRecord(registry, { ...sender, peerInstanceId: "other.example" }, feedClosure()),
     ).toMatchObject({
       admitted: false,
       issues: [{ code: "relayed" }],
@@ -304,11 +307,11 @@ describe("receiving a peer's record", () => {
       ...feedClosure(),
       provenance: { ...feedClosure().provenance, accessMode: "on_demand" },
     };
-    expect(admitFederatedRecord(registry, receipt, onDemand)).toMatchObject({
+    expect(admitFederatedRecord(registry, sender, onDemand)).toMatchObject({
       admitted: false,
       issues: [{ code: "never_federated" }],
     });
-    expect(admitFederatedRecord(registry, receipt, "x")).toMatchObject({ admitted: false });
+    expect(admitFederatedRecord(registry, sender, "x")).toMatchObject({ admitted: false });
   });
 
   it("skips a kind this instance does not run, and accepts a newer minor's extra fields", () => {
@@ -321,12 +324,12 @@ describe("receiving a peer's record", () => {
     };
     const admitted = admitFederatedRecord(
       registry,
-      { ...receipt, peerVersions: peerAhead },
+      { ...sender, peerVersions: peerAhead },
       extended,
     );
     expect(admitted).toMatchObject({ admitted: true, stripped: ["details.detourSigned"] });
     expect(
-      admitFederatedRecord(registry, receipt, { ...feedClosure(), kind: "volcano_eruption" }),
+      admitFederatedRecord(registry, sender, { ...feedClosure(), kind: "volcano_eruption" }),
     ).toEqual({ admitted: false, skipped: "situation/volcano_eruption is not registered here" });
   });
 });
