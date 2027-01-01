@@ -39,7 +39,7 @@ const Next = z.strictObject({
     version: z.int().min(0),
     fence: Fence,
     at: z.string(),
-    /** What the last poll carried when the walk began: later polls are not covered by it. */
+    /** The first poll, capped by each shorter limit encountered so far. */
     evidence: Evidence.nullable(),
   }),
   class: z.enum(["feature", "situation", "observation", "offer"]),

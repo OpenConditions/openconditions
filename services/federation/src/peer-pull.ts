@@ -16,6 +16,7 @@
 
 import {
   type Answered,
+  answersNames,
   backoffSec,
   type CheckResult,
   ChecksAnswer,
@@ -801,7 +802,7 @@ export class PeerPull {
       peer,
       "CurrentPage",
       PULL_ROUTES.current,
-      CurrentPage,
+      CurrentPage.refine((page) => answersNames(next.request, page), "unexpected named answers"),
       next.request,
     );
     if (answer === undefined) return true;

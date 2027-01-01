@@ -90,6 +90,16 @@ const overlaps = (geom: string, area: NonNullable<Selection["area"]>, p: Bind): 
     .map((box) => `${geom} && ST_MakeEnvelope(${box.map(p).join(", ")}, 4326)`)
     .join(" OR ");
 
+/** Renewals carry no geometry for the full projection to check. Test the shape here. */
+function renewedInArea(selection: Selection, since: string, p: Bind): string {
+  const renewed = `r.deadline_version > ${since}::bigint`;
+  if (selection.area === undefined) return renewed;
+  const meets = boxesOf(selection.area)
+    .map((box) => `ST_Intersects(r.geom, ST_MakeEnvelope(${box.map(p).join(", ")}, 4326))`)
+    .join(" OR ");
+  return `CASE WHEN ${renewed} AND r.publication_version <= ${since}::bigint THEN ${meets} ELSE false END`;
+}
+
 /** Whether the row stands and may leave this instance, wherever and whatever it is. */
 function stands(cls: RecordClass, selection: Selection, p: Bind): string {
   const clauses = ["r.access_mode = 'bulk'"];
@@ -233,7 +243,7 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
               GREATEST(r.publication_version, r.deadline_version) AS version,
               r.publication_version > ${since}::bigint AS written,
               r.selection_version > ${since}::bigint AS reselected,
-              r.deadline_version > ${since}::bigint AS renewed,
+              ${renewedInArea(q.selection, since, p)} AS renewed,
               r.expires_at,
               COALESCE(${fits(q.cls, q.selection, p)}, false) AS fits,
               (${stands(q.cls, q.selection, p)}) IS TRUE AS stands,
@@ -259,8 +269,9 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
        SELECT at, unit, version, expires_at,
               CASE WHEN whole THEN CASE WHEN member AND NOT lapsed THEN 'body' END
                    WHEN member AND (written OR begun) AND NOT lapsed THEN 'body'
-                   WHEN member AND renewed AND NOT written THEN 'renewal'
-                   WHEN (CASE WHEN member THEN written ELSE (reselected OR (upcoming AND written)) AND fits END)
+                   WHEN member AND renewed AND NOT written AND NOT lapsed THEN 'renewal'
+                   WHEN (CASE WHEN member THEN written OR (renewed AND lapsed)
+                              ELSE (reselected OR (upcoming AND written)) AND fits END)
                         AND at <= ${p(q.base?.fence ?? 0)}::bigint THEN 'end' END AS say
          FROM judged
      )

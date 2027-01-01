@@ -3,6 +3,7 @@ import { GRANT_TTL_SEC, isInstanceHeld } from "@openconditions/core/server";
 import { jcs, type RecordClass, type Registry } from "@openconditions/model";
 import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
+import { cappedEvidence } from "../contract/evidence.js";
 import {
   type ChecksAnswer,
   type ChecksRequest,
@@ -59,8 +60,12 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
-  /** A change behind the previous scan still needs covering. */
+  /** A known change behind the preceding scan still needs covering. */
   overlap?: true;
+  /** Exact named absences ahead of the scan at this cut. */
+  gone?: { version: number; places: Place[] };
+  /** The earliest limit of each part so far, including checks crossing the walk. */
+  evidence: Evidence | null;
 }
 
 export interface HeldGrant {
@@ -646,7 +651,7 @@ async function beginGrant(
 }
 
 /** A walk not begun yet: from what the last one covered, or of everything. */
-const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkState => ({
+export const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkState => ({
   id: globalThis.crypto.randomUUID(),
   page: 1,
   next: null,
@@ -655,6 +660,7 @@ const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkSta
   startVersion: null,
   class: null,
   through: 0,
+  evidence: null,
 });
 
 /** Has a grant read whole again, what it holds shown meanwhile: every stretch of it is compared as it comes. */
@@ -705,9 +711,11 @@ const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
     .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
     .slice(0, MAX_NAMED_BODIES);
 
-/** Whether the grant still lacks something its base speaks for: a record to ask for, or a walk to finish. */
-const lacking = (g: Pick<HeldGrant, "walk" | "missing">): boolean =>
-  g.walk !== null || Object.keys(g.missing).length > 0;
+/** A check cannot reconcile records received beyond the base, even when the area is empty again. */
+const lacking = (g: HeldGrant): boolean =>
+  g.walk !== null ||
+  Object.keys(g.missing).length > 0 ||
+  g.received_version > (g.base_version ?? 0);
 
 const positionOf = (version: number | null, ordinal: number | null): EventPosition | undefined =>
   version === null || ordinal === null ? undefined : { version, ordinal };
@@ -901,6 +909,12 @@ export async function takeChecks(
       }
       todo.events &&= held.keep_events && eventClassesOf(held.selection).length > 0;
       if (result.status === "changed" || lacking(held)) {
+        if (held.walk !== null && result.evidence != null) {
+          const evidence = cappedEvidence(held.walk.evidence, result.evidence);
+          await tx`
+            UPDATE conditions.peer_grant SET walk = ${tx.json({ ...held.walk, evidence } as never)}
+             WHERE ref = ${held.ref}`;
+        }
         await takeEvidence(tx, held.ref, result.evidence, false);
         todo.walk = true;
         return;

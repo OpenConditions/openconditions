@@ -1,5 +1,6 @@
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
+import { cappedEvidence } from "../contract/evidence.js";
 import {
   type CurrentPage,
   type CurrentRequest,
@@ -20,7 +21,6 @@ import {
   type Answered,
   answerUnder,
   bindingOf,
-  cappedEvidence,
   type Envelope,
   type GrantRow,
   type PublishedSource,
@@ -186,7 +186,11 @@ async function buildPage(
   const asked = request.bodies ?? [];
   const named = await answerNamed(tx, { grant, source, asked, at }, spent, budget, deadline);
   withheld.push(...named.withheld);
+  // An unanswered name already filled the page. Do not spend the remaining
+  // few bytes trying to fit the same body again in an interval.
   const full = () =>
+    named.withheld.length > 0 ||
+    named.bodies.length + named.gone.length < asked.length ||
     spent.rows >= budget.rows ||
     spent.items >= budget.items ||
     spent.bytes >= budget.bytes ||
@@ -233,7 +237,9 @@ async function buildPage(
     withheld.push(...stated.withheld);
     intervals.push(...stated.intervals);
     if (stated.intervals.some((i) => i.items.length > 0 || i.renewals !== undefined)) empty = false;
+    const stopped = stated.through < scan.through || stated.through <= after;
     after = stated.through;
+    if (stopped) break;
     if (after >= fence) {
       index += 1;
       after = 0;
@@ -243,6 +249,7 @@ async function buildPage(
   if (since !== null && !since.empty) empty = false;
 
   const cls = classes[index];
+  const evidence = cappedEvidence(walk.start.evidence, source.evidence);
   const page: CurrentPage = {
     type: "CurrentPage",
     ...head,
@@ -257,7 +264,7 @@ async function buildPage(
     version: source.version,
     at,
     intervals,
-    evidence: cappedEvidence(walk.start.evidence, source.evidence),
+    evidence,
     ...(asked.length === 0 ? {} : { bodies: named.bodies, gone: named.gone }),
     ...(withheld.length === 0
       ? {}
@@ -280,7 +287,7 @@ async function buildPage(
             walk: request.walk,
             page: request.page + 1,
             base: walk.base,
-            start: walk.start,
+            start: { ...walk.start, evidence },
             class: cls,
             after,
             boundary,
@@ -304,7 +311,7 @@ async function answerNamed(
     asked,
     at: now,
   }: { grant: GrantRow; source: PublishedSource; asked: readonly Place[]; at: string },
-  spent: { items: number; bytes: number },
+  spent: { rows: number; items: number; bytes: number },
   budget: PageBudget,
   deadline: number,
 ) {
@@ -313,8 +320,13 @@ async function answerNamed(
   const withheld: OversizeRecord[] = [];
   const answered = { bodies, gone, withheld };
   for (let i = 0; i < asked.length; i += LOAD_ROWS) {
-    if (i > 0 && performance.now() >= deadline) return answered;
-    const batch = asked.slice(i, i + LOAD_ROWS);
+    if (
+      i > 0 &&
+      (performance.now() >= deadline || spent.rows >= budget.rows || spent.items >= budget.items)
+    )
+      return answered;
+    const batch = asked.slice(i, i + Math.min(LOAD_ROWS, budget.rows - spent.rows));
+    spent.rows += batch.length;
     const rows = new Map<RecordClass, Awaited<ReturnType<typeof loadGiven>>>();
     for (const cls of new Set(batch.map((place) => place.class))) {
       const positions = batch.filter((place) => place.class === cls).map((place) => place.at);
@@ -326,12 +338,16 @@ async function answerNamed(
     for (const { class: cls, at } of batch) {
       const row = rows.get(cls)?.get(at);
       if (row === undefined) {
+        if (spent.bytes + PLACE_BYTES > budget.bytes) return answered;
+        spent.bytes += PLACE_BYTES;
         gone.push({ class: cls, at });
         continue;
       }
       const body = { class: cls, at, version: row.version, record: row.record as never };
       const size = bytesOf(body) + 1;
       if (size > budget.bytes) {
+        if (spent.bytes + PLACE_BYTES > budget.bytes) return answered;
+        spent.bytes += PLACE_BYTES;
         withheld.push({ recordClass: cls, at, recordId: row.record.id, bytes: size });
         continue;
       }

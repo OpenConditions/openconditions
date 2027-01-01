@@ -4,7 +4,7 @@ import type postgres from "postgres";
 import { type InboundEntry, readInboundEntry } from "../admit.js";
 import { eraseAt } from "./controls.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
-import { type HeldGrant, heldGrants, lockSourceGrants, stillHeld } from "./grants.js";
+import { type HeldGrant, heldGrants, lockSourceGrants, stillHeld, voidBaseline } from "./grants.js";
 import { admitItem, ConflictingBody, storeItems } from "./items.js";
 import {
   dropOrphans,
@@ -53,6 +53,16 @@ export async function landPushedPage(
 ): Promise<PushLanded> {
   const items = (page as { orderedItems?: unknown } | null)?.orderedItems;
   if (!Array.isArray(items)) throw new PushedPageError("the page has no orderedItems");
+  const gap = (page as { gap?: { reset?: unknown; reason?: unknown } }).gap;
+  if (gap !== undefined) {
+    if (
+      gap?.reset !== true ||
+      typeof gap.reason !== "string" ||
+      !["restricted", "oversize", "unproven"].includes(gap.reason)
+    ) {
+      throw new PushedPageError("invalid push gap");
+    }
+  }
   const result: PushLanded = { landed: 0, unused: 0, skipped: [] };
   const grants = await heldGrants(ctx.sql, origin, { closed: true });
   for (const item of items) {
@@ -84,6 +94,20 @@ export async function landPushedPage(
     }
     if (landed) result.landed += 1;
     else result.unused += 1;
+  }
+  if (gap !== undefined) {
+    // A gap follows all the entries, including any erasures. It names no
+    // source. Fence this peer's in-flight pages before acknowledging delivery.
+    await ctx.sql.begin(async (tx) => {
+      const grants = await tx<{ ref: number }[]>`
+        SELECT ref::float8 AS ref FROM conditions.peer_grant
+         WHERE origin = ${origin} AND state <> 'closed' ORDER BY ref FOR UPDATE`;
+      await voidBaseline(
+        tx,
+        grants.map(({ ref }) => ref),
+        "push_gap",
+      );
+    });
   }
   return result;
 }
@@ -122,7 +146,7 @@ async function landEntry(
   const from = itemSource(grant, ctx, now);
   const { position, version } = entry;
   const admitted =
-    entry.operation === "delete"
+    entry.operation === "delete" || entry.operation === "exit"
       ? undefined
       : admitItem(ctx, from, cls, { at: position, version, record: entry.record });
   // A change that takes a record out of the grant ends it there, as a delete does.
@@ -138,8 +162,16 @@ async function landEntry(
     const item = await heldAt(tx, held, cls, position);
     if (leaves || admitted?.ok !== true) {
       // Noted whether or not anything is held there: what it ended may still be on its way.
-      await markEnded(tx, held.ref, cls, [{ at: position, version }]);
-      if (item === undefined || item.version > version) return "unused";
+      // An exit retracts the prior version from the subscription. The same
+      // version can still be stated under a wider current grant.
+      const through = entry.operation === "exit" ? version - 1 : version;
+      await markEnded(tx, held.ref, cls, [{ at: position, version: through }]);
+      if (entry.operation === "exit" && version > held.received_version) {
+        // The replacement did not come with the exit. Even an empty check
+        // cannot settle whether it belongs to this grant at the new version.
+        await tx`UPDATE conditions.peer_grant SET received_version = ${version} WHERE ref = ${held.ref}`;
+      }
+      if (item === undefined || item.version > through) return "unused";
       await tx`
         DELETE FROM conditions.peer_member
          WHERE grant_ref = ${held.ref} AND class = ${cls} AND position = ${position}`;

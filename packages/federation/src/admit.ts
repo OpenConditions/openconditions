@@ -29,6 +29,8 @@ export type InboundEntry = {
 } & (
   | { operation: "create" | "update"; recordId: string; record: Record<string, unknown> }
   | { operation: "delete"; recordId: string; reason: (typeof TOMBSTONE_REASONS)[number] }
+  /** The webhook filter no longer covers the position. A current grant still may. */
+  | { operation: "exit"; recordId: string }
   /** The record at the place is erased; which it was is not said. */
   | { operation: "erase" }
 );
@@ -89,6 +91,11 @@ export function readInboundEntry(
   }
   const foreign = foreignId(recordId, head.recordClass, head.sourceId, origin);
   if (foreign !== undefined) return refuse(foreign);
+  if (operation === "exit") {
+    return e["record"] === undefined
+      ? { ok: true, entry: { ...head, recordId, operation } }
+      : refuse("an exit carries no record");
+  }
   if (operation === "delete") {
     if (e["record"] !== undefined) return refuse("a delete carries no record");
     const reason = (TOMBSTONE_REASONS as readonly unknown[]).includes(e["reason"])

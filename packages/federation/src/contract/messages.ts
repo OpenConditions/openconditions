@@ -111,6 +111,8 @@ const answer = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
 /** One row of a source: the position its publisher gave it when it was stored. */
 const Place = z.object({ class: Class, at: RowPosition });
 export type Place = z.output<typeof Place>;
+const placeKey = (place: Place) => `${place.class} ${place.at}`;
+const distinctPlaces = (places: Place[]) => new Set(places.map(placeKey)).size === places.length;
 
 /** What every request about a grant binds: another generation or epoch is refused. */
 const grantRef = { grant: GrantId, generation: z.int().min(1), epoch: Epoch };
@@ -319,7 +321,12 @@ export const CurrentRequest = request("CurrentRequest", {
   /** On every later page: the `next` of the page before. */
   next: Token.optional(),
   /** On any page: records the requester lacks though a page extended them. */
-  bodies: z.array(z.strictObject(Place.shape)).min(1).max(MAX_NAMED_BODIES).optional(),
+  bodies: z
+    .array(z.strictObject(Place.shape))
+    .min(1)
+    .max(MAX_NAMED_BODIES)
+    .refine(distinctPlaces, "a position is named once")
+    .optional(),
 });
 export type CurrentRequest = z.output<typeof CurrentRequest>;
 
@@ -336,22 +343,39 @@ const Item = z.object({ at: RowPosition, version: Version, record: RecordBody })
  * An end is a position the requester was given with the record, never an id:
  * one it does not hold tells it nothing.
  */
-export const Interval = z
-  .object({
-    class: Class,
-    after: RowPosition,
-    through: RowPosition,
-    mode: z.enum(["changes", "whole"]),
-    items: z.array(Item),
-    ends: z.array(RowPosition).optional(),
-    renewals: z
-      .array(z.object({ expiresAt: Instant.nullable(), at: z.array(RowPosition).min(1) }))
-      .optional(),
-  })
-  .refine((i) => i.after <= i.through, { message: "an interval ends where it starts or later" })
-  .refine((i) => i.mode === "changes" || (i.ends === undefined && i.renewals === undefined), {
-    message: "a whole interval states records only",
-  });
+const Stretch = z.object({
+  class: Class,
+  after: RowPosition,
+  through: RowPosition,
+  mode: z.enum(["changes", "whole"]),
+  items: z.array(Item),
+  ends: z.array(RowPosition).optional(),
+  renewals: z
+    .array(z.object({ expiresAt: Instant.nullable(), at: z.array(RowPosition).min(1) }))
+    .optional(),
+});
+
+/** An interval makes at most one statement per position, whatever its kind. */
+export function validIntervalPositions(i: z.output<typeof Stretch>): boolean {
+  if (i.after > i.through) return false;
+  if (i.mode === "whole" && (i.ends !== undefined || i.renewals !== undefined)) return false;
+  const seen = new Set<number>();
+  const accept = (at: number) => {
+    if (at <= i.after || at > i.through || seen.has(at)) return false;
+    seen.add(at);
+    return true;
+  };
+  let last = i.after;
+  for (const item of i.items) {
+    if (item.at <= last || !accept(item.at)) return false;
+    last = item.at;
+  }
+  for (const at of i.ends ?? []) if (!accept(at)) return false;
+  for (const group of i.renewals ?? []) if (!group.at.every(accept)) return false;
+  return true;
+}
+
+export const Interval = Stretch.refine(validIntervalPositions, "inconsistent interval positions");
 export type Interval = z.output<typeof Interval>;
 
 export const CurrentPage = answer("CurrentPage", {
@@ -369,8 +393,8 @@ export const CurrentPage = answer("CurrentPage", {
   at: Instant,
   intervals: z.array(Interval),
   /**
-   * What the source's polls carry, as far as the walk covers them: of an end
-   * as of the walk's beginning and one as of this page, the earlier. On the last
+   * What the source's polls carry, as far as the walk covers them. Each end
+   * is the earliest seen from the beginning of the walk through this page. On the last
    * page it takes the place of the one held. On any other it only brings
    * earlier ends, which apply at once.
    */
@@ -399,10 +423,49 @@ export const CurrentPage = answer("CurrentPage", {
       boundary: Instant.nullable(),
     })
     .optional(),
-}).refine((p) => (p.next === undefined) !== (p.done === undefined), {
-  message: "a page names the next one or ends the walk",
-});
+})
+  .refine((p) => (p.next === undefined) !== (p.done === undefined), {
+    message: "a page names the next one or ends the walk",
+  })
+  .refine(
+    (page) =>
+      page.intervals.every((interval) =>
+        interval.items.every((item) => item.version <= page.version),
+      ) &&
+      (page.bodies ?? []).every((body) => body.version <= page.version) &&
+      distinctPlaces([...(page.bodies ?? []), ...(page.gone ?? []), ...(page.withheld ?? [])]),
+    "a position is answered twice or a body is newer than its page",
+  );
 export type CurrentPage = z.output<typeof CurrentPage>;
+
+/** A named reply answers at least one request. Only an interval may withhold an unasked position. */
+export function answersNames(request: CurrentRequest, page: CurrentPage): boolean {
+  const asked = new Set((request.bodies ?? []).map(placeKey));
+  const count = asked.size;
+  for (const body of page.bodies ?? []) {
+    if (body.version > page.version || !asked.delete(placeKey(body))) return false;
+  }
+  for (const place of page.gone ?? []) if (!asked.delete(placeKey(place))) return false;
+  if (page.withheld?.length) {
+    // Intervals of one class are consecutive, with no gaps.
+    const stretches = new Map<string, { after: number; through: number }>();
+    for (const interval of page.intervals) {
+      const first = stretches.get(interval.class)?.after ?? interval.after;
+      stretches.set(interval.class, { after: first, through: interval.through });
+    }
+    const seen = new Set([...(page.bodies ?? []), ...(page.gone ?? [])].map(placeKey));
+    for (const place of page.withheld) {
+      const key = placeKey(place);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      if (asked.delete(key)) continue;
+      const stretch = stretches.get(place.class);
+      if (stretch === undefined || place.at <= stretch.after || place.at > stretch.through)
+        return false;
+    }
+  }
+  return count === 0 || asked.size < count;
+}
 
 export const EventsRequest = request("EventsRequest", {
   ...grantRef,

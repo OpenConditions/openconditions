@@ -1,7 +1,9 @@
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
-import { landPushedPage } from "../receive/index.js";
+import { readOutbox, wirePage } from "../outbox.js";
+import { readChecks } from "../publish/index.js";
+import { checksRequest, landPushedPage, takeChecks } from "../receive/index.js";
 import {
   A,
   B,
@@ -252,4 +254,137 @@ it("attaches a pushed change to each matching grant and detaches the one it leav
   await push(first);
   expect(await alerts()).toEqual([{ id: id("n1") }]);
   expect(await held()).toEqual([]);
+});
+
+it.each(["before", "during"])(
+  "rechecks an empty area when a push arrived %s the check",
+  async (when) => {
+    const move = (lon: number) =>
+      poll(a, EVENTS, clock.advance(10), { situations: [closure("n1", clock.now, { lon })] });
+    await move(6);
+    await exchange.walk(EVENTS);
+    expect(await held()).toEqual([]);
+    const base = (await exchange.grant(EVENTS)).base_version!;
+    await move(4.9);
+    const inside = await pushed(base);
+    await move(6);
+    const outside = await pushed(base + 1);
+    if (when === "before") await push(inside);
+    const grants = await exchange.grants();
+    const request = checksRequest(exchange.receiver, A, grants);
+    const answer = await readChecks(exchange.publisher, B, request);
+    if (when === "during") {
+      expect(answer.results[0]).toMatchObject({ status: "unchanged", version: base + 2 });
+      await push(inside);
+    } else expect(request.checks[0]?.base).toBeUndefined();
+    expect(await held()).toEqual([id("n1")]);
+    expect(await takeChecks(exchange.receiver, grants, answer)).toMatchObject([{ walk: true }]);
+    expect((await exchange.grant(EVENTS)).base_version).toBe(base);
+    await exchange.walk(EVENTS);
+    expect(await held()).toEqual([]);
+    expect(await push(outside)).toMatchObject({ unused: 1 });
+    expect((await exchange.check()).due).toEqual([]);
+    expect(await held()).toEqual([]);
+  },
+);
+
+it("resolves a subscription exit independently for narrow and broad current grants", async () => {
+  const broad: Selection = { source: EVENTS, coverage: { situation: "current" }, uses: ["alerts"] };
+  await exchange.ask([AMSTERDAM, broad]);
+  const walkBoth = async () => {
+    for (const grant of await exchange.grants()) {
+      const only = new Exchange(exchange.publisher, exchange.receiver);
+      only.grant = async () => (await exchange.grants()).find((g) => g.ref === grant.ref)!;
+      await only.walk(EVENTS);
+    }
+  };
+  await walkBoth();
+  const alerts = () => b.sql`SELECT id FROM conditions.peer_situations(${clock.now},'alerts')`;
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 4.8 })] });
+  const earlier = await pushed(base);
+  const filter = { bbox: [4.7, 52.2, 5.1, 52.5] as [number, number, number, number] };
+  const { highWaterMark: after } = await readOutbox(a.sql, { filter, now: clock.now });
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 6 })] });
+  const exit = wirePage(await readOutbox(a.sql, { after, filter, now: clock.now }));
+  expect(exit.orderedItems).toMatchObject([{ operation: "exit", recordId: id("n1") }]);
+  expect(exit.orderedItems[0]).not.toHaveProperty("record");
+  expect(await push(exit)).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(await push(earlier)).toMatchObject({ unused: 1 });
+  expect(await held()).toEqual([]);
+  expect(await alerts()).toEqual([]);
+  const check = checksRequest(exchange.receiver, A, await exchange.grants());
+  expect(check.checks.map((entry) => entry.base)).toEqual([undefined, undefined]);
+  expect((await exchange.check()).due).toMatchObject([{ walk: true }, { walk: true }]);
+  await walkBoth();
+  expect(await held()).toEqual([]);
+  expect(await alerts()).toEqual([{ id: id("n1") }]);
+  expect(await push(exit)).toMatchObject({ unused: 1 });
+  expect((await exchange.check()).due).toEqual([]);
+  expect(await alerts()).toEqual([{ id: id("n1") }]);
+});
+
+it("takes the new kind from a grant after a webhook stops following it", async () => {
+  await exchange.walk(EVENTS);
+  const filter = { kinds: ["incident"] };
+  const { highWaterMark: after } = await readOutbox(a.sql, { filter, now: clock.now });
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await poll(a, EVENTS, clock.advance(10), {
+    situations: [
+      closure("n1", clock.now, {
+        kind: "roadworks",
+        type: "works",
+        planned: true,
+        details: { kind: "roadworks", v: 1 },
+      }),
+    ],
+  });
+  const [change] = (await pushed(base)).orderedItems;
+  expect(change).toMatchObject({ operation: "update" });
+  const exit = { ...change, operation: "exit" };
+  expect((await push({ orderedItems: [exit] })).skipped).toHaveLength(1);
+  expect(await held()).toEqual([id("n1")]);
+  const filtered = wirePage(await readOutbox(a.sql, { after, filter, now: clock.now }));
+  expect(filtered.orderedItems).toMatchObject([{ operation: "exit", recordId: id("n1") }]);
+  expect(await push(filtered)).toMatchObject({ landed: 1, skipped: [] });
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  expect((await shown(b, "situation", clock.now)).get(id("n1"))?.["kind"]).toBe("roadworks");
+});
+
+it.each(["restricted", "oversize", "unproven"])(
+  "hides the sending peer on a %s gap until a new full read",
+  async (reason) => {
+    await exchange.walk(EVENTS);
+    const { held: asked, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const gap = { reason, reset: true };
+    await landPushedPage(exchange.receiver, "other.example.org", { gap, orderedItems: [] });
+    expect(await held()).toEqual([id("n1")]);
+    await landPushedPage(exchange.receiver, A, { gap, orderedItems: [] });
+    expect(await held()).toEqual([]);
+    expect(await exchange.land(asked, request, answer.value)).toEqual({ status: "stale" });
+    expect((await exchange.grant(EVENTS)).base).toBeNull();
+    await exchange.round();
+    expect(await held()).toEqual([id("n1")]);
+  },
+);
+
+it("processes entries before a final gap and acknowledges only after hiding the affected state", async () => {
+  await exchange.walk(EVENTS);
+  const base = (await exchange.grant(EVENTS)).base_version!;
+  await poll(a, EVENTS, clock.advance(5), { situations: [closure("n1", clock.now, { lon: 4.8 })] });
+  const page = { ...(await pushed(base)), gap: { reason: "restricted", reset: true } };
+  expect(await push(page)).toEqual({ landed: 1, unused: 0, skipped: [] });
+  expect(await held()).toEqual([]);
+  await exchange.round();
+  expect(await held()).toEqual([id("n1")]);
+});
+
+it("refuses an ambiguous push reset before taking any entries", async () => {
+  await exchange.walk(EVENTS);
+  await expect(
+    landPushedPage(exchange.receiver, A, { gap: { reason: "restricted" }, orderedItems: [] }),
+  ).rejects.toThrow();
+  expect(await held()).toEqual([id("n1")]);
 });

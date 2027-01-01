@@ -70,6 +70,69 @@ it("follows a source through all that happens to it, by the document alone", () 
   follow(Number.POSITIVE_INFINITY, true);
 });
 
+it("retains a shorter limit from a check that crossed a walk", () => {
+  const end = vector.steps.findIndex((step) => /last page, and shows/.test(step.name));
+  const subscriber = follow(end);
+  const { request, answer, at } = vector.steps[end]!;
+  const changed = structuredClone(vector.steps.find((s) => /both changed/.test(s.name))!.answer!);
+  for (const result of changed["results"]) result.evidence.recordsUntil = at;
+  subscriber.take(subscriber.check(), changed, at);
+  subscriber.take(request!, answer!, at);
+  expect(subscriber.holds(at)).toEqual([]);
+});
+
+it("takes an equal-version body under its grant after an exit, then resets on a gap", () => {
+  const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
+  const subscriber = follow(index);
+  const { request, answer, at } = vector.steps[index]!;
+  const page = answer!;
+  const interval = page["intervals"][0];
+  const item = interval.items[0];
+  const has = () => subscriber.holds(at).some((r) => r.id === item.record.id);
+  expect(has()).toBe(true);
+  subscriber.pushed(
+    {
+      orderedItems: [
+        {
+          operation: "exit",
+          sourceId: page["source"],
+          sourceEpoch: page["epoch"],
+          position: item.at,
+          version: item.version,
+          recordClass: interval.class,
+          recordId: item.record.id,
+        },
+      ],
+    },
+    at,
+  );
+  expect(has()).toBe(false);
+  expect(
+    subscriber.check()["checks"].find((c: Json) => c["grant"] === page["grant"]).base,
+  ).toBeUndefined();
+  asks(subscriber, request!);
+  subscriber.take(request!, page, at);
+  expect(has()).toBe(true);
+  const events = subscriber.happenings();
+  subscriber.pushed({ orderedItems: [], gap: { reason: "unproven", reset: true } }, at);
+  expect(subscriber.holds(at)).toEqual([]);
+  expect(subscriber.happenings()).toEqual(events);
+});
+
+it("does not ask for a named absence again after a renewal at the same version", () => {
+  const index = vector.steps.findIndex((s) => /asks for them by position/.test(s.name));
+  const subscriber = follow(index);
+  const { request, answer, at } = vector.steps[index]!;
+  const page = structuredClone(answer!);
+  const interval = page["intervals"][0];
+  const gone = page["gone"][0].at;
+  interval.ends = interval.ends.filter((at: number) => at !== gone);
+  interval.renewals[0].at.push(gone);
+  asks(subscriber, request!);
+  subscriber.take(request!, page, at);
+  expect(subscriber.page(page["source"])["bodies"]).toBeUndefined();
+});
+
 it("names a selection as its grant will", () => {
   const { selections } = JSON.parse(
     readFileSync(new URL("./vectors/pull.json", import.meta.url), "utf8"),
@@ -88,10 +151,28 @@ describe("an answer the document has it refuse", () => {
     change(other);
     asks(subscriber, request as Json);
     const before = subscriber.holds(at);
+    const history = structuredClone(subscriber.history);
+    const held = structuredClone(subscriber.grants);
     expect(() => subscriber.take(request as Json, other, at)).toThrow(ProtocolError);
     expect(subscriber.holds(at)).toEqual(before);
+    expect(subscriber.history).toEqual(history);
+    expect(subscriber.grants).toEqual(held);
   };
   const first = nth(/sites and their readings/);
+  const changes = nth(/reads what changed, and learns/);
+
+  it.each(["after", "through"] as const)(
+    "refuses an end or a renewal outside the %s boundary",
+    (edge) => {
+      for (const kind of ["ends", "renewals"]) {
+        altered(changes, (a) => {
+          const interval = a["intervals"][0];
+          const at = edge === "after" ? interval.after : interval.through + 1;
+          interval[kind] = kind === "ends" ? [at] : [{ expiresAt: null, at: [at] }];
+        });
+      }
+    },
+  );
   const checks = vector.steps.findIndex((step) => step.request?.["type"] === "ChecksRequest");
   const renewal = vector.steps.findIndex((step) => step.request?.["type"] === "GrantsRequest");
 
@@ -157,6 +238,36 @@ describe("an answer the document has it refuse", () => {
       first,
       (a: Json) => {
         a["intervals"][0].items[0].record.id = "oc:feature:nl-other:s1";
+      },
+    ],
+    [
+      "ending a record it states",
+      changes,
+      (a: Json) => {
+        const interval = a["intervals"][0];
+        interval.ends = [interval.items[0].at];
+      },
+    ],
+    [
+      "with a named body newer than its page",
+      nth(/asks for them by position/),
+      (a: Json) => {
+        a["bodies"][0].version = a["version"] + 1;
+      },
+    ],
+    [
+      "missing a grant",
+      nth(/learns from a check/),
+      (a: Json) => {
+        a["history"] = { epoch: "next", startedAt: "2030-01-01T00:00:00Z" };
+        a["results"].pop();
+      },
+    ],
+    [
+      "answering another grant",
+      nth(/learns from a check/),
+      (a: Json) => {
+        a["results"][1].grant = "0b7d9a52-5a1e-4a3c-9a55-2f1d7c1f6b11";
       },
     ],
     [

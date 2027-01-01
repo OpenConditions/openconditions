@@ -1,7 +1,7 @@
 import { publishSources, tombstoneRecords, writeSnapshotIn } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
-import { reclaimReceived } from "../receive/index.js";
+import { reclaimReceived, takeChecks } from "../receive/index.js";
 import {
   A,
   B,
@@ -84,6 +84,55 @@ const sameAs = async (cls: "situation" | "observation" | "feature", source: stri
 };
 
 describe("what holds now", () => {
+  it("refuses an incomplete or contradictory check before applying even the first answer", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", START)] });
+    await poll(a, FLOW, clock.now, { observations: [speed("s1", 50, START)] });
+    await exchange.ask([closures(), speeds()]);
+    await exchange.round();
+    const { answer } = await exchange.check();
+    const held = await exchange.grants();
+    expect(held).toHaveLength(2);
+    const [one, two] = answer.results;
+    const end = { ...one!, status: "ended" as const, reason: "withdrawn" as const };
+    const other = { ...two!, grant: crypto.randomUUID() };
+    for (const results of [[end], [end, one!], [end, other], [end, two!, other]]) {
+      await expect(takeChecks(exchange.receiver, held, { ...answer, results })).rejects.toThrow(
+        "one check result for every grant",
+      );
+      expect(await exchange.grants(true)).toEqual(held);
+      expect((await shown(b, "situation", clock.now)).size).toBe(1);
+    }
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
+  it("keeps membership and progress intact after an end or renewal beyond its interval", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", START)] });
+    await exchange.ask([closures()]);
+    const { pages } = await exchange.walk(EVENTS);
+    const at = pages[0]!.intervals[0]!.items[0]!.at;
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const page = answer.value;
+    const interval = {
+      class: "situation" as const,
+      mode: "changes" as const,
+      items: [],
+      after: 0,
+      through: at - 1,
+    };
+    const before = await b.sql`SELECT * FROM conditions.peer_member`;
+    for (const over of [{ ends: [at] }, { renewals: [{ expiresAt: START, at: [at] }] }]) {
+      const wrong = { ...page, intervals: [{ ...interval, ...over }] };
+      expect(await exchange.land(held, request, wrong)).toMatchObject({ status: "malformed" });
+      expect(await b.sql`SELECT * FROM conditions.peer_member`).toEqual(before);
+      expect(await exchange.grant(EVENTS)).toEqual(held);
+    }
+    expect(await exchange.land(held, request, page)).toMatchObject({
+      status: "landed",
+      done: true,
+    });
+  });
+
   it("gives a matching subscriber the current readings, a disjoint one nothing, and journals no reading", async () => {
     const sites = Array.from({ length: 90 }, (_, i) => [`s${i}`, 4.75 + i * 0.01] as const);
     await poll(a, FLOW, clock.now, {
@@ -406,6 +455,68 @@ describe("a walk", () => {
     expect(await sameAs("situation", EVENTS)).toBe(1);
   });
 
+  it("bounds reclaim of gaps and never cascades through a closed grant's remaining gaps", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", START)] });
+    await exchange.ask([closures()]);
+    await exchange.walk(EVENTS);
+    await b.sql`
+      INSERT INTO conditions.peer_event_gap
+        (grant_ref, epoch, after_version, after_ordinal, through_version, through_ordinal, reason, noted_at)
+      SELECT ref, epoch, n, 0, n, 1, 'unproven', ${clock.now}::timestamptz
+        FROM conditions.peer_grant CROSS JOIN generate_series(1, 2001) n`;
+    await b.sql`UPDATE conditions.peer_grant SET state = 'closed', reason = 'released', closed_at = ${clock.now}`;
+    const reclaim = (origin: string) =>
+      reclaimReceived(b.sql, { origin, now: clock.now, batch: 1000 });
+    expect((await reclaim("other.example.org")).grants).toBe(0);
+    expect(await count(b, "peer_event_gap")).toBe(2001);
+    expect((await reclaim(A)).grants).toBe(0);
+    expect(await count(b, "peer_event_gap")).toBe(1001);
+    expect((await reclaim(A)).grants).toBe(0);
+    expect(await count(b, "peer_event_gap")).toBe(1);
+    expect((await reclaim(A)).grants).toBe(1);
+    expect(await count(b, "peer_event_gap")).toBe(0);
+  });
+
+  it("hides a large interval difference without updating its tail and reclaims it in bounded calls", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", clock.now)] });
+    await exchange.ask([closures()]);
+    const initial = (await exchange.walk(EVENTS)).pages[0]!.intervals[0]!;
+    // Seed a long stretch the publisher no longer has, beyond the one remaining record.
+    await b.sql`
+      WITH extra AS (
+        INSERT INTO conditions.peer_record
+          (class,origin,source_id,projection,record_id,epoch,version,digest,received_at,kind,domain,record_origin,record)
+        SELECT class,origin,source_id,projection,record_id || n,epoch,version,digest,received_at,kind,domain,record_origin,
+               jsonb_set(record,'{id}',to_jsonb(record_id || n))
+          FROM conditions.peer_record CROSS JOIN generate_series(1,5001) n
+        RETURNING ref
+      )
+      INSERT INTO conditions.peer_member(grant_ref,item,position,body_version,baseline,class)
+      SELECT grant_ref,extra.ref,position + row_number() OVER (),body_version,baseline,class
+        FROM conditions.peer_member CROSS JOIN extra`;
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const page = answer.value;
+    const interval = page.intervals[0]!;
+    const whole = { ...initial, through: interval.through + 5001 };
+    const landed = await exchange.land(held, request, { ...page, intervals: [whole] });
+    expect(landed).toMatchObject({ status: "landed", done: false });
+    expect((await exchange.grant(EVENTS)).state).toBe("pending");
+    expect(await count(b, "peer_member")).toBe(5002);
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    expect(await reclaimReceived(b.sql, { now: clock.now, batch: 100 })).toMatchObject({
+      members: 100,
+      records: 100,
+    });
+    await exchange.walk(EVENTS);
+    expect(await sameAs("situation", EVENTS)).toBe(1);
+    expect(await reclaimReceived(b.sql, { now: clock.now, batch: 100 })).toMatchObject({
+      members: 100,
+      records: 100,
+    });
+    expect(await sameAs("situation", EVENTS)).toBe(1);
+  });
+
   it("hides a scope that became empty at once", async () => {
     await poll(a, EVENTS, clock.now, {
       situations: [closure("z1", clock.now), closure("z2", clock.now)],
@@ -463,7 +574,8 @@ describe("time", () => {
 
     const ahead = new Date(Date.parse(clock.advance(120)) + 300_000).toISOString();
     await poll(a, FLOW, clock.now, { observations: [speed("s1", 70, ahead)] });
-    expect(await exchange.round()).toMatchObject([{ walk: true }]);
+    const due = await exchange.round();
+    expect(due).toMatchObject([{ walk: true }]);
     expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(0);
 
     clock.advance(280);

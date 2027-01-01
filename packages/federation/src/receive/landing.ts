@@ -2,7 +2,9 @@ import { CROWD_SOURCE_ID } from "@openconditions/core";
 import type { RecordClass } from "@openconditions/model";
 import { lockPeerErasures, sharePeerErasures } from "@openconditions/storage";
 import type postgres from "postgres";
+import { cappedEvidence } from "../contract/evidence.js";
 import {
+  answersNames,
   type CurrentPage,
   type CurrentRequest,
   type EventGap,
@@ -11,6 +13,7 @@ import {
   type Interval,
   LAST_ORDINAL,
   type Place,
+  validIntervalPositions,
 } from "../contract/messages.js";
 import { classesOf, eventClassesOf } from "../contract/selection.js";
 import { closeGrants, settleAuthority } from "./authority.js";
@@ -18,8 +21,8 @@ import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
   type HeldGrant,
   lockGrant,
+  newWalk,
   type ReceiverContext,
-  readWhole,
   stillHeld,
   takeEvidence,
   transferringGrants,
@@ -124,13 +127,9 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
     }
     if (interval.after !== through) return "the page leaves a stretch out";
     through = interval.through;
-    let last = interval.after;
-    for (const item of interval.items) {
-      if (item.at <= last || item.at > interval.through)
-        return "a record lies outside its interval";
-      if (item.version > page.version) return "a record is newer than its page";
-      last = item.at;
-    }
+    if (!validIntervalPositions(interval)) return "inconsistent interval positions";
+    if (interval.items.some((item) => item.version > page.version))
+      return "a record is newer than its page";
     if (interval.mode === "changes" && walk.baseVersion === null) {
       return "the page states changes since nothing";
     }
@@ -157,21 +156,18 @@ function namedIn(
   request: CurrentRequest,
   page: CurrentPage,
 ): Map<RecordClass, NamedAnswer> | undefined {
-  const keyOf = (place: Place) => `${place.class} ${place.at}`;
-  const asked = new Set((request.bodies ?? []).map(keyOf));
+  if (!answersNames(request, page)) return undefined;
   const answers = new Map<RecordClass, NamedAnswer>();
   const settle = (place: Place): NamedAnswer => {
     const answer = answers.get(place.class) ?? { items: [], settled: [] };
     answers.set(place.class, answer);
     answer.settled.push(place.at);
-    asked.delete(keyOf(place));
     return answer;
   };
-  const unanswered = asked.size;
-  for (const body of page.bodies ?? []) if (asked.has(keyOf(body))) settle(body).items.push(body);
-  for (const place of page.gone ?? []) if (asked.has(keyOf(place))) settle(place);
+  for (const body of page.bodies ?? []) settle(body).items.push(body);
+  for (const place of page.gone ?? []) settle(place);
   for (const place of page.withheld ?? []) settle(place);
-  return unanswered > 0 && asked.size === unanswered ? undefined : answers;
+  return answers;
 }
 
 /**
@@ -335,6 +331,7 @@ export async function landCurrentPage(
       erasing,
     );
     const missing: Record<string, number[]> = structuredClone(held.missing);
+    const gone = held.walk.gone?.version === page.version ? [...held.walk.gone.places] : [];
     const counts = { written: 0, ended: 0 };
     const ended = new Map<RecordClass, number[]>();
     const left = (cls: RecordClass, items: readonly number[]) => {
@@ -363,19 +360,14 @@ export async function landCurrentPage(
     };
     for (const { cls, settled, items } of named) {
       const kept = new Set((await store(cls, items)).map((item) => item.at));
-      // Gone, too large to send or not taken here: none of it stands here as it was.
-      left(
-        cls,
-        await leaveAt(
-          tx,
-          held,
-          cls,
-          page.version,
-          [...settled].filter((at) => !kept.has(at)),
-        ),
-      );
+      // A newer cancellation or erasure can settle a named position even
+      // when the response, already on its way, still supplied the old body.
+      const absent = [...settled].filter((at) => !kept.has(at));
+      gone.push(...absent.map((at) => ({ class: cls, at })));
+      left(cls, await leaveAt(tx, held, cls, page.version, absent));
       found(cls, (at) => settled.has(at));
     }
+    const absentAtCut = new Set(gone.map((place) => `${place.class} ${place.at}`));
     // A grant proved empty hides what it held at once, however much, and is reclaimed in batches.
     const cleared =
       page.page === 1 &&
@@ -393,52 +385,95 @@ export async function landCurrentPage(
       const cls = interval.class;
       const kept = await store(cls, items);
       const stated = kept.map((item) => item.at);
-      if (interval.mode === "whole") {
-        left(cls, await leaveUnstated(tx, held, interval, stated, page.version));
+      const whole = interval.mode === "whole";
+      const since = whole ? null : walk.baseVersion;
+      if (since === null || held.received_version > since) {
+        const renewed = (interval.renewals ?? []).flatMap((group) => group.at);
+        const gone = await leaveUnstated(
+          tx,
+          held,
+          interval,
+          [...stated, ...renewed, ...(interval.ends ?? [])],
+          since,
+          page.version,
+          Math.max(0, MAX_DROPPED - counts.ended),
+        );
+        if (gone === undefined) {
+          // A sparse page can cover an arbitrarily large old population.
+          // Hide the grant at once. Its replacement ignores all old baselines.
+          await voidBaseline(tx, held.ref, "repair");
+          await dropOrphans(tx, ended);
+          return {
+            status: "landed",
+            ...counts,
+            refused,
+            erased: erased.size,
+            withheld,
+            done: false,
+          };
+        }
+        left(cls, gone);
+      }
+      if (whole) {
         found(cls, (at) => at > interval.after && at <= interval.through);
         continue;
       }
       // What this instance cannot take, or erased, does not stand as it was either.
       const untaken = interval.items.map((item) => item.at).filter((at) => !stated.includes(at));
       left(cls, await leaveAt(tx, held, cls, page.version, [...(interval.ends ?? []), ...untaken]));
+      const settled = new Set([...stated, ...untaken, ...(interval.ends ?? [])]);
+      found(cls, (at) => settled.has(at));
       const absent = await renew(tx, held, cls, interval.renewals ?? [], page.version);
-      if (absent.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...absent])];
-      if (walk.baseVersion !== null && held.received_version > walk.baseVersion) {
-        const renewed = (interval.renewals ?? []).flatMap((group) => group.at);
-        left(
-          cls,
-          await leaveRestated(
-            tx,
-            held,
-            interval,
-            [...stated, ...renewed],
-            walk.baseVersion,
-            page.version,
-          ),
-        );
-      }
+      // A named absence is exact. A coarse renewal at the same cut cannot
+      // request that position again, even on a later page of the walk.
+      const wanted = absent.filter((at) => !absentAtCut.has(`${cls} ${at}`));
+      if (wanted.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...wanted])];
     }
     await dropOrphans(tx, ended);
     let released = false;
+    // Re-read under lock: a check may have shortened this walk while the page was in flight.
+    const evidence = cappedEvidence(held.walk.evidence, page.evidence);
     const last = page.intervals.at(-1);
-    if (page.done === undefined) {
+    const lost = Object.values(missing).reduce((sum, at) => sum + at.length, 0);
+    if (lost > MAX_MISSING || gone.length > MAX_MISSING) {
+      // Bound the retry list during the walk too. A full read needs no named answers.
+      await tx`
+        UPDATE conditions.peer_grant
+           SET walk = ${tx.json(newWalk(null) as never)}, missing = '{}',
+               received_version = ${received}, answered_at = ${receivedAt}
+         WHERE ref = ${held.ref}`;
+      await takeEvidence(tx, held.ref, evidence, false);
+    } else if (page.done === undefined) {
+      const classes = classesOf(held.selection);
+      const current = last?.class ?? held.walk.class;
+      const through = last?.through ?? held.walk.through;
+      const ahead = gone.filter(
+        (p) =>
+          current === null ||
+          (p.class === current
+            ? p.at > through
+            : classes.indexOf(p.class) > classes.indexOf(current as RecordClass)),
+      );
       const next: WalkState = {
         ...held.walk,
+        gone: { version: page.version, places: ahead },
         page: held.walk.page + 1,
         next: page.next ?? null,
         startVersion: page.startVersion,
-        class: last?.class ?? held.walk.class,
-        through: last?.through ?? held.walk.through,
+        evidence,
+        class: current,
+        through,
       };
       await tx`
         UPDATE conditions.peer_grant
            SET walk = ${tx.json(next as never)}, missing = ${tx.json(missing)},
                received_version = ${received}, answered_at = ${receivedAt}
          WHERE ref = ${held.ref}`;
-      await takeEvidence(tx, held.ref, page.evidence, false);
+      await takeEvidence(tx, held.ref, evidence, false);
     } else {
       released = await finishWalk(tx, held, page, page.done, {
         ctx,
+        evidence,
         missing,
         received,
         receivedAt,
@@ -472,31 +507,38 @@ async function finishWalk(
   page: CurrentPage,
   done: NonNullable<CurrentPage["done"]>,
   state: {
+    evidence: CurrentPage["evidence"];
     missing: Record<string, number[]>;
     received: number;
     receivedAt: string;
     ctx: PageContext;
   },
 ): Promise<boolean> {
-  const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
-  if (lost > 0) {
+  if (Object.keys(state.missing).length > 0) {
     // Ask for the missing bodies from the last proven base. Until they arrive,
     // a shorter deadline applies but nothing renews the whole source.
     await tx`
       UPDATE conditions.peer_grant
-         SET walk = NULL, missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
+         SET walk = NULL, missing = ${tx.json(state.missing)},
              received_version = ${state.received}, answered_at = ${state.receivedAt}
        WHERE ref = ${held.ref}`;
-    await takeEvidence(tx, held.ref, page.evidence, false);
-    if (lost > MAX_MISSING) await readWhole(tx, held.ref);
+    await takeEvidence(tx, held.ref, state.evidence, false);
     return false;
   }
   await tx`
-    DELETE FROM conditions.peer_mark
-     WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}`;
+    DELETE FROM conditions.peer_mark WHERE ctid IN (
+      SELECT ctid FROM conditions.peer_mark
+       WHERE grant_ref = ${held.ref} AND version <= ${page.startVersion}
+       LIMIT ${MAX_DROPPED})`;
+  // A change behind the scan still needs covering. Queue the overlap in the
+  // same commit so the normal page loop (or a restart) sees it immediately.
+  const overlap: WalkState | null =
+    page.version > page.startVersion
+      ? { ...newWalk({ base: done.base, base_version: page.startVersion }), overlap: true }
+      : null;
   await tx`
     UPDATE conditions.peer_grant
-       SET state = 'current', reason = NULL, walk = NULL, base = ${done.base},
+       SET state = 'current', reason = NULL, walk = ${overlap === null ? null : tx.json(overlap as never)}, base = ${done.base},
            base_version = ${page.startVersion}, base_at = ${page.at}, boundary_at = ${done.boundary},
            deadline_at = (
              SELECT min(LEAST(d.valid_until, CASE WHEN m.renewed_version > m.body_version
@@ -511,7 +553,9 @@ async function finishWalk(
            received_version = ${state.received},
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
      WHERE ref = ${held.ref}`;
-  await takeEvidence(tx, held.ref, page.evidence, true);
+  await takeEvidence(tx, held.ref, state.evidence, true);
+  // A known change still needs reading before a handover or a scheduling decision.
+  if (overlap !== null) return false;
   const transferring =
     held.source_id === CROWD_SOURCE_ID ? [] : await transferringGrants(tx, held.source_id);
   const completed =
@@ -527,7 +571,11 @@ async function finishWalk(
   if (
     transferring.length &&
     transferring.every(
-      (g) => g.readable && feasible(g) && (g.keep_events || !eventClassesOf(g.selection).length),
+      (g) =>
+        g.walk?.overlap !== true &&
+        g.readable &&
+        feasible(g) &&
+        (g.keep_events || !eventClassesOf(g.selection).length),
     )
   ) {
     await settleAuthority(tx, held.source_id, now);
@@ -595,71 +643,35 @@ const bodyVersion = (cls: RecordClass) =>
     : "(SELECT r.version FROM conditions.peer_record r WHERE r.ref = m.item)";
 
 /**
- * Takes out of the grant what a stretch stated whole does not name: a record
- * received at a version later than the page is not contradicted by it, one of
- * an earlier baseline always is. So many at once that they are not deleted with
- * the page stay as of no baseline, which hides them, and keep their places.
+ * A whole interval replaces its membership. Changes can only contradict
+ * provisional members newer than the base. Both preserve newer deliveries.
+ * Probe one extra position before deleting so the caller can invalidate a
+ * large difference in constant work, leaving old rows for reclamation.
  */
 async function leaveUnstated(
   tx: Tx,
   held: HeldGrant,
   interval: Interval,
-  stated: readonly number[],
+  stated: number[],
+  since: number | null,
   version: number,
-): Promise<number[]> {
-  const unstated = `m.grant_ref = $1 AND m.class = $2 AND m.position > $3 AND m.position <= $4
-    AND m.position <> ALL($5::bigint[])
-    AND (m.baseline <> $6 OR ${
-      held.received_version > version
-        ? `${bodyVersion(interval.class)} <= $7`
-        : "$7::bigint IS NOT NULL"
-    })`;
-  const params = [
-    held.ref,
+  budget: number,
+): Promise<number[] | undefined> {
+  const rows = await tx<{ position: number }[]>`
+    SELECT m.position::float8 AS position FROM conditions.peer_member m
+     WHERE m.grant_ref = ${held.ref} AND m.class = ${interval.class}
+       AND m.position > ${interval.after} AND m.position <= ${interval.through}
+       AND m.position <> ALL(${stated}::bigint[]) AND m.baseline = ${held.baseline}
+       AND m.body_version > ${since ?? -1} AND m.body_version <= ${version}
+     LIMIT ${budget + 1}`;
+  if (rows.length > budget) return undefined;
+  return leaveAt(
+    tx,
+    held,
     interval.class,
-    interval.after,
-    interval.through,
-    stated as number[],
-    held.baseline,
     version,
-  ];
-  const gone = await tx.unsafe<{ item: string }[]>(
-    `DELETE FROM conditions.peer_member d
-      WHERE d.ctid = ANY(ARRAY(SELECT m.ctid FROM conditions.peer_member m
-                                WHERE ${unstated} LIMIT ${MAX_DROPPED}))
-      RETURNING d.item::text AS item`,
-    params,
+    rows.map((row) => row.position),
   );
-  if (gone.length === MAX_DROPPED) {
-    await tx.unsafe(
-      `UPDATE conditions.peer_member m SET baseline = 0 WHERE m.baseline <> 0 AND ${unstated}`,
-      params,
-    );
-  }
-  return gone.map((row) => Number(row.item));
-}
-
-/**
- * Takes out what was received at a version after the base and is not stated
- * again: a record that still stood would have been, as changed since the base.
- */
-async function leaveRestated(
-  tx: Tx,
-  held: HeldGrant,
-  interval: Interval,
-  stated: readonly number[],
-  base: number,
-  version: number,
-): Promise<number[]> {
-  const gone = await tx.unsafe<{ item: string }[]>(
-    `DELETE FROM conditions.peer_member m
-      WHERE m.grant_ref = $1 AND m.class = $2 AND m.position > $3 AND m.position <= $4
-        AND m.position <> ALL($5::bigint[])
-        AND ${bodyVersion(interval.class)} > $6 AND ${bodyVersion(interval.class)} <= $7
-      RETURNING m.item::text AS item`,
-    [held.ref, interval.class, interval.after, interval.through, stated as number[], base, version],
-  );
-  return gone.map((row) => Number(row.item));
 }
 
 /** Moves the deadlines of records held; returns the positions of those that are not. */
@@ -670,19 +682,21 @@ async function renew(
   renewals: NonNullable<Interval["renewals"]>,
   version: number,
 ): Promise<number[]> {
-  const absent: number[] = [];
-  for (const { expiresAt, at } of renewals) {
-    const rows = await tx<{ position: string }[]>`
-      UPDATE conditions.peer_member m
-         SET expires_at = ${expiresAt}, renewed_version = ${version}
-       WHERE grant_ref = ${held.ref} AND class = ${cls} AND baseline = ${held.baseline}
-         AND position = ANY(${at}::bigint[])
-         AND body_version = ${tx.unsafe(bodyVersion(cls))} AND body_version <= ${version}
-      RETURNING position::text AS position`;
-    const found = new Set(rows.map((row) => Number(row.position)));
-    absent.push(...at.filter((position) => !found.has(position)));
-  }
-  return absent;
+  if (!renewals.length) return [];
+  const positions = renewals.flatMap(({ expiresAt, at }) =>
+    at.map((position) => ({ position, expires_at: expiresAt })),
+  );
+  const rows = await tx<{ position: number }[]>`
+    UPDATE conditions.peer_member m
+       SET expires_at = r.expires_at, renewed_version = ${version}
+      FROM jsonb_to_recordset(${JSON.stringify(positions)}::text::jsonb)
+        AS r(position bigint, expires_at timestamptz)
+     WHERE m.grant_ref = ${held.ref} AND m.class = ${cls} AND m.baseline = ${held.baseline}
+       AND m.position = r.position AND m.body_version = ${tx.unsafe(bodyVersion(cls))}
+       AND m.body_version <= ${version}
+    RETURNING m.position::float8 AS position`;
+  const found = new Set(rows.map((row) => row.position));
+  return positions.flatMap(({ position }) => (found.has(position) ? [] : [position]));
 }
 
 export type EventsLanded =

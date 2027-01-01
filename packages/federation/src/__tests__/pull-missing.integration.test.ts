@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CurrentPage, MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
+import { readOutbox, wirePage } from "../outbox.js";
 import { PAGE_BUDGET } from "../publish/index.js";
+import { landPushedPage } from "../receive/index.js";
 import {
   A,
   B,
@@ -113,6 +115,108 @@ describe("records renewed that the subscriber never had", () => {
     );
   });
 
+  it("ends a held record when a shorter renewal has already lapsed", async () => {
+    await poll(a, EVENTS, clock.now, { situations: lapsing(1, 100) });
+    await exchange.ask([closures]);
+    await exchange.round();
+    expect(await state()).toMatchObject({ shown: 1 });
+    clock.advance(60);
+    const short = closure("c0", START, {
+      lon: 4,
+      description: text(100),
+      expiresAt: new Date(Date.parse(clock.now) + 60_000).toISOString(),
+    });
+    await poll(a, EVENTS, clock.now, { situations: [short] });
+    clock.advance(61);
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((page) => page.intervals.flatMap((i) => i.ends ?? []))).toHaveLength(1);
+    expect(await state()).toMatchObject({ shown: 0, missing: 0 });
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
+  it("settles a renewed position when it lapses before the named fetch, then takes a new renewal", async () => {
+    await renewedAfterLapse(1, 100);
+    await exchange.walk(EVENTS);
+    expect(await state()).toMatchObject({ missing: 1 });
+    clock.advance(601);
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages[0]?.gone).toHaveLength(1);
+    expect(await state()).toMatchObject({ shown: 0, missing: 0 });
+    expect((await exchange.check()).due).toEqual([]);
+    await poll(a, EVENTS, clock.now, { situations: lapsing(1, 100) });
+    await exchange.round();
+    await exchange.round();
+    expect(await state()).toMatchObject({ shown: 1, missing: 0 });
+  });
+
+  it("prefers an exact named absence to a coarse renewal on that same cut", async () => {
+    await renewedAfterLapse(2, 100);
+    await exchange.walk(EVENTS);
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    const page = answer.value;
+    const [gone, present] = page.bodies!;
+    expect(page.intervals.flatMap((i) => i.renewals ?? []).flatMap((g) => g.at)).toContain(
+      gone!.at,
+    );
+    const exact = { ...page, bodies: [present!], gone: [{ class: gone!.class, at: gone!.at }] };
+    expect(await exchange.land(held, request, exact)).toMatchObject({
+      status: "landed",
+      done: true,
+    });
+    expect(await state()).toMatchObject({ shown: 1, missing: 0 });
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
+  it("does not request a delayed named body again after a newer cancellation arrived", async () => {
+    await renewedAfterLapse(1, 100);
+    await exchange.walk(EVENTS);
+    const { held, request, answer } = await exchange.fetchPage(EVENTS);
+    if (!answer.ok) throw new Error("refused");
+    expect(answer.value.bodies).toHaveLength(1);
+    const { highWaterMark: after } = await readOutbox(a.sql, { now: clock.now });
+    await poll(a, EVENTS, clock.advance(60), { situations: [] });
+    const removed = wirePage(await readOutbox(a.sql, { after, now: clock.now }));
+    expect(removed.orderedItems).toMatchObject([{ operation: "delete" }]);
+    await landPushedPage(exchange.receiver, A, removed);
+    expect(await exchange.land(held, request, answer.value)).toMatchObject({
+      status: "landed",
+      done: true,
+    });
+    expect(await state()).toMatchObject({ shown: 0, missing: 0 });
+    await exchange.round();
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
+  it("does not renew a line whose bounds alone intersect the selected area", async () => {
+    const trail = () =>
+      closure("around", START, {
+        location: {
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [4, 52],
+              [4, 53],
+              [6, 53],
+            ],
+          },
+          extent: "linear",
+          geometryOrigin: "source",
+          fuzziness: "exact",
+        },
+        expiresAt: new Date(Date.parse(clock.now) + 600_000).toISOString(),
+      });
+    await poll(a, EVENTS, clock.now, { situations: [trail()] });
+    await exchange.ask([{ ...closures, area: [4.7, 52.2, 5.1, 52.5] }]);
+    await exchange.round();
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, { situations: [trail()] });
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((p) => p.intervals.flatMap((i) => i.renewals ?? []))).toEqual([]);
+    expect(await state()).toMatchObject({ shown: 0, missing: 0 });
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
   it("are dropped only once the publisher says they are gone", async () => {
     await renewedAfterLapse(3, 100);
     await exchange.walk(EVENTS);
@@ -131,6 +235,12 @@ describe("records renewed that the subscriber never had", () => {
     if (!answer.ok) throw new Error("refused");
     const { bodies = [], ...page } = answer.value;
     expect(bodies).toHaveLength(3);
+    const wrong = { ...bodies[0]!, version: page.version + 1 };
+    expect(await exchange.land(held, request, { ...page, bodies: [wrong] })).toMatchObject({
+      status: "malformed",
+    });
+    expect(await exchange.grant(EVENTS)).toEqual(held);
+    expect(await state()).toMatchObject({ shown: 0, missing: 3 });
     expect(await exchange.land(held, request, CurrentPage.parse({ ...page, gone: [] }))).toEqual({
       status: "malformed",
       reason: "the page says nothing of the records asked for by name",

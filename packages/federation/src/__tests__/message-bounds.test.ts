@@ -169,7 +169,7 @@ const LARGEST: Record<ContractMessage, object> = {
     page: MOST,
     base: TOKEN,
     next: TOKEN,
-    bodies: times(MAX_NAMED_BODIES, place),
+    bodies: times(MAX_NAMED_BODIES, place).map((entry, i) => ({ ...entry, at: MOST - i })),
   },
   CurrentPage: {
     ...answered("CurrentPage"),

@@ -215,6 +215,52 @@ describe("a state that does not change", () => {
 });
 
 describe("the end a poll gives what it carries", () => {
+  it.each(["page", "check"])(
+    "keeps the shortest %s evidence through restart until the overlap covers the change",
+    async (via) => {
+      const budget = { ...PAGE_BUDGET, items: 1 };
+      const next = async () => {
+        const { held, request, answer } = await exchange.fetchPage(PARKING, budget);
+        if (!answer.ok) throw new Error("refused");
+        expect(await exchange.land(held, request, answer.value)).toMatchObject({
+          status: "landed",
+        });
+        return answer.value;
+      };
+      await accepted(parks(3), { cadenceSec: 3600 });
+      await exchange.ask([parking]);
+      const first = await next();
+      const changed = (value: number) => [spaces("p0", value, START), ...parks(3).slice(1)];
+      clock.advance(120);
+      await accepted(changed(7));
+      const short =
+        via === "page"
+          ? (await next()).evidence
+          : (await exchange.check()).answer.results[0]?.evidence;
+      expect(short?.readingsUntil).toBe(later(1800));
+      // The short limit passes. A later poll changes a reading behind the scan.
+      clock.advance(1801);
+      await accepted(changed(9), { cadenceSec: 3600 });
+      exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+      const final = (await exchange.walk(PARKING, { budget })).pages.at(-1)!;
+      expect(final.version).toBeGreaterThan(first.startVersion);
+      if (via === "page") expect(final.evidence?.readingsUntil).toBe(short?.readingsUntil);
+      expect(await states(b, clock.now)).toEqual([]);
+      expect(await b.sql`SELECT readings_until FROM conditions.peer_grant`).toEqual([
+        { readings_until: new Date(short!.readingsUntil) },
+      ]);
+      const held = await exchange.grant(PARKING);
+      expect(held.base_version).toBe(first.startVersion);
+      expect(held.walk).toMatchObject({ page: 1, base: final.done!.base, overlap: true });
+      await exchange.walk(PARKING);
+      expect(await states(b, clock.now)).toEqual(await states(a, clock.now));
+      expect(
+        await b.sql`SELECT value_num FROM conditions.peer_reading ORDER BY value_num DESC LIMIT 1`,
+      ).toEqual([{ value_num: 9 }]);
+      expect((await exchange.check()).due).toEqual([]);
+    },
+  );
+
   it("is taken at once when it comes earlier, a page into a walk that began before", async () => {
     await accepted(parks(2), { cadenceSec: 3600 });
     await exchange.ask([parking]);

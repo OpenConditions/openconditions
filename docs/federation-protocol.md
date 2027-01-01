@@ -289,7 +289,9 @@ Apply each answer and the progress it makes in one transaction. In that transact
 
 ### Checks
 
-Send the `base` and the control and event positions of each grant. Name each grant once. Before acting on the reply, check that it answers every requested grant exactly once and contains no other grant. Leave `base` out while the grant has missing positions or a walk is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
+Name each grant once. Send its control and event positions and its `base`. Omit the base during a walk, while positions are missing or while a push newer than the base awaits reconciliation. Before accepting `unchanged`, verify that no newer push arrived while the check was in flight. If one did, read the changes from your last proven base before accepting a new base or extending any deadline.
+
+Require exactly one result per requested grant. If a result is missing, repeated or for another grant, reject the entire answer before recording its history, applying any result or scheduling the next check.
 
 | `status`    | Meaning and what to do                                                                                                                                                                                             |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -318,8 +320,9 @@ A record ends at the earliest of its own deadline, its instant in this table and
 
 Take evidence over by how much of your state it covers.
 
-- An `unchanged` check, and the last page of a walk, cover everything you hold. Their evidence takes the place of yours, even if its instants are earlier. Null means that the source is never polled, and nothing lapses for want of a poll then.
-- A `changed` check, and every other page, cover only part. Keep the earlier of each pair of instants, at once. Never extend anything by them.
+- An `unchanged` check that still covers everything you hold replaces your evidence. Null means the source is never polled and nothing lapses for want of a poll.
+- Apply shorter limits from a `changed` check or an unfinished walk immediately. During a walk, keep the earliest limit for each class across every page and intervening check, even after that limit passes. Save these limits with the walk so a restart preserves them.
+- Once the walk is complete and no bodies are missing, replace your evidence with those accumulated limits. Only a later check or walk that covers the changes can extend them.
 
 A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
 
@@ -333,7 +336,8 @@ Refuse a page as an error of the publisher unless all of these hold.
 - `baseVersion` is the version of the base you sent on page 1, or null if you sent none. `startVersion` is the same on every page of a walk, not lower than `baseVersion` and not higher than `version`.
 - It carries either `next` or `done`.
 - `intervals` go through the classes of the selection in the order `feature`, `situation`, `observation`, `offer`, and leave none out. In each class the first one has `after` 0 and every further one begins where the one before ended, across pages too. An interval can be empty.
-- Each item lies after `after` and not after `through`, in rising order, at a version not higher than the page's.
+- Every position in `items`, `ends` and all `renewals` lies strictly after `after` and at or before `through`. Each position occurs only once across these fields. Items appear in increasing position order.
+- Every record in `items` or `bodies` has a version at or below the page's `version`.
 - `changes` appear only in a walk with a base.
 - With `done`, every class of the selection has been read.
 
@@ -354,15 +358,17 @@ A record past its own deadline isn't stated, and its source can renew it later. 
 | `gone`     | It isn't in the grant any more, under any of the rules a walk goes by. Drop it.                              |
 | `withheld` | It stands, but is larger than a page can be. Drop what you hold of it, since you can't have it as it is now. |
 
-Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
+Name each position once. Reject unsolicited `bodies` or `gone` entries and repeated answers. A `gone` answer settles that position even if a renewal at the same source version also names it. A later version can renew it again.
+
+Ask again for a position in none of these fields. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
 
 If a current page contains a record you must refuse or the publisher withholds, stop the walk. Hide that grant until a complete read succeeds. A later page cannot fill a hole in an earlier one. While requested bodies are missing, keep the last proven base and don't extend its deadlines or switch origins.
 
-A complete walk finishes with `done`. What you hold then is the source as of `startVersion`, so keep that version with `done.base` and forget the ends up to it. Changes made while the walk ran come with the next one. `done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+A complete walk finishes with `done`. What you hold then is the source as of `startVersion`, so keep that version with `done.base` and forget the ends up to it. If the last page's `version` exceeds `startVersion`, immediately request changes from `done.base` to cover anything that changed behind the walk. `done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
 
 The reference subscriber starts a full read when it lacks more than 2,000 bodies.
 
-The publisher examines at most 8192 rows, states at most 2000 records and says at most 900,000 bytes about rows on a page, every position counted. It ends a page after two seconds.
+The publisher examines at most 8192 rows, states at most 2000 records and says at most 900,000 bytes about rows on a page, including named answers. If the next record fits a fresh page but would exceed the remaining budget, resume at that record on the next page. The publisher ends a page after two seconds.
 
 ### Events
 
