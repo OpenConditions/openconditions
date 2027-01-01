@@ -122,14 +122,15 @@ async function pruneSeries(tx: Tx, rows: Candidate[], opts: Options) {
       AND NOT EXISTS (SELECT FROM conditions.observation_rollup_daily d WHERE d.series_id=l.series_id)
       AND NOT EXISTS (SELECT FROM conditions.sensor_baseline b WHERE b.subject_key=l.subject_key)`;
   if (!expired.length) return 0;
-  // Check these unindexed arrays once per batch, never once per candidate.
+  // Join one bounded set of candidates to each stream of references. Testing
+  // array overlap with a whole batch would search up to 5,000 ids per segment.
   const candidates = expired.map((r) => r.id);
   const references = await tx<{ id: string }[]>`
     SELECT DISTINCT id::text FROM (
-      SELECT unnest(speed_sites) AS id FROM conditions.segment_speed WHERE speed_sites && ${candidates}::bigint[]
-      UNION ALL SELECT unnest(speed_sites) FROM conditions.segment_observation WHERE speed_sites && ${candidates}::bigint[]
-      UNION ALL SELECT series_id FROM conditions.travel_time_speed WHERE series_id=ANY(${candidates}::bigint[])
-    ) used WHERE id=ANY(${candidates}::bigint[])`;
+      SELECT unnest(speed_sites) AS id FROM conditions.segment_speed
+      UNION ALL SELECT unnest(speed_sites) FROM conditions.segment_observation
+      UNION ALL SELECT series_id FROM conditions.travel_time_speed
+    ) used JOIN unnest(${candidates}::bigint[]) candidates(id) USING(id)`;
   const used = new Set(references.map((r) => r.id));
   const removable = expired.filter((r) => !used.has(r.id));
   const bySource = new Map<string, { keys: string[]; ended: boolean }>();

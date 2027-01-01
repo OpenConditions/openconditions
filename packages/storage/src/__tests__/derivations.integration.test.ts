@@ -3,6 +3,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eraseRecord } from "../erase.js";
 import { type LeftOutRecords, removeLeftOut } from "../left-out.js";
+import { pruneObservationMetadata } from "../observation-cleanup.js";
 import { ensureObservationPartitions, retentionClasses } from "../observation-partitions.js";
 import { rollupObservations } from "../observation-rollup.js";
 import { openSourcePublication } from "../publication.js";
@@ -31,7 +32,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.observation_latest, conditions.observation_descriptor, conditions.observation, conditions.feature,
+  await sql`TRUNCATE conditions.observation_latest, conditions.contributor_receipt, conditions.observation_descriptor, conditions.observation, conditions.feature,
     conditions.observation_rollup_progress, conditions.federation_tombstone CASCADE`;
   const speed = (at: string) =>
     observationDraft(
@@ -94,14 +95,21 @@ const leaveOut = (left: Partial<LeftOutRecords>) => () =>
 
 describe("a summary under way while what it read is removed", () => {
   it.each([
-    ["the history an operator leaves out", leaveOut({ history: true })],
-    ["the readings an operator leaves out", leaveOut({ properties: new Set(["traffic.speed"]) })],
-    ["the erasure of its site", () => eraseRecord(sql, { class: "feature", id: SITE }, writing)],
-  ])("does not survive %s", async (_what, remove) => {
+    ["the history an operator leaves out", leaveOut({ history: true }), 1],
+    [
+      "the readings an operator leaves out",
+      leaveOut({ properties: new Set(["traffic.speed"]) }),
+      0,
+    ],
+    ["the erasure of its site", () => eraseRecord(sql, { class: "feature", id: SITE }, writing), 0],
+  ])("does not survive %s", async (_what, remove, expected) => {
     await removedMeanwhile(remove);
     for (const table of ["observation", "observation_descriptor", "observation_rollup_hourly"]) {
       expect(await sql`SELECT 1 FROM ${sql(`conditions.${table}`)}`, table).toHaveLength(0);
     }
+    await pruneObservationMetadata(sql, { now: NOW, historyDays: 7 });
+    // An operator who discards history alone still needs the latest credit.
+    expect(await sql`SELECT id FROM conditions.contributor_receipt`).toHaveLength(expected);
   });
 });
 
