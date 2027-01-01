@@ -132,9 +132,9 @@ For other products, use [`/features`](api.md#find-facilities-and-readings) for s
 
 ## On-demand feeds
 
-Bulk polls contact the provider on a schedule. An `on_demand` feed can send a provider the grid cells covering a reader's area, along with configured credentials. The provider can infer the approximate area of interest and sees the address of the requesting server. Only [approved](#approve-feeds) on-demand feeds are contacted, whoever asks. The operator token widens which stored records a reader sees. It does not approve a feed. The review shows the size of the cell sent to the provider.
+Bulk polls contact the provider on a schedule. An `on_demand` feed can send a provider the grid cells covering a search area, along with configured credentials. The provider can infer the approximate area of interest and sees the address of the requesting server. The [approval preview](#approve-feeds) shows the cell size. A provider may receive an area larger than the search box.
 
-JSON reads of `/features`, `/observations/latest` and `/offers` can refresh stale cells when you supply `bbox` and a matching kind, property or domain. A `source` filter narrows the selection. Public requests skip restricted sources, including the built-in OpenStreetMap feeds. A single feature lookup can also refresh an expired record or cluster member. GeoJSON, JSON-LD and past collection reads use stored data.
+Approving a feed lets an operator request an [interactive lookup](api.md#when-a-read-contacts-a-publisher). Reads use stored data by default. To refresh stale cells, a trusted client must send the operator token, `acquisition=interactive` and a list of permitted feed IDs in `acquireSource` for this search. Ask the user before sharing the area. A `source` filter alone only selects results. Public requests always use stored data.
 
 Check `coverage.sources` when present. `action` names what would help, such as a `smaller_area` or to `wait`. `too_many_cells` means the request was too wide to fetch every cell for that feed. Zoom in. For `limited`, wait for the quota to recover, for `retryAfterSec` seconds if it is given. The limit can be the provider's, or the [share of one caller or of the instance](configuration.md#http-access). A `deadline` can mean a fetch is still running. For `failed`, check the ingest log. `unavailable` means this server may not contact the provider now, for example while another ingest process holds the primary role or the instance has no room. `capped` means the provider cut its answer, and `partial` that some of its records could not be used. The API can return stored results with `coverage.partial: true` in all these cases. A source with `missing_configuration` stays listed but does not by itself mark the read partial.
 
@@ -142,6 +142,8 @@ For example, Tankerkönig supplies German fuel prices under restricted terms. On
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${OPENCONDITIONS_OPERATOR_TOKEN:?Set the operator token}" \
-  'http://127.0.0.1:4100/observations/latest?source=de-tankerkoenig-fuel&property=fuel.price&bbox=13.39,52.51,13.41,52.53&limit=1' |
+  'http://127.0.0.1:4100/observations/latest?acquisition=interactive&acquireSource=de-tankerkoenig-fuel&source=de-tankerkoenig-fuel&property=fuel.price&bbox=13.39,52.51,13.41,52.53&limit=1' |
   jq '{coverage, records}'
 ```
+
+Look for `de-tankerkoenig-fuel` in `coverage.sources`. When `complete` is true the server has a current answer, which may come from storage or contain no matching prices. If the entry is missing, check the operator scope in `/sources`, the feed approval and the query parameters.

@@ -35,7 +35,7 @@ Every pair across two clusters must link before `canonicalClusters` combines the
 
 ### Access modes
 
-A bulk source publishes on a schedule. An on-demand record carries `freshness.expiresAt` and stays out of revision history, observation history, federation and the public archive. The server may fetch its area again on a later [read](api.md#when-a-read-contacts-a-publisher).
+A bulk source publishes on a schedule. An on-demand record carries `freshness.expiresAt` and stays out of revision history, observation history, federation and the public archive. An [interactive operator search](api.md#when-a-read-contacts-a-publisher) can refresh its area.
 
 ## Roads
 

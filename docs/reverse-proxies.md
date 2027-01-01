@@ -36,7 +36,7 @@ The contributions API uses the resolved client address for direct enrollments an
 
 Every service counts an IPv6 client by its /64 network, since one host can usually use any address in it.
 
-OpenMapX’s API reads with the [operator token](configuration.md#http-access), which has no limit, and sends no user address. If OpenMapX’s own proxy also publishes ingest to clients, set `TRUST_PROXY_CIDRS` to that proxy’s address. Name a whole container network only if nothing but the proxy can connect from it.
+OpenMapX’s API reads local data with the [operator token](configuration.md#http-access) and sends no user address. The token bypasses the public HTTP allowance. Clients making interactive searches from one server still share its publisher request budget. If OpenMapX’s own proxy also publishes ingest to clients, set `TRUST_PROXY_CIDRS` to that proxy’s address. Name a whole container network only if nothing but the proxy can connect from it.
 
 ## What each service trusts
 

@@ -106,7 +106,14 @@ For latest readings and grids, `minConfidence=nominal` excludes readings explici
 
 ### When a read contacts a publisher
 
-For `/features`, `/offers` and `/observations/latest`, a bounding box plus a matching kind, property or domain can trigger [on-demand reads](feeds.md). A lookup of an expired feature can also refresh its area. A provider can learn the area requested. Public reads skip restricted sources.
+Reads use stored data by default, even with an [operator token](configuration.md#http-access). Public requests, ordinary routing, history, exports and `HEAD` requests always use stored data. For a local-only search, use a local server and send `acquisition=stored` on the four JSON routes below. A remote server still sees your query.
+
+An interactive search can disclose the surrounding area to a publisher. Only a trusted client with operator access and the user's permission for this search should send `acquisition=interactive` and `acquireSource` together. Give the exact IDs of the [approved feeds](feeds.md#on-demand-feeds) the client may contact, separated by commas. An absent or empty list permits none. There are no wildcard matches.
+
+- For `GET /features`, `GET /offers` and `GET /observations/latest`, supply a `bbox` and a matching kind, property or domain. A `cursor`, `at` or `since` always selects stored data. An `origin` filter must include `feed` for a lookup.
+- For `GET /features/{id}`, a lookup can refresh an expired feature at its stored position. A canonical ID can refresh expired members from the named feeds within one search budget. A member ID asks about that member alone. An explicit `at` disables the lookup. If the feature is still unavailable, check for `coverage` on the 404 response.
+
+Use `source` to filter collection results. It can narrow which publishers a search contacts, but grants no permission. Conversely, `acquireSource` leaves stored results from other sources visible under the usual access rules. Only participating sources appear in `coverage`.
 
 Check the response's `coverage.sources` when present. `action` says what would help: ask for a `smaller_area`, `wait`, `retry` or have the `operator` set up the source. With `wait`, `retryAfterSec` gives the seconds if they are known. Without an `action`, nothing a reader can do helps. `deadline` means the request stopped waiting and a later read may see fresh data. For `too_many_cells` shrink the box. For `limited` try later. `unavailable` means this server may not contact the provider at the moment. `capped` and `partial` describe the stored answer itself, so repeating the request does not help. `missing_configuration` needs operator action and can appear even when `coverage.partial` is false.
 
@@ -144,4 +151,4 @@ A use of data can be withdrawn at any time, for instance when a publisher change
 
 A client has an allowance of 120 by default, which refills over 60 seconds. Most requests take 1 of it. Folding with `dedupe=1` takes 4 more. Coverage, road conditions, a complete TraFF or CIFS feed and opening a stream take 5, the speed lists 10 and the weekly profiles 20. Each full 2 MiB of an answer takes 1 more, if need be from what is still to refill.
 
-The server works on a few requests of one client at a time and lets up to 24 wait. An answer has to be taken in within 30 seconds plus one second for each 32 KiB, or its connection is closed. Clients are counted by IPv4 address or IPv6 /64 network. The operator token has no allowance. The size limits depend on the server's memory. [The code](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/api/bounds.ts) lists the bound of every route.
+The server works on a few requests of one client at a time and lets up to 24 wait. An answer has to be taken in within 30 seconds plus one second for each 32 KiB, or its connection is closed. Clients are counted by IPv4 address or IPv6 /64 network. The operator token bypasses this public allowance. [Interactive searches](configuration.md#http-access) still have separate limits on requests to publishers. The size limits depend on the server's memory. [The code](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/api/bounds.ts) lists the bound of every route.
