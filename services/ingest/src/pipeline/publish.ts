@@ -373,7 +373,7 @@ const refusedIn = ({ rejected, observations }: WriteSummary): number =>
 
 /** How many records of an answer are stored now as it states them, and how many could not be. */
 interface Taken {
-  cls: "situation" | "feature" | "observation";
+  cls: "situation" | "feature" | "offer" | "observation";
   accepted: number;
   refused: number;
 }
@@ -387,18 +387,27 @@ function takenOf(cls: Taken["cls"], drafts: readonly RecordDraft[], summary: Wri
   return { cls, refused, accepted: Math.max(0, stated - refused) };
 }
 
+/** Why nothing holds that an answer says of a class, where not one record of it could be stored. */
+function refusedWhole({ cls, accepted, refused }: Taken, summary: WriteSummary) {
+  // A reading too late for its history may still be its series' latest.
+  const stored = accepted > 0 || (cls === "observation" && summary.observations.latest > 0);
+  if (stored || refused === 0) return undefined;
+  const why = summary.rejected.find((r) => r.class === cls)?.issues[0]?.message;
+  return `every ${cls} of the answer was refused (${refused})${why === undefined ? "" : `: ${why}`}`;
+}
+
 /** Closes it with its attempt, a session's with the state it came to. */
 async function closePublication(
   tx: postgres.TransactionSql,
   input: PublicationInput,
   terminal: AttemptTerminal,
   summary: WriteSummary,
-  { cls, accepted: taken, refused }: Taken,
+  taken: Taken,
   completeWindow = false,
 ): Promise<void> {
   const { session, poll, statesConfirmed, incompleteAcquisition } = input;
   const accepted = acceptsReadings(input, summary);
-  terminal.accepted = taken;
+  terminal.accepted = taken.accepted;
   await session?.commit(tx);
   await spentBy(poll.permit).storage?.finish(
     tx,
@@ -410,16 +419,10 @@ async function closePublication(
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
-  // An answer of which not one record could be stored confirms nothing. A reading
-  // too late for its history may still be its series' latest, and changes may all
-  // be of the few places whose states cannot be stored.
-  const stored = taken > 0 || (cls === "observation" && summary.observations.latest > 0);
-  if (!stored && refused > 0 && input.changesCovered === undefined) {
-    const why = summary.rejected.find((r) => r.class === cls)?.issues[0]?.message;
-    throw new Error(
-      `every ${cls} of the answer was refused (${refused})${why === undefined ? "" : `: ${why}`}`,
-    );
-  }
+  // An answer of which not one record could be stored confirms nothing. Changes may
+  // all be of the few places whose states cannot be stored.
+  const refusal = input.changesCovered === undefined ? refusedWhole(taken, summary) : undefined;
+  if (refusal !== undefined) throw new Error(refusal);
   if (accepted && poll.replacements?.length) {
     terminal.acceptedPolls = poll.replacements;
   }
@@ -1050,14 +1053,26 @@ export async function publishFeatures(
       rejected: input.rejected + refusedIn(summary),
     };
     const outcome = publicationOutcome(input, summary, output.features.length === 0);
+    // The sites stand all the same, and confirm no state or price beside them.
+    const states =
+      input.changesCovered === undefined
+        ? refusedWhole(takenOf("observation", output.observations, summary), summary)
+        : undefined;
+    const prices = refusedWhole(takenOf("offer", output.offers, summary), summary);
+    const { answered } = input.poll;
+    const said: PublicationInput = {
+      ...input,
+      ...(states ? { statesConfirmed: false } : {}),
+      ...(prices ? { poll: { ...input.poll, answered: { ...answered, offers: null } } } : {}),
+    };
     const terminal = await recordPublication(
       tx,
       src,
-      input,
+      said,
       counts,
       outcome,
       { records: true, offers: kept === undefined },
-      conflicts.length > 0 ? describeConflicts(conflicts) : input.warning,
+      conflicts.length > 0 ? describeConflicts(conflicts) : (input.warning ?? states ?? prices),
     );
     if (output.publication?.sourcePublishedAt !== undefined) {
       await tx`UPDATE conditions.source_status
@@ -1065,7 +1080,7 @@ export async function publishFeatures(
         WHERE source = ${src.id}`;
     }
     const taken = takenOf("feature", output.features, summary);
-    await closePublication(tx, input, terminal, summary, taken);
+    await closePublication(tx, said, terminal, summary, taken);
     return { summary, counts, outcome };
   });
   return withCache(cache, published);

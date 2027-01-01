@@ -9,7 +9,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { publishFlows, publishReadings } from "../pipeline/publish.js";
+import { publishFeatures, publishFlows, publishReadings } from "../pipeline/publish.js";
 import { pollOf, recordPoll } from "./helpers/authority.js";
 
 const source = { id: "nl-ndw-flow", freshnessWindowSec: 300 };
@@ -276,6 +276,69 @@ describe("publishReadings", () => {
     expect(
       await sql`SELECT outcome, published FROM conditions.source_poll_attempt WHERE id = ${poll.id}`,
     ).toEqual([{ outcome: "running", published: false }]);
+  });
+});
+
+describe("sites that came with what nobody can store", () => {
+  /** One answer of a single endpoint, which speaks for everything the source has. */
+  const publishSites = async (
+    at: string,
+    { observations = [], offers = [] }: { observations?: RecordDraft[]; offers?: RecordDraft[] },
+  ) => {
+    const poll = await pollOf(sql, source, at);
+    const main = { main: true };
+    const { outcome } = await publishFeatures(sql, source, {
+      output: { features: [feature("s1")], observations, offers },
+      whole: { features: true, offers: false, states: false },
+      rejected: 0,
+      poll: { ...poll, answered: { records: main, offers: main } },
+      now: at,
+      model,
+      durationMs: 25,
+    });
+    const [until] = await sql<{ readings: Date; offers: Date; records: Date }[]>`
+      SELECT readings_until AS readings, offers_until AS offers, records_until AS records
+        FROM conditions.source_evidence WHERE source = ${source.id}`;
+    return { outcome, until: until!, error: (await status())?.["last_error"] };
+  };
+  const unreadable = (at: string): RecordDraft => ({
+    ...reading(70, at),
+    result: { type: "quantity", value: 70, unit: "furlong" },
+  });
+  const price = {
+    class: "offer",
+    id: `oc:offer:${source.id}:p1`,
+    provenance: { ...provenance, recordId: "p1" },
+  };
+
+  it("keep their own part, and confirm neither states nor prices", async () => {
+    const first = await publishSites(T1, { observations: [reading(60, T1)] });
+    expect(first).toMatchObject({ outcome: "changed", error: null });
+    const states = await publishSites(T2, { observations: [unreadable(T2)] });
+    expect(states).toMatchObject({
+      outcome: "changed",
+      error: expect.stringMatching(/^every observation of the answer was refused \(1\)/),
+    });
+    expect(states.until.records.getTime()).toBeGreaterThan(first.until.records.getTime());
+    expect(states.until.readings).toEqual(first.until.readings);
+    const prices = await publishSites(T3, {
+      observations: [reading(61, T3)],
+      offers: [price],
+    });
+    expect(prices.error).toMatch(/^every offer of the answer was refused \(1\)/);
+    expect(prices.until.offers).toEqual(states.until.offers);
+    expect(prices.until.records.getTime()).toBeGreaterThan(states.until.records.getTime());
+    expect(prices.until.readings.getTime()).toBeGreaterThan(first.until.readings.getTime());
+  });
+
+  it("confirm both where one of several can be stored", async () => {
+    const other = unreadable(T2);
+    const { until } = await publishSites(T1, { observations: [reading(60, T1)] });
+    const mixed = await publishSites(T2, {
+      observations: [reading(65, T2), { ...other, id: `${String(other["id"])}x` }],
+    });
+    expect(mixed.error).toBeNull();
+    expect(mixed.until.readings.getTime()).toBeGreaterThan(until.readings.getTime());
   });
 });
 

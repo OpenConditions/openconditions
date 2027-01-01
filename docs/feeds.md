@@ -167,7 +167,7 @@ curl -fsS -H "Authorization: Bearer ${OPENCONDITIONS_OPERATOR_TOKEN:?Set the ope
   .selection, (.feeds[] | select(.acquisition == "review_required") | {id, review})'
 ```
 
-An incident list can be empty after a successful poll. A network check can confirm an unchanged publication, and a previous result can remain available during a failure. Compare `lastAttemptAt` with `cadenceSec`. `lastSkipped` and `lastRejected` count records nobody could use. They don't make the rest of an answer stale, but a poll without a single usable record fails. For missing attempts, rejected records or errors, [diagnose the feed](troubleshooting.md#the-server-is-healthy-but-the-map-is-empty).
+An incident list can be empty after a successful poll. A network check can confirm an unchanged publication, and a previous result can remain available during a failure. Compare `lastAttemptAt` with `cadenceSec`. `lastSkipped` and `lastRejected` count records nobody could use. They don't make the rest of an answer stale, but a poll without a single usable record fails. If sites come with states or prices of which none can be stored, the sites stay current, the states or prices expire, and the operator's view says why in `lastError`. For missing attempts, rejected records or errors, [diagnose the feed](troubleshooting.md#the-server-is-healthy-but-the-map-is-empty).
 
 For other products, use [`/features`](api.md#find-facilities-and-readings) for sites, `/observations/latest` for readings such as `fuel.price` and `/offers` for structured tariffs.
 
