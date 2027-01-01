@@ -171,10 +171,14 @@ export async function converse(a: Instance, b: Instance, clock: Clock): Promise<
         },
       ),
     );
-  const report = (...situations: [string, Rec?][]) =>
-    poll(a, EVENTS, clock.now, {
+  const report = async (...situations: [string, Rec?][]) => {
+    await poll(a, EVENTS, clock.now, {
       situations: situations.map(([local, over]) => closure(local, clock.now, over)),
     });
+    // The database dates an entry by its own clock.
+    await a.sql`UPDATE conditions.federation_outbox SET created_at = ${clock.now}
+      WHERE created_at > ${until(30 * 86_400)}`;
+  };
   const measure = (value: number, at: string) =>
     poll(a, FLOW, clock.now, {
       features: [site("s1", clock.now), site("s2", clock.now, 4.95)],

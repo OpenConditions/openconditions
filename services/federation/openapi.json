@@ -1693,14 +1693,7 @@
               "properties": {
                 "reason": {
                   "type": "string",
-                  "enum": [
-                    "retention",
-                    "window",
-                    "not_journalled",
-                    "unproven",
-                    "oversize",
-                    "restore"
-                  ]
+                  "enum": ["retention", "window", "not_journalled", "unproven", "oversize"]
                 },
                 "after": {
                   "type": "object",

@@ -772,7 +772,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:changes",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:changes",
@@ -845,7 +845,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:ends",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:ends",
@@ -918,7 +918,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:moves",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:moves",
@@ -991,7 +991,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:late",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:late",
@@ -1065,7 +1065,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:fleeting",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:fleeting",
@@ -1139,7 +1139,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:renewed",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:renewed",
@@ -1213,7 +1213,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:erased",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:03.279Z",
+            "journalledAt": "2026-10-01T10:00:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:erased",
@@ -2560,7 +2560,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:changes",
             "revision": 2,
-            "journalledAt": "2027-01-01T11:05:04.044Z",
+            "journalledAt": "2026-10-01T10:04:00.000Z",
             "operation": "update",
             "record": {
               "id": "oc:situation:nl-ndw-events:changes",
@@ -2633,7 +2633,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:new",
             "revision": 1,
-            "journalledAt": "2027-01-01T11:05:04.044Z",
+            "journalledAt": "2026-10-01T10:04:00.000Z",
             "operation": "create",
             "record": {
               "id": "oc:situation:nl-ndw-events:new",
@@ -2706,7 +2706,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:ends",
             "revision": 2,
-            "journalledAt": "2027-01-01T11:05:04.044Z",
+            "journalledAt": "2026-10-01T10:04:00.000Z",
             "operation": "delete",
             "reason": "withdrawn"
           },
@@ -2719,7 +2719,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:fleeting",
             "revision": 2,
-            "journalledAt": "2027-01-01T11:05:04.336Z",
+            "journalledAt": "2026-10-01T10:04:00.000Z",
             "operation": "delete",
             "reason": "withdrawn"
           }
@@ -3510,7 +3510,7 @@
             "class": "situation",
             "id": "oc:situation:nl-ndw-events:moves",
             "revision": 2,
-            "journalledAt": "2027-01-01T11:05:04.468Z",
+            "journalledAt": "2026-10-01T10:06:00.000Z",
             "operation": "exit"
           }
         ],

@@ -6,7 +6,7 @@ it("terminates with a positive batch limit even when the override is less than o
   const limits: number[] = [];
   const query = (parts: TemplateStringsArray, ...values: unknown[]) => {
     if (parts[0]?.includes("SELECT DISTINCT source_id")) return [{ source_id: "events" }];
-    if (!parts[0]?.includes("DELETE")) return [];
+    if (!parts[0]?.includes("DELETE FROM conditions.federation_outbox")) return [];
     if (limits.length > 1) throw new Error("pruning continued after an empty batch");
     limits.push(values.at(-1) as number);
     return limits.length === 1 ? [{ version: "1" }] : [];
