@@ -68,8 +68,16 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * every part that states readings, offers or anything else last answered.
  * Each keeps its original intervals. Null uses the accepted poll itself.
  * The Unix epoch with zero intervals marks a part no poll has yet confirmed.
- * `conditions.source_evidence` turns these into deadlines. `fresh_since`
+ * A poll that heard nothing of what is current moves the other two alone, and
+ * not the accepted poll. Endpoints of one part accepted at different polls are
+ * kept in `accepted_inputs`, each with its own completion and timing: the part is as old
+ * as the oldest of them, and its interval is the one that ends with the first
+ * to end. `conditions.source_evidence` turns these into deadlines. `fresh_since`
  * marks a return after the readings' freshness window lapsed.
+ *
+ * `records_swept_at` and `offers_swept_at` say that the sweep ended what is stored
+ * because no poll carried it any longer, which nobody has published since. An
+ * unchanged answer then confirms nothing: what it speaks of has to be written again.
  */
 export const sourceStatus = conditionsSchema.table(
   "source_status",
@@ -95,6 +103,15 @@ export const sourceStatus = conditionsSchema.table(
     acceptedCadenceSec: integer("accepted_cadence_sec"),
     acceptedSlowestCadenceSec: integer("accepted_slowest_cadence_sec"),
     acceptedFreshnessWindowSec: integer("accepted_freshness_window_sec"),
+    acceptedInputs:
+      jsonb("accepted_inputs").$type<
+        Record<
+          string,
+          Record<string, { at: string; intervalSec: number; windowSec?: number | undefined }>
+        >
+      >(),
+    recordsSweptAt: timestamp("records_swept_at", { withTimezone: true }),
+    offersSweptAt: timestamp("offers_swept_at", { withTimezone: true }),
     freshSince: timestamp("fresh_since", { withTimezone: true }),
     lastRowCount: integer("last_row_count"),
     activeEventCount: integer("active_event_count"),

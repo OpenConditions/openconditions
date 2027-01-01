@@ -66,6 +66,11 @@ export interface WriteContext extends PollRef {
   retained?: ReadonlySet<string>;
   /** A required canonical rejection aborts the entire candidate within its transaction. */
   atomicCandidate?: boolean;
+  /**
+   * An answer of an earlier poll is read again to restore what the sweep ended.
+   * It brings back no record whose own deadline has passed since.
+   */
+  reread?: boolean;
   observationRevisions?: readonly import("@openconditions/ingest-framework").ObservationRevision[];
   /**
    * The snapshot states every change-only reading its source publishes now
@@ -513,6 +518,13 @@ async function writeClass(
     if (prev === undefined ? erasures.cover(draft) : erasures.concern(draft)) {
       summary.erased++;
       continue;
+    }
+    if (ctx.reread && (prev === undefined || prev.tombstoned)) {
+      const until = expiryOf(draft);
+      if (until !== null && until <= Date.parse(ctx.now)) {
+        counts.unchanged++;
+        continue;
+      }
     }
     const result = sealRecord(ctx.registry, draft, {
       instanceId: ctx.instanceId,

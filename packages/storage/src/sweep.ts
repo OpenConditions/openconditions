@@ -96,13 +96,22 @@ const orphaned = (
      WHERE a.source = r.source_id AND a.outcome = 'running' AND ${ATTEMPT_AUTHORIZED})`;
 
 /**
+ * Holds the source's status while its records are judged. A poll renews them
+ * there, without the source's lock where its answer was unchanged: it is either
+ * seen here, or finds them swept.
+ */
+const holdStatus = (tx: postgres.TransactionSql, sourceId: string) =>
+  tx`SELECT 1 FROM conditions.source_status WHERE source = ${sourceId} FOR NO KEY UPDATE`;
+
+/**
  * Ends what should no longer be served, without losing its history:
  *  - a record whose `freshness.expiresAt` has passed is tombstoned `expired`
  *    (a crowd report's lifetime, a feed's own expiry);
  *  - a feed record that its source's polls carry no longer, as every reader
  *    takes it, is tombstoned `expired` unless the source is polling now — a
  *    still-polling source ends its records itself, by leaving them out of its
- *    snapshot;
+ *    snapshot. The source's status says so (`records_swept_at`,
+ *    `offers_swept_at`), or an unchanged answer would renew what is gone;
  *  - a record tombstoned more than `historyDays` ago is purged with its
  *    revisions, effects, components, bindings, crowd evidence and votes;
  *  - an on-demand row is deleted at expiry: it was a cache, with no history;
@@ -153,6 +162,16 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
       await tombstoneRecords(publication, sourceId, cls, ids, "expired", opts);
       if (cls === "feature") await relink(publication, sourceId, ids);
     };
+  const tombstoneOrphaned =
+    (cls: RevisionedClass) =>
+    async (publication: SourcePublication, ids: string[], sourceId: string) => {
+      await tombstone(cls)(publication, ids, sourceId);
+      const { tx } = publication;
+      await tx`
+        UPDATE conditions.source_status
+           SET ${tx(cls === "offer" ? "offers_swept_at" : "records_swept_at")} = ${opts.now}
+         WHERE source = ${sourceId}`;
+    };
   const removeSeries = (publication: SourcePublication, ids: string[], sourceId: string) =>
     removeRows(publication, sourceId, "observation_latest", ids, { ended: true });
   // A record's graph bindings, crowd evidence and votes have no foreign key
@@ -189,13 +208,15 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     where: string,
     values: Parameters<typeof perSource>[4],
     act: Parameters<typeof perSource>[5],
-    batch?: number,
-  ) => perSource(sql, busy, rows, where, values, act, batch);
+    options?: Parameters<typeof perSource>[6],
+  ) => perSource(sql, busy, rows, where, values, act, options);
   for (const cls of CLASSES) {
     const rows = { table: cls, key: "id" };
     counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
     counts.expired += await end(rows, EXPIRED, [opts.now], tombstone(cls));
-    counts.orphaned += await end(rows, orphaned(cls), params, tombstone(cls));
+    counts.orphaned += await end(rows, orphaned(cls), params, tombstoneOrphaned(cls), {
+      hold: holdStatus,
+    });
     counts.purged += await end(rows, PURGEABLE, [opts.now, opts.historyDays], removeRecords(cls));
   }
   const series = { table: "observation_latest", key: "series_id" };
@@ -205,13 +226,9 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     .filter((p) => p.transient)
     .map((p) => p.code);
   if (transient.length > 0) {
-    counts.transient = await end(
-      series,
-      TRANSIENT_EXPIRED,
-      [opts.now, transient],
-      removeSeries,
-      TRANSIENT_BATCH,
-    );
+    counts.transient = await end(series, TRANSIENT_EXPIRED, [opts.now, transient], removeSeries, {
+      batch: TRANSIENT_BATCH,
+    });
   }
   try {
     counts.crowdExpired = await expireCrowdObservations(sql, opts);
@@ -454,7 +471,8 @@ const PURGEABLE = `r.tombstoned_at < $1::timestamptz - make_interval(days => $2)
 /**
  * Runs `act` on the rows of `table` matching `where`, one publication per
  * source, on the rows that still match once the lock
- * is held — so a poll writing in between is never undone. With `batch`, a
+ * is held — so a poll writing in between is never undone. `hold` takes what
+ * else they are judged by before they are. With `batch`, a
  * source's rows are taken at most that many per transaction, until none is
  * left. A source whose lock is held past `lock_timeout` (a long publication)
  * is left to the next sweep and counted by `busy`. Returns how many rows it
@@ -467,7 +485,13 @@ async function perSource(
   where: string,
   params: readonly (string | number | readonly string[])[],
   act: (publication: SourcePublication, ids: string[], sourceId: string) => Promise<unknown>,
-  batch?: number,
+  {
+    batch,
+    hold,
+  }: {
+    batch?: number;
+    hold?: (tx: postgres.TransactionSql, sourceId: string) => Promise<unknown>;
+  } = {},
 ): Promise<number> {
   // Both tombstone states qualify. Naming the two partial index predicates lets
   // PostgreSQL combine their bitmaps or scan once on mass expiry. The explicit
@@ -489,6 +513,7 @@ async function perSource(
       try {
         taken = (await sql.begin(async (tx) => {
           const publication = await openSourcePublication(tx, [source_id]);
+          await hold?.(tx, source_id);
           const rows = await tx.unsafe<{ id: string }[]>(
             `SELECT r.${key} AS id FROM conditions.${table} r
               WHERE ${where} AND r.source_id = $${params.length + 1} ${limit}`,
