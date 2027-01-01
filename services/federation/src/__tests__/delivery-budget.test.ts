@@ -1,9 +1,21 @@
-import { generateInstanceKey, type ProductsPage } from "@openconditions/federation";
+import {
+  generateInstanceKey,
+  InMemoryNonceStore,
+  type ProductsPage,
+} from "@openconditions/federation";
+import { productionRegistry } from "@openconditions/model-registry";
+import { stubSql } from "@openconditions/test-database/openapi";
 import Fastify from "fastify";
 import type postgres from "postgres";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { PeerPull } from "../peer-pull.js";
 import { sendSigned } from "../signed-read.js";
 import { signed } from "./signed-requests.js";
+
+vi.mock("@openconditions/federation", async (original) => ({
+  ...(await original<typeof import("@openconditions/federation")>()),
+  loadPeerVersions: async () => ["0.4"],
+}));
 
 it("distinguishes a spent day from a response one byte over the full allowance", async () => {
   const app = Fastify();
@@ -67,4 +79,40 @@ it("distinguishes a spent day from a response one byte over the full allowance",
   } finally {
     await app.close();
   }
+});
+
+it("reports an impossible grant batch once and respects a later UTC reset hint", async () => {
+  let time = Date.now();
+  const now = () => new Date(time).toISOString();
+  const key = await generateInstanceKey(now());
+  const peer = {
+    instanceId: "a.example.org",
+    actorUrl: "https://a.example.org/actor",
+    trustTier: 1 as const,
+    pinnedKeys: [key.keyId],
+  };
+  const warnings: string[] = [];
+  let headers: Record<string, string> = { "Federation-Reason": "delivery-too-large" };
+  const pull = new PeerPull(
+    {
+      sql: stubSql(),
+      registry: productionRegistry(),
+      localInstanceId: "b.example.org",
+      signingKey: async () => key,
+      fetchImpl: async () => new Response(null, { status: 429, headers }),
+      nonceStore: new InMemoryNonceStore(),
+      now,
+      log: { info: () => {}, warn: (line) => warnings.push(line) },
+    },
+    [{ selection: { source: "de-events", coverage: { situation: "current" } } }],
+  );
+  expect(await pull.round(peer)).toBe(600_000);
+  time += 600_000;
+  expect(await pull.round(peer)).toBe(600_000);
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain(peer.instanceId);
+  expect(warnings[0]).toContain("peer-egress");
+  headers = { "Federation-Reason": "delivery-day-spent", "Retry-After": "17" };
+  time += 600_000;
+  expect(await pull.round(peer)).toBe(17_000);
 });

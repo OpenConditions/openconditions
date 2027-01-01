@@ -31,6 +31,7 @@ import {
   EventsPage,
   type EventsRequest,
   FEDERATION_JSON,
+  FEDERATION_REASON_HEADER,
   type GrantOutcome,
   GrantRefusal,
   GrantsAnswer,
@@ -113,11 +114,14 @@ export interface PullDeps {
 /** Local preemption consumes the page budget but implies no peer failure or pacing. */
 class Interrupted extends Error {}
 
+type DeliveryDelay = "delivery-too-large" | "delivery-day-spent";
+
 /** The peer is there and asked to be asked later. */
 class PeerPaced extends Error {
   constructor(
     message: string,
     readonly retryAfterSec: number,
+    readonly delivery?: DeliveryDelay,
   ) {
     super(message);
   }
@@ -217,7 +221,7 @@ export class PeerPull {
   #started = false;
   #suspendedUntil = 0;
   readonly #retryAt = new Map<string, number>();
-  readonly #backoff = new Map<string, { at: number; failures: number }>();
+  readonly #backoff = new Map<string, { at: number; failures: number; delivery?: DeliveryDelay }>();
   readonly #lastChecked = new Map<number, number>();
   readonly #urgent = new Set<number>();
   #flight: AbortController | undefined;
@@ -250,7 +254,7 @@ export class PeerPull {
       const peerVersions = await loadPeerVersions(sql, peer.instanceId);
       if (peerVersions === undefined) return 60_000;
       const wait = await this.#run(peer, peerVersions);
-      if (this.#backoff.size) return wait;
+      if ([...this.#backoff.values()].some((delay) => delay.failures > 0)) return wait;
       if (this.#failures > 0) log.info(`${peer.instanceId} answers again`);
       this.#failures = 0;
       if (this.#controlFailures === 0) await recordAvailability(sql, peer.instanceId, true, now());
@@ -270,7 +274,7 @@ export class PeerPull {
   }
 
   /** A failed renewal, walk or history read delays only its own next attempt. */
-  async #retryLater(peer: PeerRecord, key: string, error: unknown) {
+  async #retryLater(peer: PeerRecord, key: string, error: unknown, grant?: HeldGrant) {
     if (error instanceof Interrupted) return;
     if (
       !(
@@ -281,10 +285,20 @@ export class PeerPull {
     )
       throw error;
     const { sql, log, now } = this.deps;
-    const failures = (this.#backoff.get(key)?.failures ?? 0) + 1;
+    const previous = this.#backoff.get(key);
+    const delivery = error instanceof PeerPaced ? error.delivery : undefined;
+    const failures = delivery ? 0 : (previous?.failures ?? 0) + 1;
     const retry = error instanceof PeerFault ? 0 : error.retryAfterSec;
     const wait = retry || backoffSec(failures) * (1 + this.#random() / 4);
-    this.#backoff.set(key, { failures, at: this.#clock() + wait * 1000 });
+    this.#backoff.set(key, { failures, at: this.#clock() + wait * 1000, delivery });
+    if (delivery && previous?.delivery !== delivery) {
+      const scope = grant
+        ? `${grant.source_id} (selection ${grant.selection_hash})`
+        : "grant request";
+      const line = `${scope} from ${peer.instanceId}: ${error.message}`;
+      if (delivery === "delivery-too-large") log.warn(line);
+      else log.info(line);
+    }
     if (error instanceof PeerFault)
       await recordPeerFailure(sql, peer.instanceId, error.failure, now());
     if (error instanceof PeerUnavailable)
@@ -426,7 +440,7 @@ export class PeerPull {
       }
       if (
         this.#turns.canPrioritize &&
-        this.#urgent.size &&
+        this.#urgentReady() &&
         (await this.#workOnce(ctx, peer, held, "urgent"))
       ) {
         continue;
@@ -598,7 +612,7 @@ export class PeerPull {
       }
       await this.#schedule(ctx, current, result);
     }
-    if (this.#urgent.size && this.#flight) {
+    if (this.#urgentReady() && this.#flight) {
       // A slow history page or renewal gets at most one more round trip.
       const flight = this.#flight;
       setTimeout(() => {
@@ -682,6 +696,17 @@ export class PeerPull {
     else this.#work.delete(ref);
     this.#backoff.delete(`walk:${ref}`);
     this.#backoff.delete(`events:${ref}`);
+  }
+
+  /** A walk waiting on delivery must not interrupt a sibling or shorten its timeout. */
+  #urgentReady(): boolean {
+    if (!this.#urgent.size) return false;
+    const now = this.#clock();
+    for (const ref of this.#urgent) {
+      const delay = this.#backoff.get(`walk:${ref}`);
+      if (!delay?.delivery || delay.at <= now) return true;
+    }
+    return false;
   }
 
   #released(grant: HeldGrant) {
@@ -776,7 +801,7 @@ export class PeerPull {
           this.#backoff.delete(key);
         } catch (error) {
           if (step === "controls") throw error;
-          await this.#retryLater(peer, key, error);
+          await this.#retryLater(peer, key, error, grant);
           return true;
         }
         // An independent check may have scheduled fresh work during this request.
@@ -924,7 +949,9 @@ export class PeerPull {
     try {
       return await this.#ask(peer, type, path, schema, message, [429, 503]);
     } catch (err) {
-      if (!(err instanceof PeerPaced)) throw err;
+      // A smaller sibling can still fit. Only a page lane or rate limit
+      // holds every page back. Delivery delays go to the individual step.
+      if (!(err instanceof PeerPaced) || err.delivery) throw err;
       this.#pages.hold(this.#clock() + err.retryAfterSec * 1000);
       return undefined;
     }
@@ -953,7 +980,7 @@ export class PeerPull {
     let sent: Awaited<ReturnType<typeof signedPeerRequest>>["request"];
     const flight = new AbortController();
     if (!control) this.#flight = flight;
-    const timeout = control || this.#urgent.size > 0 ? CONTROL_TIMEOUT_MS : ANSWER_TIMEOUT_MS;
+    const timeout = control || this.#urgentReady() ? CONTROL_TIMEOUT_MS : ANSWER_TIMEOUT_MS;
     try {
       ({ response: res, request: sent } = await signedPeerRequest(
         control ? (this.deps.controlFetch ?? this.deps.fetchImpl) : this.deps.fetchImpl,
@@ -972,6 +999,23 @@ export class PeerPull {
       if (this.#flight === flight) this.#flight = undefined;
     }
     if (paced.includes(res.status)) {
+      // Transport hints only. They cannot change grant standing or advance a cursor.
+      const reason = !control && res.status === 429 && res.headers.get(FEDERATION_REASON_HEADER);
+      if (reason === "delivery-too-large") {
+        const action =
+          type === "GrantsAnswer" ? "Request fewer selections" : "Narrow this selection";
+        throw new PeerPaced(
+          `${path} exceeds the publisher's full daily limit. ${action} or ask the publisher to raise peer-egress.`,
+          REFUSED_RETRY_MS / 1000,
+          reason,
+        );
+      }
+      if (reason === "delivery-day-spent")
+        throw new PeerPaced(
+          `${path} exceeds the remaining delivery budget until midnight UTC`,
+          retryAfterOf(res),
+          reason,
+        );
       throw new PeerPaced(`it asked to retry later (${res.status})`, retryAfterOf(res));
     }
     if (res.status === 503) {

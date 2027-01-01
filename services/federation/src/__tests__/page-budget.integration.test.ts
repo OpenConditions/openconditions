@@ -3,8 +3,14 @@
  * pages wait for the budget, and nothing else waits with them.
  */
 
+import { setTimeout as delay } from "node:timers/promises";
 import { listSituations, type QueryRunner } from "@openconditions/core";
-import { type CurrentPage, switchAuthority } from "@openconditions/federation";
+import {
+  CONTROL_TIMEOUT_MS,
+  type CurrentPage,
+  reserveDelivery,
+  switchAuthority,
+} from "@openconditions/federation";
 import { publishSources, tombstoneRecords } from "@openconditions/storage";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
@@ -182,6 +188,96 @@ const erase = () =>
       { registry, now: clock.now() },
     ),
   );
+
+it.each([
+  { limit: 20_000, spent: 0, message: "peer-egress" },
+  { limit: 50_000, spent: 30_000, message: "midnight UTC" },
+])(
+  "keeps a smaller sibling and erasures moving with $spent of $limit bytes spent",
+  async ({ limit, spent, message }) => {
+    // Both have 20 kB left. Only the larger limit can carry this record tomorrow.
+    startAt = Date.now();
+    await poll(a, EVENTS, clock.now(), {
+      situations: [
+        situationDraft("large", { kind: "roadworks", headline: "x".repeat(32_000) }),
+        situationDraft("stays"),
+        situationDraft("erased"),
+      ],
+    });
+    await a.sql`INSERT INTO conditions.instance_state (revision, capacity)
+      VALUES (0, jsonb_build_object('peerEgressPerDay', ${limit}::bigint))
+      ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+    expect(await reserveDelivery(a.sql, spent)).toBe(true);
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: clock.now() });
+    const wanted = ["roadworks", "incident"].map((kind) => ({
+      selection: { source: EVENTS, coverage: { situation: "current" as const }, kinds: [kind] },
+    }));
+    const pull = b.pull(A, wanted);
+    const pages = () => asked.filter((e) => e.path === "/peer/current").map((e) => e.status);
+    const visible = () =>
+      b.sql`SELECT id FROM conditions.peer_situations(${clock.now()}) ORDER BY id`;
+    await pull.round(known());
+    expect(pages()).toEqual([429, 200]);
+    expect(await walked()).toBe(1);
+    expect(await holdsErased()).toBe(true);
+    const notice = b.log.find((line) => line.includes(message));
+    expect(notice).toContain(EVENTS);
+    expect(notice).toContain(A);
+    expect(
+      await b.sql`SELECT base, walk->>'page' AS page FROM conditions.peer_grant
+        WHERE state = 'pending'`,
+    ).toEqual([{ base: null, page: "1" }]);
+    expect(await visible()).toEqual([]);
+
+    // Even when every byte has been spent, resolve the erasure before resuming.
+    await a.sql`UPDATE conditions.federation_egress SET bytes = ${limit}`;
+    await erase();
+    ahead += CHECK_SEC;
+    await pull.controlRound(known());
+    expect(await holdsErased()).toBe(false);
+    expect(asked.some((e) => e.path === "/peer/controls" && e.status === 200)).toBe(true);
+    expect(pages()).toEqual([429, 200]);
+    expect(await failures(b, A)).toEqual([0, 0]);
+
+    await a.sql`UPDATE conditions.federation_egress SET day = day - interval '24 hours'`;
+    if (spent === 0)
+      await a.sql`UPDATE conditions.instance_state SET capacity = '{"peerEgressPerDay":50000}'`;
+    await b.settle(A, b.pull(A, wanted));
+    expect(await walked()).toBe(2);
+    expect(await visible()).toEqual([
+      { id: situationDraft("large").id },
+      { id: situationDraft("stays").id },
+    ]);
+  },
+);
+
+it("gives a slow baseline its normal timeout while an urgent change cannot fit", async () => {
+  const selection = { source: EVENTS, coverage: { situation: "current" as const } };
+  await b.settle(A, b.pull(A, [{ selection }]));
+  ahead += CHECK_SEC;
+  await poll(a, EVENTS, clock.now(), {
+    situations: [
+      situationDraft("large", { kind: "roadworks", headline: "x".repeat(32_000) }),
+      situationDraft("stays"),
+    ],
+  });
+  await a.sql`INSERT INTO conditions.instance_state (revision, capacity)
+    VALUES (0, '{"peerEgressPerDay":20000}')
+    ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+  const pull = b.pull(A, [{ selection }, { selection: { ...selection, kinds: ["incident"] } }]);
+  const send = pull.deps.fetchImpl;
+  let pages = 0;
+  pull.deps.fetchImpl = async (input, init) => {
+    if (String(input).endsWith("/peer/current") && ++pages === 2)
+      await delay(CONTROL_TIMEOUT_MS + 100, undefined, { signal: init?.signal ?? undefined });
+    return send(input, init);
+  };
+  asked.length = 0;
+  await pull.round(known());
+  expect(asked.filter((e) => e.path === "/peer/current").map((e) => e.status)).toEqual([429, 200]);
+  expect(await walked()).toBe(2);
+  expect(await failures(b, A)).toEqual([0, 0]);
+});
 
 it("is never refused, and learns of an erasure while most of its pages still wait", async () => {
   const pull = b.pull(A);
