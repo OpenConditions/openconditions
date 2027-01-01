@@ -12,6 +12,7 @@ import type { Release } from "../releases/release.js";
 import { ExecutionCache } from "../releases/store.js";
 import { ownDefinition, tryingRunner, WHO } from "./helpers/instance.js";
 import { derived, type LiveService, liveService } from "./helpers/live-service.js";
+import { damageStoredReader } from "./helpers/releases.js";
 
 const IRVE = "fr-irve-charging";
 const FUEL = "es-minetur-fuel";
@@ -148,16 +149,7 @@ it("runs the installed release on cold primary, worker and raw CLI without image
       expect(replay.out).toMatch(/[1-9]\d* same, 0 changed, 0 new, 0 gone/);
     }
     const reader = quick.manifest.artifacts.find((a) => a.family === "roads/datex2")!;
-    const damage = () => live.db.sql`UPDATE conditions.release_content
-      SET data = ${Buffer.from("broken")} WHERE digest = ${reader.digest}`;
-    // Ordinary writes cannot store corrupt bytes. Simulate storage damage
-    // in this disposable database to exercise the reader's independent check.
-    await expect(damage()).rejects.toMatchObject({
-      constraint_name: "release_content_digest_check",
-    });
-    await live.db
-      .sql`ALTER TABLE conditions.release_content DROP CONSTRAINT release_content_digest_check`;
-    expect((await damage()).count).toBe(1);
+    await damageStoredReader(live.db.sql, reader.digest);
     const refused = await live.raw(dist, "replay", ndw, "--from", "2000-01-01T00:00:00Z");
     expect(refused.out, refused.err).toContain("unavailable (reader refused");
     expect(refused.out).not.toContain("same,");

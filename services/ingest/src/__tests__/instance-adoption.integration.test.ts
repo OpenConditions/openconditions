@@ -23,7 +23,7 @@ import {
   tryingRunner,
   WHO,
 } from "./helpers/instance.js";
-import { servedBy } from "./helpers/releases.js";
+import { damageStoredReader, servedBy } from "./helpers/releases.js";
 
 let t: TestInstance;
 afterEach(async () => {
@@ -230,7 +230,7 @@ it("does not substitute an image reader for a damaged installed copy, or stop un
   t = await testInstance();
   await t.approve(IRVE, MINETUR);
   const irve = t.ctx.image.manifest.artifacts.find((a) => a.family === "charging/irve")!;
-  await t.sql`UPDATE conditions.release_content SET data = ${Buffer.from("broken")} WHERE digest = ${irve.digest}`;
+  await damageStoredReader(t.sql, irve.digest);
   const view = await readRoleView(
     { ...t.ctx, cache: new ExecutionCache(join(t.directory, "blank")) },
     "primary",

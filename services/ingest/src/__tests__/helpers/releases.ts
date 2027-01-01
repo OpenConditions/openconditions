@@ -15,6 +15,8 @@ import {
   type Withdrawal,
 } from "@openconditions/importer-contract";
 import { MODEL_VERSION } from "@openconditions/model";
+import type postgres from "postgres";
+import { expect } from "vitest";
 import { createRoot, publish, signRoot } from "../../../tools/sign-release.js";
 import { SLOTS, servedSlot } from "../../importers/registry.js";
 import type { Bundle } from "../../releases/bundle.js";
@@ -179,4 +181,16 @@ export class TestPublisher {
         : {}),
     });
   }
+}
+
+export async function damageStoredReader(sql: postgres.Sql, digest: string) {
+  const damage = () => sql`UPDATE conditions.release_content
+      SET data = ${Buffer.from("broken")} WHERE digest = ${digest}`;
+  // Ordinary writes cannot store corrupt bytes. Simulate storage damage
+  // in this disposable database to exercise the reader's independent check.
+  await expect(damage()).rejects.toMatchObject({
+    constraint_name: "release_content_digest_check",
+  });
+  await sql`ALTER TABLE conditions.release_content DROP CONSTRAINT release_content_digest_check`;
+  expect((await damage()).count).toBe(1);
 }
