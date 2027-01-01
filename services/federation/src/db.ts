@@ -1,4 +1,5 @@
 import { parsePoolMax } from "@openconditions/core/server";
+import type { PeerRecord } from "@openconditions/federation";
 import type postgres from "postgres";
 
 /**
@@ -44,6 +45,28 @@ export function federationLockPoolOptions(): postgres.Options<
     onnotice: () => {},
     connection: { application_name: "openconditions-federation-lock" },
   };
+}
+
+/**
+ * How many pages are made at once with a pool: never on its last two
+ * connections, so a check, an erasure and a landing each still get theirs.
+ */
+export const pagesAtOnce = ({ max = FEDERATION_POOL_DEFAULTS.api }: { max?: number }): number =>
+  Math.max(1, max - 2);
+
+/**
+ * The peers this instance has something to ask of: those it receives from, and
+ * those it holds something of, whose erasures it still has to hear of.
+ */
+export async function peersToAsk(
+  sql: postgres.Sql,
+  peers: readonly Pick<PeerRecord, "instanceId" | "receive">[],
+): Promise<string[]> {
+  const rows = await sql<{ origin: string }[]>`SELECT DISTINCT origin FROM conditions.peer_grant`;
+  const held = new Set(rows.map((row) => row.origin));
+  return peers
+    .filter(({ instanceId, receive }) => (receive?.length ?? 0) > 0 || held.has(instanceId))
+    .map(({ instanceId }) => instanceId);
 }
 
 /** One connection remains available to outgoing checks while data and maintenance are busy. */

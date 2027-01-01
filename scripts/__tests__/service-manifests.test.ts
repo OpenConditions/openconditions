@@ -735,6 +735,10 @@ describe("ingest and federation database connection budgets", () => {
     expect(federation).toContain("? pullPools(options) : undefined");
     expect(federation).toContain("postgres(url, pools?.api ?? options)");
     expect(federation).toContain("pools ? postgres(url, pools.control) : sql");
+    // The first connection finds out whether there is a peer to ask, and is over before the pools.
+    expect(federation).toMatch(
+      /const first = postgres\(url, \{ \.\.\.options, max: 1 \}\);[\s\S]*await first\.end\([\s\S]*const sql = postgres/,
+    );
     const pooledCalls: Record<string, RegExp> = {
       "services/federation/src/process-lock.ts": /\bpostgres\(url, federationLockPoolOptions\(\)\)/,
     };
@@ -761,7 +765,7 @@ describe("ingest and federation database connection budgets", () => {
     const oneOpsCliMax = 2;
 
     expect(postgresCallCounts(["services/ingest", "services/federation"])).toEqual({
-      "services/federation/src/main.ts": 2,
+      "services/federation/src/main.ts": 3,
       "services/federation/src/ops/admin.ts": 1,
       "services/federation/src/process-lock.ts": 1,
       "services/ingest/src/db.ts": 5,

@@ -43,7 +43,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { writeBatchSizeFromEnv } from "@openconditions/storage";
 import postgres from "postgres";
 import { resolveFederationSettings } from "./config.js";
-import { federationPoolOptions, pullPools } from "./db.js";
+import { federationPoolOptions, pagesAtOnce, peersToAsk, pullPools } from "./db.js";
 import { disableExchange } from "./disable-exchange.js";
 import { implausibleGeometry } from "./geometry.js";
 import { PeerBook } from "./peer-book.js";
@@ -110,11 +110,9 @@ async function boot() {
   // 10 s fails rather than holding one of the pool's connections. Startup
   // parameters, as the database and role may be shared with another application.
   const options = federationPoolOptions(process.env);
-  const pools = settings.enabled && settings.peers.length > 0 ? pullPools(options) : undefined;
-  const sql = postgres(url, pools?.api ?? options);
-  const controlSql = pools ? postgres(url, pools.control) : sql;
+  const first = postgres(url, { ...options, max: 1 });
   // The ingest service migrates; this service only reads the version it reached.
-  await waitForSchemaVersion(sql, {
+  await waitForSchemaVersion(first, {
     timeoutMs: schemaWaitMs,
     onWait: (found, expected) =>
       coreLog.info(
@@ -122,6 +120,13 @@ async function boot() {
       ),
   });
   coreLog.info("[federation-api] database schema is at this build's version");
+  // Only who has a peer to ask keeps a connection for that. Anyone else has all
+  // of them for those who ask here. What is held of a peer the database says.
+  const asks = settings.enabled && (await peersToAsk(first, settings.peers)).length > 0;
+  await first.end({ timeout: 5 });
+  const pools = asks ? pullPools(options) : undefined;
+  const sql = postgres(url, pools?.api ?? options);
+  const controlSql = pools ? postgres(url, pools.control) : sql;
   // An instance id other than the one the ingest service sealed stops the boot.
   await waitForInstanceId(sql, instanceId, {
     timeoutMs: schemaWaitMs,
@@ -216,14 +221,12 @@ async function boot() {
   // not metered.
   const rateLimiter = createInMemoryRateLimiter();
   const peers = await PeerBook.load(sql, settings.peers);
-  // Pages never take the last two connections: a check, an erasure and a
-  // landing each still get theirs.
   const app = await build({
     sql,
     settings,
     rateLimiter,
     peers,
-    pagesAtOnce: Math.max(1, sql.options.max - 2),
+    pagesAtOnce: pagesAtOnce(sql.options),
   });
 
   // How far the transaction ids got, noted at boot and daily, so the next boot
@@ -489,13 +492,7 @@ async function boot() {
       }
     };
     await reconcile();
-    const holding = new Set(
-      (await sql<{ origin: string }[]>`SELECT DISTINCT origin FROM conditions.peer_grant`).map(
-        (row) => row.origin,
-      ),
-    );
-    for (const [instanceId, receive] of wanted) {
-      if (receive.length === 0 && !holding.has(instanceId)) continue;
+    for (const instanceId of await peersToAsk(sql, settings.peers)) {
       const pull = new PeerPull(
         {
           sql,
@@ -510,7 +507,7 @@ async function boot() {
           implausible: implausibleGeometry,
           log,
         },
-        receive,
+        wanted.get(instanceId) ?? [],
       );
       scheduler.every(
         `control:${instanceId}`,

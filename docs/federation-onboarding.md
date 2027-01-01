@@ -287,7 +287,7 @@ A subscriber needs no command after its publisher was restored. It deletes what 
 
 The [public journal](federation-protocol.md#6-the-public-journal) waits for every open write transaction on the PostgreSQL server. What peers read under their grants doesn't. Check `GET /status/journal` on the internal listener. `heldSince` is null when no entries are held back. The service checks once a minute and warns when `lagSec` exceeds five minutes. Look for a long-running write transaction anywhere on the server. The log names the application when permissions allow. `/status` can stay healthy throughout.
 
-For a dedicated deployment, `OPENCONDITIONS_DB_POOL_MAX` defaults to four connections, plus one separate lock connection. Allow room for the admin command. `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` defaults to 300000 per startup wait. It makes two fewer pages at a time than it has connections, so small requests always find one.
+For a dedicated deployment, `OPENCONDITIONS_DB_POOL_MAX` defaults to four connections, plus one separate lock connection. Allow room for the admin command. `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` defaults to 300000 per startup wait. It makes two fewer pages at a time than it has connections, so small requests always find one. If you receive anything from a peer, or hold something of one, one of the connections is kept for asking them. **With many subscribers, raise `OPENCONDITIONS_DB_POOL_MAX`**, for example to 10 for eight pages at a time. Subscribers of a source ask for its changes at the same moment, and with two pages at a time the last of them waits longest. Leave the role enough connections, and the host a processor core for every page or two. OpenMapX keeps the number at four.
 
 ## Peers on a private network
 

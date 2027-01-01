@@ -3,6 +3,7 @@ import {
   FEDERATION_POOL_DEFAULTS,
   federationLockPoolOptions,
   federationPoolOptions,
+  pagesAtOnce,
   pullPools,
 } from "../db.js";
 
@@ -33,6 +34,14 @@ describe("federation database pool budget", () => {
       /OPENCONDITIONS_DB_POOL_MAX/,
     );
   });
+});
+
+it("makes two pages fewer at a time than it has connections to make them on", () => {
+  const options = federationPoolOptions({});
+  expect(pagesAtOnce(options)).toBe(2);
+  expect(pagesAtOnce(pullPools(options).api)).toBe(1);
+  expect(pagesAtOnce(federationPoolOptions({ OPENCONDITIONS_DB_POOL_MAX: "10" }))).toBe(8);
+  expect(pagesAtOnce(federationPoolOptions({ OPENCONDITIONS_DB_POOL_MAX: "1" }))).toBe(1);
 });
 
 it("reserves a control connection within the configured maximum", () => {
