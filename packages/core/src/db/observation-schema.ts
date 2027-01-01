@@ -255,6 +255,12 @@ export const observationCleanup = conditionsSchema.table("observation_cleanup", 
   throughId: text("through_id"),
 });
 
+/** One bounded set of rolling flow counters per source, with no station IDs or readings. */
+export const observationTurnover = conditionsSchema.table("observation_turnover", {
+  sourceId: text("source_id").primaryKey(),
+  state: jsonb("state").notNull(),
+});
+
 /** Where each rollup period has been aggregated up to (exclusive). */
 export const observationRollupProgress = conditionsSchema.table("observation_rollup_progress", {
   period: text("period").primaryKey(),

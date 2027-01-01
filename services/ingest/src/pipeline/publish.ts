@@ -595,6 +595,7 @@ export async function publishFlows(
     /** Whether the readings are kept as history; default true. */
     keepsHistory?: boolean;
     stableSeries?: boolean;
+    completeSeries?: boolean;
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
@@ -617,6 +618,11 @@ export async function publishFlows(
         },
         restatesTransient: input.restatesTransient === true,
         stableSeries: input.stableSeries === true,
+        completeSeries:
+          (input.completeSeries ?? input.featuresComplete) &&
+          input.rejected === 0 &&
+          !input.warning &&
+          !input.incompleteAcquisition,
         ...(input.keepsHistory === false ? { keepsHistory: false } : {}),
         latestCache: cache,
       },

@@ -1142,8 +1142,15 @@ describe("observation writes", () => {
         },
       },
     );
-    const summary = await writeSnapshot(sql, "nl-ndw-flow", { observations: [far] }, ctx);
+    const summary = await writeSnapshot(
+      sql,
+      "nl-ndw-flow",
+      { observations: [far] },
+      { ...ctx, stableSeries: true, completeSeries: true },
+    );
     expect(summary.observations).toMatchObject({ latest: 1, history: 0, outsideRetention: 1 });
+    expect(summary.observations.turnover).toMatchObject({ births: 0, overlap: 0, products: {} });
+    expect(await sql`SELECT source_id FROM conditions.observation_turnover`).toHaveLength(0);
   });
 
   it("keep no history of a reading about a component when the property keeps none", async () => {

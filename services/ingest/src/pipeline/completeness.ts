@@ -91,6 +91,17 @@ function doubtOf(
   return snapshot?.completeness === "partial" ? "the feed never lists all it has" : undefined;
 }
 
+/** A reporting measurement site can restate all of its channel definitions
+ * without asserting anything about sites that did not report. */
+export function completeFlowSeries(said: Statements, acquired: Acquired): boolean {
+  return (
+    acquired.statesComplete &&
+    doubtOf(acquired.feed, said, acquired.incomplete) === undefined &&
+    both(said.featuresComplete, said.publication?.featuresComplete) !== false &&
+    said.publication?.statesComplete !== false
+  );
+}
+
 /** The classes a poll's decode holds whole. */
 export function wholeOf(slot: SlotDescriptor, said: Statements, acquired: Acquired): Whole {
   const { absence } = slotFacts(slot).completeness;

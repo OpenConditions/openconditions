@@ -149,6 +149,54 @@ export async function endUnrestatedTransient(
   return ending.map((r) => ({ featureId: r.feature_id, property: r.property }));
 }
 
+/**
+ * A complete site revision replaces its inventory, including declared channels
+ * that reported no value. A silent site or a missing measurement says nothing.
+ * Recheck unchanged sites too: a partial poll may have changed the feature
+ * without authority to end anything. Leave explicit deadlines to their owner.
+ */
+export async function endRetiredChannels(
+  publication: SourcePublication,
+  sourceId: string,
+  sites: readonly Rec[],
+  drafts: readonly Rec[],
+  now: string,
+): Promise<EndedSeries[]> {
+  const { tx } = publication;
+  const ids = sites
+    .filter((s) => s["kind"] === "measurement_site" && s["tombstone"] === undefined)
+    .map((s) => s["id"] as string);
+  if (!ids.length) return [];
+  const candidates = await tx<
+    {
+      series_id: string;
+      feature_id: string;
+      property: string;
+      subject_key: string;
+      qualifier_key: string;
+    }[]
+  >`
+    SELECT l.series_id::text AS series_id,l.feature_id,l.property,l.subject_key,l.qualifier_key
+      FROM conditions.observation_latest l
+     WHERE l.source_id=${sourceId} AND l.feature_id=ANY(${ids}::text[]) AND l.component_key IS NOT NULL
+       AND l.access_mode='bulk' AND l.template #>> '{provenance,origin}'='feed'
+       AND l.expires_at IS NULL AND l.effective_from <= ${now}::timestamptz
+       AND NOT (l.reading ? 'validUntil' OR l.reading ? 'forecast')
+       AND NOT EXISTS (SELECT FROM conditions.feature_component c
+        WHERE c.feature_id=l.feature_id AND c.key=l.component_key
+          AND c.kind='sensor_channel' AND c.details->>'property'=l.property)`;
+  if (!candidates.length) return [];
+  const stated = await statedSeries(drafts);
+  const retired = candidates.filter((r) => !stated.has(seriesRowKey(r, sourceId)));
+  await moveDeadlines(
+    publication,
+    sourceId,
+    "observation_latest",
+    retired.map((row) => ({ key: row.series_id, expiresAt: now })),
+  );
+  return retired.map((r) => ({ featureId: r.feature_id, property: r.property }));
+}
+
 /** The series a poll's drafts state, keyed as `keyString` keys them. */
 async function statedSeries(drafts: readonly Rec[]): Promise<Set<string>> {
   const stated = new Set<string>();

@@ -102,7 +102,7 @@ async function pruneSeries(tx: Tx, rows: Candidate[], opts: Options) {
   ]);
   const cutoff = new Date(Date.parse(opts.now) - opts.historyDays * 86_400_000);
   const ids = rows.map((r) => r.id);
-  // Only ended feed readings and abandoned speed sites. Current, future,
+  // Only ended feed readings and abandoned traffic sensors. Current, future,
   // crowd, peer and fused rows have independent lifetimes. The FK on summaries
   // cascades, so their absence must be proved before removing the registry row.
   const expired = await tx<
@@ -115,7 +115,9 @@ async function pruneSeries(tx: Tx, rows: Candidate[], opts: Options) {
       AND l.template #>> '{provenance,origin}'='feed'
       AND (l.expires_at < ${cutoff} OR (l.reading->>'validUntil')::timestamptz < ${cutoff}
         OR (l.expires_at IS NULL AND NOT (l.reading ? 'validUntil')
-          AND l.property='traffic.speed' AND l.feature_id IS NOT NULL
+          AND NOT (l.reading ? 'forecast') AND l.feature_id IS NOT NULL
+          AND (l.property='traffic.speed' OR
+            (l.component_key IS NOT NULL AND l.property IN ('traffic.occupancy','traffic.volume')))
           AND NOT EXISTS (SELECT FROM conditions.feature f WHERE f.id=l.feature_id AND f.tombstoned_at IS NULL)))
       AND NOT EXISTS (SELECT FROM conditions.observation o WHERE o.series_id=l.series_id OFFSET 0)
       AND NOT EXISTS (SELECT FROM conditions.observation_rollup_hourly h WHERE h.series_id=l.series_id)

@@ -18,7 +18,7 @@ import { NoRoom } from "../capacity/guard.js";
 import { slotOf } from "../domains.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
-import { heldBack, isReviewed, keepsIds, wholeOf } from "./completeness.js";
+import { completeFlowSeries, heldBack, isReviewed, keepsIds, wholeOf } from "./completeness.js";
 import { leftOutOf, narrowed } from "./narrow.js";
 import {
   attributionStamp,
@@ -417,12 +417,15 @@ async function finishFlowPoll(
       // The service derives them itself, from whatever readings the poll has.
       situationsComplete: baselinesLoaded && poll.incomplete === undefined,
       featuresComplete: whole.features,
-      stableSeries:
-        keepsIds(slot, src) &&
-        poll.statesComplete &&
-        poll.incomplete === undefined &&
-        !decoded.truncated &&
-        skippedRecords(skipped) === 0,
+      stableSeries: keepsIds(slot, src),
+      completeSeries:
+        !decoded.rejected &&
+        !decoded.referenceOutdated?.length &&
+        completeFlowSeries(decoded, {
+          feed: src,
+          incomplete: poll.incomplete,
+          statesComplete: poll.statesComplete,
+        }),
       restatesTransient:
         update.transient === "restated" && poll.statesComplete && poll.incomplete === undefined,
       atomic: slot.atomicMeasurements === true,

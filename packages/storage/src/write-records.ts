@@ -13,6 +13,8 @@ import { updateCanonicalView } from "./canonical-view.js";
 import { capRows, maxObservationsPerPollFromEnv } from "./caps.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
 import { applyObservationRevisions, guardRetainedRights } from "./observation-revisions.js";
+import { endRetiredChannels } from "./observation-series-end.js";
+import { guardTurnover } from "./observation-turnover.js";
 import { pause, RECORDS_PER_TURN } from "./pause.js";
 import { publishSources, type SourcePublication } from "./publication.js";
 import { type Deadline, endRecords, moveDeadlines, upsertRecords } from "./published-rows.js";
@@ -75,6 +77,8 @@ export interface WriteContext extends PollRef {
   keepsHistory?: false;
   /** Measure flow series growth. Enforce overlap for complete stable-id polls. */
   stableSeries?: boolean;
+  /** A full acquisition of the reporting sites' channel inventories, even when site coverage is partial. */
+  completeSeries?: boolean;
   /** The most records of one class a poll may hold (default `MAX_ROWS_PER_SOURCE`). */
   maxRowsPerClass?: number;
   /**
@@ -362,7 +366,24 @@ export async function writeSnapshotIn(
   const unstated = ctx.statesComplete
     ? await endUnstatedSeries(publication, sourceId, drafts.observations ?? [], ctx)
     : { ended: [], withheld: 0 };
+  const completeSeries =
+    ctx.completeSeries === true &&
+    !summary.rejected.length &&
+    !summary.observations.pastRollup &&
+    !summary.erased;
+  const retired = completeSeries
+    ? await endRetiredChannels(
+        publication,
+        sourceId,
+        drafts.features ?? [],
+        drafts.observations ?? [],
+        ctx.now,
+      )
+    : [];
+  if (summary.observations.turnover)
+    await guardTurnover(tx, sourceId, ctx, completeSeries, summary.observations.turnover, retired);
   const ended = [
+    ...retired,
     ...unstated.ended,
     ...(ctx.restatesTransient
       ? await endUnrestatedTransient(publication, sourceId, drafts.observations ?? [], ctx)
@@ -370,7 +391,7 @@ export async function writeSnapshotIn(
   ];
   summary.observations.ended = authority.ended + ended.length;
   if (unstated.withheld > 0) summary.observations.withheld = unstated.withheld;
-  if (ctx.statesComplete || ctx.restatesTransient) lap("ended");
+  if (ctx.statesComplete || ctx.restatesTransient || completeSeries) lap("ended");
   if (ctx.atomicCandidate && summary.rejected.length > 0)
     throw new Error("atomic candidate rejected by storage");
   await updateCanonicalView(
