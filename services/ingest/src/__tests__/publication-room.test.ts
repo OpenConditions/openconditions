@@ -8,6 +8,14 @@ import { publishSituations, writeModel } from "../pipeline/publish.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubPermit } from "./helpers/stub-authority.js";
 
+// Admission reads the daily limits in a transaction before publication.
+function admissionSql() {
+  const query = async () => [];
+  return Object.assign(query, {
+    begin: (run: (tx: typeof query) => Promise<void>) => run(query),
+  }) as never;
+}
+
 it("holds an expanded situation's effects before opening any publication transaction", async () => {
   const feed = repoFeed("fi-digitraffic-events");
   const permit = stubPermit(feed.id);
@@ -18,7 +26,7 @@ it("holds an expanded situation's effects before opening any publication transac
     throw new Error("publication began");
   });
   const sql = Object.assign(async () => [], { begin }) as never;
-  const space = await pollSpace(guard, sql, feed, permit);
+  const space = await pollSpace(guard, admissionSql(), feed, permit);
   try {
     await expect(
       publishSituations(sql, feed, {
@@ -48,7 +56,7 @@ it("reserves the previous population for a small cancellation without spending a
   }));
   const sql = (async (query: TemplateStringsArray) =>
     query.join(" ").includes("SELECT last_row_count") ? [{ last_row_count: 20000 }] : []) as never;
-  const space = await pollSpace(guard, sql, feed, permit);
+  const space = await pollSpace(guard, admissionSql(), feed, permit);
   try {
     await reservePublication(sql, permit, { situations: [{ id: "road", cancelled: true }] });
     expect(guard.lacks("database", 100 * mib)).toBeDefined();
@@ -65,7 +73,7 @@ it("stops a batch before a lost permit, pressure from concurrent WAL or unexpect
   const guard = new StorageGuard(async () => ({
     database: { free: 4 * 2 ** 20, reserve: 2 ** 20 },
   }));
-  const space = await pollSpace(guard, (async () => []) as never, feed, permit);
+  const space = await pollSpace(guard, admissionSql(), feed, permit);
   try {
     const spent = spentBy(permit);
     spent.walFrom = "0/1";

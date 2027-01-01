@@ -128,7 +128,7 @@ const allowed = [
   // Functions and triggers
   /^SET LOCAL check_function_bodies = (on|off);?$/,
   /^CREATE (OR REPLACE )?FUNCTION "?conditions"?\.[^;]*<body>[^;]*;?$/,
-  /^CREATE TRIGGER \w+ (BEFORE|AFTER) [A-Z ]+ ON "conditions"\."\w+" FOR EACH ROW EXECUTE FUNCTION "conditions"\.\w+\(\);?$/,
+  /^CREATE TRIGGER \w+ (BEFORE|AFTER) (?:INSERT|DELETE|(?:INSERT OR )?UPDATE(?: OF \w+)?) ON "conditions"\."\w+" FOR EACH ROW EXECUTE FUNCTION "conditions"\.\w+\(\);?$/,
   // Partitioned observations and their indexes
   /^CREATE TABLE "conditions"\."observation" \([^;]*\) PARTITION BY LIST \("retention_days"\);?$/,
   /^CREATE INDEX "\w+" ON "conditions"\."observation" USING \w+ \("\w+"\);?$/,
