@@ -148,7 +148,7 @@ To limit what a peer can read from you, add `"offer": {"sources": ["nl-ndw-flow"
 
 - **`current`** gives you what holds now. You may never see a value that came and went between two reads.
 - **`events`** also gives you each change the publisher keeps, in order. Situations have them by default. The publisher can [add features and offers](configuration.md#storage-and-retention). Readings have no events.
-- **Live routing isn't offered.** Received records appear in the [read API](api.md) and in the SQL functions below. They stay out of traffic tiles, segment speeds and road closures for routing.
+- **Live routing isn't offered.** Received records appear in the [read API](api.md) and in the SQL functions below. They stay out of traffic tiles, segment speeds, road closures for routing and the [TraFF](traff.md) and [CIFS](cifs.md) feeds.
 
 A publisher refuses what it can't keep, and the log names the reason. Received records stay separate from your own. They don't enter your readings' history, averages, fused values, crowd evidence or archive, and you never pass them on.
 

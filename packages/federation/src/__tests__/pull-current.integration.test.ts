@@ -1,4 +1,4 @@
-import { publishSources, tombstoneRecords } from "@openconditions/storage";
+import { publishSources, tombstoneRecords, writeSnapshotIn } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
 import { reclaimReceived } from "../receive/index.js";
@@ -232,6 +232,42 @@ describe("what holds now", () => {
       `oc:situation:${EVENTS}:through`,
     ]);
     await sameAs("situation", EVENTS, { area: AMSTERDAM });
+  });
+
+  it("takes over no word that a crowd report may steer traffic", async () => {
+    const draft = closure("seen", clock.now);
+    const report = {
+      ...draft,
+      id: `oc:situation:${A}:seen`,
+      provenance: {
+        ...(draft["provenance"] as Rec),
+        sourceId: "crowd",
+        origin: "crowd",
+        privacy: { class: "crowd_pseudonym" },
+      },
+    };
+    await publishSources(a.sql, ["crowd"], (publication) =>
+      writeSnapshotIn(
+        publication,
+        "crowd",
+        { situations: [report] },
+        { registry, instanceId: A, now: clock.now, complete: false },
+      ),
+    );
+    await a.sql`
+      UPDATE conditions.situation SET evidence_state = 'corroborated', confidence_score = 0.9,
+        corroborations = 3, routing_eligible = true`;
+    await exchange.ask([{ source: "crowd", coverage: { situation: "current" } }]);
+    const { pages } = await exchange.walk("crowd");
+    const sent = pages.flatMap((p) => p.intervals.flatMap((i) => i.items));
+    expect(sent[0]?.record).toMatchObject({ evidence: { routingEligible: true } });
+    const [record] = [...(await shown(b, "situation", clock.now)).values()];
+    expect(record?.["evidence"]).toEqual({
+      state: "corroborated",
+      confidenceScore: 0.9,
+      corroborations: 3,
+      routingEligible: false,
+    });
   });
 
   it("tells evidence apart at one revision", async () => {

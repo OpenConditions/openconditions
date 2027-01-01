@@ -426,7 +426,7 @@ These rules apply to every record a peer sends, under a grant or pushed. Reject 
 
 A situation, feature or offer ID MUST fit in 512 UTF-8 bytes including class and namespace. This also applies to references. Treat IDs as opaque and URL-encode them in paths and queries. The publisher escapes literal percent signs and line breaks once in raw local IDs. For oversized source IDs it uses a stable digest and preserves the original in provenance.
 
-Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Refuse an [erased](federation-gdpr.md) record under its full ID.
+Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Set `evidence.routingEligible` to false, since a publisher decides only for itself whether a crowd report may steer traffic. Refuse an [erased](federation-gdpr.md) record under its full ID.
 
 ## 7. Subscriptions
 

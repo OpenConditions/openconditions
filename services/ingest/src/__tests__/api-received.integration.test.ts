@@ -28,6 +28,7 @@ import {
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerApiRoutes } from "../api/routes.js";
+import { readCompletePublicSnapshot } from "../api/traff.js";
 import { draft } from "./helpers/flow-series.js";
 import { registry, situationDraft } from "./helpers/situations.js";
 
@@ -267,6 +268,20 @@ it("lists what a peer sent after this instance's own, a source from one origin o
     // How long it may be shown without another answer of the peer's.
     freshness: { expiresAt: "2026-09-06T12:00:00.000Z" },
   });
+});
+
+it("leaves what a peer sent out of the feeds navigation routes by", async () => {
+  const own = ["d1", "d2"].map((local) => `oc:situation:${OWN}:${local}`);
+  expect(await walk("/situations")).toHaveLength(4);
+  for (const format of ["TraFF", "CIFS"] as const) {
+    const { records } = await readCompletePublicSnapshot(ours.sql, format, { at: new Date(now) });
+    expect(records.map((r) => r["id"])).toEqual(own);
+  }
+  for (const url of ["/traff.xml", "/traff/comaps.xml?bbox=52,4,53,5", "/cifs.xml", "/cifs.json"]) {
+    const res = await app.inject({ method: "GET", url });
+    expect(res.statusCode, `${url} ${res.body}`).toBe(200);
+    expect(res.body).not.toContain(EVENTS);
+  }
 });
 
 it("gives a received feature with its latest reading, and no history of it", async () => {

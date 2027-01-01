@@ -42,6 +42,8 @@ export interface SituationQuery extends RecordFilters {
   to?: Date;
   /** Each geometry simplified with this tolerance in degrees, written with 6 decimals. */
   simplify?: number;
+  /** Only this instance's own: nothing a peer sent. */
+  ownOnly?: boolean;
   /** The last id of the previous page. */
   cursor?: string;
   limit: number;
@@ -116,7 +118,10 @@ export async function listSituations(db: QueryRunner, q: SituationQuery): Promis
     q.cursor,
     q.limit,
     (cursor, limit) => situationPage(db, { ...q, cursor, limit }, false),
-    (cursor, limit) => situationPage(db, { ...q, cursor, limit }, true),
+    async (cursor, limit) =>
+      q.ownOnly === true
+        ? { rows: [], next: null }
+        : situationPage(db, { ...q, cursor, limit }, true),
   );
   return { records: page.rows, next: page.next };
 }

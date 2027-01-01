@@ -26,6 +26,8 @@ Use the [situation filters](api.md#get-road-events) to narrow the feed by area, 
 
 One request reads a consistent snapshot. A database error fails the request. Keep the last successful file separate from failed downloads, and respect its expiry times. An empty successful feed means no messages qualified. Check [the original situations](api.md#get-road-events) with the same filters if you expected a report.
 
+The feed, the CoMaps download and the subscriptions carry only what this instance collected itself. Records [received from a peer](api.md#records-from-peers) are never in them, because no instance vouches for using its data in live routing at another. Use the feed of the instance that collects the source instead. `/situations` lists both.
+
 A crowd report must pass the public licence checks and have `evidence.routingEligible: true`. OpenConditions checks this before combining reports. If a report loses eligibility, subscribers who received it get a cancellation on their next matching poll.
 
 ## Download traffic for CoMaps
