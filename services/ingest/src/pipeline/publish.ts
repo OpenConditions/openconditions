@@ -9,8 +9,10 @@ import type {
 } from "@openconditions/ingest-framework";
 import {
   captureLicensing,
+  effectiveRights,
   permissionsOf,
   resolveAttribution,
+  reusableLicense,
 } from "@openconditions/ingest-framework";
 import {
   AttributionPublisher,
@@ -134,11 +136,49 @@ function issuerOf(
   return issuer.success ? issuer.data : undefined;
 }
 
+/** What a source's records are credited under. */
+type Credited = Pick<
+  CatalogFeed,
+  "id" | "name" | "license" | "licenseUrl" | "rights" | "evidence" | "terms"
+>;
+
+/**
+ * The publisher a record was taken from and the licence its data is under, for
+ * a slot whose records each come under their own publisher's: the rights are
+ * the registry's for that licence, as far as the feed's terms leave them. A
+ * record that names none is no record of such a slot.
+ */
+function takenFrom(
+  draft: RecordDraft,
+  src: CatalogFeed,
+): { publisher: { name: string }; credited: Credited } {
+  const { upstream } = draft["provenance"] as {
+    upstream?: { publisher?: string; license?: string }[];
+  };
+  const publisher = AttributionPublisher.safeParse({ name: upstream?.[0]?.publisher });
+  const license = reusableLicense(upstream?.[0]?.license);
+  if (upstream?.length !== 1 || !publisher.success || license === undefined)
+    throw new Error(`${src.id}: a record names no one publisher and licence it is under`);
+  return {
+    publisher: publisher.data,
+    credited: {
+      id: src.id,
+      name: publisher.data.name,
+      license: license.id,
+      licenseUrl: license.url,
+      rights: effectiveRights(license.id, src.terms),
+      evidence: src.evidence,
+      ...(src.terms === undefined ? {} : { terms: src.terms }),
+    },
+  };
+}
+
 /**
  * Stamps the reviewed catalogue onto a draft's attribution at the ingestion
  * boundary: provider, licence, the catalogue child and parent policy it was
  * selected under, and the grants of its rights. A payload never states its
- * own rights; they come from the configuration.
+ * own rights; they come from the configuration, which a slot whose records
+ * name their own publisher's licence looks up in the licence registry.
  */
 export function stampAttribution(
   draft: RecordDraft,
@@ -184,17 +224,21 @@ export function attributionStamp(
   const slot = slotOf(src);
   const policyIds =
     src.policyIds ?? (src.parentSourceId ? [src.parentSourceId, src.id] : undefined);
-  const attributionOf = (publisher: { name: string; url?: string } | undefined, at: Date) => ({
+  const attributionOf = (
+    publisher: { name: string; url?: string } | undefined,
+    at: Date,
+    credited: Credited = src,
+  ) => ({
     provider: resolveAttribution(src.attribution, at),
     ...(publisher ? { publisher } : {}),
     name: src.name,
     url: src.homepage,
-    licensing: captureLicensing(src),
-    license: src.license,
-    ...(src.licenseUrl ? { licenseUrl: src.licenseUrl } : {}),
+    licensing: captureLicensing(credited),
+    license: credited.license,
+    ...(credited.licenseUrl ? { licenseUrl: credited.licenseUrl } : {}),
     ...(src.parentSourceId ? { parentSourceId: src.parentSourceId, childSourceId: src.id } : {}),
     ...(policyIds && policyIds.length > 0 ? { policyIds } : {}),
-    rights: routingRightsOf(src),
+    rights: routingRightsOf(credited),
   });
   // One per year credited: a poll spans two at most, across New Year.
   const feedAttributions = new Map<number, ReturnType<typeof attributionOf>>();
@@ -219,7 +263,8 @@ export function attributionStamp(
     const provenance = draft["provenance"] as Record<string, unknown> | undefined;
     if (provenance === undefined) return draft;
     assertSlotFormat(src, provenance["sourceFormat"]);
-    const publisher = issuerOf(draft, slot.credits);
+    const source = slot.credits === "upstream" ? takenFrom(draft, src) : undefined;
+    const publisher = source?.publisher ?? issuerOf(draft, slot.credits);
     const at = observedAt(draft) ?? polledAt;
     let feedAttribution = feedAttributions.get(at.getUTCFullYear());
     if (publisher === undefined && feedAttribution === undefined) {
@@ -250,7 +295,7 @@ export function attributionStamp(
               }),
             }
           : {}),
-        attribution: publisher ? attributionOf(publisher, at) : feedAttribution,
+        attribution: publisher ? attributionOf(publisher, at, source?.credited) : feedAttribution,
       },
     };
   };

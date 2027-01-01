@@ -81,6 +81,12 @@ Each daily refresh checks the full national register against its map inventory. 
 
 The feed keeps selected structured fields and sets `rawRetention: "none"`. Neither full response is available for replay. The full request can use 256 MiB and 120 seconds, the map 16 MiB and 45 seconds. Avoid repeated national downloads. The feed checks the exact endpoint and acquisition settings before accepting a replacement. Preserve Statens vegvesen credit, the change notice and [NLOD 2.0](https://data.norge.no/nlod/no/2.0).
 
+## Open Charge Map
+
+`ocm-charging` combines entries by Open Charge Map's users with records imported from other registers. Each record comes under the licence of its own data provider, which `provenance.attribution` names with its publisher. Show both, as [Open Charge Map's terms](https://www.openchargemap.org/about/terms) require.
+
+Records of a provider without a licence, or with one that bars redistribution or commercial use, are left out. A missing site can therefore still be on Open Charge Map's own website. Check `lastSkipped.unlicensed` in the [feed status](feeds.md#check-the-result) for their number. The feed answers only with [operator access](api.md#access-and-errors).
+
 ## Danish GeoFA charging
 
 `dk-geofa-charging` covers current public records of car charging facilities with public access. Planning status can identify planned or operational sites. It cannot tell you whether a plug is free. Coverage can omit nonmunicipal land. The feed supplies no tariffs, media or contacts.

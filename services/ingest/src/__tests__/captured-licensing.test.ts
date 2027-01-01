@@ -254,6 +254,41 @@ it("captures the actual national issuer of a MeteoAlarm warning without changing
   });
 });
 
+it("puts a record taken from a publisher of its own under that publisher's licence", () => {
+  const ocm = repoFeed("ocm-charging") as CatalogFeed;
+  const stamped = (upstream: object[]) =>
+    Attribution.parse(
+      (
+        stampAttribution({ provenance: { sourceFormat: "ocm", upstream } }, ocm).provenance as {
+          attribution: unknown;
+        }
+      ).attribution,
+    );
+  const attribution = stamped([{ publisher: "National registry", license: "OGL-UK-3.0" }]);
+  expect(attribution).toMatchObject({
+    provider: expect.stringContaining("Open Charge Map"),
+    publisher: { name: "National registry" },
+    license: "OGL-UK-3.0",
+    licenseUrl: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    licensing: {
+      bindings: [{ subject: "National registry", license: { expression: "OGL-UK-3.0" } }],
+    },
+    // The terms Open Charge Map sets on its answers still hold.
+    rights: { source_redistribution: "no", commercial_use: "yes", evidence_version: "OGL-UK-3.0" },
+  });
+  // None, one that sells by permission only, and two at once.
+  for (const upstream of [
+    [],
+    [{ publisher: "Importer" }],
+    [{ publisher: "Importer", license: "LicenseRef-opendata-swiss-terms-by-ask" }],
+    [
+      { publisher: "A", license: "CC-BY-4.0" },
+      { publisher: "B", license: "CC-BY-4.0" },
+    ],
+  ])
+    expect(() => stamped(upstream)).toThrow(/no one publisher and licence/);
+});
+
 it("stamps one poll's drafts with one attribution, unless a draft names its own publisher", () => {
   const stamp = attributionStamp({ ...source, domain: "hazards", format: "meteoalarm" });
   const attributionOf = (draft: Record<string, unknown>) =>

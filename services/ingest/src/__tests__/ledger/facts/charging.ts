@@ -815,17 +815,11 @@ export const facts: SlotFacts = {
       },
     },
     {
-      // Another publisher's record, under that publisher's licence.
-      record: "ocm-charging:32021",
+      // "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)"
+      record: "ocm-charging:8538",
       expect: {
         provenance: {
-          upstream: [
-            {
-              publisher: "Oplaadpalen.nl",
-              recordId: "51727",
-              license: expect.stringContaining("by-nc-sa/3.0"),
-            },
-          ],
+          upstream: [{ publisher: "Open Charge Map Contributors", license: "CC-BY-4.0" }],
         },
       },
     },

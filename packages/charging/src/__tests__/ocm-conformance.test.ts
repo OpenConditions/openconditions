@@ -40,6 +40,7 @@ const poi = (over: Json = {}, connection: Json = {}, address: Json = {}): Json =
   StatusType: { ID: 50, IsOperational: true },
   UsageType: { ID: 1 },
   SubmissionStatus: { ID: 200, IsLive: true },
+  DataProvider: { ID: 1, Title: "Open Charge Map Contributors", License: "CC-BY-4.0" },
   Connections: [{ ID: 10, ConnectionTypeID: 25, CurrentTypeID: 20, PowerKW: 22, ...connection }],
   ...over,
 });

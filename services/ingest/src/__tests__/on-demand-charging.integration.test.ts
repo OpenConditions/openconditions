@@ -227,15 +227,15 @@ describe("on-demand charging", () => {
     });
     await ocmApp.ready();
     try {
-      // Around Rue de Neudorf, Scheidhof: the 0.25° cell 6.0–6.25 E, 49.5–49.75 N.
-      const readLuxembourg = (operator: boolean) =>
+      // Around the motorway services of Grič: the 0.25° cell 15.5 to 15.75 E, 45.75 to 46 N.
+      const readGric = (operator: boolean) =>
         getFeatures(
           ocmApp,
           TOKEN,
-          "/features?bbox=6.18,49.61,6.20,49.63&kind=charging_site&canonical=1&acquisition=interactive&acquireSource=ocm-charging",
+          "/features?bbox=15.58,45.88,15.61,45.90&kind=charging_site&canonical=1&acquisition=interactive&acquireSource=ocm-charging",
           operator,
         );
-      const body = await readLuxembourg(true);
+      const body = await readGric(true);
       expect(body.coverage).toEqual({
         partial: false,
         sources: [{ id: "ocm-charging", complete: true }],
@@ -243,32 +243,30 @@ describe("on-demand charging", () => {
       expect(plain).toEqual([]);
       expect(impersonated).toHaveLength(1);
       expect(impersonated[0]!.url).toBe(
-        "https://api.openchargemap.io/v3/poi/?output=json&boundingbox=(49.5,6),(49.75,6.25)&maxresults=1000&compact=false&verbose=false",
+        "https://api.openchargemap.io/v3/poi/?output=json&boundingbox=(45.75,15.5),(46,15.75)&maxresults=1000&compact=false&verbose=false",
       );
       const key = Object.entries(impersonated[0]!.headers).find(
         ([name]) => name.toLowerCase() === "x-api-key",
       );
       expect(key?.[1]).toBe("ocm-test-key");
 
-      // Four of the five records lie outside the cell; the one inside credits its provider.
+      // The other records lie outside the cell; the one inside is its provider's, under its licence.
       expect(body.records).toHaveLength(1);
       const [site] = body.records;
       expect(site!["provenance"]).toMatchObject({
         sourceId: "ocm-charging",
         accessMode: "on_demand",
-        upstream: [
-          {
-            publisher: "Oplaadpalen.nl",
-            license:
-              "Licensed under Attribution-NonCommercial-ShareAlike 3.0 : http://creativecommons.org/licenses/by-nc-sa/3.0/",
-          },
-        ],
+        attribution: {
+          publisher: { name: "Open Charge Map Contributors" },
+          license: "CC-BY-4.0",
+        },
+        upstream: [{ publisher: "Open Charge Map Contributors", license: "CC-BY-4.0" }],
       });
 
       // The cell is fresh: a second read fetches nothing, and the public is given nothing.
-      await readLuxembourg(true);
+      await readGric(true);
       expect(impersonated).toHaveLength(1);
-      const open = await readLuxembourg(false);
+      const open = await readGric(false);
       expect(impersonated).toHaveLength(1);
       expect(open.records).toEqual([]);
       expect(JSON.stringify(open)).not.toMatch(/ocm-charging/);

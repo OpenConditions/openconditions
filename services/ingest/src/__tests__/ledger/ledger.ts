@@ -989,7 +989,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       feed: "ocm-charging",
       at: "2026-10-05T12:00:00Z",
       payloads: { main: "charging/ocm.json" },
-      gives: { features: 5 },
+      // Two more have a provider whose licence does not let them pass on.
+      gives: { features: 3 },
     },
   },
   "charging/pun": {

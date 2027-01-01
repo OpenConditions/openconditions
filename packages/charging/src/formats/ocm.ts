@@ -7,6 +7,7 @@ import {
   type ParseOutput,
   readList,
   recordSkipped,
+  reusableLicense,
 } from "@openconditions/ingest-framework/importer";
 import type { AUDIENCES } from "@openconditions/model";
 import type { ChargingReaderFeed } from "../feed-schema.js";
@@ -283,9 +284,11 @@ function maxResultsOf(ctx: ParseContext): number | undefined {
  * Open Charge Map's POIs as full objects (`compact=false`), read per grid
  * cell: a POI is a site, each of its connections a charge point standing for
  * the connection's `Quantity`. The reference objects type the plugs, their
- * phases and who may charge. Each record credits its data provider and that
- * provider's licence as its upstream; an imported provider's ids are
- * qualified by it, so two providers' records may still link. The status types
+ * phases and who may charge. Each record is its data provider's and comes
+ * under that provider's licence; one whose provider names no licence, or one
+ * that bars passing it on or using it commercially, is left out as
+ * unlicensed. An imported provider's ids are qualified by it, so two
+ * providers' records may still link. The status types
  * are maintained by users: a lifecycle, never a reading; a duplicate listing
  * is left out. `UsageCost` stays the publisher's text. A cell keeps only the
  * POIs inside it; an answer as long as `maxresults` may have been cut short,
@@ -344,9 +347,16 @@ export function parseOcm(
       seen.add(id);
 
       const provider = record(poi["DataProvider"]);
+      const license =
+        provider["IsOpenDataLicensed"] === false
+          ? undefined
+          : reusableLicense(text(provider["License"]));
+      if (license === undefined) {
+        recordSkipped(feed.id, "unlicensed");
+        continue;
+      }
       const providerId = text(provider["ID"]) ?? text(poi["DataProviderID"]);
       const publisher = text(provider["Title"]);
-      const license = text(provider["License"]);
       const providerRecord = text(poi["DataProvidersReference"]);
       const operator = operatorOf(poi);
       const unread = () => recordSkipped(feed.id, "unknown_value");
@@ -393,7 +403,7 @@ export function parseOcm(
                     {
                       publisher,
                       ...(providerRecord === undefined ? {} : { recordId: providerRecord }),
-                      ...(license === undefined ? {} : { license }),
+                      license: license.id,
                     },
                   ],
                 }),

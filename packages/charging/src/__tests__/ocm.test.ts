@@ -14,6 +14,18 @@ import { sealFailures } from "./helpers/seal.js";
 
 const FETCHED = "2026-10-06T03:00:00Z";
 
+/** The fixture's POIs, each provider's licence one that lets its records pass on. */
+function granted() {
+  const pois = JSON.parse(fixture("ocm.json").toString("utf8")) as (Record<string, unknown> & {
+    AddressInfo: Record<string, unknown>;
+    DataProvider: object;
+  })[];
+  for (const poi of pois)
+    Object.assign(poi.DataProvider, { License: "CC-BY-4.0", IsOpenDataLicensed: true });
+  return pois;
+}
+const bodyOf = (pois: unknown[]) => Buffer.from(JSON.stringify(pois));
+
 function parse(
   cell?: Cell,
   feed: ChargingCatalogFeed = catalogFeed("ocm-charging"),
@@ -34,7 +46,8 @@ function parse(
 
 const site = siteFor("ocm-charging");
 const upstreamOf = (draft: RecordDraft | undefined) =>
-  (draft?.["provenance"] as { upstream?: unknown } | undefined)?.upstream;
+  (draft?.["provenance"] as { upstream?: { license?: string }[] } | undefined)?.upstream;
+const CONTRIBUTORS = { publisher: "Open Charge Map Contributors", license: "CC-BY-4.0" };
 const plugs = (draft: RecordDraft | undefined) =>
   components(draft)
     .filter((c) => c.kind === "connector")
@@ -48,22 +61,37 @@ afterEach(() => {
 });
 
 describe("ocm", () => {
-  test("OCM: a CC BY-NC-SA provider is credited as upstream; a full object types its connectors", () => {
+  test("OCM: a record comes under its provider's licence, and without one that lets it pass on it is left out", () => {
+    drainSkipped("ocm-charging");
     const out = parse();
-    expect(out.features).toHaveLength(5);
+    // Oplaadpalen.nl is CC BY-NC-SA, CarStations.com names no licence.
+    expect(out.features.map((f) => String(f["id"]).split(":").pop())).toEqual([
+      "77677",
+      "311421",
+      "8538",
+    ]);
+    expect(drainSkipped("ocm-charging")).toEqual({ unlicensed: 2 });
+    for (const feature of out.features) expect(upstreamOf(feature)).toEqual([CONTRIBUTORS]);
+
+    const under = (provider: object) => {
+      const pois = granted();
+      for (const poi of pois) Object.assign(poi.DataProvider, provider);
+      const { features } = parse(undefined, undefined, bodyOf(pois));
+      return features.map((f) => upstreamOf(f)?.[0]?.license);
+    };
+    // A licence by its page alone, and one its provider does not call open.
+    const License = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/";
+    expect(under({ License })).toEqual(Array(5).fill("OGL-UK-3.0"));
+    expect(under({ License, IsOpenDataLicensed: false })).toEqual([]);
+    // Open, but commercial use asks for permission.
+    expect(under({ License: "LicenseRef-opendata-swiss-terms-by-ask" })).toEqual([]);
+    drainSkipped("ocm-charging");
+  });
+
+  test("OCM: an imported record is its provider's; a full object types its connectors", () => {
+    const out = parse(undefined, undefined, bodyOf(granted()));
     const neudorf = site(out, "32021");
-    expect(neudorf?.["provenance"]).toMatchObject({
-      sourceId: "ocm-charging",
-      recordId: "32021",
-      upstream: [
-        {
-          publisher: "Oplaadpalen.nl",
-          license:
-            "Licensed under Attribution-NonCommercial-ShareAlike 3.0 : http://creativecommons.org/licenses/by-nc-sa/3.0/",
-        },
-      ],
-    });
-    // An imported record is the provider's: its id is qualified by the provider.
+    // Its id is qualified by the provider.
     expect(neudorf?.["externalIds"]).toEqual([
       { scheme: "provider", id: "32021", authority: "ocm-charging/26" },
       // Open Charge Map's own id, which OSM tags `ref:ocm`, links the feeds.
@@ -96,9 +124,11 @@ describe("ocm", () => {
       ]),
     );
 
-    // A provider without a licence is credited without one, with its own id of the record.
+    // The provider's own id of the record goes with its credit.
     const grandRapids = site(out, "7708");
-    expect(upstreamOf(grandRapids)).toEqual([{ publisher: "CarStations.com", recordId: "6779" }]);
+    expect(upstreamOf(grandRapids)).toEqual([
+      { publisher: "CarStations.com", recordId: "6779", license: "CC-BY-4.0" },
+    ]);
     expect(grandRapids?.["lifecycle"]).toBe("unknown");
     expect(plugs(grandRapids)).toEqual([["5140/1", { standard: "IEC_62196_T1" }]]);
 
@@ -108,12 +138,7 @@ describe("ocm", () => {
       { scheme: "provider", id: "77677", authority: "ocm-charging" },
       { scheme: "ocm", id: "77677" },
     ]);
-    expect(upstreamOf(gric)).toEqual([
-      {
-        publisher: "Open Charge Map Contributors",
-        license: "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)",
-      },
-    ]);
+    expect(upstreamOf(gric)).toEqual([CONTRIBUTORS]);
     expect(gric?.["access"]).toEqual({ audience: "public", payment: ["membership"] });
     expect(plugs(gric)).toEqual([
       ["112212/1", { standard: "CHADEMO", powerType: "DC", current: "dc", maxPowerKw: 50 }],
@@ -166,7 +191,8 @@ describe("ocm", () => {
   test("OCM: a cell read keeps the cell's records, and a full answer warns of truncation", () => {
     const luxembourg: Cell = { id: "0.25/24/198", west: 6, south: 49.5, east: 6.25, north: 49.75 };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const whole = parse(luxembourg);
+    const pois = bodyOf(granted());
+    const whole = parse(luxembourg, undefined, pois);
     expect(whole.features.map((f) => f["id"])).toEqual(["oc:feature:ocm-charging:32021"]);
     expect(whole.truncated).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
@@ -178,14 +204,14 @@ describe("ocm", () => {
       ...main,
       url: main.url!.replace("maxresults=1000", "maxresults=5"),
     };
-    expect(parse(luxembourg, capped).truncated).toBe(true);
+    expect(parse(luxembourg, capped, pois).truncated).toBe(true);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toMatch(/ocm-charging.*0\.25\/24\/198.*5/);
   });
 
   test("OCM: contacts, comments, photos, pay at location and IEC 60309 plugs by their current", () => {
     __resetSkips();
-    const [poi] = JSON.parse(fixture("ocm.json").toString("utf8")) as Record<string, unknown>[];
+    const [poi] = granted();
     const address = poi!["AddressInfo"] as Record<string, unknown>;
     Object.assign(address, {
       AddressLine2: "Parking P2",
@@ -266,15 +292,15 @@ describe("ocm", () => {
   });
 
   test("OCM: a POI on a cell's east or north edge belongs to the next cell; notice-required use is public", () => {
-    const pois = JSON.parse(fixture("ocm.json").toString("utf8")) as {
-      AddressInfo: Record<string, unknown>;
-      UsageType?: Record<string, unknown>;
-    }[];
-    const [neudorf, gric] = pois;
+    const [neudorf, gric] = granted();
     neudorf!.AddressInfo["Longitude"] = 6.25;
     gric!.AddressInfo["Latitude"] = 49.5;
     gric!.AddressInfo["Longitude"] = 6.0;
-    gric!.UsageType = { ...gric!.UsageType, ID: 7, Title: "Public - Notice Required" };
+    gric!["UsageType"] = {
+      ...(gric!["UsageType"] as object),
+      ID: 7,
+      Title: "Public - Notice Required",
+    };
     const boundary = {
       ...gric,
       ID: 777,

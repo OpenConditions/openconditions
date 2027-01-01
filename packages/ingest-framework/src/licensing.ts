@@ -1,5 +1,5 @@
 import { type AttributionPolicy, type LicenseDescriptor, Licensing } from "@openconditions/model";
-import { licenseInfo } from "./catalog/licenses.js";
+import { LICENSES, type LicenseInfo, licenseInfo } from "./catalog/licenses.js";
 import type { ResourceTerms } from "./catalog/terms.js";
 import { reviewedAttributionPolicy } from "./reviewed-attribution-policies.js";
 
@@ -75,4 +75,40 @@ export function captureLicensing(
     })),
     bindings: [source, ...resources].map(bindingOf),
   });
+}
+
+/** What aggregators write for a registered licence, beside its id and its page. */
+const WRITTEN_AS: readonly (readonly [RegExp, string])[] = [
+  [/^CC[- ]?0\b/i, "CC0-1.0"],
+  [/^CC[- ]BY[- ]4\.0$/i, "CC-BY-4.0"],
+  [/^CC[- ]BY[- ]SA[- ]4\.0$/i, "CC-BY-SA-4.0"],
+  [/^Creative Commons (?:Attribution|Namensnennung)(?: -)? 4\.0 International$/i, "CC-BY-4.0"],
+  [/^(?:dl-de\/by-2-0$|Datenlizenz Deutschland\s*[–-]\s*Namensnennung\b)/i, "DL-DE-BY-2.0"],
+  [/^(?:dl-de\/zero-2-0$|Datenlizenz Deutschland\s*[–-]\s*Zero\b)/i, "DL-DE-ZERO-2.0"],
+];
+
+/** A licence's page without what its address may vary in: the scheme, a language, a last slash. */
+const pageOf = (url: string) =>
+  url
+    .replace(/^https?:\/\/(?:www\.)?/i, "")
+    .replace(/\/(?:deed|legalcode)(?:\.[\w-]+)?$/i, "")
+    .replace(/\/+$/, "");
+
+const BY_PAGE = new Map(LICENSES.map((license) => [pageOf(license.url), license]));
+
+/**
+ * The licence an aggregator writes beside one of its sources, where its data
+ * may be passed on and used commercially under it: a registered one, named by
+ * its id, by its page or in words known to mean it. Undefined for any other
+ * text, whose records are not the aggregator's to give.
+ */
+export function reusableLicense(written: string | undefined): LicenseInfo | undefined {
+  const text = (written ?? "")
+    .trim()
+    .replace(/^Licensed under /i, "")
+    .replace(/ \(CC[- ]BY 4\.0\)$/i, "");
+  const page = text.match(/https?:\/\/[^\s()]+/)?.[0];
+  const id = WRITTEN_AS.find(([words]) => words.test(text))?.[1] ?? text;
+  const license = licenseInfo(id) ?? (page === undefined ? undefined : BY_PAGE.get(pageOf(page)));
+  return license?.redistribution === true && license.commercialUse === true ? license : undefined;
 }

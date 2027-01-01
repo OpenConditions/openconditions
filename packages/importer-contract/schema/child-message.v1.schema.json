@@ -671,6 +671,7 @@
               "unknown_type",
               "malformed",
               "unsupported_version",
+              "unlicensed",
               "unknown_value"
             ]
           },

@@ -1,7 +1,7 @@
 import { Licensing } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
 import { LICENSES } from "./catalog/licenses.js";
-import { captureLicensing } from "./licensing.js";
+import { captureLicensing, reusableLicense } from "./licensing.js";
 import { reviewedAttributionPolicy } from "./reviewed-attribution-policies.js";
 
 describe("captured licence bindings", () => {
@@ -126,4 +126,40 @@ it("credits a resource under its own licence or notice beside the feed", () => {
     },
   ]);
   expect(captured.declarations?.map((d) => d.text)).toEqual(["CC-BY-4.0", "ODbL-1.0"]);
+});
+
+it.each([
+  ["CC-BY-4.0", "CC-BY-4.0"],
+  ["CC BY 4.0", "CC-BY-4.0"],
+  ["Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)", "CC-BY-4.0"],
+  ["Creative Commons Namensnennung - 4.0 International (CC-BY 4.0)", "CC-BY-4.0"],
+  ["http://creativecommons.org/licenses/by/4.0/deed.de", "CC-BY-4.0"],
+  ["CC BY SA 4.0", "CC-BY-SA-4.0"],
+  ["CC-0", "CC0-1.0"],
+  ["Datenlizenz Deutschland \u2013 Namensnennung \u2013 Version 2.0", "DL-DE-BY-2.0"],
+  ["Datenlizenz Deutschland - Zero - Version 2.0", "DL-DE-ZERO-2.0"],
+  [
+    "Open Government Licence https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    "OGL-UK-3.0",
+  ],
+])("knows the licence written %j", (written, id) => {
+  expect(reusableLicense(written)?.id).toBe(id);
+});
+
+it.each([
+  undefined,
+  "",
+  "NOASSERTION",
+  "constructor",
+  "Open data",
+  // Another version, and terms its words say more of.
+  "CC BY 3.0",
+  "CC BY-NC 4.0",
+  "CC BY 4.0, not for commercial use",
+  "Licensed under Attribution-NonCommercial-ShareAlike 3.0 : http://creativecommons.org/licenses/by-nc-sa/3.0/",
+  "https://creativecommons.org/licenses/by-nc/4.0/",
+  // Known, and sold by permission only.
+  "LicenseRef-opendata-swiss-terms-by-ask",
+])("clears nothing under %j", (written) => {
+  expect(reusableLicense(written)).toBeUndefined();
 });

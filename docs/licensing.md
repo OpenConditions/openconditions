@@ -35,6 +35,8 @@ What a peer sent follows the same table and the uses in its grant. A view shows 
 
 The [administration API](administration-api.md), previews and setup exports hold counts, settings and the rights in force. They never contain a record of a source, whatever its uses are.
 
+Some feeds relay records of other publishers. A record whose own publisher names a licence OpenConditions doesn't know, or one that bars redistribution or commercial use, is left out and counted under `lastSkipped.unlicensed` in the [feed status](feeds.md#check-the-result). This applies to Open Charge Map and the MobiData BW charging and parking feeds. MobiData BW licenses its collections as a whole, so a source there that names no licence comes under the collection's. Open Charge Map doesn't, so there a record needs a licence of its own.
+
 Public reads, public exports, federation and the nightly archive exclude restricted sources. The record's own licence and all stated upstream licences must permit redistribution without share-alike terms. [Operator access](api.md#access-and-errors) can return additional records for private use. Recheck permissions before exposing results to other people or using data to calculate routes.
 
 ## Credit what you use

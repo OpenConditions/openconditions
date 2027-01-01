@@ -401,8 +401,12 @@ export interface SlotDescriptor {
   pacing?: "cache-lifetime";
   /** Records may be shown no longer than the HTTP answer they came in counts as fresh. */
   shownWhile?: "http-fresh";
-  /** Records may name the service that issued them, which is then credited beside the feed. */
-  credits?: "issuer";
+  /**
+   * Whom a record names and is then credited to beside the feed: the service
+   * that may have issued it, or the publisher it was taken from, whose licence
+   * it comes under in place of the feed's.
+   */
+  credits?: "issuer" | "upstream";
   claims?: ClaimFacts;
   /** Hold acquisition roles provisionally until publication succeeds. */
   transactionalRoles?: true;

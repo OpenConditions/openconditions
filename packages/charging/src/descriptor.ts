@@ -166,7 +166,11 @@ const SLOTS: SlotDescriptor[] = [
     servicetimes: optional,
   }),
   // Per grid cell, full objects. The cap its URL asks for says when an answer was cut.
-  sites("ocm", "cells", MAIN, { modes: ["cell"], facts: { endpointUrls: "required" } }),
+  sites("ocm", "cells", MAIN, {
+    modes: ["cell"],
+    facts: { endpointUrls: "required" },
+    credits: "upstream",
+  }),
   sites("pun", "pun", MAIN, {
     produces: INVENTORY,
     delivery: "generation",

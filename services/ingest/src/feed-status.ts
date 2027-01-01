@@ -15,8 +15,9 @@ export interface FeedRunStatus {
    * What the last run's parser left unread, by reason: records dropped for want
    * of coordinate geometry (`no_geometry`, such as DATEX Alert-C/TMC-only
    * location references), of an unmapped type (`unknown_type`), as malformed
-   * (`malformed`) or in an unsupported version (`unsupported_version`), and
-   * enumerated values it could not map (`unknown_value`). Absent when the run
+   * (`malformed`), in an unsupported version (`unsupported_version`) or under
+   * no licence that lets them be passed on and used commercially
+   * (`unlicensed`), and enumerated values it could not map (`unknown_value`). Absent when the run
    * skipped nothing, so a feed that never loses data stays visually quiet.
    */
   lastSkipped?: SkipCounts;

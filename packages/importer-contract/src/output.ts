@@ -12,12 +12,15 @@ const count = z.int().nonnegative();
  *   field, an unparseable value in a field the record cannot do without).
  * - `unsupported_version`: a document or record in a version of the format the
  *   parser does not read.
+ * - `unlicensed`: an aggregator's record whose own source names no licence the
+ *   registry knows, or one that bars passing it on or using it commercially.
  */
 export const RECORD_SKIP_REASONS = [
   "no_geometry",
   "unknown_type",
   "malformed",
   "unsupported_version",
+  "unlicensed",
 ] as const;
 
 /**
