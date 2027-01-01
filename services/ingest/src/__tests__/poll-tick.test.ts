@@ -62,8 +62,8 @@ describe("a feed slower than an hour", () => {
     });
     await expect(
       runSource(vienna, {
-        authority: stubAuthority(),
-        sql: { begin } as never,
+        authority: { ...stubAuthority(), store: { begin } as never },
+        sql: {} as never,
         fetch: vi.fn(),
         now: () => new Date(now).toISOString(),
         roles,

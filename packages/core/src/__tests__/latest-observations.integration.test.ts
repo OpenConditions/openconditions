@@ -19,7 +19,7 @@ beforeAll(async () => {
        access_mode, result_type, template_hash, reading, template)
     SELECT 1, 1, 1, n, now(), now(), 'feature:' || n, 'traffic.speed',
            CASE WHEN n < 9998 THEN 'other' WHEN n % 2 = 0 THEN 'z' ELSE 'a' END,
-           'feature', 'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{}'
+           'feature', 'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{"namespace":"test"}'
       FROM generate_series(5998, 10997) n`;
   await db.sql`ANALYZE conditions.observation_latest`;
 });
@@ -41,7 +41,8 @@ async function page(sql: postgres.ISql, options: Partial<LatestObservationQuery>
     limit: 2,
     ...options,
   });
-  return { ids: result.records.map((r) => r["id"]), next: result.next, statements };
+  const ids = result.records.map((r) => String(r["id"]).replace("oc:observation:test:", ""));
+  return { ids, next: result.next, statements };
 }
 
 it("reads a page from one late feed without scanning the preceding feeds", async () => {

@@ -59,6 +59,7 @@ async function insertReading(r: Reading): Promise<void> {
     ...(r.componentKey === undefined ? {} : { componentKey: r.componentKey }),
   };
   const template = {
+    namespace: "test.local",
     class: "observation",
     kind: "observation",
     property: "fuel.price",

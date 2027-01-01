@@ -47,7 +47,7 @@ beforeAll(async () => {
         series_id, effective_from, since_at, subject_key, property, source_id, subject_kind,
        access_mode, result_type, template_hash, reading, template, retention_days)
     SELECT 1, 1, 1, n, now(), now(), 'feature:' || n, 'traffic.speed', 'demo', 'feature',
-           'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{}', 2
+           'bulk', 'quantity', 'h', jsonb_build_object('id', 'r' || n), '{"namespace":"demo"}', 2
       FROM unnest(ARRAY[2, 9, 10, 9007199254740993, 9007199254740994]::bigint[]) AS ids(n)`;
   await db.sql`
     UPDATE conditions.observation_latest
@@ -75,7 +75,7 @@ afterAll(async () => {
 it("archives each series once in numeric order, even across a bigint page boundary", async () => {
   const pages = [];
   for await (const page of scanLatestObservations(db.sql, { pageSize: 2 })) {
-    pages.push(page.map((record) => record["id"]));
+    pages.push(page.map((record) => String(record["id"]).replace("oc:observation:demo:", "")));
     // Bound a broken cursor that keeps admitting its last row.
     expect(pages.length).toBeLessThanOrEqual(3);
   }
