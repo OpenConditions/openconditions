@@ -18,19 +18,11 @@
  * to peers. What a peer pulls it pulls under a grant, one source at a time
  * and in that source's own order (publish/events.ts).
  *
- * THE CURSOR. The events of one source are ordered by its version and their
- * ordinal, and no order holds between sources. A page spans every source, so
- * it walks the journal by `(txid, seq)` instead: `seq` advances per row, but
- * `txid` (`pg_current_xact_id()`) is assigned at a transaction's FIRST write
- * and shared by all its rows, so an earlier-txid multi-row write can hold
- * HIGHER interleaved seqs than a later-txid concurrent writer. A bare `seq`
- * cursor, even fenced by xmin, would advance past the later writer's lower
- * seqs and permanently skip them once it commits. By `(txid, seq)` no
- * in-flight transaction's rows can sort below the cursor, so a later-committing
- * row is always beyond it and is delivered on the next poll — never skipped.
- * Delivery is complete, not ordered: a transaction that took its id before it
- * waited for its source's lock is served before the one it waited for. A
- * subscriber orders a record's changes by their revisions.
+ * The cursor spans sources. A publication takes a transaction fence under
+ * its source lock, at least its writer's xid and at least the previous
+ * publication's fence. Equal fences are ordered by the entry sequence
+ * allocated under that same lock. Thus (txid, seq) preserves (version,
+ * ordinal) within a source. No order is promised between sources.
  *
  * A cursor belongs to one database history, which the journal's epoch names
  * (journal.ts); every page states it, and a page for a cursor this history has
@@ -62,7 +54,7 @@ import { sortedKeys } from "./sorted-keys.js";
 export type OutboxOperation = "create" | "update" | "delete" | "erase";
 
 /**
- * The composite journal cursor. `txid` is the row's creating transaction id
+ * The composite journal cursor. `txid` is the publication's transaction fence
  * (`xid8`, kept as a decimal string — it is 64-bit and monotonic but not a
  * safe JS integer over a long-lived DB); `seq` is the per-row identity. The
  * ordering authority is `(txid, seq)` ascending.
@@ -348,16 +340,10 @@ export async function readCursorStanding(
  * cursor, in `(txid, seq)` order, `limit` rows scanned at most, with the
  * subscriber's filter applied at source.
  *
- * TWO defences, both load-bearing and both required:
- *  - the `(txid, seq)` composite cursor + `ORDER BY txid, seq` makes the cursor
- *    advance in TRANSACTION order, so a later-committing transaction whose rows
- *    interleave BELOW an earlier transaction's seqs is still beyond the cursor
- *    (its txid is higher) and delivered later;
- *  - the xmin fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`) refuses
- *    to serve any row whose creating transaction — or any older one — could
- *    still be in flight, so the cursor never advances past a txid that has not
- *    fully settled. Together: no skip under arbitrary interleaving, at the cost
- *    of a bounded delivery delay while a long writer transaction is open.
+ * Only entries with txid below the snapshot's xmin are settled. Every
+ * writer's fence covers at least its own xid, including when another source
+ * interleaves lower sequence numbers. No open writer can add a row behind
+ * this cursor. Sequence numbers alone would skip such rows.
  *
  * `highWaterMark` is the composite cursor of the last SCANNED row (so an
  * all-filtered page still advances the subscriber), wire-encoded, and equals

@@ -749,8 +749,8 @@ export const blockList = conditionsSchema.table("block_list", {
  * order the changes of a source were committed in, and the one a peer reads
  * them in; events of two sources have no order. `(txid, seq)` is the position
  * the public outbox and the push, which go over every source at once, continue
- * from. It says when an entry is settled, never which of a source's events
- * came first: a transaction id may be taken long before the source's lock.
+ * from. The writer takes a nondecreasing transaction fence under the source
+ * lock and inserts in ordinal order, so the two orders agree for each source.
  *
  * `snapshot` is the record as the public could see it at that change, never
  * rewritten: no reporter, no merged source whose terms are not public, extras
@@ -766,8 +766,6 @@ export const blockList = conditionsSchema.table("block_list", {
 export const federationOutbox = conditionsSchema.table(
   "federation_outbox",
   {
-    // By default, not always: a new journal epoch copies carried entries
-    // back with the seq they had.
     seq: bigint("seq", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
     sourceId: text("source_id").notNull(),
     version: bigint("version", { mode: "number" }).notNull(),

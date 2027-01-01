@@ -891,6 +891,38 @@ describe("readOutbox: the xmin fence (no permanent skip)", () => {
 });
 
 describe("readOutbox: the composite cursor closes the interleaving skip", () => {
+  it("serves a closure before the cancellation whose transaction id was allocated first", async () => {
+    const source = "nl-ndw-events";
+    const local = "inverted";
+    await sql.begin(async (tx) => {
+      const [early] = await tx`SELECT pg_current_xact_id()::text AS xid`;
+      await writeOwn(sql, incidentDraft(local));
+      const created = await entryCursor(sql, local);
+      expect(BigInt(created.txid)).toBeGreaterThan(BigInt(early!.xid));
+      const publication = await openSourcePublication(tx, [source]);
+      await tombstoneRecords(
+        publication,
+        source,
+        "situation",
+        [situationId(local)],
+        "cancelled",
+        writeCtx(LATER),
+      );
+      expect((await readOutbox(sql, { limit: 1 })).highWaterMark).toBe("0.0");
+    });
+    for (const priorityOnly of [false, true]) {
+      const first = await readOutbox(sql, { limit: 1, priorityOnly });
+      expect(first.orderedItems).toMatchObject([{ operation: "create", version: 1 }]);
+      const next = { after: first.highWaterMark, limit: 1, priorityOnly };
+      const last = await readOutbox(sql, next);
+      expect(last.orderedItems).toMatchObject([
+        { operation: "delete", reason: "cancelled", version: 2 },
+      ]);
+      expect(await readOutbox(sql, next)).toEqual(last);
+      expect((await readOutbox(sql, { after: last.highWaterMark })).orderedItems).toEqual([]);
+    }
+  });
+
   it("takes the numeric maximum of both journal cursor components", async () => {
     await sql`
       INSERT INTO conditions.federation_outbox

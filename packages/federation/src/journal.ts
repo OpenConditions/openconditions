@@ -1,7 +1,7 @@
 /**
  * The journal's epoch and how far its fence lags.
  *
- * A journal cursor is `(txid, seq)` with `txid` a raw Postgres transaction id,
+ * A journal cursor is `(txid, seq)` with `txid` a Postgres transaction fence,
  * so it only means something within one database history. The epoch
  * (`conditions.federation_journal`, one row) names that history, and every
  * page states it.
@@ -26,11 +26,8 @@
  * source's publication gets a new epoch of its own, since its versions belong
  * to the same history: a peer's grants are issued again, its events report
  * the gap, and it walks what holds now from the start. The journal is emptied
- * of everything but its delete entries (entries of two histories cannot be
- * ordered against each other, so the deletes are carried over under one new
- * transaction id), and every push cursor goes back to the start. A reader of
- * the journal that sees the new epoch reads it from the start: the
- * retractions it may have missed, then what changed since.
+ * and every push cursor goes back to the start. Readers discard every copy
+ * from the former history before reading the new one.
  *
  * The fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`, see
  * outbox.ts) holds back every committed entry while an older write
