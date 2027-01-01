@@ -386,7 +386,7 @@ it.each([1, 2, 3])(
     await exchange.walk(EVENTS);
     expect(await names()).toEqual(["one", "three", "two"]);
     expect(await exchange.grant(EVENTS)).toMatchObject({ refused: 0 });
-    expect(await b.sql`SELECT 1 FROM conditions.peer_mark WHERE omitted`).toEqual([]);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_mark`).toEqual([]);
   },
 );
 

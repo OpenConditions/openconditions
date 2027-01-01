@@ -40,7 +40,7 @@ export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): Control
 }
 
 /** Where a peer erased a record: its place among the publisher's rows, and the version it was erased at. */
-export interface ErasedPlace {
+interface ErasedPlace {
   class: RecordClass;
   position: number;
   version: number;
@@ -57,7 +57,7 @@ export interface ErasedPlace {
  * Takes the instance revision, source grants and erasure lock, in that order,
  * in the caller's transaction.
  */
-export async function eraseAt(
+async function eraseAt(
   tx: Tx,
   grant: Pick<HeldGrant, "origin" | "source_id" | "epoch">,
   places: readonly ErasedPlace[],
@@ -301,8 +301,7 @@ export async function reclaimReceived(
     DELETE FROM conditions.peer_mark WHERE ctid = ANY(ARRAY(
       SELECT m.ctid FROM conditions.peer_mark m JOIN conditions.peer_grant g ON g.ref = m.grant_ref
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
-         AND (g.state = 'closed' OR m.mark_revision <> g.mark_revision
-           OR (m.version <= g.base_version AND NOT m.omitted))
+         AND (g.state = 'closed' OR m.mark_revision <> g.mark_revision)
        LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
     // A projection may have only gaps. Keep them with their cursor across
     // an ordinary release, and drain them at the same pace as events.

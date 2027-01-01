@@ -122,7 +122,7 @@ const columns = (now: `$${number}`) =>
     "origin, source_id, selection, selection_hash, grant_id::text AS grant_id, generation",
     "epoch::text AS epoch, terms, authority_generation::float8 AS authority_generation, state, reason",
     "baseline, base, base_version::float8 AS base_version, boundary_at, walk",
-    // Read anew each time: a push, an erasure or a sibling's page changes it without a walk.
+    // Read anew each time: an erasure or a sibling's page changes it without a walk.
     `(SELECT m.expires_at FROM conditions.peer_member m
      WHERE m.grant_ref = g.ref AND m.baseline = g.baseline AND g.state = 'current'
        AND m.shared_version IS NOT NULL AND m.expires_at IS NOT NULL
@@ -742,11 +742,9 @@ const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
     .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
     .slice(0, MAX_NAMED_BODIES);
 
-/** Neither a quiet check nor a handover can cover a push ahead of the last complete walk. */
+/** Neither a quiet check nor a handover can cover what a walk has yet to read. */
 export const needsCurrentWalk = (g: HeldGrant): boolean =>
-  g.walk !== null ||
-  Object.keys(g.missing).length > 0 ||
-  g.received_version > (g.base_version ?? 0);
+  g.walk !== null || Object.keys(g.missing).length > 0;
 
 const positionOf = (version: number | null, ordinal: number | null): EventPosition | undefined =>
   version === null || ordinal === null ? undefined : { version, ordinal };

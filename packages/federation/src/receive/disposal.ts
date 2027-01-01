@@ -167,9 +167,8 @@ export async function disposeBatch(
 ) {
   if (!Number.isSafeInteger(batch) || batch < 1) throw new RangeError("Invalid disposal batch");
   const run = sql.begin(async (tx) => {
-    // A data page can arrive while a different worker owns this job.
-    // Let small concurrent removals finish, but never hold up the rest
-    // of a mixed push behind a stalled disposal.
+    // A page can arrive while a different worker owns this job. Let a small
+    // concurrent removal finish, but hold nothing up behind a stalled one.
     if (join) await tx`SET LOCAL lock_timeout='250ms'`;
     const [work] = await tx<Work[]>`
       SELECT w.* FROM conditions.peer_erasure w

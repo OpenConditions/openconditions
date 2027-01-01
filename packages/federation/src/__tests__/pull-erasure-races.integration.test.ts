@@ -5,6 +5,7 @@ import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contra
 import { readControls, readEvents } from "../publish/index.js";
 import {
   controlsRequest,
+  DisposalPending,
   disposeBatch,
   landControlsPage,
   landEventsPage,
@@ -1033,6 +1034,11 @@ it("suppresses a known site at commit and resumes bounded disposal while another
       const started = performance.now();
       const progress = async () => {
         expect(await disposeBatch(b.sql)).toBeUndefined();
+        const next = await exchange.fetchPage(FLOW);
+        if (!next.answer.ok) throw new Error("refused");
+        await expect(
+          exchange.land(next.held, next.request, next.answer.value),
+        ).rejects.toBeInstanceOf(DisposalPending);
         expect((await independent.check()).due).toMatchObject([{ walk: true }]);
         return independent.walk(EVENTS);
       };

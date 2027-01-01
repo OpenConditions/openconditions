@@ -328,45 +328,6 @@ it("retains closed grants for controls without locking them on every unrelated r
     expect(result.results[0]).toHaveProperty("granted");
   });
 });
-it("withholds every unoffered journal entry including identifying ends", async () => {
-  await write();
-  await poll(a, EVENTS, clock.advance(10), { situations: [] });
-  const page = await readOutbox(a.sql, { now: clock.now, offeredSources: [FLOW] });
-  expect(page.orderedItems).toEqual([]);
-  expect(page.gap).toBeUndefined();
-  expect(page.highWaterMark).not.toBe("0.0");
-});
-
-it("replays an offer withdrawal at the same cursor even with no new event", async () => {
-  const peer = {
-    instanceId: B,
-    actorUrl: `https://${B}/actor`,
-    trustTier: 1 as const,
-    pinnedKeys: [],
-  };
-  const read = async (after: string, sources?: string[]) => {
-    const permit = await publicationPermit(a.sql, () => ({
-      ...peer,
-      ...(sources ? { offer: { sources } } : {}),
-    }));
-    return readOutbox(a.sql, { ...permit, after, now: clock.now });
-  };
-  await write();
-  const first = await read("0.0");
-  expect(first.orderedItems).toHaveLength(1);
-  const withdrawn = await read(first.highWaterMark, [FLOW]);
-  expect(withdrawn).toMatchObject({ orderedItems: [], gap: { reason: "restricted", reset: true } });
-  expect(JSON.stringify(withdrawn)).not.toContain(EVENTS);
-  expect(withdrawn.highWaterMark).not.toBe(first.highWaterMark);
-  expect(await read(first.highWaterMark, [FLOW])).toEqual(withdrawn);
-  await poll(a, EVENTS, clock.advance(10), { situations: [] });
-  const excluded = await read(withdrawn.highWaterMark, [FLOW]);
-  expect(excluded.orderedItems).toEqual([]);
-  expect(excluded.gap).toBeUndefined();
-  expect(excluded.highWaterMark).not.toBe(withdrawn.highWaterMark);
-  expect((await read(excluded.highWaterMark, [FLOW, EVENTS])).gap).toBeUndefined();
-});
-
 it("serializes capture changes with writers that have already read the old coverage", async () => {
   await write();
   await publishSources(a.sql, [EVENTS], async (publication) => {
@@ -547,8 +508,8 @@ it.each(["withdrawal", "replacement"])(
     await b.sql`INSERT INTO conditions.peer_event_gap
       (grant_ref, epoch, after_version, after_ordinal, through_version, through_ordinal, reason, noted_at)
       SELECT ref, epoch, n, 0, n, 1, 'unproven', ${clock.now} FROM conditions.peer_grant CROSS JOIN generate_series(1,2001) n`;
-    await b.sql`INSERT INTO conditions.peer_mark (grant_ref,class,position,version)
-      SELECT grant_ref, class, position + n, 9000 FROM conditions.peer_member CROSS JOIN generate_series(0,2000) n`;
+    await b.sql`INSERT INTO conditions.peer_mark (grant_ref,class,position)
+      SELECT grant_ref, class, position + n FROM conditions.peer_member CROSS JOIN generate_series(0,2000) n`;
     expect(await stored()).toEqual([{ events: 2001, gaps: 2001, marks: 2001 }]);
     if (change === "withdrawal") {
       await transition(true);

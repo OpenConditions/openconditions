@@ -224,7 +224,7 @@ export const peerGrant = conditionsSchema.table(
     baseAt: tstz("base_at"),
     boundaryAt: tstz("boundary_at"),
     walk: jsonb("walk"),
-    /** The latest version anything was received at: past the base's after a push, or a page read after its walk began. */
+    /** The latest version anything was received at: past the base's after a page made later than its walk began. */
     receivedVersion: bigint("received_version", { mode: "number" }).notNull().default(0),
     /** Positions the publisher extended whose records are not held, by class, asked for by name until it answered for each. */
     missing: jsonb("missing").$type<Record<string, number[]>>().notNull().default(sql`'{}'::jsonb`),
@@ -241,7 +241,7 @@ export const peerGrant = conditionsSchema.table(
     historyRevision: bigint("history_revision", { mode: "number" }).notNull().default(1),
     /** An unidentified erasure invalidates only bodies that can name a parent. */
     dependencyRevision: bigint("dependency_revision", { mode: "number" }).notNull().default(1),
-    /** End markers survive changes to retention alone. */
+    /** Marks of places left out before what was held was deleted are of the revision before. */
     markRevision: bigint("mark_revision", { mode: "number" }).notNull().default(1),
     /** The last event read, and the last control applied. */
     eventVersion: bigint("event_version", { mode: "number" }),
@@ -297,7 +297,7 @@ export const peerMember = conditionsSchema.table(
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
     item: bigint("item", { mode: "number" }).notNull(),
     position: bigint("position", { mode: "number" }).notNull(),
-    /** The version received by this grant, for ordering pushes and interval differences. */
+    /** The version received by this grant: past the base's while a walk has yet to cover it. */
     bodyVersion: bigint("body_version", { mode: "number" }).notNull(),
     /** The matching physical version, null after another grant replaces the body. */
     sharedVersion: bigint("shared_version", { mode: "number" }),
@@ -321,14 +321,10 @@ export const peerMember = conditionsSchema.table(
 );
 
 /**
- * The latest version at which a place of a grant is known to hold nothing of
- * it: its record ended, left the grant or was erased by then. Whatever says
- * otherwise and is no newer came late. Kept until a finished walk covers the
- * version, which says by itself what stands.
- *
- * Or a record stands there and cannot be had (`omitted`): this instance does not
- * run its schema or cannot keep it, or no page can carry it. Every later word of
- * the place replaces the mark, and until then nobody asks for it again.
+ * A place of a grant where a record stands that cannot be had here: this
+ * instance does not run its schema or cannot keep it, or no page can carry it.
+ * Every later word of the place replaces the mark, and until then nobody asks
+ * for it again.
  */
 export const peerMark = conditionsSchema.table(
   "peer_mark",
@@ -336,8 +332,6 @@ export const peerMark = conditionsSchema.table(
     grantRef: bigint("grant_ref", { mode: "number" }).notNull(),
     markRevision: bigint("mark_revision", { mode: "number" }).notNull().default(1),
     position: bigint("position", { mode: "number" }).notNull(),
-    version: bigint("version", { mode: "number" }).notNull(),
-    omitted: boolean("omitted").notNull().default(false),
     class: text("class").notNull(),
   },
   (t) => [
