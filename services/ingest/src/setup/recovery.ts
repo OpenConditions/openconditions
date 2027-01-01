@@ -221,7 +221,7 @@ interface ProductRecovery {
  * service can run; `previous_stopped` and `restrictions_current`, its operator's
  * word, see {@link ResumeRequest}.
  */
-export type HoldCondition = "release" | "previous_stopped" | "restrictions_current";
+type HoldCondition = "release" | "previous_stopped" | "restrictions_current";
 
 export interface RecoveryStatus {
   /** `held`: nothing is asked, served or answered. `complete`: every product is current or waits for its operator. */

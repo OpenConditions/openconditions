@@ -58,7 +58,7 @@ const seenSchema = z.strictObject({
   version: z.int().nonnegative(),
   identity: z.int().nonnegative(),
 });
-export type AccountSeen = z.infer<typeof seenSchema>;
+type AccountSeen = z.infer<typeof seenSchema>;
 
 /** What is held for an account that nothing was ever entered for. */
 const NEVER_ENTERED: AccountSeen = { version: 0, identity: 0 };
