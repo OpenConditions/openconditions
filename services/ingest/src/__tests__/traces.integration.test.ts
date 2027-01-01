@@ -9,7 +9,6 @@ import {
   type PublisherContext,
   readCurrentPage,
   readEvents,
-  readOutbox,
   requestGrants,
   Selection,
 } from "@openconditions/federation";
@@ -60,6 +59,7 @@ import { catalogueSources } from "../sources.js";
 import { REPO_CATALOG, testPlan } from "./helpers/catalog.js";
 import { FLOW, flowFeed, flowPoller, MODEL_INSTANCE, type Site } from "./helpers/flow-poll.js";
 import { mvtProperties } from "./helpers/mvt-properties.js";
+import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -280,7 +280,7 @@ class Instance {
     }
     said["the stream"] = await this.#stream();
     said["the tile"] = await this.#tile();
-    const { orderedItems } = await readOutbox(this.sql, { limit: 500, now: ago(0) });
+    const { orderedItems } = await readWholeOutbox(this.sql, ago(0));
     said["the outbox"] = JSON.stringify(orderedItems.filter((e) => e.operation !== "delete"));
     said["a peer's pull"] = await this.#pull();
     return said;

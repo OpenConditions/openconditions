@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sealInstanceId } from "@openconditions/core/server";
-import { readOutbox } from "@openconditions/federation";
 import {
   type Catalog,
   digestPayload,
@@ -34,6 +33,7 @@ import { purgeForbiddenRaw } from "../raw/purge.js";
 import { decider, type Selected } from "./helpers/decisions.js";
 import { WHO } from "./helpers/instance.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
+import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 const FEED = "fi-digitraffic-events";
@@ -109,15 +109,11 @@ const served = async (source = FEED) => {
 };
 /** What a peer is sent from the beginning of the journal, of `FEED`. */
 const shared = async (after?: string) => {
-  const page = await readOutbox(sql, {
-    limit: 100,
-    now: new Date().toISOString(),
-    ...(after ? { after } : {}),
-  });
-  const items = page.orderedItems as unknown as { operation: string; recordId: string }[];
+  const { orderedItems, end, gaps } = await readWholeOutbox(sql, new Date().toISOString(), after);
   return {
-    operations: items.filter((i) => i.recordId.includes(FEED)).map((i) => i.operation),
-    cursor: page.highWaterMark,
+    operations: orderedItems.filter((i) => i.sourceId === FEED).map((i) => i.operation),
+    cursor: end,
+    gaps,
   };
 };
 const deny = async (...args: string[]) => {
@@ -162,6 +158,7 @@ describe("a use withdrawn by the catalogue", () => {
     // Even the delete would reveal a restricted identifier on the public outbox.
     const next = await shared(cursor);
     expect(next.operations).toEqual([]);
+    expect(next.gaps).toContainEqual({ reason: "restricted", reset: true });
     expect(next.cursor).not.toEqual(cursor);
     expect((await shared()).operations).toEqual([]);
   });

@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SecretsKey } from "@openconditions/core/server";
-import { readOutbox } from "@openconditions/federation";
 import { malformedInfo, revisionCycle } from "@openconditions/hazards/test/nsw-rfs";
 import {
   type CatalogFeed,
@@ -38,6 +37,7 @@ import { endAttempts, pollOf, runSource, withdrawAtWrite } from "./helpers/autho
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
+import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { registry } from "./helpers/situations.js";
 
 /**
@@ -168,22 +168,6 @@ const ids = (body: Rec) => (body["records"] as Rec[]).map((r) => String(r["id"])
 /** A zip of stored entries, as DWD's status zip holds its CAP files. */
 function storedZip(entries: readonly { name: string; data: Buffer }[]): Buffer {
   return buildZip(entries.map((entry) => ({ ...entry, method: 0 })));
-}
-
-/**
- * Every entry of the outbox, or every one after the cursor `from`: a page ends
- * early for its size, so one page is not all of it.
- */
-async function readWholeOutbox(sql: postgres.Sql, now: string, from?: string) {
-  const orderedItems: Awaited<ReturnType<typeof readOutbox>>["orderedItems"] = [];
-  let after = from;
-  for (;;) {
-    const page = await readOutbox(sql, { limit: 500, now, ...(after ? { after } : {}) });
-    orderedItems.push(...page.orderedItems);
-    if (page.next === undefined)
-      return { orderedItems, withheld: page.withheld, end: page.highWaterMark };
-    after = page.highWaterMark;
-  }
 }
 
 describe("hazards alerts through the pipeline", () => {

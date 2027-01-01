@@ -1,4 +1,3 @@
-import { readOutbox } from "@openconditions/federation";
 import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { reconcileFederation } from "@openconditions/storage";
@@ -11,6 +10,7 @@ import { registerScope } from "../api/scope.js";
 import { loadCheckoutCatalog } from "../domains.js";
 import { decider, type Selected } from "./helpers/decisions.js";
 import { startOutboxDatabase } from "./helpers/outbox-database.integration.js";
+import { readWholeOutbox } from "./helpers/read-outbox.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -47,7 +47,7 @@ const served = async (headers = {}) => {
 };
 const operator = { authorization: `Bearer ${TOKEN}` };
 const shared = async () => {
-  const page = await readOutbox(sql, { limit: 100, now: new Date().toISOString() });
+  const page = await readWholeOutbox(sql, new Date().toISOString());
   return page.orderedItems.map((item) => (item as unknown as { operation: string }).operation);
 };
 
