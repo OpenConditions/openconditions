@@ -464,6 +464,33 @@ describe("who may administer", () => {
     expect([typed.statusCode, typed.json().error]).toEqual([422, "invalid"]);
   });
 
+  it("is told what is wrong with a change, and that this is no fault of the service", async () => {
+    const definition = { operator: "minetur", product: "fuel", name: "My own" };
+    const own = (over: object) => ({ domain: "fuel", region: "es", definition: over });
+    const complete = {
+      ...definition,
+      tier: "authoritative",
+      format: "minetur",
+      endpoints: { main: { url: "https://mirror.example.test/x", cadenceSec: 60 } },
+      freshnessWindowSec: 86400,
+      license: "CC-BY-4.0",
+      licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+      attribution: "Mine",
+      privacyUrl: "https://mirror.example.test/privacy",
+    };
+    const file = { format: "openconditions-configuration/1", feeds: {} };
+    for (const [body, why] of [
+      [{ change: { release: { digest: "0".repeat(64) } } }, /no release 000000000000 is held/],
+      [{ change: { local: { [FUEL]: own(definition) } } }, /local\/fuel\/es\.jsonc feeds\[0\]/],
+      [{ configuration: { ...file, local: [own(definition)] } }, /feeds\[0\]\.tier/],
+      [{ change: { local: { [FUEL]: own(complete) } } }, /more often than every 1800 s/],
+    ] as const) {
+      const answer = await call(a.app, a.id, "POST", "/preview", { body });
+      expect([answer.statusCode, answer.json().error], answer.body).toEqual([422, "invalid"]);
+      expect(answer.json().message).toMatch(why);
+    }
+  });
+
   it("may send so much a minute, and guess far less", async () => {
     const limited = createAdminServer({
       operations: {} as InstanceOperations,

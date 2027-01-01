@@ -1,17 +1,20 @@
 import { coreLog } from "@openconditions/core/server";
+import { StaleRevisionError } from "@openconditions/storage";
 import {
   type Basis,
   type InstanceContext,
   type ReleaseView,
   readBasis,
+  UnusableCatalog,
   type VouchedRelease,
   viewOf,
+  wayOut,
 } from "./basis.js";
-import { commitPrepared, commitRestrictions } from "./commit.js";
+import { type CommitRecord, commitPrepared, commitRestrictions } from "./commit.js";
 import type { Change } from "./configuration.js";
 import { readStandings } from "./consumers.js";
 import { type Decision, recordDecision } from "./decisions.js";
-import { type Prepared, prepare } from "./preview.js";
+import { type Blocker, type Prepared, prepare } from "./preview.js";
 
 /**
  * Whether the image's release is the one to install: always the first time,
@@ -37,34 +40,87 @@ async function readDecisionBasis(ctx: InstanceContext): Promise<Basis> {
   return { ...basis, standings: await readStandings(ctx.sql, basis.configuration) };
 }
 
+/** Why an image's release cannot be put together under the feeds the instance defines itself. */
+const conflictsOf = ({ why, feeds }: UnusableCatalog, sequence: number): Blocker[] => {
+  const message = `release ${sequence} does not go with what this instance has: ${why}`;
+  return feeds.length === 0
+    ? [{ code: "catalogue", message, remedy: "start an image whose release can be read" }]
+    : feeds.map((feed) => ({ code: "catalogue", feed, message, remedy: wayOut([feed]) }));
+};
+
+/**
+ * An image's release under the instance's configuration. Where a definition of the
+ * instance's own is in its way, it is read without that, for what its terms say
+ * of the other feeds, and is not to be installed.
+ */
+async function imageView(
+  image: VouchedRelease,
+  { local }: Basis["configuration"],
+): Promise<{ target?: ReleaseView; conflicts: Blocker[] }> {
+  try {
+    return { target: await viewOf(image, { local }), conflicts: [] };
+  } catch (err) {
+    if (!(err instanceof UnusableCatalog)) throw err;
+    const conflicts = conflictsOf(err, image.manifest.sequence);
+    if (err.feeds.length === 0) return { conflicts };
+    const others = new Map([...local].filter(([id]) => !err.feeds.includes(id)));
+    return { target: await viewOf(image, { local: others }), conflicts };
+  }
+}
+
 /**
  * The primary's start: installs the release of its image where that is due,
  * by the same preview and rules as an operator's update, and brings the
  * standing configuration in line with this version of the service. What is
  * taken away by either is committed first. An image whose release cannot be
- * installed leaves the instance on the one it has, and says why. Run again
+ * installed, whatever is in its way, leaves the instance on the one it has, and
+ * says why; what its terms take away is in force all the same. Run again
  * under the same image it changes nothing. It approves no feed.
  */
 export async function settleInstance(ctx: InstanceContext): Promise<Decision | undefined> {
+  try {
+    return await settle(ctx);
+  } catch (err) {
+    // An operator's command came in between: what it decided is part of what is settled.
+    if (err instanceof StaleRevisionError) return settleInstance(ctx);
+    throw err;
+  }
+}
+
+async function settle(ctx: InstanceContext): Promise<Decision | undefined> {
   const image: VouchedRelease = { ...ctx.image, voucher: { origin: "image" } };
-  const basis = await readDecisionBasis(ctx);
+  let basis = await readDecisionBasis(ctx);
+  const { digest } = image;
   const { sequence } = image.manifest;
   const first = basis.configuration.release === null;
   const who = { actor: `image:${sequence}`, reason: first ? "first installation" : "start" };
   if (imageIsDue(basis, image)) {
-    const change: Change = { release: { digest: image.digest } };
-    const target = await viewOf(image, basis.configuration);
-    const prepared = prepare(ctx, basis, change, target);
-    const { blockers } = prepared.preview;
-    if (blockers.length === 0)
+    const change: Change = { release: { digest } };
+    const { target, conflicts } = await imageView(image, basis.configuration);
+    const prepared = target && prepare(ctx, basis, change, target);
+    const blockers = [...conflicts, ...(prepared?.preview.blockers ?? [])];
+    if (target && prepared && blockers.length === 0) {
       return commitChange(ctx, basis, prepared, target, change, "update", who);
+    }
     const why = blockers.map(({ message, remedy }) => `${message}; ${remedy}`);
     coreLog.error(`[ingest] release ${sequence} of this image is not installed: ${why.join(". ")}`);
-    await recordRefusal(ctx, basis, prepared, who);
+    const release = prepared?.preview.release;
+    const record = {
+      ...who,
+      action: "update",
+      baseRevision: basis.revision.revision,
+      review: { change, ...(release ? { release } : {}) },
+      result: { blockers, restricted: prepared?.preview.restricts ?? [] },
+    };
+    const restricted = prepared && (await commitRestrictions(ctx.sql, basis, prepared, record));
+    if (restricted !== undefined) basis = await readDecisionBasis(ctx);
+    else await recordRefusal(ctx, digest, record);
   }
   const { installed } = basis;
   if (installed === undefined) {
-    coreLog.error(`[ingest] the installed release cannot be read: ${basis.unreadable}`);
+    if (basis.unreadable !== undefined) {
+      coreLog.error(`[ingest] the installed release cannot be read: ${basis.unreadable}`);
+    }
     return undefined;
   }
   const standing = prepare(ctx, basis, {}, installed);
@@ -98,23 +154,16 @@ export async function commitChange(
   return commitPrepared(ctx, after, last, record, restricted);
 }
 
-/** Notes once that an image's release stayed out, not at every start. */
+/** Notes once that an image's release stayed out for a reason, not at every start. */
 async function recordRefusal(
-  ctx: InstanceContext,
-  basis: Basis,
-  { preview }: Prepared,
-  who: { actor: string; reason: string },
+  { sql }: InstanceContext,
+  image: string,
+  record: CommitRecord,
 ): Promise<void> {
-  const [known] = await ctx.sql`
-    SELECT 1 FROM conditions.instance_decision WHERE preview = ${preview.digest}`;
-  if (known !== undefined) return;
-  await recordDecision(ctx.sql, {
-    ...who,
-    action: "update",
-    baseRevision: basis.revision.revision,
-    preview: preview.digest,
-    outcome: "refused",
-    review: { change: preview.change, release: preview.release },
-    result: { blockers: preview.blockers },
-  });
+  const [known] = await sql`
+    SELECT 1 FROM conditions.instance_decision
+     WHERE action = ${record.action} AND actor = ${record.actor} AND outcome <> 'committed'
+       AND review #>> '{change,release,digest}' = ${image}
+       AND result -> 'blockers' = ${sql.json(record.result["blockers"] as never)}::jsonb`;
+  if (known === undefined) await recordDecision(sql, { ...record, outcome: "refused" });
 }

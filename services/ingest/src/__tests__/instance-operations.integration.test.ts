@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
@@ -11,6 +11,7 @@ import {
   IRVE,
   irveReader,
   MINETUR,
+  ownDefinition,
   PARKREG,
   readers,
   type TestInstance,
@@ -595,6 +596,160 @@ describe("an image", () => {
   });
 });
 
+describe("an image that cannot take over", () => {
+  const fuelFile = "feeds/fuel/es.jsonc";
+  const irveFile = "feeds/charging/fr.jsonc";
+
+  it.each([
+    ["asks less often", '"cadenceSec": 1800', '"cadenceSec": 3600', /more often than every 3600 s/],
+    [
+      "keeps it disabled",
+      '"tier": "authoritative",',
+      '"tier": "authoritative", "disabled": { "reason": "it is gone", "since": "2026-12-01" },',
+      /keeps it disabled \(it is gone\)/,
+    ],
+  ])(
+    "since it %s than an own definition does, names that, and the service goes on",
+    async (_what, was, is, why) => {
+      t = await testInstance();
+      await t.apply({
+        local: { [MINETUR]: ownDefinition(fuelFile, { name: "My own" }) },
+        feeds: { [MINETUR]: {}, [IRVE]: {} },
+      });
+      const files = { [fuelFile]: CATALOGUE[fuelFile]!.replace(was, is) };
+      const next = { ...t.ctx, image: t.placed(testRelease(2, { files })) };
+      const operations = new InstanceOperations(next);
+      await settleInstance(next);
+      await settleInstance(next);
+      const { release, decisions } = await operations.status();
+      expect(release?.sequence).toBe(1);
+      const refused = decisions.filter(({ outcome }) => outcome === "refused");
+      expect(refused).toMatchObject([{ actor: "image:2", action: "update" }]);
+      expect(blockersOf(refused[0]!)).toMatchObject([
+        {
+          code: "catalogue",
+          feed: MINETUR,
+          message: expect.stringMatching(why),
+          remedy: expect.stringContaining(`--undefine ${MINETUR}`),
+        },
+      ]);
+      const { plan, report } = await readRoleView(next, "primary");
+      expect(plan.bulk.map(({ id }) => id).sort()).toEqual([MINETUR, IRVE]);
+      expect(report).toEqual({});
+
+      // What the remedy says works.
+      const change = { local: { [MINETUR]: null } };
+      const expected = await operations.preview(change);
+      await operations.apply({ ...WHO, change, expected });
+      await settleInstance(next);
+      expect((await operations.status()).release?.sequence).toBe(2);
+    },
+  );
+
+  it("since an importer of it was withdrawn stops no feed the installed one still reads", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    const irve = release.manifest.artifacts.find(({ family }) => family === "charging/irve")!;
+    const withdraw = [{ digest: irve.digest, reason: "broken", at: "2027-01-01T00:00:00Z" }];
+    const first = await t.publisher.publish(testRelease(1));
+    await t.operations.import(
+      await t.publisher.publish(undefined, { previous: first, withdraw }),
+      WHO,
+    );
+    const next = { ...t.ctx, image: t.placed(release) };
+    await settleInstance(next);
+    const at = await revision();
+    await settleInstance(next);
+    const { release: installed, decisions } = await new InstanceOperations(next).status();
+    expect([installed?.sequence, await revision()]).toEqual([1, at]);
+    expect(blockersOf(decisions[0]!)).toMatchObject([{ code: "withdrawn" }]);
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: null, generation: 1 });
+    // Nor does an operator who tries to install it.
+    const operations = new InstanceOperations(next);
+    const change = { release: { digest: release.digest } };
+    const expected = await operations.preview(change);
+    expect(expected.restricts).toEqual([]);
+    expect((await operations.apply({ ...WHO, change, expected })).outcome).toBe("refused");
+    expect(await approvalOf(IRVE)).toMatchObject({ blocked: null, generation: 1 });
+  });
+
+  it("leaves a restored instance without a release running, with the way out on record", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    t = await testInstance({ settled: false });
+    const { domain, region, definition } = ownDefinition(fuelFile);
+    const quick = {
+      ...definition,
+      endpoints: { main: { url: "https://x.example.test/", cadenceSec: 60 } },
+    };
+    await t.sql`INSERT INTO conditions.local_feed (source_id, domain, region, definition)
+      VALUES (${MINETUR}, ${domain}, ${region}, ${t.sql.json(quick)})`;
+    await settleInstance(t.ctx);
+    const { release, decisions } = await t.operations.status();
+    expect([release, decisions[0]?.outcome]).toEqual([undefined, "refused"]);
+    expect((await readRoleView(t.ctx, "primary")).report.halted).toContain("no importer release");
+    expect(error.mock.calls.flat().join("\n")).not.toContain("undefined");
+    error.mockRestore();
+    await t.apply({ local: { [MINETUR]: null }, release: { digest: t.ctx.image.digest } });
+    expect((await t.operations.status()).release?.sequence).toBe(1);
+  });
+
+  it("the first time, since an operator decided something meanwhile, tries again", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const image = t.placed(testRelease(2, { files: { [fuelFile]: `${CATALOGUE[fuelFile]} ` } }));
+    let denied = false;
+    const read = async (path: string) => {
+      if (!denied) {
+        denied = true;
+        await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["redistribute"] });
+      }
+      return image.read(path);
+    };
+    await settleInstance({ ...t.ctx, image: { ...image, read } });
+    expect([denied, (await t.operations.status()).release?.sequence]).toEqual([true, 2]);
+    expect(await approvalOf(IRVE)).toMatchObject({ review: null });
+  });
+
+  it("still takes away what its terms do, once and on the record", async () => {
+    const state = (sequence: number, version: number, files = {}) =>
+      testRelease(sequence, {
+        readers: readers({
+          geonet: geonetReader(`geonet ${sequence}`, { version, reads: [version] }),
+        }),
+        files,
+      });
+    t = await testInstance({ image: state(1, 1) });
+    await t.approve(GEONET, IRVE);
+    await t.sql`
+      INSERT INTO conditions.importer_checkpoint
+        (source_id, scope, version, revision, as_of, coverage, importer, data)
+      VALUES (${GEONET}, 'source', 1, 1, now(), '{}', 'test', 'x')`;
+    const terms = CATALOGUE[irveFile]!.replace('"terms": {', '"terms": { "redistribution": false,');
+    const next = { ...t.ctx, image: t.placed(state(2, 2, { [irveFile]: terms })) };
+    await settleInstance(next);
+    expect(await approvalOf(IRVE)).toMatchObject({ review: null });
+    expect(await approvalOf(GEONET)).toMatchObject({ review: expect.any(String), epoch: 0 });
+    const [source] = await t.sql`
+      SELECT effective_policy #>> '{permissions,redistribute}' AS redistribute
+        FROM conditions.source WHERE id = ${IRVE}`;
+    expect(source?.["redistribute"]).toBe("no");
+
+    const at = await revision();
+    await settleInstance(next);
+    await settleInstance(next);
+    const { release, decisions } = await new InstanceOperations(next).status();
+    expect([release?.sequence, await revision()]).toEqual([1, at]);
+    const records = decisions.filter(
+      ({ actor, action }) => actor === "image:2" && action === "update",
+    );
+    expect(records).toMatchObject([
+      { outcome: "restricted", result: { restricted: [{ id: IRVE }] } },
+    ]);
+    expect(blockersOf(records[0]!).map(({ code }) => code)).toContain("state_unreadable");
+  });
+});
+
 describe("the configuration as a file", () => {
   it("brings another instance to the same choices, and none of its approvals", async () => {
     t = await testInstance();
@@ -630,11 +785,7 @@ describe("the configuration as a file", () => {
 
   it("can define a feed of its own, within what the release established", async () => {
     t = await testInstance();
-    const { feeds } = JSON.parse(
-      CATALOGUE["feeds/fuel/es.jsonc"]!.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"),
-    ) as { feeds: Record<string, unknown>[] };
-    const definition = { ...feeds[0], operator: "mirror", name: "A mirror" };
-    const own = { domain: "fuel", region: "es", definition };
+    const own = ownDefinition("feeds/fuel/es.jsonc", { operator: "mirror", name: "A mirror" });
     const id = t.operations.localId(own);
     expect(id).toBe("es-mirror-fuel");
     const change = { local: { [id]: own }, feeds: { [id]: {} } };
@@ -654,7 +805,7 @@ describe("the configuration as a file", () => {
     const keyed = {
       ...own,
       definition: {
-        ...definition,
+        ...(own.definition as object),
         endpoints: {
           main: { url: "https://mirror.example.test/x?key=hunter-51a9", cadenceSec: 1800 },
         },

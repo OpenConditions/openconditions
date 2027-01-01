@@ -14,7 +14,7 @@ import { catalogueSources } from "../sources.js";
 import { type Basis, type InstanceContext, readKeptStates } from "./basis.js";
 import { type Configuration, writeConfiguration } from "./configuration.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
-import { isTrusted, type Prepared } from "./preview.js";
+import { blocksAtOnce, isTrusted, type Prepared } from "./preview.js";
 
 /** The approvals of `next` that `stored` does not hold as they are. */
 function changedApprovals(stored: StoredState, next: NextState): [string, Approval][] {
@@ -75,7 +75,7 @@ export async function commitRestrictions(
 ): Promise<Decision | undefined> {
   const { stored, configuration: before } = basis;
   const { revision } = basis.revision;
-  const { next, configuration, preview } = prepared;
+  const { next, configuration, preview, target } = prepared;
   const tightened = isTrusted(preview)
     ? new Map(changedPolicies(stored, next).filter(([, step]) => step.tightened))
     : new Map<string, PolicyTransition>();
@@ -86,6 +86,7 @@ export async function commitRestrictions(
     const after = next.approvals.get(id);
     if (before.feeds.has(id) && !configuration.feeds.has(id)) ended.add(id);
     else if (!approval.blocked && after?.review != null && after.blocked) {
+      if (!blocksAtOnce(basis, target, after.blocked)) continue;
       blocked.set(id, { ...approval, blocked: after.blocked, generation: approval.generation + 1 });
     }
   }

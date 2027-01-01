@@ -4,8 +4,13 @@ import {
   readRecovery,
   type SecretsKey,
 } from "@openconditions/core/server";
-import { releaseContents } from "@openconditions/importer-contract";
-import type { Catalog, CatalogFeed } from "@openconditions/ingest-framework";
+import { releaseContents, UnsupportedRelease } from "@openconditions/importer-contract";
+import {
+  type Catalog,
+  type CatalogFeed,
+  InvalidCatalog,
+  type LocalFeed,
+} from "@openconditions/ingest-framework";
 import { type InstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import { familyImporters, type RequestedFeed, selectionOf } from "../acquisition/selection.js";
@@ -23,9 +28,10 @@ import {
   readWithdrawals,
   storedRelease,
   storedTrust,
+  UnknownRelease,
 } from "../releases/store.js";
 import type { VerifiedMetadata } from "../releases/trust.js";
-import { type Configuration, readConfiguration } from "./configuration.js";
+import { type Configuration, InvalidChange, readConfiguration } from "./configuration.js";
 import type { FeedStanding } from "./consumers.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -91,30 +97,69 @@ export interface Basis {
 
 const IMAGE: ReleaseVoucher = { origin: "image" };
 
-/** The image's own release, or one the instance holds; throws when it is neither. */
+/** The image's own release, or one the instance holds; throws {@link InvalidChange} when it is neither. */
 export async function resolveRelease(
   ctx: InstanceContext,
   digest: string,
   sql: Sql = ctx.sql,
 ): Promise<VouchedRelease> {
   if (digest === ctx.image.digest) return { ...ctx.image, voucher: IMAGE };
-  const { held, ...release } = await storedRelease(
-    sql,
-    ctx.secretsKey,
-    digest,
-    ctx.cache,
-    ctx.image,
-  );
-  return { ...release, voucher: held.voucher };
+  try {
+    const { held, ...release } = await storedRelease(
+      sql,
+      ctx.secretsKey,
+      digest,
+      ctx.cache,
+      ctx.image,
+    );
+    return { ...release, voucher: held.voucher };
+  } catch (err) {
+    const asked = err instanceof UnknownRelease || err instanceof UnsupportedRelease;
+    throw asked ? new InvalidChange(err.message) : err;
+  }
 }
 
-export const viewOf = async (
+/** A release's catalogue cannot be put together under the feeds the instance defines itself. */
+export class UnusableCatalog extends InvalidChange {
+  constructor(
+    readonly why: string,
+    /** The definitions of one's own that are in its way; none where the release itself is unusable. */
+    readonly feeds: readonly string[],
+  ) {
+    super(feeds.length > 0 ? `${why}; ${wayOut(feeds)}` : why);
+  }
+}
+
+/** How an operator gets a definition of their own out of a release's way. */
+export const wayOut = (feeds: readonly string[]): string =>
+  `define ${feeds.join(", ")} within that, or take the definition back with ${feeds
+    .map((id) => `--undefine ${id}`)
+    .join(" ")}`;
+
+/** A release with its catalogue; throws {@link UnusableCatalog} where the two do not go together. */
+export async function viewOf(
   release: VouchedRelease,
-  configuration: Pick<Configuration, "local">,
-): Promise<ReleaseView> => ({
-  release,
-  catalog: await releaseCatalog(release, [...configuration.local.values()]),
-});
+  { local }: Pick<Configuration, "local">,
+): Promise<ReleaseView> {
+  const catalogWith = (own: readonly LocalFeed[]) => releaseCatalog(release, own);
+  try {
+    return { release, catalog: await catalogWith([...local.values()]) };
+  } catch (err) {
+    if (!(err instanceof InvalidCatalog)) throw err;
+    const fits = (own: readonly LocalFeed[]) =>
+      catalogWith(own).then(
+        () => true,
+        () => false,
+      );
+    const alone: string[] = [];
+    if (await fits([])) {
+      for (const [id, feed] of local) if (!(await fits([feed]))) alone.push(id);
+      // Each goes with the release, and not with the others.
+      if (alone.length === 0) alone.push(...local.keys());
+    }
+    throw new UnusableCatalog(err.message.replace(/\s*\n\s*/g, " "), alone);
+  }
+}
 
 /**
  * Reads the basis of a decision in one snapshot. Who commits on it checks that

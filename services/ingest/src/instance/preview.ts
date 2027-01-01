@@ -103,6 +103,7 @@ export interface Blocker {
     | "state_unreadable"
     | "no_way_back"
     | "unknown_feed"
+    | "catalogue"
     | "setting"
     | "requalify"
     | "code_approval"
@@ -241,7 +242,7 @@ export function prepare(
     change,
     ...(release ? { release } : {}),
     feeds,
-    restricts: restrictionsOf(basis, next, configuration),
+    restricts: restrictionsOf(basis, target, next, configuration),
     blockers,
     preflight: familiesToTry(installed, target, plan, before),
     ...(configuration.pinned === basis.configuration.pinned ? {} : { pin: configuration.pinned }),
@@ -601,12 +602,25 @@ function familiesToTry(
   ) as Preview["preflight"];
 }
 
+/**
+ * Whether a feed's work stands still before the rest of a change is tried. What
+ * only follows from another release, such as that its reader was withdrawn, is
+ * no reason to stop the one at work before that release is installed.
+ */
+export const blocksAtOnce = (
+  { installed }: Basis,
+  { release }: ReleaseView,
+  block: FeedBlock,
+): boolean => block === "paused" || installed?.release.digest === release.digest;
+
 /** What a change takes away: approvals and uses, the operator's own and the publisher's terms'. */
 function restrictionsOf(
-  { stored, configuration: before }: Basis,
+  basis: Basis,
+  target: ReleaseView,
   next: NextState,
   configuration: Configuration,
 ): Preview["restricts"] {
+  const { stored, configuration: before } = basis;
   const found: Preview["restricts"] = [];
   for (const [id, { tightened }] of next.policies) {
     if (tightened && stored.policies.has(id)) {
@@ -620,7 +634,7 @@ function restrictionsOf(
       continue;
     }
     const why = next.approvals.get(id)?.blocked;
-    if (!blocked && why) {
+    if (!blocked && why && blocksAtOnce(basis, target, why)) {
       found.push({
         id,
         why,

@@ -1,12 +1,11 @@
 import type { SecretsKey } from "@openconditions/core/server";
-import { type DataUse, type LocalFeed, localFeedId } from "@openconditions/ingest-framework";
+import type { DataUse, LocalFeed } from "@openconditions/ingest-framework";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type { z } from "zod";
 import { type Denial, denySources } from "../acquisition/deny.js";
 import { closeAbandonedAttempts } from "../authority/permit.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
 import type { Capacity } from "../capacity/limits.js";
-import { INGEST_DOMAINS } from "../domains.js";
 import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
@@ -55,6 +54,7 @@ import {
   configurationFileSchema,
   InvalidChange,
   malformedAt,
+  ownFeedId,
   plainChange,
 } from "./configuration.js";
 import { readStandings } from "./consumers.js";
@@ -136,12 +136,12 @@ export class InstanceOperations {
   /** The change that brings about what a configuration file says. */
   async changeOf(file: ConfigurationFile): Promise<Change> {
     const { configuration } = await readBasis(this.ctx);
-    return changeTo(configuration, configurationFileSchema.parse(file));
+    return changeTo(configuration, checked(configurationFileSchema, file));
   }
 
   /** The id a feed definition of one's own goes by; throws when it is malformed. */
   localId(feed: LocalFeed): string {
-    return localFeedId(feed, INGEST_DOMAINS);
+    return ownFeedId(feed);
   }
 
   /**

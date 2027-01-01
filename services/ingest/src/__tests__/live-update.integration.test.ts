@@ -1,8 +1,15 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
+import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { InstanceOperations } from "../instance/operations.js";
+import { settleInstance } from "../instance/settle.js";
 import type { Bundle } from "../releases/bundle.js";
 import type { Release } from "../releases/release.js";
+import { ExecutionCache } from "../releases/store.js";
+import { ownDefinition, tryingRunner, WHO } from "./helpers/instance.js";
 import { derived, type LiveService, liveService } from "./helpers/live-service.js";
 
 const IRVE = "fr-irve-charging";
@@ -190,3 +197,46 @@ it("is in force after a crash between the commit and its adoption", async () => 
   // Nothing of the process that died is left open.
   expect((await attempts(FUEL)).some(({ outcome }) => outcome === "running")).toBe(false);
 }, 90_000);
+
+it("starts under an image an own definition goes beyond, on the release it has, and says what to do", async () => {
+  const { db, directory, image } = live;
+  const fuel = "feeds/fuel/es.jsonc";
+  // What ran before this image: of the same number, and it asked for the prices twice as often.
+  const earlier = await derived(image, image.manifest.sequence, {
+    files: { [fuel]: (text) => text.replace('"cadenceSec": 1800', '"cadenceSec": 900') },
+  });
+  const ctx = {
+    sql: db.sql,
+    instanceId: "live.example.org",
+    secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+    image: earlier,
+    cache: new ExecutionCache(join(directory, "earlier")),
+    importers: tryingRunner(),
+    env: { NODE_ENV: "test" },
+  };
+  await sealInstanceId(db.sql, ctx.instanceId);
+  await settleInstance(ctx);
+  // From here on that release is at hand as the database has it.
+  const operations = new InstanceOperations({ ...ctx, image });
+  const main = { url: `https://sedeaplicaciones.${STATIONS}/mine`, cadenceSec: 900 };
+  const local = { [FUEL]: ownDefinition(fuel, { endpoints: { main } }) };
+  const change = { local, feeds: { [FUEL]: {} } };
+  const expected = await operations.preview(change);
+  const applied = await operations.apply({ ...WHO, change, expected });
+  expect(applied.outcome).toBe("committed");
+
+  const primary = live.launch("primary");
+  await primary.ready();
+  expect((await primary.get("/status")).status).toBe(200);
+  await expect.poll(async () => (await status()).roles[0].current, within(12_000)).toBe(true);
+  const { release, decisions, roles, feeds } = await status();
+  expect(release.digest).toBe(earlier.digest);
+  expect(roles).toMatchObject([{ live: true, problems: {} }]);
+  expect(feeds).toMatchObject([{ id: FUEL, approved: true }]);
+  const refused = decisions.find(({ outcome }: { outcome: string }) => outcome === "refused");
+  expect(refused.result.blockers).toMatchObject([
+    { code: "catalogue", feed: FUEL, remedy: expect.stringContaining(`--undefine ${FUEL}`) },
+  ]);
+  expect((await live.instance("status")).out).toContain(`--undefine ${FUEL}`);
+  expect(primary.child.exitCode).toBeNull();
+}, 60_000);

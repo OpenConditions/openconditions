@@ -72,6 +72,8 @@ instance preview --define /tmp/feed.jsonc --approve fi-example-events
 
 The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, ask any of its endpoints more often, allow more requests a minute or a day than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it. `--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
 
+A later image or importer release can lower what its definition allows or disable the feed. Yours is then in the way of the whole release, which [stays out](importer-releases.md#with-a-new-image) until you adapt or remove it.
+
 ### Credentials
 
 Provider credentials need no environment variable. [Enter them in the instance](credentials.md), and both ingest processes use them without a restart. If you would rather keep them in your own secret store, each account in the image's catalogue also has [fixed variables](feed-credentials.md). An account supplied both ways is refused until one is gone.

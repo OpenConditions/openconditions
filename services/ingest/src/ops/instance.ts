@@ -36,7 +36,7 @@ import { runSetup } from "./instance-setup.js";
 import {
   accountLines,
   changesNothing,
-  decisionLine,
+  decisionLines,
   feedDetailLines,
   feedLine,
   previewLines,
@@ -433,7 +433,7 @@ const anonymous = (values: Values): Actor => ({
   reason: values.reason?.trim() ?? "",
 });
 
-function decisionLines(decision: Decision): string[] {
+function verdictLines(decision: Decision): string[] {
   const result = decision.result as {
     blockers?: { message: string; remedy: string }[];
     waiting?: string[];
@@ -555,7 +555,7 @@ async function dispatch(call: Invocation): Promise<number> {
   const say = (value: unknown, lines: () => string[]) =>
     deps.out(values.json ? JSON.stringify(value, null, 2) : lines().join("\n").trimEnd());
   const decided = (decision: Decision) => {
-    say(decision, () => decisionLines(decision));
+    say(decision, () => verdictLines(decision));
     return decision.outcome === "committed" ? 0 : 1;
   };
   const named = (ids: readonly string[]) => {
@@ -662,7 +662,7 @@ async function dispatch(call: Invocation): Promise<number> {
     case "decisions": {
       const limit = values.last === undefined ? 20 : wholeNumber("last", values.last);
       const decisions = await operations.decisions(limit);
-      say(decisions, () => decisions.map(decisionLine));
+      say(decisions, () => decisions.flatMap(decisionLines));
       return 0;
     }
     case "setup":

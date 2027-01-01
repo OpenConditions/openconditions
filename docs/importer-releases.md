@@ -42,7 +42,7 @@ instance preview --release staged
 
 The preview names the importers that would change, the feeds that would be read another way, feeds that would stop and wait for your review and everything that prevents the change. If the release brings code your image does not carry, it lists each new importer with its digest. Ingest runs each importer as a separate process without credentials, network access or other files. What holds them to that is part of the image and never of a release. These limits contain mistakes. They are no protection against a hostile publisher, and an importer decides which records your instance shows. Accept the code only if you trust the publisher the preview names.
 
-Run the `instance apply` command it prints with your reason. Each running ingest process first tries the new importers. If one of them cannot run them, nothing is installed. Otherwise every process takes up the release within seconds. Polls that are not affected carry on, and a changed feed keeps its stored state.
+Run the `instance apply` command it prints with your reason. What the release takes away, such as a use its terms no longer allow, is in force first and stays so. Each running ingest process then tries the new importers. If one of them cannot run them, nothing is installed. Otherwise every process takes up the release within seconds. Polls that are not affected carry on, and a changed feed keeps its stored state.
 
 Confirm that `instance status` shows the new number and that each process is `up to date`. Then [check a feed](feeds.md#check-the-result) that changed.
 
@@ -58,7 +58,7 @@ An ended approval stays ended after going back. [Review the feed again](feeds.md
 
 ## With a new image
 
-When you start a newer image, it installs its own release by the same rules. Feeds whose terms or requests changed wait for your review. If the release cannot take over, for example because it cannot read stored state, the service keeps the installed one and the log and `instance status` say why. An image with an older release never replaces a newer one.
+When you start a newer image, it installs its own release by the same rules. Feeds whose terms or requests changed wait for your review. If the release cannot take over, for example because it cannot read stored state, the service keeps the installed one. The log and `instance status` say why and what to do. What the new terms no longer allow ends all the same. If a [definition of your own](configuration.md#catalogue-overrides) is in the way, the reason names the feed. Adapt the definition or take it back with `--undefine <feed>`, then restart ingest or apply `--release image`. An image with an older release never replaces a newer one.
 
 To keep the installed release whatever the image carries, add `--pin` to a preview and apply it. `--unpin` follows the images again. To install the release of the running image yourself, use `--release image`.
 
@@ -92,4 +92,5 @@ Each refusal names the reason and what to do. Nothing of the change is in force 
 - **It cannot be applied.** Follow the line below each reason. A feed you can do without can be paused or deselected in the same preview.
 - **A process cannot take it up.** That process did not answer or could not run an importer. Check its log and platform. Stop it if it is no longer needed, or pause its feeds.
 - **Trust metadata is refused.** The bundle is damaged, expired, older than what the server knows or from another publisher. Download it again. If a fresh download fails too, don't replace the root. Ask the publisher.
-- **The installed release cannot be read.** Run `instance repair --reason "<why>"`. It restores what the image carries and changes no approval.
+- **The installed release cannot be read.** If the reason names a feed you defined, adapt or remove that definition. Otherwise run `instance repair --reason "<why>"`. It restores what the image carries and changes no approval.
+- **A feed is not polled because its release was built against another description.** The service and the installed importers don't belong together for this format. Install a release made for this service, for example with `--release image`.

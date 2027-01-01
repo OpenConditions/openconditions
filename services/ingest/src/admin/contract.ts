@@ -149,6 +149,7 @@ const blockerSchema = z.object({
     "state_unreadable",
     "no_way_back",
     "unknown_feed",
+    "catalogue",
     "setting",
     "requalify",
     "code_approval",
