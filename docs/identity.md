@@ -23,7 +23,7 @@ If you chose the wrong ID for a new standalone installation, stop the services a
 
 ## Secrets encrypted at rest
 
-OpenConditions encrypts feed OAuth tokens, crowd token issuer keys and federation private keys with AES-256-GCM. Each encrypted value belongs to a specific table, column and row. The key stays outside the `conditions` schema. A database dump still contains restricted records and contributor data. Protect both the dump and the key, and store them separately.
+OpenConditions encrypts [provider credentials you enter](credentials.md), provider logins, crowd token issuer keys and federation private keys with AES-256-GCM. Each encrypted value belongs to a specific table, column and row. The key stays outside the `conditions` schema. A database dump still contains restricted records and contributor data. Protect both the dump and the key, and store them separately.
 
 **Standalone.** Generate one key of 64 hexadecimal characters. For a service you launch yourself, run this once in a private directory. The subshell refuses to overwrite an existing regular file.
 
@@ -42,13 +42,13 @@ Check the target database, mounted file, permissions and any nonempty environmen
 
 ### If the key is lost or compromised
 
-**Replacing the key discards access to the old secrets.** There is no built-in re-encryption command. Previously issued crowd tokens can no longer be redeemed. Federation generates a new identity and peers must verify and pin the replacement key. Coordinate with them before resuming exchange. For a compromised key, revoke affected provider grants and withdraw trust in the old signing keys.
+**Replacing the key discards access to the old secrets.** There is no built-in re-encryption command. You enter every provider credential again. Previously issued crowd tokens can no longer be redeemed. Federation generates a new identity and peers must verify and pin the replacement key. Coordinate with them before resuming exchange. For a compromised key, revoke affected provider grants and withdraw trust in the old signing keys.
 
 On a standalone instance, take these steps only after ruling out a configuration mismatch.
 
 1. Isolate the instance, stop every writer and [back up the database](backup-restore-upgrade.md#backing-up). Check the target with `\conninfo` in `psql`. Keep older backups paired with their original recovery keys where available.
-2. Generate a new key and configure it on every service. As the owner of the `conditions` schema, delete the rows in `conditions.oauth_grant`, `conditions.issuer_key`, `conditions.federation_instance_key` and `conditions.secrets_key_check` in a single transaction. This deletes all stored grants and private keys for the instance.
-3. Start primary ingest with [handover disabled](ingest.md#rolling-deployments). Check `GET /status` and [log in to each feed again](ingest.md#oauth2-logins). Start the remaining services and verify the replacement federation identity with peers before reconnecting.
+2. Generate a new key and configure it on every service. As the owner of the `conditions` schema, delete the rows in `conditions.provider_credential`, `conditions.oauth_grant`, `conditions.issuer_key`, `conditions.federation_instance_key` and `conditions.secrets_key_check` in a single transaction. This deletes all entered credentials, logins and private keys of the instance.
+3. Start primary ingest with [handover disabled](ingest.md#rolling-deployments). Check `GET /status` and [enter the credentials and log in again](credentials.md). Start the remaining services and verify the replacement federation identity with peers before reconnecting.
 4. Back up the recovered instance and store the new key separately. Restoring an older dump brings back the old encrypted rows.
 
 On OpenMapX, `openmapx ext remove openconditions` retains data. Reinstalling reuses the generated key. **Purging the retained extension deletes the entire OpenConditions schema**, including reports and history. Review [the separate purge step](https://github.com/OpenMapX/openmapx/blob/main/docs/docs/administration/community-extensions.md) first. Only use that option if you accept starting over and have accounted for outstanding erasures, blocked reporters and peers. A fresh install generates a new key. Reconnect provider accounts and establish peer trust again.

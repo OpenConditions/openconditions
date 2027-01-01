@@ -5,13 +5,13 @@ description: Set up PostGIS and service logins, check migration status and grant
 
 # Prepare and migrate PostgreSQL
 
-[OpenMapX](openmapx.md) provisions its own database. [Compose](compose.md) runs setup for bundled PostGIS and provides a one-off command for an external database. If you run the services yourself, prepare a database before the first start. For an existing installation, see [upgrades and rollback](backup-restore-upgrade.md#upgrading).
+[OpenMapX](openmapx.md) provisions its own database. [Compose](compose.md) runs setup for bundled PostGIS and provides a one-off command for an external database. If you run the services yourself, prepare a database before the first start. For an existing installation, see [upgrades](backup-restore-upgrade.md#upgrading) and [databases of earlier releases](#databases-of-earlier-releases).
 
 ## Preparing a standalone database
 
 Use an existing database on PostgreSQL 16 or later with PostGIS 3 or later available. Bootstrap can install PostGIS in `public` or use the existing extension schema. It sets up login roles and an empty `conditions` schema. Ingest creates the tables on startup.
 
-**For a restore, stop after preparation.** [Restore the dump](backup-restore-upgrade.md#2-restore-the-dump-and-compare-counts) before starting ingest. Use the same PostGIS schema and all grantee roles present in the backup.
+**For a restore, stop after preparation.** [Restore the dump](backup-restore-upgrade.md#2-restore-the-dump-and-compare-counts) or [the setup](backup-restore-upgrade.md#restore-the-setup) before starting ingest. For a dump, use the same PostGIS schema and all grantee roles present in the backup.
 
 ### Check the server and roles
 
@@ -103,40 +103,18 @@ Unused pool connections close after 30 seconds, except the claims connection. Fe
 
 If PostgreSQL reports `too many connections for role`, check `pg_stat_activity` by user and application name before increasing limits. Standalone deployments can set `OPENCONDITIONS_DB_WRITER_MAX`, `OPENCONDITIONS_DB_API_MAX` and `OPENCONDITIONS_DB_MAINTENANCE_MAX` to positive integers for ingest, and `OPENCONDITIONS_DB_POOL_MAX` for federation's request pool. OpenMapX does not expose these settings.
 
-## Upgrade constraints
+## Databases of earlier releases
 
-### The baseline
+The schema starts from one baseline, and there is no path to it from a database that 0.12.0 or an earlier release created. Ingest stops at such a database with `relation already exists` and leaves it as it was. Keep the old database, [prepare an empty one](#preparing-a-standalone-database) and set the instance up there. Use the same [instance ID and secrets key](identity.md) if you keep the instance's name.
 
-Databases from before 0.9.0 have no in-place upgrade path. Preserve the old database and start with a fresh one. For 0.9.0 and later, keep the existing schema and follow [the upgrade order](backup-restore-upgrade.md#upgrading).
-
-### Validating the federation outbox
-
-Migration 0008 requires an object snapshot and no tombstone reason for a create or update. A delete needs a SQL null snapshot and a tombstone reason. If validation fails, compare the affected entries with the original records before retrying. Do not truncate the outbox or reset the migration journal.
-
-### Upgrading observation keys and public fusion
-
-Compare the [migration journal](#who-migrates) with the `when` for `0009_feature_keys_and_fusion_refresh` in the target build. If the database is behind that entry, coordinate with peers that validate observation IDs. Older readers can reject new IDs for features containing `#`. Before upgrading, save the following list privately and [back up the database](backup-restore-upgrade.md#backing-up). Stop all old writers before running the migration.
-
-```sql
-SELECT series_id, feature_id, component_key, subject_key
-FROM conditions.observation_latest
-WHERE subject_kind = 'feature' AND feature_id LIKE '%#%';
-```
-
-The old key for feature `A#B` could also mean component `B` of feature `A`. [Migration 0009](https://github.com/OpenConditions/openconditions/blob/main/packages/core/drizzle/0009_feature_keys_and_fusion_refresh.sql) uses the stored fields to distinguish them. It keeps numeric series IDs and previously issued record IDs. It cannot separate readings already combined in one history.
-
-### Verify migration 0009
-
-1. After primary ingest starts, check the journal again and repeat the query. Affected series should keep their IDs and have keys starting with `feature-v2:`. Compare suspect [histories](storage.md#observations) with the provider's records.
-2. Check the primary log. If it reports `fusions outdated`, wait for `fusion refresh done`. This job runs in the background even after `GET /status` is healthy. If it fails or stops, fix the cause and restart the primary to resume. No message is expected when there are no features to refresh.
-3. Check a known public reading with [`GET /observations/latest?canonical=1`](api.md#find-facilities-and-readings). A [combined reading](storage.md#read-api) stays hidden until the refresh identifies an eligible public location source. It can remain absent if none qualifies.
+Bootstrap also refuses a database whose migration journal is newer than its own build. Use an image at least as new as the database.
 
 ## Changing the schema
 
-Keep shipped migrations unchanged. Edit the [schema code](https://github.com/OpenConditions/openconditions/tree/main/packages/core/src/db) for tables, columns, defaults, constraints, indexes and keys. Run `pnpm --filter @openconditions/core db:generate`. For objects Drizzle cannot express, such as triggers or partitioned tables, run `pnpm --filter @openconditions/core db:generate --custom --name <name>` and write SQL in the new migration.
+The [migrations directory](https://github.com/OpenConditions/openconditions/tree/main/packages/core/drizzle) holds a generated baseline and one file of hand-written SQL for what Drizzle cannot express, such as functions, triggers and grants. Edit the [schema code](https://github.com/OpenConditions/openconditions/tree/main/packages/core/src/db) for tables, columns, defaults, constraints, indexes and keys. No release has shipped this baseline yet, so generate it again instead of adding a migration, and change the hand-written file in place. Once a release has shipped it, leave both files unchanged and add a migration with `pnpm --filter @openconditions/core db:generate`, or with `--custom --name <name>` for SQL of your own.
 
 Use identity columns generated by default for IDs and `CHECK` constraints for closed sets. Name constraints and indexes `<table>_pkey`, `<table>_<columns>_key`, `<table>_<column>_fkey`, `<table>_<columns>_idx` or `<table>_<what>_check`. Use explicit `foreignKey({ name })` and `primaryKey({ name })` declarations. For expression indexes, nontrivial predicates, different collations or names longer than 63 characters, describe the purpose between the table prefix and kind suffix. See [schema convention checks](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/__tests__/baseline-schema.integration.test.ts).
 
 ### Drift gate
 
-Commit the migration, snapshot and journal together. Run `pnpm check:migrations` on a committed tree. It runs Drizzle's check and generate commands and verifies that [the migrations directory](https://github.com/OpenConditions/openconditions/tree/main/packages/core/drizzle) stays clean. If it fails, check for missing migrations, schema load errors, pending rename questions and uncommitted changes. A zero exit code from Drizzle alone can miss those failures.
+Commit the migration, snapshot and journal together. Run `pnpm check:migrations` on a committed tree. It runs Drizzle's check and generate commands and verifies that the migrations directory stays clean. If it fails, check for missing migrations, schema load errors, pending rename questions and uncommitted changes. A zero exit code from Drizzle alone can miss those failures.

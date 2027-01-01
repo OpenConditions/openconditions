@@ -19,6 +19,7 @@ const sidebars: SidebarsConfig = {
       label: "Choose feeds",
       items: [
         "feeds",
+        "credentials",
         "feed-credentials",
         "provider-coverage",
         "jma-ingestion",
@@ -34,6 +35,7 @@ const sidebars: SidebarsConfig = {
         "identity",
         "ingest",
         "importer-releases",
+        "administration-api",
         "reverse-proxies",
         "monitoring",
         "troubleshooting",

@@ -13,7 +13,7 @@ For a first installation, [start from source](getting-started.md), [use Compose]
 - **With Compose**, set variables from the deployment template in the project's private `.env`. Put other non-secret options in `ingest.env`, shared by both ingest processes. Explicit `environment` entries in the generated files take precedence. [Mount secrets separately](compose.md#other-settings-and-feed-credentials) and recreate affected containers.
 - **With OpenMapX**, use the service fields on the host as described below.
 
-For database URLs, keys and tokens, a nonempty variable takes precedence over the file named by `<NAME>_FILE`. Use one method per secret. A configured but empty or unreadable database URL, secrets key or operator token file can prevent startup.
+For database URLs, keys and tokens, a nonempty variable takes precedence over the file named by `<NAME>_FILE`. Use one method per secret. For provider credentials, setting both is refused. A configured but empty or unreadable database URL, secrets key or operator token file can prevent startup.
 
 ### Configuration under OpenMapX
 
@@ -21,7 +21,7 @@ Open **Admin → System → Services** and choose `openconditions-ingest` or `op
 
 In the instance directory, run `chmod 600 infra/docker/.env` before editing the file. Enter each setting on its own line. Never interpolate a credential into another variable. For example, to increase the primary's rate limit, add `SERVICE_OPENCONDITIONS_INGEST_RATE_LIMIT_MAX=300` and run `openmapx services start openconditions-ingest`.
 
-After adding, rotating or removing a service credential, run `openmapx services update openconditions-ingest`. This pulls the image and recreates the container, briefly interrupting requests. Substitute the heavy service ID if it uses the credential. Check **Logs** and the feed's next poll.
+After adding, rotating or removing a credential there, run `openmapx services update openconditions-ingest`. This pulls the image and recreates the container, briefly interrupting requests. Substitute the heavy service ID if it uses the credential. Check **Logs** and the feed's next poll.
 
 ## Database and identity
 
@@ -74,7 +74,7 @@ The preview names a malformed definition and the ID it goes by. Your definition 
 
 ### Credentials
 
-Look up [feed credentials](feed-credentials.md) by feed ID. Follow the [setup steps](feeds.md#credentials) for keys and accounts or [log in with OAuth](ingest.md#oauth2-logins). A missing required variable leaves that feed unscheduled.
+Provider credentials need no environment variable. [Enter them in the instance](credentials.md), and both ingest processes use them without a restart. If you would rather keep them in your own secret store, each account in the image's catalogue also has [fixed variables](feed-credentials.md). An account supplied both ways is refused until one is gone.
 
 For OpenStreetMap feeds, road imports and speed lookups, set `OVERPASS_URLS` to a comma-separated list of base or interpreter URLs in fallback order. Standalone ingest falls back to `OVERPASS_URL`, then to the catalogue defaults `https://overpass-api.de` and `https://overpass.kumi.systems`. A connection failure, timeout, HTTP 429 or 5xx can send the same query to the next server. Check that each may receive the requested area or sensor location.
 
@@ -82,15 +82,17 @@ OpenMapX supplies the list when it manages the OSM engines. Public servers are i
 
 ## HTTP access
 
-| Setting                                  | Default           | Effect                                                                                                                 |
-| ---------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `HOST`, `PORT`                           | `0.0.0.0`, `4100` | Listen on all IPv4 interfaces. Use `127.0.0.1` for a local process. Compose binds the published host port to loopback. |
-| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS` | `120`, `60000`    | Public request budget per client. The bucket refills continuously. HTTP 429 includes `Retry-After`.                    |
-| `STREAM_MAX_CONNECTIONS`                 | `100`             | Concurrent public situation streams. Additional attempts receive HTTP 503.                                             |
-| `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`   | `3000`            | How long a read waits for upstreams. An unfinished fetch can populate a later read.                                    |
-| `OPENCONDITIONS_OPERATOR_TOKEN`          | Unset             | Optional bearer token of at least 32 characters. Allows restricted data on routes that support operator reads.         |
+| Setting                                                  | Default            | Effect                                                                                                                   |
+| -------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `HOST`, `PORT`                                           | `0.0.0.0`, `4100`  | Listen on all IPv4 interfaces. Use `127.0.0.1` for a local process. Compose binds the published host port to loopback.   |
+| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`                 | `120`, `60000`     | Public request budget per client. The bucket refills continuously. HTTP 429 includes `Retry-After`.                      |
+| `STREAM_MAX_CONNECTIONS`                                 | `100`              | Concurrent public situation streams. Additional attempts receive HTTP 503.                                               |
+| `OPENCONDITIONS_ON_DEMAND_DEADLINE_MS`                   | `3000`             | How long a read waits for upstreams. An unfinished fetch can populate a later read.                                      |
+| `OPENCONDITIONS_OPERATOR_TOKEN`                          | Unset              | Optional bearer token of at least 32 characters. Allows restricted data on routes that support operator reads.           |
+| `OPENCONDITIONS_ADMIN_PORT`, `OPENCONDITIONS_ADMIN_HOST` | Unset, `127.0.0.1` | Separate listener for the [administration API](administration-api.md) on primary ingest. Off without a port.             |
+| `OPENCONDITIONS_ADMIN_TOKEN`                             | Unset              | Its own bearer token of at least 32 characters. Required with the port and refused if another secret has the same value. |
 
-Keep the operator token out of public clients. A valid token bypasses rate limits. With a token configured, a different bearer normally receives HTTP 401 and uses the public budget. With no token configured, even bearer requests read public data. Check `scope` in `GET /sources`. [Public exports](api.md) still enforce public restrictions. Keep `Vary: Authorization` and `Cache-Control: private, no-store` intact on operator responses.
+The operator token only reads. It opens no administration. Keep it out of public clients. A valid token bypasses rate limits. With a token configured, a different bearer normally receives HTTP 401 and uses the public budget. With no token configured, even bearer requests read public data. Check `scope` in `GET /sources`. [Public exports](api.md) still enforce public restrictions. Keep `Vary: Authorization` and `Cache-Control: private, no-store` intact on operator responses.
 
 The limiter skips `/status` and loopback connections. Set [`TRUST_PROXY_CIDRS` and `TRUST_PROXY_CHAIN_CIDRS`](reverse-proxies.md) before sharing the API. For a separate, private metrics listener, see [Prometheus](monitoring.md).
 

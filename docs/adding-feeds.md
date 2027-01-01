@@ -96,7 +96,7 @@ Describe how to get a key in `setup`, including the registration URL, steps, cos
 
 Put fields used by two or more feeds in [credentials.jsonc](https://github.com/OpenConditions/openconditions/blob/main/feeds/credentials.jsonc). Refer to them as `@group.field`, for example `@sg-lta.api_key`. A group with a default on every field is treated as non-secret configuration and can serve one feed. Every feed using one OAuth authorization-code grant must declare identical `auth`. The owner of its `clientId` field names the grant.
 
-The variable name combines the feed ID or shared group with the field name, converts hyphens to underscores and uses capitals. For example, `@sg-lta.api_key` becomes `SG_LTA_API_KEY`. Catalogue children use the parent ID. Avoid collisions with other fields and their `_FILE` variants. See [setting credentials](feeds.md#credentials).
+An operator enters the values by account and field. The account is the shared group, here `sg-lta`, or the ID of the feed that declares the field. For deployments that provision secrets themselves, the image also fixes one variable per field. Its name combines the feed ID or shared group with the field name, converts hyphens to underscores and uses capitals. For example, `@sg-lta.api_key` becomes `SG_LTA_API_KEY`. Catalogue children use the parent ID. Avoid collisions with other fields and their `_FILE` variants. Run `pnpm gen:credentials` after a change. A release can bring a new keyed provider to older images. Operators of those enter its credentials in the instance. See [supplying credentials](credentials.md).
 
 ## Generic layouts
 

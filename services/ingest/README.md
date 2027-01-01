@@ -4,11 +4,11 @@ This service polls feeds, publishes records to PostgreSQL and serves the [read A
 
 ## Feeds and credentials
 
-Ingest contacts no publisher until you [review and approve a feed](../../docs/feeds.md#approve-feeds) with the `instance` command. [Update its importers](../../docs/importer-releases.md) with the same command. Then [set its credentials](../../docs/feeds.md#credentials). See [Overpass settings](../../docs/configuration.md#credentials) for OpenStreetMap requests.
+Ingest contacts no publisher until you [review and approve a feed](../../docs/feeds.md#approve-feeds) with the `instance` command. [Update its importers](../../docs/importer-releases.md) with the same command. Then [supply its credentials](../../docs/credentials.md). See [Overpass settings](../../docs/configuration.md#credentials) for OpenStreetMap requests.
 
-## OAuth2 logins
+## Administration
 
-Use [`feed-auth`](../../docs/ingest.md#oauth2-logins) to sign in, import a grant or check expiry.
+Everything the `instance` command does is also available to a trusted server over the [administration API](../../docs/administration-api.md), which is off by default. Its contract is [admin-openapi.json](admin-openapi.json). [Save the setup](../../docs/backup-restore-upgrade.md#save-the-setup) to be able to bring an instance back.
 
 ## Configuration under OpenMapX
 

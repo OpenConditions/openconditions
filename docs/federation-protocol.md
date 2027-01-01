@@ -231,7 +231,7 @@ Name everything wanted in each request. The publisher releases a grant that no s
 | Refusal                 | Cause                                                                                            |
 | ----------------------- | ------------------------------------------------------------------------------------------------ |
 | `unknown_source`        | The source doesn't exist, or the operator doesn't offer it to this peer                          |
-| `not_published`         | Its terms forbid passing it on, or nothing of it has been published yet                          |
+| `not_published`         | Its terms forbid passing it on, or nothing of it has been published yet.                         |
 | `guarantee_unsupported` | `every_value`, or `events` for readings. Values between two reads aren't kept for peers.         |
 | `events_not_journalled` | The publisher keeps no events of that class                                                      |
 | `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading. |
@@ -240,13 +240,15 @@ Name everything wanted in each request. The publisher releases a grant that no s
 
 A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`.
 
+The answers to grants and checks carry `history`, with the `epoch` of the publisher's database history and the instant it `startedAt`. Remember both for each peer. A later history replaces an earlier one. Note a `restore` gap for the events you were reading, since nobody can tell any more what came after them. Refuse an answer from a history that began before the one you know. It comes from an installation that was replaced and still runs under the same name and key.
+
 ### Checks
 
 Send the `base` from the last finished read of each grant, plus the last control and event positions. The publisher answers without building a page.
 
 - `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which is what the publisher's own polls of the source prove.
 - `changed` means a read would say something new.
-- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why.
+- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once.
 - `controls` and `events` say that erasures or events are waiting.
 
 Date received records by `evidence.polledAt` alone. A successful exchange between two instances says nothing about whether the publisher still reaches its source. A record without a deadline of its own stands for `holds.recordSec` after the last accepted poll. A state such as free parking spaces stands for `holds.stateSec` after the poll that confirmed it. When the source falls silent, its records lapse at the subscriber as they do at the publisher.
