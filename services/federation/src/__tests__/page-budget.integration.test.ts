@@ -6,13 +6,16 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { listSituations, type QueryRunner } from "@openconditions/core";
 import {
+  blockPeer,
   CONTROL_TIMEOUT_MS,
   type CurrentPage,
   reconcileGrants,
   reserveDelivery,
   switchAuthority,
+  unblockPeer,
 } from "@openconditions/federation";
-import { publishSources, tombstoneRecords } from "@openconditions/storage";
+import { schemaVersions } from "@openconditions/model";
+import { advanceInstanceRevision, publishSources, tombstoneRecords } from "@openconditions/storage";
 import { trustedClock } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
@@ -883,6 +886,169 @@ it("retries an unpublished selection without reopening a refused product", async
   ahead += 61;
   await pull.round(known());
   expect(counts).toEqual([2, 1]);
+});
+
+it("names what it holds in every request for grants, whatever became of the last answer", async () => {
+  const sibling = situationDraft("other");
+  const publishOther = () =>
+    poll(a, FLOW, clock.now(), {
+      situations: [
+        {
+          ...sibling,
+          id: `oc:situation:${FLOW}:other`,
+          provenance: { ...sibling.provenance, sourceId: FLOW },
+        },
+      ],
+    });
+  await publishOther();
+  const both = [EVENTS, FLOW].map((source) => ({
+    selection: { source, coverage: { situation: "current" as const } },
+  }));
+  await b.settle(A, b.pull(A, both));
+  const sources = async () =>
+    (
+      await b.sql`SELECT DISTINCT source_id FROM conditions.peer_situations(${clock.now()}) ORDER BY 1`
+    ).map((row) => row["source_id"]);
+  expect(await sources()).toEqual([EVENTS, FLOW]);
+  // While the service was away the rights to one of them changed. As it asks again, something
+  // else is restricted here: an erasure, or a source of another peer that is claimed.
+  await a.sql`UPDATE conditions.source SET license = 'CC-BY-4.0' WHERE id = ${FLOW}`;
+  const pull = b.pull(A, both);
+  const send = pull.deps.fetchImpl;
+  const named: number[] = [];
+  pull.deps.fetchImpl = async (input, init) => {
+    const answer = await send(input, init);
+    if (String(input).endsWith("/peer/grants")) {
+      named.push(JSON.parse(String(init?.body)).selections.length);
+      await b.sql.begin((tx) => advanceInstanceRevision(tx, { restricts: true }));
+    }
+    return answer;
+  };
+  await pull.round(known());
+  expect(await sources()).toContain(EVENTS);
+  await b.settle(A, pull);
+  expect(named.every((n) => n === 2)).toBe(true);
+  expect(await sources()).toEqual([EVENTS, FLOW]);
+  // The one that did not change was neither asked for anew nor read again.
+  expect(
+    await a.sql`SELECT source_id, generation FROM conditions.federation_grant ORDER BY 1`,
+  ).toEqual([
+    { source_id: EVENTS, generation: 1 },
+    { source_id: FLOW, generation: 2 },
+  ]);
+});
+
+it("takes over nothing while the instance is held, and asks for all of it again", async () => {
+  const both = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
+  const pull = b.pull(A, both);
+  const send = pull.deps.fetchImpl;
+  let held = true;
+  pull.deps.fetchImpl = async (input, init) => {
+    const answer = await send(input, init);
+    if (held && String(input).endsWith("/peer/grants"))
+      await blockPeer(b.sql, { peerId: A, createdBy: "test", now: clock.now() });
+    return answer;
+  };
+  await pull.round(known());
+  expect(await b.sql`SELECT 1 FROM conditions.peer_grant`).toEqual([]);
+  held = false;
+  await unblockPeer(b.sql, A);
+  ahead += 61;
+  await b.settle(A, pull);
+  expect(await walked()).toBe(1);
+});
+
+it("shows a source without the kind it does not run, and reads it no more often for that", async () => {
+  const wanted = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
+  await b.sql`
+    UPDATE conditions.federation_peer_capabilities SET schema_versions = ARRAY(
+      SELECT CASE WHEN v LIKE 'situation/roadworks@%' THEN 'situation/roadworks@9.0' ELSE v END
+        FROM unnest(schema_versions) v)`;
+  const publish = () =>
+    poll(a, EVENTS, clock.now(), {
+      situations: [
+        situationDraft("stays"),
+        situationDraft("erased"),
+        situationDraft("works", { kind: "roadworks" }),
+      ],
+    });
+  startAt = Date.now();
+  await publish();
+  const pull = b.pull(A, wanted);
+  await b.settle(A, pull);
+  const names = async () =>
+    (
+      await b.sql`SELECT split_part(id, ':', 4) AS name FROM conditions.peer_situations(${clock.now()})
+      ORDER BY 1`
+    ).map((row) => row["name"]);
+  expect(await names()).toEqual(["erased", "stays"]);
+  const received: string[] = [];
+  await runAdminCommand(["received"], {
+    sql: b.sql,
+    registry,
+    instanceId: B,
+    operator: "test",
+    now: clock.now,
+    out: (line) => received.push(line),
+  });
+  expect(received[0]).toMatch(/: current, 2 records, .*, 1 not taken/);
+  expect(b.log.filter((line) => line.includes("left out"))).toEqual([
+    expect.stringMatching(/works: the peer does not run situation\/roadworks@/),
+  ]);
+  asked.length = 0;
+  for (let polled = 0; ahead < 1200; ) {
+    if (ahead >= polled + 120) {
+      polled += 120;
+      await publish();
+    }
+    ahead += Math.max(1, (await pull.round(known())) / 1000);
+    expect(await names()).toEqual(["erased", "stays"]);
+  }
+  // Nothing of it changed in ten polls, so no page was asked for.
+  expect(asked.filter((e) => e.path === "/peer/current")).toEqual([]);
+  expect(b.log.filter((line) => line.includes("left out"))).toHaveLength(1);
+  // Started again with what it lacked, the service reads the source whole once.
+  await b.sql`UPDATE conditions.federation_peer_capabilities SET schema_versions = ${schemaVersions(registry)}`;
+  for (const pages of [1, 0]) {
+    asked.length = 0;
+    await b.settle(A, b.pull(A, wanted));
+    expect(await names()).toEqual(["erased", "stays", "works"]);
+    expect(asked.filter((e) => e.path === "/peer/current")).toHaveLength(pages);
+  }
+});
+
+it("leaves a publisher that sends another source's record alone for ever longer, and keeps what it holds", async () => {
+  const wanted = [{ selection: { source: EVENTS, coverage: { situation: "current" as const } } }];
+  startAt = Date.now();
+  await poll(a, EVENTS, clock.now(), {
+    situations: [situationDraft("stays"), situationDraft("erased")],
+  });
+  const pull = b.pull(A, wanted);
+  await b.settle(A, pull);
+  const shown = async () =>
+    (await b.sql`SELECT 1 FROM conditions.peer_situations(${clock.now()})`).length;
+  expect(await shown()).toBe(2);
+  ahead = 60;
+  await poll(a, EVENTS, clock.now(), {
+    situations: [situationDraft("stays", { headline: "changed" }), situationDraft("erased")],
+  });
+  await a.sql`
+    UPDATE conditions.situation SET record = jsonb_set(record, '{id}', '"oc:situation:nl-other:stays"')
+     WHERE id LIKE '%:stays'`;
+  const at: number[] = [];
+  net.tamper = async ({ path }) => {
+    if (path === "/peer/current") at.push(ahead);
+    return undefined;
+  };
+  while (ahead < 1800) {
+    ahead += Math.max(1, (await pull.round(known())) / 1000);
+    expect(await shown()).toBe(2);
+  }
+  expect(at.length).toBeGreaterThan(3);
+  expect(at.length).toBeLessThan(10);
+  const waits = at.slice(1).map((t, i) => t - at[i]!);
+  expect([...waits].sort((x, y) => x - y)).toEqual(waits);
+  expect(b.log.some((line) => line.includes("is not one of"))).toBe(true);
 });
 
 it("revisits a finished sibling hit by an exit before the second selection lands", async () => {

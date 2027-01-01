@@ -442,9 +442,7 @@ Judge whether a selection can be kept current before you first show it and befor
 
 Once a selection is shown, don't give it up for time. If a source is late or you were away, each record ends at its own deadline and the rest stays. Don't extend a record before a complete read covers it. Keep checking, also when nothing is left to show. When a check says `changed`, read the changes even if earlier deadlines have passed.
 
-The reference subscriber releases a selection it can't keep current. It does so when even a poll on time would renew a record too late to survive one lost answer, or when the source hasn't confirmed the whole selection and that limit is about to pass. A record that ends before the next poll is due needs no renewal and is no reason to release anything. The subscriber waits ten minutes before asking for the selection again.
-
-A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour. A delay on pages leaves checks and erasures running. If checks fail or a delay on controls would leave a grant without an answer for more than five minutes, the subscriber suspends that grant. The limit counts from the last answered check, including one from before a restart. The grant needs to be asked for again, checked and read completely to resume.
+A failed renewal or page delays its own retry. The wait starts at ten seconds and doubles up to ten minutes before jitter. Respect `Retry-After` on a `429` or `503`, up to an hour, while your process runs. A delay on pages leaves checks and erasures running. Name everything you hold in every request for grants, whatever you wait for. The publisher releases what a request leaves out.
 
 ## 6. The public journal
 

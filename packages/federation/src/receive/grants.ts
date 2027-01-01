@@ -488,7 +488,6 @@ export async function takeGrants(
   origin: string,
   wanted: readonly WantedSource[],
   answer: GrantsAnswer,
-  requestedAtRevision?: number,
   // A local retry delay can leave a refused selection out of this request.
   configured: readonly WantedSource[] = wanted,
 ): Promise<GrantOutcome[]> {
@@ -502,13 +501,11 @@ export async function takeGrants(
       detail: wrong,
     }));
   return ctx.sql.begin(async (tx) => {
-    const revision = await lockInstanceRevision(tx);
-    if (
-      (requestedAtRevision !== undefined && requestedAtRevision !== revision.restrictedRevision) ||
-      (await isInstanceHeld(tx)) ||
-      (await isPeerBlocked(tx, origin))
-    )
-      return [];
+    // What was decided here while the answer was on its way is looked at now: who
+    // is blocked, who speaks for each source. A grant taken over shows nothing
+    // before it was read whole, and then only what this instance allows.
+    await lockInstanceRevision(tx);
+    if ((await isInstanceHeld(tx)) || (await isPeerBlocked(tx, origin))) return [];
     await lockPeer(tx, origin);
     const [history] = await tx<
       { epoch: string }[]

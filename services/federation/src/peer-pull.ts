@@ -72,7 +72,6 @@ import {
   type WantedSource,
 } from "@openconditions/federation";
 import type { Registry } from "@openconditions/model";
-import { readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import { PULL_ROUTES } from "./pull-routes.js";
 import { PullTurns } from "./pull-turns.js";
@@ -423,7 +422,7 @@ export class PeerPull {
       if (now >= this.#askAt(held)) {
         this.#started = true;
         try {
-          await this.#askForGrants(ctx, peer);
+          await this.#askForGrants(ctx, peer, held);
           this.#backoff.delete("grants");
         } catch (error) {
           await this.#retryLater(peer, "grants", error);
@@ -469,11 +468,17 @@ export class PeerPull {
     );
   }
 
-  async #askForGrants(ctx: PageContext, peer: PeerRecord): Promise<void> {
-    const wanted = this.wanted.filter(
-      ({ selection }) => (this.#retryAt.get(selectionHash(selection)) ?? 0) <= this.#clock(),
-    );
-    const { restrictedRevision } = await readInstanceRevision(ctx.sql);
+  /** Names everything held: the publisher releases what a request leaves out. Only what is not held can wait. */
+  async #askForGrants(
+    ctx: PageContext,
+    peer: PeerRecord,
+    held: readonly HeldGrant[],
+  ): Promise<void> {
+    const active = new Set(held.filter((g) => g.state !== "closed").map((g) => g.selection_hash));
+    const wanted = this.wanted.filter(({ selection }) => {
+      const hash = selectionHash(selection);
+      return active.has(hash) || (this.#retryAt.get(hash) ?? 0) <= this.#clock();
+    });
     const answer = await this.#ask(
       peer,
       "GrantsAnswer",
@@ -493,20 +498,13 @@ export class PeerPull {
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
     this.#pages.allow(answer.value.budget.pages);
     this.#wholeWalks.allow(answer.value.budget.walks);
-    const outcomes = await takeGrants(
-      ctx,
-      peer.instanceId,
-      wanted,
-      answer.value,
-      restrictedRevision,
-      this.wanted,
-    );
+    const outcomes = await takeGrants(ctx, peer.instanceId, wanted, answer.value, this.wanted);
     this.#disposal ||=
       outcomes.some((outcome) => outcome.status === "replaced") ||
       answer.value.results.some((r) => "refused" in r && r.withdrawnThrough !== undefined);
     const now = this.#clock();
-    this.#renewAt = now + RENEW_MS;
-    // A local revision or history fence can invalidate the whole negotiation.
+    this.#renewAt = now + (outcomes.length ? RENEW_MS : UNHELD_RETRY_MS);
+    // While this instance is held or blocks the peer, or its history was replaced, nothing is taken over.
     if (!outcomes.length)
       for (const { selection } of wanted)
         this.#retryAt.set(selectionHash(selection), now + UNHELD_RETRY_MS);

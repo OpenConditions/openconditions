@@ -5,7 +5,7 @@ import {
   readReceivedRecord,
 } from "@openconditions/core";
 import { holdRestored, releaseHold } from "@openconditions/core/server";
-import { advanceInstanceRevision, readInstanceRevision } from "@openconditions/storage";
+import { advanceInstanceRevision } from "@openconditions/storage";
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type Selection } from "../contract/index.js";
@@ -232,7 +232,6 @@ it.each(["block", "alias policy", "restore", "journal"] as const)(
     await exchange.walk(EVENTS);
     await exchange.events(EVENTS);
     expect((await visible()).size).toBe(1);
-    const before = await readInstanceRevision(b.sql);
     const old = await requestGrants(exchange.publisher, B, [history]);
     clock.advance(5);
     await write(5);
@@ -264,11 +263,11 @@ it.each(["block", "alias policy", "restore", "journal"] as const)(
     expect(await exchange.land(page.held, page.request, page.answer.value)).toEqual({
       status: "stale",
     });
-    expect(await takeGrants(exchange.receiver, A, wanted, old, before.restrictedRevision)).toEqual(
-      [],
-    );
     expect(await exchange.grants()).toHaveLength(0);
-    await exchange.ask(wanted);
+    // An answer that was on its way meanwhile still says what the publisher grants, and that is all it does.
+    expect(await takeGrants(exchange.receiver, A, wanted, old)).toMatchObject([
+      { status: "replaced" },
+    ]);
     expect(await exchange.grant(EVENTS)).toMatchObject({
       state: "pending",
       base: null,
