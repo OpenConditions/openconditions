@@ -618,10 +618,13 @@ async function extendGrant(tx: Tx, row: HeldGrant, grant: Grant, now: string): P
   return { status: "renewed", grant: { ...row, terms: grant, expires_at: new Date(expiresAt) } };
 }
 
-// A release changes the generation even when the projection stays the same.
-// The signed rights digest covers derived records and federated extras.
+/** A release can change the generation without changing the body. Conversely,
+ * the rights digest can change which extras are public at the same row version.
+ * Current storage and retained history must use the same distinction. */
+export const projectionKey = (grant: Grant) => `${grant.projection}:${grant.rights.digest}`;
+
 const sameProjection = (before: Grant, after: Grant) =>
-  before.projection === after.projection && before.rights.digest === after.rights.digest;
+  projectionKey(before) === projectionKey(after);
 
 /** Reuse authorized history across a release. A changed projection must replay
  * from the start, including any gaps, independently of erasure progress. */

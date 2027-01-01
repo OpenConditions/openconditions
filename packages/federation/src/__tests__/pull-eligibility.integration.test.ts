@@ -2,9 +2,10 @@
  * What a grant's holder may have is one question, whether a walk comes to a
  * record or the holder asks for it by its position.
  */
+import { contentHash } from "@openconditions/model";
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Place, PROTOCOL_VERSION } from "../contract/index.js";
+import { type Place, PROTOCOL_VERSION, type Selection } from "../contract/index.js";
 import { readOutbox, wirePage } from "../outbox.js";
 import { PAGE_BUDGET, readCurrentPage, readEvents } from "../publish/index.js";
 import * as rows from "../publish/rows.js";
@@ -17,12 +18,15 @@ import {
   closure,
   EVENTS,
   Exchange,
+  FLOW,
   type Instance,
   poll,
   publishCatalogue,
   publisherOf,
   type Rec,
   receiverOf,
+  site,
+  speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
 
@@ -139,6 +143,131 @@ it("stops a byte-limited page at the first unsent record and resumes there", asy
   const { pages } = await exchange.walk(EVENTS, { budget });
   expect(pages).toHaveLength(3);
   expect(ids(pages.flatMap((p) => p.intervals.flatMap((i) => i.items)))).toEqual(ids(items));
+});
+
+describe("a change to the extras a source federates", () => {
+  const display: Selection = {
+    source: FLOW,
+    coverage: { feature: "events", observation: "current" },
+    properties: ["traffic.speed"],
+  };
+  const alerts: Selection = {
+    ...display,
+    uses: ["alerts"],
+    coverage: {
+      feature: "current",
+      observation: "current",
+    },
+  };
+  const policy = (extrasFederate: boolean) =>
+    publishCatalogue(publisher, { [FLOW]: { extrasAllow: ["note"], extrasFederate } }, ["feature"]);
+  const extras = { note: "sensor" };
+  const alertsReader = () => {
+    const other = new Exchange(exchange.publisher, exchange.receiver);
+    other.grant = async () =>
+      (await exchange.grants()).find((g) => g.selection.uses?.includes("alerts"))!;
+    return other;
+  };
+
+  it.each([true, false])(
+    "replaces both grants before reclamation when extrasFederate becomes %s",
+    async (enabled) => {
+      await policy(!enabled);
+      const readings = 1001;
+      await poll(publisher, FLOW, START, {
+        features: [{ ...site("s0", START), extras }],
+        observations: Array.from({ length: readings }, (_, i) => ({
+          ...speed(`s${i}`, 50, START),
+          extras,
+        })),
+      });
+      const current = (use = "display") => receiver.sql<
+        { id: string; note: string | null; hash: string }[]
+      >`
+        SELECT record->>'id' AS id, record #>> '{extras,note}' AS note, record->>'contentHash' AS hash
+          FROM (SELECT record FROM conditions.peer_records(${START}, ${use})
+                UNION ALL SELECT record FROM conditions.peer_readings(${START}, ${use})) r
+         ORDER BY id`;
+      const history = () => receiver.sql<{ record: Rec }[]>`
+        SELECT record FROM conditions.peer_events(${START}) ORDER BY version, ordinal`;
+      const walkBoth = async () => {
+        expect(await exchange.walk(FLOW)).toMatchObject({ refused: [], written: readings + 1 });
+        expect(await alertsReader().walk(FLOW)).toMatchObject({ refused: [], written: 0 });
+        expect(await receiver.sql`SELECT count(*)::int AS n FROM conditions.peer_member`).toEqual([
+          { n: 2 * (readings + 1) },
+        ]);
+      };
+      await exchange.ask([display, alerts]);
+      await walkBoth();
+      await exchange.events(FLOW);
+      const original = await exchange.grant(FLOW);
+      const prior = await current();
+      expect(prior).toHaveLength(readings + 1);
+      expect(new Set(prior.map((r) => r.note))).toEqual(new Set([enabled ? null : extras.note]));
+      const events = await history();
+      expect(events).toMatchObject([{ record: { id: `oc:feature:${FLOW}:s0` } }]);
+      expect(events[0]?.record["extras"]).toEqual(enabled ? undefined : extras);
+
+      // No intervening poll, content write or cleanup. Both grants still reference the old bodies.
+      await policy(enabled);
+      expect(await exchange.ask([display, alerts])).toMatchObject([
+        { status: "replaced" },
+        { status: "replaced" },
+      ]);
+      expect(await current()).toEqual([]);
+      await walkBoth();
+      const replaced = await exchange.grant(FLOW);
+      expect(replaced.epoch).toBe(original.epoch);
+      expect(replaced.base_version).toBe(original.base_version);
+      expect(replaced.terms.rights.digest).not.toBe(original.terms.rights.digest);
+      expect(await history()).toEqual([]);
+      await exchange.events(FLOW);
+      const now = await current();
+      expect(now).toHaveLength(readings + 1);
+      expect(new Set(now.map((r) => r.note))).toEqual(new Set([enabled ? extras.note : null]));
+      expect(now.every((r, i) => r.hash !== prior[i]?.hash)).toBe(true);
+      expect(await current("alerts")).toEqual(now);
+      expect(
+        await receiver.sql`
+        SELECT (SELECT count(*)::int FROM conditions.peer_record) AS records,
+               (SELECT count(*)::int FROM conditions.peer_series) AS series,
+               (SELECT count(*)::int FROM conditions.peer_reading) AS readings`,
+      ).toEqual([{ records: 1, series: readings, readings }]);
+      // A lift cannot fill in what was never journalled. A withdrawal strips the retained event.
+      const replayed = await history();
+      expect(replayed).toHaveLength(1);
+      expect(replayed[0]?.record).not.toHaveProperty("extras");
+      await clear(receiver);
+      const fresh = new Exchange(exchange.publisher, receiverOf(receiver, clock));
+      await fresh.ask([display]);
+      await fresh.round();
+      expect(await current()).toEqual(now);
+      expect(await history()).toEqual(replayed);
+    },
+    60_000,
+  );
+
+  it("rejects a conflicting body at the same version under a second grant of the same projection", async () => {
+    await policy(true);
+    await poll(publisher, FLOW, START, { features: [{ ...site("s0", START), extras }] });
+    await exchange.ask([display, alerts]);
+    await exchange.walk(FLOW);
+    const { held, request, answer } = await alertsReader().fetchPage(FLOW);
+    if (!answer.ok) throw new Error("refused");
+    const changed = structuredClone(answer.value);
+    const record = changed.intervals.flatMap((interval) => interval.items)[0]!.record;
+    record["extras"] = { note: "different" };
+    record["contentHash"] = contentHash(record);
+    expect(await exchange.land(held, request, changed)).toEqual({
+      status: "malformed",
+      reason: "different records at the same publication version",
+    });
+    expect(await exchange.land(held, request, answer.value)).toMatchObject({
+      status: "landed",
+      refused: [],
+      written: 0,
+    });
+  });
 });
 
 describe("the two sides of an ordered event", () => {

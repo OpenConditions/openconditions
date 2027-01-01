@@ -23,6 +23,7 @@ import {
   lockGrant,
   needsCurrentWalk,
   newWalk,
+  projectionKey,
   type ReceiverContext,
   stillHeld,
   takeEvidence,
@@ -259,11 +260,15 @@ export async function notEnded<T extends { at: number; version: number }>(
   return items.filter((item) => item.version > (ended.get(item.at) ?? -1));
 }
 
-export const itemSource = (grant: HeldGrant, ctx: PageContext, receivedAt: string): ItemSource => ({
+export const itemSource = (
+  grant: HeldGrant,
+  ctx: Pick<PageContext, "peerVersions">,
+  receivedAt: string,
+): ItemSource => ({
   origin: grant.origin,
   sourceId: grant.source_id,
   selection: grant.selection,
-  projection: grant.terms.projection,
+  projection: projectionKey(grant.terms),
   epoch: grant.epoch,
   peerVersions: ctx.peerVersions,
   receivedAt,
@@ -637,10 +642,11 @@ export async function joinMembers(
     );
   }
   // A position is one row's of the publisher's: whatever else stood there is gone.
-  await tx.unsafe(
+  const displaced = await tx.unsafe<{ item: number }[]>(
     `DELETE FROM conditions.peer_member m USING ${wanted}
       WHERE m.grant_ref = $2 AND m.class = $3 AND m.position = n.position AND m.item <> n.item
-        AND (m.baseline <> $4 OR m.body_version <= n.version)`,
+        AND (m.baseline <> $4 OR m.body_version <= n.version)
+      RETURNING m.item::float8 AS item`,
     params,
   );
   await tx.unsafe(
@@ -665,6 +671,9 @@ export async function joinMembers(
        WHERE held.baseline <> excluded.baseline OR held.body_version <= excluded.body_version`,
     params,
   );
+  // A replacement may have moved the last membership to a new projection.
+  // Reclamation can only find rows that still have a membership.
+  if (displaced.length) await dropOrphans(tx, new Map([[cls, displaced.map((m) => m.item)]]));
 }
 
 /** Takes the records at the positions out of the grant. */

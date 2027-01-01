@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 import { expect, it } from "vitest";
 import { type HeldGrant, stillHeld, takeChecks } from "../receive/grants.js";
-import { landEventsPage, type PageContext } from "../receive/landing.js";
+import { itemSource, landEventsPage, type PageContext } from "../receive/landing.js";
 
 const asked = {
   ref: 1,
@@ -13,6 +13,17 @@ const asked = {
   control_revision: 3,
 };
 const now = () => "2026-10-01T10:00:00Z";
+
+it("shares current storage across releases only for the same signed projection", () => {
+  const projection = (generation: number, digest: string) =>
+    itemSource(
+      { ...asked, generation, terms: { projection: "public", rights: { digest } } } as HeldGrant,
+      { peerVersions: [] },
+      now(),
+    ).projection;
+  expect(projection(1, "a".repeat(32))).toBe(projection(2, "a".repeat(32)));
+  expect(projection(2, "a".repeat(32))).not.toBe(projection(3, "b".repeat(32)));
+});
 
 // The row returned by the grant lock, with trust and time checks satisfied.
 function locked(
@@ -75,7 +86,7 @@ it("does not advance an empty event cursor with a page from before a retention r
   const grant = {
     ...asked,
     origin: "a.example.org",
-    terms: { projection: "public" },
+    terms: { projection: "public", rights: { digest: "a".repeat(32) } },
     selection: { source: "crowd", coverage: { situation: "events" } },
     keep_events: true,
     event_version: null,
