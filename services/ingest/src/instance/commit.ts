@@ -1,4 +1,4 @@
-import { type PolicyTransition, sameHold } from "@openconditions/ingest-framework";
+import type { PolicyTransition } from "@openconditions/ingest-framework";
 import {
   advanceInstanceRevision,
   applySourcePolicies,
@@ -7,37 +7,15 @@ import {
   syncSourcesIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
-import type { NextState } from "../acquisition/plan.js";
-import { type Approval, type StoredState, writeApprovals } from "../acquisition/stored.js";
+import { movedApprovals, movedPolicies } from "../acquisition/plan.js";
+import { type Approval, writeApprovals } from "../acquisition/stored.js";
 import { storeRelease } from "../releases/store.js";
 import { catalogueSources } from "../sources.js";
 import { type Basis, type InstanceContext, readKeptStates } from "./basis.js";
 import { type Configuration, writeConfiguration } from "./configuration.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
+import { configurationDifferences } from "./difference.js";
 import { blocksAtOnce, isTrusted, type Prepared } from "./preview.js";
-
-/** The approvals of `next` that `stored` does not hold as they are. */
-function changedApprovals(stored: StoredState, next: NextState): [string, Approval][] {
-  return [...next.approvals].filter(([id, approval]) => {
-    const prior = stored.approvals.get(id);
-    return (
-      prior?.epoch !== approval.epoch ||
-      prior.review !== approval.review ||
-      prior.delegated !== approval.delegated ||
-      prior.generation !== approval.generation ||
-      prior.schedule !== approval.schedule ||
-      prior.blocked !== approval.blocked
-    );
-  });
-}
-
-/** The sources whose policy or hold `next` moves, new ones left out. */
-const changedPolicies = (stored: StoredState, next: NextState): [string, PolicyTransition][] =>
-  [...next.policies].filter(
-    ([id, { changed, policy }]) =>
-      stored.policies.has(id) &&
-      (changed || !sameHold(policy.hold, stored.policies.get(id)?.policy.hold)),
-  );
 
 /** Locks the instance and throws {@link StaleRevisionError} unless it stands where `revision` says. */
 async function lockAt(tx: postgres.TransactionSql, revision: number): Promise<void> {
@@ -77,7 +55,7 @@ export async function commitRestrictions(
   const { revision } = basis.revision;
   const { next, configuration, preview, target } = prepared;
   const tightened = isTrusted(preview)
-    ? new Map(changedPolicies(stored, next).filter(([, step]) => step.tightened))
+    ? new Map(movedPolicies(stored, next).filter(([, step]) => step.tightened))
     : new Map<string, PolicyTransition>();
   const ended = new Set([...tightened.keys()]);
   const blocked = new Map<string, Approval>();
@@ -150,8 +128,8 @@ export async function commitPrepared(
     if (replaced || basis.held.every(({ digest }) => digest !== release.digest)) {
       await storeRelease(tx, ctx.secretsKey, release, release.voucher, false);
     }
-    const approvals = changedApprovals(stored, next);
-    const policies = changedPolicies(stored, next);
+    const approvals = movedApprovals(stored, next);
+    const policies = movedPolicies(stored, next);
     await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);
     await writeApprovals(tx, approvals);
     const configured = { ...configuration, release: release.digest };
@@ -162,7 +140,7 @@ export async function commitPrepared(
     const settled =
       !replaced &&
       approvals.length + policies.length === 0 &&
-      sameConfiguration(before, configuration);
+      configurationDifferences(before, configuration).length === 0;
     if (settled) {
       const { revision: since } = opened ?? {};
       return since === undefined
@@ -176,18 +154,6 @@ export async function commitPrepared(
     return recordDecision(tx, { ...record, revision: advanced, outcome: "committed" }, opened);
   }) as Promise<Decision | undefined>;
 }
-
-const sameConfiguration = (a: Configuration, b: Configuration): boolean => {
-  const text = ({ feeds, local, pinned, capacity }: Configuration) =>
-    JSON.stringify([
-      pinned,
-      Object.entries(capacity).sort(byId),
-      [...feeds].sort(byId),
-      [...local].sort(byId),
-    ]);
-  return text(a) === text(b);
-};
-const byId = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);
 
 /** A poll may have moved a state on since the change was prepared: it is looked at once more. */
 async function assertStatesReadable(

@@ -223,6 +223,7 @@ async function takeDecision(
     await recordDecision(tx, {
       actor: `publisher:${decision.publisher}`,
       reason: who.reason,
+      request: who.request,
       action: "withdraw",
       baseRevision: revision,
       revision: advanced,

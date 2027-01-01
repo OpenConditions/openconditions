@@ -2,6 +2,7 @@ import type { HeldUse } from "../acquisition/plan.js";
 import type { ReviewDescription } from "../acquisition/review.js";
 import type { CredentialGap } from "../credentials/source.js";
 import type { AccountStanding } from "../instance/accounts.js";
+import type { Difference } from "../instance/difference.js";
 import type { FeedDetail, FeedView } from "../instance/feeds.js";
 import type { RetainedMaterial } from "../instance/material.js";
 import type {
@@ -206,11 +207,11 @@ function releaseLines({
 const blockerLines = (blockers: readonly Blocker[]): string[] =>
   blockers.flatMap(({ message, remedy }) => [`  - ${message}`, `    ${remedy}`]);
 
-export const changesNothing = ({ change, release, feeds, blockers, pin }: Preview): boolean =>
-  release === undefined &&
-  pin === undefined &&
-  change.capacity === undefined &&
-  feeds.length + blockers.length === 0;
+/** One thing that is stored otherwise, as `es-minetur-fuel options.uses: nothing -> ["display"]`. */
+const differenceLine = ({ part, feed, setting, was, now }: Difference): string =>
+  `  - ${[feed ?? part, feed && part === "definition" ? "definition" : "", setting ?? ""]
+    .filter(Boolean)
+    .join(" ")}: ${text(was)} -> ${text(now)}`;
 
 /** A preview in full, without how to apply it. */
 export function previewLines(
@@ -218,9 +219,12 @@ export function previewLines(
   material: ReadonlyMap<string, RetainedMaterial> = new Map(),
   options: { feeds: boolean } = { feeds: false },
 ): string[] {
-  const { release, feeds, restricts, blockers, pin, capacity } = preview;
+  const { release, feeds, restricts, blockers, pin, capacity, differences, unchanged } = preview;
   const cost = capacity ? capacityLines(capacity, options) : [];
   return [
+    ...(differences.length > 0
+      ? ["Stored otherwise afterwards:", ...differences.map(differenceLine), ""]
+      : []),
     ...(release ? [...releaseLines(release), ""] : []),
     ...(pin === undefined
       ? []
@@ -235,7 +239,7 @@ export function previewLines(
       : []),
     ...(cost.length > 0 ? [...cost, ""] : []),
     ...(blockers.length > 0 ? ["It cannot be applied:", ...blockerLines(blockers), ""] : []),
-    ...(changesNothing(preview) ? ["Nothing would change.", ""] : []),
+    ...(unchanged ? ["Nothing would change.", ""] : []),
   ];
 }
 
@@ -354,6 +358,15 @@ export function accountLines(accounts: readonly AccountStanding[]): string[] {
   ]);
 }
 
+/** What is worth saying of who works for a feed: a live process that does is the rule. */
+const ADOPTIONS: Record<InstanceStatus["feeds"][number]["adoption"], string> = {
+  taken_up: "",
+  behind: " (which has not followed the last change yet)",
+  refused: " (which cannot work for it)",
+  absent: " (which does not run)",
+  none: "",
+};
+
 /** The instance's status: what is committed, what each process took up, what runs. */
 export function statusLines(status: InstanceStatus): string[] {
   const { release, previous, staged, image, trust } = status;
@@ -384,12 +397,12 @@ export function statusLines(status: InstanceStatus): string[] {
       ),
     ]),
     "",
-    ...status.feeds.map(({ id, role, approved, blocked, running, waiting }) => {
+    ...status.feeds.map(({ id, role, approved, adoption, blocked, running, waiting }) => {
       const state = blocked ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";
-      return `${id}: ${state}, ${role}${work}`;
+      return `${id}: ${state}, ${role}${ADOPTIONS[adoption]}${work}`;
     }),
     "",
     ...status.decisions.flatMap(decisionLines),

@@ -164,7 +164,7 @@ it("a process whose host cannot hold an importer works for no feed, and says wha
   t.ctx.image = t.placed(
     testRelease(1, { readers: readers({ irve: irveReader("never tried either") }) }),
   );
-  await t.operations.pause([MINETUR], true, WHO);
+  await t.operations.pause([MINETUR], WHO);
   await process.renewed();
   expect(process.view().plan.bulk).toEqual([]);
   expect(process.adopted.at(-1)?.report.halted).toContain(why);

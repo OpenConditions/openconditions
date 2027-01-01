@@ -36,7 +36,6 @@ import { capacityLines } from "./capacity-text.js";
 import { runSetup } from "./instance-setup.js";
 import {
   accountLines,
-  changesNothing,
   decisionLines,
   feedDetailLines,
   feedLine,
@@ -595,7 +594,7 @@ async function dispatch(call: Invocation): Promise<number> {
       }
       say({ token, ...preview }, () => [
         ...previewLines(preview, material, { feeds: values.costs === true }),
-        ...(preview.blockers.length > 0 || changesNothing(preview)
+        ...(preview.blockers.length > 0 || preview.unchanged
           ? []
           : applyLines(preview, token, options)),
       ]);
@@ -637,8 +636,14 @@ async function dispatch(call: Invocation): Promise<number> {
       return 1;
     }
     case "pause":
+      return decided(await operations.pause(named(rest), actorOf(values)));
     case "resume":
-      return decided(await operations.pause(named(rest), command === "pause", actorOf(values)));
+      return decided(
+        await operations.resumeFeeds(
+          named(rest).map((id) => ({ id })),
+          actorOf(values),
+        ),
+      );
     case "repair":
       return decided(await operations.repair(actorOf(values)));
     case "export":
@@ -705,7 +710,7 @@ async function dispatch(call: Invocation): Promise<number> {
       deps.err("Open this address, log in, and paste the authorization code it shows:");
       deps.err(url);
       const answer = await ask("Authorization code: ", { secret: false });
-      return decided(await operations.completeLogin({ ...who, login, answer, ...access }));
+      return decided(await operations.completeLogin({ ...who, account, login, answer, ...access }));
     }
     default:
       throw new UsageError(`there is no command "${command}"`);
@@ -772,6 +777,8 @@ async function credentials(
     await operations.setCredentials({
       ...who,
       account,
+      // Asked about as it was when the command began, which may be a while ago.
+      ...(known ? { seen: { version: known.version, identity: known.identity } } : {}),
       ...(Object.keys(given).length > 0 ? { values: given } : {}),
       ...accessFrom(values),
     }),

@@ -59,19 +59,73 @@ describe("the administration API's document", () => {
     const operations = Object.values(paths).flatMap((path) => Object.values(path)) as {
       operationId: string;
       parameters: { name?: string }[];
-      requestBody?: { content: Record<string, { schema: { required?: string[] } }> };
+      requestBody?: {
+        content: Record<
+          string,
+          { schema: { required?: string[]; anyOf?: { required?: string[] }[] } }
+        >;
+      };
     }[];
     expect(operations.map(({ operationId }) => operationId).sort()).toEqual(
       ADMIN_ROUTES.map(({ operationId }) => operationId).sort(),
     );
     const silent = operations.filter(({ operationId, parameters, requestBody }) => {
-      const asked = [
-        ...parameters.map(({ name }) => name),
-        ...(requestBody?.content["application/json"]?.schema.required ?? []),
-      ];
+      const asked = [...parameters.map(({ name }) => name)];
+      const { required = [], anyOf = [{ required }] } =
+        requestBody?.content["application/json"]?.schema ?? {};
       const reads = /^(?:get|list|export|preview|begin)/.test(operationId);
-      return !reads && !(asked.includes("actor") && asked.includes("reason"));
+      return (
+        !reads &&
+        anyOf.some(({ required: form = [] }) =>
+          ["actor", "reason"].some((name) => ![...asked, ...form].includes(name)),
+        )
+      );
     });
     expect(silent).toEqual([]);
+  });
+
+  it("says itself what a request may be, so that a client can check it before it is sent", () => {
+    const document = adminApiDocument();
+    const text = JSON.stringify(document);
+    interface Form {
+      required: string[];
+      properties: object;
+      anyOf: Form[];
+    }
+    const bodyOf = (path: string, method: string): Form => {
+      const operation = document.paths[`/admin/v1${path}`]?.[method] as
+        | { requestBody: { content: Record<string, { schema: Form }> } }
+        | undefined;
+      return operation?.requestBody.content["application/json"]?.schema as Form;
+    };
+    for (const path of ["/preview", "/apply"]) {
+      const forms = bodyOf(path, "post").anyOf;
+      expect(forms.map(({ properties }) => Object.keys(properties)[0])).toEqual([
+        "change",
+        "configuration",
+      ]);
+      for (const [i, name] of ["change", "configuration"].entries()) {
+        expect(forms[i]?.required).toContain(name);
+      }
+    }
+    // The names a caller makes up as keys: feeds, and the fields of an account.
+    expect(text).toContain(
+      '"propertyNames":{"type":"string","pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$"}',
+    );
+    expect(text).toContain('"propertyNames":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,63}$"}');
+    // An account is decided about as it was seen, and a feed goes on as it was.
+    for (const [path, method] of [
+      ["/credentials/{account}", "put"],
+      ["/logins/{account}/complete", "post"],
+      ["/logins/{account}/import", "post"],
+    ] as const) {
+      expect(bodyOf(path, method).required, path).toContain("seen");
+    }
+    // What a decision holds is said field by field, so that a client can cut it down to that.
+    const { Decision } = document.components.schemas as unknown as {
+      Decision: { properties: Record<string, { type?: string; properties?: object }> };
+    };
+    expect(Object.keys(Decision.properties["review"]?.properties ?? {})).toContain("account");
+    expect(Object.keys(Decision.properties["result"]?.properties ?? {})).toContain("blockers");
   });
 });

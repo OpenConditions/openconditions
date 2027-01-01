@@ -1,13 +1,20 @@
 import { z } from "zod";
 import { DENIED_BY_DEFAULT } from "../acquisition/deny.js";
-import type { Change } from "../instance/configuration.js";
-import { changeSchema, configurationFileSchema } from "../instance/configuration.js";
-import type { Actor } from "../instance/decisions.js";
+import {
+  type Change,
+  changeSchema,
+  configurationFileSchema,
+  retaining,
+} from "../instance/configuration.js";
+import type { Actor, Decision } from "../instance/decisions.js";
 import type { InstanceOperations } from "../instance/operations.js";
+import type { Attempts } from "./attempts.js";
 import {
   accountParams,
   accountStandingSchema,
   applyRequest,
+  attemptParams,
+  attemptSchema,
   costsSchema,
   credentialsRequest,
   decisionSchema,
@@ -27,6 +34,9 @@ import {
   previewParams,
   previewRequest,
   previewSchema,
+  resumeRequest,
+  type ShownStatus,
+  shownDecision,
   statusSchema,
   whoSchema,
 } from "./contract.js";
@@ -65,6 +75,7 @@ export interface AdminRoute<
   run: (
     operations: InstanceOperations,
     given: { params: Parsed<P>; query: Parsed<Q>; body: Parsed<B>; file: string },
+    attempts: Attempts,
   ) => Promise<z.input<R>>;
 }
 
@@ -73,13 +84,22 @@ const route = <P extends Shape, Q extends Shape, B extends Shape, R extends z.Zo
 ): AdminRoute => given as unknown as AdminRoute;
 
 /** The record says who came through the API, whatever they call themselves. */
-const apiActor = ({ actor, reason }: Actor): Actor => ({ actor: `api:${actor}`, reason });
+const apiActor = ({ actor, reason, request }: Actor): Actor => ({
+  actor: `api:${actor}`,
+  reason,
+  request,
+});
 
 const changeIn = async (
   operations: InstanceOperations,
-  { change, configuration }: z.output<typeof previewRequest>,
+  given: z.output<typeof previewRequest>,
 ): Promise<Change> =>
-  configuration === undefined ? (change as Change) : operations.changeOf(configuration);
+  retaining(
+    "change" in given ? given.change : await operations.changeOf(given.configuration),
+    given.retained ?? [],
+  );
+
+const decided = async (decision: Promise<Decision>) => shownDecision(await decision);
 
 const CONFIGURATION_BYTES = 4 * 1024 * 1024;
 
@@ -91,7 +111,10 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     summary:
       "The instance as it is committed, as each process has taken it up, and as it runs: compare `revision` with `roles[].adoptedRevision`, and see `roles[].problems` and `feeds[].waiting` for what stands still.",
     response: statusSchema,
-    run: (operations) => operations.status(),
+    run: async (operations): Promise<ShownStatus> => {
+      const status = await operations.status();
+      return { ...status, decisions: status.decisions.map(shownDecision) };
+    },
   }),
   route({
     method: "GET",
@@ -153,20 +176,42 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     path: "/apply",
     operationId: "applyChange",
     summary:
-      "Applies exactly what was previewed. Sent again with the same `expected` it answers with the decision already made, so a request whose answer was lost is repeated. Answers 409 when something else changed meanwhile. It can take a minute: every process at work tries new importers first.",
+      "Applies exactly what was previewed. Sent again with the same `expected` it waits for the attempt under way, or answers with the decision already made. Answers 409 when something else changed meanwhile. It can take a minute: every process at work tries new importers first.",
     body: applyRequest,
     bodyLimit: CONFIGURATION_BYTES,
     response: decisionSchema,
     run: async (operations, { body }) => {
-      const { expected, code, ...rest } = body;
+      const { expected, code } = body;
       const earlier = await operations.made(expected.digest);
-      if (earlier !== undefined) return earlier;
-      return operations.apply({
-        ...apiActor(body),
-        change: await changeIn(operations, rest),
-        expected,
-        ...(code ? { code } : {}),
-      });
+      if (earlier !== undefined) return shownDecision(earlier);
+      return decided(
+        operations.apply({
+          ...apiActor(body),
+          change: await changeIn(operations, body),
+          expected,
+          ...(code ? { code } : {}),
+        }),
+      );
+    },
+  }),
+  route({
+    method: "GET",
+    path: "/attempts/{key}",
+    operationId: "getAttempt",
+    summary:
+      "What became of a request whose answer was lost: ask again while it is `running`, and send nothing anew before it is `none`.",
+    params: attemptParams,
+    response: attemptSchema,
+    run: async (operations, { params: { key } }, attempts) => {
+      // Looked at first: one that ends meanwhile has left its decision by then.
+      const running = attempts.isRunning(key);
+      const found = /^[0-9a-f]{64}$/.test(key)
+        ? await operations.decision(key)
+        : await operations.requested(key);
+      return {
+        state: running ? ("running" as const) : found ? ("decided" as const) : ("none" as const),
+        ...(found ? { decision: shownDecision(found) } : {}),
+      };
     },
   }),
   route({
@@ -206,7 +251,8 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       "The last decisions about the instance, the newest first: who, why and what came of it.",
     query: decisionsQuery,
     response: z.array(decisionSchema),
-    run: (operations, { query }) => operations.decisions(query.limit),
+    run: async (operations, { query }) =>
+      (await operations.decisions(query.limit)).map(shownDecision),
   }),
   route({
     method: "GET",
@@ -218,7 +264,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     run: async (operations, { params }) => {
       const found = await operations.decision(params.preview);
       if (found === undefined) throw new NotFound("no decision was made on this preview");
-      return found;
+      return shownDecision(found);
     },
   }),
   route({
@@ -232,20 +278,26 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     run: (operations, { body }) =>
       operations.deny({ ...apiActor(body), ids: body.ids, uses: body.uses ?? DENIED_BY_DEFAULT }),
   }),
-  ...(["pause", "resume"] as const).map((verb) =>
-    route({
-      method: "POST",
-      path: `/${verb}`,
-      operationId: `${verb}Feeds`,
-      summary:
-        verb === "pause"
-          ? "Has selected feeds stand still under the approval they have."
-          : "Has paused feeds go on under the approval they have.",
-      body: feedsRequest,
-      response: decisionSchema,
-      run: (operations, { body }) => operations.pause(body.ids, verb === "pause", apiActor(body)),
-    }),
-  ),
+  route({
+    method: "POST",
+    path: "/pause",
+    operationId: "pauseFeeds",
+    summary:
+      "Has selected feeds stand still under the approval they have, whatever else is decided meanwhile.",
+    body: feedsRequest,
+    response: decisionSchema,
+    run: (operations, { body }) => decided(operations.pause(body.ids, apiActor(body))),
+  }),
+  route({
+    method: "POST",
+    path: "/resume",
+    operationId: "resumeFeeds",
+    summary:
+      "Has paused feeds go on under the approval they have. Answers 409 when one was decided about since it was seen.",
+    body: resumeRequest,
+    response: decisionSchema,
+    run: (operations, { body }) => decided(operations.resumeFeeds(body.feeds, apiActor(body))),
+  }),
   route({
     method: "POST",
     path: "/repair",
@@ -254,7 +306,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       "Makes what is installed whole again and has every process take it up once more. It changes no approval.",
     body: whoSchema,
     response: decisionSchema,
-    run: (operations, { body }) => operations.repair(apiActor(body)),
+    run: (operations, { body }) => decided(operations.repair(apiActor(body))),
   }),
   route({
     method: "GET",
@@ -279,17 +331,12 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     path: "/credentials/{account}",
     operationId: "setCredentials",
     summary:
-      "Replaces the credentials of one account as a whole set. Write-only: nothing reads them back. Work under way ends with the ones it began with.",
+      "Replaces the credentials of one account as a whole set. Write-only: nothing reads them back. Work under way ends with the ones it began with. Answers 409 when the account is another one than was `seen`.",
     params: accountParams,
     body: credentialsRequest,
     response: decisionSchema,
-    run: (operations, { params, body: { values, access, ...who } }) =>
-      operations.setCredentials({
-        ...apiActor(who),
-        account: params.account,
-        ...(values ? { values } : {}),
-        ...(access ? { access } : {}),
-      }),
+    run: (operations, { params, body }) =>
+      decided(operations.setCredentials({ ...body, ...apiActor(body), account: params.account })),
   }),
   route({
     method: "POST",
@@ -301,7 +348,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     body: whoSchema,
     response: decisionSchema,
     run: (operations, { params, body }) =>
-      operations.revokeCredentials({ ...apiActor(body), account: params.account }),
+      decided(operations.revokeCredentials({ ...apiActor(body), account: params.account })),
   }),
   route({
     method: "POST",
@@ -314,13 +361,16 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
   }),
   route({
     method: "POST",
-    path: "/logins",
+    path: "/logins/{account}/complete",
     operationId: "completeLogin",
-    summary: "Ends a login with what the provider showed.",
+    summary:
+      "Ends a login with what the provider showed. One that was begun for another account is refused before the provider is asked.",
+    params: accountParams,
     body: loginAnswerRequest,
     failure: 502,
     response: decisionSchema,
-    run: (operations, { body }) => operations.completeLogin({ ...body, ...apiActor(body) }),
+    run: (operations, { params, body }) =>
+      decided(operations.completeLogin({ ...body, ...apiActor(body), account: params.account })),
   }),
   route({
     method: "POST",
@@ -333,6 +383,6 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     failure: 502,
     response: decisionSchema,
     run: (operations, { params, body }) =>
-      operations.importGrant({ ...body, ...apiActor(body), account: params.account }),
+      decided(operations.importGrant({ ...body, ...apiActor(body), account: params.account })),
   }),
 ];

@@ -50,6 +50,23 @@ export const accountSchema = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
 /**
+ * An account as whoever decides about it saw it. Whether new values are of the same
+ * account says something only about the one that was seen, so another one by
+ * now refuses the decision.
+ */
+const seenSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  identity: z.int().nonnegative(),
+});
+export type AccountSeen = z.infer<typeof seenSchema>;
+
+/** What is held for an account that nothing was ever entered for. */
+const NEVER_ENTERED: AccountSeen = { version: 0, identity: 0 };
+
+const seenOf = (set: StoredSet | undefined): AccountSeen =>
+  set === undefined ? NEVER_ENTERED : { version: set.version, identity: set.identity };
+
+/**
  * Whose the new values are. `same`: the account that was entered before, with the
  * same access, so what was fetched and approved under it stands. `changed`:
  * another account or other access; the feeds that read by it are reviewed
@@ -69,11 +86,15 @@ export const credentialsChangeSchema = z.strictObject({
     .optional(),
   /** Asked for once the account was entered before. */
   access: accessSchema.optional(),
+  /** The account as it was seen; left out, as it is now. */
+  seen: seenSchema.optional(),
 });
 export type CredentialsChange = z.infer<typeof credentialsChangeSchema>;
 
-const loginFields = { access: accessSchema.optional() };
+const loginFields = { access: accessSchema.optional(), seen: seenSchema.optional() };
 export const loginAnswerSchema = z.strictObject({
+  /** The account the login was begun for. */
+  account: accountSchema,
   /** What the start of the login handed out with its address. */
   login: z.string().max(8_192),
   /** What the provider showed: the authorization code, or the address it led to. */
@@ -108,10 +129,10 @@ export interface AccountStanding {
     variable?: string;
   }[];
   authority: Authority;
-  /** Advances with every replacement and revocation of what was entered here. */
-  version?: number;
-  /** How often another account took this one's place. */
-  changes?: number;
+  /** Advances with every replacement and revocation of what was entered here; 0 before the first. */
+  version: number;
+  /** Advances when another account takes this one's place; 0 while none was ever entered. */
+  identity: number;
   updatedAt?: string;
   revokedAt?: string;
   /** Absent for an account its feeds do not log in to. */
@@ -123,13 +144,17 @@ export interface AccountStanding {
   };
   /** The feeds of the catalogue that go by it. */
   feeds: string[];
+  /** Those of them that are selected. */
+  selected: string[];
+  /** The feeds approved under it, whose work ends when it is revoked or becomes another account. */
+  approved: string[];
   /** Those of them that are selected and have nothing to go by, and why. */
   waiting: { id: string; gap: CredentialGap }[];
 }
 
 /** Every provider account the installed release knows of, with what is held for it here. */
 export function accountStandings(ctx: CredentialContext, basis: Basis): AccountStanding[] {
-  const { installed, credentials, configuration } = basis;
+  const { installed, credentials, configuration, stored } = basis;
   if (installed === undefined) return [];
   const feeds = new Map(installed.catalog.feeds.map((feed) => [feed.id, feed]));
   return [...requiredAccounts(installed.catalog).values()].map((required): AccountStanding => {
@@ -150,11 +175,10 @@ export function accountStandings(ctx: CredentialContext, basis: Basis): AccountS
         };
       }),
       authority: entered ? (given ? "both" : "entered") : given ? "deployment" : "none",
+      ...seenOf(set),
       ...(set === undefined
         ? {}
         : {
-            version: set.version,
-            changes: set.identity - 1,
             updatedAt: set.updatedAt.toISOString(),
             ...(set.revokedAt ? { revokedAt: set.revokedAt.toISOString() } : {}),
           }),
@@ -171,6 +195,12 @@ export function accountStandings(ctx: CredentialContext, basis: Basis): AccountS
           }
         : {}),
       feeds: required.feeds,
+      selected: required.feeds.filter((id) => configuration.feeds.has(id)),
+      approved: [...stored.approvals]
+        .flatMap(([id, { review, accounts }]) =>
+          review !== null && accounts.includes(account) ? [id] : [],
+        )
+        .sort(),
       waiting: required.feeds.flatMap((id) => {
         const feed = configuration.feeds.has(id) ? feeds.get(id) : undefined;
         const found = feed && valuesFor(ctx, feed, credentials);
@@ -215,20 +245,26 @@ async function endApprovals(tx: postgres.TransactionSql, account: string): Promi
   return ended.map(({ source_id }) => source_id).sort();
 }
 
-/** Locks the instance and checks that the account is as it was when the change was judged. */
+/** Throws {@link StaleRevisionError} where an account is not the one that was seen. */
+function assertSeen(account: string, now: StoredSet | undefined, seen: AccountSeen): void {
+  const { version, identity } = seenOf(now);
+  if (version === seen.version && identity === seen.identity) return;
+  throw new StaleRevisionError(
+    `the credentials of ${account} were changed meanwhile: look at them again`,
+  );
+}
+
+/** Locks the instance and checks that the account is as it was when the change was judged, and as it was seen. */
 async function lockAccount(
   tx: postgres.TransactionSql,
   basis: Basis,
   account: string,
+  seen: AccountSeen | undefined,
 ): Promise<{ revision: number }> {
   const { revision } = await lockInstanceRevision(tx);
   const now = (await readSets(tx, [account])).get(account);
-  const then = basis.credentials.sets.get(account);
-  if (now?.version !== then?.version) {
-    throw new StaleRevisionError(
-      `the credentials of ${account} were changed meanwhile: look at them again`,
-    );
-  }
+  assertSeen(account, now, seenOf(basis.credentials.sets.get(account)));
+  if (seen !== undefined) assertSeen(account, now, seen);
   return { revision };
 }
 
@@ -291,7 +327,7 @@ export async function setCredentials(
     throw new InvalidChange(`these are the credentials of ${account} that were revoked`);
   }
   return ctx.sql.begin(async (tx) => {
-    const { revision } = await lockAccount(tx, basis, account);
+    const { revision } = await lockAccount(tx, basis, account, change.seen);
     const { version } = await writeSet(
       tx,
       ctx,
@@ -495,12 +531,17 @@ export async function completeLogin(
   who: Actor,
 ): Promise<Decision> {
   const pending = pendingLogin(ctx, given.login);
+  if (pending.account !== given.account) {
+    throw new InvalidChange(
+      `this login was begun for another account than ${given.account}: begin it again`,
+    );
+  }
   const pasted = pastedAuthorization(given.answer);
   if (pasted === undefined) throw new InvalidChange("the answer holds no authorization code");
   if (pasted.state !== undefined && pasted.state !== pending.state) {
     throw new InvalidChange("the answer belongs to another login: begin it again");
   }
-  return takeLogin(ctx, pending.account, given.access, who, (grants, request) =>
+  return takeLogin(ctx, given, who, (grants, request) =>
     grants.login(request, pasted.code, pending.verifier),
   );
 }
@@ -508,22 +549,23 @@ export async function completeLogin(
 /** Takes over a login made elsewhere by its refresh token, which is spent once to prove it. */
 export const importGrant = (
   ctx: InstanceContext,
-  { account, refreshToken, access }: GrantImport,
+  given: GrantImport,
   who: Actor,
 ): Promise<Decision> =>
-  takeLogin(ctx, account, access, who, (grants, request) => grants.import(request, refreshToken));
+  takeLogin(ctx, given, who, (grants, request) => grants.import(request, given.refreshToken));
 
 /** Has the provider give a grant, as admitted work of a feed, and only then stores it with the decision. */
 async function takeLogin(
   ctx: InstanceContext,
-  account: string,
-  given: Access | undefined,
+  { account, seen, access: given }: Pick<GrantImport, "account" | "seen" | "access">,
   who: Actor,
   obtain: (grants: OAuthGrants, request: GrantRequest) => Promise<StoredGrant>,
 ): Promise<Decision> {
   const basis = await readBasis(ctx);
   const { feed, request } = loginOf(ctx, basis, account);
   const access = accessOf(basis, account, given);
+  // Before the provider is asked: what it gives is spent by that.
+  if (seen !== undefined) assertSeen(account, basis.credentials.sets.get(account), seen);
   // Kept back until the decision commits: a poll never finds another account's login under an approval of this one's.
   const held = new OAuthGrants({
     read: async () => undefined,
@@ -532,7 +574,7 @@ async function takeLogin(
   const work = commandWork(ctx.sql, "login", ctx.fetch);
   const grant = await work(feed, ({ fetch }) => obtain(held, request(fetch)));
   return ctx.sql.begin(async (tx) => {
-    const { revision } = await lockAccount(tx, basis, account);
+    const { revision } = await lockAccount(tx, basis, account, seen);
     await writeGrant(tx, ctx.secretsKey, account, grant);
     const identity = identityOf(basis, account, access);
     await tx`

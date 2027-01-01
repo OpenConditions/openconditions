@@ -92,6 +92,7 @@ export async function denySources(
     await recordDecision(tx, {
       actor: request.actor,
       reason: request.reason,
+      request: request.request,
       action: "deny",
       baseRevision: revision,
       revision: advanced,

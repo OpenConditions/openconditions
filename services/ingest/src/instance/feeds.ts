@@ -3,7 +3,7 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { scheduleOf } from "../acquisition/execution.js";
 import { type FeedState, type HeldUse, planAcquisition } from "../acquisition/plan.js";
 import type { ReviewChange, ReviewDescription } from "../acquisition/review.js";
-import { policiesOf } from "../acquisition/stored.js";
+import { type Approval, policiesOf } from "../acquisition/stored.js";
 import { feedAccounts } from "../credentials/requirements.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { factsOf } from "../domains.js";
@@ -21,6 +21,11 @@ export interface FeedView {
   country?: string;
   state: FeedState;
   selected: boolean;
+  /**
+   * Moves on whenever its approval is given or ended, or its work stopped: what an
+   * operator saw of it is out of date at another one.
+   */
+  version: string;
   role: IngestRole;
   blocked?: FeedBlock;
   /** Why the release keeps it switched off. */
@@ -64,6 +69,10 @@ export interface FeedDetail extends FeedView {
   kept?: RetainedMaterial;
 }
 
+/** See {@link FeedView.version}. */
+export const feedVersion = (approval: Approval | undefined): string =>
+  `${approval?.epoch ?? 0}.${approval?.generation ?? 0}`;
+
 function views(ctx: InstanceContext, basis: Basis): Map<string, FeedDetail> {
   const { installed, configuration, stored } = basis;
   if (installed === undefined) {
@@ -90,6 +99,7 @@ function views(ctx: InstanceContext, basis: Basis): Map<string, FeedDetail> {
             ...(feed.country ? { country: feed.country } : {}),
             state: decision?.state ?? "unknown",
             selected: configuration.feeds.has(feed.id),
+            version: feedVersion(stored.approvals.get(feed.id)),
             role: configuration.feeds.get(feed.id)?.role ?? "primary",
             ...(blocked ? { blocked } : {}),
             ...(feed.disabled ? { disabled: feed.disabled.reason } : {}),

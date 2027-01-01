@@ -29,6 +29,8 @@ const FUEL = "es-minetur-fuel";
 const GROUP = "hr-hc";
 const SECRETS = { user: "someone-51a9", password: "password-8c32" };
 const REASON = "a test of parity";
+/** An account nothing was ever entered for, as it is seen. */
+const NEVER = { version: 0, identity: 0 };
 
 const publisher = new TestPublisher();
 let directory: string;
@@ -207,13 +209,20 @@ describe("the command line, a file and the API", () => {
     await same("getDecision", ["decision", tokenOf(preview)], {
       path: `/decisions/${preview.digest}`,
     });
+    const attempt = await call(other.app, other.id, "GET", `/attempts/${preview.digest}`);
+    used.add("getAttempt");
+    expect(attempt.json()).toMatchObject({ state: "decided", decision: { id: applied.id } });
     const chosen = await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
     expect(chosen.settings).toMatchObject({ role: "primary", cadence: { status: 900 } });
     // What may be chosen is the publisher's, whatever is chosen now.
     expect(chosen.choices).toEqual(unselected.choices);
     const stale = { change: { feeds: { [IRVE]: null } }, expected: expected(preview), ...who };
     await same("pauseFeeds", ["pause", IRVE, ...why], { body: { ids: [IRVE], ...who } });
-    await same("resumeFeeds", ["resume", IRVE, ...why], { body: { ids: [IRVE], ...who } });
+    const paused = await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
+    const { version } = paused;
+    await same("resumeFeeds", ["resume", IRVE, ...why], {
+      body: { feeds: [{ id: IRVE, version }], ...who },
+    });
     const outdated = await call(other.app, other.id, "POST", "/apply", {
       body: { ...stale, expected: { ...stale.expected, digest: "0".repeat(64) } },
     });
@@ -245,10 +254,18 @@ describe("the command line, a file and the API", () => {
       await writeFile(join(directory, field), value);
     }
     const values = Object.keys(SECRETS).flatMap((f) => ["--value", `${f}=${join(directory, f)}`]);
-    const set = (access: string[], body: object) =>
+    /** The account as a page would show it now. */
+    const seen = async (account: string) => {
+      const standings: { account: string; version: number; identity: number }[] = (
+        await call(other.app, other.id, "GET", "/credentials")
+      ).json();
+      const { version: at, identity } = standings.find((known) => known.account === account)!;
+      return { version: at, identity };
+    };
+    const set = async (access: string[], body: object) =>
       same("setCredentials", ["credentials", "set", GROUP, ...values, ...access, ...why], {
         path: `/credentials/${GROUP}`,
-        body: { values: SECRETS, ...who, ...body },
+        body: { values: SECRETS, seen: await seen(GROUP), ...who, ...body },
       });
     await set([], {});
     expect((await set([], {})).error).toBe("invalid");
@@ -312,14 +329,19 @@ describe("the command line, a file and the API", () => {
     used.add("beginLogin");
     expect(begun.json().url).toContain("https://user.eumetsat.int/cas/");
     const refused = await one.cli("login", "eumetsat", ...why);
-    const answered = await call(other.app, other.id, "POST", "/logins", {
-      body: { login: begun.json().login, answer: "code=c&state=another", ...who },
+    const answered = await call(other.app, other.id, "POST", "/logins/eumetsat/complete", {
+      body: {
+        login: begun.json().login,
+        answer: "code=c&state=another",
+        seen: NEVER,
+        ...who,
+      },
     });
     used.add("completeLogin");
     expect(refused.err).toContain(answered.json().message);
     used.add("importLogin");
     const imported = await call(other.app, other.id, "POST", `/logins/${GROUP}/import`, {
-      body: { refreshToken: "some-token", ...who },
+      body: { refreshToken: "some-token", seen: await seen(GROUP), ...who },
     });
     expect(imported.statusCode).toBe(422);
     expect(imported.json().message).toContain("is no account one logs in to");
@@ -412,7 +434,7 @@ describe("who may administer", () => {
     for (const [method, path, sent] of [
       ["POST", "/apply", body],
       ["POST", "/deny", { ids: [IRVE], ...who }],
-      ["PUT", `/credentials/${GROUP}`, { values: SECRETS, ...who }],
+      ["PUT", `/credentials/${GROUP}`, { values: SECRETS, seen: NEVER, ...who }],
       ["GET", "/status", undefined],
     ] as const) {
       const replayed = await call(b.app, a.id, method, path, { body: sent });
@@ -432,12 +454,14 @@ describe("who may administer", () => {
   it("gets its requests bounded, and told what is wrong without what was sent", async () => {
     const secret = "a-secret-4711";
     const put = (body: unknown) => call(a.app, a.id, "PUT", `/credentials/${GROUP}`, { body });
+    const seen = NEVER;
     for (const body of [
-      { values: { user: secret, password: { nested: secret } }, ...who },
-      { values: { user: secret }, ...who },
-      { values: { [secret]: "x" }, ...who },
-      { values: { user: secret, password: secret } },
-      { values: SECRETS, actor: "", reason: secret },
+      { values: { user: secret, password: { nested: secret } }, seen, ...who },
+      { values: { user: secret }, seen, ...who },
+      { values: { [secret]: "x" }, seen, ...who },
+      { values: { user: secret, password: secret }, seen },
+      { values: SECRETS, seen, actor: "", reason: secret },
+      { values: { user: secret, password: secret }, ...who },
     ]) {
       const answer = await put(body);
       expect([400, 422]).toContain(answer.statusCode);
@@ -489,6 +513,36 @@ describe("who may administer", () => {
       expect([answer.statusCode, answer.json().error], answer.body).toEqual([422, "invalid"]);
       expect(answer.json().message).toMatch(why);
     }
+  });
+
+  it("gives one change or one configuration, and is told which of the two is wrong", async () => {
+    const file = { format: "openconditions-configuration/1", feeds: {} };
+    for (const [body, why] of [
+      [{}, /^body: give either a change or a configuration$/],
+      [{ change: {}, configuration: file }, /^body: give either a change or a configuration$/],
+      [{ change: { feeds: { "Not-An-Id": {} } } }, /^body: change\.feeds: it names something/],
+      [{ change: { capacity: { databaseBytes: -1 } } }, /^body: change\.capacity\.databaseBytes: /],
+      [{ configuration: { ...file, format: "2" } }, /^body: configuration\.format: /],
+      [{ change: {}, sideways: true }, /^body: it names something there is not$/],
+    ] as const) {
+      const answer = await call(a.app, a.id, "POST", "/preview", { body });
+      expect([answer.statusCode, answer.json().error], answer.body).toEqual([400, "malformed"]);
+      expect(answer.json().message).toMatch(why);
+    }
+  });
+
+  it("covers the material kept of a feed beside a whole file, and of none it does not approve", async () => {
+    const configuration = { format: "openconditions-configuration/1", feeds: { [FUEL]: {} } };
+    const body = { configuration, retained: [FUEL] };
+    const preview = (await call(a.app, a.id, "POST", "/preview", { body })).json();
+    expect(preview.change.feeds).toMatchObject({ [FUEL]: { retained: true } });
+    const refused = await call(a.app, a.id, "POST", "/preview", {
+      body: { configuration, retained: [IRVE] },
+    });
+    expect([refused.statusCode, refused.json().message]).toEqual([
+      422,
+      expect.stringContaining("the change does not approve it"),
+    ]);
   });
 
   it("may send so much a minute, and guess far less", async () => {

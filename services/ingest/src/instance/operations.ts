@@ -1,6 +1,10 @@
 import { holdRestored, type SecretsKey } from "@openconditions/core/server";
 import type { DataUse, LocalFeed } from "@openconditions/ingest-framework";
-import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
+import {
+  advanceInstanceRevision,
+  lockInstanceRevision,
+  StaleRevisionError,
+} from "@openconditions/storage";
 import type { z } from "zod";
 import { type Denial, denySources } from "../acquisition/deny.js";
 import { closeAbandonedAttempts } from "../authority/permit.js";
@@ -62,12 +66,13 @@ import {
   type Actor,
   type Decision,
   findDecision,
+  findRequest,
   isInForce,
   readDecisions,
   recordDecision,
 } from "./decisions.js";
 import { exportOf } from "./export.js";
-import { type FeedDetail, type FeedView, feedDetail, feedViews } from "./feeds.js";
+import { type FeedDetail, type FeedView, feedDetail, feedVersion, feedViews } from "./feeds.js";
 import { type Intake, requireTrustRoot, takeBundle } from "./intake.js";
 import { preflightRoles, tryRelease } from "./preflight.js";
 import { type Preset, presetOf } from "./presets.js";
@@ -85,6 +90,9 @@ export interface ApplyRequest extends Actor {
    */
   code?: { publisher: string; digests: readonly string[] };
 }
+
+/** How often a pause is tried again when somebody else decides at the same time. */
+const PAUSE_ATTEMPTS = 5;
 
 /** An apply that was refused before anything was decided. */
 export class StalePreview extends Error {}
@@ -145,21 +153,64 @@ export class InstanceOperations {
   }
 
   /**
-   * Has feeds stand still, or go on, under the approval they have. It reviews
-   * nothing anew, so it takes no preview; it is refused like any change where it
-   * is one to something else.
+   * Has feeds stand still under the approval they have, whatever else is decided
+   * meanwhile: it only takes away, so nothing anybody saw before has to hold. It
+   * reviews nothing anew and takes no preview; it is refused like any change where it is one to
+   * something else.
    */
-  async pause(ids: readonly string[], paused: boolean, who: Actor): Promise<Decision> {
-    const { configuration } = await readBasis(this.ctx);
+  async pause(ids: readonly string[], who: Actor): Promise<Decision> {
+    for (let left = PAUSE_ATTEMPTS; ; left -= 1) {
+      try {
+        return await this.#setPaused(ids, true, who);
+      } catch (err) {
+        const stale = err instanceof StalePreview || err instanceof StaleRevisionError;
+        if (!stale || left <= 1) throw err;
+      }
+    }
+  }
+
+  /**
+   * Has paused feeds go on. That gives something back, so each may name the
+   * {@link FeedView.version} it was seen at: one that was paused again meanwhile,
+   * or otherwise decided about, stays as it is, and {@link StalePreview} is thrown.
+   */
+  resumeFeeds(feeds: readonly { id: string; version?: string }[], who: Actor): Promise<Decision> {
+    const seen = new Map(
+      feeds.flatMap(({ id, version }) => (version === undefined ? [] : [[id, version] as const])),
+    );
+    return this.#setPaused(
+      feeds.map(({ id }) => id),
+      false,
+      who,
+      seen,
+    );
+  }
+
+  async #setPaused(
+    ids: readonly string[],
+    paused: boolean,
+    who: Actor,
+    seen: ReadonlyMap<string, string> = new Map(),
+  ): Promise<Decision> {
+    const { configuration, stored, revision } = await readBasis(this.ctx);
     const strange = ids.filter((id) => !configuration.feeds.has(id));
     if (strange.length > 0) {
       throw new InvalidChange(`${strange.join(", ")}: not selected, so there is nothing to pause`);
     }
+    const moved = [...seen].filter(
+      ([id, version]) => feedVersion(stored.approvals.get(id)) !== version,
+    );
+    if (moved.length > 0) {
+      throw new StalePreview(
+        `${moved.map(([id]) => id).join(", ")}: decided about meanwhile, look at it again`,
+      );
+    }
     const change: Change = {
       feeds: Object.fromEntries(ids.map((id) => [id, { paused, approve: false as const }])),
     };
-    const { revision, digest } = await this.preview(change);
-    return this.apply({ ...who, change, expected: { revision, digest } });
+    const { digest } = await this.preview(change);
+    // What was seen was compared at this revision: the apply is refused at any other.
+    return this.apply({ ...who, change, expected: { revision: revision.revision, digest } });
   }
 
   /** The change that goes back to the release before the installed one. */
@@ -231,6 +282,7 @@ export class InstanceOperations {
     const record = {
       actor: request.actor,
       reason: request.reason,
+      request: request.request,
       action: actionOf(change),
       baseRevision: revision,
       preview: digest,
@@ -364,8 +416,9 @@ export class InstanceOperations {
   }
 
   /** Replaces the credentials of one account whole; see {@link CredentialsChange}. */
-  async setCredentials({ actor, reason, ...change }: CredentialsChange & Actor): Promise<Decision> {
-    return setCredentials(this.ctx, checked(credentialsChangeSchema, change), { actor, reason });
+  async setCredentials(given: CredentialsChange & Actor): Promise<Decision> {
+    const [who, change] = apart(given);
+    return setCredentials(this.ctx, checked(credentialsChangeSchema, change), who);
   }
 
   /** Takes an account's credentials and login away at once, like a denial: nothing else has to work for it. */
@@ -378,12 +431,14 @@ export class InstanceOperations {
     return beginLogin(this.ctx, account);
   }
 
-  async completeLogin({ actor, reason, ...answer }: LoginAnswer & Actor): Promise<Decision> {
-    return completeLogin(this.ctx, checked(loginAnswerSchema, answer), { actor, reason });
+  async completeLogin(given: LoginAnswer & Actor): Promise<Decision> {
+    const [who, answer] = apart(given);
+    return completeLogin(this.ctx, checked(loginAnswerSchema, answer), who);
   }
 
-  async importGrant({ actor, reason, ...given }: GrantImport & Actor): Promise<Decision> {
-    return importGrant(this.ctx, checked(grantImportSchema, given), { actor, reason });
+  async importGrant(given: GrantImport & Actor): Promise<Decision> {
+    const [who, grant] = apart(given);
+    return importGrant(this.ctx, checked(grantImportSchema, grant), who);
   }
 
   /** What a preview that was applied is answered with from then on; undefined while it may be applied. */
@@ -395,6 +450,11 @@ export class InstanceOperations {
   /** What became of a preview that was applied, for whoever did not get the answer. */
   decision(preview: string): Promise<Decision | undefined> {
     return findDecision(this.ctx.sql, preview);
+  }
+
+  /** What an attempt came to, by the name its caller gave it; see {@link Actor.request}. */
+  requested(request: string): Promise<Decision | undefined> {
+    return findRequest(this.ctx.sql, request);
   }
 
   /**
@@ -501,6 +561,16 @@ function checked<T>(schema: z.ZodType<T>, given: unknown): T {
   const read = schema.safeParse(given);
   if (read.success) return read.data;
   throw new InvalidChange(`the request is malformed: ${malformedAt(read.error)}`);
+}
+
+/** Who asks, apart from what is asked for. */
+function apart<T extends Actor>({
+  actor,
+  reason,
+  request,
+  ...asked
+}: T): [Actor, Omit<T, keyof Actor>] {
+  return [{ actor, reason, request }, asked];
 }
 
 /** What an audit record calls a change. */

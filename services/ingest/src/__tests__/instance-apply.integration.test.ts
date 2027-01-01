@@ -95,7 +95,7 @@ describe("an update is tried by every process at work before it is installed", (
     expect(await installed()).toBe(1);
     expect(await approvalOf(IRVE)).toMatchObject({ generation: 1 });
 
-    await t.operations.pause([GEONET], true, WHO);
+    await t.operations.pause([GEONET], WHO);
     expect((await t.apply(change)).outcome).toBe("committed");
     expect(await installed()).toBe(2);
   });
@@ -343,7 +343,7 @@ it("an update that was committed while its caller died is found, and not made ag
   const committed = await t.operations.apply(request);
   const { revision } = await t.operations.status();
   // The answer was lost. Others went on meanwhile; the same request still finds its decision.
-  await t.operations.pause([IRVE], true, WHO);
+  await t.operations.pause([IRVE], WHO);
   expect(await t.operations.apply(request)).toEqual(committed);
   expect(committed.revision).toBe(revision);
   expect(await approvalOf(IRVE)).toMatchObject({ blocked: "paused" });

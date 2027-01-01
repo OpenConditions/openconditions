@@ -3,8 +3,9 @@ import {
   DECISION_OUTCOMES,
   FEED_BLOCKS,
   INGEST_ROLES,
+  RECOVERY_ORIGINS,
 } from "@openconditions/core/server";
-import { DATA_USES } from "@openconditions/ingest-framework";
+import { credentialSetupSchema, DATA_USES } from "@openconditions/ingest-framework";
 import { z } from "zod";
 import type { Denial } from "../acquisition/deny.js";
 import type { CapacityPreview } from "../capacity/estimate.js";
@@ -27,28 +28,46 @@ import type { FeedDetail, FeedView } from "../instance/feeds.js";
 import type { Intake } from "../instance/intake.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
-import type { InstanceStatus } from "../instance/status.js";
+import { FEED_ADOPTIONS, type InstanceStatus } from "../instance/status.js";
 import { POLL_OUTCOMES } from "../pipeline/source-status.js";
 
 /**
  * What the administration API takes and gives, once for the server, its
  * OpenAPI document and its tests. What it gives are the results of
- * `InstanceOperations` as they are: each schema here is held to the type of its
- * result, so a field added there does not compile until it is described.
+ * `InstanceOperations`: each schema here is held to the type of its result,
+ * however deep, so a field added there does not compile until it is described. What
+ * is described is all that goes out: the server cuts an answer down to it.
  */
 
-/** The schema where it describes every field of `T` and no other; else nothing it could be. */
+type Plain = string | number | boolean | null | undefined;
+type Keys<D> = D extends unknown ? keyof D : never;
+type At<D, K> = D extends unknown ? (K extends keyof D ? Exclude<D[K], undefined> : never) : never;
+/** The names in `T`, however deep, that `D` has none for; never where `D` has them all. */
+type Lacking<T, D> = unknown extends T | D
+  ? never
+  : T extends Plain
+    ? never
+    : T extends readonly (infer E)[]
+      ? Lacking<E, Extract<D, readonly unknown[]>[number]>
+      : {
+          [K in keyof T & string]: K extends Keys<D>
+            ? Lacking<Exclude<T[K], undefined>, At<D, K>>
+            : K;
+        }[keyof T & string];
+/** The schema where it describes every field of `T` and no other; else what is missing on either side. */
 type Describing<T, S extends z.ZodType> =
   T extends z.input<S>
-    ? Exclude<keyof T, keyof z.input<S>> | Exclude<keyof z.input<S>, keyof T> extends never
+    ? [Lacking<T, z.input<S>>, Lacking<z.input<S>, T>] extends [never, never]
       ? S
-      : never
+      : { undescribed: Lacking<T, z.input<S>>; unknown: Lacking<z.input<S>, T> }
     : never;
 const describes =
   <T>() =>
   <S extends z.ZodType>(schema: S & Describing<T, S>): S =>
     schema as S;
 
+/** Anything that JSON can hold, where what it is depends on what it is about. */
+const jsonValue = z.unknown();
 const count = z.int().nonnegative();
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const instant = z.iso.datetime();
@@ -67,12 +86,156 @@ const whoFields = {
     .trim()
     .min(1)
     .max(200)
+    .regex(/\S/)
     .describe("Who decides, as the caller authenticated them; recorded as api:<actor>"),
-  reason: z.string().trim().min(1).max(1_000).describe("Why, for the record"),
+  reason: z.string().trim().min(1).max(1_000).regex(/\S/).describe("Why, for the record"),
+  request: z
+    .string()
+    .regex(/^[\w-]{16,64}$/)
+    .optional()
+    .describe(
+      "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+    ),
 };
 export const whoSchema = z.strictObject(whoFields);
 
-export const decisionSchema = describes<Decision>()(
+const blockerSchema = z
+  .object({
+    code: z.enum([
+      "no_release",
+      "withdrawn",
+      "not_offered",
+      "older_release",
+      "trust_expired",
+      "no_importer",
+      "slot_mismatch",
+      "state_unreadable",
+      "no_way_back",
+      "unknown_feed",
+      "catalogue",
+      "setting",
+      "requalify",
+      "code_approval",
+      "over_capacity",
+      "preflight",
+      "undecided",
+    ]),
+    feed: z.string().optional(),
+    message: z.string(),
+    remedy: z.string(),
+  })
+  .meta({ id: "Blocker" });
+const releaseSummary = z.object({
+  digest,
+  sequence: z.int(),
+  origin: z.enum(["image", "publisher"]),
+  publisher: z.string().optional(),
+});
+const releasePreviewSchema = z
+  .object({
+    from: releaseSummary.optional(),
+    to: releaseSummary,
+    kind: z.enum(["data", "code", "both", "same"]),
+    code: z
+      .array(z.object({ family: z.string(), digest, platform: z.string().optional() }))
+      .describe("Importers from outside the image: an apply has to name the publisher and each"),
+    families: z.array(z.string()),
+    retired: z.array(
+      z.object({ id: z.string(), reason: z.string(), replacement: z.string().optional() }),
+    ),
+    trust: z.object({ offered: z.boolean(), currentUntil: instant.optional() }).optional(),
+  })
+  .meta({ id: "ReleasePreview" });
+const feedActionSchema = z.enum([
+  "approve",
+  "end",
+  "wait",
+  "pause",
+  "resume",
+  "assign",
+  "reschedule",
+  "replace",
+  "select",
+]);
+const restrictionSchema = z.object({
+  id: z.string(),
+  why: z.enum(["terms", "deselected", ...FEED_BLOCKS]),
+  what: z.string(),
+});
+const ids = z.array(z.string());
+
+/**
+ * What the record of a decision holds beside who, why and when, whichever kind it is:
+ * each field is there for the actions it says something about. A definition of
+ * one's own is named and not repeated.
+ */
+const reviewSchema = z.object({
+  change: changeSchema
+    .extend({
+      local: z
+        .record(z.string(), z.object({ domain: z.string(), region: z.string() }).nullable())
+        .optional(),
+    })
+    .strip()
+    .optional(),
+  release: releasePreviewSchema.optional(),
+  feeds: z
+    .array(
+      z.object({
+        id: z.string(),
+        actions: z.array(feedActionSchema),
+        role: roleSchema,
+        review: z.string().optional(),
+      }),
+    )
+    .optional(),
+  ids: ids.optional().describe("The sources a denial named"),
+  uses: z.array(z.string()).optional(),
+  account: z.string().optional(),
+  access: z.enum(["same", "changed"]).optional(),
+  fields: z.array(z.string()).optional().describe("The names of the credentials entered"),
+  withdrawn: z.array(z.object({ digest, reason: z.string() })).optional(),
+  noLongerOffered: z.array(z.int()).optional(),
+  records: count.optional().describe("How many records were erased"),
+  previousStopped: z.boolean().optional(),
+  restrictionsCurrent: z.boolean().optional(),
+  origin: z.enum(RECOVERY_ORIGINS).optional(),
+  backup: z.string().optional(),
+  takenAt: z.string().optional(),
+  digest: z.string().optional().describe("Of a setup export"),
+  exportedAt: z.string().optional(),
+  sealed: z.boolean().optional(),
+});
+const resultSchema = z.object({
+  blockers: z
+    .array(blockerSchema)
+    .optional()
+    .describe("Why the rest of it, or all, is not in force"),
+  restricted: z.array(restrictionSchema).optional(),
+  waiting: z.array(roleSchema).optional().describe("The roles without a process to try it"),
+  code: z.object({ publisher: z.string(), digests: z.array(digest) }).optional(),
+  unchanged: z.literal(true).optional(),
+  denied: ids.optional(),
+  blocked: ids.optional(),
+  ended: ids.optional().describe("The feeds whose approval ended with it"),
+  stopped: ids.optional().describe("The feeds whose work ended with it"),
+  feeds: ids.optional().describe("The feeds that go on"),
+  version: z.int().optional().describe("The version of the account it left"),
+  bytes: count.optional(),
+  counts: z.record(z.string(), count).optional(),
+  resealed: z.boolean().optional(),
+  closedAttempts: count.optional(),
+});
+
+/** A decision as the API gives it: of what was reviewed and came of it, what is described here. */
+export type ShownDecision = Omit<Decision, "review" | "result"> & {
+  review: z.input<typeof reviewSchema>;
+  result: z.input<typeof resultSchema>;
+};
+/** The record of a decision, which the server cuts down like every answer. */
+export const shownDecision = (decision: Decision): ShownDecision => decision as ShownDecision;
+
+export const decisionSchema = describes<ShownDecision>()(
   z.object({
     id: z.int(),
     at: instant,
@@ -82,15 +245,27 @@ export const decisionSchema = describes<Decision>()(
     baseRevision: revision.describe("The revision it was made against"),
     revision: revision.optional().describe("The revision it is in force from"),
     preview: z.string().optional().describe("The digest of the preview it applied"),
+    request: z.string().optional().describe("The name its caller gave the attempt"),
     outcome: z
       .enum(DECISION_OUTCOMES)
       .describe(
         "committed: in force. restricted: only what it takes away is. refused: nothing changed; result.blockers says why",
       ),
-    review: z.unknown().describe("What was decided on; no value of a credential"),
-    result: z.unknown().describe("What came of it: blockers, waiting roles, ended feeds"),
+    review: reviewSchema.describe("What was decided on; no value of a credential"),
+    result: resultSchema.describe("What came of it"),
   }),
-);
+).meta({ id: "Decision" });
+
+export const attemptSchema = z
+  .object({
+    state: z
+      .enum(["decided", "running", "none"])
+      .describe(
+        "decided: it ended, in `decision`. running: it is being worked on; `decision` is what of it is in force so far. none: it is not under way here and left no record, so it did not arrive, ended without a decision, or the service stopped before it came to one",
+      ),
+    decision: decisionSchema.optional(),
+  })
+  .meta({ id: "Attempt" });
 
 export const intakeSchema = describes<Intake>()(
   z.object({
@@ -105,21 +280,23 @@ export const intakeSchema = describes<Intake>()(
     withdrawn: z.array(digest),
     blocked: z.array(z.string()),
   }),
-);
+).meta({ id: "Intake" });
 
-const gapSchema = z.object({
-  reason: z.enum([
-    "missing",
-    "deployment",
-    "conflict",
-    "revoked",
-    "unreadable",
-    "repurposed",
-    "login",
-  ]),
-  names: z.array(z.string()),
-  message: z.string(),
-});
+const gapSchema = z
+  .object({
+    reason: z.enum([
+      "missing",
+      "deployment",
+      "conflict",
+      "revoked",
+      "unreadable",
+      "repurposed",
+      "login",
+    ]),
+    names: z.array(z.string()),
+    message: z.string(),
+  })
+  .meta({ id: "CredentialGap" });
 const heldSchema = z.object({
   uses: usesSchema,
   shareAlike: z.boolean(),
@@ -138,38 +315,8 @@ const descriptionSchema = z
   .record(z.string(), z.any())
   .describe("What a review covers: terms, destinations, requests, credentials by name");
 const changesSchema = z.array(
-  z.object({ field: z.string(), was: z.any().optional(), now: z.any().optional() }),
+  z.object({ field: z.string(), was: jsonValue.optional(), now: jsonValue.optional() }),
 );
-const blockerSchema = z.object({
-  code: z.enum([
-    "no_release",
-    "withdrawn",
-    "not_offered",
-    "older_release",
-    "trust_expired",
-    "no_importer",
-    "slot_mismatch",
-    "state_unreadable",
-    "no_way_back",
-    "unknown_feed",
-    "catalogue",
-    "setting",
-    "requalify",
-    "code_approval",
-    "over_capacity",
-    "preflight",
-    "undecided",
-  ]),
-  feed: z.string().optional(),
-  message: z.string(),
-  remedy: z.string(),
-});
-const releaseSummary = z.object({
-  digest,
-  sequence: z.int(),
-  origin: z.enum(["image", "publisher"]),
-  publisher: z.string().optional(),
-});
 
 const basisSchema = z
   .enum(["declared", "measured", "unknown"])
@@ -239,49 +386,44 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
       }),
     ),
   }),
-);
-export const costsSchema = z.object({
-  capacity: capacityPreviewSchema.nullable().describe("Null while no feed is approved"),
-});
+).meta({ id: "CapacityPreview" });
+export const costsSchema = z
+  .object({
+    capacity: capacityPreviewSchema.nullable().describe("Null while no feed is approved"),
+  })
+  .meta({ id: "Costs" });
 
 export const previewSchema = describes<Preview>()(
   z.object({
     revision,
     digest: digest.describe("Identifies everything decided on here; an apply names it"),
     change: changeSchema,
-    release: z
-      .object({
-        from: releaseSummary.optional(),
-        to: releaseSummary,
-        kind: z.enum(["data", "code", "both", "same"]),
-        code: z
-          .array(z.object({ family: z.string(), digest, platform: z.string().optional() }))
-          .describe(
-            "Importers from outside the image: an apply has to name the publisher and each",
-          ),
-        families: z.array(z.string()),
-        retired: z.array(
-          z.object({ id: z.string(), reason: z.string(), replacement: z.string().optional() }),
-        ),
-        trust: z.object({ offered: z.boolean(), currentUntil: instant.optional() }).optional(),
-      })
-      .optional(),
+    unchanged: z
+      .boolean()
+      .describe("Whether applying it would leave everything as it is, and so record nothing"),
+    differences: z
+      .array(
+        z.object({
+          part: z
+            .enum(["release", "limit", "feed", "definition"])
+            .describe(
+              "release: which one is installed, the one before it, and whether images leave it alone. limit: what the instance may take up. feed: its selection and settings. definition: a feed of the instance's own",
+            ),
+          feed: z.string().optional(),
+          setting: z
+            .string()
+            .optional()
+            .describe("As selected, cadence.data or databaseBytes; none for a whole definition"),
+          was: jsonValue.optional().describe("Absent where nothing was set"),
+          now: jsonValue.optional().describe("Absent where nothing is set any more"),
+        }),
+      )
+      .describe("Everything the configuration holds otherwise afterwards; nothing else of it does"),
+    release: releasePreviewSchema.optional(),
     feeds: z.array(
       z.object({
         id: z.string(),
-        actions: z.array(
-          z.enum([
-            "approve",
-            "end",
-            "wait",
-            "pause",
-            "resume",
-            "assign",
-            "reschedule",
-            "replace",
-            "select",
-          ]),
-        ),
+        actions: z.array(feedActionSchema),
         state: stateSchema,
         role: roleSchema,
         review: z.string().optional(),
@@ -319,20 +461,14 @@ export const previewSchema = describes<Preview>()(
       }),
     ),
     restricts: z
-      .array(
-        z.object({
-          id: z.string(),
-          why: z.enum(["terms", "deselected", ...FEED_BLOCKS]),
-          what: z.string(),
-        }),
-      )
+      .array(restrictionSchema)
       .describe("Taken away first, and kept so even where the rest fails"),
     blockers: z.array(blockerSchema),
     preflight: z.object({ primary: z.array(z.string()), heavy: z.array(z.string()) }),
     pin: z.boolean().optional(),
     capacity: capacityPreviewSchema.optional(),
   }),
-);
+).meta({ id: "ChangePreview" });
 
 const problemSchema = z.object({
   code: z
@@ -348,7 +484,9 @@ const knownRelease = z.object({
   origin: z.enum(["image", "publisher"]).optional(),
   publisher: z.string().optional(),
 });
-export const statusSchema = describes<InstanceStatus>()(
+/** The status as the API gives it. */
+export type ShownStatus = Omit<InstanceStatus, "decisions"> & { decisions: ShownDecision[] };
+export const statusSchema = describes<ShownStatus>()(
   z.object({
     instance: z.string(),
     revision,
@@ -381,11 +519,21 @@ export const statusSchema = describes<InstanceStatus>()(
         id: z.string(),
         role: roleSchema,
         approved: z.boolean(),
+        adoption: z
+          .enum(FEED_ADOPTIONS)
+          .describe(
+            "Whether the process that should work for it does, whatever it does at this moment. taken_up: it works by what is committed now. behind: it has not followed the last change yet. refused: it cannot, see `problem` or the role's `halted`. absent: no process holds the role. none: nothing is to be done for the feed",
+          ),
         accessMode: accessModeSchema
           .optional()
           .describe("on_demand: its data is as old as the last read that needed it"),
         blocked: z.enum(FEED_BLOCKS).optional(),
-        running: z.object({ since: instant, role: roleSchema, current: z.boolean() }).optional(),
+        running: z
+          .object({ since: instant, role: roleSchema, current: z.boolean() })
+          .optional()
+          .describe(
+            "A request of it that is under way at this moment; between polls there is none",
+          ),
         problem: problemSchema.optional(),
         waiting: gapSchema.optional(),
         data: z
@@ -407,7 +555,27 @@ export const statusSchema = describes<InstanceStatus>()(
     recovery: z
       .object({
         state: z.enum(["held", "rebuilding", "complete"]),
-        exportedAt: instant,
+        origin: z
+          .enum(RECOVERY_ORIGINS)
+          .describe("setup: an export of what was decided. database: a backup with its data"),
+        holds: z
+          .array(z.enum(["release", "previous_stopped", "restrictions_current"]))
+          .describe(
+            "What a held instance waits for. release: one this service can run. previous_stopped: its operator's word that nothing of the earlier installation runs. restrictions_current: their word that every later denial, revocation, erasure and block is in. They give it on the host",
+          ),
+        needs: z
+          .object({
+            logins: z.array(z.string()),
+            credentials: z.array(z.string()),
+            settings: z.array(z.object({ name: z.string(), was: z.string() })),
+            peers: z.array(z.string()),
+            issuerKeys: count,
+          })
+          .optional()
+          .describe(
+            "What the lost installation had and no export carries, as far as it is missing",
+          ),
+        exportedAt: instant.describe("Of when what it was restored from is"),
         exportedRevision: revision,
         restoredAt: instant,
         resumedAt: instant.optional(),
@@ -423,14 +591,14 @@ export const statusSchema = describes<InstanceStatus>()(
         lost: z.array(z.object({ what: z.string(), until: instant.optional() })),
       })
       .optional()
-      .describe("How far an installation restored from a setup export is"),
+      .describe("How far a restored installation is; absent for any other"),
     decisions: z.array(decisionSchema),
   }),
-);
+).meta({ id: "InstanceStatus" });
 
 export const denialSchema = describes<Denial>()(
   z.object({ revision, denied: z.array(z.string()), unchanged: z.array(z.string()) }),
-);
+).meta({ id: "Denial" });
 
 const feedFields = {
   id: z.string(),
@@ -441,6 +609,9 @@ const feedFields = {
   country: z.string().optional(),
   state: stateSchema,
   selected: z.boolean(),
+  version: z
+    .string()
+    .describe("Moves on whenever its approval is given or ended, or its work stopped"),
   role: roleSchema,
   blocked: z.enum(FEED_BLOCKS).optional(),
   disabled: z.string().optional(),
@@ -452,7 +623,7 @@ const feedFields = {
   review: z.string().optional(),
   held: heldSchema.optional(),
 };
-export const feedViewSchema = describes<FeedView>()(z.object(feedFields));
+export const feedViewSchema = describes<FeedView>()(z.object(feedFields)).meta({ id: "FeedView" });
 export const feedDetailSchema = describes<FeedDetail>()(
   z.object({
     ...feedFields,
@@ -490,7 +661,7 @@ export const feedDetailSchema = describes<FeedDetail>()(
       })
       .optional(),
   }),
-);
+).meta({ id: "FeedDetail" });
 
 export const accountStandingSchema = describes<AccountStanding>()(
   z.object({
@@ -501,7 +672,7 @@ export const accountStandingSchema = describes<AccountStanding>()(
         name: z.string(),
         title: z.string(),
         description: z.string().optional(),
-        setup: z.any().optional().describe("How the provider gives it out"),
+        setup: credentialSetupSchema.optional().describe("How the provider gives it out"),
         purpose: z.enum(CREDENTIAL_PURPOSES),
         optional: z.boolean(),
         held: z.boolean(),
@@ -509,8 +680,10 @@ export const accountStandingSchema = describes<AccountStanding>()(
       }),
     ),
     authority: z.enum(["entered", "deployment", "both", "none"]),
-    version: z.int().optional(),
-    changes: z.int().optional(),
+    version: count.describe(
+      "Advances with every replacement and revocation of what was entered here; 0 before the first",
+    ),
+    identity: count.describe("Advances when another account takes this one's place"),
     updatedAt: instant.optional(),
     revokedAt: instant.optional(),
     login: z
@@ -521,10 +694,14 @@ export const accountStandingSchema = describes<AccountStanding>()(
         error: z.string().optional(),
       })
       .optional(),
-    feeds: z.array(z.string()),
+    feeds: z.array(z.string()).describe("The feeds of the catalogue that go by it"),
+    selected: z.array(z.string()),
+    approved: z
+      .array(z.string())
+      .describe("The feeds whose work ends when it is revoked or becomes another account"),
     waiting: z.array(z.object({ id: z.string(), gap: gapSchema })),
   }),
-);
+).meta({ id: "Account" });
 
 export const loginStartSchema = describes<LoginStart>()(
   z.object({
@@ -535,33 +712,69 @@ export const loginStartSchema = describes<LoginStart>()(
       .describe("Handed back with the provider's answer; sealed, and of no use without it"),
     expiresAt: instant,
   }),
-);
+).meta({ id: "LoginStart" });
 
-/** A change, or a whole configuration file the instance is to become; exactly one. */
-const changeInput = {
-  change: changeSchema.optional().describe("Touches only what it names"),
-  configuration: configurationFileSchema
-    .optional()
-    .describe("What an export wrote: feeds it does not name are deselected"),
-};
-const oneChange = (given: { change?: unknown; configuration?: unknown }) =>
-  (given.change === undefined) !== (given.configuration === undefined);
 const ONE_CHANGE = "give either a change or a configuration";
 
-export const previewRequest = z.strictObject(changeInput).refine(oneChange, ONE_CHANGE);
-export const applyRequest = z
-  .strictObject({
-    ...changeInput,
-    expected: z.strictObject({ revision, digest }).describe("The preview's revision and digest"),
-    code: z
-      .strictObject({ publisher: z.string().max(200), digests: z.array(digest).max(1_000) })
-      .optional()
-      .describe("Accepts the importers the preview lists under release.code"),
-    ...whoFields,
-  })
-  .refine(oneChange, ONE_CHANGE);
+/** A change, or a whole configuration file the instance is to become: exactly one, with what else a request says. */
+function changeRequest<S extends z.ZodRawShape>(more: S) {
+  const retained = z
+    .array(feedId)
+    .max(1_000)
+    .optional()
+    .describe(
+      "The feeds whose evidence was found to cover the material kept of them as well, which gives back what is held of it. Each has to be one the request approves",
+    );
+  return z.union(
+    [
+      z.strictObject({
+        change: changeSchema.describe("Touches only what it names"),
+        retained,
+        ...more,
+      }),
+      z.strictObject({
+        configuration: configurationFileSchema.describe(
+          "What an export wrote: feeds, limits and definitions it does not name are taken out",
+        ),
+        retained,
+        ...more,
+      }),
+    ],
+    {
+      error: ({ input }) => {
+        const { change, configuration } = (input ?? {}) as Record<string, unknown>;
+        return (change === undefined) === (configuration === undefined) ? ONE_CHANGE : undefined;
+      },
+    },
+  );
+}
+
+export const previewRequest = changeRequest({});
+export const applyRequest = changeRequest({
+  expected: z.strictObject({ revision, digest }).describe("The preview's revision and digest"),
+  code: z
+    .strictObject({ publisher: z.string().max(200), digests: z.array(digest).max(1_000) })
+    .optional()
+    .describe("Accepts the importers the preview lists under release.code"),
+  ...whoFields,
+});
 export const feedsRequest = z.strictObject({
   ids: z.array(feedId).min(1).max(1_000),
+  ...whoFields,
+});
+export const resumeRequest = z.strictObject({
+  feeds: z
+    .array(
+      z.strictObject({
+        id: feedId,
+        version: z
+          .string()
+          .regex(/^\d+\.\d+$/)
+          .describe("The feed's `version` when whoever decides saw it"),
+      }),
+    )
+    .min(1)
+    .max(1_000),
   ...whoFields,
 });
 export const denyRequest = z.strictObject({
@@ -573,13 +786,28 @@ export const denyRequest = z.strictObject({
     .describe("Left out: every use but keeping raw files"),
   ...whoFields,
 });
-export const credentialsRequest = credentialsChangeSchema.omit({ account: true }).extend(whoFields);
-export const loginAnswerRequest = loginAnswerSchema.extend(whoFields);
-export const grantImportRequest = grantImportSchema.omit({ account: true }).extend(whoFields);
+/** An account is decided about as it was seen: on the API that is always somebody's other request. */
+const accountRequest = {
+  seen: credentialsChangeSchema.shape.seen
+    .unwrap()
+    .describe("The account's `version` and `identity` when whoever decides saw it"),
+  ...whoFields,
+};
+export const credentialsRequest = credentialsChangeSchema
+  .omit({ account: true })
+  .extend(accountRequest);
+export const loginAnswerRequest = loginAnswerSchema.omit({ account: true }).extend(accountRequest);
+export const grantImportRequest = grantImportSchema.omit({ account: true }).extend(accountRequest);
 
 export const accountParams = z.strictObject({ account: accountSchema });
 export const feedParams = z.strictObject({ id: feedId });
 export const previewParams = z.strictObject({ preview: digest });
+export const attemptParams = z.strictObject({
+  key: z
+    .string()
+    .regex(/^[\w-]{16,64}$/)
+    .describe("The `request` the attempt was made under, or the digest of the preview it applied"),
+});
 export const presetParams = z.strictObject({ kind: z.enum(PRESET_NAMES) });
 export const presetQuery = z.strictObject({
   area: z
