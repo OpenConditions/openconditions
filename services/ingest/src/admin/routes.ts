@@ -73,7 +73,10 @@ const route = <P extends Shape, Q extends Shape, B extends Shape, R extends z.Zo
 ): AdminRoute => given as unknown as AdminRoute;
 
 /** The record says who came through the API, whatever they call themselves. */
-const apiActor = ({ actor, reason }: Actor): Actor => ({ actor: `api:${actor}`, reason });
+/** Who decides, as the instance records it. */
+export const apiActor = (actor: string): string => `api:${actor}`;
+
+const recorded = ({ actor, reason }: Actor): Actor => ({ actor: apiActor(actor), reason });
 
 const changeIn = async (
   operations: InstanceOperations,
@@ -124,7 +127,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     body: whoSchema,
     failure: 502,
     response: intakeSchema,
-    run: (operations, { body }) => operations.check(apiActor(body)),
+    run: (operations, { body }) => operations.check(recorded(body)),
   }),
   route({
     method: "POST",
@@ -135,7 +138,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     file: true,
     failure: 422,
     response: intakeSchema,
-    run: (operations, { query, file }) => operations.import(file, apiActor(query)),
+    run: (operations, { query, file }) => operations.import(file, recorded(query)),
   }),
   route({
     method: "POST",
@@ -162,7 +165,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       const earlier = await operations.made(expected.digest);
       if (earlier !== undefined) return earlier;
       return operations.apply({
-        ...apiActor(body),
+        ...recorded(body),
         change: await changeIn(operations, rest),
         expected,
         ...(code ? { code } : {}),
@@ -230,7 +233,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     body: denyRequest,
     response: denialSchema,
     run: (operations, { body }) =>
-      operations.deny({ ...apiActor(body), ids: body.ids, uses: body.uses ?? DENIED_BY_DEFAULT }),
+      operations.deny({ ...recorded(body), ids: body.ids, uses: body.uses ?? DENIED_BY_DEFAULT }),
   }),
   ...(["pause", "resume"] as const).map((verb) =>
     route({
@@ -243,7 +246,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
           : "Has paused feeds go on under the approval they have.",
       body: feedsRequest,
       response: decisionSchema,
-      run: (operations, { body }) => operations.pause(body.ids, verb === "pause", apiActor(body)),
+      run: (operations, { body }) => operations.pause(body.ids, verb === "pause", recorded(body)),
     }),
   ),
   route({
@@ -254,7 +257,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       "Makes what is installed whole again and has every process take it up once more. It changes no approval.",
     body: whoSchema,
     response: decisionSchema,
-    run: (operations, { body }) => operations.repair(apiActor(body)),
+    run: (operations, { body }) => operations.repair(recorded(body)),
   }),
   route({
     method: "GET",
@@ -285,7 +288,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     response: decisionSchema,
     run: (operations, { params, body: { values, access, ...who } }) =>
       operations.setCredentials({
-        ...apiActor(who),
+        ...recorded(who),
         account: params.account,
         ...(values ? { values } : {}),
         ...(access ? { access } : {}),
@@ -301,7 +304,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     body: whoSchema,
     response: decisionSchema,
     run: (operations, { params, body }) =>
-      operations.revokeCredentials({ ...apiActor(body), account: params.account }),
+      operations.revokeCredentials({ ...recorded(body), account: params.account }),
   }),
   route({
     method: "POST",
@@ -320,7 +323,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     body: loginAnswerRequest,
     failure: 502,
     response: decisionSchema,
-    run: (operations, { body }) => operations.completeLogin({ ...body, ...apiActor(body) }),
+    run: (operations, { body }) => operations.completeLogin({ ...body, ...recorded(body) }),
   }),
   route({
     method: "POST",
@@ -333,6 +336,6 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     failure: 502,
     response: decisionSchema,
     run: (operations, { params, body }) =>
-      operations.importGrant({ ...body, ...apiActor(body), account: params.account }),
+      operations.importGrant({ ...body, ...recorded(body), account: params.account }),
   }),
 ];

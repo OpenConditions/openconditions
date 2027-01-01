@@ -12,12 +12,13 @@ import { bearerOf, tokenVerifier } from "../api/bearer.js";
 import { JobRefused } from "../authority/auxiliary.js";
 import { scrubFeedMessage } from "../feed-error.js";
 import { InvalidChange, malformedAt } from "../instance/configuration.js";
+import type { Actor } from "../instance/decisions.js";
 import { type InstanceOperations, StalePreview } from "../instance/operations.js";
-import { RateLimiter } from "../rate-limit.js";
+import { clientKey, RateLimiter } from "../rate-limit.js";
 import { MAX_BUNDLE_BYTES } from "../releases/bundle.js";
 import { UntrustedRelease } from "../releases/trust.js";
 import { adminApiDocument, INSTANCE_HEADER } from "./openapi.js";
-import { ADMIN_BASE, ADMIN_ROUTES, type AdminRoute, NotFound } from "./routes.js";
+import { ADMIN_BASE, ADMIN_ROUTES, type AdminRoute, apiActor, NotFound } from "./routes.js";
 
 const BODY_BYTES = 256 * 1024;
 /** A body that does not arrive in this time is not waited for. */
@@ -126,8 +127,9 @@ async function withFile<T>(body: AsyncIterable<Uint8Array>, use: (path: string) 
  * instance, so one meant for another, sent here again, is refused although both may share the
  * token. It answers no browser and no preflight. Requests are counted per
  * client, those without the token apart and sooner spent. Every decision is in
- * the instance's own record with who took it and why; the log has a line for each request and nothing
- * of what was sent.
+ * the instance's own record with who took it and why. The log has a line for each request
+ * that may change something, with the operation, who asked as that is recorded and what
+ * came of it: nothing else of what was sent, and no address.
  */
 export function createAdminServer({
   operations,
@@ -142,7 +144,8 @@ export function createAdminServer({
     routerOptions: { caseSensitive: true },
   });
   const isManager = tokenVerifier(token);
-  const keyFn = (req: FastifyRequest) => req.socket.remoteAddress ?? "unknown";
+  // No proxy is believed here, so this is who connected.
+  const keyFn = clientKey;
   const requests = new RateLimiter({ max: limits.requests, windowMs: 60_000, keyFn });
   const guesses = new RateLimiter({ max: limits.guesses, windowMs: 60_000, keyFn });
   const count = (limiter: RateLimiter, req: FastifyRequest, reply: FastifyReply) => {
@@ -180,6 +183,8 @@ export function createAdminServer({
     }
   });
 
+  /** Who asked, once the request was read as one this API takes. */
+  const actors = new WeakMap<FastifyRequest, string>();
   let importing = false;
   app.addContentTypeParser("application/octet-stream", (_req, body, done) => done(null, body));
   app.get(`${ADMIN_BASE}/openapi.json`, async () => adminApiDocument());
@@ -194,6 +199,9 @@ export function createAdminServer({
           query: parsed(route.query, req.query, "query") as never,
           body: parsed(route.body, req.body, "body") as never,
         };
+        const { actor } = { ...(given.query as Partial<Actor>), ...(given.body as Partial<Actor>) };
+        // On one line, whatever the name holds.
+        if (actor !== undefined) actors.set(req, apiActor(actor).replace(/[\p{C}\p{Z}]+/gu, " "));
         if (!route.file) return route.run(operations, { ...given, file: "" });
         const body = req.body as AsyncIterable<Uint8Array> | undefined;
         if (body === undefined) throw new Refused(400, "malformed", "the body is the bundle");
@@ -211,7 +219,11 @@ export function createAdminServer({
       },
       onResponse: async (req, reply) => {
         if (route.method === "GET") return;
-        coreLog.info(`[admin] ${route.operationId} from ${keyFn(req)}: ${reply.statusCode}`);
+        const by = actors.get(req);
+        const outcome = reply.statusCode < 400 ? "done" : "refused";
+        coreLog.info(
+          `[admin] ${route.operationId}${by ? ` by ${by}` : ""}: ${outcome} (${reply.statusCode})`,
+        );
       },
     });
   }
