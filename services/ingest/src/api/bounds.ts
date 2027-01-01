@@ -16,6 +16,7 @@
  * The operator's requests take no allowance and no place; the rest holds for them too.
  */
 
+import { MOST_EXAMINED } from "@openconditions/core";
 import { heapShare } from "../heap.js";
 
 const MB = 1024 * 1024;
@@ -60,7 +61,9 @@ interface RouteBound {
   bounded: string;
 }
 
-const PAGE = "a page of at most 5000 records, with an index for its order";
+const PAGE =
+  "a page of at most 5000 records, in the order of an index; matches that are rare can take a look at every current record";
+const WALK = `a page of at most 5000 records, out of at most ${MOST_EXAMINED.toLocaleString("en")} looked through where no index finds the matches`;
 const LOOKUP = "one record by its id, with what hangs on it";
 const SCAN = "one statement over current rows only, which the statement timeout ends";
 const COMPLETE = "at most 20,000 situations and 32 MiB of answer, else 413";
@@ -103,10 +106,10 @@ export const ROUTE_BOUNDS: Readonly<Record<string, RouteBound>> = {
 
   "/features": {
     cost: 1,
-    bounded: `${PAGE}; on-demand sources within their own budget and deadline`,
+    bounded: `${WALK}; on-demand sources within their own budget and deadline`,
   },
-  "/features.geojson": { cost: 1, bounded: PAGE },
-  "/features.jsonld": { cost: 1, bounded: PAGE },
+  "/features.geojson": { cost: 1, bounded: WALK },
+  "/features.jsonld": { cost: 1, bounded: WALK },
   "/features/:id": { cost: 1, bounded: `${LOOKUP}; on-demand sources within their own budget` },
   "/offers": {
     cost: 1,
@@ -115,7 +118,7 @@ export const ROUTE_BOUNDS: Readonly<Record<string, RouteBound>> = {
   "/offers/:id": { cost: 1, bounded: LOOKUP },
   "/observations/latest": {
     cost: 1,
-    bounded: `${PAGE}; on-demand sources within their own budget and deadline`,
+    bounded: `${WALK}; on-demand sources within their own budget and deadline`,
   },
   "/observations": { cost: 1, bounded: "at most 5000 readings or rollups of one series" },
   "/observations/grid": { cost: 3, bounded: "a fixed number of cells; one statement" },

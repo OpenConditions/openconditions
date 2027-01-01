@@ -50,7 +50,7 @@ Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A
 
 ### Read another page
 
-Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Its form can change, and one that no page gave out is answered with 400. Stop when `next` is null, even if an earlier page was short. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
+Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Its form can change, and one that no page gave out is answered with 400. Stop when `next` is null. A page can be short, or even empty, while `next` is set, because one request to `/features` or `/observations/latest` looks through at most 20,000 stored entries. This happens when few of them match filters such as `origin`, `since` or `minConfidence`, or when many come from sources withheld from you. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
 
 ```bash
 cursor=$(printf '%s\n' "$page" | jq -r '.next // empty')

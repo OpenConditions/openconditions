@@ -5,6 +5,7 @@ import {
   qualifierKey,
   type Registry,
 } from "@openconditions/model";
+import { boundedPage } from "./bounded-page.js";
 import { CONTRIBUTOR_RECEIPT_VERSION } from "./contributor-receipts.js";
 import { HISTORY_JOINS, withEvidence } from "./db/records.js";
 import { currentReadingClauses, readingColumns } from "./live-rows.js";
@@ -157,7 +158,8 @@ export interface LatestObservationPage {
  * instance's own ordered by series id, then those received from peers. The
  * series id is the cursor because a series keeps
  * it for life while its reading (and so the record id) moves on with every
- * poll. Use one snapshot for both origins on a page. A new request can
+ * poll. A page can be short, or empty, and still have a `next`: one read looks
+ * through a bounded number of series ({@link boundedPage}). Use one snapshot for both origins on a page. A new request can
  * see a different origin. A crowd reading carries its evidence summary; one whose evidence
  * expired or was negated is no longer current. A polled feed's reading of a
  * change-only property, and a fusion of such readings, carries the validity
@@ -233,10 +235,33 @@ async function ownReadingPage(
   registry: Registry,
   q: PagedQuery,
 ): Promise<{ rows: Rec[]; next: string | null }> {
-  const at = (q.at ?? new Date()).toISOString();
-  const params: unknown[] = [at];
+  const params: unknown[] = [];
   const p = binder(params);
-  const clauses = currentReadingClauses("l", "$1", q.scope);
+  // What an index serves chooses the series to look at.
+  const walked: string[] = [];
+  if (q.bbox) walked.push(inBox("l.geom", q.bbox, p));
+  const properties = propertiesOf(registry, q);
+  if (properties) walked.push(`l.property = ANY(${p(properties)}::text[])`);
+  // Crowd readings all have the one source, which an index finds.
+  const crowdOnly = q.origins?.length && q.origins.every((origin) => origin === "crowd");
+  if (crowdOnly && q.sources?.length && !q.sources.includes(CROWD_SOURCE_ID)) {
+    return { rows: [], next: null };
+  }
+  const sources = crowdOnly ? [CROWD_SOURCE_ID] : q.sources;
+  if (sources?.length) walked.push(`l.source_id = ANY(${p([...sources])}::text[])`);
+  if (q.cursor !== undefined) walked.push(`l.series_id > ${p(q.cursor)}::bigint`);
+  // For one source, its constant id preserves series order and lets the
+  // (source_id, series_id) index start at that feed. Keep the original order
+  // when PostgreSQL can intersect the source index with another filter's index.
+  const order =
+    sources?.length === 1 && !q.bbox && !properties && q.since === undefined
+      ? "l.source_id, l.series_id"
+      : "l.series_id";
+  const series = (columns: string) =>
+    `SELECT ${columns} FROM conditions.observation_latest l
+      ${walked.length > 0 ? `WHERE ${walked.join(" AND ")}` : ""} ORDER BY ${order}`;
+  const walkParams = [...params];
+  const clauses = currentReadingClauses("l", p((q.at ?? new Date()).toISOString()), q.scope);
   if (q.canonical) {
     // Fusion covers features only: a place's readings, crowd ones among
     // them, have no fused row to stand for them and are served as they are.
@@ -249,11 +274,7 @@ async function ownReadingPage(
   } else {
     clauses.push(`l.source_id <> ALL(${p([...FUSED_SOURCE_IDS])}::text[])`);
   }
-  if (q.bbox) clauses.push(inBox("l.geom", q.bbox, p));
-  const properties = propertiesOf(registry, q);
-  if (properties) clauses.push(`l.property = ANY(${p(properties)}::text[])`);
-  if (q.sources?.length) clauses.push(`l.source_id = ANY(${p([...q.sources])}::text[])`);
-  if (q.origins?.length) {
+  if (q.origins?.length && !crowdOnly) {
     clauses.push(`l.template #>> '{provenance,origin}' = ANY(${p([...q.origins])}::text[])`);
   }
   if (q.since !== undefined) {
@@ -261,27 +282,27 @@ async function ownReadingPage(
   }
   const confident = q.minConfidence && minConfidenceClause("l", q.minConfidence, p);
   if (confident) clauses.push(confident);
-  if (q.cursor !== undefined) clauses.push(`l.series_id > ${p(q.cursor)}::bigint`);
-  // For one source, its constant id preserves series order and lets the
-  // (source_id, series_id) index start at that feed. Keep the original order
-  // when PostgreSQL can intersect the source index with another filter's index.
-  const order =
-    q.sources?.length === 1 && !q.bbox && !properties && q.since === undefined
-      ? "l.source_id, l.series_id"
-      : "l.series_id";
-  const rows = await db.execute<Rec[]>(
-    `SELECT l.series_id::text AS series_id, ${readingColumns("l")}
-       FROM conditions.observation_latest l
-      WHERE ${clauses.join(" AND ")}
-      ORDER BY ${order}
-      LIMIT ${p(q.limit + 1)}`,
-    params,
-  );
-  const page = rows.slice(0, q.limit);
-  const last = page.at(-1);
+  const page = await boundedPage<Rec>(q.limit, {
+    matches: (most) =>
+      db.execute<Rec[]>(
+        `SELECT l.series_id::text AS series_id, ${readingColumns("l")}
+           FROM (${series("l.*")} LIMIT ${most}) l
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY ${order} LIMIT ${q.limit + 1}`,
+        params,
+      ),
+    lastOf: async (most) => {
+      const [last] = await db.execute<{ series_id: string }[]>(
+        `${series("l.series_id::text AS series_id")} OFFSET ${most - 1} LIMIT 1`,
+        walkParams,
+      );
+      return last?.series_id;
+    },
+    keyOf: (row) => String(row["series_id"]),
+  });
   return {
-    rows: await withPolledValidity(db, registry, page.map(withEvidence)),
-    next: rows.length > q.limit && last !== undefined ? String(last["series_id"]) : null,
+    rows: await withPolledValidity(db, registry, page.rows.map(withEvidence)),
+    next: page.next,
   };
 }
 

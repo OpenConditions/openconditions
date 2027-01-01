@@ -57,10 +57,10 @@ async function page(source: string, options: Partial<FeatureQuery> = {}) {
       return stats!;
     };
     const before = await visits();
-    let calls = 0;
+    let received = 0;
     const runner: QueryRunner = {
       execute: async <T>(query: string, params?: unknown[]) => {
-        calls++;
+        if (query.includes("peer_features")) received++;
         return (await tx.unsafe(query, params as never)) as T;
       },
     };
@@ -72,7 +72,7 @@ async function page(source: string, options: Partial<FeatureQuery> = {}) {
       ...options,
     });
     // Received features follow this instance's own, so only its last page asks for them.
-    expect(calls).toBe(result.next === null ? 2 : 1);
+    expect(received).toBe(result.next === null ? 1 : 0);
     const after = await visits();
     return {
       ...result,

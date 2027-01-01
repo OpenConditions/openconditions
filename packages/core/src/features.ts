@@ -5,6 +5,7 @@ import {
   parseRecordId,
   survivorRank,
 } from "@openconditions/model";
+import { boundedPage } from "./bounded-page.js";
 import type { CanonicalFeature } from "./db/records.js";
 import { standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
@@ -12,6 +13,7 @@ import { pageOverBoth, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
+  inBox,
   type RecordFilters,
   readExit,
   recordFilterClauses,
@@ -39,6 +41,22 @@ export function withoutComponents(record: Rec): Rec {
   const { components: _components, ...rest } = record;
   return rest;
 }
+
+/** The filters of `q` other than its box that an index of the feature table serves. */
+const indexedClauses = (
+  t: string,
+  { kinds, types, sources }: RecordFilters,
+  p: (v: unknown) => string,
+): string[] => {
+  const any = (column: string, values: readonly string[] | undefined) =>
+    values?.length ? [`${t}.${column} = ANY(${p([...values])}::text[])`] : [];
+  // The index on the type starts with the kind.
+  return [
+    ...any("kind", kinds),
+    ...(kinds?.length ? any("type", types) : []),
+    ...any("source_id", sources),
+  ];
+};
 
 function liveClauses(t: string, at: string, f: RecordFilters, p: (v: unknown) => string) {
   return [...standingClauses("feature", t, p(at)), ...recordFilterClauses(t, f, p)];
@@ -95,21 +113,34 @@ async function ownFeaturePage(
 ): Promise<{ rows: Rec[]; next: string | null }> {
   const params: unknown[] = [];
   const p = binder(params);
+  // What an index serves chooses the features to look at.
+  const walked = indexedClauses("f", q, p);
+  if (q.bbox) walked.push(inBox("f.geom", q.bbox, p));
+  if (q.cursor !== undefined) walked.push(`f.id > ${p(q.cursor)}`);
+  const order = hasOnlySourceFilter(q) ? "f.source_id, f.id" : "f.id";
+  const features = (columns: string) =>
+    `SELECT ${columns} FROM conditions.feature f
+      ${walked.length > 0 ? `WHERE ${walked.join(" AND ")}` : ""} ORDER BY ${order}`;
+  const walkParams = [...params];
   const clauses = liveClauses("f", (q.at ?? new Date()).toISOString(), q, p);
-  if (q.cursor !== undefined) clauses.push(`f.id > ${p(q.cursor)}`);
-  const rows = await db.execute<{ id: string; record: Rec }[]>(
-    `SELECT f.id, f.record FROM conditions.feature f
-      WHERE ${clauses.join(" AND ")}
-      ORDER BY ${hasOnlySourceFilter(q) ? "f.source_id, f.id" : "f.id"}
-      LIMIT ${p(q.limit + 1)}`,
-    params,
-  );
-  const page = rows.slice(0, q.limit);
-  const last = page.at(-1);
-  return {
-    rows: page.map((r) => r.record),
-    next: rows.length > q.limit && last !== undefined ? last.id : null,
-  };
+  const page = await boundedPage<{ id: string; record: Rec }>(q.limit, {
+    matches: (most) =>
+      db.execute(
+        `SELECT f.id, f.record FROM (${features("f.*")} LIMIT ${most}) f
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY ${order} LIMIT ${q.limit + 1}`,
+        params,
+      ),
+    lastOf: async (most) => {
+      const [last] = await db.execute<{ id: string }[]>(
+        `${features("f.id")} OFFSET ${most - 1} LIMIT 1`,
+        walkParams,
+      );
+      return last?.id;
+    },
+    keyOf: (row) => row.id,
+  });
+  return { rows: page.rows.map((r) => r.record), next: page.next };
 }
 
 /** One cluster of the canonical view with the records of its live members. */
@@ -123,20 +154,34 @@ export interface CanonicalPage {
   next: string | null;
 }
 
+/**
+ * The member of the cluster aliased `c` that `clauses` match. OFFSET 0 has the
+ * members looked up by their ids before any clause is tried: PostgreSQL could
+ * otherwise start from the features it takes the clauses to leave, and compare
+ * each with every cluster where it takes them for few.
+ */
+const memberMatching = (clauses: string[]): string =>
+  `SELECT 1 FROM (SELECT * FROM conditions.feature WHERE id = ANY(c.member_ids) OFFSET 0) f
+    WHERE ${clauses.join(" AND ")}`;
+
+/**
+ * The clusters of the features `clauses` match, each found by the member index.
+ * In a subplan of its own: a semi-join can walk every cluster for a handful of
+ * features.
+ */
+const clustersOf = (clauses: string[]): string =>
+  `ARRAY(SELECT h.canonical_feature_id FROM conditions.feature f
+           JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]
+          WHERE ${clauses.join(" AND ")})`;
+
 function boxedClusterIds(
   q: PagedQuery,
   clauses: string[],
   after: string,
-  limit: string,
+  limit: number,
   p: (value: unknown) => string,
 ) {
-  const matching = clauses.join(" AND ");
-  // Keep the member-index lookup in its own subplan. A semi-join can walk
-  // every cluster for a box that only contains a handful of features.
-  const spatial = `ARRAY(
-           SELECT h.canonical_feature_id FROM conditions.feature f
-             JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]
-            WHERE ${matching})`;
+  const spatial = clustersOf(clauses);
   // Reserve the extra planning work for unfiltered, country-sized boxes
   // up to the API's default page size.
   if (
@@ -157,14 +202,10 @@ function boxedClusterIds(
   // envelopes, then bail out if a sample of eight clusters has fewer than
   // two matches. Only a full page including lookahead or exhaustion of the
   // key range can replace the spatial lookup in this snapshot.
-  // OFFSET 0 keeps each member id lookup ahead of the spatial predicate.
   const envelope = `ST_MakeEnvelope(${q.bbox.map(p).join(", ")}, 4326)`;
-  const budget = `(3 * ${limit}::bigint)`;
+  const budget = 3 * limit;
   return `(WITH probe AS MATERIALIZED (
-              SELECT c.canonical_feature_id, EXISTS (
-                SELECT 1 FROM (SELECT * FROM conditions.feature
-                                WHERE id = ANY(c.member_ids) OFFSET 0) f
-                 WHERE ${matching}) AS matched
+              SELECT c.canonical_feature_id, EXISTS (${memberMatching(clauses)}) AS matched
                 FROM conditions.feature_canonical c ${after ? `WHERE ${after}` : ""}
                ORDER BY c.canonical_feature_id LIMIT ${budget}
             ), page AS MATERIALIZED (
@@ -224,6 +265,10 @@ export function clusterOfOne(feature: Rec): CanonicalCluster {
   };
 }
 
+// Looking up the clusters of this many features takes about as long as the
+// longest walk does. For more of them the walk is the shorter way to a page.
+const FEW_FEATURES = 5000;
+
 async function clusterPage(
   db: QueryRunner,
   q: PagedQuery,
@@ -231,90 +276,80 @@ async function clusterPage(
   const params: unknown[] = [];
   const p = binder(params);
   const at = (q.at ?? new Date()).toISOString();
+  const after = q.cursor === undefined ? "" : `c.canonical_feature_id > ${p(q.cursor)}`;
+  const clusters = (columns: string) =>
+    `SELECT ${columns} FROM conditions.feature_canonical c ${after ? `WHERE ${after}` : ""}
+      ORDER BY c.canonical_feature_id`;
+  const walkParams = [...params];
   const matching = liveClauses("f", at, q, p);
   // A member the scope withholds lends the cluster neither its record nor,
   // through it, its components or credit.
   const live = liveClauses("m", at, { scope: q.scope }, p);
-  const after = q.cursor === undefined ? "" : `c.canonical_feature_id > ${p(q.cursor)}`;
-  const limit = p(q.limit + 1);
-  const clauses = [
-    q.bbox
-      ? `c.canonical_feature_id = ANY(${boxedClusterIds(q, matching, after, limit, p)})`
-      : `EXISTS (SELECT 1 FROM conditions.feature f
-                  WHERE f.id = ANY(c.member_ids) AND ${matching.join(" AND ")})`,
-  ];
-  if (after) clauses.push(after);
-  const rows = await db.execute<
-    {
-      canonical_feature_id: string;
-      survivor_id: string;
-      member_ids: string[];
-      components: CanonicalFeature["components"];
-      members: Rec[] | null;
-    }[]
-  >(
-    `SELECT c.canonical_feature_id, c.survivor_id, c.member_ids, c.components,
-            (SELECT jsonb_agg(m.record ORDER BY m.id) FROM conditions.feature m
-              WHERE m.id = ANY(c.member_ids) AND ${live.join(" AND ")}) AS members
-       FROM ${canonicalClusterRows(q, clauses, matching, p)}
-      ORDER BY c.canonical_feature_id
-      LIMIT ${limit}`,
-    params,
-  );
-  const page = rows.slice(0, q.limit);
-  const last = page.at(-1);
-  return {
-    rows: page.map((r) => ({
-      canonicalFeatureId: r.canonical_feature_id,
-      survivorId: r.survivor_id,
-      memberIds: r.member_ids,
-      components: r.components,
-      members: r.members ?? [],
-    })),
-    next: rows.length > q.limit && last !== undefined ? last.canonical_feature_id : null,
-  };
+  const limit = q.limit + 1;
+  const page = (from: string, chosen: string) =>
+    db.execute<ClusterRow[]>(
+      `SELECT c.canonical_feature_id, c.survivor_id, c.member_ids, c.components,
+              (SELECT jsonb_agg(m.record ORDER BY m.id) FROM conditions.feature m
+                WHERE m.id = ANY(c.member_ids) AND ${live.join(" AND ")}) AS members
+         FROM ${from} c WHERE ${chosen}
+        ORDER BY c.canonical_feature_id LIMIT ${limit}`,
+      params,
+    );
+  const among = (ids: string) =>
+    page(
+      "conditions.feature_canonical",
+      `c.canonical_feature_id = ANY(${ids}) ${after ? `AND ${after}` : ""}`,
+    );
+  const shown = (r: ClusterRow): CanonicalCluster => ({
+    canonicalFeatureId: r.canonical_feature_id,
+    survivorId: r.survivor_id,
+    memberIds: r.member_ids,
+    components: r.components,
+    members: r.members ?? [],
+  });
+  if (q.bbox) {
+    const rows = await among(boxedClusterIds(q, matching, after, limit, p));
+    const last = rows.length > q.limit ? rows[q.limit - 1] : undefined;
+    return {
+      rows: rows.slice(0, q.limit).map(shown),
+      next: last?.canonical_feature_id ?? null,
+    };
+  }
+  const { rows, next } = await boundedPage<ClusterRow>(q.limit, {
+    matches: (most) =>
+      page(`(${clusters("c.*")} LIMIT ${most})`, `EXISTS (${memberMatching(matching)})`),
+    lastOf: async (most) => {
+      const [last] = await db.execute<Pick<ClusterRow, "canonical_feature_id">[]>(
+        `${clusters("c.canonical_feature_id")} OFFSET ${most - 1} LIMIT 1`,
+        walkParams,
+      );
+      return last?.canonical_feature_id;
+    },
+    lookup: async () => ((await hasFewFeatures(db, q)) ? among(clustersOf(matching)) : undefined),
+    keyOf: (row) => row.canonical_feature_id,
+  });
+  return { rows: rows.map(shown), next };
 }
 
-// Bound both the source probe and the size of the ordered fallback page.
-const MAX_SOURCE_LOOKUP = 1000;
+interface ClusterRow {
+  canonical_feature_id: string;
+  survivor_id: string;
+  member_ids: string[];
+  components: CanonicalFeature["components"];
+  members: Rec[] | null;
+}
 
-function canonicalClusterRows(
-  q: PagedQuery,
-  clauses: string[],
-  matching: string[],
-  p: (v: unknown) => string,
-) {
-  const filtered = `conditions.feature_canonical c
-      WHERE ${clauses.join(" AND ")}`;
-  if (q.cursor !== undefined || !hasOnlySourceFilter(q) || q.limit > MAX_SOURCE_LOOKUP) {
-    return filtered;
-  }
-
-  // Check for a row past two pages (including lookahead) in (source_id, id).
-  // Count even expired and tombstoned rows so the probe can stop early.
-  // The two branches are exclusive. Gate the ordered page outside its LIMIT
-  // so a small source skips the scan and a large one reads its clusters once.
-  // For a small source the probe proves the GIN join's input fits under the
-  // cap. ANY collapses multiple matching members before the outer page limit.
-  const cap = p(Math.min(2 * (q.limit + 1), MAX_SOURCE_LOOKUP));
-  return `(
-    WITH large_source AS (
-      SELECT 1 FROM conditions.feature WHERE source_id = ANY(${p(q.sources)}::text[])
-       ORDER BY source_id, id OFFSET ${cap} LIMIT 1
-    ), ordered_page AS (
-      SELECT c.* FROM ${filtered}
-       ORDER BY c.canonical_feature_id LIMIT ${p(q.limit + 1)}
-    )
-    SELECT * FROM ordered_page WHERE EXISTS (SELECT 1 FROM large_source)
-    UNION ALL
-    SELECT c.* FROM conditions.feature_canonical c
-     WHERE NOT EXISTS (SELECT 1 FROM large_source)
-       AND c.canonical_feature_id = ANY(ARRAY(
-         SELECT h.canonical_feature_id
-           FROM (SELECT f.id FROM conditions.feature f WHERE ${matching.join(" AND ")}
-                  ORDER BY f.source_id, f.id LIMIT ${cap}) f
-           JOIN conditions.feature_canonical h ON h.member_ids @> ARRAY[f.id]))
-  ) c`;
+/** Whether an index can name every feature `q` may ask for, and they are few. */
+async function hasFewFeatures(db: QueryRunner, q: RecordFilters): Promise<boolean> {
+  const params: unknown[] = [];
+  const clauses = indexedClauses("f", q, binder(params));
+  if (clauses.length === 0) return false;
+  const rows = await db.execute<unknown[]>(
+    `SELECT 1 FROM conditions.feature f WHERE ${clauses.join(" AND ")}
+     OFFSET ${FEW_FEATURES} LIMIT 1`,
+    params,
+  );
+  return rows.length === 0;
 }
 
 /**

@@ -69,7 +69,9 @@ const cursorOf = (isOne: (cursor: string) => boolean) =>
     .string()
     .min(1)
     .refine(isOne, "cursor is not the `next` of a page")
-    .describe("opaque: the `next` of the previous page, sent back as it was")
+    .describe(
+      "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without",
+    )
     .optional();
 const recordCursor = cursorOf(isRecordCursor);
 

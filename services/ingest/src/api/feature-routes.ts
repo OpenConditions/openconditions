@@ -48,11 +48,21 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
    * built from); components only when asked.
    */
   async function featurePage({ db }: ApiReader, q: FeatureExportQuery, scope: Scope, at: Date) {
+    // The kinds of a domain are few and indexed, the domain itself is not. A
+    // shared kind takes its domain from the record, so the domain stays a filter.
+    const kinds =
+      q.domain === undefined || q.kind?.length
+        ? q.kind
+        : deps.registry
+            .kinds("feature")
+            .filter((k) => k.domain === undefined || k.domain === q.domain)
+            .map((k) => k.code);
     const query = {
       scope,
       at,
       limit: q.limit,
       ...filtersOf(q),
+      ...(kinds ? { kinds } : {}),
       ...(q.cursor ? { cursor: q.cursor } : {}),
     };
     let records: Rec[];
