@@ -26,10 +26,11 @@ beforeEach(async () => {
   await sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
 });
 afterEach(() => db.close());
-async function start(missingGeometry = false) {
+/** As with real feeds, every document holds a lane the reader cannot place. */
+async function start() {
   const { sql } = db;
   const guard = await testStorage(sql);
-  return flowPoller(sql, ["speeds"], undefined, { storage: guard, missingGeometry });
+  return flowPoller(sql, ["speeds"], undefined, { storage: guard });
 }
 const facts = async () => (await readMeasured(db.sql, [FLOW])).feeds.get(FLOW);
 
@@ -98,20 +99,54 @@ it("does not turn a failed trial or stale evidence into continuous polling after
   expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
 }, 30000);
 
-it("rolls back a rejected row or an exceeded budget and refuses an automatic second trial", async () => {
-  for (const rejected of [true, false]) {
+it.each([
+  {
+    why: "an exceeded budget",
+    capacity: { databaseBytes: 1e11, downloadPerDay: 1 },
+    of: sites,
+    error: "daily budget",
+  },
+  {
+    why: "a document whose every record is refused",
+    capacity: { databaseBytes: 1e11 },
+    // No such latitude: the reader passes the site on, and the model refuses it.
+    of: [{ ...sites[0]!, line: [[5, 152]] as [number, number][] }],
+    error: "complete",
+  },
+])(
+  "rolls back $why and refuses an automatic second trial",
+  async ({ capacity, of, error }) => {
     const { sql } = db;
-    if (!rejected)
-      await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000,"downloadPerDay":1}'`;
-    const poll = await start(rejected);
-    const outputs = rejected ? ["speeds"] : ["speeds", "history"];
-    const result = await poll(at(1), sites, outputs);
+    await sql`UPDATE conditions.instance_state SET capacity=${sql.json(capacity)}`;
+    const poll = await start();
+    const result = await poll(at(1), of);
     expect(result.outcome).toBe("held");
-    expect(result.error).toContain(rejected ? "complete" : "daily budget");
-    expect((await poll(at(3), sites, outputs)).error).toContain("qualification failed");
+    expect(result.error).toContain(error);
+    expect((await poll(at(3), sites)).error).toContain("qualification failed");
     expect(await sql`SELECT 1 FROM conditions.observation_latest`).toHaveLength(0);
     expect(await sql`SELECT * FROM conditions.storage_reservation`).toHaveLength(0);
+  },
+  30000,
+);
+
+it("qualifies and renews with a record it has to skip, also where nothing else is new", async () => {
+  const { sql } = db;
+  const poll = await start();
+  const still = sites.map((site) => ({ ...site, measuredAt: at(0) }));
+  expect(await poll(at(1), still)).toMatchObject({ outcome: "changed", rejected: 1 });
+  expect((await facts())?.qualification?.state).toBe("qualified");
+
+  const age = () =>
+    sql`UPDATE conditions.storage_qualification SET measured_at=measured_at-interval '6 days'`;
+  for (const n of [2, 3]) {
+    await age();
+    expect(await poll(at(n), still)).toMatchObject({ rejected: 1 });
+    expect((await facts())?.qualification?.state).toBe("qualified");
   }
+  // A new trial of the very same document writes nothing, and measured a whole publication.
+  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${FLOW}`;
+  expect(await poll(at(5), still)).toMatchObject({ outcome: "changed", count: 0, rejected: 1 });
+  expect((await facts())?.qualification).toMatchObject({ state: "qualified", generation: 2 });
 }, 30000);
 
 it("holds an incomplete trial when a late speed misses history, then accepts a fresh complete decision", async () => {

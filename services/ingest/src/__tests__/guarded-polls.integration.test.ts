@@ -57,7 +57,7 @@ const agePolls = () =>
   db.sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days'
     WHERE source=${feed.id}`;
 
-function answer(role: string, national: boolean, now: string) {
+function answer(role: string, national: boolean, now: string, unidentified = false) {
   const part = role === "main" ? "static" : role === "tariffs" ? "tariffs" : "dynamic";
   const csv = readFileSync(
     new URL(
@@ -69,6 +69,11 @@ function answer(role: string, national: boolean, now: string) {
   if (role === "status") {
     const observed = new Date(Date.parse(now) - 60_000).toISOString();
     return Buffer.from(csv.replace(/2026-10-0[^,]+/g, observed));
+  }
+  if (role === "main" && unidentified) {
+    // A row whose charge point has neither a national nor a local id.
+    const row = csv.split("\n")[1]!.replace(/,FR\w{3}E[^,]*,[^,]*/, ",,");
+    return Buffer.from(`${csv.trimEnd()}\n${row}\n`);
   }
   if (!national) return Buffer.from(csv);
   // Keep the five real sites and tariff joins. A column the reader skips gives
@@ -87,6 +92,8 @@ async function worker(
   role: IngestRole,
   options: {
     national?: boolean;
+    /** One row of the register names no charge point. */
+    unidentified?: boolean;
     failTariffs?: boolean;
     failStatus?: boolean;
     /** Every file is new again: no validator matches. */
@@ -124,7 +131,7 @@ async function worker(
           if (options.failTariffs && name === "tariffs") return new Response(null, { status: 404 });
           if (options.failStatus && name === "status") return new Response(null, { status: 404 });
           if (etag && !options.changed) return new Response(null, { status: 304 });
-          return new Response(answer(name, !!options.national, now), {
+          return new Response(answer(name, !!options.national, now, options.unidentified), {
             headers: { etag: `"${name}"` },
           });
         }) as typeof fetch,
@@ -162,6 +169,20 @@ it("claims before the first send and qualifies compressed IRVE through a nationa
   expect(
     await db.sql`SELECT 1 FROM conditions.feature WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,
   ).toHaveLength(5);
+}, 60_000);
+
+it("qualifies IRVE although a row of its register names no charge point, and reports the row", async () => {
+  const primary = await worker(feed, "primary", { unidentified: true });
+  expect(await primary.tick(0)).toMatchObject({ outcome: "changed", rejected: 1 });
+  expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
+  expect(
+    await db.sql`SELECT 1 FROM conditions.feature WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,
+  ).toHaveLength(5);
+  const [status] = await db.sql`
+    SELECT last_outcome,last_rejected FROM conditions.source_status WHERE source=${feed.id}`;
+  expect(status).toMatchObject({ last_outcome: "changed", last_rejected: 1 });
+  expect(await primary.tick(600)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(primary.calls.slice(3)).toEqual(['status "status"']);
 }, 60_000);
 
 it.each([900, 1800])(

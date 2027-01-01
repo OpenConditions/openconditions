@@ -36,10 +36,10 @@ const mean = (lanes: Lane[]) => {
 };
 
 /** What a reader makes of a document of sites: the station's values weighted over its lanes. */
-function parsed(sites: readonly Site[], fetchedAt: string, missingGeometry: boolean) {
+function parsed(sites: readonly Site[], fetchedAt: string) {
   const out = emptyParseOutput();
   // A lane without a place is left unread, whatever is kept of the rest.
-  if (missingGeometry) recordSkipped(FLOW, "no_geometry");
+  recordSkipped(FLOW, "no_geometry");
   for (const site of sites) {
     const featureId = `oc:feature:${FLOW}:${site.id}`;
     const point = site.line.length === 1;
@@ -136,9 +136,8 @@ export function flowPoller(
   sql: postgres.Sql,
   outputs?: readonly string[],
   raw?: RawArchive,
-  options: { storage?: StorageGuard; missingGeometry?: boolean } = {},
+  { storage }: { storage?: StorageGuard } = {},
 ) {
-  const { storage, missingGeometry = true } = options;
   const roles = createRoleState();
   const domain = {
     ...roadsDomain,
@@ -148,11 +147,7 @@ export function flowPoller(
         products: ["flow"],
         roles: {},
         parse: (_feed, payloads, ctx) =>
-          parsed(
-            JSON.parse(String(payloads["main"]?.[0])) as Site[],
-            ctx.fetchedAt,
-            missingGeometry,
-          ),
+          parsed(JSON.parse(String(payloads["main"]?.[0])) as Site[], ctx.fetchedAt),
       },
     },
   } satisfies StubDomain;

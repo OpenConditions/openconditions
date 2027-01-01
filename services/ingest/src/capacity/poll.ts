@@ -155,6 +155,14 @@ async function checkBudgets(
   return growth;
 }
 
+/** Whether any record of the source stands once this poll is written. */
+async function publishesAny(tx: Tx, id: string) {
+  const [row] = await tx<{ some: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM conditions.feature WHERE source_id=${id} AND tombstoned_at IS NULL)
+        OR EXISTS (SELECT 1 FROM conditions.situation WHERE source_id=${id} AND tombstoned_at IS NULL) AS some`;
+  return row?.some === true;
+}
+
 /** Count retained samples and rollups, including before autovacuum first analyzes their tables. */
 async function projectedHistory(tx: Tx, feed: CatalogFeed) {
   const { series, rows } = await measuredSeries(tx, [feed.id]);
@@ -336,11 +344,15 @@ export async function pollSpace(
         await checkSpace(tx, capacity, excess, work);
         if (!large && !hasDailyBudget(capacity)) return;
         const outputs = (terminal.inserted ?? 0) + (terminal.updated ?? 0);
+        // Most publishers have records that cannot be used. The poll reports them. Only
+        // one that had nothing else to publish has measured no publication.
+        const published =
+          (terminal.rejected ?? 0) === 0 || outputs > 0 || (await publishesAny(tx, feed.id));
         const qualifies =
           complete &&
           (terminal.partitions?.failed ?? 0) === 0 &&
           terminal.networkValidated &&
-          (terminal.rejected ?? 0) === 0 &&
+          published &&
           !spent.unmeasured &&
           spent.requests > 0 &&
           (!!sample ||
