@@ -40,7 +40,7 @@ async function reserve(
   sql: postgres.Sql,
   permit: WorkPermit,
   { host, timeoutMs }: DispatchRequest,
-  check?: DispatchCheck,
+  { check, cellDay }: Reservation = {},
 ): Promise<number> {
   const { accounts } = permit.publisher;
   // A crash leaves no settlement. Protect both the latest possible start's
@@ -59,7 +59,7 @@ async function reserve(
       // can arrive late even if the transaction committed promptly.
       started = performance.now();
       wall = Date.now();
-      await chargeDaily(tx, permit, SEND_MARGIN_MS);
+      await chargeDaily(tx, permit, SEND_MARGIN_MS, cellDay);
       const [row] = await tx<{ id: string }[]>`
         INSERT INTO conditions.dispatch_reservation
           (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)
@@ -107,9 +107,15 @@ export async function settleDispatch(
 /** Additional authority of one request, checked in its transaction before taking the permit locks. */
 export type DispatchCheck = (tx: postgres.TransactionSql) => Promise<void>;
 
+interface Reservation {
+  check?: DispatchCheck | undefined;
+  /** UTC day of this request's existing source debit, if it was prepaid. */
+  cellDay?: string | null | undefined;
+}
+
 /** The gate of one piece of work, and the end of what it noted meanwhile. */
 export interface WorkGate {
-  gate: (request: DispatchRequest, check?: DispatchCheck) => ReturnType<DispatchGate>;
+  gate: (request: DispatchRequest, options?: Reservation) => ReturnType<DispatchGate>;
   /** Settles once every confirmed end is stored, so work that follows does not wait for it. */
   drained(): Promise<void>;
 }
@@ -126,25 +132,25 @@ export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate
   const sql = authority.store;
   const settling = new Set<Promise<void>>();
   const paceMs = paceOf(permit);
-  const reserveNow = async (request: DispatchRequest, check?: DispatchCheck) => {
+  const reserveNow = async (request: DispatchRequest, options?: Reservation) => {
     authority.signal.throwIfAborted();
     if (!authority.assured) throw new WorkSuperseded(permit, "its role is in doubt");
     await storePauses(sql);
-    return reserve(sql, permit, request, check);
+    return reserve(sql, permit, request, options);
   };
   const end = async (reservation: number) => {
     await storePauses(sql);
     await settleDispatch(sql, reservation, paceMs);
   };
   return {
-    async gate(request, check) {
+    async gate(request, options) {
       // This also covers token and redirect traffic outside the body reader.
       const spent = spentBy(permit);
       spent.storage?.dispatch();
-      const reservation = await reserveNow(request, check).catch(async (err: unknown) => {
+      const reservation = await reserveNow(request, options).catch(async (err: unknown) => {
         if (!(err instanceof PublisherPaused) || err.waitMs > SHORT_PAUSE_MS) throw err;
         await sleep(err.waitMs, undefined, { signal: authority.signal });
-        return reserveNow(request, check);
+        return reserveNow(request, options);
       });
       if (!authority.assured || authority.signal.aborted) {
         rememberSettled(permit.sourceId, reservation);

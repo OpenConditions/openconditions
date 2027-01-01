@@ -2,10 +2,12 @@ import type { CredentialValues } from "@openconditions/ingest-framework";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, test, vi } from "vitest";
+import { workGate } from "../authority/dispatch.js";
+import { chargeDaily } from "../authority/provider-account.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { takeCellTokens } from "../on-demand/limits.js";
-import { readThrough } from "./helpers/authority.js";
+import { admitWork, approveFeed, readThrough, testAuthority } from "./helpers/authority.js";
 import { heldFor } from "./helpers/credentials.js";
 import {
   interactive,
@@ -100,7 +102,7 @@ describe("on-demand request limits", () => {
     const bucket = onDemandFeed("bucket", { requestLimits: { perMinute: 2 } });
     const taken = async (n: number) => {
       const results: boolean[] = [];
-      for (let i = 0; i < n; i++) results.push(await takeCellTokens(sql, bucket));
+      for (let i = 0; i < n; i++) results.push(!!(await takeCellTokens(sql, bucket)));
       return results;
     };
     expect(await taken(3)).toEqual([true, true, false]);
@@ -116,7 +118,7 @@ describe("on-demand request limits", () => {
 
     // An absent limit does not limit.
     const unlimited = onDemandFeed("unlimited");
-    for (let i = 0; i < 10; i++) expect(await takeCellTokens(sql, unlimited)).toBe(true);
+    for (let i = 0; i < 10; i++) expect(await takeCellTokens(sql, unlimited)).toBeDefined();
   }, 60_000);
 
   test("a cell takes one request of the limit per URL of its data endpoint", async () => {
@@ -150,21 +152,21 @@ describe("on-demand request limits", () => {
 
   test("perDay survives a restart because it is counted in the database", async () => {
     const feed = onDemandFeed("perday", { requestLimits: { perDay: 2 } });
-    expect(await takeCellTokens(sql, feed)).toBe(true);
-    expect(await takeCellTokens(sql, feed)).toBe(true);
-    expect(await takeCellTokens(sql, feed)).toBe(false);
+    expect(await takeCellTokens(sql, feed)).toBeDefined();
+    expect(await takeCellTokens(sql, feed)).toBeDefined();
+    expect(await takeCellTokens(sql, feed)).toBeUndefined();
 
     // A restarted service (a fresh module and connection pool) counts on.
     vi.resetModules();
     const restarted = await import("../on-demand/limits.js");
     const restartedSql = postgres(db.url, { max: 1 });
     try {
-      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(false);
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBeUndefined();
       // Each UTC day has a count of its own.
       await pass(feed, DAY);
-      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(true);
-      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(true);
-      expect(await restarted.takeCellTokens(restartedSql, feed)).toBe(false);
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBeDefined();
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBeDefined();
+      expect(await restarted.takeCellTokens(restartedSql, feed)).toBeUndefined();
     } finally {
       await restartedSql.end();
     }
@@ -173,21 +175,21 @@ describe("on-demand request limits", () => {
   test("a clock that is set back or ahead gives no day's requests twice, and strands none", async () => {
     const feed = onDemandFeed("stepped", { requestLimits: { perDay: 1 } });
     const take = () => takeCellTokens(sql, feed);
-    expect(await take()).toBe(true);
+    expect(await take()).toBeDefined();
     // A day on, a day back, and there again: every day was spent once.
     await pass(feed, DAY);
-    expect(await take()).toBe(true);
+    expect(await take()).toBeDefined();
     await pass(feed, -DAY);
-    expect(await take()).toBe(false);
+    expect(await take()).toBeUndefined();
     await pass(feed, DAY);
-    expect(await take()).toBe(false);
+    expect(await take()).toBeUndefined();
     // Years ahead by mistake, and back: the day it is has its own count, and so has the next.
     await pass(feed, 1000 * DAY);
-    expect(await take()).toBe(true);
+    expect(await take()).toBeDefined();
     await pass(feed, -1000 * DAY);
-    expect(await take()).toBe(false);
+    expect(await take()).toBeUndefined();
     await pass(feed, DAY);
-    expect(await take()).toBe(true);
+    expect(await take()).toBeDefined();
   });
 
   test("a source whose credentials are missing is not fetched and says so", async () => {
@@ -275,4 +277,78 @@ describe("on-demand request limits", () => {
     expect(await read()).toEqual({ partial: false, sources: [{ id: feed.id, complete: true }] });
     expect(up.calls).toHaveLength(3);
   }, 60_000);
+});
+
+it.each([1, -1])(
+  "moves a prepaid cell request to its dispatch day across a %i day clock step",
+  async (step) => {
+    const feed = onDemandFeed(step > 0 ? "next-day" : "prior-day", {
+      requestLimits: { perDay: 2 },
+    });
+    const authority = await testAuthority(sql);
+    await approveFeed(sql, feed);
+    const admission = await admitWork(authority, {
+      feed,
+      purpose: "cell",
+      scope: "cell:a",
+      at: START.toISOString(),
+    });
+    if (!("permit" in admission)) throw new Error(JSON.stringify(admission));
+    const work = workGate(authority, admission.permit);
+    const req = { host: "example.test", timeoutMs: 1000 };
+    // Two URLs prepaid before the clock step. Simulate the passing day by
+    // shifting both the persisted counter and the receipt for those requests.
+    const paid = await takeCellTokens(sql, feed, 2);
+    if (!paid?.day) throw new Error("expected a day");
+    await pass(feed, step * DAY);
+    const prior = new Date(paid.day);
+    prior.setUTCDate(prior.getUTCDate() - step);
+    const prepaid = { cellDay: prior.toISOString().slice(0, 10) };
+    (await work.gate(req, prepaid))?.(new Response("first"));
+    // A retry taken today must not be billed twice.
+    const retry = await takeCellTokens(sql, feed, 1);
+    if (!retry?.day) throw new Error("expected a day");
+    (await work.gate(req, { cellDay: retry.day }))?.(new Response("retry"));
+    await work.drained();
+    await expect(work.gate(req, prepaid)).rejects.toThrow(/daily/);
+    expect(await takeCellTokens(sql, feed)).toBeUndefined();
+    const [quota] =
+      await sql`SELECT days FROM conditions.on_demand_quota WHERE source_id=${feed.id}`;
+    expect(quota?.days).toEqual({ [prepaid.cellDay]: 1, [retry.day]: 2 });
+  },
+);
+
+it("refuses a cell at the UTC send margin even without an account, and rolls back a debit refused by an account", async () => {
+  const feed = onDemandFeed("sharing", { requestLimits: { perDay: 2 } });
+  const authority = await testAuthority(sql);
+  await approveFeed(sql, feed);
+  const admission = await admitWork(authority, {
+    feed,
+    purpose: "cell",
+    scope: "cell:a",
+    at: START.toISOString(),
+  });
+  if (!("permit" in admission)) throw new Error(JSON.stringify(admission));
+  const { permit } = admission;
+  const paid = await takeCellTokens(sql, feed);
+  if (!paid?.day) throw new Error("expected a day");
+  // A whole day's margin always spans midnight, regardless of the database clock.
+  await expect(sql.begin((tx) => chargeDaily(tx, permit, DAY * 1000, paid.day))).rejects.toThrow(
+    /daily/,
+  );
+  await pass(feed, DAY);
+  const prior = new Date(paid.day);
+  prior.setUTCDate(prior.getUTCDate() - 1);
+  const yesterday = prior.toISOString().slice(0, 10);
+  const shared = {
+    ...permit,
+    publisher: { ...permit.publisher, accounts: ["shared"], dailyByAccount: { shared: 1 } },
+  };
+  await sql`INSERT INTO conditions.provider_account (key,opened_at,requests)
+    VALUES ('daily account shared',date_trunc('day',now(),'UTC'),1)`;
+  await expect(sql.begin((tx) => chargeDaily(tx, shared, 10000, yesterday))).rejects.toThrow(
+    /daily/,
+  );
+  const [quota] = await sql`SELECT days FROM conditions.on_demand_quota WHERE source_id=${feed.id}`;
+  expect(quota?.days).toEqual({ [yesterday]: 1 });
 });

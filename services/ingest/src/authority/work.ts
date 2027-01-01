@@ -151,8 +151,8 @@ export async function carryOut<T>(
     permit,
     signal,
     // Once one request was refused, the rest of a fan-out need not ask.
-    gate: (request, check) =>
-      gate(request, check).catch((err: unknown) => {
+    gate: (request, options) =>
+      gate(request, options).catch((err: unknown) => {
         if (err instanceof WorkSuperseded) refused.abort(err);
         throw err;
       }),

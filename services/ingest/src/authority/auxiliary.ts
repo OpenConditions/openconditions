@@ -117,7 +117,7 @@ export async function runJob<T>(
         const fetchFor = (check?: DispatchCheck): typeof fetch => {
           const guarded = guardedFetch(budget?.fetch ?? transport, {
             ...guardOptionsFromEnv(),
-            dispatch: (request) => gate(request, check),
+            dispatch: (request) => gate(request, { check }),
           });
           return ((input, init) =>
             guarded(input, {

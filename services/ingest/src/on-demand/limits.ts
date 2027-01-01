@@ -17,7 +17,7 @@ const DAYS_KEPT = 14;
 
 /**
  * Takes the requests one cell costs ({@link requestsPerCell}) from an
- * on-demand source's quota, or answers false when its limits leave fewer:
+ * on-demand source's quota, or answers undefined when its limits leave fewer:
  * `requestLimits` counts upstream requests. `perMinute` is a token bucket that
  * refills that many tokens per 60 s and holds at most that many; `perDay` caps
  * what was asked on one UTC day. Both go by the database's clock, whatever the
@@ -31,10 +31,10 @@ export async function takeCellTokens(
   sql: Sql,
   feed: CatalogFeed,
   n = requestsPerCell(feed),
-): Promise<boolean> {
+): Promise<{ day: string | null } | undefined> {
   const perMinute = feed.requestLimits?.perMinute ?? null;
   const perDay = feed.requestLimits?.perDay ?? null;
-  if (perMinute === null && perDay === null) return true;
+  if (perMinute === null && perDay === null) return { day: null };
   // Last refilled by a clock that was ahead: it refills from now on, also where this take is refused.
   await sql`
     UPDATE conditions.on_demand_quota SET refilled_at = clock_timestamp()
@@ -45,7 +45,7 @@ export async function takeCellTokens(
     + GREATEST(0, extract(epoch FROM EXCLUDED.refilled_at - q.refilled_at)::float8)
       * ${perMinute}::float8 / 60)`;
   const counted = sql`COALESCE((q.days ->> ${today})::int, 0)`;
-  const rows = await sql`
+  const [paid] = await sql<{ day: string }[]>`
     INSERT INTO conditions.on_demand_quota AS q (source_id, tokens, refilled_at, days)
     SELECT ${feed.id}, COALESCE(${perMinute}::float8 - ${n}, 0), c.now,
            jsonb_build_object(to_char(c.now AT TIME ZONE 'UTC', 'YYYY-MM-DD'), ${n}::int)
@@ -61,6 +61,6 @@ export async function takeCellTokens(
                        ORDER BY key DESC LIMIT ${DAYS_KEPT}) d)
     WHERE (${perMinute}::float8 IS NULL OR ${refilled} >= ${n} - 1e-6)
       AND (${perDay}::int IS NULL OR ${counted} + ${n} <= ${perDay}::int)
-    RETURNING 1`;
-  return rows.length === 1;
+    RETURNING to_char(refilled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`;
+  return paid;
 }
