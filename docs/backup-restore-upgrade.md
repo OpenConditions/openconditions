@@ -194,7 +194,7 @@ Check the returned key and status before issuing `COMMIT;`. An absent reporter n
 
 Federation advertises files from `conditions.archive_file` without checking the disk. Restoring the database also restores that index, even if you lost every file. Keep the files private and [compare the four dated files with the index](archive.md#nightly-build).
 
-If files are missing, you cannot verify the set or you plan to run without an archive, run `DELETE FROM conditions.archive_file;` as `openconditions_ingest` on the **restored target only**. This withdraws the manifest until a successful build replaces it. It does nothing to copies on disk or at mirrors. With `ARCHIVE_CRON=off`, no build or erasure rewrite will run.
+If files are missing, you cannot verify the set or you plan to run without an archive, run `DELETE FROM conditions.archive_file;` as `openconditions_ingest` on the **restored target only**. This withdraws the manifest until a successful build replaces it. It does nothing to copies on disk or at mirrors. With `ARCHIVE_CRON=off`, no build will run. Erasures still rewrite the files that are there.
 
 The database can also mark an erasure complete while an older file still contains the record. Clear the rewrite markers on the restored target so the next build checks again.
 

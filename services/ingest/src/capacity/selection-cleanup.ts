@@ -1,9 +1,11 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { coreLog } from "@openconditions/core/server";
 import { jcs, type Registry } from "@openconditions/model";
 import { removeLeftOut } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { AcquisitionPlan } from "../acquisition/plan.js";
 import { leftOutOf, withoutComponents } from "../pipeline/narrow.js";
+import type { BackgroundJob } from "../shutdown.js";
 
 /** What of a process's plan says what is kept. */
 type Kept = Pick<AcquisitionPlan, "approvals"> & {
@@ -26,13 +28,14 @@ export const narrowingKey = (plan: Kept): string =>
  * earlier process did not finish. Work admitted under the wider selection can
  * commit nothing any more, so nothing it removes comes back; a selection
  * widened meanwhile ends it at its next batch. One feed's failure is logged and
- * leaves the others to go on.
+ * leaves the others to go on. Returns whether all of it was done.
  */
 export async function removeUnselected(
   sql: postgres.Sql,
   plan: Kept,
   deps: { registry: Registry; instanceId: string; now: () => string; signal?: AbortSignal },
-): Promise<void> {
+): Promise<boolean> {
+  let whole = true;
   for (const feed of narrowedFeeds(plan)) {
     const left = leftOutOf(feed);
     if (left === undefined || deps.signal?.aborted) continue;
@@ -59,7 +62,28 @@ export async function removeUnselected(
         );
       }
     } catch (err) {
+      whole = false;
       coreLog.error(`[ingest] ${feed.id}: could not remove what is not selected:`, err);
     }
   }
+  return whole;
+}
+
+/** How long after a failure it is tried again. */
+const RETRY_MS = 5 * 60_000;
+
+/** {@link removeUnselected} as a background job, tried again until it is done or stopped. */
+export function startSelectionCleanup(
+  sql: postgres.Sql,
+  plan: Kept,
+  deps: Omit<Parameters<typeof removeUnselected>[2], "signal">,
+): BackgroundJob {
+  const stopped = new AbortController();
+  const { signal } = stopped;
+  const run = async () => {
+    while (!(await removeUnselected(sql, plan, { ...deps, signal })) && !signal.aborted) {
+      await sleep(RETRY_MS, undefined, { signal, ref: false }).catch(() => {});
+    }
+  };
+  return { stop: () => stopped.abort(), done: run() };
 }

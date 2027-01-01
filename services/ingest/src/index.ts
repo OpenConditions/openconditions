@@ -33,7 +33,7 @@ import {
   takeRole,
 } from "./authority/takeover.js";
 import { roomReader, StorageGuard } from "./capacity/guard.js";
-import { narrowingKey, removeUnselected } from "./capacity/selection-cleanup.js";
+import { narrowingKey, startSelectionCleanup } from "./capacity/selection-cleanup.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { resolveIngestPoolLimits } from "./db-pools.js";
 import { FeedMetrics } from "./feed-metrics.js";
@@ -286,14 +286,13 @@ async function boot() {
       const key = narrowingKey(plan);
       if (!primary || key === narrowing) return;
       narrowing = key;
-      const stopped = new AbortController();
-      const done = removeUnselected(maintenanceSql, plan, {
-        registry: model,
-        instanceId,
-        now: () => new Date().toISOString(),
-        signal: stopped.signal,
-      });
-      background.unshift({ stop: () => stopped.abort(), done });
+      background.unshift(
+        startSelectionCleanup(maintenanceSql, plan, {
+          registry: model,
+          instanceId,
+          now: () => new Date().toISOString(),
+        }),
+      );
     };
     const adopted = (next: RoleView) => {
       view = next;
