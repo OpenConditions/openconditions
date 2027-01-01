@@ -714,7 +714,7 @@ export async function readAgain(sql: postgres.Sql, id: string, now: string): Pro
   if (!ref) return [];
   const rows = await sql<{ origin: string }[]>`
     UPDATE conditions.peer_grant SET walk = ${sql.json(newWalk(null, now) as never)}
-     WHERE state = 'current' AND selection -> 'coverage' ? ${ref.class}
+     WHERE state <> 'closed' AND selection -> 'coverage' ? ${ref.class}
        AND (source_id = ${ref.namespace}
          OR (source_id = ${CROWD_SOURCE_ID} AND origin = ${ref.namespace}))
     RETURNING origin`;

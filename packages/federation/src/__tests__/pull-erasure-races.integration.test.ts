@@ -2,7 +2,8 @@ import { eraseRecordWithOrigins, liftRecord, readInstanceRevision } from "@openc
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
-import { readControls, readEvents } from "../publish/index.js";
+import { PAGE_BUDGET, readControls, readEvents } from "../publish/index.js";
+import { hideUntilRead } from "../receive/grants.js";
 import {
   controlsRequest,
   DisposalPending,
@@ -300,6 +301,32 @@ it("gets a record back with the next check once its erasure here is lifted", asy
   // One of a source or class that is not read asks nobody anything.
   expect(await readAgain(b.sql, "oc:situation:elsewhere:one", clock.now)).toEqual([]);
   expect(await readAgain(b.sql, `oc:feature:${EVENTS}:one`, clock.now)).toEqual([]);
+});
+
+it("gets a record back whose erasure here is lifted while its source is not shown yet", async () => {
+  await erase();
+  // The page it was on was read while the erasure stood, and another is still to come.
+  const first = await exchange.fetchPage(EVENTS, { ...PAGE_BUDGET, rows: 1 });
+  if (!first.answer.ok) throw new Error("refused");
+  expect(await exchange.land(first.held, first.request, first.answer.value)).toMatchObject({
+    status: "landed",
+    erased: 1,
+    done: false,
+  });
+  expect(await liftRecord(b.sql, ERASED)).toBe(true);
+  expect(await readAgain(b.sql, ERASED, clock.now)).toEqual([A]);
+  await exchange.walk(EVENTS);
+  expect((await shown(b, "situation", clock.now)).has(ERASED)).toBe(true);
+
+  // Hidden for an erasure of something else, whose changes alone would bring nothing of it.
+  await erase();
+  await exchange.round();
+  const { ref } = await exchange.grant(EVENTS);
+  await b.sql.begin((tx) => hideUntilRead(tx, [ref], "erasure"));
+  expect(await liftRecord(b.sql, ERASED)).toBe(true);
+  expect(await readAgain(b.sql, ERASED, clock.now)).toEqual([A]);
+  await exchange.round();
+  expect((await shown(b, "situation", clock.now)).has(ERASED)).toBe(true);
 });
 
 it("finds a record that is landing for the first time when it is erased", async () => {
