@@ -253,7 +253,7 @@ describe("segmentConditionsToExclusions", () => {
 });
 
 describe("flowToSegmentSpeedCsv", () => {
-  it("drops only station attribution when the annotated CSV would exceed the reader's byte limit", () => {
+  it("refuses an oversized annotated CSV without dropping station attribution", () => {
     const rows = [
       {
         fromFraction: 0,
@@ -273,7 +273,7 @@ describe("flowToSegmentSpeedCsv", () => {
       "way_id,dir,current_kph,free_flow_kph,los,from_fraction,to_fraction,shape,speed_sites\n500,f,50,100,heavy,0,1,,nl-ndw-flow:0:1;2";
     const limit = Buffer.byteLength(expected);
     expect(flowToSegmentSpeedCsv(rows, limit)).toBe(expected);
-    expect(flowToSegmentSpeedCsv(rows, limit - 1)).toBe(flowToSegmentSpeedCsv(rows));
+    expect(() => flowToSegmentSpeedCsv(rows, limit - 1)).toThrow(/byte limit/);
   });
 
   it("emits just the header for no rows", () => {

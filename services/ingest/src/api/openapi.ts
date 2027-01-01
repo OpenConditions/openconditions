@@ -340,6 +340,8 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
   {
     path: "/segments/speed.csv",
     operationId: "getSegmentSpeedCsv",
+    unavailable:
+      "The complete speed CSV exceeds 32 MiB or the router geometry limits. No partial feed is served.",
     summary:
       "Measured speeds per directed interval. Every row includes from_fraction, to_fraction and shape (longitude latitude pairs separated by semicolons, empty for whole ways). Point readings, estimates and, in public scope, restricted speeds are omitted. Where the operator opted in, speeds derived from travel times follow the measured ones on ways without a measured link." +
       LICENSE_HEADER,
@@ -348,7 +350,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
         .literal("1")
         .optional()
         .describe(
-          "Request an extra speed_sites column with the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence. Responses carrying travel times also have valid_until_ms before speed_sites, the Unix millisecond expiry of each derived row, empty for direct measurements. The speed_sites column is omitted if it would take the feed above 32 MiB.",
+          "Request valid_until_ms and speed_sites. Each measured or derived speed expires at valid_until_ms in Unix milliseconds. The speed_sites field gives the native speed source, refresh time in Unix milliseconds and semicolon-separated response-local station numbers, separated by colons. Empty without station evidence.",
         ),
     }),
     produces: ["text/csv"],
@@ -356,6 +358,8 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
   {
     path: "/segments/profiles.json",
     operationId: "getSegmentProfiles",
+    unavailable:
+      "The complete profiles JSON exceeds 64 MiB, 65,536 profiles or the router geometry or structure limits. No partial feed is served.",
     summary:
       "The weekly speed profile of every directed segment that has one: `[{ way_id, dir, free_flow_kph, constrained_kph, hourly, lineage_version, native_sources, contributors, lineage_complete }]`. `hourly[dow * 24 + hour]` is the speed in km/h (null where no bucket exists), Sunday first, in the segment's region-local time. A stretch is left out whole when any of its buckets was built from a source withheld from the scope or, in the public scope, from no recorded source." +
       LICENSE_HEADER,

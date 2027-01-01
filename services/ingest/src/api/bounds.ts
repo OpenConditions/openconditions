@@ -125,7 +125,7 @@ export const ROUTE_BOUNDS: Readonly<Record<string, RouteBound>> = {
   "/segments.geojson": { cost: 5, bounded: "at most 20,000 segments" },
   "/segments/speed.csv": { cost: 10, bounded: "the speeds in effect, at most 32 MiB" },
   "/segments/speed-ways.csv": { cost: 10, bounded: "at most 250,000 way ids, else 503" },
-  "/segments/profiles.json": { cost: 20, bounded: "the weekly profiles; one statement" },
+  "/segments/profiles.json": { cost: 20, bounded: "at most 65,536 weekly profiles and 64 MiB" },
 };
 
 const DEAREST = Math.max(...Object.values(ROUTE_BOUNDS).map(({ cost }) => cost));
