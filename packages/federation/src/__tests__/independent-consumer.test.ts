@@ -70,6 +70,69 @@ it("follows a source through all that happens to it, by the document alone", () 
   follow(Number.POSITIVE_INFINITY, true);
 });
 
+it("retains a shorter limit from a check that crossed a walk", () => {
+  const end = vector.steps.findIndex((step) => /last page, and shows/.test(step.name));
+  const subscriber = follow(end);
+  const { request, answer, at } = vector.steps[end]!;
+  const changed = structuredClone(vector.steps.find((s) => /both changed/.test(s.name))!.answer!);
+  for (const result of changed["results"]) result.evidence.recordsUntil = at;
+  subscriber.take(subscriber.check(), changed, at);
+  subscriber.take(request!, answer!, at);
+  expect(subscriber.holds(at)).toEqual([]);
+});
+
+it("takes an equal-version body under its grant after an exit, then resets on a gap", () => {
+  const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
+  const subscriber = follow(index);
+  const { request, answer, at } = vector.steps[index]!;
+  const page = answer!;
+  const interval = page["intervals"][0];
+  const item = interval.items[0];
+  const has = () => subscriber.holds(at).some((r) => r.id === item.record.id);
+  expect(has()).toBe(true);
+  subscriber.pushed(
+    {
+      orderedItems: [
+        {
+          operation: "exit",
+          sourceId: page["source"],
+          sourceEpoch: page["epoch"],
+          position: item.at,
+          version: item.version,
+          recordClass: interval.class,
+          recordId: item.record.id,
+        },
+      ],
+    },
+    at,
+  );
+  expect(has()).toBe(false);
+  expect(
+    subscriber.check()["checks"].find((c: Json) => c["grant"] === page["grant"]).base,
+  ).toBeUndefined();
+  asks(subscriber, request!);
+  subscriber.take(request!, page, at);
+  expect(has()).toBe(true);
+  const events = subscriber.happenings();
+  subscriber.pushed({ orderedItems: [], gap: { reason: "unproven", reset: true } }, at);
+  expect(subscriber.holds(at)).toEqual([]);
+  expect(subscriber.happenings()).toEqual(events);
+});
+
+it("does not ask for a named absence again after a renewal at the same version", () => {
+  const index = vector.steps.findIndex((s) => /asks for them by position/.test(s.name));
+  const subscriber = follow(index);
+  const { request, answer, at } = vector.steps[index]!;
+  const page = structuredClone(answer!);
+  const interval = page["intervals"][0];
+  const gone = page["gone"][0].at;
+  interval.ends = interval.ends.filter((at: number) => at !== gone);
+  interval.renewals[0].at.push(gone);
+  asks(subscriber, request!);
+  subscriber.take(request!, page, at);
+  expect(subscriber.page(page["source"])["bodies"]).toBeUndefined();
+});
+
 it("names a selection as its grant will", () => {
   const { selections } = JSON.parse(
     readFileSync(new URL("./vectors/pull.json", import.meta.url), "utf8"),

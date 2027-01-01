@@ -27,7 +27,15 @@ interface Held {
   deadline: number | null;
 }
 
+interface Limits {
+  readings: number;
+  offers: number;
+  records: number;
+}
+
 interface Walk {
+  limits?: Limits;
+  gone?: { version: number; places: Set<string> };
   id: string;
   page: number;
   next?: string;
@@ -53,7 +61,8 @@ interface Grant {
   missing: { class: string; at: number }[];
   ended: Map<string, number>;
   /** Instants in ms; null when the source is never polled, undefined before any was heard. */
-  evidence?: { readings: number; offers: number; records: number } | null;
+  evidence?: Limits | null;
+  pushed?: number;
   events: { at: At; place: string; operation: string; id: string; record?: Json }[];
   eventsTo?: At;
   controlsTo?: At;
@@ -127,9 +136,7 @@ export class Subscriber {
 
   #complete(g: Grant): boolean {
     return (
-      g.missing.length === 0 &&
-      g.walk === undefined &&
-      ![...g.records.values()].some((r) => r.version > (g.baseVersion ?? 0))
+      g.missing.length === 0 && g.walk === undefined && (g.pushed ?? 0) <= (g.baseVersion ?? 0)
     );
   }
 
@@ -281,6 +288,7 @@ export class Subscriber {
     delete g.base;
     delete g.walk;
     delete g.evidence;
+    delete g.pushed;
   }
 
   #granted(answer: Json, now: string): void {
@@ -382,14 +390,14 @@ export class Subscriber {
       offers: ms(evidence["offersUntil"]),
       records: ms(evidence["recordsUntil"]),
     };
-    if (covers) g.evidence = said;
-    else if (g.evidence) {
-      g.evidence = {
-        readings: Math.min(g.evidence.readings, said.readings),
-        offers: Math.min(g.evidence.offers, said.offers),
-        records: Math.min(g.evidence.records, said.records),
-      };
-    }
+    const capped = (old: Limits): Limits => ({
+      readings: Math.min(old.readings, said.readings),
+      offers: Math.min(old.offers, said.offers),
+      records: Math.min(old.records, said.records),
+    });
+    if (g.walk) g.walk.limits = capped(g.walk.limits ?? said);
+    if (covers) g.evidence = g.walk?.limits ?? said;
+    else if (g.evidence) g.evidence = capped(g.evidence);
   }
 
   #read(request: Json, page: Json, now: string): void {
@@ -440,6 +448,8 @@ export class Subscriber {
       .filter((place) => asked.has(place));
     must(asked.size === 0 || answered.length > 0, "nothing said of what was asked for");
 
+    const gone = walk.gone?.version === version ? walk.gone.places : new Set<string>();
+    for (const p of page["gone"] ?? []) gone.add(key(p.class, p.at));
     for (const body of page["bodies"] ?? []) {
       if (asked.has(key(body.class, body.at))) this.#store(g, body.class, body);
     }
@@ -471,7 +481,7 @@ export class Subscriber {
           const record = g.records.get(place);
           renewed.add(place);
           if (record) record.deadline = expiresAt === null ? null : ms(expiresAt);
-          else if (!g.missing.some((p) => key(p.class, p.at) === place)) {
+          else if (!gone.has(place) && !g.missing.some((p) => key(p.class, p.at) === place)) {
             g.missing.push({ class: interval.class, at });
           }
         }
@@ -481,22 +491,27 @@ export class Subscriber {
       }
     }
     if (done === undefined) {
-      g.walk = { ...walk, page: walk.page + 1, next, startVersion, cls, through };
+      g.walk = {
+        ...walk,
+        gone: { version, places: gone },
+        page: walk.page + 1,
+        next,
+        startVersion,
+        cls,
+        through,
+      };
       this.#hear(g, page["evidence"], false);
       return;
     }
+    this.#hear(g, page["evidence"], g.missing.length === 0);
     delete g.walk;
     // A renewal without its body leaves the previous base in force. Request
     // the absent positions from there, keeping any shorter poll deadline.
-    if (g.missing.length > 0) {
-      this.#hear(g, page["evidence"], false);
-      return;
-    }
+    if (g.missing.length > 0) return;
     g.state = "current";
     g.base = done.base;
     g.baseVersion = startVersion;
     for (const [place, since] of g.ended) if (since <= startVersion) g.ended.delete(place);
-    this.#hear(g, page["evidence"], true);
   }
 
   #store(g: Grant, cls: string, item: Json): void {
@@ -575,14 +590,21 @@ export class Subscriber {
         const place = key(cls, position);
         const held = g.records.get(place);
         if (held !== undefined && held.version >= version) continue;
-        if (operation === "delete" || !this.#covers(g, record)) {
-          g.ended.set(place, Math.max(version, g.ended.get(place) ?? 0));
+        if (operation === "exit" || operation === "delete" || !this.#covers(g, record)) {
+          const through = operation === "exit" ? version - 1 : version;
+          if (operation === "exit") g.pushed = Math.max(version, g.pushed ?? 0);
+          g.ended.set(place, Math.max(through, g.ended.get(place) ?? 0));
           g.records.delete(place);
         } else {
           must(record.id === recordId, "another record than it names");
           this.#store(g, cls, { at: position, version, record });
+          if (g.records.get(place)?.version === version)
+            g.pushed = Math.max(version, g.pushed ?? 0);
         }
       }
+    }
+    if (page["gap"]?.reset === true) {
+      for (const g of this.grants.values()) if (g.state !== "ended") this.#void(g);
     }
   }
 
