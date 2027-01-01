@@ -1,6 +1,15 @@
 import { enumCheckSql } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, index, integer, primaryKey, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  primaryKey,
+  text,
+} from "drizzle-orm/pg-core";
 import { bytea, conditionsSchema, sealedSecretCheck, tstz } from "./columns.js";
 
 /** Who vouches for a release: the image that carries it, or a publisher's signature. */
@@ -37,9 +46,7 @@ export const releaseContent = conditionsSchema.table(
 export const importerRelease = conditionsSchema.table(
   "importer_release",
   {
-    digest: text("digest")
-      .primaryKey()
-      .references(() => releaseContent.digest),
+    digest: text("digest").primaryKey(),
     sequence: integer("sequence").notNull(),
     attestationCiphertext: bytea("attestation_ciphertext").notNull(),
     attestationIv: bytea("attestation_iv").notNull(),
@@ -48,6 +55,11 @@ export const importerRelease = conditionsSchema.table(
     importedAt: tstz("imported_at").notNull().defaultNow(),
   },
   (t) => [
+    foreignKey({
+      name: "importer_release_digest_fkey",
+      columns: [t.digest],
+      foreignColumns: [releaseContent.digest],
+    }),
     index("importer_release_sequence_idx").on(t.sequence),
     check("importer_release_sequence_check", sql`${t.sequence} > 0`),
     check("importer_release_attestation_check", sealedSecretCheck("attestation")),
@@ -58,14 +70,20 @@ export const importerRelease = conditionsSchema.table(
 export const importerReleaseContent = conditionsSchema.table(
   "importer_release_content",
   {
-    release: text("release")
-      .notNull()
-      .references(() => importerRelease.digest, { onDelete: "cascade" }),
-    digest: text("digest")
-      .notNull()
-      .references(() => releaseContent.digest),
+    release: text("release").notNull(),
+    digest: text("digest").notNull(),
   },
   (t) => [
+    foreignKey({
+      name: "importer_release_content_release_fkey",
+      columns: [t.release],
+      foreignColumns: [importerRelease.digest],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "importer_release_content_digest_fkey",
+      columns: [t.digest],
+      foreignColumns: [releaseContent.digest],
+    }),
     primaryKey({ name: "importer_release_content_pkey", columns: [t.release, t.digest] }),
     index("importer_release_content_digest_idx").on(t.digest),
   ],

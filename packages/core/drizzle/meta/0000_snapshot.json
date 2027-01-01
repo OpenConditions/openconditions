@@ -1,5 +1,5 @@
 {
-  "id": "cd240a6e-13b6-4fc8-8d00-51277126717f",
+  "id": "68347319-24bc-4216-9482-ba056eaab4d7",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -276,10 +276,41 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "instance_state_release_idx": {
+          "name": "instance_state_release_idx",
+          "columns": [
+            {
+              "expression": "release",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "instance_state_previous_release_idx": {
+          "name": "instance_state_previous_release_idx",
+          "columns": [
+            {
+              "expression": "previous_release",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "instance_state_release_importer_release_digest_fk": {
-          "name": "instance_state_release_importer_release_digest_fk",
+        "instance_state_release_fkey": {
+          "name": "instance_state_release_fkey",
           "tableFrom": "instance_state",
           "tableTo": "importer_release",
           "schemaTo": "conditions",
@@ -292,8 +323,8 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "instance_state_previous_release_importer_release_digest_fk": {
-          "name": "instance_state_previous_release_importer_release_digest_fk",
+        "instance_state_previous_release_fkey": {
+          "name": "instance_state_previous_release_fkey",
           "tableFrom": "instance_state",
           "tableTo": "importer_release",
           "schemaTo": "conditions",
@@ -845,8 +876,8 @@
           "method": "btree",
           "with": {}
         },
-        "instance_decision_committed_idx": {
-          "name": "instance_decision_committed_idx",
+        "instance_decision_committed_key": {
+          "name": "instance_decision_committed_key",
           "columns": [
             {
               "expression": "preview",
@@ -993,8 +1024,8 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "release_preflight_answer_preflight_release_preflight_id_fk": {
-          "name": "release_preflight_answer_preflight_release_preflight_id_fk",
+        "release_preflight_answer_preflight_fkey": {
+          "name": "release_preflight_answer_preflight_fkey",
           "tableFrom": "release_preflight_answer",
           "tableTo": "release_preflight",
           "schemaTo": "conditions",
@@ -4807,8 +4838,8 @@
         }
       },
       "foreignKeys": {
-        "importer_release_digest_release_content_digest_fk": {
-          "name": "importer_release_digest_release_content_digest_fk",
+        "importer_release_digest_fkey": {
+          "name": "importer_release_digest_fkey",
           "tableFrom": "importer_release",
           "tableTo": "release_content",
           "schemaTo": "conditions",
@@ -4872,8 +4903,8 @@
         }
       },
       "foreignKeys": {
-        "importer_release_content_release_importer_release_digest_fk": {
-          "name": "importer_release_content_release_importer_release_digest_fk",
+        "importer_release_content_release_fkey": {
+          "name": "importer_release_content_release_fkey",
           "tableFrom": "importer_release_content",
           "tableTo": "importer_release",
           "schemaTo": "conditions",
@@ -4886,8 +4917,8 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "importer_release_content_digest_release_content_digest_fk": {
-          "name": "importer_release_content_digest_release_content_digest_fk",
+        "importer_release_content_digest_fkey": {
+          "name": "importer_release_content_digest_fkey",
           "tableFrom": "importer_release_content",
           "tableTo": "release_content",
           "schemaTo": "conditions",

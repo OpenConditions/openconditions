@@ -1277,9 +1277,9 @@ CREATE TABLE "conditions"."source_approval" (
 	CONSTRAINT "source_approval_execution_check" CHECK (review IS NULL OR (execution IS NOT NULL AND schedule IS NOT NULL))
 );
 --> statement-breakpoint
-ALTER TABLE "conditions"."instance_state" ADD CONSTRAINT "instance_state_release_importer_release_digest_fk" FOREIGN KEY ("release") REFERENCES "conditions"."importer_release"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."instance_state" ADD CONSTRAINT "instance_state_previous_release_importer_release_digest_fk" FOREIGN KEY ("previous_release") REFERENCES "conditions"."importer_release"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."release_preflight_answer" ADD CONSTRAINT "release_preflight_answer_preflight_release_preflight_id_fk" FOREIGN KEY ("preflight") REFERENCES "conditions"."release_preflight"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."instance_state" ADD CONSTRAINT "instance_state_release_fkey" FOREIGN KEY ("release") REFERENCES "conditions"."importer_release"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."instance_state" ADD CONSTRAINT "instance_state_previous_release_fkey" FOREIGN KEY ("previous_release") REFERENCES "conditions"."importer_release"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."release_preflight_answer" ADD CONSTRAINT "release_preflight_answer_preflight_fkey" FOREIGN KEY ("preflight") REFERENCES "conditions"."release_preflight"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_evidence" ADD CONSTRAINT "report_evidence_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."report_refusal" ADD CONSTRAINT "report_refusal_actor_key_id_fkey" FOREIGN KEY ("actor_key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."sub_claim" ADD CONSTRAINT "sub_claim_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -1290,17 +1290,19 @@ ALTER TABLE "conditions"."feature_revision" ADD CONSTRAINT "feature_revision_fea
 ALTER TABLE "conditions"."offer_revision" ADD CONSTRAINT "offer_revision_offer_id_fkey" FOREIGN KEY ("offer_id") REFERENCES "conditions"."offer"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."situation_effect" ADD CONSTRAINT "situation_effect_situation_id_fkey" FOREIGN KEY ("situation_id") REFERENCES "conditions"."situation"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."situation_revision" ADD CONSTRAINT "situation_revision_situation_id_fkey" FOREIGN KEY ("situation_id") REFERENCES "conditions"."situation"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."importer_release" ADD CONSTRAINT "importer_release_digest_release_content_digest_fk" FOREIGN KEY ("digest") REFERENCES "conditions"."release_content"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."importer_release_content" ADD CONSTRAINT "importer_release_content_release_importer_release_digest_fk" FOREIGN KEY ("release") REFERENCES "conditions"."importer_release"("digest") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."importer_release_content" ADD CONSTRAINT "importer_release_content_digest_release_content_digest_fk" FOREIGN KEY ("digest") REFERENCES "conditions"."release_content"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."importer_release" ADD CONSTRAINT "importer_release_digest_fkey" FOREIGN KEY ("digest") REFERENCES "conditions"."release_content"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."importer_release_content" ADD CONSTRAINT "importer_release_content_release_fkey" FOREIGN KEY ("release") REFERENCES "conditions"."importer_release"("digest") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conditions"."importer_release_content" ADD CONSTRAINT "importer_release_content_digest_fkey" FOREIGN KEY ("digest") REFERENCES "conditions"."release_content"("digest") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."token_quota" ADD CONSTRAINT "token_quota_key_id_fkey" FOREIGN KEY ("key_id") REFERENCES "conditions"."reporter"("key_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."travel_time_binding" ADD CONSTRAINT "travel_time_binding_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "dispatch_reservation_source_id_clear_at_idx" ON "conditions"."dispatch_reservation" USING btree ("source_id","clear_at");--> statement-breakpoint
+CREATE INDEX "instance_state_release_idx" ON "conditions"."instance_state" USING btree ("release");--> statement-breakpoint
+CREATE INDEX "instance_state_previous_release_idx" ON "conditions"."instance_state" USING btree ("previous_release");--> statement-breakpoint
 CREATE INDEX "binding_queue_next_attempt_at_idx" ON "conditions"."binding_queue" USING btree ("next_attempt_at");--> statement-breakpoint
 CREATE INDEX "record_binding_status_idx" ON "conditions"."record_binding" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "record_segment_segment_id_idx" ON "conditions"."record_segment" USING btree ("segment_id");--> statement-breakpoint
 CREATE INDEX "instance_decision_at_idx" ON "conditions"."instance_decision" USING btree ("at");--> statement-breakpoint
-CREATE UNIQUE INDEX "instance_decision_committed_idx" ON "conditions"."instance_decision" USING btree ("preview") WHERE "conditions"."instance_decision"."outcome" = 'committed';--> statement-breakpoint
+CREATE UNIQUE INDEX "instance_decision_committed_key" ON "conditions"."instance_decision" USING btree ("preview") WHERE "conditions"."instance_decision"."outcome" = 'committed';--> statement-breakpoint
 CREATE INDEX "report_evidence_record_class_record_id_occurred_at_idx" ON "conditions"."report_evidence" USING btree ("record_class","record_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "report_evidence_actor_key_id_occurred_at_idx" ON "conditions"."report_evidence" USING btree ("actor_key_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "report_evidence_merged_idx" ON "conditions"."report_evidence" USING btree (("details" ->> 'merged')) WHERE "conditions"."report_evidence"."details" ? 'merged';--> statement-breakpoint

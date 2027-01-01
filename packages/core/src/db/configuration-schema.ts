@@ -4,6 +4,7 @@ import {
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   jsonb,
   primaryKey,
@@ -67,7 +68,7 @@ export const instanceDecision = conditionsSchema.table(
   },
   (t) => [
     index("instance_decision_at_idx").on(t.at),
-    uniqueIndex("instance_decision_committed_idx")
+    uniqueIndex("instance_decision_committed_key")
       .on(t.preview)
       .where(sql`${t.outcome} = 'committed'`),
     check("instance_decision_outcome_check", sql.raw(enumCheckSql("outcome", DECISION_OUTCOMES))),
@@ -92,9 +93,7 @@ export const releasePreflight = conditionsSchema.table("release_preflight", {
 export const releasePreflightAnswer = conditionsSchema.table(
   "release_preflight_answer",
   {
-    preflight: text("preflight")
-      .notNull()
-      .references(() => releasePreflight.id, { onDelete: "cascade" }),
+    preflight: text("preflight").notNull(),
     role: text("role").notNull(),
     incarnation: bigint("incarnation", { mode: "number" }).notNull(),
     /** Why it cannot run the release; null when it can. */
@@ -102,6 +101,11 @@ export const releasePreflightAnswer = conditionsSchema.table(
     answeredAt: tstz("answered_at").notNull().defaultNow(),
   },
   (t) => [
+    foreignKey({
+      name: "release_preflight_answer_preflight_fkey",
+      columns: [t.preflight],
+      foreignColumns: [releasePreflight.id],
+    }).onDelete("cascade"),
     primaryKey({
       name: "release_preflight_answer_pkey",
       columns: [t.preflight, t.role, t.incarnation],

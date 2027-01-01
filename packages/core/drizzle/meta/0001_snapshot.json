@@ -1,6 +1,6 @@
 {
-  "id": "b83808bc-3234-4b05-9973-063339f60b9b",
-  "prevId": "cd240a6e-13b6-4fc8-8d00-51277126717f",
+  "id": "c7ceb2a9-8647-488d-b4cd-30c10f5d20ff",
+  "prevId": "68347319-24bc-4216-9482-ba056eaab4d7",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -276,10 +276,41 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "instance_state_release_idx": {
+          "name": "instance_state_release_idx",
+          "columns": [
+            {
+              "expression": "release",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
+        "instance_state_previous_release_idx": {
+          "name": "instance_state_previous_release_idx",
+          "columns": [
+            {
+              "expression": "previous_release",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {
-        "instance_state_release_importer_release_digest_fk": {
-          "name": "instance_state_release_importer_release_digest_fk",
+        "instance_state_release_fkey": {
+          "name": "instance_state_release_fkey",
           "tableFrom": "instance_state",
           "columnsFrom": [
             "release"
@@ -292,8 +323,8 @@
           "onUpdate": "no action",
           "onDelete": "no action"
         },
-        "instance_state_previous_release_importer_release_digest_fk": {
-          "name": "instance_state_previous_release_importer_release_digest_fk",
+        "instance_state_previous_release_fkey": {
+          "name": "instance_state_previous_release_fkey",
           "tableFrom": "instance_state",
           "columnsFrom": [
             "previous_release"
@@ -845,8 +876,8 @@
           "method": "btree",
           "concurrently": false
         },
-        "instance_decision_committed_idx": {
-          "name": "instance_decision_committed_idx",
+        "instance_decision_committed_key": {
+          "name": "instance_decision_committed_key",
           "columns": [
             {
               "expression": "preview",
@@ -993,8 +1024,8 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "release_preflight_answer_preflight_release_preflight_id_fk": {
-          "name": "release_preflight_answer_preflight_release_preflight_id_fk",
+        "release_preflight_answer_preflight_fkey": {
+          "name": "release_preflight_answer_preflight_fkey",
           "tableFrom": "release_preflight_answer",
           "columnsFrom": [
             "preflight"
@@ -4807,8 +4838,8 @@
         }
       },
       "foreignKeys": {
-        "importer_release_digest_release_content_digest_fk": {
-          "name": "importer_release_digest_release_content_digest_fk",
+        "importer_release_digest_fkey": {
+          "name": "importer_release_digest_fkey",
           "tableFrom": "importer_release",
           "columnsFrom": [
             "digest"
@@ -4872,8 +4903,8 @@
         }
       },
       "foreignKeys": {
-        "importer_release_content_release_importer_release_digest_fk": {
-          "name": "importer_release_content_release_importer_release_digest_fk",
+        "importer_release_content_release_fkey": {
+          "name": "importer_release_content_release_fkey",
           "tableFrom": "importer_release_content",
           "columnsFrom": [
             "release"
@@ -4886,8 +4917,8 @@
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
-        "importer_release_content_digest_release_content_digest_fk": {
-          "name": "importer_release_content_digest_release_content_digest_fk",
+        "importer_release_content_digest_fkey": {
+          "name": "importer_release_content_digest_fkey",
           "tableFrom": "importer_release_content",
           "columnsFrom": [
             "digest"
