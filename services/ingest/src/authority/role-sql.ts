@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 import { knownCommit } from "./known-commit.js";
 import type { WorkAuthority } from "./lease.js";
-import { guardRole } from "./permit.js";
+import { guardEffects, guardRole, type WorkPermit } from "./permit.js";
 import { WorkSuperseded } from "./superseded.js";
 
 /** What a transaction sees of the lease it read at its start, however long ago, for as long as it lasts. */
@@ -19,6 +19,7 @@ const ONE_SNAPSHOT = /\b(repeatable read|serializable)\b/i;
 export function underRole(
   sql: postgres.Sql,
   authority: Pick<WorkAuthority, "owner" | "assured" | "store">,
+  permit?: WorkPermit,
 ): postgres.Sql {
   type Run = (tx: postgres.TransactionSql) => unknown;
   const begin = async (...args: [Run] | [string, Run]) => {
@@ -32,6 +33,7 @@ export function underRole(
     const write = async (tx: postgres.TransactionSql) => {
       const result = await run(tx);
       await guardRole(tx, authority.owner, ONE_SNAPSHOT.test(options) ? authority.store : tx);
+      if (permit) await guardEffects(tx, permit);
       // Lost by this process's own clock, it stays lost whatever the database's says later.
       if (!authority.assured) throw inDoubt();
       return result;

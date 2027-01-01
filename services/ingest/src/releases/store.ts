@@ -270,6 +270,8 @@ export async function collectReleases(
        AND NOT EXISTS (SELECT 1 FROM conditions.ingest_role_lease l
                         WHERE l.release = r.digest AND l.released_at IS NULL
                           AND l.expires_at > clock_timestamp())
+       AND NOT EXISTS (SELECT 1 FROM conditions.source_poll_attempt a
+                        WHERE a.outcome = 'running' AND r.digest = ANY(a.release_dependencies))
        AND NOT EXISTS (SELECT 1 FROM conditions.release_preflight p
                         WHERE p.release = r.digest AND p.expires_at > clock_timestamp())`;
   const contents = await tx`

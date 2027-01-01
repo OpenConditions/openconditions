@@ -27,13 +27,13 @@ import type { CredentialGap } from "../credentials/source.js";
 import { domainOf, factsOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
 import { slotMismatch } from "../importers/registry.js";
+import { partsOf } from "../releases/dependencies.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
 import {
   type Basis,
   type InstanceContext,
   type KeptState,
-  partsOf,
   type ReleaseView,
   selectUnder,
 } from "./basis.js";

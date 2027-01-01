@@ -550,13 +550,18 @@ export function startScheduler(
   const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
     for (const feed of plan.baseline) {
       if (feed.format !== "fintraffic-tms" || plan.unprovided?.has(feed.id)) continue;
-      const native = await runJob(jobDeps, { feed }, ({ fetch, commit }) =>
-        updateFintrafficNativeBaselines(maintenanceSql, feed, {
-          fetch,
-          commit,
-          now: () => new Date(),
-          batchCap: 200,
-        }),
+      const readers = importers;
+      const native = await runJob(
+        { ...jobDeps, importers: readers },
+        { feed },
+        ({ fetch, commit }) =>
+          updateFintrafficNativeBaselines(maintenanceSql, feed, {
+            ...(readers ? { importers: readers } : {}),
+            fetch,
+            commit,
+            now: () => new Date(),
+            batchCap: 200,
+          }),
       );
       if (native)
         coreLog.info(`[scheduler] fintraffic native baselines: ${native.updated} updated`);
@@ -568,14 +573,19 @@ export function startScheduler(
     // this only runs after both, so it never clobbers a better method). Off
     // unless the operator turned it on: the plan then names the sources.
     if (plan.maxspeedSources.length === 0) return;
-    const osm = await runJob(jobDeps, { name: "@osm-maxspeed" }, ({ fetch, commit }) =>
-      resolveOsmMaxspeed(maintenanceSql, plan.maxspeedSources, {
-        fetch,
-        commit,
-        now: () => new Date().toISOString(),
-        batchCap: 200,
-        overpassUrl: overpassUrls(),
-      }),
+    const readers = importers;
+    const osm = await runJob(
+      { ...jobDeps, importers: readers },
+      { name: "@osm-maxspeed" },
+      ({ fetch, commit }) =>
+        resolveOsmMaxspeed(maintenanceSql, plan.maxspeedSources, {
+          ...(readers ? { importers: readers } : {}),
+          fetch,
+          commit,
+          now: () => new Date().toISOString(),
+          batchCap: 200,
+          overpassUrl: overpassUrls(),
+        }),
     );
     if (osm) coreLog.info(`[scheduler] osm-maxspeed fallback: ${osm.updated} baseline(s)`);
   });
@@ -642,13 +652,18 @@ export function startScheduler(
   if (segmentCron) {
     const segmentJob: Cron = schedulerJob(segmentCron, "segment rebuild", async () => {
       if (!(await hasRoom("segment rebuild", segmentJob, "rebuild"))) return;
-      const counts = await runJob(jobDeps, { name: "@road-graph" }, ({ fetch, gate }) =>
-        runSegmentRebuild(maintenanceSql, {
-          fetch,
-          gate,
-          now: () => new Date().toISOString(),
-          overpassUrl: overpassUrls(),
-        }),
+      const readers = importers;
+      const counts = await runJob(
+        { ...jobDeps, importers: readers },
+        { name: "@road-graph" },
+        ({ fetch, gate, permit }) =>
+          runSegmentRebuild(underRole(maintenancePool, authority, permit), {
+            ...(readers ? { importers: readers } : {}),
+            fetch,
+            gate,
+            now: () => new Date().toISOString(),
+            overpassUrl: overpassUrls(),
+          }),
       );
       if (!counts) return;
       coreLog.info(

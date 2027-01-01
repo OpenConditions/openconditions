@@ -7,9 +7,11 @@ import {
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import { CommitUnknown, knownCommit } from "../authority/known-commit.js";
 import type { Bundle } from "../releases/bundle.js";
+import { stopWithdrawn } from "../releases/dependencies.js";
 import { assertContent, HOST_SUPPORT, type Release, sha256 } from "../releases/release.js";
 import {
   heldReleases,
+  readWithdrawals,
   storedTrust,
   storeRelease,
   storeTrust,
@@ -25,7 +27,7 @@ import {
   verifyStoredTrust,
   verifyTrust,
 } from "../releases/trust.js";
-import { type InstanceContext, readBasis, withdrawnFrom } from "./basis.js";
+import type { InstanceContext } from "./basis.js";
 import { type Actor, type Decision, findRequest, recordDecision } from "./decisions.js";
 
 /** What a bundle brought. */
@@ -243,33 +245,19 @@ async function takeDecision(
   summary: Intake,
   staging: boolean,
 ): Promise<{ intake: Intake; opened?: Decision } | { replay: Intake } | undefined> {
-  // Read before the lock: which feeds rest on what follows from the installed release alone.
-  const basis = await readBasis(ctx);
   return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const replay = await previousIntake(tx, who);
     if (replay) return { replay };
     const stored = await storedTrust(tx);
-    if (revision !== basis.revision.revision || !isSameTrust(stored, known)) return undefined;
+    if (!isSameTrust(stored, known)) return undefined;
     const gone = listedReleases(stored).filter(
       ({ sequence, digest }) => decision.releases.get(sequence)?.digest !== digest,
     );
     await storeTrust(tx, decision.metadata);
     const withdrawn = await storeWithdrawals(tx, decision.withdrawn);
-    if (withdrawn.length + gone.length === 0) return { intake: summary };
-    const rests = basis.installed
-      ? withdrawnFrom(basis.installed, new Map(withdrawn.map((digest) => [digest, ""]))).feed
-      : () => false;
-    const ids = (basis.installed?.catalog.feeds ?? []).filter(rests).map(({ id }) => id);
-    const rows = await tx<{ source_id: string }[]>`
-      SELECT source_id FROM conditions.source_approval
-       WHERE review IS NOT NULL AND blocked IS DISTINCT FROM 'withdrawn'
-         AND source_id = ANY(${ids}::text[]) ORDER BY source_id FOR UPDATE`;
-    const blocked = rows.map(({ source_id }) => source_id);
-    await tx`
-      UPDATE conditions.source_approval SET blocked = 'withdrawn', generation = generation + 1,
-        updated_at = now()
-       WHERE source_id = ANY(${blocked}::text[])`;
+    const { blocked, ended } = await stopWithdrawn(tx, await readWithdrawals(tx));
+    if (withdrawn.length + gone.length + blocked.length + ended === 0) return { intake: summary };
     const advanced = await advanceInstanceRevision(tx);
     const opened = await recordDecision(tx, {
       actor: `publisher:${decision.publisher}`,

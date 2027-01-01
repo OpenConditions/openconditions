@@ -15,6 +15,7 @@ import {
   writeApprovals,
 } from "../acquisition/stored.js";
 import { knownCommit } from "../authority/known-commit.js";
+import { dependenciesOf } from "../releases/dependencies.js";
 import { storedTrust, storeRelease } from "../releases/store.js";
 import { decisionExpiry, readTrustRoot, verifiedOffers } from "../releases/trust.js";
 import { catalogueSources } from "../sources.js";
@@ -200,6 +201,7 @@ export async function commitPrepared(
 ): Promise<Decision | undefined> {
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
+  const dependencies = dependenciesOf(target);
   const guard = await publisherGuard(ctx.env, basis, prepared);
   return knownCommit(ctx.sql, async (tx) => {
     await holdBasis(tx, basis, owners);
@@ -209,6 +211,10 @@ export async function commitPrepared(
     if (replaced || basis.held.every(({ digest }) => digest !== release.digest)) {
       await storeRelease(tx, ctx.secretsKey, release, release.voucher, false);
     }
+    await tx`
+      UPDATE conditions.importer_release SET dependencies = d.parts
+        FROM (SELECT ${tx.json(dependencies)}::jsonb AS parts) d
+       WHERE digest = ${release.digest} AND dependencies IS DISTINCT FROM d.parts`;
     const approvals = movedApprovals(stored, next);
     const policies = movedPolicies(stored, next);
     await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);

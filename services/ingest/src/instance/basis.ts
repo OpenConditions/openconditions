@@ -4,11 +4,10 @@ import {
   readRecovery,
   type SecretsKey,
 } from "@openconditions/core/server";
-import { releaseContents, UnsupportedRelease } from "@openconditions/importer-contract";
+import { UnsupportedRelease } from "@openconditions/importer-contract";
 import {
   type Catalog,
   type CatalogFeed,
-  catalogResolverFor,
   InvalidCatalog,
   type LocalFeed,
 } from "@openconditions/ingest-framework";
@@ -18,9 +17,9 @@ import { familyImporters, type RequestedFeed, selectionOf } from "../acquisition
 import { readState, type StoredState } from "../acquisition/stored.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
 import { type HeldCredentials, readHeld } from "../credentials/source.js";
-import { domainOf, slotOf } from "../domains.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { releaseCatalog } from "../releases/catalog.js";
+import { dependenciesOf } from "../releases/dependencies.js";
 import type { Release, ReleaseVoucher } from "../releases/release.js";
 import {
   type ExecutionCache,
@@ -223,63 +222,18 @@ export interface Withdrawn {
   feed: (feed: CatalogFeed) => boolean;
 }
 
-/** The feed whose registry lists a child, as the catalogue has it; the feed itself for any other. */
-const listedBy = ({ sources, disabled }: Catalog, feed: CatalogFeed): CatalogFeed =>
-  [...sources, ...disabled].find(({ id }) => id === feed.parentSourceId) ?? feed;
-
-/** Everything of a release one feed is made of: the readers' families and the files, by path. */
-export function partsOf(
-  catalog: Catalog,
-  feed: CatalogFeed,
-): { families: string[]; files: string[] } {
-  const listing = listedBy(catalog, feed);
-  const registry =
-    listing.catalog && catalogResolverFor(listing, domainOf(listing).resolvers ?? []);
-  return {
-    families: [
-      `${feed.domain}/${slotOf(feed).family}`,
-      ...(registry ? [`${listing.domain}/${registry.family}`] : []),
-    ],
-    files: [
-      `feeds/${listing.domain}/${listing.region}.jsonc`,
-      ...(registry ? [`snapshots/${registry.id}.json`] : []),
-    ],
-  };
-}
-
-/**
- * What of a release is out since its publisher took a digest back: the release
- * itself, an importer, or a file. A file that no feed is known to rest on may
- * be part of any of them, as the shared credentials and settings are, and takes the
- * whole release with it. An importer is refused wherever it is run, whether or
- * not it is a feed's ({@link ImporterRunner.refuse}).
- */
+/** The same dependencies decide adoption and withdrawal, including when a CLI cannot open the catalogue. */
 export function withdrawnFrom(
-  { release: { manifest, digest }, catalog }: ReleaseView,
+  view: ReleaseView,
   withdrawals: ReadonlyMap<string, string>,
 ): Withdrawn {
-  const taken = releaseContents({ artifacts: [], files: manifest.files }).filter((file) =>
-    withdrawals.has(file.digest),
-  );
-  const families = new Set(
-    manifest.artifacts.filter((a) => withdrawals.has(a.digest)).map(({ family }) => family),
-  );
-  const whole = { whole: true, feed: () => true };
-  if (withdrawals.has(digest)) return whole;
-  if (taken.length + families.size === 0) return { whole: false, feed: () => false };
-  const files = new Set(taken.map(({ path }) => path));
-  const every = [...catalog.sources, ...catalog.feeds, ...catalog.disabled];
-  const known = new Set(every.flatMap((feed) => partsOf(catalog, feed).files));
-  if (taken.some(({ path }) => !known.has(path))) return whole;
+  if (!withdrawals.size) return { whole: false, feed: () => false };
+  const dependencies = dependenciesOf(view);
+  const whole = dependencies.shared.some((digest) => withdrawals.has(digest));
   return {
-    whole: false,
-    feed: (feed) => {
-      const parts = partsOf(catalog, feed);
-      return (
-        parts.families.some((family) => families.has(family)) ||
-        parts.files.some((file) => files.has(file))
-      );
-    },
+    whole,
+    feed: ({ id }) =>
+      whole || !!dependencies.consumers[id]?.some((digest) => withdrawals.has(digest)),
   };
 }
 

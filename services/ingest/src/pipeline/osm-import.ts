@@ -201,6 +201,7 @@ export function overpassSource(
 }
 
 export interface PbfExtractSourceDeps {
+  importers?: ImporterRunner;
   /** Test seam: download an artifact to a temp file. Production uses `downloadLargeArtifact`. */
   download?: (url: string) => Promise<{ path: string; dir: string }>;
   /** Test seam: run the osmium pipeline on a downloaded pbf. Production uses `pbfToWays`. */
@@ -240,6 +241,7 @@ export function pbfExtractSource(deps: PbfExtractSourceDeps = {}): OsmWaySource 
               ? await extract(dl.path, region.bbox, dl.dir)
               : await pbfToWays(dl.path, region.bbox, dl.dir, {
                   highwayClasses: region.highwayClasses,
+                  ...(deps.importers ? { importers: deps.importers } : {}),
                 });
           deps.logger?.info?.(
             `[ingest] pbf-extract: ${region.id} ${url} → ${extracted.length} ways`,
