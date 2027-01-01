@@ -15,7 +15,10 @@ interface At {
 
 const PROTOCOL = "0.4";
 const WEEK_MS = 7 * 86_400_000;
-/** History goes by the instant each change was journalled, however often its grant is renewed. */
+/**
+ * History goes by the instant each change was journalled, however often its
+ * grant is renewed. The period is the one in docs/federation-onboarding.md.
+ */
 const HISTORY_MS = 37 * 86_400_000;
 /** Every instance has a source of this name, so its records are named after the instance. */
 const CROWD = "crowd";
