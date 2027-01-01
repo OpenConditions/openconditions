@@ -102,8 +102,24 @@ export async function applySourcePolicies(
      FROM jsonb_to_recordset(${tx.json(rows as never)})
        AS c(id text, policy jsonb, reason text, changed boolean, copies boolean)
     WHERE s.id = c.id`;
-  const copied = new Set(before.filter((r) => !r.withheld.includes("copy")).map((r) => r.id));
-  if ([...transitions].some(([id, step]) => step.tightened && copied.has(id))) {
+  const withdrawals = before.flatMap(({ id, withheld }) => {
+    const step = transitions.get(id);
+    if (!step?.tightened || withheld.includes("copy")) return [];
+    const after = withheldExits(step.policy);
+    if (after.includes("copy")) return [{ id, target: "source" }];
+    return after.includes("share_derived") && !withheld.includes("share_derived")
+      ? [{ id, target: "derived" }]
+      : [];
+  });
+  if (withdrawals.length > 0) {
+    await tx`
+      INSERT INTO conditions.archive_withdrawal (namespace, target)
+      SELECT id, target FROM jsonb_to_recordset(${tx.json(withdrawals)}) AS w(id text, target text)
+      ON CONFLICT (namespace, target) DO UPDATE SET generation = excluded.generation`;
+  }
+  if (
+    before.some(({ id, withheld }) => !withheld.includes("copy") && transitions.get(id)?.tightened)
+  ) {
     await tx`DELETE FROM conditions.archive_file`;
   }
   // What an operator runs on a source has no approval that could end with the use.

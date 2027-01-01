@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRecordArchive } from "@openconditions/publishers";
-import { eraseRecord } from "@openconditions/storage";
+import { eraseRecord, liftRecord } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -53,7 +53,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.archive_erasure, conditions.archive_file,
+  await sql`TRUNCATE conditions.situation, conditions.archive_withdrawal, conditions.archive_erasure, conditions.archive_file,
     conditions.federation_tombstone, conditions.instance_state CASCADE`;
   dir = await mkdtemp(join(tmpdir(), "oc-archive-withdrawal-"));
   onTestFinished(() => {
@@ -113,6 +113,62 @@ async function expectFreed(): Promise<void> {
 }
 
 describe("an erasure and the archive files kept from earlier nights", () => {
+  it("removes old generations after lift, including restored dated hard links, while retaining a later poll", async () => {
+    await night("2026-09-07");
+    const dated = join(dir, "archive-situation-2026-09-07.parquet");
+    const saved = join(dir, "backup");
+    await link(dated, saved);
+    await erase();
+    await liftRecord(sql, ERASED);
+    await pruneWithdrawnArchives(sql, dir);
+    expect(await situations()).toEqual({
+      "archive-situation-2026-09-07.parquet": [KEPT],
+      "archive-situation.parquet": [KEPT],
+    });
+    await writeSituations(sql, SOURCE, [situationDraft("erased")], "2026-09-09T01:00:00Z");
+    await night("2026-09-09");
+    await rm(dated);
+    await link(saved, dated);
+    const alias = join(dir, "archive-situation-2026-09-08.parquet");
+    await link(saved, alias);
+    await pruneWithdrawnArchives(sql, dir);
+    const ids = async (path: string) => {
+      const ids: string[] = [];
+      for await (const page of readRecordArchive(path)) {
+        ids.push(...page.map((record) => record["id"] as string));
+      }
+      return ids;
+    };
+    expect(await ids(dated)).toEqual([KEPT]);
+    expect(await ids(alias)).toEqual([KEPT]);
+    expect(await ids(join(dir, "archive-situation.parquet"))).toEqual([ERASED]);
+    expect(
+      await sql`SELECT file_name FROM conditions.archive_file WHERE record_class = 'situation'`,
+    ).toEqual([{ file_name: "archive-situation-2026-09-09.parquet" }]);
+  });
+
+  it("withholds an interrupted rewrite even if the lift commits during the pass", async () => {
+    await night("2026-09-07");
+    await night("2026-09-08");
+    await erase();
+    let lifted = false;
+    disk.naming = async () => {
+      if (!lifted) lifted = await liftRecord(sql, ERASED);
+    };
+    onTestFinished(() => {
+      disk.naming = async () => {};
+    });
+    disk.changesLeft = 1;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await pruneWithdrawnArchives(sql, dir).catch(() => {});
+    errors.mockRestore();
+    disk.changesLeft = Number.POSITIVE_INFINITY;
+    expect(lifted).toBe(true);
+    expect(await sql`SELECT 1 FROM conditions.archive_file`).toHaveLength(0);
+    await pruneWithdrawnArchives(sql, dir);
+    await expectFreed();
+  });
+
   it("withdraws the listing with the erasure itself", async () => {
     await night("2026-09-07");
     expect(await sql`SELECT 1 FROM conditions.archive_file`).toHaveLength(4);
@@ -123,7 +179,7 @@ describe("an erasure and the archive files kept from earlier nights", () => {
   it("is repaired by the next run wherever one was cut short, and not acknowledged before", async () => {
     const cutShort = async (after: number) => {
       disk.changesLeft = Number.POSITIVE_INFINITY;
-      await sql`TRUNCATE conditions.archive_erasure, conditions.federation_tombstone, conditions.situation CASCADE`;
+      await sql`TRUNCATE conditions.archive_withdrawal, conditions.archive_erasure, conditions.federation_tombstone, conditions.situation CASCADE`;
       await rm(dir, { recursive: true, force: true });
       const words = (text: string) => ({ headline: [{ lang: "de", text }] });
       await writeSituations(sql, SOURCE, [
