@@ -349,7 +349,7 @@ export interface StoredItems {
     position: number;
     version: number;
     expires_at: unknown;
-    valid_until: unknown;
+    ends_at: unknown;
     previous: number | null;
     previous_expiry: string | null;
     compatible: boolean;
@@ -420,7 +420,10 @@ export async function storeItems(
         position: item.at,
         version: item.version,
         expires_at: item.row["expires_at"],
-        valid_until: item.row["valid_until"] ?? null,
+        ends_at:
+          cls === "observation"
+            ? item.row["valid_until"]
+            : orNull(get(item.record, "validity", "end")),
         previous: row?.epoch === from.epoch ? row.version : null,
         previous_expiry: row?.expiry ?? null,
         compatible: row?.epoch === from.epoch && sameBody(item, row),

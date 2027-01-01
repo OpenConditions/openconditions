@@ -588,6 +588,58 @@ describe("time", () => {
     expect(await sameAs("observation", FLOW, { properties: ["traffic.speed"] })).toBe(1);
   });
 
+  it("keeps a reading's validity hard without requiring its siblings to renew by that time", async () => {
+    const until = "2026-10-01T10:01:30.000Z";
+    const expiresAt = "2026-10-01T10:03:00.000Z";
+    const freshness = { fetchedAt: START, expiresAt };
+    await poll(a, FLOW, START, {
+      observations: [
+        { ...speed("brief", 40, START), freshness, validUntil: until },
+        { ...speed("lasting", 50, START), freshness, validUntil: "2026-10-01T10:05:00.000Z" },
+      ],
+    });
+    exchange.receiver.scheduled = true;
+    await exchange.ask([speeds()]);
+    await exchange.walk(FLOW);
+    expect((await exchange.grant(FLOW)).deadline_at).toEqual(new Date(expiresAt));
+    const readings = (at: string) =>
+      b.sql`SELECT value_num, expires_at FROM conditions.peer_readings(${at}) ORDER BY value_num`;
+    const lasting = { value_num: 50, expires_at: new Date(expiresAt) };
+    expect(await readings(START)).toEqual([
+      { value_num: 40, expires_at: new Date(until) },
+      lasting,
+    ]);
+    expect(await readings(until)).toEqual([lasting]);
+    expect(await readings(expiresAt)).toEqual([]);
+  });
+
+  it("stops scheduling renewal when the next expiry reaches the warning's stated end", async () => {
+    const end = "2026-10-01T10:03:30.000Z";
+    const warnings = (expiresAt: string) => [
+      closure("brief", START, {
+        validity: { status: "active", start: START, end },
+        expiresAt: expiresAt < end ? expiresAt : end,
+      }),
+      closure("lasting", START, { expiresAt }),
+    ];
+    const first = "2026-10-01T10:03:00.000Z";
+    const next = "2026-10-01T10:05:00.000Z";
+    exchange.receiver.scheduled = true;
+    await poll(a, EVENTS, START, { situations: warnings(first) });
+    await exchange.ask([closures()]);
+    await exchange.walk(EVENTS);
+    expect((await exchange.grant(EVENTS)).deadline_at).toEqual(new Date(first));
+    await poll(a, EVENTS, clock.advance(120), { situations: warnings(next) });
+    const renewed = await exchange.walk(EVENTS);
+    expect(renewed.written).toBe(0);
+    expect((await exchange.grant(EVENTS)).deadline_at).toEqual(new Date(next));
+    expect((await shown(b, "situation", clock.now)).size).toBe(2);
+    expect([...(await shown(b, "situation", end)).keys()]).toEqual([
+      `oc:situation:${EVENTS}:lasting`,
+    ]);
+    expect((await shown(b, "situation", next)).size).toBe(0);
+  });
+
   it("renews warnings without sending or writing one again, and lets them run out when the source is silent", async () => {
     const warnings = () => {
       const expiresAt = new Date(Date.parse(clock.now) + 180_000).toISOString();

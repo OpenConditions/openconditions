@@ -555,6 +555,7 @@ async function finishWalk(
                FROM conditions.peer_member m
               WHERE m.grant_ref=peer_grant.ref AND m.baseline=peer_grant.baseline
                 AND m.shared_version IS NOT NULL AND m.expires_at IS NOT NULL
+                AND (m.ends_at IS NULL OR m.expires_at < m.ends_at)
               ORDER BY m.expires_at LIMIT 1),
            received_version = ${state.received},
            missing = '{}', refused = 0, walked_at = ${state.receivedAt}, answered_at = ${state.receivedAt}
@@ -626,7 +627,7 @@ export async function joinMembers(
 ): Promise<void> {
   const params = [JSON.stringify(members), held.ref, cls, held.baseline] as never[];
   const wanted = `jsonb_to_recordset($1::text::jsonb) AS n(item bigint, position bigint, version bigint,
-    expires_at timestamptz, valid_until timestamptz, previous bigint, previous_expiry timestamptz, compatible boolean)`;
+    expires_at timestamptz, ends_at timestamptz, previous bigint, previous_expiry timestamptz, compatible boolean)`;
   // Only siblings that held the previous body at this exact position can
   // follow it. Their own proofs never lengthen on another grant's authority.
   if (members.some((m) => m.previous !== null && m.previous < m.version)) {
@@ -651,14 +652,15 @@ export async function joinMembers(
   );
   await tx.unsafe(
     `INSERT INTO conditions.peer_member AS held
-       (grant_ref, class, item, position, baseline, body_version, shared_version, expires_at)
+       (grant_ref, class, item, position, baseline, body_version, shared_version, expires_at, ends_at)
      SELECT $2, $3, n.item, n.position, $4, n.version,
             CASE WHEN n.previous IS NULL OR n.version >= n.previous THEN n.version
                  WHEN n.compatible AND EXISTS (
                    SELECT 1 FROM conditions.peer_member m
                     WHERE m.class = $3 AND m.item = n.item AND m.position = n.position
                       AND m.shared_version = n.previous) THEN n.previous END,
-            LEAST(n.valid_until, n.expires_at, CASE WHEN n.previous > n.version THEN n.previous_expiry END)
+            LEAST(CASE WHEN $3 = 'observation' THEN n.ends_at END, n.expires_at,
+                  CASE WHEN n.previous > n.version THEN n.previous_expiry END), n.ends_at
        FROM ${wanted}
       WHERE NOT EXISTS (
         SELECT 1 FROM conditions.peer_member m
@@ -667,7 +669,7 @@ export async function joinMembers(
      ON CONFLICT (grant_ref, class, item) DO UPDATE
        SET position = excluded.position, baseline = excluded.baseline,
            body_version = excluded.body_version, shared_version = excluded.shared_version,
-           renewed_version = NULL, expires_at = excluded.expires_at
+           renewed_version = NULL, expires_at = excluded.expires_at, ends_at = excluded.ends_at
        WHERE held.baseline <> excluded.baseline OR held.body_version <= excluded.body_version`,
     params,
   );

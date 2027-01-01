@@ -304,6 +304,8 @@ export const peerMember = conditionsSchema.table(
     sharedVersion: bigint("shared_version", { mode: "number" }),
     renewedVersion: bigint("renewed_version", { mode: "number" }),
     expiresAt: tstz("expires_at"),
+    /** A stated end survives a key renewal. Only earlier expiries need another poll. */
+    endsAt: tstz("ends_at"),
     baseline: integer("baseline").notNull(),
     class: text("class").notNull(),
   },
@@ -313,7 +315,8 @@ export const peerMember = conditionsSchema.table(
     index("peer_member_class_item_idx").on(t.class, t.item),
     index("peer_member_deadline_idx")
       .on(t.grantRef, t.baseline, t.expiresAt)
-      .where(sql`${t.sharedVersion} IS NOT NULL AND ${t.expiresAt} IS NOT NULL`),
+      .where(sql`${t.sharedVersion} IS NOT NULL AND ${t.expiresAt} IS NOT NULL
+        AND (${t.endsAt} IS NULL OR ${t.expiresAt} < ${t.endsAt})`),
     check("peer_member_class_check", sql.raw(enumCheckSql("class", RECORD_CLASSES))),
   ],
 );
