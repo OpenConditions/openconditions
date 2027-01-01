@@ -63,7 +63,8 @@ export async function replayRaw(
     throw new Error(`${feed.id}: no raw file of it is kept, so none is replayed`);
   // A revision is stamped with the writer's clock, as an attempt's start is;
   // `finished_at` is the database's. So the state a poll left is bounded by the
-  // next attempt's start, never by its own finish.
+  // next attempt's start, never by its own finish. A tick skipped while the poll
+  // still ran starts nothing.
   const attempts = await sql<
     {
       id: string;
@@ -77,7 +78,8 @@ export async function replayRaw(
     SELECT id, attempted_at, until, payload_hashes, replay, active_event_count FROM (
       SELECT id, attempted_at, purpose, published, payload_hashes, replay, active_event_count,
              lead(attempted_at) OVER (ORDER BY attempted_at, id) AS until
-        FROM conditions.source_poll_attempt WHERE source = ${feed.id}) a
+        FROM conditions.source_poll_attempt
+       WHERE source = ${feed.id} AND outcome <> 'skipped_overlap') a
      WHERE published AND purpose = 'poll'
        AND attempted_at >= ${opts.from} AND attempted_at <= ${opts.to ?? new Date()}
      ORDER BY attempted_at, id`;

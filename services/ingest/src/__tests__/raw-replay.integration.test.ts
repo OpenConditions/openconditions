@@ -60,6 +60,18 @@ describe("raw replay", () => {
     expect(poll!.same).toBeGreaterThan(100);
   });
 
+  it("compares a poll that outlasted its interval, over which the next ticks were skipped", async () => {
+    await sql`
+      INSERT INTO conditions.source_poll_attempt (source, attempted_at, finished_at, outcome, network_validated)
+      SELECT source, attempted_at + interval '1 millisecond', attempted_at + interval '1 millisecond',
+             'skipped_overlap', false
+        FROM conditions.source_poll_attempt WHERE source = ${ndw.id}`;
+    const { polls } = await replayRaw(sql, { feed: ndw, from: FROM, dir });
+    expect(polls).toHaveLength(1);
+    expect(polls[0]?.reason).toBeUndefined();
+    expect(polls[0]?.same).toBe(await live());
+  });
+
   it.each([
     ["au-nsw-rfs-alerts", "2026-11-07T17:13:00Z", 17],
     ["usgs-quakes", "2026-10-09T01:20:00Z", 5],
