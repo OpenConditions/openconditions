@@ -51,6 +51,8 @@ export interface SourceStatusUpdate {
   networkValidated?: boolean;
   /** False when the transport answered but the publisher's own clock did not move on; default true. */
   publicationFresh?: boolean;
+  /** A validated rolling bulletin restated every live record, still with partial scope. */
+  confirmedWindow?: boolean;
   publication?: PublicationFacts;
   skipped?: SkipCounts;
   durationMs?: number;
@@ -111,7 +113,8 @@ export async function upsertSourceStatus(
   // A partial answer proves only the individual updates it actually published.
   const complete =
     fresh &&
-    ["changed", "validated_unchanged", "complete_empty"].includes(outcome) &&
+    (["changed", "validated_unchanged", "complete_empty"].includes(outcome) ||
+      (outcome === "partial" && update.confirmedWindow && update.publication)) &&
     !update.publication?.rejected;
   const { publication } = update;
   const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;

@@ -4,6 +4,7 @@ import { readCapXml } from "@openconditions/hazards";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { buildRegistry } from "@openconditions/model";
 import { productionModules } from "@openconditions/model-registry";
+import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { expect, it, onTestFinished } from "vitest";
@@ -14,6 +15,7 @@ import { FeedStatusStore } from "../feed-status.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { checkWindow, openWindow } from "../pipeline/message-window.js";
 import { createRoleState } from "../pipeline/run.js";
+import { archiveReadiness } from "../setup/recovery.js";
 import { approveFeed, runSource, testAuthority } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
 import { testImporters } from "./helpers/importers.js";
@@ -103,7 +105,12 @@ it("publishes all independent current captured variants as partial scope with lo
     const { sql } = db;
     await sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}') ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
     const scheduled = { ...feed, requestLimits: undefined };
+    await syncSources(sql, [scheduled]);
     await approveFeed(sql, scheduled);
+    await sql`INSERT INTO conditions.instance_recovery
+      (origin, exported_at, exported_revision, restored_at, resumed_at)
+      VALUES ('database', now() - interval '1 day', 1, now(), now())`;
+    expect(await archiveReadiness(sql)).toBe("waiting");
     const statusStore = new FeedStatusStore();
     const job = scheduleFeed(scheduled, {
       sql,
@@ -157,6 +164,11 @@ it("publishes all independent current captured variants as partial scope with lo
       await db.sql`SELECT last_error,last_outcome FROM conditions.source_status WHERE source=${feed.id}`;
     expect(status[0]!.last_error).toContain("partial bulletin");
     expect(status[0]!.last_outcome).toBe("partial");
+    expect(await archiveReadiness(sql)).toBe("ready");
+    const acceptedWindow = () =>
+      sql`SELECT accepted_attempt_id FROM conditions.source_status WHERE source=${feed.id}`;
+    const firstWindow = await acceptedWindow();
+    expect(firstWindow[0]?.accepted_attempt_id).toBeTruthy();
     for (const m of messages) {
       const a = readCapXml(m.body, true);
       const r = rows.find((r) => r.id.endsWith(m.capture.sha256));
@@ -206,6 +218,8 @@ it("publishes all independent current captured variants as partial scope with lo
     parser = testImporters();
     const replay = await replayPoll(db, registry, feed, parser, fetch);
     expect(replay.error).toBeUndefined();
+    expect(await acceptedWindow()).not.toEqual(firstWindow);
+    expect(await archiveReadiness(sql)).toBe("ready");
     await expect(
       db.sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${feed.id}))`;
@@ -352,7 +366,12 @@ for (const order of [
         db.sql`SELECT measured_at FROM conditions.storage_qualification WHERE source_id=${feed.id} AND sample IS NOT NULL`;
       const beforeCancel = await qualification();
       expect(beforeCancel).toHaveLength(1);
+      const accepted = () =>
+        db.sql`SELECT accepted_attempt_id FROM conditions.source_status WHERE source=${feed.id}`;
+      const previous = await accepted();
+      expect(previous[0]?.accepted_attempt_id).toBeTruthy();
       expect((await tick()).error).toBeUndefined();
+      expect(await accepted()).toEqual(previous);
       expect(await qualification()).toEqual(beforeCancel);
       expect(await durable()).toHaveLength(3);
       expect(await rows()).toHaveLength(0);

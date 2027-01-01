@@ -496,8 +496,10 @@ export async function publishSituations(
     }
     if (input.clocks && summary.rejected.length > 0)
       throw new Error("a rejected record refuses the whole answer its clocks are of");
-    const [liveRow] = await tx<{ live: number }[]>`
-      SELECT count(*)::int AS live FROM conditions.situation
+    const [liveRow] = await tx<{ live: number; covered: boolean }[]>`
+      SELECT count(*)::int AS live,
+             ${window ? tx`count(*) FILTER (WHERE NOT (id = ANY(${ids}::text[]))) = 0` : tx`false`} AS covered
+        FROM conditions.situation
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
     const live = liveRow?.live ?? 0;
     if (session && live === 0 && outcome === "changed") outcome = "complete_empty";
@@ -512,7 +514,16 @@ export async function publishSituations(
                  AND NOT EXISTS (SELECT 1 FROM ${tx.unsafe(RAW_SOURCES)} s
                                   WHERE s.id = ${src.id} AND ${tx.unsafe(RAW_UNARCHIVED)})`;
     }
+    // A window can confirm every retained situation without proving national absence.
+    // A narrower answer must never renew records it did not cover.
+    const completeWindow =
+      !!window && !!bulletin && bulletin.withheld === 0 && !input.warning && !session?.partial;
     const terminal = await upsertSourceStatus(tx, src.id, {
+      confirmedWindow:
+        completeWindow &&
+        liveRow?.covered === true &&
+        input.statesConfirmed !== false &&
+        !input.incompleteAcquisition,
       freshnessWindowSec: src.freshnessWindowSec,
       outcome,
       attemptAt: input.poll.at,
@@ -541,9 +552,6 @@ export async function publishSituations(
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
-    // A checked bulletin can account for its entire window. It still cannot prove absence beyond it.
-    const completeWindow =
-      !!window && !!bulletin && bulletin.withheld === 0 && !input.warning && !session?.partial;
     await closePublication(tx, input, terminal, summary, completeWindow);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
