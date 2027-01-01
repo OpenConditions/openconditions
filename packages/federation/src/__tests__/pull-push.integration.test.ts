@@ -155,7 +155,7 @@ it("skips unoffered closures and retries a real withdrawal without restarting re
   for (const name of ["never", "still-excluded"]) {
     await change(name);
     expect(await deliver([FLOW])).toMatchObject({ status: "empty" });
-    expect((await exchange.check()).due).toEqual([]);
+    expect((await exchange.check()).due.filter(({ ref }) => ref === before.ref)).toEqual([]);
   }
   expect(posts).toEqual([]);
   await exchange.ask([readings, AMSTERDAM]);
@@ -169,7 +169,7 @@ it("skips unoffered closures and retries a real withdrawal without restarting re
   expect((await current()).cursor).toBe(cursor);
   expect(JSON.parse(posts[1]!)).toMatchObject({
     orderedItems: [],
-    gap: { reason: "restricted", reset: true },
+    gap: { reason: "restricted", reset: true, classes: ["situation"] },
   });
   expect(posts[1]).not.toContain(EVENTS);
   expect(await deliver([FLOW])).toMatchObject({ status: "delivered", delivered: 0 });

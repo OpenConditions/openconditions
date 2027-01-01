@@ -128,6 +128,15 @@ it("delivers and counts a signed withdrawal at the daily ceiling but holds a mix
   expect(refused.statusCode).toBe(200);
   expect(refused.json().results).toMatchObject([{ refused: "not_published", withdrawnThrough: 1 }]);
   expect(await bytes()).toBe(consumed + refused.rawPayload.byteLength);
+  const batch = await ask("nl-unknown", EVENTS);
+  expect(batch.statusCode).toBe(200);
+  expect(batch.json().results).toMatchObject([
+    { refused: "unknown_source" },
+    { refused: "not_published", withdrawnThrough: 1 },
+  ]);
+  expect(await bytes()).toBe(
+    consumed + refused.rawPayload.byteLength + batch.rawPayload.byteLength,
+  );
 });
 
 /** Lets the pull run as its service would for `sec` seconds, or until `done`. */
