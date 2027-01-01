@@ -1454,6 +1454,8 @@ CREATE TABLE "conditions"."travel_time_speed" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."oauth_grant" (
 	"grant_key" text PRIMARY KEY NOT NULL,
+	"version" uuid DEFAULT gen_random_uuid() NOT NULL,
+	"refresh_started_at" timestamp with time zone,
 	"refresh_token_ciphertext" "bytea" NOT NULL,
 	"refresh_token_iv" "bytea" NOT NULL,
 	"refresh_token_tag" "bytea" NOT NULL,

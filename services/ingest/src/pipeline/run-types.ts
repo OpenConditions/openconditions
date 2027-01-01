@@ -156,7 +156,9 @@ export interface RunDeps {
   credentialSource?: CredentialSource;
   /** Cancels an acquisition of hours during scheduler shutdown. */
   signal?: AbortSignal;
-  /** The process's OAuth2 grants, which a feed with `oauth2-authorization-code` auth reads. */
+  /** Bind grant reservations and completions to an admitted poll. */
+  grantSession?: (permit: WorkPermit) => OAuthGrants;
+  /** OAuth2 tokens remembered for this poll only. */
   grants?: OAuthGrants;
   /**
    * What the feed's earlier polls fetched, which the scheduler keeps per feed:

@@ -11,7 +11,8 @@ import { credentialSource } from "../credentials/source.js";
 import { readBasis } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { readRoleView } from "../instance/view.js";
-import { createOAuthGrants } from "../oauth-grants.js";
+import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
+import { runSource } from "../pipeline/run.js";
 import { admitWork, testAuthority } from "./helpers/authority.js";
 import { IRVE, type TestInstance, testInstance, testRelease, WHO } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles, LOGGED_IN, LOGIN, TOKEN_URL } from "./helpers/keyed.js";
@@ -578,6 +579,124 @@ describe("a login", () => {
     t.ctx.env["EUMETSAT_CLIENT_ID_FILE"] = "/nowhere/client";
     await expect(t.operations.beginLogin("eumetsat")).rejects.toThrow(/both set/);
     await expect(held(LOGGED_IN)).rejects.toMatchObject({ gap: { reason: "deployment" } });
+  });
+
+  async function refreshing(role: "primary" | "heavy") {
+    t = await keyed();
+    provider(granted);
+    await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "original" });
+    await t.apply({ feeds: { [LOGGED_IN]: { role }, [IRVE]: {} } });
+    await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+    const { feed, permit } = await admitted(LOGGED_IN, role);
+    let sent!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+    const response = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const fetch = async () => {
+      sent();
+      await response;
+      return Response.json({ access_token: "late", refresh_token: "old-rotation" });
+    };
+    const request = feedGrantRequest(feed, fetch, await held(LOGGED_IN))!;
+    const grants = createOAuthGrants(t.sql, t.ctx.secretsKey, Date.now, permit);
+    const result = grants.accessToken(request).catch((err: unknown) => err);
+    await Promise.race([
+      started,
+      result.then((early) => {
+        throw early;
+      }),
+    ]);
+    return { result, finish };
+  }
+
+  it.each(["primary", "heavy"] as const)(
+    "a slow %s refresh does not block account changes or an unrelated denial",
+    async (role) => {
+      const slow = await refreshing(role);
+      try {
+        // The provider is still waiting. Even the grant row must be available to a decision.
+        await t.sql`SELECT 1 FROM conditions.oauth_grant FOR UPDATE NOWAIT`;
+        const changed = await set(undefined, "changed", LOGIN);
+        expect(changed.result).toMatchObject({ ended: [LOGGED_IN] });
+        expect(
+          (await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] })).denied,
+        ).toEqual([IRVE]);
+      } finally {
+        slow.finish();
+        await slow.result;
+      }
+      expect(await slow.result).toBeInstanceOf(Error);
+      expect(await t.sql`SELECT 1 FROM conditions.oauth_grant`).toHaveLength(0);
+    },
+  );
+
+  it("binds a poll's refresh to its approval until the provider answers", async () => {
+    t = await keyed();
+    provider(granted);
+    await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "original" });
+    await t.approve(LOGGED_IN);
+    await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find((f) => f.id === LOGGED_IN)!;
+    const sent: string[] = [];
+    const result = await runSource(feed, {
+      sql: t.sql,
+      authority: await testAuthority(t.sql),
+      now: () => new Date().toISOString(),
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      credentialSource: credentialSource(t.sql, t.ctx),
+      grantSession: (permit) => createOAuthGrants(t.sql, t.ctx.secretsKey, Date.now, permit),
+      fetch: async (input) => {
+        sent.push(String(input instanceof Request ? input.url : input));
+        await t.operations.deny({ ...WHO, ids: [LOGGED_IN], uses: ["display"] });
+        return Response.json({ access_token: "late", refresh_token: "old-rotation" });
+      },
+    });
+    expect(sent).toEqual([TOKEN_URL]);
+    expect(result).toMatchObject({ superseded: true });
+    const [row] = await t.sql`SELECT refresh_started_at FROM conditions.oauth_grant`;
+    expect(row?.["refresh_started_at"]).toBeTruthy();
+  });
+
+  it("does not commit a rotation after loss of the poll's lease", async () => {
+    const slow = await refreshing("heavy");
+    await t.release("heavy");
+    slow.finish();
+    expect(await slow.result).toBeInstanceOf(WorkSuperseded);
+    const stored = await t.sql`SELECT * FROM conditions.oauth_grant`;
+    expect(stored[0]?.["refresh_started_at"]).toBeTruthy();
+    await t.sql`UPDATE conditions.oauth_grant SET refresh_started_at = now() - interval '1 day'`;
+    expect((await standing(LOGIN)).login).toMatchObject({
+      state: "refused",
+      error: expect.stringMatching(/refresh/),
+    });
+    await expect(held(LOGGED_IN)).rejects.toThrow(/log in again/);
+  });
+
+  it("keeps a replacement login when the revoked grant's refresh returns late", async () => {
+    const slow = await refreshing("primary");
+    try {
+      await t.sql`SELECT 1 FROM conditions.oauth_grant FOR UPDATE NOWAIT`;
+      await t.operations.revokeCredentials({ ...WHO, account: LOGIN });
+      provider(() => Response.json({ access_token: "current", refresh_token: "replacement" }));
+      await t.operations.importGrant({
+        ...WHO,
+        account: LOGIN,
+        refreshToken: "new",
+        access: "same",
+      });
+    } finally {
+      slow.finish();
+      await slow.result;
+    }
+    expect(await slow.result).toBeInstanceOf(Error);
+    expect(await pgOAuthGrantStore(t.sql, t.ctx.secretsKey).read(LOGIN)).toMatchObject({
+      accessToken: "current",
+      refreshToken: "replacement",
+    });
   });
 
   it("is begun without a trace, ended by what the provider showed, and told without a token", async () => {

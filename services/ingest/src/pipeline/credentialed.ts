@@ -35,7 +35,10 @@ export async function withCredentials(
   }
   try {
     // One login's token as well: what an earlier poll remembered of it may be revoked by now.
-    const grants = deps.grants?.session();
+    const grants =
+      src.auth?.kind === "oauth2-authorization-code"
+        ? (deps.grantSession?.(attempt.permit) ?? deps.grants?.session())
+        : undefined;
     return await run({ ...deps, credentials, ...(grants ? { grants } : {}) });
   } catch (err) {
     if (err instanceof WorkSuperseded || !(err instanceof Error)) throw err;

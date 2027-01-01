@@ -3,6 +3,7 @@ import {
   type CatalogFeed,
   type CredentialValues,
   credentialField,
+  REFRESH_UNKNOWN,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { configuredSetting, deploymentSet } from "./deployment.js";
@@ -42,10 +43,14 @@ export interface CredentialGap {
   message: string;
 }
 
+/** An outstanding refresh after this long needs attention. Its token remains reserved. */
+export const OVERDUE_REFRESH_SEC = 60;
+
 /** An account's login as far as anyone but its feeds may know of it. */
 interface GrantStanding {
   refreshIssuedAt: Date;
   accessExpiresAt: Date | null;
+  overdue: boolean;
   rejectedAt: Date | null;
   lastError: string | null;
 }
@@ -66,11 +71,13 @@ export async function readHeld(sql: Sql, accounts?: readonly string[]): Promise<
       grant_key: string;
       refresh_issued_at: Date;
       access_expires_at: Date | null;
+      overdue: boolean;
       rejected_at: Date | null;
       last_error: string | null;
     }[]
   >`
-    SELECT grant_key, refresh_issued_at, access_expires_at, rejected_at, last_error
+    SELECT grant_key, refresh_issued_at, access_expires_at, rejected_at, last_error,
+           COALESCE(refresh_started_at < now() - ${OVERDUE_REFRESH_SEC} * interval '1 second', false) AS overdue
       FROM conditions.oauth_grant
      WHERE ${accounts === undefined} OR grant_key = ANY(${[...(accounts ?? [])]}::text[])`;
   return {
@@ -81,8 +88,9 @@ export async function readHeld(sql: Sql, accounts?: readonly string[]): Promise<
         {
           refreshIssuedAt: row.refresh_issued_at,
           accessExpiresAt: row.access_expires_at,
+          overdue: row.overdue,
           rejectedAt: row.rejected_at,
-          lastError: row.last_error,
+          lastError: row.overdue ? "refresh still outstanding" : row.last_error,
         },
       ]),
     ),
@@ -201,14 +209,15 @@ export function valuesFor(
     const grant = held.grants.get(login);
     const ttlSec =
       feed.auth?.kind === "oauth2-authorization-code" ? feed.auth.refreshTokenTtlSec : undefined;
-    const why =
-      grant === undefined
-        ? "has no login"
-        : grant.rejectedAt !== null
-          ? `is refused by its provider (${grant.lastError ?? "rejected"})`
-          : outlived(grant, ttlSec, now)
-            ? `has a login that lapsed: it was renewed last at ${grant.refreshIssuedAt.toISOString()}`
-            : undefined;
+    let why: string | undefined;
+    if (grant === undefined) why = "has no login";
+    else if (grant.overdue) why = "has an outstanding refresh";
+    else if (grant.lastError === REFRESH_UNKNOWN) why = "has an unknown refresh outcome";
+    else if (grant.rejectedAt !== null)
+      why = `is refused by its provider (${grant.lastError ?? "rejected"})`;
+    else if (outlived(grant, ttlSec, now)) {
+      why = `has a login that lapsed: it was renewed last at ${grant.refreshIssuedAt.toISOString()}`;
+    }
     if (why !== undefined) {
       return { gap: gap("login", [login], `the account ${login} ${why}: log in again`) };
     }

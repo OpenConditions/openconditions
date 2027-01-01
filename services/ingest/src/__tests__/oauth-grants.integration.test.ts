@@ -9,7 +9,12 @@ import {
 } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { assertGrantsOpen, createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
+import {
+  assertGrantsOpen,
+  createOAuthGrants,
+  pgOAuthGrantStore,
+  writeGrant,
+} from "../oauth-grants.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { lossyProxy } from "./helpers/lossy-proxy.js";
 
@@ -118,6 +123,91 @@ describe("the grants in conditions.oauth_grant", () => {
     expect(endpoint.requests[0]?.get("refresh_token")).toBe("refresh-1");
     expect(await storedTokens()).toEqual({ refresh_token: "refresh-2", access_token: "access-2" });
   });
+
+  it("never spends an interrupted reservation again, even after restart", async () => {
+    await storeGrant({ accessExpiresAt: NOW - 1 });
+    await sql`UPDATE conditions.oauth_grant SET refresh_started_at = now() - interval '1 day'`;
+    const endpoint = tokenEndpoint();
+    await expect(
+      createOAuthGrants(other, secrets, () => NOW).accessToken(grantRequest(endpoint.fn)),
+    ).rejects.toThrow(/log in/);
+    expect(endpoint.requests).toHaveLength(0);
+  });
+
+  it.each([
+    ["reservation", "answer"],
+    ["completion", "answer"],
+    ["completion", "commit"],
+  ] as const)(
+    "stores one rotation after losing the %s transaction's %s without another exchange",
+    async (phase, loss) => {
+      await storeGrant({ accessExpiresAt: NOW - 1 });
+      const proxy = await lossyProxy(db.url);
+      const lossy = postgres(proxy.url, { max: 1, onnotice: () => {} });
+      try {
+        const endpoint = tokenEndpoint();
+        let lost = phase === "reservation" ? proxy.loseNext(loss) : undefined;
+        const request = grantRequest(async (input, init) => {
+          if (phase === "completion") lost = proxy.loseNext(loss);
+          return endpoint.fn(input, init);
+        });
+        expect(await createOAuthGrants(lossy, secrets, () => NOW).accessToken(request)).toBe(
+          "access-2",
+        );
+        await lost;
+        expect(
+          await createOAuthGrants(other, secrets, () => NOW).accessToken(grantRequest(endpoint.fn)),
+        ).toBe("access-2");
+        expect(endpoint.requests).toHaveLength(1);
+        expect(await storedTokens()).toEqual({
+          refresh_token: "refresh-2",
+          access_token: "access-2",
+        });
+      } finally {
+        await lossy.end({ timeout: 1 });
+        await proxy.close();
+      }
+    },
+  );
+
+  it("never overwrites a concurrent login, even if the provider reused the refresh token", async () => {
+    await storeGrant({ accessExpiresAt: NOW - 1 });
+    const request = grantRequest(async () => {
+      await other.begin((tx) =>
+        writeGrant(tx, secrets, KEY, grant({ accessToken: "replacement" })),
+      );
+      return Response.json({ refresh_token: "superseded", access_token: "late" });
+    });
+    await expect(createOAuthGrants(sql, secrets, () => NOW).accessToken(request)).rejects.toThrow(
+      /changed/,
+    );
+    expect(await storedTokens()).toEqual({
+      refresh_token: "refresh-1",
+      access_token: "replacement",
+    });
+  });
+
+  it.each(["lost", "missing access token", "invalid rotation"])(
+    "does not spend a token twice when the provider's answer was %s",
+    async (failure) => {
+      await storeGrant({ accessExpiresAt: NOW - 1 });
+      let count = 0;
+      const request = grantRequest(async () => {
+        count++;
+        if (failure === "lost") throw new Error("transport closed after dispatch");
+        if (failure === "invalid rotation")
+          return Response.json({ access_token: "new", refresh_token: null });
+        return Response.json({ refresh_token: "rotated" });
+      });
+      await expect(
+        createOAuthGrants(sql, secrets, () => NOW).accessToken(request),
+      ).rejects.toThrow();
+      await expect(
+        createOAuthGrants(other, secrets, () => NOW).accessToken(request),
+      ).rejects.toThrow(/log in/);
+      expect(count).toBe(1);
+    },
+  );
 
   it("persists the rotated refresh token sealed, never in clear", async () => {
     await storeGrant({ accessExpiresAt: NOW - 1 });

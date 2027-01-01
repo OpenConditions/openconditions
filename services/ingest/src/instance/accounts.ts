@@ -193,7 +193,12 @@ export function accountStandings(ctx: CredentialContext, basis: Basis): AccountS
       ...(login
         ? {
             login: {
-              state: grant === undefined ? "none" : grant.rejectedAt ? "refused" : "valid",
+              state:
+                grant === undefined
+                  ? "none"
+                  : grant.rejectedAt || grant.overdue
+                    ? "refused"
+                    : "valid",
               ...(grant ? { refreshedAt: grant.refreshIssuedAt.toISOString() } : {}),
               ...(grant?.accessExpiresAt
                 ? { accessExpiresAt: grant.accessExpiresAt.toISOString() }
@@ -377,9 +382,6 @@ export async function setCredentials(
   });
 }
 
-/** How long a revocation waits for a refresh of the same login to be over before it leaves the tokens to it. */
-const GRANT_LOCK_MS = 2_000;
-
 /**
  * Takes an account's credentials and login away at once, whatever else is
  * broken: no catalogue is read and no process asked. Work under way with them can
@@ -396,7 +398,7 @@ export async function revokeCredentials(
   if ((await verifyInstanceId(ctx.sql, ctx.instanceId)) !== "match") {
     throw new InvalidChange("the database belongs to no instance yet: there is nothing to revoke");
   }
-  const decision = await knownCommit(ctx.sql, async (tx) => {
+  return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const set = (await readSets(tx, [account])).get(account);
     const provisioned = deploymentSet(ctx.env, account);
@@ -417,6 +419,9 @@ export async function revokeCredentials(
        WHERE review IS NOT NULL AND accounts @> ARRAY[${account}]::text[]
       RETURNING source_id`;
     await endManualWork(tx);
+    // Remove precisely the revoked generation under the decision lock. A new
+    // login can only commit after this, and a pending refresh loses its claim.
+    await tx`DELETE FROM conditions.oauth_grant WHERE grant_key = ${account}`;
     const advanced = await advanceInstanceRevision(tx);
     return recordDecision(tx, {
       ...who,
@@ -428,14 +433,6 @@ export async function revokeCredentials(
       result: { version, stopped: stopped.map(({ source_id }) => source_id).sort() },
     });
   });
-  // A refresh may hold the row as long as its request takes; the revocation is in force without this.
-  await ctx.sql
-    .begin(async (tx) => {
-      await tx`SELECT set_config('lock_timeout', ${`${GRANT_LOCK_MS}ms`}, true)`;
-      await tx`DELETE FROM conditions.oauth_grant WHERE grant_key = ${account}`;
-    })
-    .catch(() => {});
-  return decision;
 }
 
 /** The digest of the values an account goes by now; undefined where there are none this process can see. */
@@ -638,7 +635,12 @@ async function takeLogin(
   // Kept back until the decision commits: a poll never finds another account's login under an approval of this one's.
   const held = new OAuthGrants({
     read: async () => undefined,
-    locked: (_key, fn) => fn(undefined, async () => {}),
+    locked: (_key, fn) =>
+      fn(
+        undefined,
+        async () => {},
+        async () => {},
+      ),
   });
   const work = commandWork(ctx.sql, ctx.instanceId, "login", ctx.fetch);
   const grant = await work(feed, async ({ fetch }) => {
@@ -653,7 +655,6 @@ async function takeLogin(
         `the instance changed during the login of ${account}: begin it again`,
       );
     }
-    await writeGrant(tx, ctx.secretsKey, account, grant);
     const identity = identityOf(basis, account, access);
     await tx`
       INSERT INTO conditions.provider_credential AS c (account, identity)
@@ -661,6 +662,7 @@ async function takeLogin(
       ON CONFLICT (account) DO UPDATE SET version = c.version + 1, identity = excluded.identity,
         revoked_at = NULL, updated_at = now()`;
     const ended = access === "changed" ? await endApprovals(tx, account) : [];
+    await writeGrant(tx, ctx.secretsKey, account, grant);
     const advanced = await advanceInstanceRevision(tx);
     return recordDecision(tx, {
       ...who,

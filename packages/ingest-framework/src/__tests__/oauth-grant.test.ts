@@ -47,9 +47,13 @@ function memoryStore(initial: Record<string, StoredGrant> = {}) {
       const run = (queues.get(key) ?? Promise.resolve()).then(async () => {
         let pending: StoredGrant | undefined;
         const current = rows.get(key);
-        const result = await fn(current ? { ...current } : undefined, async (next) => {
-          pending = { ...next };
-        });
+        const result = await fn(
+          current ? { ...current } : undefined,
+          async (next) => {
+            pending = { ...next };
+          },
+          async () => {},
+        );
         if (pending) rows.set(key, pending);
         return result;
       });
@@ -220,6 +224,19 @@ describe("OAuthGrants.accessToken", () => {
     await expect(holder.accessToken(request(endpoint.fn))).rejects.toThrow(refused);
     await expect(grants(memory.store).accessToken(request(endpoint.fn))).rejects.toThrow(refused);
     expect(endpoint.requests).toHaveLength(1);
+  });
+
+  it("leaves a grant intact when the endpoint is refused before a reservation", async () => {
+    const current = grant({ accessExpiresAt: NOW - 1 });
+    const memory = memoryStore({ acme: current });
+    const endpoint = tokenEndpoint();
+    const insecure = {
+      ...request(endpoint.fn),
+      auth: { ...AUTH, tokenUrl: "http://login.example/token" },
+    };
+    await expect(grants(memory.store).accessToken(insecure)).rejects.toThrow(/HTTPS/);
+    expect(memory.rows.get("acme")).toEqual(current);
+    expect(endpoint.requests).toHaveLength(0);
   });
 
   it("keeps the grant on a failure that may pass, and tries again at the next request", async () => {
