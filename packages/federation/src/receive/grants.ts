@@ -1,6 +1,6 @@
 import { CROWD_SOURCE_ID } from "@openconditions/core";
 import { GRANT_TTL_SEC, isInstanceHeld } from "@openconditions/core/server";
-import { jcs, type RecordClass, type Registry } from "@openconditions/model";
+import { jcs, parseRecordId, type RecordClass, type Registry } from "@openconditions/model";
 import { lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import { cappedEvidence } from "../contract/evidence.js";
@@ -699,6 +699,23 @@ export async function readLeftOut(sql: postgres.Sql, origin: string, now: string
   await sql`
     UPDATE conditions.peer_grant SET walk = ${sql.json(newWalk(null, now) as never)}
      WHERE origin = ${origin} AND state = 'current' AND refused > 0`;
+}
+
+/**
+ * Has the grants that may cover a record read whole once more, what they hold
+ * shown meanwhile: its erasure here was lifted, and a publisher that changed
+ * nothing says nothing of it by itself. Returns the peers it is read from.
+ */
+export async function readAgain(sql: postgres.Sql, id: string, now: string): Promise<string[]> {
+  const ref = parseRecordId(id);
+  if (!ref) return [];
+  const rows = await sql<{ origin: string }[]>`
+    UPDATE conditions.peer_grant SET walk = ${sql.json(newWalk(null, now) as never)}
+     WHERE state = 'current' AND selection -> 'coverage' ? ${ref.class}
+       AND (source_id = ${ref.namespace}
+         OR (source_id = ${CROWD_SOURCE_ID} AND origin = ${ref.namespace}))
+    RETURNING origin`;
+  return [...new Set(rows.map((row) => row.origin))].sort();
 }
 
 /** The request that goes on with a grant's walk, or begins one, noted before it is sent. */

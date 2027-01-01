@@ -102,7 +102,9 @@ describe("the federation admin command", () => {
     expect(await receive()).toMatchObject({ status: "landed", written: 1, erased: 0 });
     const received = await run("received");
     expect(received.lines).toEqual([
-      expect.stringMatching(/^nl-rws from peer\.example\.net: current, 1 records, read never, /),
+      expect.stringMatching(
+        /^nl-rws from peer\.example\.net: current, 1 records, read 20\S+Z, source polled never/,
+      ),
     ]);
 
     const id = "oc:situation:nl-rws:theirs";
@@ -128,6 +130,10 @@ describe("the federation admin command", () => {
     expect((await shownSituations(sql)).has(id)).toBe(false);
     expect(await sql`SELECT 1 FROM conditions.peer_record WHERE record_id = ${id}`).toEqual([]);
     expect(await receive()).toMatchObject({ status: "landed", written: 0, erased: 1 });
+    expect(await run("lift", id)).toEqual({
+      code: 0,
+      lines: [`lifted: its source is read again from ${PEER} after the next check`],
+    });
   });
 
   it("names the approved alias blocking a return to local data until it can poll", async () => {

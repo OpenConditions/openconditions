@@ -25,6 +25,7 @@ export {
   type ReceiverContext,
   type Reconciled,
   ReplacedInstallation,
+  readAgain,
   readLeftOut,
   reconcileGrants,
   takeChecks,

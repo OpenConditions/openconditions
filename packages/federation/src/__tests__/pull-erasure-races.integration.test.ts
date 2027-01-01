@@ -1,4 +1,4 @@
-import { eraseRecordWithOrigins, readInstanceRevision } from "@openconditions/storage";
+import { eraseRecordWithOrigins, liftRecord, readInstanceRevision } from "@openconditions/storage";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
@@ -10,6 +10,7 @@ import {
   landControlsPage,
   landEventsPage,
   nextPageRequest,
+  readAgain,
   reclaimReceived,
   switchAuthority,
   takeChecks,
@@ -280,6 +281,25 @@ it("drops a page of events that lands while its publisher's erasure does", async
   expect(told).toMatchObject([{ landed: { status: "landed", erased: 1 } }]);
   expect(landed).toEqual({ status: "stale" });
   await nothingLeft();
+});
+
+it("gets a record back with the next check once its erasure here is lifted", async () => {
+  await exchange.round();
+  await erase();
+  await exchange.round();
+  await nothingLeft();
+  expect(await liftRecord(b.sql, ERASED)).toBe(true);
+  // Its publisher changed nothing since, so a check alone would say nothing of it.
+  expect((await exchange.check()).due).toEqual([]);
+  expect(await readAgain(b.sql, ERASED, clock.now)).toEqual([A]);
+  expect((await shown(b, "situation", clock.now)).size).toBe(1);
+  expect((await exchange.check()).due).toMatchObject([{ walk: true }]);
+  await exchange.walk(EVENTS);
+  expect((await shown(b, "situation", clock.now)).has(ERASED)).toBe(true);
+  expect((await exchange.check()).due).toEqual([]);
+  // One of a source or class that is not read asks nobody anything.
+  expect(await readAgain(b.sql, "oc:situation:elsewhere:one", clock.now)).toEqual([]);
+  expect(await readAgain(b.sql, `oc:feature:${EVENTS}:one`, clock.now)).toEqual([]);
 });
 
 it("finds a record that is landing for the first time when it is erased", async () => {
@@ -867,7 +887,8 @@ it("takes the reference out of a page that left before its own operator's erasur
   await publish();
   await exchange.walk(EVENTS);
   const { held, request, page } = await fetchEvents();
-  // Nobody asked the publisher anything about it, so the page on its way is still the one waited for.
+  // Nobody asked the publisher anything about it, so the page on its way is
+  // still the one waited for.
   await erase();
   expect(await landEventsPage(exchange.receiver, held, request, page)).toMatchObject({
     status: "landed",

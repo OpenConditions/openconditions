@@ -464,8 +464,9 @@ export async function eraseRecordWithOrigins(
 
 /**
  * Ends the erasure of a record on the operator's word; says whether there was
- * one. What its publisher still states comes back with its next poll; what was
- * held of it before is gone.
+ * one. What its publisher still states comes back with its next poll, or once
+ * its source is read again from the peer that publishes it; what was held of it
+ * before is gone.
  */
 export async function liftRecord(sql: postgres.Sql, id: string): Promise<boolean> {
   return sql.begin(async (tx) => {

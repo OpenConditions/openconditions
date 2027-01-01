@@ -14,7 +14,12 @@ import {
   unblockPeer,
 } from "@openconditions/federation";
 import { schemaVersions } from "@openconditions/model";
-import { advanceInstanceRevision, publishSources, tombstoneRecords } from "@openconditions/storage";
+import {
+  advanceInstanceRevision,
+  eraseRecord,
+  publishSources,
+  tombstoneRecords,
+} from "@openconditions/storage";
 import { trustedClock } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { disableExchange } from "../disable-exchange.js";
@@ -822,6 +827,45 @@ it("keeps retained events hidden through a short controls retry and a restart wh
   expect(await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:erased'`).toEqual(
     [],
   );
+});
+
+it("asks once for each selection what was erased, though the first answer hides them all", async () => {
+  const gone = situationDraft("erased");
+  const works = {
+    ...situationDraft("works", { kind: "roadworks" }),
+    relations: [{ relation: "related", ref: { class: "situation", id: gone.id } }],
+  };
+  await poll(a, EVENTS, clock.now(), { situations: [gone, works] });
+  const roadworks = {
+    source: EVENTS,
+    coverage: { situation: "current" as const },
+    kinds: ["roadworks"],
+  };
+  const pull = b.pull(A, [
+    { selection: roadworks },
+    { selection: { ...roadworks, area: [3, 50, 8, 54] as [number, number, number, number] } },
+  ]);
+  await b.settle(A, pull);
+  const shown = async () =>
+    (await b.sql`SELECT record FROM conditions.peer_situations(${clock.now()})`).map(
+      ({ record }) => [record.id, record.relations],
+    );
+  expect(await shown()).toEqual([[works.id, works.relations]]);
+  asked.length = 0;
+  // Neither selection has the record that was erased, and both have one that named it.
+  await eraseRecord(
+    a.sql,
+    { class: "situation", id: gone.id as string },
+    { registry, instanceId: A, now: clock.now() },
+  );
+  ahead += CHECK_SEC;
+  await b.settle(A, pull);
+  expect(asked.filter((e) => e.path === "/peer/controls")).toHaveLength(2);
+  expect(await shown()).toEqual([[works.id, undefined]]);
+  expect((await b.sql`SELECT state FROM conditions.peer_grant`).map((g) => g["state"])).toEqual([
+    "current",
+    "current",
+  ]);
 });
 
 it("checks existing grants and lands changes even when renewal fails", async () => {

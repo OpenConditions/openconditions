@@ -37,6 +37,7 @@ import {
   blockPeer,
   disposeBatch,
   listBlockedPeers,
+  readAgain,
   suspectedOverlaps,
   switchAuthority,
   unblockPeer,
@@ -144,8 +145,17 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
     const [recordId, ...extra] = rest;
     if (!recordId || extra.length > 0) return usage();
     const lifted = await liftRecord(deps.sql, recordId);
-    deps.out(lifted ? "lifted: it may come back" : "no erasure of it stands here");
-    return lifted ? 0 : 1;
+    if (!lifted) {
+      deps.out("no erasure of it stands here");
+      return 1;
+    }
+    const origins = await readAgain(deps.sql, recordId, deps.now());
+    deps.out(
+      origins.length === 0
+        ? "lifted: it may come back"
+        : `lifted: its source is read again from ${origins.join(", ")} after the next check`,
+    );
+    return 0;
   }
 
   if (command === "origin") {
