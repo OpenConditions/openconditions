@@ -176,16 +176,6 @@ const IMPORTER_CHILD_ROOT = "services/ingest/src/importers/child/";
 /** Resolvers that expand one feed into many run in the host, before any feed is polled. */
 const HOST_CODE_IN_DOMAINS = ["packages/roads/src/catalog/", "packages/roads/src/resolvers.ts"];
 
-/**
- * Host files that still import a domain or format package beside its
- * descriptor. A file leaves the list with its last such import.
- */
-export const HOSTS_WITH_READERS: ReadonlySet<string> = new Set([
-  // Sources that fetch, order or keep state in ways of their own.
-  // Checks and fixtures over captured payloads.
-  "scripts/feeds-check.ts",
-]);
-
 /** Files whose conclusions must not depend on federation transport health. */
 const TRUTH_PATHS = [
   "packages/core/src/evidence.ts",
@@ -231,7 +221,7 @@ export function boundariesFor(path: string): Boundary[] {
   if (!isTestFile(path)) {
     if (READER_PACKAGES.some((name) => path.startsWith(`packages/${name}/src/`))) {
       if (!HOST_CODE_IN_DOMAINS.some((root) => path.startsWith(root))) boundaries.push(READER_CODE);
-    } else if (!HOSTS_WITH_READERS.has(path) && !path.startsWith(IMPORTER_CHILD_ROOT)) {
+    } else if (!path.startsWith(IMPORTER_CHILD_ROOT)) {
       boundaries.push(READER_HOSTS);
     }
     if (path.startsWith("services/ingest/") && !path.startsWith(IMPORTER_CHILD_ROOT)) {
@@ -432,17 +422,6 @@ export function checkImportBoundaries(roots = ["packages", "services", "scripts"
     violations.push(
       ...hostEntryViolations(domain, sourceFiles(`packages/${domain}/src/importers`), read),
     );
-  }
-  for (const path of HOSTS_WITH_READERS) {
-    const names = moduleSpecifiers(parse(read(path) ?? "", path));
-    if (names.some(({ text }) => READER_HOSTS.pattern.test(text))) continue;
-    violations.push({
-      file: "scripts/check-import-boundaries.ts",
-      line: 1,
-      specifier: path,
-      boundary: READER_HOSTS.id,
-      message: "imports no reader any more; take it off HOSTS_WITH_READERS.",
-    });
   }
   return violations;
 }
