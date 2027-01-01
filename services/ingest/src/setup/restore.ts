@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   coreLog,
+  expectedSchemaVersion,
   runMigrations,
   type SecretsKey,
   sealSecretsKeyCheck,
@@ -20,8 +21,8 @@ import { archiveDir } from "../pipeline/archive-build.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import type { Bundle } from "../releases/bundle.js";
 import {
-  contentsSchema,
-  readSection,
+  readContents,
+  readSections,
   SECTION_NAMES,
   type SectionName,
   type SetupContents,
@@ -40,11 +41,17 @@ interface OpenedSetup {
 
 async function open(recoveryKey: SecretsKey, file: Uint8Array): Promise<OpenedSetup> {
   const { contents, ...opened } = await openSetup(recoveryKey, file);
-  const read = contentsSchema.safeParse(contents);
-  if (!read.success) {
+  const { schema } = opened.header;
+  if (schema > expectedSchemaVersion().when) {
+    throw new UnusableExport(
+      "a newer version of the service made it: use an image at least as new as that one",
+    );
+  }
+  const read = readContents(contents, schema);
+  if (read === undefined) {
     throw new UnusableExport("it holds something this version of the service does not know");
   }
-  return { ...opened, contents: read.data };
+  return { ...opened, contents: read };
 }
 
 /** What a restored instance has to be given again, since no export can carry it. */
@@ -196,8 +203,10 @@ export async function migrateSetup(
          AND EXISTS (SELECT 1 FROM conditions.instance_state WHERE revision = ${revision})`;
     if (!receipt)
       throw new UnusableExport("no current setup receipt for this installation: export again");
+    // The tables are still as the version left behind has them, and the file is of that one.
+    const kept = await readSections(tx, opened.header.schema);
     for (const name of SECTION_NAMES) {
-      if (!isDeepStrictEqual(await readSection(tx, name), opened.contents.sections[name])) {
+      if (!isDeepStrictEqual(kept[name], opened.contents.sections[name])) {
         throw new UnusableExport(`the setup changed (${name}): export again before migrating`);
       }
     }

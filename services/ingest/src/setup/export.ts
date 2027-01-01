@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import {
+  expectedSchemaVersion,
   type SecretsKey,
   verifyInstanceId,
   verifySecretsKeyCheck,
@@ -13,8 +14,8 @@ import { type Actor, recordDecision } from "../instance/decisions.js";
 import { readPlainFile, sha256 } from "../releases/release.js";
 import { heldReleases } from "../releases/store.js";
 import {
-  contentsSchema,
-  readSection,
+  readContents,
+  readSections,
   SECTION_NAMES,
   type SectionName,
   type SetupContents,
@@ -122,6 +123,7 @@ export async function exportSetup(
       FROM pg_stat_activity WHERE datname = current_database()`;
   if (!boundary) throw new UnusableExport("could not determine the start of the export");
   const exportedAt = boundary.since.toISOString();
+  const schema = expectedSchemaVersion().when;
   const read = (await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => {
     const { revision } = await readInstanceRevision(tx);
     const [state] = await tx<
@@ -133,8 +135,7 @@ export async function exportSetup(
     if (state?.release_pinned && !installed) {
       throw new UnusableExport("the pinned release cannot be exported: repair or replace it first");
     }
-    const sections = {} as SetupContents["sections"];
-    for (const name of SECTION_NAMES) sections[name] = await readSection(tx, name);
+    const sections = await readSections(tx, schema);
     const contents: SetupContents = {
       ...(installed
         ? {
@@ -155,7 +156,7 @@ export async function exportSetup(
   const { revision, contents } = read;
   const file = await sealSetup(
     recoveryKey,
-    { instance: ctx.instanceId, exportedAt, revision },
+    { instance: ctx.instanceId, exportedAt, revision, schema },
     contents,
   );
   const digest = sha256(file);
@@ -180,7 +181,7 @@ export async function saveSetup(
     await dir.close();
   }
   const copy = await openSetup(recoveryKey, await readPlainFile(path, MAX_FILE_BYTES));
-  if (copy.digest !== digest || !contentsSchema.safeParse(copy.contents).success) {
+  if (copy.digest !== digest || !readContents(copy.contents, copy.header.schema)) {
     throw new UnusableExport("the written setup failed verification: export again to a new path");
   }
   try {

@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { recordErasure, SecretsKey } from "@openconditions/core/server";
+import { expectedSchemaVersion, recordErasure, SecretsKey } from "@openconditions/core/server";
 import { createFetchState, PUN_HOST } from "@openconditions/ingest-framework";
 import {
   createTestDatabase,
@@ -424,6 +424,7 @@ describe("a setup export", () => {
       ],
       ["another revision", edited((v) => (v["revision"] = 99)), /was changed/],
       ["another instance", edited((v) => (v["instance"] = "x.example.org")), /was changed/],
+      ["another schema", edited((v) => (v["schema"] = 1)), /was changed/],
     ];
     for (const [what, bytes, why] of damaged) {
       await expect(empty.operations.verifySetup(RECOVERY, bytes), what).rejects.toThrow(why);
@@ -447,6 +448,48 @@ describe("a setup export", () => {
       const [schema] = await sql`SELECT to_regnamespace('conditions') AS name`;
       expect(schema).toEqual({ name: null });
     }
+  }, 60_000);
+});
+
+/**
+ * What operators keep outlives the version that made it. `first-release.setup` is an
+ * export as the first release writes it, and every later version has to restore it: it
+ * is made again (`UPDATE_CONTRACTS=1`) only as long as that release is not out.
+ */
+describe("the export a released version made", () => {
+  const released = new URL("./fixtures/setups/first-release.setup", import.meta.url);
+
+  it("is restored whole by this one, whatever its schema has beside that", async () => {
+    if (process.env["UPDATE_CONTRACTS"] === "1") {
+      if (process.env["CI"]) throw new Error("UPDATE_CONTRACTS is refused under CI");
+      await setUp();
+      await t.apply({ release: { pinned: false } });
+      await writeFile(released, await exported());
+    }
+    const file = readFileSync(released);
+    const { header } = await openSetup(RECOVERY, file);
+    expect(header.schema).toBeLessThanOrEqual(expectedSchemaVersion().when);
+    const { ctx, sql, operations, restore } = await blank();
+    expect(await restore(file)).toMatchObject({ problems: [], installed: { sequence: 3 } });
+
+    const { stored, configuration, installed } = await readBasis(ctx);
+    expect([...configuration.feeds.keys()].sort()).toEqual(
+      [MINETUR, IRVE, GEONET, KEYED_FEED].sort(),
+    );
+    expect(configuration.feeds.get(IRVE)?.cadence).toEqual({ status: 900 });
+    expect(configuration.feeds.get(GEONET)?.role).toBe("heavy");
+    expect(configuration.capacity).toEqual({ databaseBytes: 2e11, area: [8, 49, 9, 50] });
+    expect(stored.policies.get(MINETUR)?.policy.denied).toEqual(
+      expect.arrayContaining(["display", "redistribute"]),
+    );
+    const feed = installed!.catalog.feeds.find(({ id }) => id === KEYED_FEED)!;
+    expect(await credentialSource(sql, ctx).of(feed)).toMatchObject({
+      [`${ACCOUNT}.password`]: SECRETS.password,
+    });
+    for (const table of ["federation_tombstone", "block_list", "federation_blocklist"]) {
+      expect(await sql.unsafe(`SELECT 1 FROM conditions.${table}`), table).toHaveLength(1);
+    }
+    expect((await operations.status()).recovery).toMatchObject({ state: "held" });
   }, 60_000);
 });
 

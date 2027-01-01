@@ -26,15 +26,36 @@ const KINDS = {
   list: z.array(z.string()),
 } as const;
 type Kind = keyof typeof KINDS;
+type Known = Kind | `${Kind}?`;
 
-interface Section {
+/**
+ * A column that came with a later schema. An export of before has no word of it, and
+ * whoever adds it says here what that means for a row: never more than the row
+ * allowed then.
+ */
+interface Later {
+  kind: Known;
+  /** The migration that brought it, by its `when`. */
+  since: number;
+  /** Its value in the rows of an earlier export. */
+  before: unknown;
+}
+
+export interface Section {
   table: string;
   /** The columns kept; one with a `?` may be null. */
-  columns: Readonly<Record<string, Kind | `${Kind}?`>>;
+  columns: Readonly<Record<string, Known | Later>>;
   /** Which of its rows; all without. */
   where?: string;
   order: string;
+  /**
+   * The migration that brought the table, for one that came later: an earlier
+   * export is read as one without rows. Only for what is missed by being absent; a
+   * table of something taken away needs more than that.
+   */
+  since?: number;
 }
+export type Sections = Readonly<Record<string, Section>>;
 
 const section = <C extends Section["columns"]>(given: Omit<Section, "columns"> & { columns: C }) =>
   given;
@@ -244,14 +265,23 @@ export const SECTION_NAMES = Object.keys(SECTIONS) as SectionName[];
 type Row = Record<string, unknown>;
 
 const optional = (kind: string) => kind.endsWith("?");
-const kindOf = (kind: string) => kind.replace("?", "") as Kind;
+const knownAs = (column: Known | Later): Known =>
+  typeof column === "string" ? column : column.kind;
+const kindOf = (column: Known | Later) => knownAs(column).replace("?", "") as Kind;
+const isOf = (schema: number, since: number | undefined) => since === undefined || since <= schema;
 
-const rowSchema = ({ columns }: Section) =>
+/** The columns of a section that a database, or an export, of one schema has. */
+const columnsAt = ({ columns }: Section, schema: number) =>
+  Object.entries(columns).filter(([, column]) =>
+    isOf(schema, typeof column === "string" ? undefined : column.since),
+  );
+
+const rowSchema = (section: Section, schema: number) =>
   z.strictObject(
     Object.fromEntries(
-      Object.entries(columns).map(([name, kind]) => [
+      columnsAt(section, schema).map(([name, column]) => [
         name,
-        optional(kind) ? KINDS[kindOf(kind)].nullable() : KINDS[kindOf(kind)],
+        optional(knownAs(column)) ? KINDS[kindOf(column)].nullable() : KINDS[kindOf(column)],
       ]),
     ),
   );
@@ -264,17 +294,12 @@ const releaseSchema = z.strictObject({
   pinned: z.boolean(),
 });
 
-/** Everything an export holds. */
-export const contentsSchema = z.strictObject({
+/** What an export holds beside its sections. */
+const besideSchema = z.strictObject({
   /** The installed release by its digest. Its bytes come from an image or from the publisher's bundle. */
   release: releaseSchema.optional(),
   /** What the operator declared the instance may take up, and what it is for. */
   capacity: capacitySchema,
-  sections: z.strictObject(
-    Object.fromEntries(
-      SECTION_NAMES.map((name) => [name, z.array(rowSchema(SECTIONS[name] as Section))]),
-    ) as unknown as Record<SectionName, z.ZodArray<z.ZodType<Row>>>,
-  ),
   /** What the export names and cannot carry: whoever restores it has to see to these. */
   references: z.strictObject({
     /** Accounts logged in to: a refresh token handed out since would end the login if this one were used. */
@@ -287,7 +312,52 @@ export const contentsSchema = z.strictObject({
     settings: z.record(z.string(), z.string()),
   }),
 });
-export type SetupContents = z.infer<typeof contentsSchema>;
+export type SetupContents = z.infer<typeof besideSchema> & {
+  sections: Record<SectionName, Row[]>;
+};
+
+/** What an export of one schema is made of, every part of it: one that lacks a part is damaged. */
+const contentsSchema = (schema: number, sections: Sections) =>
+  besideSchema.extend({
+    sections: z.strictObject(
+      Object.fromEntries(
+        Object.entries(sections)
+          .filter(([, { since }]) => isOf(schema, since))
+          .map(([name, section]) => [name, z.array(rowSchema(section, schema))]),
+      ),
+    ),
+  });
+
+/**
+ * The contents of an export as this version keeps them, from one that was written
+ * under `schema`: what came later is filled in as its section says. Undefined for
+ * anything else than an export of that schema, whole and with nothing unknown in it.
+ */
+export function readContents(
+  given: unknown,
+  schema: number,
+  sections: Sections = SECTIONS,
+): SetupContents | undefined {
+  const read = contentsSchema(schema, sections).safeParse(given);
+  return read.success
+    ? { ...read.data, sections: filledIn(read.data.sections, schema, sections) }
+    : undefined;
+}
+
+/** Sections as they stand under `schema`, with what came later as they say it was before. */
+function filledIn(
+  found: Readonly<Record<string, readonly Row[] | undefined>>,
+  schema: number,
+  sections: Sections,
+): SetupContents["sections"] {
+  const filled = Object.entries(sections).map(([name, { columns }]): [string, Row[]] => {
+    const before = Object.entries(columns).flatMap(([column, of]): [string, unknown][] =>
+      typeof of === "string" || isOf(schema, of.since) ? [] : [[column, of.before]],
+    );
+    return [name, (found[name] ?? []).map((row) => ({ ...row, ...Object.fromEntries(before) }))];
+  });
+  return Object.fromEntries(filled) as SetupContents["sections"];
+}
 
 const encode = (kind: Kind, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
@@ -302,9 +372,10 @@ const encode = (kind: Kind, value: unknown): unknown => {
 
 const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(", ");
 
-/** The rows of one section, each column as the export writes it. */
-export async function readSection(sql: Sql, name: SectionName): Promise<Row[]> {
-  const { table, columns, where, order } = SECTIONS[name] as Section;
+/** The rows of one section, each column a database of `schema` has as the export writes it. */
+async function readSection(sql: Sql, section: Section, schema: number): Promise<Row[]> {
+  const { table, where, order } = section;
+  const columns = Object.fromEntries(columnsAt(section, schema));
   const names = Object.keys(columns);
   const rows = await sql.unsafe<Row[]>(
     `SELECT ${quoted(names)} FROM conditions."${table}"
@@ -312,9 +383,26 @@ export async function readSection(sql: Sql, name: SectionName): Promise<Row[]> {
   );
   return rows.map((row) =>
     Object.fromEntries(
-      names.map((column) => [column, encode(kindOf(columns[column] as string), row[column])]),
+      names.map((column) => [column, encode(kindOf(columns[column] as Known), row[column])]),
     ),
   );
+}
+
+/**
+ * Every section as a database of `schema` has it, which one that is still to be
+ * migrated has otherwise than this version's: read as {@link readContents} reads an
+ * export of it, so the two can be held against each other.
+ */
+export async function readSections(
+  sql: Sql,
+  schema: number,
+  sections: Sections = SECTIONS,
+): Promise<SetupContents["sections"]> {
+  const found: Record<string, Row[]> = {};
+  for (const [name, section] of Object.entries(sections)) {
+    if (isOf(schema, section.since)) found[name] = await readSection(sql, section, schema);
+  }
+  return filledIn(found, schema, sections);
 }
 
 const CASTS: Readonly<Record<Kind, string>> = {
@@ -343,12 +431,12 @@ export async function writeSection(
   const { table, columns } = SECTIONS[name] as Section;
   const names = Object.keys(columns);
   const values = names
-    .map((column, i) => `$${i + 1}::${CASTS[kindOf(columns[column] as string)]}`)
+    .map((column, i) => `$${i + 1}::${CASTS[kindOf(columns[column] as Known)]}`)
     .join(", ");
   for (const row of rows) {
     await tx.unsafe(
       `INSERT INTO conditions."${table}" (${quoted(names)}) VALUES (${values})`,
-      names.map((column) => decode(tx, kindOf(columns[column] as string), row[column])) as never[],
+      names.map((column) => decode(tx, kindOf(columns[column] as Known), row[column])) as never[],
     );
   }
 }

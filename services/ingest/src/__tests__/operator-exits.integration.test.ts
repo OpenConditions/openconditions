@@ -6,7 +6,7 @@ import { createAdminServer } from "../admin/server.js";
 import { readMeasured } from "../capacity/measured.js";
 import { retainedMaterial } from "../instance/material.js";
 import { PRESET_NAMES } from "../instance/presets.js";
-import { contentsSchema } from "../setup/contents.js";
+import { readContents } from "../setup/contents.js";
 import { openSetup } from "../setup/file.js";
 import { GEONET, INSTANCE, IRVE, testInstance, WHO } from "./helpers/instance.js";
 import { situationDraft, writeSituations } from "./helpers/situations.js";
@@ -98,8 +98,9 @@ describe.each(["granted", "denied"])("with the source's display %s", (state) => 
 
   it("a setup export carries the rights in force and no record", async () => {
     const { file } = await t.operations.exportSetup(KEY);
-    const contents = contentsSchema.parse((await openSetup(KEY, file)).contents);
-    const source = contents.sections.sources.find(({ id }) => id === GEONET);
+    const opened = await openSetup(KEY, file);
+    const contents = readContents(opened.contents, opened.header.schema);
+    const source = contents?.sections.sources.find(({ id }) => id === GEONET);
     const { denied } = source!["effective_policy"] as { denied: string[] };
     expect(denied).toEqual(state === "denied" ? ["display"] : []);
     for (const mark of MARKS) expect(JSON.stringify(contents)).not.toContain(mark);

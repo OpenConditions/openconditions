@@ -35,6 +35,8 @@ const headerFields = {
   exportedAt: z.iso.datetime(),
   /** The instance's revision the contents were read at. */
   revision: z.int().nonnegative(),
+  /** The database schema they were read from, by the `when` of its last migration: what is in them. */
+  schema: z.int().positive(),
   /** Tells recovery keys apart, and nothing of the key. */
   key: z.string().regex(/^[0-9a-f]{16}$/),
 };
@@ -47,7 +49,7 @@ const fileSchema = z.strictObject({
 
 export type SetupHeader = Pick<
   z.infer<typeof fileSchema>,
-  "format" | "instance" | "exportedAt" | "revision" | "key"
+  "format" | "instance" | "exportedAt" | "revision" | "schema" | "key"
 >;
 
 /** The recovery key from the environment or the file it names; undefined without one. */
@@ -71,10 +73,10 @@ const keyId = (key: SecretsKey) => key.fingerprint("recovery key", "setup export
 /** Whether two keys are one: the recovery key must not be what it is meant to outlive. */
 export const sameKey = (a: SecretsKey, b: SecretsKey): boolean => keyId(a) === keyId(b);
 
-const placeOf = ({ format, instance, exportedAt, revision, key }: SetupHeader) => ({
+const placeOf = ({ format, instance, exportedAt, revision, schema, key }: SetupHeader) => ({
   table: "setup_export",
   column: "contents",
-  row: JSON.stringify([format, instance, exportedAt, revision, key]),
+  row: JSON.stringify([format, instance, exportedAt, revision, schema, key]),
 });
 
 /** Seals the contents into a file. */
