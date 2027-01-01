@@ -1,10 +1,10 @@
+import { requestLog } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { requestLog } from "../api/request-log.js";
 import { registerApiRoutes } from "../api/routes.js";
 import { DemandBudget } from "../on-demand/budget.js";
 import { Gate } from "../on-demand/gate.js";

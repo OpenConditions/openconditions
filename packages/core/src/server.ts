@@ -16,4 +16,5 @@ export * from "./instance.js";
 export * from "./instance-identity.js";
 export { parsePoolMax } from "./server/pool.js";
 export * from "./server/proxies.js";
+export * from "./server/request-log.js";
 export * from "./server/scheduler.js";

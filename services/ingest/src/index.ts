@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  answerNotFound,
   assertStoredCodesRegistered,
   coreLog,
+  requestLog,
   resolveInstanceId,
   runMigrations,
   sealInstanceId,
@@ -21,7 +23,6 @@ import { fetch as undiciFetch } from "undici";
 import { logAcquisition } from "./acquisition/log.js";
 import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { networkJobsFromEnv } from "./acquisition/selection.js";
-import { requestLog } from "./api/request-log.js";
 import { recordRouterOptions, registerApiRoutes } from "./api/routes.js";
 import { operatorTokenFromEnv, registerScope } from "./api/scope.js";
 import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/lease.js";
@@ -176,6 +177,7 @@ async function boot() {
         }
       : { logger: requestLog },
   );
+  app.setNotFoundHandler(answerNotFound);
   const limiter = new RateLimiter({ max: RATE_LIMIT_MAX, windowMs: RATE_LIMIT_WINDOW_MS });
   if (primary) {
     // The scope hook runs first: the limiter lets the operator through.
