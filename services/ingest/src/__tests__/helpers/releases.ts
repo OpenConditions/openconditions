@@ -61,7 +61,7 @@ export function memoryRelease(
         file: platform ? `${name}.${platform}` : `${name}.mjs`,
         digest: sha256(code),
         bytes: code.length,
-        capabilities: capabilitiesOf(slots),
+        capabilities: capabilitiesOf(slots, auxiliary),
         slots,
         data: [],
         ...(auxiliary ? { auxiliary } : {}),

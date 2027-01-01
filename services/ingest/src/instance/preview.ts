@@ -26,7 +26,7 @@ import type { CapacityPreview } from "../capacity/estimate.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { domainOf, factsOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
-import { slotMismatch } from "../importers/registry.js";
+import { AUXILIARY, slotMismatch } from "../importers/registry.js";
 import { partsOf } from "../releases/dependencies.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
@@ -720,6 +720,20 @@ function releaseBlockers(
       remedy: "install a release without it",
     });
   }
+  // A removed auxiliary reader contributes no new family to the trial list.
+  // Keep the operations this host still uses, including those with no selected feed.
+  const prior = installed?.release.manifest ?? ctx.image.manifest;
+  const missing = [...AUXILIARY.values()].find(
+    (key) =>
+      Object.hasOwn(prior.auxiliary, key) &&
+      !manifest.artifacts.some((reader) => reader.auxiliary?.includes(key)),
+  );
+  if (missing)
+    blockers.push({
+      code: "no_importer",
+      message: `${name} has no importer for ${missing}`,
+      remedy: "install a release that still supplies this operation",
+    });
   const previous =
     installed?.release.manifest.sequence ??
     held.find((entry) => entry.digest === configuration.release)?.sequence ??

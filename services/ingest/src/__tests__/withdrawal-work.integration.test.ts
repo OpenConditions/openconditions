@@ -1,10 +1,8 @@
-import { auxiliaryAgreement } from "@openconditions/importer-contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { JobRefused, runJob } from "../authority/auxiliary.js";
 import { workGate } from "../authority/dispatch.js";
 import { guardEffects } from "../authority/permit.js";
-import { AUXILIARY } from "../importers/registry.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { readRoleView } from "../instance/view.js";
 import { commandWork } from "../ops/command-work.js";
@@ -13,10 +11,9 @@ import {
   INSTANCE,
   IRVE,
   MINETUR,
-  readers,
+  osmRelease,
   type TestInstance,
   testInstance,
-  testRelease,
   WHO,
 } from "./helpers/instance.js";
 
@@ -108,24 +105,7 @@ it("stops a command between pages, even if its feed was never approved", async (
 });
 
 it("ends an independent auxiliary job between decode and its write and refuses a restart", async () => {
-  const auxiliary = Object.fromEntries(
-    [...AUXILIARY]
-      .filter(([operation]) => operation.family === "osm")
-      .map(([operation, key]) => [key, auxiliaryAgreement(operation)]),
-  );
-  t = await testInstance({
-    image: testRelease(1, {
-      readers: readers({
-        osm: {
-          family: "roads/osm",
-          slots: [],
-          auxiliary: Object.keys(auxiliary),
-          code: Buffer.from("ways"),
-        },
-      }),
-      over: { auxiliary },
-    }),
-  });
+  t = await testInstance({ image: osmRelease(1) });
   const word = await notice(reader("roads/osm"));
   const deps = { sql: t.sql, authority: await testAuthority(t.sql), fetch: vi.fn() };
   const job = { name: "@road-graph" } as const;

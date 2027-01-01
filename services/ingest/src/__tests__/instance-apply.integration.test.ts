@@ -1,10 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { auxiliaryAgreement } from "@openconditions/importer-contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { verifyArtifact } from "../importers/artifacts.js";
-import { AUXILIARY } from "../importers/registry.js";
 import { createPreflightResponder } from "../instance/adoption.js";
 import type { Decision } from "../instance/decisions.js";
 import { readRoleView } from "../instance/view.js";
@@ -14,6 +12,7 @@ import {
   IRVE,
   irveReader,
   MINETUR,
+  osmRelease,
   readers,
   type TestInstance,
   testInstance,
@@ -74,27 +73,9 @@ describe("an update is tried by every process at work before it is installed", (
   });
 
   it("requires the primary to try a changed auxiliary reader even without a selected feed", async () => {
-    const osm = (sequence: number) => {
-      const auxiliary = Object.fromEntries(
-        [...AUXILIARY]
-          .filter(([operation]) => operation.family === "osm")
-          .map(([operation, key]) => [key, auxiliaryAgreement(operation)]),
-      );
-      return testRelease(sequence, {
-        readers: readers({
-          osm: {
-            family: "roads/osm",
-            slots: [],
-            auxiliary: Object.keys(auxiliary),
-            code: Buffer.from(`ways ${sequence}`),
-          },
-        }),
-        over: { auxiliary },
-      });
-    };
-    t = await testInstance({ image: osm(1) });
+    t = await testInstance({ image: osmRelease(1) });
     await t.approve(IRVE);
-    const release = osm(2);
+    const release = osmRelease(2);
     await t.operations.import(await t.publisher.publish(release), WHO);
     answering(await t.hold("primary"), new Map([["roads/osm", "cannot start the OSM reader"]]));
     const refused = await t.apply({ release: { digest: release.digest }, feeds: { [IRVE]: null } });
@@ -102,6 +83,22 @@ describe("an update is tried by every process at work before it is installed", (
     expect(blockersOf(refused)[0]?.message).toContain(
       "the primary process cannot take it up: roads/osm",
     );
+    expect(await installed()).toBe(1);
+  });
+
+  it("refuses an update which drops the entire independent auxiliary family", async () => {
+    t = await testInstance({ image: osmRelease(1) });
+    const release = testRelease(2);
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = { release: { digest: release.digest } };
+    const preview = await t.operations.preview(change);
+    expect(preview.blockers).toContainEqual(
+      expect.objectContaining({
+        code: "no_importer",
+        message: expect.stringMatching(/roads\/osm/),
+      }),
+    );
+    expect((await t.apply(change)).outcome).toBe("refused");
     expect(await installed()).toBe(1);
   });
 
