@@ -270,7 +270,8 @@ export async function scanRows(tx: Tx, q: ScanQuery): Promise<Scan> {
               CASE WHEN whole THEN CASE WHEN member AND NOT lapsed THEN 'body' END
                    WHEN member AND (written OR begun) AND NOT lapsed THEN 'body'
                    WHEN member AND renewed AND NOT written AND NOT lapsed THEN 'renewal'
-                   WHEN (CASE WHEN member THEN written ELSE (reselected OR (upcoming AND written)) AND fits END)
+                   WHEN (CASE WHEN member THEN written OR (renewed AND lapsed)
+                              ELSE (reselected OR (upcoming AND written)) AND fits END)
                         AND at <= ${p(q.base?.fence ?? 0)}::bigint THEN 'end' END AS say
          FROM judged
      )

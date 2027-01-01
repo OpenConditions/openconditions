@@ -110,6 +110,25 @@ describe("records renewed that the subscriber never had", () => {
     expect(await state()).toEqual({ shown: 12, missing: 0, refused: 0 });
   });
 
+  it("ends a held record when a shorter renewal has already lapsed", async () => {
+    await poll(a, EVENTS, clock.now, { situations: lapsing(1, 100) });
+    await exchange.ask([closures]);
+    await exchange.round();
+    expect(await state()).toMatchObject({ shown: 1 });
+    clock.advance(60);
+    const short = closure("c0", START, {
+      lon: 4,
+      description: text(100),
+      expiresAt: new Date(Date.parse(clock.now) + 60_000).toISOString(),
+    });
+    await poll(a, EVENTS, clock.now, { situations: [short] });
+    clock.advance(61);
+    const { pages } = await exchange.walk(EVENTS);
+    expect(pages.flatMap((page) => page.intervals.flatMap((i) => i.ends ?? []))).toHaveLength(1);
+    expect(await state()).toMatchObject({ shown: 0, missing: 0 });
+    expect((await exchange.check()).due).toEqual([]);
+  });
+
   it("settles a renewed position when it lapses before the named fetch, then takes a new renewal", async () => {
     await renewedAfterLapse(1, 100);
     await exchange.walk(EVENTS);

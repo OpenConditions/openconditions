@@ -133,7 +133,5 @@ it("stops a byte-limited page at the first unsent record and resumes there", asy
   }
   const { pages } = await exchange.walk(EVENTS, { budget });
   expect(pages).toHaveLength(3);
-  expect(ids(pages.flatMap((p) => p.intervals.flatMap((i) => i.items)))).toEqual(
-    local.map((s) => `oc:situation:${EVENTS}:${s}`),
-  );
+  expect(ids(pages.flatMap((p) => p.intervals.flatMap((i) => i.items)))).toEqual(ids(items));
 });
