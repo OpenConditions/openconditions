@@ -70,7 +70,7 @@ docker compose exec -T ingest sh -c 'cat > /tmp/feed.jsonc' < feed.jsonc
 instance preview --define /tmp/feed.jsonc --approve fi-example-events
 ```
 
-The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, poll more often than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it. `--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
+The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, ask any of its endpoints more often, allow more requests a minute or a day than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it. `--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
 
 ### Credentials
 
