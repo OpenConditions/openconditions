@@ -655,6 +655,8 @@ it.each(["during the pause", "with the resume"])(
     const slower = { options: { perMinute: 10 } };
     await set({ paused: true });
     const memory = first.job.retire("paused");
+    // Its process stops as well: a resume asks a running one whether it can take the feed up.
+    await instance.release("primary");
     if (when === "during the pause") await set(slower);
     await set({ paused: false, ...(when === "with the resume" ? slower : {}) });
     const resumed = await worker(await installedFeed("primary"), "primary", {
