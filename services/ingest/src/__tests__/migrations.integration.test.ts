@@ -110,6 +110,7 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'conditions' ORDER BY 1`;
     expect(functions.map((f) => f.name)).toEqual([
+      "accepted_after_restore",
       "after_restore",
       "federation_is_own",
       "federation_may_carry",
@@ -142,8 +143,11 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "peer_shown",
       "peer_situations",
       "peer_source_allows",
+      "raw_forbidden",
+      "raw_sources",
       "reconsider_received",
       "reporter_strip_key",
+      "request_raw_purges",
       "reset_received",
       "segment_flow",
       "segment_speeds_current",

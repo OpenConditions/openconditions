@@ -4,6 +4,7 @@ import { isInstanceHeld, recordErasure } from "@openconditions/core/server";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claimRole, releaseRole } from "../authority/lease.js";
+import { createPreflightResponder } from "../instance/adoption.js";
 import type { InstanceContext } from "../instance/basis.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
@@ -27,12 +28,14 @@ const OWNER = { role: "primary" as const, holder: "test", compatibility: "test" 
 
 let t: TestInstance;
 let env: NodeJS.ProcessEnv;
+const heartbeats: ReturnType<typeof setInterval>[] = [];
 const copies: TestDatabase[] = [];
 beforeEach(async () => {
   t = await testInstance();
   env = { ...t.ctx.env, OPENCONDITIONS_STATE_DIR: join(t.directory, "state") };
 }, 60_000);
 afterEach(async () => {
+  for (const timer of heartbeats.splice(0)) clearInterval(timer);
   for (const copy of copies.splice(0)) await copy.close();
   await t?.close();
 });
@@ -50,7 +53,10 @@ async function start(ctx: InstanceContext) {
   const owner = await claimRole(ctx.sql, OWNER);
   if (unnoted !== undefined) await holdUnnoted(ctx.sql, unnoted);
   await settleInstance(ctx);
-  return { unnoted, owner: owner!, view: await readRoleView(ctx, "primary") };
+  if (!owner) throw new Error("expected an active primary");
+  const respond = createPreflightResponder(ctx);
+  heartbeats.push(setInterval(() => respond(owner), 50));
+  return { unnoted, owner, view: await readRoleView(ctx, "primary") };
 }
 
 describe("a database that was restored from a backup", () => {

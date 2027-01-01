@@ -145,12 +145,11 @@ export async function runMigrations(
           INSERT INTO conditions.__drizzle_migrations (hash, created_at)
           VALUES (${migration.hash}, ${migration.folderMillis})`;
       }
-      if (authorizeStopped) {
-        await tx`SELECT conditions.grant_consumer_roles()`;
-        await requireDrain(tx);
-      }
+      // Serialize grants too. Concurrent starters can otherwise race on
+      // the same catalog tuples after both have verified the journal.
+      await grantConsumerRoles(tx);
+      if (authorizeStopped) await requireDrain(tx);
     });
-    if (!authorizeStopped) await grantConsumerRoles(client);
   } finally {
     await client.end();
   }
@@ -164,10 +163,16 @@ export async function runMigrations(
  * PostgreSQL refuses with "tuple concurrently updated"; that is tried once
  * more.
  */
-export async function grantConsumerRoles(client: postgres.Sql): Promise<void> {
+export async function grantConsumerRoles(client: Session): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await client`SELECT conditions.grant_consumer_roles()`;
+      // A failed statement aborts its transaction. Retry only the grant,
+      // never the preceding migration or the operator decision.
+      const grant = async (sql: Session) => {
+        await sql`SELECT conditions.grant_consumer_roles()`;
+      };
+      if ("savepoint" in client) await client.savepoint(grant);
+      else await grant(client);
       return;
     } catch (error) {
       if (attempt > 1 || !isConcurrentCatalogUpdate(error)) throw error;
