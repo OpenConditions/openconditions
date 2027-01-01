@@ -129,7 +129,6 @@ export type { BlockedPeer, BlockPeerInput } from "./peer-blocklist.js";
 export { blockPeer, isPeerBlocked, listBlockedPeers, unblockPeer } from "./peer-blocklist.js";
 export type { PeerVersions } from "./peer-capabilities.js";
 export {
-  loadPeerProtocolVersion,
   loadPeerVersions,
   peerVersionsFromActor,
   refreshPeerCapabilities,

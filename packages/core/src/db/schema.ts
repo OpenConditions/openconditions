@@ -1184,11 +1184,6 @@ export const federationPeerCapabilities = conditionsSchema.table("federation_pee
   peerInstanceId: text("peer_instance_id").primaryKey(),
   schemaVersions: text("schema_versions").array().notNull(),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
-  /**
-   * The protocol version the two negotiated from that document, which says
-   * which routes the peer serves; null when not recorded.
-   */
-  protocolVersion: text("protocol_version"),
 });
 
 /**

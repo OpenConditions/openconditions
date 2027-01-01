@@ -12,7 +12,6 @@ import {
   generateInstanceKey,
   type InstanceKey,
   loadLearnedKeys,
-  loadPeerProtocolVersion,
   loadPeerVersions,
   type PeerRecord,
   peerVersionsFromActor,
@@ -65,7 +64,6 @@ describe("a peer's capabilities", () => {
     expect(await peerVersionsFromActor(actor, peer(), local)).toEqual({
       ok: true,
       schemaVersions: versions,
-      protocolVersion: "0.4",
       keys: new Map([[key.keyId, key.keyId]]),
     });
   });
@@ -82,7 +80,7 @@ describe("a peer's capabilities", () => {
       ok: false,
       reason: expect.stringMatching(/instanceId.*wrong.example/),
     });
-    expect(await loadPeerProtocolVersion(sql, wrong.instanceId)).toBeUndefined();
+    expect(await loadPeerVersions(sql, wrong.instanceId)).toBeUndefined();
     const newer = {
       ...actor,
       capabilities: {
@@ -91,10 +89,7 @@ describe("a peer's capabilities", () => {
         protocolVersions: ["0.4", "0.5"],
       },
     };
-    expect(await peerVersionsFromActor(newer, peer(), local)).toMatchObject({
-      ok: true,
-      protocolVersion: "0.4",
-    });
+    expect(await peerVersionsFromActor(newer, peer(), local)).toMatchObject({ ok: true });
   });
 
   it("are refused from a document that fails its pin or shares no kernel major", async () => {
@@ -130,8 +125,6 @@ describe("a peer's capabilities", () => {
     const actor = buildActorDocument(CONFIG, [key], versions);
     await refreshPeerCapabilities(sql, peer(), { local, fetchImpl: serving(actor), now: NOW });
     expect(await loadPeerVersions(sql, "peer.example.net")).toEqual(versions);
-    // With the protocol version the two negotiated, which says what routes the peer serves.
-    expect(await loadPeerProtocolVersion(sql, "peer.example.net")).toBe("0.4");
 
     const down = (async () => new Response("", { status: 503 })) as typeof fetch;
     expect(
