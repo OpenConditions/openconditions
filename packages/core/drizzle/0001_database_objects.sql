@@ -710,6 +710,37 @@ CREATE FUNCTION "conditions".peer_shown(
            ELSE '{}'::jsonb END
 $$;
 --> statement-breakpoint
+-- A signed body cannot be redacted. Match the same ids as admission,
+-- including the unabridged id of a reading and the id of a bodyless end.
+CREATE FUNCTION "conditions".peer_names_erased(digests text[], id text, body jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT EXISTS (
+    SELECT FROM (
+      SELECT unnest(ARRAY[id, body #>> '{subject,featureId}', body #>> '{subject,situationId}',
+                          body #>> '{subject,id}']) AS name
+      UNION ALL SELECT value ->> 'id' FROM jsonb_array_elements(body #> '{provenance,derivedFrom,records}')
+      UNION ALL SELECT value FROM jsonb_array_elements_text(body -> '_ocFusionRecordIds')
+      UNION ALL SELECT value #>> '{ref,id}' FROM jsonb_array_elements(body -> 'relations')
+    ) names WHERE encode(sha256(convert_to(name, 'UTF8')), 'hex') = ANY(digests))
+$$;
+--> statement-breakpoint
+-- Inspect both signed components, including references in the descriptor.
+CREATE FUNCTION "conditions".peer_reading_erased(digests text[], feature text, template jsonb, reading jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT conditions.peer_names_erased(digests, feature, template)
+      OR conditions.peer_names_erased(digests,
+           'oc:observation:' || (template ->> 'namespace') || ':' || (reading ->> 'id'), reading)
+$$;
+--> statement-breakpoint
+-- Events of a dependent current record go with it, even a bodyless exit.
+-- The disposal pass visits events before releasing those current records.
+CREATE FUNCTION "conditions".peer_event_erased(digests text[], peer text, id text, body jsonb)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT conditions.peer_names_erased(digests, id, body) OR EXISTS (
+    SELECT FROM conditions.peer_record r WHERE r.origin = peer AND r.record_id = id
+      AND conditions.peer_names_erased(digests, r.record_id, r.record))
+$$;
+--> statement-breakpoint
 -- The received situations, features and offers that hold at `at`. A record in
 -- several grants holds as long as the longest of them carries it.
 CREATE FUNCTION "conditions".peer_records(at timestamptz, use text DEFAULT 'display', purpose text DEFAULT 'read')
@@ -733,6 +764,9 @@ LANGUAGE sql STABLE AS $$
       WHERE m.class = r.class AND m.item = r.ref AND m.shared_version = r.version
         AND g.epoch = r.epoch AND g.origin = r.origin AND g.source_id = r.source_id) held
    WHERE held.until > at
+     AND NOT EXISTS (
+       SELECT FROM conditions.peer_erasure w WHERE w.origin = r.origin
+         AND conditions.peer_names_erased(w.digests, r.record_id, r.record))
      AND (r.record_origin <> 'derived' OR "conditions".peer_source_allows(r.source_id,
           CASE WHEN purpose IN ('share', 'share_derived') THEN 'share_derived' ELSE 'derive' END))
 $$;
@@ -764,6 +798,9 @@ LANGUAGE sql STABLE AS $$
       WHERE m.class = 'observation' AND m.item = s.ref AND m.shared_version = d.version
         AND g.epoch = d.epoch AND g.origin = s.origin AND g.source_id = s.source_id) held
    WHERE held.until > at
+     AND NOT EXISTS (
+       SELECT FROM conditions.peer_erasure w WHERE w.origin = s.origin
+         AND conditions.peer_reading_erased(w.digests, s.feature_id, s.template, d.reading))
 $$;
 --> statement-breakpoint
 -- The received situations with the columns of `situation` a reader filters by.
@@ -808,6 +845,9 @@ SET search_path = pg_catalog, pg_temp AS $$
     JOIN conditions.peer_event e ON e.grant_ref = g.ref AND e.epoch = g.epoch
       AND e.history_revision = h.history_revision AND e.dependency_revision IN (0, h.dependency_revision)
    WHERE conditions.peer_source_allows(g.source_id, 'keep')
+     AND NOT EXISTS (
+       SELECT FROM conditions.peer_erasure w WHERE w.origin = g.origin
+         AND conditions.peer_event_erased(w.digests, g.origin, e.record_id, e.record))
      AND e.journalled_at >= conditions.trusted_now() - interval '37 days'
      AND (e.record #>> '{provenance,origin}' IS DISTINCT FROM 'derived'
           OR conditions.peer_source_allows(g.source_id,
@@ -1049,7 +1089,7 @@ BEGIN
     -- What it grants peers, and all it receives of them. A walk ends at the last
     -- position given out in each class, which only the sequence knows.
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_grant, conditions.peer_grant,
-      conditions.peer_member, conditions.peer_mark, conditions.peer_record, conditions.peer_series,
+      conditions.peer_erasure, conditions.peer_member, conditions.peer_mark, conditions.peer_record, conditions.peer_series,
       conditions.peer_reading, conditions.peer_event, conditions.peer_event_gap
       TO openconditions_federation;
     GRANT SELECT ON conditions.situation_position_seq, conditions.feature_position_seq,

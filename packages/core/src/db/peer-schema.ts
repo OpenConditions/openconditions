@@ -130,6 +130,23 @@ export const peerHistory = conditionsSchema.table("peer_history", {
   seenAt: tstz("seen_at").notNull().defaultNow(),
 });
 
+/** Physical disposal of already suppressed peer data. The instance revision
+ * orders the batches. Each cursor advances in the deletion transaction.
+ * Setup exports need only the standing digests, never these local cursors. */
+export const peerErasure = conditionsSchema.table(
+  "peer_erasure",
+  {
+    origin: text("origin").notNull(),
+    revision: bigint("revision", { mode: "number" }).notNull(),
+    digests: text("digests").array().notNull(),
+    afterEvent: jsonb("after_event"),
+    afterRecord: bigint("after_record", { mode: "number" }),
+    afterSeries: bigint("after_series", { mode: "number" }),
+    lastTurn: tstz("last_turn").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "peer_erasure_pkey", columns: [t.origin, t.revision] })],
+);
+
 /** Last reset applied per webhook scope. A recreated lease can cross it
  * again even after the receiver has read every affected grant anew. */
 export const peerPushReset = conditionsSchema.table(
@@ -397,6 +414,8 @@ export const peerRecord = conditionsSchema.table(
       t.class,
       t.recordId,
     ),
+    index("peer_record_origin_ref_idx").on(t.origin, t.ref),
+    index("peer_record_origin_record_id_idx").on(t.origin, t.recordId),
     index("peer_record_class_record_id_idx").on(t.class, t.recordId),
     index("peer_record_reach_idx").using("gist", t.reach),
     index("peer_record_subject_id_idx").on(t.subjectId).where(sql`${t.subjectId} IS NOT NULL`),
@@ -435,6 +454,7 @@ export const peerSeries = conditionsSchema.table(
       t.property,
       t.qualifierKey,
     ),
+    index("peer_series_origin_ref_idx").on(t.origin, t.ref),
     index("peer_series_geom_idx").using("gist", t.geom),
     index("peer_series_feature_id_component_key_idx").on(t.featureId, t.componentKey),
     index("peer_series_property_idx").on(t.property),
@@ -503,11 +523,12 @@ export const peerEvent = conditionsSchema.table(
       foreignColumns: [peerGrant.ref],
     }).onDelete("cascade"),
     index("peer_event_class_record_id_idx").on(t.class, t.recordId),
-    index("peer_event_grant_ref_epoch_class_position_idx").on(
+    index("peer_event_grant_ref_epoch_class_position_record_id_idx").on(
       t.grantRef,
       t.epoch,
       t.class,
       t.position,
+      t.recordId,
     ),
     index("peer_event_journalled_at_idx").on(t.journalledAt),
     check(

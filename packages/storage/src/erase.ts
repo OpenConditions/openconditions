@@ -190,14 +190,19 @@ async function statementOf(tx: Tx, id: string): Promise<string | null> {
       SELECT record, 1 AS priority, recorded_at AS at, revision, 0 AS ordinal
         FROM conditions.situation WHERE id = ${id} AND tombstoned_at IS NULL
       UNION ALL
-      SELECT record, 2, received_at, 0, 0 FROM conditions.peer_record
-       WHERE class = 'situation' AND record_id = ${id}
+      SELECT r.record, 2, r.received_at, 0, 0 FROM conditions.peer_record r
+       WHERE r.class = 'situation' AND r.record_id = ${id}
+         AND NOT EXISTS (SELECT FROM conditions.peer_erasure w WHERE w.origin = r.origin
+           AND conditions.peer_names_erased(w.digests, r.record_id, r.record))
       UNION ALL
       SELECT snapshot, 3, created_at, version, ordinal FROM conditions.federation_outbox
        WHERE record_class = 'situation' AND record_id = ${id} AND snapshot IS NOT NULL
       UNION ALL
-      SELECT record, 3, journalled_at, version, ordinal FROM conditions.peer_event
-       WHERE class = 'situation' AND record_id = ${id} AND record IS NOT NULL
+      SELECT e.record, 3, e.journalled_at, e.version, e.ordinal FROM conditions.peer_event e
+        JOIN conditions.peer_grant g ON g.ref=e.grant_ref
+       WHERE e.class = 'situation' AND e.record_id = ${id} AND e.record IS NOT NULL
+         AND NOT EXISTS (SELECT FROM conditions.peer_erasure w WHERE w.origin = g.origin
+           AND conditions.peer_event_erased(w.digests, g.origin, e.record_id, e.record))
       UNION ALL
       SELECT record, 4, recorded_at, revision, 0 FROM conditions.situation
        WHERE id = ${id} AND tombstoned_at IS NOT NULL

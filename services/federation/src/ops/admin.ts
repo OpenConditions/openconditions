@@ -262,7 +262,15 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
            (SELECT count(*)::int FROM conditions.peer_event_gap e
              WHERE e.grant_ref = g.ref AND e.epoch = g.epoch AND e.history_revision = g.history_revision) AS gaps,
            (SELECT count(*)::int FROM conditions.peer_member m
-             WHERE m.grant_ref = g.ref AND m.baseline = g.baseline) AS members
+             WHERE m.grant_ref = g.ref AND m.baseline = g.baseline
+               AND NOT EXISTS (
+                 SELECT FROM conditions.peer_erasure w
+                 LEFT JOIN conditions.peer_record r ON r.ref=m.item AND r.class=m.class
+                 LEFT JOIN conditions.peer_series s ON s.ref=m.item AND m.class='observation'
+                 LEFT JOIN conditions.peer_reading d ON d.series=s.ref
+                 WHERE w.origin=g.origin AND CASE WHEN m.class='observation'
+                   THEN conditions.peer_reading_erased(w.digests, s.feature_id, s.template, d.reading)
+                   ELSE conditions.peer_names_erased(w.digests, r.record_id, r.record) END)) AS members
       FROM conditions.peer_grant g WHERE g.state <> 'closed' OR g.reason='paced' ORDER BY g.source_id, g.origin`;
   const at = (t: Date | null) => t?.toISOString() ?? "never";
   const lines = grants.map(

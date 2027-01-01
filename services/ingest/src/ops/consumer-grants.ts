@@ -98,6 +98,7 @@ export const FEDERATION_GRANTS = [
     "federation_blocklist",
     "federation_grant",
     "peer_grant",
+    "peer_erasure",
     "peer_member",
     "peer_mark",
     "peer_record",
