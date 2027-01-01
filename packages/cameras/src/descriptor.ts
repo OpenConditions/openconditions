@@ -102,8 +102,8 @@ export const camerasDomain: DomainDescriptor = defineDomain({
   feedShape: camerasFeedShape,
   slots: [
     ...CAMERAS_LAYOUT_FORMATS.map((id) => cameras(id, "layouts")),
-    // Per grid cell, webcams tagged on any object.
-    cameras("overpass", "cells", { modes: ["cell"] }),
+    // Per grid cell, webcams tagged on any object, a whole ski area among them.
+    cameras("overpass", "cells", { modes: ["cell"], cellReach: 25 }),
     // The station list, each station's details, and every preset's latest
     // image time, which polls on its own between the daily lists.
     cameras("digitraffic", "agencies", {

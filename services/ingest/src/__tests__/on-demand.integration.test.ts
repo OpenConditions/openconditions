@@ -62,7 +62,7 @@ afterAll(async () => {
 
 /** The 0.1° cell whose south-west corner is given. */
 const cellAt = (west: number, south: number): Cell =>
-  cellsCovering([west, south, west + 0.1, south + 0.1], 0.1)[0]!;
+  cellsCovering([west, south, west + 0.1, south + 0.1], 0.1, [-180, -90, 180, 90])[0]!;
 
 /** Two cells of 0.1°: 0.1/80/490 and 0.1/81/490. */
 const TWO_CELLS = "8,49,8.2,49.1";

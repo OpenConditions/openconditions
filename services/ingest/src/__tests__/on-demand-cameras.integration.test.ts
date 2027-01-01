@@ -34,7 +34,19 @@ const tfl = repoFeed("gb-eng-tfl-cameras");
 
 const asked: { url: string; method: string; body: string; headers: Headers }[] = [];
 
-/** Overpass and Windy, answering every cell from their fixtures. */
+/** The recorded webcams of several countries that stand in the cell a query names. */
+function inQueriedCell(query: string): string {
+  const { elements, ...answer } = JSON.parse(fixture("osm-cameras.json").toString()) as {
+    elements: { lat?: number; lon?: number; center?: { lat: number; lon: number } }[];
+  };
+  const [south = 0, west = 0, north = 0, east = 0] =
+    /\(([-\d.,]+)\);/.exec(query)?.[1]?.split(",").map(Number) ?? [];
+  const stands = ({ lat = 0, lon = 0 }) =>
+    lat >= south && lat <= north && lon >= west && lon <= east;
+  return JSON.stringify({ ...answer, elements: elements.filter((e) => stands(e.center ?? e)) });
+}
+
+/** Overpass and Windy, answering from their fixtures. */
 const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input);
   asked.push({
@@ -46,7 +58,7 @@ const upstream = (async (input: string | URL | Request, init?: RequestInit) => {
   const host = new URL(url).hostname;
   const body =
     host === "overpass-api.de"
-      ? fixture("osm-cameras.json")
+      ? inQueriedCell(String(init?.body))
       : host === "api.windy.com"
         ? fixture("windy-webcams.json")
         : undefined;

@@ -83,6 +83,7 @@ export const SLOT_ASKS_NOTHING_BY = {
   lane: "where the answers are read",
   sourceFormats: "what is made of the answers",
   completeness: "what the answers prove",
+  cellReach: "which of an answer's places are kept",
   transient: "what the answers prove",
   retention: "what is kept of the answers, which the terms say",
   coherent: "how the answers are published",

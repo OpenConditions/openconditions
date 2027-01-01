@@ -60,6 +60,7 @@ describe("defineDomain", () => {
       planned({ arguments: { after: { type: "string", pattern: "x", from: ["list"] } } }),
       /comes from no list/,
     ],
+    ["a reach beyond cells it does not read", { cellReach: 5 }, /reaches beyond a cell/],
   ])("refuses %s", (_what, over, why) => {
     expect(() => domain("x", slot("a", over))).toThrow(why);
   });

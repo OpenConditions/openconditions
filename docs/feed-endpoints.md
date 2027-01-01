@@ -85,7 +85,9 @@ Use `accessMode: "on_demand"` for a feature format that declares what it `produc
 
 The grid starts at 0° longitude and latitude. Size cells in degrees so `maxRadiusKm` reaches the farthest corner from the centre. Set the cache lifetime in seconds and a probe point in longitude, latitude order inside the coverage box. The limit per read counts fresh and stale cells. [Wider reads](feeds.md#on-demand-feeds) fetch none.
 
-The URL, body or headers can use the edges `{west}`, `{south}`, `{east}`, `{north}`, centre `{lat}` and `{lon}`, or `{radiusKm}`. Reserve `${field}` for credentials.
+The URL, body or headers can use the edges `{west}`, `{south}`, `{east}`, `{north}`, centre `{lat}` and `{lon}`, or `{radiusKm}`. Reserve `${field}` for credentials. A cell that reaches past the coverage box is cut to it, so its edges, centre and radius never name a place outside the area an operator approved.
+
+Ingest keeps only what lies in the cell. A format that answers with more declares how far in its descriptor (`cellReach`): `circle` for a search by `{radiusKm}`, or a number of kilometres for objects that stand at their centre and for services that return the nearest places. Records from further away are left out and make the answer `partial`. If nothing lies where it was asked about, the fetch fails. An answer whose records could not be read is `partial` too, never empty.
 
 ## Map a table to records
 

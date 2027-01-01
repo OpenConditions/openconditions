@@ -2,6 +2,7 @@ import {
   type DomainDescriptor,
   defineDomain,
   feedBaseShape,
+  OSM_SITE_REACH_KM,
   type SlotDescriptor,
 } from "@openconditions/ingest-framework/importer";
 
@@ -17,6 +18,7 @@ function stations(
   family: string,
   mode: "full" | "cell",
   properties: readonly string[],
+  cellReach?: SlotDescriptor["cellReach"],
 ): SlotDescriptor {
   return {
     id,
@@ -26,6 +28,7 @@ function stations(
     produces: { kinds: ["fuel_station"], properties },
     modes: [mode],
     roles: { main: { required: true } },
+    ...(cellReach === undefined ? {} : { cellReach }),
   };
 }
 
@@ -40,12 +43,15 @@ export const fuelDomain: DomainDescriptor = defineDomain({
   slots: [
     stations("minetur", "registers", "full", ["fuel.price"]),
     stations("prix-carburants", "registers", "full", ["fuel.price", "fuel.product_available"]),
-    stations("tankerkoenig", "cells", "cell", [
-      "fuel.price",
-      "fuel.product_available",
-      "facility.open_status",
-    ]),
-    stations("econtrol", "cells", "cell", ["fuel.price", "facility.open_status"]),
-    stations("overpass", "cells", "cell", ["fuel.product_available"]),
+    stations(
+      "tankerkoenig",
+      "cells",
+      "cell",
+      ["fuel.price", "fuel.product_available", "facility.open_status"],
+      "circle",
+    ),
+    // The cheapest stations around the cell's centre, however far off they are.
+    stations("econtrol", "cells", "cell", ["fuel.price", "facility.open_status"], 25),
+    stations("overpass", "cells", "cell", ["fuel.product_available"], OSM_SITE_REACH_KM),
   ],
 });

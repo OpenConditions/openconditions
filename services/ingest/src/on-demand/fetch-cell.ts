@@ -8,7 +8,7 @@ import type {
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
-import { fetchEndpoint, NO_CREDENTIALS } from "@openconditions/ingest-framework";
+import { fetchEndpoint, NO_CREDENTIALS, skippedRecords } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -31,6 +31,7 @@ import { dataRoles, guardedFeedFetch } from "../pipeline/run.js";
 import { turnGroup } from "../pipeline/run-types.js";
 import { upsertSourceStatus } from "../pipeline/source-status.js";
 import type { SearchBudget } from "./budget.js";
+import { placedRecords } from "./cell-area.js";
 import { Gate } from "./gate.js";
 import { type CellAnswer, cellState, markFailed, markFresh, readLedger } from "./ledger.js";
 import { requestsPerCell, takeCellTokens } from "./limits.js";
@@ -426,6 +427,7 @@ async function readCell(
   const ttlSec = feed.onDemand?.ttlSec;
   if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
   const payloads: Record<string, readonly Buffer[]> = {};
+  const incomplete: string[] = [];
   for (const role of dataRoles(feed)) {
     const endpoint = feed.endpoints[role];
     const result = await fetchEndpoint(
@@ -449,9 +451,10 @@ async function readCell(
       throw new Error(`${role}: ${failed}/${total} requests failed`);
     }
     payloads[role] = result.buffers;
+    if (result.incomplete !== undefined) incomplete.push(`${role}: ${result.incomplete}`);
     payloadHashes.push(...result.payloads.map((p) => p.sha256));
   }
-  const { output: parse } = await decode(deps.importers ?? sharedImporters(), {
+  const { output: parse, skipped } = await decode(deps.importers ?? sharedImporters(), {
     feed,
     mode: "cell",
     facts: {
@@ -464,16 +467,25 @@ async function readCell(
     interactive: true,
     turn,
   });
+  const placed = placedRecords(parse, cell, slotOf(feed).cellReach);
   const expiresAt = new Date(now.getTime() + ttlSec * 1000);
   const stamp = (drafts: readonly RecordDraft[]) =>
     drafts.map((d) => onDemandDraft(d, feed, expiresAt.toISOString()));
   const output = {
-    features: stamp(parse.features),
-    observations: stamp(parse.observations),
-    offers: stamp(parse.offers),
+    features: stamp(placed.features),
+    observations: stamp(placed.observations),
+    offers: stamp(placed.offers),
   };
-  const empty =
+  const none =
     output.features.length === 0 && output.observations.length === 0 && output.offers.length === 0;
+  const unread = skippedRecords(skipped) + (parse.rejected ?? 0);
+  if (parse.truncated) incomplete.push("an answer reached the result cap");
+  /** Why what is stored of the cell is not what there is, where that is the publisher's doing. */
+  const shortfall = [
+    ...incomplete.map((why) => `${why}; records past it are missing`),
+    ...(placed.strays > 0 ? [`${placed.strays} records lie elsewhere than was asked about`] : []),
+    ...(none && unread > 0 ? [`none of the ${unread} records of the answer could be used`] : []),
+  ].join("; ");
   return async (work) => {
     let answer: CellAnswer = "complete";
     await work.close(async (tx) => {
@@ -487,13 +499,10 @@ async function readCell(
         ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
       });
       logRejections(feed.id, summary);
-      answer = parse.truncated
-        ? "capped"
-        : empty
-          ? "empty"
-          : summary.rejected.length > 0
-            ? "partial"
-            : "complete";
+      // Nothing stored of records that are there is no empty answer.
+      const lacking = unread + placed.strays + summary.rejected.length;
+      answer =
+        incomplete.length > 0 ? "capped" : lacking > 0 ? "partial" : none ? "empty" : "complete";
       await markFresh(tx, permit, cell.id, answer, now, expiresAt);
       const [liveRow] = await tx<{ live: number }[]>`
         SELECT count(*)::int AS live FROM conditions.feature
@@ -504,16 +513,13 @@ async function readCell(
       const rejectedReadings = summary.rejected.filter((r) => r.class === "observation").length;
       const readings =
         output.observations.length - summary.observations.unchanged - rejectedReadings;
-      // A cut answer is all the publisher gives for this cell, so fetching it
-      // again sooner would bring the same records: the status says so instead.
+      // It is all the publisher gives for this cell, so fetching it again
+      // sooner would bring the same records: the status says what it lacks instead.
       return upsertSourceStatus(tx, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
-        outcome: parse.truncated ? "partial" : empty ? "complete_empty" : "changed",
-        ...(parse.truncated
-          ? {
-              error: "an answer reached the result cap; records past it are missing",
-            }
-          : {}),
+        outcome: shortfall !== "" ? "partial" : none ? "complete_empty" : "changed",
+        ...(shortfall !== "" ? { error: shortfall } : {}),
+        ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
         attemptAt: at,
         networkValidated: true,
         durationMs: Date.now() - start,
@@ -525,7 +531,7 @@ async function readCell(
           inserted: f.created + f.restored + o.created + o.restored,
           updated: f.updated + o.updated + Math.max(0, readings),
           deleted: 0,
-          rejected: summary.rejected.length,
+          rejected: lacking,
         },
       });
     });

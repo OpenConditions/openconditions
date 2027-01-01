@@ -362,6 +362,14 @@ export interface SlotDescriptor {
   delivery?: "generation";
   completeness?: Partial<CompletenessFacts>;
   /**
+   * How far beyond its cell a place of a cell's answer may lie; absent, no
+   * further. `circle` is anywhere in the circle the request names (`{radiusKm}`).
+   * A number is so many kilometres from the cell's edge, for an object that only
+   * reaches into the cell and stands at its centre, or a service that answers
+   * with the nearest ones. The host keeps nothing from beyond.
+   */
+  cellReach?: "circle" | number;
+  /**
    * `restated`: every poll restates each transient reading still in effect (the
    * latest position of every vehicle out), so a transient series that a poll
    * with readings does not restate has ended, such as the place a vehicle has

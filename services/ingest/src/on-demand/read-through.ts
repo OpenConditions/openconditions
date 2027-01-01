@@ -222,9 +222,9 @@ export async function readThrough(
     if (!isPermitted(feed)) return [];
     if (q.sources !== undefined && !q.sources.includes(feed.id)) return [];
     const bbox = feed.coverage.bbox;
-    const area = bbox === undefined ? undefined : clip(q.bbox, bbox);
-    if (area === undefined || !answers(feed, q, deps.registry)) return [];
-    return [{ feed, area, onDemand: feed.onDemand }];
+    const area = bbox && clip(q.bbox, bbox);
+    if (!bbox || area === undefined || !answers(feed, q, deps.registry)) return [];
+    return [{ feed, area, within: bbox, onDemand: feed.onDemand }];
   });
   if (candidates.length === 0) return undefined;
 
@@ -247,14 +247,14 @@ export async function readThrough(
         : await publicSources(sql, candidates, (work) => Promise.race([track(work), deadline]));
     if (sources.length === 0) return undefined;
     plans = await Promise.all(
-      sources.map(async ({ feed, area, onDemand }): Promise<Plan> => {
+      sources.map(async ({ feed, area, within, onDemand }): Promise<Plan> => {
         const id = feed.id;
         if (deps.unprovided?.has(id)) return { id, report: "missing_configuration" };
-        if (cellCount(area, onDemand.cellDeg) > onDemand.maxCellsPerRead) {
+        if (cellCount(area, onDemand.cellDeg, within) > onDemand.maxCellsPerRead) {
           return { id, report: "too_many_cells" };
         }
         try {
-          const cells = cellsCovering(area, onDemand.cellDeg).sort((a, b) =>
+          const cells = cellsCovering(area, onDemand.cellDeg, within).sort((a, b) =>
             a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
           );
           const reading = readLedger(

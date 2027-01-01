@@ -295,9 +295,11 @@ async function checkFeed(
   }
 
   // An on-demand feed answers for a cell: the one holding its probe.
-  const cell = feed.onDemand
-    ? cellsCovering([...feed.onDemand.probe, ...feed.onDemand.probe], feed.onDemand.cellDeg)[0]
-    : undefined;
+  const { onDemand, coverage } = feed;
+  const cell =
+    onDemand && coverage.bbox
+      ? cellsCovering([...onDemand.probe, ...onDemand.probe], onDemand.cellDeg, coverage.bbox)[0]
+      : undefined;
   const payloads: Record<string, readonly Buffer[]> = {};
   // Where each payload came from: a walk resolves its listings' links against it.
   const payloadUrls: Record<string, readonly string[]> = {};

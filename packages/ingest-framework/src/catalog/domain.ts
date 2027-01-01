@@ -83,6 +83,9 @@ function slotIssues(slot: SlotDescriptor): string[] {
   if (slot.state?.documents !== undefined && !/^\w+$/.test(slot.state.documents)) {
     issues.push("the documents of a state lie under a plain member name");
   }
+  if (slot.cellReach !== undefined && !slot.modes.includes("cell")) {
+    issues.push("it reaches beyond a cell, and reads none");
+  }
   if (slot.messageWindow !== undefined && !data.includes(slot.messageWindow.role)) {
     issues.push(`its message window is of role ${slot.messageWindow.role}, which it lacks`);
   }
