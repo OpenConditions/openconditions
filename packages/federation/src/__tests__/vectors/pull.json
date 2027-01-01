@@ -1152,6 +1152,17 @@
       },
       "canonical": "{\"area\":[177.5,-20,-178.25,-15.5],\"coverage\":{\"situation\":\"events\"},\"kinds\":[\"incident\",\"roadworks\"],\"source\":\"nl-ndw-events\",\"uses\":[\"display\",\"alerts\",\"routing\"]}",
       "hash": "093ba998090aa785681a75f972dccdd4"
+    },
+    {
+      "selection": {
+        "source": "nl-ndw-flow",
+        "coverage": {
+          "feature": "current"
+        },
+        "area": [5.0, 50.0, 8.5, 54.0]
+      },
+      "canonical": "{\"area\":[5,50,8.5,54],\"coverage\":{\"feature\":\"current\"},\"source\":\"nl-ndw-flow\"}",
+      "hash": "3468d133772c35399cc532a12d722dbf"
     }
   ]
 }
