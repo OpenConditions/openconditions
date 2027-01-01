@@ -18,6 +18,7 @@ import {
   type DecodeRequest,
   type DecodeResult,
   decode,
+  importerOf,
 } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { plainPayloads } from "./facts.js";
@@ -49,7 +50,8 @@ export interface ParseRolesInput {
   reference: NonNullable<DecodeRequest["reference"]>;
   facts: Facts;
   bulletin?: readonly BulletinMessage[];
-  buildPollContext: (smnWindow?: SmnWindow) => PollContext;
+  /** The context of the poll's last stages, its payloads decoded by the reader of that digest. */
+  buildPollContext: (decodedBy: string, smnWindow?: SmnWindow) => PollContext;
   failFetch: (err: unknown) => Promise<RunResult>;
   failParse: (err: unknown) => Promise<RunResult>;
 }
@@ -102,11 +104,12 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
   // its readings are written without decoding it again. A replaced reader
   // decodes the snapshot anew first: it may place the same states otherwise.
   if (
+    fetched.length > 0 &&
     keptRoles !== undefined &&
     index !== undefined &&
     slot.modes.includes("status") &&
     due.every((role) => live.includes(role)) &&
-    (await isCurrent(importers, src, slot, index))
+    (await isCurrent(importers, src, index))
   ) {
     const statusAndFinish = async (): Promise<RunResult> => {
       steps.lap("gate");
@@ -124,7 +127,7 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
         return failParse(err);
       }
       steps.lap("parse");
-      const poll = buildPollContext();
+      const poll = buildPollContext(decoded.importer);
       // A warning is a failed role, or a list with answers missing.
       const statesComplete =
         lists.length > 0 &&
@@ -202,7 +205,7 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     }
     if (deps.roles) delete deps.roles.statusIndex;
     steps.lap("parse");
-    const poll = buildPollContext(smnWindow);
+    const poll = buildPollContext(decoded.importer, smnWindow);
     if (!listed) poll.statesComplete = false;
     const inspection: SnapshotInspection | undefined = decoded.inspection;
     const { statusIndex } = decoded;
@@ -231,11 +234,10 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
 async function isCurrent(
   importers: ImporterRunner,
   src: CatalogFeed,
-  slot: SlotDescriptor,
   index: Compiled,
 ): Promise<boolean> {
   try {
-    return (await importers.artifact(`${src.domain}/${slot.family}`)).digest === index.importer;
+    return (await importerOf(importers, src)) === index.importer;
   } catch {
     return false;
   }

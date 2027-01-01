@@ -1579,3 +1579,34 @@ it.each(["ordinary", "tolerant"] as const)(
     expect(fetchFn).not.toHaveBeenCalled();
   },
 );
+
+describe("fetchEndpoint: an answer another reader decoded", () => {
+  const state = () => createFetchState();
+  const conditional = (calls: (string | null)[]) =>
+    (async (_url: unknown, init?: RequestInit) => {
+      const held = new Headers(init?.headers).get("if-none-match");
+      calls.push(held);
+      return held
+        ? new Response(null, { status: 304 })
+        : new Response("body", { headers: { etag: '"1"' } });
+    }) as typeof fetch;
+
+  it("is asked for as a whole where nobody holds it, and accepted for the reader that decodes it", async () => {
+    const feed = makeFeed("read-again", { url: "https://example.test/a" });
+    const calls: (string | null)[] = [];
+    const shared = state();
+    const ask = (reader: string, holdsAnswer = false) =>
+      fetchEndpoint(feed, "main", conditional(calls), { state: shared, reader, holdsAnswer });
+    const first = await ask("a");
+    if (first.status !== "fetched") throw new Error("expected a body");
+    first.accept("a");
+    expect(await ask("a")).toEqual({ status: "not-modified", validatedAtNetwork: true });
+    expect(await ask("b")).toMatchObject({ status: "fetched" });
+    // Nothing was accepted for b: a's answer still stands, and b may read a held copy of it.
+    const held = await ask("b", true);
+    if (held.status !== "not-modified") throw new Error("expected no body");
+    held.unread?.accept("b");
+    expect(await ask("b")).toEqual({ status: "not-modified", validatedAtNetwork: true });
+    expect(calls).toEqual([null, '"1"', null, '"1"', '"1"']);
+  });
+});

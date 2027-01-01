@@ -34,6 +34,7 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
         fetchState,
       },
       importers: {} as never,
+      reader: "a".repeat(64),
       env: {},
       due: ["status", "sources"],
       attemptAt,
@@ -54,7 +55,7 @@ test("a large paged role survives a dropped or cancelled refresh", async () => {
   };
   const first = await poll(snapshot);
   if (first.status !== "fetched") throw Error("expected the initial snapshot");
-  first.acceptFetch();
+  first.acceptFetch("a".repeat(64));
   const held = roles.payloads.status!;
   const bytes = pages.reduce((total, page) => total + Buffer.byteLength(page), 0);
   expect(heldBytes(held)).toBe(bytes);

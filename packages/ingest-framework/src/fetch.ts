@@ -122,7 +122,9 @@ function unzipped(result: FetchResult, unzip: NonNullable<FeedEndpoint["unzip"]>
  * Politeness on the static/template path: each URL sends its cached
  * ETag/Last-Modified, kept per `${feed.id}#${role}`, and an endpoint whose every
  * URL replied 304 is "not-modified" so the caller preserves last-good rows
- * instead of re-swapping.
+ * instead of re-swapping. That holds for the reader that decoded the accepted
+ * answer alone: for another one, held bodies are returned to be decoded again, and
+ * a URL whose body nobody holds is asked for as a whole.
  *
  * An endpoint with `unzip` answers with zip archives: the entries it names
  * are the role's payloads, whichever way the archives were fetched.
@@ -419,13 +421,15 @@ async function fetchRole(
   // tens of MB of off-heap Buffer per feed for nothing.
   // Downloads are provisional: a failed parse, completeness check or transaction
   // must retry against the last published validators, including mixed 200/304 batches.
+  const { reader, holdsAnswer = false } = opts;
+  const priors = urls.flatMap((url) => {
+    const prior = reuse ? state.conditional.get(cacheKey(url)) : undefined;
+    const serves = prior?.reader === reader || holdsAnswer || prior?.body !== undefined;
+    return prior && serves ? [[url, prior] as const] : [];
+  });
+  const unread = priors.some(([, prior]) => prior.reader !== reader);
   const provisional: FetchState = {
-    conditional: new Map(
-      urls.flatMap((url) => {
-        const prior = reuse ? state.conditional.get(cacheKey(url)) : undefined;
-        return prior ? [[url, prior] as const] : [];
-      }),
-    ),
+    conditional: new Map(priors),
     sourceConfig: state.sourceConfig,
     pacers: state.pacers,
     refusedUntil: state.refusedUntil,
@@ -438,28 +442,34 @@ async function fetchRole(
     urls.length > 1,
     redact,
     opts.signal,
+    unread && priors.every(([, prior]) => prior.body !== undefined),
   );
+  const accept = (decodedBy?: string) => {
+    if (feed.rawRetention === "none") return;
+    state.sourceConfig.set(stateKey, config);
+    // A URL the endpoint no longer names (yesterday's dated URL, a dropped
+    // expand item) is never asked again: its validators go.
+    for (const key of state.conditional.keys()) {
+      if (key.startsWith(`${stateKey}\0`) && !urls.includes(key.slice(stateKey.length + 1))) {
+        state.conditional.delete(key);
+      }
+    }
+    for (const url of urls) {
+      const accepted = provisional.conditional.get(url);
+      if (accepted) state.conditional.set(cacheKey(url), { ...accepted, reader: decodedBy });
+    }
+  };
 
   if (results.length === 0) {
-    return { status: "not-modified", validatedAtNetwork: true };
+    return {
+      status: "not-modified",
+      validatedAtNetwork: true,
+      ...(unread ? { unread: { accept } } : {}),
+    };
   }
   return {
     status: "fetched",
-    accept: () => {
-      if (feed.rawRetention === "none") return;
-      state.sourceConfig.set(stateKey, config);
-      // A URL the endpoint no longer names (yesterday's dated URL, a dropped
-      // expand item) is never asked again: its validators go.
-      for (const key of state.conditional.keys()) {
-        if (key.startsWith(`${stateKey}\0`) && !urls.includes(key.slice(stateKey.length + 1))) {
-          state.conditional.delete(key);
-        }
-      }
-      for (const url of urls) {
-        const accepted = provisional.conditional.get(url);
-        if (accepted) state.conditional.set(cacheKey(url), accepted);
-      }
-    },
+    accept,
     bodyFreshness: results.every((r) => r.changed) ? "acquired" : "held",
     buffers: results.map((r) => r.buffer),
     urls,

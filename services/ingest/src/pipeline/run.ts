@@ -21,7 +21,7 @@ import { admit, carryOut } from "../authority/work.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
-import type { Compiled, DecodeResult } from "../importers/decode.js";
+import { type Compiled, type DecodeResult, importerOf } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import { archivingTee, digestOnlyTee, type StreamTeeFactory } from "../raw/stream-tee.js";
 import { rawTierFor } from "../raw/tiers.js";
@@ -393,8 +393,9 @@ async function runAttempt(
     await recordStatus({ freshnessWindowSec: src.freshnessWindowSec, outcome: "error", error });
     return { count: 0, durationMs: Date.now() - start, error };
   }
+  let reader: string;
   try {
-    await importers.artifact(`${src.domain}/${slot.family}`);
+    reader = await importerOf(importers, src);
   } catch (err) {
     return failAttemptStage("parse", src, env, start, recordStatus, err);
   }
@@ -527,6 +528,7 @@ async function runAttempt(
     slot,
     deps,
     importers,
+    reader,
     env,
     due,
     attemptAt,
@@ -555,10 +557,10 @@ async function runAttempt(
     reference,
     facts,
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
-    buildPollContext: (smnWindow) =>
+    buildPollContext: (decodedBy, smnWindow) =>
       buildPollContext({
         captureEvidence: fetched.captureEvidence,
-        acceptFetch: fetched.acceptFetch,
+        acceptFetch: () => fetched.acceptFetch(decodedBy),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         statesComplete: fetched.statesComplete,
         offersLeftOut: fetched.offersLeftOut,

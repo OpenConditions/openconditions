@@ -31,7 +31,14 @@ export interface Pacer {
 export interface FetchState {
   conditional: Map<
     string,
-    { etag?: string; lastModified?: string; body?: HeldPayload; payload?: PayloadDigest }
+    {
+      etag?: string;
+      lastModified?: string;
+      body?: HeldPayload;
+      payload?: PayloadDigest;
+      /** What decoded the answer when it was accepted: an unchanged one says nothing of another's. */
+      reader?: string;
+    }
   >;
   sourceConfig: Map<string, string>;
   /** Per feed id, the pacing of a feed that declares `requestLimits.perMinute`. */
@@ -147,8 +154,11 @@ export interface ItemsFetch extends FetchedPayloads {
 export type FetchResult =
   | ({
       status: "fetched";
-      /** Commit conditional validators only after the complete snapshot is published. */
-      accept: () => void;
+      /**
+       * Commits the conditional validators, only after the complete snapshot is
+       * published, as an answer `reader` decoded.
+       */
+      accept: (reader?: string) => void;
       validatedAtNetwork: true;
       partitions: { succeeded: number; failed: 0; total: number };
     } & FetchedPayloads)
@@ -157,7 +167,15 @@ export type FetchResult =
       validatedAtNetwork: false;
       partitions: { succeeded: number; failed: number; total: number };
     } & FetchedPayloads)
-  | { status: "not-modified"; validatedAtNetwork: true }
+  | {
+      status: "not-modified";
+      validatedAtNetwork: true;
+      /**
+       * Set when another reader than the asking one decoded the answer, which the
+       * caller holds: it stands once the asking one has decoded and accepted it too.
+       */
+      unread?: { accept: (reader?: string) => void };
+    }
   | {
       status: "no-endpoint";
       reason: "missing-configuration";
@@ -172,6 +190,10 @@ export interface ReceivedResponse {
 
 export interface FetchOptions {
   state?: FetchState;
+  /** What will decode the answer. Validators of an answer another one decoded serve only where the body is held. */
+  reader?: string;
+  /** Whether the caller holds the role's latest payloads, so that an unchanged answer can be decoded again. */
+  holdsAnswer?: boolean;
   /** Acquires a role whose requests its reader plans; without it such a role is refused. */
   planned?: PlannedRole;
   /** Cancels acquisition, including queue and body waits. */

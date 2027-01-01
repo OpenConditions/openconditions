@@ -79,6 +79,8 @@ export interface DecodeRequest {
 
 export interface DecodeResult {
   output: DecodedRecords;
+  /** The digest of the artifact that decoded it. */
+  importer: string;
   /** What the reader left unread, by reason. */
   skipped: SkipCounts;
   inspection?: SnapshotInspection;
@@ -328,6 +330,7 @@ export async function decode(
           }
         : {}),
     },
+    importer: artifact.digest,
     skipped: done.skips,
     ...(done.inspection ? { inspection: done.inspection } : {}),
     ...(index ? { statusIndex: index } : {}),

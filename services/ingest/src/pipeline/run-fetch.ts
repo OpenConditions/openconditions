@@ -42,6 +42,8 @@ export interface FetchRolesInput {
   slot: SlotDescriptor;
   deps: RunDeps;
   importers: ImporterRunner;
+  /** The digest of the reader installed for the feed's format. */
+  reader: string;
   env: Env;
   due: readonly string[];
   attemptAt: string;
@@ -60,7 +62,8 @@ interface FetchedRoles {
   fetched: string[];
   fresh: Record<string, readonly Buffer[]>;
   keptRoles?: RoleState;
-  acceptFetch: () => void;
+  /** Keeps what the poll fetched as the base of the next one, as read by the reader of that digest. */
+  acceptFetch: (decodedBy: string) => void;
   captureEvidence: boolean;
   warning?: string;
   /** Whether the poll can end readings that it no longer reports. */
@@ -87,6 +90,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     slot,
     deps,
     importers,
+    reader,
     env,
     due,
     attemptAt,
@@ -105,7 +109,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const fresh: Record<string, readonly Buffer[]> = {};
   /** The URL of each fresh payload, same order. */
   const freshUrls: Record<string, readonly string[]> = {};
-  const accepts: (() => void)[] = [];
+  const accepts: ((decodedBy: string) => void)[] = [];
+  /** An unchanged answer was decoded by a reader since replaced: the held payloads are decoded again. */
+  let unread = false;
   const keptRoles =
     deps.roles !== undefined &&
     src.rawRetention !== "none" &&
@@ -273,6 +279,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             readIndex: (index, fetchedAt) =>
               listGeneration(importers, src, index, fetchedAt, deps.signal),
             state: deps.fetchState,
+            reader,
+            holdsAnswer: keptRoles?.payloads[role] !== undefined,
             resolvers: domainOf(src).resolvers,
             interpret: interpretWith(importers),
             planned: plannedRole(importers, facts),
@@ -429,6 +437,10 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           result: { count: 0, durationMs: Date.now() - start, outcome: "partial", error },
         };
       }
+      if (result.status === "not-modified" && result.unread) {
+        unread = true;
+        accepts.push(result.unread.accept);
+      }
       if (result.status === "fetched") {
         if (result.publicationExpiresAt !== undefined)
           facts.publicationExpiresAt = result.publicationExpiresAt;
@@ -549,7 +561,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
 
     statusState.sourceClockNetworkValidated = renewed.size > 0 && warnings.length === 0;
-    if (fetched.length === 0 && !slot.sourceClock && !slot.reparseUnchanged) {
+    if (fetched.length === 0 && !unread && !slot.sourceClock && !slot.reparseUnchanged) {
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "validated_unchanged",
@@ -567,8 +579,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
 
     const captureEvidence =
       warnings.length === 0 && dataRoles(src).every((role) => acquiredRoles.has(role));
-    const acceptFetch = () => {
-      for (const accept of accepts) accept();
+    const acceptFetch = (decodedBy: string) => {
+      for (const accept of accepts) accept(decodedBy);
     };
     if (warnings.length > 0 && slot.coherent)
       throw new Error(`incomplete acquisition: ${warnings.join("; ")}`);

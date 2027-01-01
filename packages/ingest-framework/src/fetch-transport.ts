@@ -537,7 +537,8 @@ export async function fetchFanout(
  * conditional-GET `state` through each request. Unlike the tolerant catalog
  * fan-out, a single failure rejects the whole batch (matching the prior
  * Promise.all semantics for static feed URL sets). Returns an empty array
- * when every URL replied 304, or one answer per URL for a full parse.
+ * when every URL replied 304, or one answer per URL for a full parse;
+ * with `deliverHeld`, the held bodies of an unchanged set as well.
  */
 export async function fetchAllBounded(
   urls: string[],
@@ -547,6 +548,7 @@ export async function fetchAllBounded(
   cacheBody: boolean,
   redact: (s: string) => string = (s) => s,
   callerSignal = init?.signal,
+  deliverHeld = false,
 ): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
   const batch = urls.length > 1 ? new AbortController() : undefined;
   const signal =
@@ -573,8 +575,8 @@ export async function fetchAllBounded(
       signal,
       batch,
     );
-    if (cached.length === urls.length) return [];
-    // Only a mixed batch needs the held bodies. Bound inflations just like requests.
+    if (cached.length === urls.length && !deliverHeld) return [];
+    // Only a mixed batch, or another reader, needs the held bodies. Bound inflations just like requests.
     for (let start = 0; start < cached.length; start += FANOUT_CONCURRENCY) {
       signal?.throwIfAborted();
       await Promise.all(
