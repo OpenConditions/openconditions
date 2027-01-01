@@ -56,6 +56,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "on_demand_fetch",
   "on_demand_quota",
   "osm_road",
+  "peer_erasure",
   "peer_event",
   "peer_event_gap",
   "peer_grant",
