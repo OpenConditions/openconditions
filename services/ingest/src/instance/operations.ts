@@ -61,6 +61,7 @@ import {
   malformedAt,
   ownFeedId,
   plainChange,
+  retainedFeed,
 } from "./configuration.js";
 import { readStandings, weighedFeeds } from "./consumers.js";
 import {
@@ -217,7 +218,9 @@ export class InstanceOperations {
     change: Change,
     accepted?: ReadonlySet<string>,
   ): Promise<{ basis: Basis; prepared: Prepared; preview: Preview }> {
-    const read = await readBasis(this.ctx);
+    // When restrictions are already in force we compare with the original
+    // inventory at commit. A new count would no longer be the one reviewed.
+    const read = await readBasis(this.ctx, accepted ? undefined : retainedFeed(change));
     const basis = { ...read, standings: await standingsFor(this.ctx.sql, read, change) };
     const target = await this.#target(basis, change);
     const offers = new Map(
@@ -502,10 +505,11 @@ function actionOf(change: Change): string {
 const reviewOfChange = ({ change, release, feeds }: Preview) => ({
   change,
   ...(release ? { release } : {}),
-  feeds: feeds.map(({ id, actions, role, review }) => ({
+  feeds: feeds.map(({ id, actions, role, review, held, retained }) => ({
     id,
     actions,
     role,
     ...(review ? { review } : {}),
+    ...(retained ? { held, retained } : {}),
   })),
 });

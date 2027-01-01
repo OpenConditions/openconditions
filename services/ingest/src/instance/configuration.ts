@@ -110,6 +110,9 @@ export type FeedChange = z.infer<typeof feedChangeSchema>;
 const retainedEntries = (feeds: Record<string, FeedChange | null>) =>
   Object.entries(feeds).filter(([, feed]) => feed?.retained);
 
+/** The one acknowledgement in a validated change, if any. */
+export const retainedFeed = (change: Change) => retainedEntries(change.feeds ?? {})[0]?.[0];
+
 const localFeedSchema = z.strictObject({
   domain: z.string().max(40),
   region: z.string().max(10),

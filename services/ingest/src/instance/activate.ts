@@ -102,6 +102,11 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
         "the instance changed while the change was being tried: preview the change again",
       );
     }
+    // Applying restrictions can change which review is required. Never substitute
+    // it for the one the operator saw, or enlarge the scope after preflight.
+    if (last.prepared.next.restoring?.review !== prepared.next.restoring?.review) {
+      throw new StaleRevisionError("the retained review changed: preview the change again");
+    }
     const result = {
       waiting: trial.waiting,
       restricted: preview.restricts,
@@ -109,7 +114,8 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
       ...(uncertain.length > 0 ? { uncertainCost: uncertain } : {}),
     };
     const record = { ...change.record, result };
-    return { decision: await commitPrepared(ctx, last.basis, last.prepared, record, restricted) };
+    const decided = basis.inventory ? { ...last.basis, inventory: basis.inventory } : last.basis;
+    return { decision: await commitPrepared(ctx, decided, last.prepared, record, restricted) };
   } catch (err) {
     // It may be in force: nobody is told that it is not.
     if (err instanceof CommitUnknown) throw err;

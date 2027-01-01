@@ -1167,9 +1167,18 @@
                     "reason": {
                       "type": "string",
                       "enum": ["declared", "terms", "evidence", "operator", "restored"]
+                    },
+                    "since": {
+                      "description": "When the current restriction took effect",
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                     }
                   },
                   "required": ["uses", "shareAlike", "reason"]
+                },
+                "retained": {
+                  "$ref": "#/components/schemas/RetainedImpact"
                 },
                 "credentials": {
                   "$ref": "#/components/schemas/CredentialGap"
@@ -1741,6 +1750,36 @@
                     },
                     "review": {
                       "type": "string"
+                    },
+                    "held": {
+                      "type": "object",
+                      "properties": {
+                        "uses": {
+                          "readOnly": true,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["display", "redistribute", "derive", "retain", "commercial"]
+                          }
+                        },
+                        "shareAlike": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": ["declared", "terms", "evidence", "operator", "restored"]
+                        },
+                        "since": {
+                          "description": "When the current restriction took effect",
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        }
+                      },
+                      "required": ["uses", "shareAlike", "reason"]
+                    },
+                    "retained": {
+                      "$ref": "#/components/schemas/RetainedImpact"
                     }
                   },
                   "required": ["id", "actions", "role"]
@@ -2101,6 +2140,12 @@
               "reason": {
                 "type": "string",
                 "enum": ["declared", "terms", "evidence", "operator", "restored"]
+              },
+              "since": {
+                "description": "When the current restriction took effect",
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
               }
             },
             "required": ["uses", "shareAlike", "reason"]
@@ -2233,53 +2278,7 @@
             "required": ["role", "paused", "cadence", "options"]
           },
           "kept": {
-            "type": "object",
-            "properties": {
-              "features": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "situations": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "offers": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "readings": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "rawFiles": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "fused": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "subscriptions": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "features",
-              "situations",
-              "offers",
-              "readings",
-              "rawFiles",
-              "fused",
-              "subscriptions"
-            ]
+            "$ref": "#/components/schemas/RetainedMaterial"
           }
         },
         "required": [
@@ -2393,6 +2392,12 @@
               "reason": {
                 "type": "string",
                 "enum": ["declared", "terms", "evidence", "operator", "restored"]
+              },
+              "since": {
+                "description": "When the current restriction took effect",
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
               }
             },
             "required": ["uses", "shareAlike", "reason"]
@@ -3132,6 +3137,82 @@
           }
         },
         "required": ["to", "kind", "code", "families", "retired"]
+      },
+      "RetainedImpact": {
+        "type": "object",
+        "properties": {
+          "kept": {
+            "$ref": "#/components/schemas/RetainedMaterial"
+          },
+          "before": {
+            "$ref": "#/components/schemas/RetainedOutputs"
+          },
+          "after": {
+            "$ref": "#/components/schemas/RetainedOutputs"
+          }
+        },
+        "required": ["kept", "before", "after"],
+        "description": "Stored records and latest readings permitted by source policy before and after approval. Excludes tombstones, raw files and fused outputs from those totals. Record rights, validity and peer grants still apply. Delivery is unknown."
+      },
+      "RetainedMaterial": {
+        "type": "object",
+        "properties": {
+          "features": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "situations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "offers": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "readings": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "rawFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fused": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["features", "situations", "offers", "readings", "rawFiles", "fused"]
+      },
+      "RetainedOutputs": {
+        "type": "object",
+        "properties": {
+          "read": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Operator reads"
+          },
+          "share": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Public reads"
+          },
+          "copy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Copies for archives and federation, excluding on-demand answers"
+          }
+        },
+        "required": ["read", "share", "copy"]
       },
       "Refusal": {
         "type": "object",

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PolicyTransition } from "@openconditions/ingest-framework";
 import {
   advanceInstanceRevision,
@@ -23,6 +24,7 @@ import { type Configuration, writeConfiguration } from "./configuration.js";
 import { readStandings } from "./consumers.js";
 import { type Actor, type Decision, recordDecision } from "./decisions.js";
 import { configurationDifferences } from "./difference.js";
+import { retainedInventory } from "./material.js";
 import { blocksAtOnce, isTrusted, type Prepared, unreadableStates } from "./preview.js";
 
 /**
@@ -200,6 +202,16 @@ async function assertStillDecided(
   basis: Basis,
   prepared: Prepared,
 ): Promise<void> {
+  const { restoring } = prepared.next;
+  if (
+    restoring &&
+    (!basis.inventory ||
+      !isDeepStrictEqual(basis.inventory, await retainedInventory(tx, restoring.id)))
+  ) {
+    throw new StaleRevisionError(
+      `the scope of the retained material of ${restoring.id} changed: preview the change again`,
+    );
+  }
   const [unreadable] = unreadableStates(await readKeptStates(tx), prepared);
   if (unreadable !== undefined) {
     throw new StaleRevisionError(`${unreadable.message}: preview the change again`);

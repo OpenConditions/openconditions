@@ -19,9 +19,11 @@ import {
   loginAnswerSchema,
 } from "../instance/accounts.js";
 import {
+  type Change,
   changeSchema,
   configurationFileSchema,
   feedOptionsSchema,
+  retainedFeed,
   retainedIdsSchema,
 } from "../instance/configuration.js";
 import type { Decision } from "../instance/decisions.js";
@@ -165,6 +167,40 @@ const restrictionSchema = z.object({
   what: z.string(),
 });
 const ids = z.array(z.string());
+const heldSchema = z.object({
+  uses: usesSchema,
+  shareAlike: z.boolean(),
+  reason: z.enum(["declared", "terms", "evidence", "operator", "restored"]),
+  since: instant.optional().describe("When the current restriction took effect"),
+});
+const materialSchema = z
+  .object({
+    features: count,
+    situations: count,
+    offers: count,
+    readings: count,
+    rawFiles: count,
+    fused: count,
+  })
+  .meta({ id: "RetainedMaterial" });
+const allowedSchema = z
+  .object({
+    read: count.describe("Operator reads"),
+    share: count.describe("Public reads"),
+    copy: count.describe("Copies for archives and federation, excluding on-demand answers"),
+  })
+  .meta({ id: "RetainedOutputs" });
+const retainedSchema = z
+  .object({
+    kept: materialSchema,
+    before: allowedSchema,
+    after: allowedSchema,
+  })
+  .meta({
+    id: "RetainedImpact",
+    description:
+      "Stored records and latest readings permitted by source policy before and after approval. Excludes tombstones, raw files and fused outputs from those totals. Record rights, validity and peer grants still apply. Delivery is unknown.",
+  });
 
 /**
  * What the record of a decision holds beside who, why and when, whichever kind it is:
@@ -188,6 +224,8 @@ const reviewSchema = z.object({
         actions: z.array(feedActionSchema),
         role: roleSchema,
         review: z.string().optional(),
+        held: heldSchema.optional(),
+        retained: retainedSchema.optional(),
       }),
     )
     .optional(),
@@ -303,11 +341,6 @@ const gapSchema = z
     message: z.string(),
   })
   .meta({ id: "CredentialGap" });
-const heldSchema = z.object({
-  uses: usesSchema,
-  shareAlike: z.boolean(),
-  reason: z.enum(["declared", "terms", "evidence", "operator", "restored"]),
-});
 const stateSchema = z.enum([
   "approved",
   ...FEED_BLOCKS,
@@ -442,6 +475,7 @@ export const previewSchema = describes<Preview>()(
         description: descriptionSchema.optional(),
         changes: changesSchema.optional(),
         held: heldSchema.optional(),
+        retained: retainedSchema.optional(),
         credentials: gapSchema.optional(),
         interval: z
           .object({ was: z.number().optional(), now: z.number(), gapSec: z.number().optional() })
@@ -670,17 +704,7 @@ export const feedDetailSchema = describes<FeedDetail>()(
       })
       .optional()
       .describe("What is set for it now; absent for a feed that is not selected"),
-    kept: z
-      .object({
-        features: count,
-        situations: count,
-        offers: count,
-        readings: count,
-        rawFiles: count,
-        fused: count,
-        subscriptions: count,
-      })
-      .optional(),
+    kept: materialSchema.optional(),
   }),
 ).meta({ id: "FeedDetail" });
 
@@ -768,7 +792,11 @@ function changeRequest<S extends z.ZodRawShape>(more: S) {
   );
 }
 
-export const previewRequest = changeRequest({});
+// Reject mixed encodings even on a retry answered from the decision log.
+const oneMarker = ({ change, retained }: { change?: Change; retained?: string[] | undefined }) =>
+  !change || !retained || !retainedFeed(change);
+const ONE_MARKER = "name one feed for retained use, once";
+export const previewRequest = changeRequest({}).refine(oneMarker, ONE_MARKER);
 export const applyRequest = changeRequest({
   expected: z.strictObject({ revision, digest }).describe("The preview's revision and digest"),
   code: z
@@ -780,7 +808,7 @@ export const applyRequest = changeRequest({
     .optional()
     .describe("Accepts the uncertain costs listed in the preview and records that choice"),
   ...whoFields,
-});
+}).refine(oneMarker, ONE_MARKER);
 export const feedsRequest = z.strictObject({
   ids: z.array(feedId).min(1).max(1_000),
   ...whoFields,

@@ -38,7 +38,8 @@ export function decider(sql: postgres.Sql, env: NodeJS.ProcessEnv = {}) {
     target: Basis["installed"] & {};
   }> => {
     const target = { release: { ...image, voucher: { origin: "image" as const } }, catalog };
-    const basis = { ...(await readBasis(ctx)), installed: target };
+    const retained = Object.entries(selected).find(([, feed]) => feed?.retained)?.[0];
+    const basis = { ...(await readBasis(ctx, retained)), installed: target };
     const gone = [...basis.configuration.feeds.keys()].filter((id) => !selected[id]);
     const named = Object.entries(selected).flatMap(([id, feed]) => (feed ? [[id, feed]] : []));
     const change: Change = {

@@ -34,6 +34,7 @@ import {
 import type { VerifiedMetadata } from "../releases/trust.js";
 import { type Configuration, InvalidChange, readConfiguration } from "./configuration.js";
 import type { FeedStanding } from "./consumers.js";
+import { type Inventory, retainedInventory } from "./material.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
@@ -89,6 +90,8 @@ export interface Basis {
    * for the decision, and absent where none is made.
    */
   standings?: ReadonlyMap<string, FeedStanding>;
+  /** Read with the revision only for a single explicit retained-use review. */
+  inventory?: Inventory;
   /** What is held for provider accounts, each value still sealed. */
   credentials: HeldCredentials;
   roles: ReadonlyMap<IngestRole, ProcessHolder>;
@@ -167,12 +170,13 @@ export async function viewOf(
  * the revision is still the same, which everything here moves with but the
  * states and the roles.
  */
-export async function readBasis(ctx: InstanceContext): Promise<Basis> {
+export async function readBasis(ctx: InstanceContext, retained?: string): Promise<Basis> {
   const facts = await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => ({
     recovery: await readRecovery(tx),
     revision: await readInstanceRevision(tx),
     configuration: await readConfiguration(tx),
     stored: await readState(tx),
+    ...(retained ? { inventory: await retainedInventory(tx, retained) } : {}),
     held: await heldReleases(tx, ctx.secretsKey),
     withdrawals: await readWithdrawals(tx),
     trust: await storedTrust(tx),

@@ -27,7 +27,6 @@ import {
 import { openInstance } from "../instance/context.js";
 import type { Actor, Decision } from "../instance/decisions.js";
 import type { Intake } from "../instance/intake.js";
-import { type RetainedMaterial, retainedMaterial } from "../instance/material.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
@@ -601,12 +600,8 @@ async function dispatch(call: Invocation): Promise<number> {
       const { change, options } = await changeFrom(values, ctx, operations);
       const preview = await operations.preview(change);
       const token = tokenOf(preview);
-      const material = new Map<string, RetainedMaterial>();
-      for (const { id, held } of preview.feeds) {
-        if (held) material.set(id, await retainedMaterial(sql, id));
-      }
       say({ token, ...preview }, () => [
-        ...previewLines(preview, material, { feeds: values.costs === true }),
+        ...previewLines(preview, { feeds: values.costs === true }),
         ...(preview.blockers.length > 0 || preview.unchanged
           ? []
           : applyLines(preview, token, options)),
