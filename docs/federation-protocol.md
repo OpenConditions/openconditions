@@ -333,7 +333,7 @@ A request under a grant that can't be answered gets a signed `409` with a `Grant
 
 ### When to ask
 
-Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After` and keep sending checks and controls, or an erasure waits with them.
+Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes. A `429`, or a `503` for a page, isn't a failure. Hold back pages until `Retry-After`, but never wait longer than an hour, and keep sending checks and controls, or an erasure waits with them.
 
 ## 6. The public journal
 

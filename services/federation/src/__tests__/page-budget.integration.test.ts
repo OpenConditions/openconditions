@@ -138,3 +138,9 @@ it("holds only its pages back when it is refused, for as long as it was asked to
   expect(refused()).toHaveLength(1);
   expect(await failures(b, A)).toEqual([0, 0]);
 });
+
+it("leaves a peer alone for an hour at most, whatever it asks for", async () => {
+  net.fetchFrom = () => async () =>
+    new Response(null, { status: 429, headers: { "retry-after": "99999999" } });
+  expect(await b.pull(A).round(known())).toBe(3_600_000);
+});

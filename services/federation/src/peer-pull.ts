@@ -63,6 +63,8 @@ import { PULL_ROUTES } from "./pull-routes.js";
 
 /** How long one round goes on before the peer's next, so no round holds its place for good. */
 const ROUND_MS = 20_000;
+/** The longest a peer can ask to be left alone: no check or erasure waits on its word alone for longer. */
+const MAX_RETRY_SEC = 3600;
 
 /** How long a peer's answer may take. */
 const ANSWER_TIMEOUT_MS = 30_000;
@@ -140,7 +142,7 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
 /** How long a peer that answered 429 or 503 asked not to be asked again. */
 function retryAfterOf(res: Response): number {
   const asked = Number(res.headers.get("retry-after"));
-  return Number.isFinite(asked) && asked > 0 ? asked : 60;
+  return Number.isFinite(asked) && asked > 0 ? Math.min(Math.max(asked, 1), MAX_RETRY_SEC) : 60;
 }
 
 interface Schema<T> {
