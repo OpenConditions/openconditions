@@ -109,10 +109,10 @@ function settle<T>(value: T): T {
   return walk(value) as T;
 }
 
-async function holds({ sql }: Instance, at: string): Promise<Held[]> {
+export async function holds({ sql }: Instance, at: string, use = "display"): Promise<Held[]> {
   const rows = await sql<{ record: Rec; until: Date }[]>`
-    SELECT record, expires_at AS until FROM conditions.peer_records(${at})
-    UNION ALL SELECT record, expires_at FROM conditions.peer_readings(${at})`;
+    SELECT record, expires_at AS until FROM conditions.peer_records(${at}, ${use})
+    UNION ALL SELECT record, expires_at FROM conditions.peer_readings(${at}, ${use})`;
   return rows
     .map(({ record, until }) => ({
       source: (record["provenance"] as Rec)["sourceId"] as string,
