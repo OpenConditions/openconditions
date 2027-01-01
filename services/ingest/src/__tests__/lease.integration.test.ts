@@ -51,7 +51,13 @@ const expireIn = (seconds: number) =>
   db.sql`UPDATE conditions.ingest_role_lease
             SET expires_at = clock_timestamp() + make_interval(secs => ${seconds})`;
 const lease = (sql: postgres.Sql, owner: RoleOwner, over: Partial<RoleLeaseOptions> = {}) => {
-  const kept = new RoleLease(sql, owner, { claimedAt: 0, clock: () => 0, timing: LONG, ...over });
+  const kept = new RoleLease(sql, owner, {
+    store: sql,
+    claimedAt: 0,
+    clock: () => 0,
+    timing: LONG,
+    ...over,
+  });
   leases.push(kept);
   return kept;
 };
@@ -207,7 +213,7 @@ describe("a kept lease", () => {
 
 describe("taking a role over", () => {
   const take = async (sql: postgres.Sql, over: object = {}) => {
-    const taken = await takeRole(sql, { role: "primary", timing, ...over });
+    const taken = await takeRole(sql, { role: "primary", store: sql, timing, ...over });
     if (taken.state === "active") leases.push(taken.lease);
     return taken;
   };

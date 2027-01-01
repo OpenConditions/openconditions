@@ -157,7 +157,9 @@ export async function pruneWithdrawnArchives(sql: Sql, dir: string, now: string)
   );
   const known = new Set(inForce.map(({ key }) => key));
   const ended = [...applied].filter((key) => !known.has(key));
-  if (ended.length > 0) await sql`DELETE FROM conditions.archive_erasure WHERE key = ANY(${ended})`;
+  if (ended.length > 0) {
+    await sql.begin((tx) => tx`DELETE FROM conditions.archive_erasure WHERE key = ANY(${ended})`);
+  }
   const pending = inForce.filter(({ key }) => !applied.has(key));
   if (pending.length === 0) return 0;
 
@@ -198,9 +200,12 @@ export async function pruneWithdrawnArchives(sql: Sql, dir: string, now: string)
       }
       // The file peers fetch is checked against what it holds now.
       const { size } = await stat(file);
-      await sql`
-        UPDATE conditions.archive_file SET sha256 = ${await sha256Of(file)}, bytes = ${size}
-         WHERE file_name = ${name}`;
+      const digest = await sha256Of(file);
+      await sql.begin(
+        (tx) => tx`
+        UPDATE conditions.archive_file SET sha256 = ${digest}, bytes = ${size}
+         WHERE file_name = ${name}`,
+      );
       removed += dropped;
       coreLog.info(`[archive] took ${dropped} withdrawn record(s) out of ${file}`);
     } catch (err) {
@@ -212,16 +217,18 @@ export async function pruneWithdrawnArchives(sql: Sql, dir: string, now: string)
       }
       if (await sameFile(alias, file)) await rm(alias, { force: true });
       await rm(file, { force: true });
-      await sql`DELETE FROM conditions.archive_file WHERE file_name = ${name}`;
+      await sql.begin((tx) => tx`DELETE FROM conditions.archive_file WHERE file_name = ${name}`);
       coreLog.warn(`[archive] removed ${file}: it may hold records of a withheld source`);
     }
   }
   // A withdrawal is applied once every file is free of it; a file that failed
   // keeps it pending, and the next night tries every file again.
   if (!failed) {
-    await sql`
+    await sql.begin(
+      (tx) => tx`
       INSERT INTO conditions.archive_erasure (key)
-      SELECT unnest(${pending.map(({ key }) => key)}::text[]) ON CONFLICT DO NOTHING`;
+      SELECT unnest(${pending.map(({ key }) => key)}::text[]) ON CONFLICT DO NOTHING`,
+    );
   }
   return removed;
 }

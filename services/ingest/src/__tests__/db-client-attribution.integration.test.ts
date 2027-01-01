@@ -85,30 +85,30 @@ const maintenance = (max: number) => ({
   max,
   connection: {
     application_name: "openconditions-ingest-maintenance",
+    default_transaction_read_only: true,
     statement_timeout: 3_600_000,
     lock_timeout: 5_000,
     idle_in_transaction_session_timeout: 900_000,
   },
 });
-const lease = {
+/** The two connections of a process's role: what work is admitted by, and what renews it. */
+const ofRole = (name: "authority" | "lease") => ({
   max: 1,
   idle_timeout: 0,
   connect_timeout: 5,
   connection: {
-    application_name: "openconditions-ingest-lease",
+    application_name: `openconditions-ingest-${name}`,
     statement_timeout: 10_000,
     lock_timeout: 5_000,
     idle_in_transaction_session_timeout: 10_000,
   },
-};
+});
 
 describe("database client attribution", () => {
-  it("keeps separate writer, HTTP, maintenance and lease pools with bounded static startup names on primary", async () => {
-    const { sql, apiSql, maintenanceSql, leaseSql } = (
-      await import("../db.js")
-    ).openIngestDatabase();
-    expect(new Set([sql, apiSql, maintenanceSql, leaseSql]).size).toBe(4);
-    expect(postgres).toHaveBeenCalledTimes(4);
+  it("keeps separate writer, HTTP, maintenance, authority and lease pools with bounded static startup names on primary", async () => {
+    const pools = (await import("../db.js")).openIngestDatabase();
+    expect(new Set(Object.values(pools)).size).toBe(5);
+    expect(postgres).toHaveBeenCalledTimes(5);
     expect(postgres.mock.calls.map((call) => call[1])).toEqual([
       writer(4),
       {
@@ -122,19 +122,21 @@ describe("database client attribution", () => {
         },
       },
       maintenance(2),
-      lease,
+      ofRole("authority"),
+      ofRole("lease"),
     ]);
   });
 
   it("omits the API pool and tightens writer/maintenance caps in the heavy role", async () => {
     vi.stubEnv("OPENCONDITIONS_INGEST_ROLE", "heavy");
-    const { sql, apiSql, maintenanceSql, leaseSql } = (
-      await import("../db.js")
-    ).openIngestDatabase();
+    const { apiSql } = (await import("../db.js")).openIngestDatabase();
     expect(apiSql).toBeUndefined();
-    expect(new Set([sql, maintenanceSql, leaseSql]).size).toBe(3);
-    expect(postgres).toHaveBeenCalledTimes(3);
-    expect(postgres.mock.calls.map((call) => call[1])).toEqual([writer(3), maintenance(1), lease]);
+    expect(postgres.mock.calls.map((call) => call[1])).toEqual([
+      writer(3),
+      maintenance(1),
+      ofRole("authority"),
+      ofRole("lease"),
+    ]);
   });
 
   it("keeps contributions-api startup options static without booting the service", () => {
@@ -202,14 +204,17 @@ describe("database client attribution", () => {
           const { max, idle_timeout } = option as { max: number; idle_timeout: number };
           expect(client.options.max).toBe(max);
           expect(client.options.idle_timeout).toBe(idle_timeout);
-          expect(client.options.connect_timeout).toBe(10);
+          expect(client.options.connect_timeout).toBe(
+            (option as { connect_timeout: number }).connect_timeout,
+          );
         }
         expect(observed.sort()).toEqual(
           [
             "openconditions-ingest-writer",
             "openconditions-ingest-api",
             "openconditions-ingest-maintenance",
-            "openconditions-ingest-claims",
+            "openconditions-ingest-authority",
+            "openconditions-ingest-lease",
             "openconditions-contributions-api",
             "openconditions-federation-api",
             "openconditions-federation-lock",

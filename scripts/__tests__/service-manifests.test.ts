@@ -712,9 +712,17 @@ describe("ingest and federation database connection budgets", () => {
     const heavyLimits = resolveIngestPoolLimits(heavyEnv);
 
     const primaryMax =
-      primaryLimits.writer + primaryLimits.api + primaryLimits.maintenance + primaryLimits.lease;
+      primaryLimits.writer +
+      primaryLimits.api +
+      primaryLimits.maintenance +
+      primaryLimits.authority +
+      primaryLimits.lease;
     const heavyMax =
-      heavyLimits.writer + heavyLimits.api + heavyLimits.maintenance + heavyLimits.lease;
+      heavyLimits.writer +
+      heavyLimits.api +
+      heavyLimits.maintenance +
+      heavyLimits.authority +
+      heavyLimits.lease;
     const federationMax =
       (federationPoolOptions({}).max ?? 0) + (federationLockPoolOptions().max ?? 0);
     const migrationMax = MIGRATION_POOL_MAX;
@@ -731,7 +739,7 @@ describe("ingest and federation database connection budgets", () => {
       expect(readFileSync(new URL(file, repo), "utf8"), file).toMatch(call);
     }
     const ingestDb = readFileSync(new URL("services/ingest/src/db.ts", repo), "utf8");
-    expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(4);
+    expect([...ingestDb.matchAll(/\bpostgres\(DATABASE_URL, poolOptions\.\w+\)/g)]).toHaveLength(5);
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/bootstrap.ts",
@@ -756,7 +764,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/federation/src/main.ts": 1,
       "services/federation/src/ops/admin.ts": 1,
       "services/federation/src/process-lock.ts": 1,
-      "services/ingest/src/db.ts": 4,
+      "services/ingest/src/db.ts": 5,
       "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/command-work.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
@@ -767,8 +775,8 @@ describe("ingest and federation database connection budgets", () => {
     });
 
     const total = primaryMax + heavyMax + migrationMax + oneOpsCliMax;
-    expect(primaryMax).toBe(10);
-    expect(heavyMax).toBe(5);
+    expect(primaryMax).toBe(11);
+    expect(heavyMax).toBe(6);
     expect(federationMax).toBe(5);
     expect(federationMax + oneOpsCliMax).toBeLessThanOrEqual(OPENMAPX_ROLE_CONNECTION_LIMIT);
     expect(migrationMax).toBe(1);

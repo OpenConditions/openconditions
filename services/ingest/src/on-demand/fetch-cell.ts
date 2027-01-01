@@ -8,22 +8,15 @@ import type {
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
-import { FRAMEWORK_VERSION, fetchEndpoint } from "@openconditions/ingest-framework";
+import { fetchEndpoint } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
 import { executionDigest } from "../acquisition/execution.js";
 import { assertPermitted } from "../acquisition/permit.js";
-import { workGate } from "../authority/dispatch.js";
 import type { WorkAuthority } from "../authority/lease.js";
-import {
-  admitWorkIn,
-  closeSuperseded,
-  guardEffects,
-  NOTHING_PUBLISHED,
-  type WorkPermit,
-  WorkSuperseded,
-} from "../authority/permit.js";
+import { admitWorkIn, NOTHING_PUBLISHED, type WorkPermit } from "../authority/permit.js";
+import { admit, carryOut, type Work } from "../authority/work.js";
 import { domainOf, slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
@@ -192,9 +185,7 @@ async function fetchInTurn(
   const outcome = await fetches.run(signal, () =>
     everySource.run(signal, async () => {
       const now = deps.now();
-      const claimed = await claims.run(signal, () =>
-        claimCell(sql, feed, cell, deps.authority, now),
-      );
+      const claimed = await claims.run(signal, () => claimCell(feed, cell, deps.authority, now));
       if (claimed === undefined) return undefined;
       if (!("permit" in claimed)) return claimed.outcome;
       return fetchAndWrite(sql, feed, cell, deps, now, claimed.permit, budget, flight);
@@ -216,37 +207,35 @@ class NotClaimed extends Error {
  * for it nor a charge.
  */
 async function claimCell(
-  sql: postgres.Sql,
   feed: CatalogFeed,
   cell: Cell,
   authority: WorkAuthority,
   now: Date,
 ): Promise<{ permit: WorkPermit } | { outcome: CellOutcome }> {
-  if (!authority.assured) return { outcome: "unavailable" };
   const refused = refusedAt.get(feed.id);
   if (refused !== undefined && Math.abs(now.getTime() - refused) < REFUSED_FOR_MS) {
     return { outcome: "limited" };
   }
   try {
-    return (await sql.begin(async (tx) => {
-      const admission = await admitWorkIn(
+    const admission = await admit(authority, async (tx, owner, options) => {
+      const admitted = await admitWorkIn(
         tx,
-        authority.owner,
+        owner,
         { feed, purpose: "cell", scope: `cell:${cell.id}`, at: now.toISOString() },
-        { build: FRAMEWORK_VERSION },
+        options,
       );
-      if ("refused" in admission) {
-        const { reason } = admission.refused;
-        return { outcome: reason === "busy" || reason === "outstanding" ? "busy" : "unavailable" };
-      }
+      if ("refused" in admitted) return admitted;
       // Another process may have answered it, or failed to, while this one waited its turn.
       const entry = (await readLedger(tx, feed.id, [cell.id])).get(cell.id);
       const state = cellState(entry, now);
       if (state === "fresh" && entry?.answer) throw new NotClaimed(entry.answer);
       if (state === "backoff") throw new NotClaimed("failed");
       if (!(await takeCellTokens(tx, feed, now))) throw new NotClaimed("limited");
-      return admission;
-    })) as { permit: WorkPermit } | { outcome: CellOutcome };
+      return admitted;
+    });
+    if ("permit" in admission) return admission;
+    const { reason } = admission.refused;
+    return { outcome: reason === "busy" || reason === "outstanding" ? "busy" : "unavailable" };
   } catch (err) {
     if (!(err instanceof NotClaimed)) throw err;
     if (err.outcome === "limited") refusedAt.set(feed.id, now.getTime());
@@ -274,7 +263,6 @@ class QuotaExhausted extends Error {}
  * alike, and ends the cell when either is spent.
  */
 function meteredGate(
-  sql: postgres.Sql,
   feed: CatalogFeed,
   deps: FetchCellDeps,
   budget: SearchBudget,
@@ -285,7 +273,10 @@ function meteredGate(
   return async (request) => {
     if (!flight.sent) flight.unwanted.signal.throwIfAborted();
     if (paid > 0) paid -= 1;
-    else if (!budget.take(1) || !(await takeCellTokens(sql, feed, deps.now(), 1))) {
+    else if (
+      !budget.take(1) ||
+      !(await takeCellTokens(deps.authority.store, feed, deps.now(), 1))
+    ) {
       throw new QuotaExhausted("the request limit of the source or the read is spent");
     }
     flight.sent = true;
@@ -305,75 +296,122 @@ async function fetchAndWrite(
   flight: Flight,
 ): Promise<CellOutcome> {
   const start = Date.now();
-  const at = now.toISOString();
   const env = deps.env ?? process.env;
   const payloadHashes: string[] = [];
-  const work = workGate(sql, deps.authority, permit);
+  const name = `${feed.id} cell ${cell.id}`;
   // A limit reached on the way is no failure of the publisher's: it is told apart below.
   let exhausted: QuotaExhausted | undefined;
-  const metered = meteredGate(sql, feed, deps, budget, flight, work.gate);
-  const gate: DispatchGate = (request) =>
-    metered(request).catch((err: unknown) => {
-      if (err instanceof QuotaExhausted) exhausted = err;
-      throw err;
-    });
-  const egress = { gate, signal: deps.authority.signal };
   try {
-    const ttlSec = feed.onDemand?.ttlSec;
-    if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
-    const payloads: Record<string, readonly Buffer[]> = {};
-    let bodiesAcquired = true;
-    for (const role of dataRoles(feed)) {
-      const endpoint = feed.endpoints[role];
-      const result = await fetchEndpoint(
-        feed,
-        role,
-        guardedFeedFetch({ ...deps, egress }, endpoint?.timeoutSec),
-        {
-          slot: slotOf(feed),
-          resolvers: domainOf(feed).resolvers,
-          interpret: interpretWith(deps.importers ?? sharedImporters()),
-          env,
-          cell,
-          dispatch: gate,
-          ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
-        },
-      );
-      if (result.status === "no-endpoint") throw new Error(`${role}: missing configuration`);
-      if (result.status === "not-modified") throw new Error(`${role}: unexpected 304`);
-      if (result.status === "partial") {
-        const { failed, total } = result.partitions;
-        throw new Error(`${role}: ${failed}/${total} requests failed`);
-      }
-      bodiesAcquired &&= result.bodyFreshness === "acquired";
-      payloads[role] = result.buffers;
-      payloadHashes.push(...result.payloads.map((p) => p.sha256));
-    }
-    const { output: parse } = await decode(deps.importers ?? sharedImporters(), {
-      feed,
-      mode: "cell",
-      facts: {
-        fetchedAt: at,
-        cadenceSec: feed.cadenceSec,
-        endpointUrls: endpointUrls(feed, env),
-        cell,
+    const end = await carryOut({ authority: deps.authority, sql }, permit, {
+      name,
+      describe: (err) => feedErrorMessage(feed, err, env),
+      run: async (work) => {
+        const metered = meteredGate(feed, deps, budget, flight, work.gate);
+        const gate: DispatchGate = (request) =>
+          metered(request).catch((err: unknown) => {
+            if (err instanceof QuotaExhausted) exhausted = err;
+            throw err;
+          });
+        const egress = { gate, signal: work.signal, permit };
+        const write = await readCell(feed, cell, deps, now, egress, payloadHashes, start);
+        return write(work);
       },
-      payloads: plainPayloads(payloads),
-      interactive: true,
+      unwanted: () =>
+        !flight.sent && flight.unwanted.signal.aborted ? "no read wanted it any more" : undefined,
+      async failed(tx, err) {
+        await markFailed(tx, permit, cell.id, now);
+        const error = feedErrorMessage(feed, exhausted ?? err, env);
+        const durationMs = Date.now() - start;
+        // A limit of this instance's own backs the cell off and says nothing of the publisher.
+        if (exhausted) return { ...NOTHING_PUBLISHED, outcome: "failed", error, durationMs };
+        return upsertSourceStatus(tx, feed.id, {
+          freshnessWindowSec: feed.freshnessWindowSec,
+          outcome: "failed",
+          attemptAt: now.toISOString(),
+          networkValidated: false,
+          durationMs,
+          attemptId: permit.attemptId,
+          ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
+          error,
+        });
+      },
     });
-    const expiresAt = new Date(now.getTime() + ttlSec * 1000);
-    const stamp = (drafts: readonly RecordDraft[]) =>
-      drafts.map((d) => onDemandDraft(d, feed, expiresAt.toISOString()));
-    const output = {
-      features: stamp(parse.features),
-      observations: stamp(parse.observations),
-      offers: stamp(parse.offers),
-    };
-    const empty =
-      output.features.length === 0 &&
-      output.observations.length === 0 &&
-      output.offers.length === 0;
-    return (await sql.begin(async (tx) => {
+    if ("result" in end) return end.result;
+    return !flight.sent && flight.unwanted.signal.aborted ? "busy" : "unavailable";
+  } catch (err) {
+    coreLog.warn(`[on-demand] ${name} failed: ${feedErrorMessage(feed, exhausted ?? err, env)}`);
+    return exhausted ? "limited" : "failed";
+  }
+}
+
+/** Fetches and decodes a cell, and returns what writes it in the transaction that ends its work. */
+async function readCell(
+  feed: CatalogFeed,
+  cell: Cell,
+  deps: FetchCellDeps,
+  now: Date,
+  egress: Pick<Work, "gate" | "signal" | "permit">,
+  payloadHashes: string[],
+  start: number,
+): Promise<(work: Work) => Promise<CellAnswer>> {
+  const at = now.toISOString();
+  const env = deps.env ?? process.env;
+  const { permit } = egress;
+  const ttlSec = feed.onDemand?.ttlSec;
+  if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
+  const payloads: Record<string, readonly Buffer[]> = {};
+  let bodiesAcquired = true;
+  for (const role of dataRoles(feed)) {
+    const endpoint = feed.endpoints[role];
+    const result = await fetchEndpoint(
+      feed,
+      role,
+      guardedFeedFetch({ ...deps, egress }, endpoint?.timeoutSec),
+      {
+        slot: slotOf(feed),
+        resolvers: domainOf(feed).resolvers,
+        interpret: interpretWith(deps.importers ?? sharedImporters()),
+        env,
+        cell,
+        dispatch: egress.gate,
+        ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
+      },
+    );
+    if (result.status === "no-endpoint") throw new Error(`${role}: missing configuration`);
+    if (result.status === "not-modified") throw new Error(`${role}: unexpected 304`);
+    if (result.status === "partial") {
+      const { failed, total } = result.partitions;
+      throw new Error(`${role}: ${failed}/${total} requests failed`);
+    }
+    bodiesAcquired &&= result.bodyFreshness === "acquired";
+    payloads[role] = result.buffers;
+    payloadHashes.push(...result.payloads.map((p) => p.sha256));
+  }
+  const { output: parse } = await decode(deps.importers ?? sharedImporters(), {
+    feed,
+    mode: "cell",
+    facts: {
+      fetchedAt: at,
+      cadenceSec: feed.cadenceSec,
+      endpointUrls: endpointUrls(feed, env),
+      cell,
+    },
+    payloads: plainPayloads(payloads),
+    interactive: true,
+  });
+  const expiresAt = new Date(now.getTime() + ttlSec * 1000);
+  const stamp = (drafts: readonly RecordDraft[]) =>
+    drafts.map((d) => onDemandDraft(d, feed, expiresAt.toISOString()));
+  const output = {
+    features: stamp(parse.features),
+    observations: stamp(parse.observations),
+    offers: stamp(parse.offers),
+  };
+  const empty =
+    output.features.length === 0 && output.observations.length === 0 && output.offers.length === 0;
+  return async (work) => {
+    let answer: CellAnswer = "complete";
+    await work.close(async (tx) => {
       const publication = await openSourcePublication(tx, [feed.id]);
       const summary = await writeSnapshotIn(publication, feed.id, output, {
         registry: deps.registry,
@@ -385,7 +423,7 @@ async function fetchAndWrite(
         ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
       });
       logRejections(feed.id, summary);
-      const answer: CellAnswer = parse.truncated
+      answer = parse.truncated
         ? "capped"
         : empty
           ? "empty"
@@ -404,7 +442,7 @@ async function fetchAndWrite(
         output.observations.length - summary.observations.unchanged - rejectedReadings;
       // A cut answer is all the publisher gives for this cell, so fetching it
       // again sooner would bring the same records: the status says so instead.
-      const terminal = await upsertSourceStatus(tx, feed.id, {
+      return upsertSourceStatus(tx, feed.id, {
         freshnessWindowSec: feed.freshnessWindowSec,
         outcome: parse.truncated ? "partial" : empty ? "complete_empty" : "changed",
         ...(parse.truncated
@@ -426,48 +464,7 @@ async function fetchAndWrite(
           rejected: summary.rejected.length,
         },
       });
-      await guardEffects(tx, permit, terminal);
-      return answer;
-    })) as CellAnswer;
-  } catch (err) {
-    const unwanted = !flight.sent && flight.unwanted.signal.aborted;
-    if (err instanceof WorkSuperseded || deps.authority.signal.aborted || unwanted) {
-      await closeSuperseded(sql, permit, unwanted ? "no read wanted it any more" : undefined).catch(
-        (closeErr: unknown) =>
-          coreLog.error(`[on-demand] ${feed.id} cell ${cell.id}: attempt left open`, closeErr),
-      );
-      return unwanted ? "busy" : "unavailable";
-    }
-    const error = feedErrorMessage(feed, exhausted ?? err, env);
-    coreLog.warn(`[on-demand] ${feed.id} cell ${cell.id} failed: ${error}`);
-    try {
-      await sql.begin(async (tx) => {
-        await markFailed(tx, permit, cell.id, now);
-        const durationMs = Date.now() - start;
-        // A limit of this instance's own backs the cell off and says nothing of the publisher.
-        const terminal = exhausted
-          ? { ...NOTHING_PUBLISHED, outcome: "failed", error, durationMs }
-          : await upsertSourceStatus(tx, feed.id, {
-              freshnessWindowSec: feed.freshnessWindowSec,
-              outcome: "failed",
-              attemptAt: at,
-              networkValidated: false,
-              durationMs,
-              attemptId: permit.attemptId,
-              ...(payloadHashes.length > 0 ? { payloadHashes } : {}),
-              error,
-            });
-        await guardEffects(tx, permit, terminal);
-      });
-    } catch (recordErr) {
-      coreLog.error(
-        `[on-demand] ${feed.id} cell ${cell.id}: could not record the failure`,
-        recordErr,
-      );
-      await closeSuperseded(sql, permit).catch(() => {});
-    }
-    return exhausted ? "limited" : "failed";
-  } finally {
-    await work.drained();
-  }
+    });
+    return answer;
+  };
 }

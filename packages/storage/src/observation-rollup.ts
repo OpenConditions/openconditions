@@ -211,12 +211,16 @@ export async function pruneRollups(
   sql: postgres.Sql,
   opts: { now: Date; hourlyDays: number; dailyDays: number; registry: Registry },
 ): Promise<{ hourly: number; daily: number; retired: number }> {
-  const hourly = await sql`
+  const hourly = await sql.begin(
+    (tx) => tx`
     DELETE FROM conditions.observation_rollup_hourly
-     WHERE hour_utc < ${new Date(opts.now.getTime() - opts.hourlyDays * DAY_MS)}`;
-  const daily = await sql`
+     WHERE hour_utc < ${new Date(opts.now.getTime() - opts.hourlyDays * DAY_MS)}`,
+  );
+  const daily = await sql.begin(
+    (tx) => tx`
     DELETE FROM conditions.observation_rollup_daily
-     WHERE day_utc < ${new Date(opts.now.getTime() - opts.dailyDays * DAY_MS)}::date`;
+     WHERE day_utc < ${new Date(opts.now.getTime() - opts.dailyDays * DAY_MS)}::date`,
+  );
   let retired = 0;
   for (const [period, table] of [
     ["hourly", "observation_rollup_hourly"],
@@ -238,9 +242,10 @@ export async function pruneRollups(
     );
     const ids = series.map((r) => r.series_id);
     for (let i = 0; i < ids.length; i += RETIRED_SERIES_BATCH) {
-      const result = await sql.unsafe(
-        `DELETE FROM conditions.${table} WHERE series_id = ANY($1::bigint[])`,
-        [ids.slice(i, i + RETIRED_SERIES_BATCH)],
+      const result = await sql.begin((tx) =>
+        tx.unsafe(`DELETE FROM conditions.${table} WHERE series_id = ANY($1::bigint[])`, [
+          ids.slice(i, i + RETIRED_SERIES_BATCH),
+        ]),
       );
       retired += result.count;
     }

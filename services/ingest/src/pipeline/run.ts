@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { deserialize, serialize } from "node:v8";
 import { coreLog, type RawTier } from "@openconditions/core/server";
 import {
@@ -10,22 +9,15 @@ import {
 } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
-  FRAMEWORK_VERSION,
   feedSecretValues,
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
 import { RAW_FORBIDDEN } from "@openconditions/storage";
 import { assertPermitted } from "../acquisition/permit.js";
-import { workGate } from "../authority/dispatch.js";
-import {
-  type Admission,
-  admitWork,
-  assertPermit,
-  closeSuperseded,
-  WorkSuperseded,
-} from "../authority/permit.js";
+import { admitWorkIn, assertPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
+import { admit, carryOut } from "../authority/work.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
@@ -58,10 +50,9 @@ import {
   type RunResult,
   rolesDue,
   type Sql,
-  type WorkEgress,
 } from "./run-types.js";
 import type { SmnWindow } from "./smn-messages.js";
-import { recordAttempt, type SourceStatusUpdate } from "./source-status.js";
+import { recordAttempt, type SourceStatusUpdate, upsertSourceStatus } from "./source-status.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
 export {
@@ -126,7 +117,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       error: `qualification gate: ${src.disabled.reason}`,
     };
   }
-  const accounts = deps.accounts ?? storedAccounts(deps.sql);
+  const accounts = deps.accounts ?? storedAccounts(deps.authority.store);
   const pacing =
     slot.pacing === "cache-lifetime" ? cachePacing(deps.roles ?? src, accounts(src.id)) : undefined;
   await pacing?.restore();
@@ -139,132 +130,69 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   }
   const due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
   if (due.length === 0) return { count: 0, durationMs: 0, notDue: true };
-  const admission = await admitPoll(src, deps, attemptAt);
+  const admission = await admit(
+    deps.authority,
+    (tx, owner, options) =>
+      admitWorkIn(tx, owner, { feed: src, purpose: "poll", at: attemptAt }, options),
+    // A feed polled once a day should not lose its day to the last request before a restart.
+    {
+      withinMs: MAX_ADMISSION_WAIT_MS,
+      signal: AbortSignal.any([deps.retired, deps.signal].filter((s) => s !== undefined)),
+    },
+  );
   if ("refused" in admission) return { count: 0, durationMs: 0, refused: admission.refused };
-  const { permit } = admission;
-  const attempt: PollAttempt = { id: permit.attemptId, at: attemptAt, permit, closed: false };
   const started = Date.now();
-  const ended = new AbortController();
-  const work = workGate(deps.sql, deps.authority, permit, {
-    perMinute: src.requestLimits?.perMinute,
-  });
-  const egress: WorkEgress = {
-    // Once one request was refused, the rest of a fan-out need not ask.
-    gate: (request) =>
-      work.gate(request).catch((err: unknown) => {
-        if (err instanceof WorkSuperseded) ended.abort(err);
-        throw err;
-      }),
-    signal: AbortSignal.any([
-      ended.signal,
-      deps.authority.signal,
-      ...(deps.retired ? [deps.retired] : []),
-    ]),
-  };
   const roles = pollRoles(src, deps.roles);
   const budget = src.acquisitionLimits
     ? acquisitionBudget(src.acquisitionLimits, deps.fetch, deps.signal)
     : undefined;
   try {
-    const result = await runAdmitted(
-      src,
-      {
-        ...deps,
-        egress,
-        accounts,
-        ...(pacing ? { pacing } : {}),
-        ...(roles ? { roles: roles.candidate } : {}),
-        ...(budget
-          ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
-          : {}),
-      },
-      attempt,
-      due,
-    );
-    roles?.settle(result);
-    return result;
+    const end = await carryOut(deps, admission.permit, {
+      name: src.id,
+      ...(deps.retired ? { ends: [deps.retired] } : {}),
+      perMinute: src.requestLimits?.perMinute,
+      describe: (err) => feedErrorMessage(src, err, deps.env),
+      run: (work) =>
+        runAdmitted(
+          src,
+          {
+            ...deps,
+            egress: work,
+            accounts,
+            ...(pacing ? { pacing } : {}),
+            ...(roles ? { roles: roles.candidate } : {}),
+            ...(budget
+              ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
+              : {}),
+          },
+          Object.assign(work, { id: work.permit.attemptId, at: attemptAt }),
+          due,
+        ),
+      failed: (tx, err) =>
+        upsertSourceStatus(tx, src.id, {
+          freshnessWindowSec: src.freshnessWindowSec,
+          outcome: "error",
+          attemptAt,
+          attemptId: admission.permit.attemptId,
+          error: feedErrorMessage(src, err, deps.env),
+        }),
+    });
+    if ("result" in end) {
+      roles?.settle(end.result);
+      return end.result;
+    }
+    // Whatever it read into memory goes with it: the next poll starts from the last accepted one.
+    return { count: 0, durationMs: Date.now() - started, superseded: true };
   } catch (err) {
-    if (err instanceof WorkSuperseded || egress.signal.aborted) {
-      // Whatever it read into memory goes with it: the next poll starts from the last accepted one.
-      const why = egress.signal.aborted ? egress.signal.reason : err;
-      await retire(deps, attempt, why instanceof Error ? why.message : String(why));
-      return { count: 0, durationMs: Date.now() - started, superseded: true };
-    }
     roles?.settle(undefined);
-    if (!attempt.closed) {
-      await recordAttempt(deps.sql, permit, {
-        freshnessWindowSec: src.freshnessWindowSec,
-        outcome: "error",
-        attemptAt,
-        error: feedErrorMessage(src, err, deps.env),
-      }).catch((closeErr: unknown) => {
-        const why = feedErrorMessage(src, closeErr, deps.env);
-        coreLog.error(`[ingest] ${src.id}: could not close poll attempt ${attempt.id}:`, why);
-        return retire(deps, attempt, why);
-      });
-    }
     throw err;
   } finally {
     budget?.close();
-    await work.drained();
   }
 }
-
-/** The attempts of this process that ended without their row saying so: the database was away. */
-const unclosed = new Map<string, Set<number>>();
 
 /** The longest a poll waits for a request of earlier work before it leaves its tick. */
 const MAX_ADMISSION_WAIT_MS = 120_000;
-
-/**
- * Admits the poll, waiting a while where only a request of earlier work is in
- * the way: after a restart that is the last request of the process before, and
- * a feed polled once a day should not lose its day to it.
- */
-async function admitPoll(src: CatalogFeed, deps: RunDeps, at: string): Promise<Admission> {
-  const deadline = performance.now() + MAX_ADMISSION_WAIT_MS;
-  const ended = [...(unclosed.get(src.id) ?? [])];
-  for (;;) {
-    const admission = await admitWork(
-      deps.sql,
-      deps.authority,
-      { feed: src, purpose: "poll", at },
-      { ended, build: FRAMEWORK_VERSION },
-    );
-    if ("permit" in admission) {
-      unclosed.delete(src.id);
-      return admission;
-    }
-    const { refused } = admission;
-    if (refused.reason !== "outstanding") return admission;
-    const waitMs = refused.waitMs + 100;
-    if (performance.now() + waitMs > deadline) return admission;
-    const signal = AbortSignal.any([
-      deps.authority.signal,
-      ...[deps.retired, deps.signal].filter((s) => s !== undefined),
-    ]);
-    try {
-      await delay(waitMs, undefined, { signal });
-    } catch {
-      return admission;
-    }
-  }
-}
-
-/** Closes a poll that lost its authority, once; it changed nothing. */
-async function retire(deps: RunDeps, attempt: PollAttempt, why: string): Promise<void> {
-  try {
-    await closeSuperseded(deps.sql, attempt.permit, why.slice(0, 1_000));
-  } catch (err) {
-    coreLog.error(
-      `[ingest] ${attempt.permit.sourceId}: could not close attempt ${attempt.id}`,
-      err,
-    );
-    // The next poll of the feed closes it: this process knows that nothing of it runs.
-    const { sourceId } = attempt.permit;
-    unclosed.set(sourceId, (unclosed.get(sourceId) ?? new Set()).add(attempt.id));
-  }
-}
 
 /** What a poll reads and changes of its feed's memory, and what of it the next one sees. */
 interface PollRoles {
@@ -430,7 +358,7 @@ async function runAttempt(
   const recordStatus = async (update: SourceStatusUpdate) => {
     // What a poll came to because this process cut it short says nothing of its publisher.
     deps.egress?.signal.throwIfAborted();
-    await recordAttempt(deps.sql, attempt.permit, {
+    await recordAttempt(attempt, {
       ...update,
       ...(slot.sourceClock ? { attemptAt } : {}),
       ...(slot.sourceClock
@@ -438,7 +366,6 @@ async function runAttempt(
         : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
     });
-    attempt.closed = true;
   };
   const capture = (tier: RawTier | undefined): RawCaptureTarget | undefined =>
     deps.raw !== undefined && tier !== undefined
@@ -488,7 +415,7 @@ async function runAttempt(
       teeFor(referenceCapture),
       env,
       importers,
-      () => assertPermit(deps.sql, attempt.permit),
+      () => assertPermit(deps.authority.store, attempt.permit),
     );
     if (table !== undefined) {
       reference[role] = { decoder: endpoint.decoder, table };

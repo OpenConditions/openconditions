@@ -733,6 +733,40 @@ describe("the dispatch gate", () => {
     }
   });
 
+  it("does not count the wait for a reservation as the publisher's time, and bounds it", async () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const sent = vi.fn(async () => new Response("data")) as unknown as typeof fetch;
+    const timed = { ...limits, timeoutMs: 60 };
+    const slow: DispatchGate = async ({ timeoutMs }) => {
+      await wait(40);
+      return () => void timeoutMs;
+    };
+    const redirected = vi.fn(async (url: string) =>
+      url.endsWith("/2")
+        ? new Response("data")
+        : new Response(null, { status: 302, headers: { location: "https://a.test/2" } }),
+    ) as unknown as typeof fetch;
+    const res = await guardedFetch(
+      redirected,
+      { ...timed, dispatch: slow },
+      {},
+      lookup,
+    )("https://a.test/1");
+    expect(await res.text()).toBe("data");
+
+    const ended = vi.fn();
+    const stuck: DispatchGate = async () => {
+      await wait(100);
+      return ended;
+    };
+    await expect(
+      guardedFetch(sent, { ...timed, dispatch: stuck }, {}, lookup)("https://a.test/"),
+    ).rejects.toThrow("reservation timed out after 60ms");
+    expect(sent).not.toHaveBeenCalled();
+    // What was reserved too late is given back: nothing was sent under it.
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+
   it("is not told of an end nobody saw: a deadline or a cancellation before any answer", async () => {
     const silent = (() => new Promise(() => {})) as unknown as typeof fetch;
     const timed = recorder();

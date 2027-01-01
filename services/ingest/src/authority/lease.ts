@@ -158,9 +158,17 @@ export interface WorkAuthority {
   readonly assured: boolean;
   /** Aborts, with {@link OwnershipLost}, when the role is lost: nothing more may be sent or stored. */
   readonly signal: AbortSignal;
+  /**
+   * Where work is admitted, its requests are reserved and its end is noted: a
+   * pool of its own, so none of that waits for a publication to let go of a
+   * connection, nor a publication for work that waits for one.
+   */
+  readonly store: postgres.Sql;
 }
 
 export interface RoleLeaseOptions {
+  /** See {@link WorkAuthority.store}. */
+  store: postgres.Sql;
   timing?: LeaseTiming;
   /** Milliseconds of a clock that never goes back; default `performance.now`. */
   clock?: () => number;
@@ -210,6 +218,10 @@ export class RoleLease implements WorkAuthority {
 
   get signal(): AbortSignal {
     return this.#controller.signal;
+  }
+
+  get store(): postgres.Sql {
+    return this.options.store;
   }
 
   get assured(): boolean {

@@ -346,13 +346,17 @@ export async function evictRawPayloads(
   ].sort();
   if (hotEvicted.length > 0) {
     coreLog.warn(`[raw] over the cap: hot-window payloads evicted for ${hotEvicted.join(", ")}`);
-    await sql`
+    await sql.begin(
+      (tx) => tx`
       UPDATE conditions.source_status SET raw_hot_evicted_at = ${at}
-       WHERE source = ANY(${hotEvicted})`;
+       WHERE source = ANY(${hotEvicted})`,
+    );
   }
-  const purged = await sql`
+  const purged = await sql.begin(
+    (tx) => tx`
     DELETE FROM conditions.raw_payload
-     WHERE evicted_at < ${new Date(opts.policy.now - opts.historyDays * DAY_MS)}`;
+     WHERE evicted_at < ${new Date(opts.policy.now - opts.historyDays * DAY_MS)}`,
+  );
   return { ...plan, evict: evicted, hotEvicted, purged: purged.count };
 }
 

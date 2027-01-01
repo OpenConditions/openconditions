@@ -2,7 +2,7 @@ import type { Facts } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { openSourcePublication, type SourcePublication } from "@openconditions/storage";
 import type postgres from "postgres";
-import { type AttemptTerminal, guardEffects } from "../authority/permit.js";
+import type { AttemptTerminal } from "../authority/permit.js";
 import { type DecodeResult, decode, type HeldState } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import { type Acquired, acquire, type OperationPort } from "../importers/plan.js";
@@ -103,7 +103,7 @@ async function advanceCheckpoint(
 /** One poll of a feed whose reader plans its requests and builds on a state. */
 export interface CheckpointedPoll<T> {
   src: CatalogFeed;
-  deps: Pick<RunDeps, "sql" | "importers">;
+  deps: Pick<RunDeps, "importers">;
   attempt: PollAttempt;
   /** The state the poll starts from. */
   held: Checkpoint | undefined;
@@ -148,7 +148,8 @@ export async function runCheckpointed<T>(poll: CheckpointedPoll<T>): Promise<T> 
   const { state: next } = decoded;
   if (next === undefined) throw new Error(`${src.id}: its reader proposed no state`);
   const coverage = poll.check({ ...decoded, state: next }, acquired);
-  const result = await deps.sql.begin(async (tx) => {
+  let result: T | undefined;
+  await attempt.close(async (tx) => {
     const publication = await openSourcePublication(tx, [src.id]);
     await assertCurrent(tx, src.id, held);
     signal.throwIfAborted();
@@ -161,8 +162,8 @@ export async function runCheckpointed<T>(poll: CheckpointedPoll<T>): Promise<T> 
       importer: acquired.importer.digest,
     });
     signal.throwIfAborted();
-    await guardEffects(tx, attempt.permit, published.terminal);
-    return published.result;
+    result = published.result;
+    return published.terminal;
   });
   return result as T;
 }

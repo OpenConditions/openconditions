@@ -88,9 +88,11 @@ export async function buildSegments(
     built += await buildRegion(sql, region, now);
   }
 
-  await sql`
+  await sql.begin(
+    (tx) => tx`
     DELETE FROM conditions.road_segment s
-    WHERE NOT EXISTS (SELECT 1 FROM conditions.osm_road r WHERE r.way_id = s.way_id)`;
+    WHERE NOT EXISTS (SELECT 1 FROM conditions.osm_road r WHERE r.way_id = s.way_id)`,
+  );
 
   return { built };
 }

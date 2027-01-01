@@ -16,7 +16,6 @@ import { runJob } from "../authority/auxiliary.js";
 import { settleDispatch, workGate } from "../authority/dispatch.js";
 import { claimRole, releaseRole, type WorkAuthority } from "../authority/lease.js";
 import {
-  admitWork,
   closeAbandonedAttempts,
   guardEffects,
   type WorkPermit,
@@ -27,7 +26,7 @@ import { createRevisionWatch } from "../authority/revision.js";
 import * as publish from "../pipeline/publish.js";
 import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
-import { approveFeed, pollOf, testAuthority } from "./helpers/authority.js";
+import { admitWork, approveFeed, pollOf, testAuthority } from "./helpers/authority.js";
 import { fakeLookup, LIST_FORMAT, onDemandFeed, registry, START } from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
@@ -160,7 +159,7 @@ async function succeed(): Promise<WorkAuthority> {
     compatibility: "c",
   });
   if (!owner) throw new Error("the role was not free");
-  return { owner, assured: true, signal: new AbortController().signal };
+  return { owner, assured: true, signal: new AbortController().signal, store: other };
 }
 
 /** Lets every request that may still be under way count as over. */
@@ -471,7 +470,7 @@ describe("an abandoned poll and its successor", () => {
 
     const authority = await succeed();
     const next = await poller(feed, () => answer(station("new", "1.599")), authority);
-    const early = await admitWork(sql, authority, { feed, purpose: "poll", at: at(1) });
+    const early = await admitWork(authority, { feed, purpose: "poll", at: at(1) });
     expect(early).toMatchObject({ refused: { reason: "outstanding" } });
     const { refused } = early as { refused: { waitMs: number } };
     // The request's own deadline and a margin, by the database's clock.
@@ -496,7 +495,9 @@ describe("an abandoned poll and its successor", () => {
     await approveFeed(sql, feed);
     const authority = await testAuthority(sql);
     const both = await Promise.all(
-      [sql, other].map((c) => admitWork(c, authority, { feed, purpose: "poll", at: at(0) })),
+      [sql, other].map((store) =>
+        admitWork({ ...authority, store }, { feed, purpose: "poll", at: at(0) }),
+      ),
     );
     expect(both.filter((a) => "permit" in a)).toHaveLength(1);
     expect(both.filter((a) => "refused" in a && a.refused.reason === "busy")).toHaveLength(1);
@@ -506,7 +507,7 @@ describe("an abandoned poll and its successor", () => {
     const feed = polledFeed("race-close");
     await approveFeed(sql, feed);
     const authority = await testAuthority(sql);
-    const admission = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
     const { permit } = admission as { permit: WorkPermit };
     await lapse();
     expect(await closeAbandonedAttempts(other)).toBe(1);
@@ -515,7 +516,7 @@ describe("an abandoned poll and its successor", () => {
     // Even with the role's lease back in force, the closed attempt commits nothing.
     await expect(sql.begin((tx) => guardEffects(tx, permit))).rejects.toThrow(WorkSuperseded);
     await expect(
-      workGate(sql, authority, permit).gate({ host: "example.test", timeoutMs: 1000 }),
+      workGate(authority, permit).gate({ host: "example.test", timeoutMs: 1000 }),
     ).rejects.toThrow(WorkSuperseded);
   });
 });
@@ -539,9 +540,9 @@ describe("a request on the wire", () => {
     const feed = polledFeed(operator);
     await approveFeed(sql, feed);
     const authority = await testAuthority(sql);
-    const admission = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
     const { permit } = admission as { permit: WorkPermit };
-    const work = workGate(sql, authority, permit);
+    const work = workGate(authority, permit);
     const send = guardedFetch(undefined, {
       maxBytes: 1000,
       timeoutMs: 20_000,
@@ -560,7 +561,7 @@ describe("a request on the wire", () => {
     const r = await requested("wire-owner");
     expect(await releaseRole(sql, r.authority.owner)).toBe(false);
     const successor = await succeed();
-    const ask = () => admitWork(other, successor, { feed: r.feed, purpose: "poll", at: at(1) });
+    const ask = () => admitWork(successor, { feed: r.feed, purpose: "poll", at: at(1) });
     expect(await ask()).toMatchObject({ refused: { reason: "outstanding" } });
     // Closing its attempt does not end it.
     expect(await outcomes(r.feed.id)).toEqual(["superseded"]);
@@ -578,7 +579,7 @@ describe("a request on the wire", () => {
     await expect(r.response).rejects.toThrow("stopped");
     await r.work.drained();
     const successor = await succeed();
-    const ask = () => admitWork(other, successor, { feed: r.feed, purpose: "poll", at: at(1) });
+    const ask = () => admitWork(successor, { feed: r.feed, purpose: "poll", at: at(1) });
     expect(await ask()).toMatchObject({ refused: { reason: "outstanding" } });
     await settleAll();
     expect(await ask()).toHaveProperty("permit");
@@ -589,9 +590,9 @@ describe("a request on the wire", () => {
     const feed = polledFeed("wire-pause");
     await approveFeed(sql, feed);
     const authority = await testAuthority(sql);
-    const first = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
+    const first = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
     const { permit } = first as { permit: WorkPermit };
-    const settled = await workGate(sql, authority, permit).gate({ host: "x", timeoutMs: 1000 });
+    const settled = await workGate(authority, permit).gate({ host: "x", timeoutMs: 1000 });
     settled?.(new Response(null, { status: 429, headers: { "retry-after": "3600" } }));
     await vi.waitFor(async () =>
       expect(
@@ -600,11 +601,11 @@ describe("a request on the wire", () => {
     );
     await sql`UPDATE conditions.source_poll_attempt SET outcome = 'failed'`;
     // The process that was told keeps to it itself; its other cells or a later poll are its business.
-    expect(await admitWork(sql, authority, { feed, purpose: "poll", at: at(1) })).toHaveProperty(
+    expect(await admitWork(authority, { feed, purpose: "poll", at: at(1) })).toHaveProperty(
       "permit",
     );
     const successor = await succeed();
-    const refused = await admitWork(sql, successor, { feed, purpose: "poll", at: at(2) });
+    const refused = await admitWork(successor, { feed, purpose: "poll", at: at(2) });
     expect(refused).toMatchObject({ refused: { reason: "outstanding" } });
     expect((refused as { refused: { waitMs: number } }).refused.waitMs).toBeGreaterThan(3_500_000);
   });
@@ -613,8 +614,8 @@ describe("a request on the wire", () => {
     const feed = polledFeed("wire-ids");
     await approveFeed(sql, feed);
     const authority = await testAuthority(sql);
-    const admission = await admitWork(sql, authority, { feed, purpose: "poll", at: at(0) });
-    const { gate } = workGate(sql, authority, (admission as { permit: WorkPermit }).permit);
+    const admission = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
+    const { gate } = workGate(authority, (admission as { permit: WorkPermit }).permit);
     await gate({ host: "one", timeoutMs: 1000 });
     const [first] = await sql<{ id: string }[]>`SELECT id FROM conditions.dispatch_reservation`;
     await gate({ host: "two", timeoutMs: 1000 });

@@ -16,7 +16,9 @@ import {
   type FetchGuardOptions,
   guardOptionsFromEnv,
   type LookupFn,
+  reserve,
   resolvePublicIps,
+  spentTime,
   withinDeadline,
 } from "./egress.js";
 import { assertProviderMethod } from "./provider-policy.js";
@@ -118,12 +120,9 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
   const guard = options.guard ?? guardOptionsFromEnv();
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new Error(`fetch timed out after ${guard.timeoutMs}ms`)),
-      guard.timeoutMs,
+    const time = spentTime(guard.timeoutMs, (what) =>
+      controller.abort(new Error(`${what} timed out after ${guard.timeoutMs}ms`)),
     );
-    timer.unref();
-    const deadline = performance.now() + guard.timeoutMs;
     const signal = init?.signal
       ? AbortSignal.any([controller.signal, init.signal])
       : controller.signal;
@@ -136,7 +135,7 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
     };
     const finish = () => {
       settle();
-      clearTimeout(timer);
+      time.stop();
     };
     try {
       let url = input instanceof Request ? input.url : String(input);
@@ -175,13 +174,7 @@ export function guardedImpersonatingFetch(options: ImpersonationOptions = {}): t
           signal,
         );
 
-        settled = await withinDeadline(
-          options.dispatch?.({
-            host: parsed.host,
-            timeoutMs: Math.max(0, deadline - performance.now()),
-          }) ?? Promise.resolve(undefined),
-          signal,
-        );
+        settled = await reserve(options.dispatch, parsed.host, time, signal);
         signal.throwIfAborted();
         const res = await client.fetch(url, {
           method,

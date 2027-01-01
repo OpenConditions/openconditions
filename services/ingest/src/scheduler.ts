@@ -17,6 +17,7 @@ import { runJob } from "./authority/auxiliary.js";
 import type { WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
 import type { Retirements } from "./authority/retirements.js";
+import { underRole } from "./authority/role-sql.js";
 import { factsOf } from "./domains.js";
 import { feedErrorMessage } from "./feed-error.js";
 import type { FeedMetrics } from "./feed-metrics.js";
@@ -527,18 +528,21 @@ export interface SchedulerOptions {
  * offset (0-59 s) plus per-host spacing so no host's catch-up start rate
  * exceeds its steady-state poll rate. The polls, the drain and the
  * segment-speed refresh write through `sql`; the poll-history pruning and the
- * nightly and weekly jobs through `maintenanceSql`. Returns a cancel function
+ * nightly and weekly jobs through the maintenance pool. Returns a cancel function
  * that stops all scheduled jobs.
  */
 export function startScheduler(
   sql: Sql,
-  maintenanceSql: Sql,
+  maintenancePool: Sql,
   statusStore: FeedStatusStore,
   plan: Pick<AcquisitionPlan, "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources">,
   opts: SchedulerOptions,
 ): () => void {
   const primary = plan.role === "primary";
   const { inFlight, authority } = opts;
+  // What the jobs of the role write, and the polls do under permits of their own.
+  const roleSql = underRole(sql, authority);
+  const maintenanceSql = underRole(maintenancePool, authority);
   const jobs: Cron[] = [];
   const jobDeps = {
     sql: maintenanceSql,
@@ -563,7 +567,7 @@ export function startScheduler(
   const grants = createOAuthGrants(sql, opts.secretsKey);
   const bindingDrain = primary
     ? createBindingDrain(
-        () => defaultDrainBindingQueue(sql, { now: () => new Date().toISOString() }),
+        () => defaultDrainBindingQueue(roleSql, { now: () => new Date().toISOString() }),
         inFlight,
       )
     : undefined;
@@ -644,7 +648,7 @@ export function startScheduler(
   // orphaned records are swept by the record jobs.
   const travelTimes = travelTimeRoutingFromEnv();
   const segmentSpeedJob = schedulerJob(SEGMENT_SPEED_CRON, "segment-speed refresh", async () => {
-    await refreshSegmentSpeed(sql, () => new Date().toISOString(), { travelTimes });
+    await refreshSegmentSpeed(roleSql, () => new Date().toISOString(), { travelTimes });
   });
   coreLog.info(`[scheduler] registered segment-speed refresh (${SEGMENT_SPEED_CRON})`);
   jobs.push(segmentSpeedJob);
@@ -778,7 +782,7 @@ export function startScheduler(
   // deploy, or a first boot against an existing store), and drop the bindings
   // of situations no longer live. Fire-and-forget: feed pollers and server
   // start are not blocked, and a failure here is never fatal.
-  void rebindOnBoot(sql, { now: () => new Date().toISOString() })
+  void rebindOnBoot(roleSql, { now: () => new Date().toISOString() })
     .then((r) => {
       if (r.rebound > 0) coreLog.info(`[scheduler] startup rebind: ${r.rebound} bindings`);
     })

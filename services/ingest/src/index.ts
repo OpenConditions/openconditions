@@ -31,6 +31,7 @@ import { type RoleLease, rolesKnown, type WorkAuthority } from "./authority/leas
 import { closeAbandonedAttempts } from "./authority/permit.js";
 import { Retirements } from "./authority/retirements.js";
 import { createRevisionWatch } from "./authority/revision.js";
+import { underRole } from "./authority/role-sql.js";
 import {
   assertHandoverSchema,
   handoverCompatibility,
@@ -57,7 +58,8 @@ import { maintainPartitionsAtBoot, startRecordJobs } from "./record-jobs.js";
 import { cleanUpAfterPolicyChange } from "./restriction-cleanup.js";
 import { startScheduler, validatePrimarySchedules } from "./scheduler.js";
 import { checkIngestSecrets, readIngestSecretsKey } from "./secrets-boot.js";
-import { type BackgroundJob, InFlight, onceShutdown } from "./shutdown.js";
+import { type BackgroundJob, exitAfter, InFlight, onceShutdown, shutdown } from "./shutdown.js";
+import { registerStatusRoute } from "./status-route.js";
 import { createTrustProxy } from "./trust-proxy.js";
 
 const PORT = parseInt(process.env["PORT"] || "4100", 10);
@@ -105,7 +107,7 @@ async function boot() {
   // A selection that cannot be read fails here, before any database is touched.
   const selection = readSelection(catalog, instanceId);
   const primary = role === "primary";
-  const { sql, apiSql, maintenanceSql, leaseSql } = openIngestDatabase();
+  const { sql, apiSql, maintenanceSql, authoritySql, leaseSql } = openIngestDatabase();
   if (timeoutMs) await assertHandoverSchema(leaseSql);
   // What a rolling replacement has to agree on before it may answer a read.
   const foretold = timeoutMs
@@ -115,9 +117,28 @@ async function boot() {
     : undefined;
   // Follows the instance once this process is at work; a lease renews before then.
   let follow: ((revision: InstanceRevision) => void) | undefined;
+  const databases = [sql, apiSql, maintenanceSql, authoritySql, leaseSql].filter(
+    (pool) => pool !== undefined,
+  );
+  /** Shuts down what there is so far; the whole service once it is built. */
+  let close: () => Promise<unknown> = () => shutdown({ stop: [], background: [], databases });
+  // A reader still at work when the budget ended is stopped with the service.
+  const end = () => close().then(closeImporters);
+  /** Takes up the role: from the very moment it is lost, this process ends. */
+  const hold = (lease: RoleLease) => {
+    held = lease;
+    const lost = () => {
+      if (signal.aborted || leaving) return;
+      coreLog.error("[ingest] stopping:", lease.signal.reason);
+      void exitAfter(end, 1);
+    };
+    if (lease.signal.aborted) lost();
+    else lease.signal.addEventListener("abort", lost, { once: true });
+  };
   const take = async () =>
     takeRole(leaseSql, {
       role,
+      store: authoritySql,
       onRevision: (revision) => follow?.(revision),
       ...(foretold ? { compatibility: handoverCompatibility(foretold.plan), timeoutMs } : {}),
     });
@@ -131,7 +152,7 @@ async function boot() {
     takeover ??= await take();
   }
   if (takeover === undefined) throw new Error("no role was taken");
-  if (takeover.state === "active") held = takeover.lease;
+  if (takeover.state === "active") hold(takeover.lease);
   else leaveStandby = takeover.leave;
   let standby = takeover.state === "standby";
   await checkIngestSecrets(sql, secretsKey, standby ? "verify" : "seal");
@@ -174,14 +195,6 @@ async function boot() {
     registerRateLimit(app, limiter);
   }
 
-  app.get("/status", async (_req, reply) => {
-    return reply.send({
-      status: "ok",
-      service: "openconditions-ingest",
-      ...(timeoutMs > 0 && { work: standby ? "standby" : "active" }),
-    });
-  });
-
   const statusStore = new FeedStatusStore();
   // What the API may ask publishers under: nothing while another process holds the role.
   const authority: WorkAuthority = {
@@ -195,7 +208,9 @@ async function boot() {
     get signal() {
       return held?.signal ?? controller.signal;
     },
+    store: authoritySql,
   };
+  registerStatusRoute(app, { authority, standby: () => standby, handover: timeoutMs > 0 });
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
   if (primary && apiSql) {
@@ -226,12 +241,12 @@ async function boot() {
   const retirements = new Retirements();
   async function startWork(lease: RoleLease) {
     if (primary) {
-      await maintainPartitionsAtBoot(maintenanceSql, model, () => new Date());
+      await maintainPartitionsAtBoot(underRole(maintenanceSql, lease), model, () => new Date());
       await syncEventPublication(sql, eventClasses);
     }
     const abandoned = await closeAbandonedAttempts(sql);
     if (abandoned > 0) coreLog.warn(`[ingest] closed ${abandoned} poll attempt(s) left running`);
-    if (signal.aborted) return;
+    if (signal.aborted || lease.signal.aborted) return;
     const stopScheduler = startScheduler(sql, maintenanceSql, statusStore, plan, {
       secretsKey,
       inFlight,
@@ -250,6 +265,7 @@ async function boot() {
       cleanUpAfterPolicyChange({
         sql,
         maintenanceSql,
+        authority: lease,
         role,
         registry: model,
         instanceId,
@@ -268,38 +284,21 @@ async function boot() {
     // From here a renewal tells of every change; this is the one the start made.
     follow(await readInstanceRevision(sql));
     lease.started();
-    // Losing the role ends the process: a restart takes up whatever there is to do by then.
-    lease.signal.addEventListener(
-      "abort",
-      () => {
-        if (!signal.aborted) void loseRole(lease.signal.reason);
-      },
-      { once: true },
-    );
   }
 
-  if (takeover.state === "active") await startWork(takeover.lease);
-  const close = onceShutdown({
+  close = onceShutdown({
     stop,
     background,
     app: { close: () => Promise.all([app.close(), metricsApp?.close()]) },
     // Free for a successor at once; cut short, the lease has to lapse first.
     drained: async () => held?.release(),
-    databases: apiSql ? [sql, apiSql, maintenanceSql, leaseSql] : [sql, maintenanceSql, leaseSql],
+    databases,
   });
-  const stopProcess = async () => {
-    await close();
-    // A reader still at work when the budget ended is stopped with the service.
-    await closeImporters();
-    process.exit(0);
-  };
-  async function loseRole(reason: unknown) {
-    coreLog.error("[ingest] stopping:", reason);
-    await close();
-    process.exit(1);
-  }
+  const stopProcess = () => exitAfter(end, 0);
   process.on("SIGTERM", stopProcess);
   process.on("SIGINT", stopProcess);
+  if (takeover.state === "active") await startWork(takeover.lease);
+  if (signal.aborted) return;
 
   if (metricsApp && metricsListener) {
     const { host, port } = metricsListener;
@@ -316,7 +315,7 @@ async function boot() {
         coreLog.info("[ingest] standby, waiting for the previous process to stop");
         const lease = await takeover.wait(signal);
         if (lease === undefined) return;
-        held = lease;
+        hold(lease);
         if (signal.aborted) return;
         await settle();
         await assertStoredCodesRegistered(sql, model);
@@ -341,9 +340,12 @@ async function boot() {
 let held: RoleLease | undefined;
 /** Gives up its place as the one that waits for the role. */
 let leaveStandby: (() => Promise<void>) | undefined;
+/** The start failed and the process ends by itself. */
+let leaving = false;
 
 boot().catch(async (err) => {
   coreLog.error("[ingest] fatal:", err);
+  leaving = true;
   // A start that failed holds nothing up: the next one need not wait for a lapse.
   const gaveUp = Promise.allSettled([held?.release(), leaveStandby?.()]);
   await Promise.race([gaveUp, sleep(2_000)]);

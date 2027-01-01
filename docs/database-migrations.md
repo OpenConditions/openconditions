@@ -88,18 +88,21 @@ Contributions and federation also read the migration journal and the [instance I
 
 ## Connection budget
 
-OpenMapX limits each extension role to 20 connections. The primary can use 10 and a [second ingest process](ingest.md#a-second-ingest-process) another 5. Allow one more for a migration and up to two per operator command. These are maximums. Run one command at a time under load and allow for extra processes during handover.
+OpenMapX limits each extension role to 20 connections. The primary can use 11 and a [second ingest process](ingest.md#a-second-ingest-process) another 6. Allow one more for a migration and up to two per operator command. These are maximums. Run one command at a time under load and allow for extra processes during handover.
 
-| Ingest pool                         | Primary | Second process | Statement / lock / idle transaction timeout   |
-| ----------------------------------- | ------: | -------------: | --------------------------------------------- |
-| `openconditions-ingest-writer`      |       4 |              3 | 5 min / 1 min / 10 min                        |
-| `openconditions-ingest-api`         |       3 |              0 | 20 s / 5 s / 1 min                            |
-| `openconditions-ingest-maintenance` |       2 |              1 | 1 h / 5 s / 15 min                            |
-| `openconditions-ingest-claims`      |       1 |              1 | Holds a session for the life of each process. |
+| Ingest pool                         | Primary | Second process | Statement / lock / idle transaction timeout |
+| ----------------------------------- | ------: | -------------: | ------------------------------------------- |
+| `openconditions-ingest-writer`      |       4 |              3 | 5 min / 1 min / 10 min                      |
+| `openconditions-ingest-api`         |       3 |              0 | 20 s / 5 s / 1 min                          |
+| `openconditions-ingest-maintenance` |       2 |              1 | 1 h / 5 s / 15 min                          |
+| `openconditions-ingest-authority`   |       1 |              1 | 10 s / 5 s / 10 s                           |
+| `openconditions-ingest-lease`       |       1 |              1 | 10 s / 5 s / 10 s                           |
 
 A poll that hits a database timeout reports `db_timeout:` and retries on its next scheduled run. PostgreSQL lock contention during hourly partition maintenance defers that work until the next run. At startup, ingest retries partition creation up to five times before giving up.
 
-Unused pool connections close after 30 seconds, except the claims connection. Federation has its own role with four connections for requests, pulls and scheduled work, one for its process lock and one per administrator command. Contributions uses a separate login.
+The authority connection admits each poll and reserves its requests, so those never wait for a large publication. The lease connection renews the process's role. A process that loses its role stores nothing more, answers `GET /status` with 503 and exits within about ten seconds.
+
+Unused pool connections close after 30 seconds, except these two. Federation has its own role with four connections for requests, pulls and scheduled work, one for its process lock and one per administrator command. Contributions uses a separate login.
 
 If PostgreSQL reports `too many connections for role`, check `pg_stat_activity` by user and application name before increasing limits. Standalone deployments can set `OPENCONDITIONS_DB_WRITER_MAX`, `OPENCONDITIONS_DB_API_MAX` and `OPENCONDITIONS_DB_MAINTENANCE_MAX` to positive integers for ingest, and `OPENCONDITIONS_DB_POOL_MAX` for federation's request pool. OpenMapX does not expose these settings.
 

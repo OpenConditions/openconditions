@@ -3,7 +3,7 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import type postgres from "postgres";
 import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
-import type { RoleOwner, WorkAuthority } from "./lease.js";
+import type { RoleOwner } from "./lease.js";
 import { WorkSuperseded } from "./superseded.js";
 
 export { WorkSuperseded };
@@ -53,6 +53,36 @@ export type Refusal =
 
 export type Admission = { permit: WorkPermit } | { refused: Refusal };
 
+/**
+ * The attempts of this process that ended without their row saying so, because
+ * the database was away: by source and scope. Nothing of them runs any more, and
+ * only this process knows, so their rows would keep other work out for as long
+ * as it holds its role.
+ */
+const ended = new Map<string, Set<number>>();
+const scopeKey = ({ sourceId, scope }: Pick<WorkPermit, "sourceId" | "scope">) =>
+  `${sourceId} ${scope}`;
+
+/** Notes that the work of `permit` ended and its row could not be closed. */
+export function rememberEnded(permit: WorkPermit): void {
+  const key = scopeKey(permit);
+  ended.set(key, (ended.get(key) ?? new Set()).add(permit.attemptId));
+}
+
+/** The requests of this process that ended while the database was away, by source: their reservations. */
+const settled = new Map<string, Set<number>>();
+
+/** Notes that the request of `reservation` ended, though its row still says otherwise. */
+export function rememberSettled(sourceId: string, reservation: number): void {
+  settled.set(sourceId, (settled.get(sourceId) ?? new Set()).add(reservation));
+}
+
+/** Lets go of what was noted of a scope's work and its source's requests, once an admission settled it. */
+export function forgetEnded(permit: Pick<WorkPermit, "sourceId" | "scope">): void {
+  ended.delete(scopeKey(permit));
+  settled.delete(permit.sourceId);
+}
+
 /** Whether `permit` still holds, as a condition of a statement that commits by itself. */
 export const permitHolds = (sql: Sql | postgres.ReservedSql, permit: WorkPermit) => sql`EXISTS (
   SELECT 1 FROM conditions.source_poll_attempt a
@@ -87,7 +117,7 @@ export async function admitWorkIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   { feed, purpose, scope = SOURCE_SCOPE, at }: WorkRequest,
-  options: { build?: string; ended?: readonly number[] } = {},
+  options: { build?: string } = {},
 ): Promise<Admission> {
   await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
                                         hashtext(${`${feed.id} ${scope}`}))`;
@@ -129,7 +159,6 @@ export async function admitWorkIn(
     generation: admitted.generation,
     schedule,
     build: options.build ?? null,
-    ended: options.ended ?? [],
   });
 }
 
@@ -138,7 +167,7 @@ export async function admitAuxiliaryIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   job: { name: `@${string}`; at: string },
-  options: { build?: string; ended?: readonly number[] } = {},
+  options: { build?: string } = {},
 ): Promise<Admission> {
   await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions-admission'),
                                         hashtext(${`${job.name} ${SOURCE_SCOPE}`}))`;
@@ -152,7 +181,6 @@ export async function admitAuxiliaryIn(
     generation: 0,
     schedule: null,
     build: options.build ?? null,
-    ended: options.ended ?? [],
   });
 }
 
@@ -192,7 +220,6 @@ export async function admitOperatorIn(
     generation: 0,
     schedule: null,
     build: options.build ?? null,
-    ended: [],
   });
 }
 
@@ -205,8 +232,6 @@ interface OpenWork {
   generation: number;
   schedule: ReturnType<typeof scheduleOf> | null;
   build: string | null;
-  /** Attempts of this process that ended without being closed: its own word that nothing of them runs. */
-  ended: readonly number[];
 }
 
 /** Clears the scope of work that has no authority left, then opens the attempt, under the scope's lock. */
@@ -222,17 +247,20 @@ async function open(
       FROM conditions.source_poll_attempt a
      WHERE a.source = ${sourceId} AND a.scope = ${scope} AND a.outcome = 'running'
      ORDER BY a.id FOR UPDATE`;
-  const alive = running.filter((a) => a.authorized && !work.ended.includes(Number(a.id)));
+  const known = ended.get(scopeKey(work));
+  const alive = running.filter((a) => a.authorized && !known?.has(Number(a.id)));
   if (alive.length > 0) return { refused: { reason: "busy" } };
   await supersede(
     tx,
     running.map((a) => Number(a.id)),
   );
   // Only now, with the earlier attempts closed, can no further request of theirs be reserved.
+  const over = [...(settled.get(sourceId) ?? [])];
   const [outstanding] = await tx<{ wait_ms: number | null }[]>`
     SELECT extract(epoch FROM max(clear_at) - clock_timestamp())::float8 * 1000 AS wait_ms
       FROM conditions.dispatch_reservation
      WHERE source_id = ${sourceId} AND clear_at > clock_timestamp()
+       AND NOT (settled_at IS NULL AND id = ANY(${over}::bigint[]))
        AND (settled_at IS NULL OR role <> ${owner.role} OR incarnation <> ${owner.incarnation})
        AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation})`;
   if (outstanding?.wait_ms != null) {
@@ -240,7 +268,9 @@ async function open(
   }
   await tx`
     DELETE FROM conditions.dispatch_reservation
-     WHERE source_id = ${sourceId} AND clear_at <= clock_timestamp()`;
+     WHERE source_id = ${sourceId}
+       AND (clear_at <= clock_timestamp()
+            OR (settled_at IS NULL AND id = ANY(${over}::bigint[])))`;
   const [row] = await tx<{ id: string }[]>`
     INSERT INTO conditions.source_poll_attempt
       (source, attempted_at, outcome, network_validated, purpose, scope, role, incarnation,
@@ -265,19 +295,6 @@ async function open(
   };
 }
 
-/** {@link admitWorkIn} in a transaction of its own; refused without one once the role is in doubt. */
-export async function admitWork(
-  sql: postgres.Sql,
-  authority: WorkAuthority,
-  request: WorkRequest,
-  options: Parameters<typeof admitWorkIn>[3] = {},
-): Promise<Admission> {
-  if (!authority.assured) return { refused: { reason: "not_owner" } };
-  return sql.begin((tx) =>
-    admitWorkIn(tx, authority.owner, request, options),
-  ) as Promise<Admission>;
-}
-
 /** Closes attempts that have no authority left, once: they changed nothing and count for nothing. */
 async function supersede(sql: Sql, ids: readonly number[], error?: string): Promise<number> {
   if (ids.length === 0) return 0;
@@ -299,18 +316,30 @@ export async function closeSuperseded(
 
 /**
  * Closes every running attempt whose authority ended: what a process that
- * stopped, lost its role or saw its feed withdrawn left behind. Attempts of a
- * live owner stay, whichever role it holds.
+ * stopped, lost its role or saw its feed withdrawn left behind, and what this
+ * one knows to have ended (`rememberEnded`). Any other attempt of a live owner
+ * stays, whichever role it holds.
  */
 export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number> {
+  const over = new Map([...ended].map(([key, ids]) => [key, [...ids]] as const));
   const abandoned = await sql<{ id: string }[]>`
     SELECT a.id FROM conditions.source_poll_attempt a
-     WHERE a.outcome = 'running' AND NOT ${sql.unsafe(ATTEMPT_AUTHORIZED)}`;
-  return supersede(
-    sql,
-    abandoned.map((a) => Number(a.id)),
-    "abandoned: its process stopped or lost its authority",
+     WHERE a.outcome = 'running'
+       AND (NOT ${sql.unsafe(ATTEMPT_AUTHORIZED)}
+            OR a.id = ANY(${[...over.values()].flat()}::bigint[]))`;
+  const closed = await sql.begin((tx) =>
+    supersede(
+      tx,
+      abandoned.map((a) => Number(a.id)),
+      "abandoned: its process stopped or lost its authority",
+    ),
   );
+  for (const [key, ids] of over) {
+    const noted = ended.get(key);
+    for (const id of ids) noted?.delete(id);
+    if (noted?.size === 0) ended.delete(key);
+  }
+  return closed;
 }
 
 /** How an attempt ended, as its row records it. */

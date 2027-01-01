@@ -9,10 +9,12 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { executionDigest, scheduleKey } from "../../acquisition/execution.js";
 import type { WorkAuthority } from "../../authority/lease.js";
-import type { WorkPermit } from "../../authority/permit.js";
+import { admitWorkIn, type WorkPermit, type WorkRequest } from "../../authority/permit.js";
+import { admit, carryOut } from "../../authority/work.js";
 import { readThrough as readThroughReal } from "../../on-demand/read-through.js";
 import type * as publish from "../../pipeline/publish.js";
 import { type RunDeps, runSource as runSourceReal } from "../../pipeline/run.js";
+import type { PollAttempt } from "../../pipeline/run-types.js";
 import {
   recordAttempt as recordAttemptReal,
   type SourceStatusUpdate,
@@ -35,7 +37,33 @@ export async function testAuthority(
     owner: { role, holder: HOLDER, incarnation: Number(row!.incarnation) },
     assured: true,
     signal: new AbortController().signal,
+    store: sql,
   };
+}
+
+/** Admits one piece of a feed's work under `authority`. */
+export const admitWork = (authority: WorkAuthority, request: WorkRequest) =>
+  admit(authority, (tx, owner, options) => admitWorkIn(tx, owner, request, options));
+
+/** Runs `poll` as the admitted work of `permit`, whose own failure it throws on unrecorded. */
+export async function asPoll<T>(
+  sql: postgres.Sql,
+  permit: WorkPermit,
+  at: string,
+  poll: (attempt: PollAttempt) => Promise<T>,
+): Promise<T> {
+  const authority = await testAuthority(sql);
+  let failure: unknown;
+  const end = await carryOut({ sql, authority }, permit, {
+    name: permit.sourceId,
+    run: (work) =>
+      poll(Object.assign(work, { id: permit.attemptId, at })).catch((err: unknown) => {
+        failure = err;
+        throw err;
+      }),
+  });
+  if ("result" in end) return end.result;
+  throw failure;
 }
 
 /** Approves `feed` for `role` as it is read here, as a start of the primary commits it. */
@@ -93,6 +121,7 @@ export const lazyAuthority = (sql: postgres.Sql): WorkAuthority & { ready: Promi
       return held !== undefined;
     },
     signal: new AbortController().signal,
+    store: sql,
   };
 };
 
@@ -191,6 +220,8 @@ export async function recordPoll(
     freshnessWindowSec: update.freshnessWindowSec,
     ...timing,
   });
-  await recordAttemptReal(sql, permit, update);
+  await asPoll(sql, permit, update.attemptAt ?? "", (attempt) =>
+    recordAttemptReal(attempt, update),
+  );
   return permit.attemptId;
 }

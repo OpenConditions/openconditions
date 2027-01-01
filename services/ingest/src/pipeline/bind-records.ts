@@ -643,22 +643,26 @@ export async function settleQueue(
     ({ record_id }) => !retry.has(record_id) && !unfinished.has(record_id),
   );
   if (done.length > 0) {
-    await sql`
+    await sql.begin(
+      (tx) => tx`
       DELETE FROM conditions.binding_queue q
        USING (${locked(done)}) acknowledged
        WHERE (q.record_class, q.record_id, q.effect_id)
-           = (acknowledged.record_class, acknowledged.record_id, acknowledged.effect_id)`;
+           = (acknowledged.record_class, acknowledged.record_id, acknowledged.effect_id)`,
+    );
   }
   const failed = queued.filter(({ record_id }) => retry.has(record_id));
   if (failed.length > 0) {
-    await sql`
+    await sql.begin(
+      (tx) => tx`
       UPDATE conditions.binding_queue q
          SET attempts = q.attempts + 1, last_error = 'resolver_error', updated_at = now(),
              next_attempt_at = now() + make_interval(secs => LEAST(3600,
                30 * power(2, LEAST(q.attempts, 7))::int))
         FROM (${locked(failed)}) failed
        WHERE (q.record_class, q.record_id, q.effect_id)
-           = (failed.record_class, failed.record_id, failed.effect_id)`;
+           = (failed.record_class, failed.record_id, failed.effect_id)`,
+    );
   }
 }
 

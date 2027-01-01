@@ -43,8 +43,10 @@ async function bindIds(sql: Sql, ids: string[], deps: RebindDeps, force: boolean
   for (let i = 0; i < ids.length; i += BATCH) {
     const slice = ids.slice(i, i + BATCH);
     if (force) {
-      await sql`UPDATE conditions.record_binding SET status = 'obsolete'
-        WHERE record_class = 'situation' AND record_id = ANY(${slice}::text[])`;
+      await sql.begin(
+        (tx) => tx`UPDATE conditions.record_binding SET status = 'obsolete'
+        WHERE record_class = 'situation' AND record_id = ANY(${slice}::text[])`,
+      );
     }
     const r = await bindRecords(sql, slice, deps);
     rebound += r.attempted;
@@ -99,9 +101,11 @@ export async function rebindAll(
 ): Promise<{ rebound: number; prunedSegments: number }> {
   if (!bindOptionsFromEnv(deps.env).enabled) return { rebound: 0, prunedSegments: 0 };
   const rebound = await bindIds(sql, await rebindableIds(sql), deps, true);
-  const pruned = await sql`
+  const pruned = await sql.begin(
+    (tx) => tx`
     DELETE FROM conditions.record_segment s
      WHERE NOT EXISTS (SELECT 1 FROM conditions.road_segment rs WHERE rs.segment_id = s.segment_id)
-    RETURNING s.record_id`;
+    RETURNING s.record_id`,
+  );
   return { rebound, prunedSegments: pruned.length };
 }

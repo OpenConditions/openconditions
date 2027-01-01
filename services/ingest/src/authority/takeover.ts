@@ -65,6 +65,8 @@ export function handoverCompatibility({
 
 export interface TakeoverOptions {
   role: WorkRole;
+  /** Where the work under the role is admitted (`WorkAuthority.store`). */
+  store: postgres.Sql;
   /** {@link handoverCompatibility} of a process that may overlap the one it replaces. */
   compatibility?: string;
   /** How long such a process waits for the role. */
@@ -91,7 +93,7 @@ export type Takeover =
  * since a dead connection is no proof that its work ended.
  */
 export async function takeRole(sql: postgres.Sql, options: TakeoverOptions): Promise<Takeover> {
-  const { role, timeoutMs = 0, timing = LEASE_TIMING, onRevision } = options;
+  const { role, store, timeoutMs = 0, timing = LEASE_TIMING, onRevision } = options;
   const compatibility = options.compatibility ?? NO_HANDOVER;
   const holder = randomBytes(8).toString("hex");
   const claim = async () => {
@@ -100,6 +102,7 @@ export async function takeRole(sql: postgres.Sql, options: TakeoverOptions): Pro
     return (
       owner &&
       new RoleLease(sql, owner, {
+        store,
         timing,
         claimedAt,
         ...(onRevision ? { onRevision } : {}),

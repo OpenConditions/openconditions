@@ -220,7 +220,7 @@ describe("a process that may not ask", () => {
     const feed = onDemandFeed("may-not");
     const up = upstream();
     const { search, authority } = await searcher([feed], up.fetch);
-    const standby = { owner: authority.owner, assured: false, signal: authority.signal };
+    const standby = { ...authority, assured: false };
     const unavailable = { partial: true, sources: [shortfall(feed.id, "unavailable")] };
     expect(await search(ONE, { authority: standby })).toEqual(unavailable);
     // Nor one that believes it holds the role, and does not.

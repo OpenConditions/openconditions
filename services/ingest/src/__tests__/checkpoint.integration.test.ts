@@ -8,7 +8,7 @@ import { NOTHING_PUBLISHED, WorkSuperseded } from "../authority/permit.js";
 import type { InstalledArtifact } from "../importers/artifacts.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { type CheckpointedPoll, readCheckpoint, runCheckpointed } from "../pipeline/checkpoint.js";
-import { openAttempt } from "./helpers/authority.js";
+import { asPoll, openAttempt } from "./helpers/authority.js";
 import { buildLedger, ledgerFacts, ledgerFeed, ledgerPort } from "./helpers/ledger.js";
 
 /**
@@ -49,21 +49,24 @@ async function poll(reader: string, n: number, over: Partial<CheckpointedPoll<st
   const at = minute(n);
   const permit = await openAttempt(db.sql, feed, at);
   const port = ledgerPort();
-  const run = runCheckpointed<string>({
-    src: feed,
-    deps: { sql: db.sql, importers: runner },
-    attempt: { id: permit.attemptId, at, permit, closed: false },
-    held: await readCheckpoint(db.sql, feed.id),
-    facts: ledgerFacts(at),
-    port,
-    signal: AbortSignal.timeout(20_000),
-    check: () => ({ until: at }),
-    publish: async () => ({
-      result: "published",
-      terminal: { ...NOTHING_PUBLISHED, outcome: "changed", error: null, durationMs: 1 },
+  const held = await readCheckpoint(db.sql, feed.id);
+  const run = asPoll(db.sql, permit, at, (attempt) =>
+    runCheckpointed<string>({
+      src: feed,
+      deps: { importers: runner },
+      attempt,
+      held,
+      facts: ledgerFacts(at),
+      port,
+      signal: AbortSignal.timeout(20_000),
+      check: () => ({ until: at }),
+      publish: async () => ({
+        result: "published",
+        terminal: { ...NOTHING_PUBLISHED, outcome: "changed", error: null, durationMs: 1 },
+      }),
+      ...over,
     }),
-    ...over,
-  });
+  );
   return { run, port, permit };
 }
 const done = async (reader: string, n: number) => (await poll(reader, n)).run;

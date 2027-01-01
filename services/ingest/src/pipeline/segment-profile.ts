@@ -70,7 +70,8 @@ export async function deriveSegmentProfiles(
   const tzCase = regionTzCase(sql, regions);
   const median = histogramPercentileKph(sql, 0.5);
 
-  const result = await sql`
+  const result = await sql.begin(
+    (tx) => tx`
     WITH hours AS (
       SELECT ss.segment_id, ss.from_fraction, ss.to_fraction, l.source_id, h.bins, h.counts, h.contributor_receipt_ids,
              conditions.flow_receipt_permissions(h.contributor_receipt_ids,h.lineage_complete,${CONTRIBUTOR_RECEIPT_VERSION}) AS permission_licenses,
@@ -135,7 +136,8 @@ export async function deriveSegmentProfiles(
     ON CONFLICT (segment_id, from_fraction, to_fraction, dow, tod_hour) DO UPDATE SET
       speed_kph = EXCLUDED.speed_kph, sample_count = EXCLUDED.sample_count,
       contributing = EXCLUDED.contributing, computed_at = EXCLUDED.computed_at,
-      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`;
+      contributor_receipt_ids=EXCLUDED.contributor_receipt_ids,lineage_complete=EXCLUDED.lineage_complete,permission_licenses=EXCLUDED.permission_licenses`,
+  );
 
   return { upserted: result.count };
 }

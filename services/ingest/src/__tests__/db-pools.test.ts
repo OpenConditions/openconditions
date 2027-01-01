@@ -2,16 +2,19 @@ import { describe, expect, it } from "vitest";
 import { INGEST_POOL_DEFAULTS, ingestPoolOptions, resolveIngestPoolLimits } from "../db-pools.js";
 
 describe("ingest database pool budget", () => {
-  it("sizes primary pools to 10 connections by default", () => {
+  it("sizes primary pools to 11 connections by default", () => {
     const limits = resolveIngestPoolLimits({});
     expect(limits).toEqual({
       role: "primary",
       writer: 4,
       api: 3,
       maintenance: 2,
+      authority: 1,
       lease: 1,
     });
-    expect(limits.writer + limits.api + limits.maintenance + limits.lease).toBe(10);
+    expect(limits.writer + limits.api + limits.maintenance + limits.authority + limits.lease).toBe(
+      11,
+    );
 
     const options = ingestPoolOptions({});
     expect(options.writer.max).toBe(INGEST_POOL_DEFAULTS.primary.writer);
@@ -20,16 +23,19 @@ describe("ingest database pool budget", () => {
     expect(options.lease.max).toBe(INGEST_POOL_DEFAULTS.primary.lease);
   });
 
-  it("sizes heavy-role pools to 5 connections and omits the API pool", () => {
+  it("sizes heavy-role pools to 6 connections and omits the API pool", () => {
     const limits = resolveIngestPoolLimits({ OPENCONDITIONS_INGEST_ROLE: "heavy" });
     expect(limits).toEqual({
       role: "heavy",
       writer: 3,
       api: 0,
       maintenance: 1,
+      authority: 1,
       lease: 1,
     });
-    expect(limits.writer + limits.api + limits.maintenance + limits.lease).toBe(5);
+    expect(limits.writer + limits.api + limits.maintenance + limits.authority + limits.lease).toBe(
+      6,
+    );
 
     const options = ingestPoolOptions({ OPENCONDITIONS_INGEST_ROLE: "heavy" });
     expect(options.writer.max).toBe(INGEST_POOL_DEFAULTS.heavy.writer);
@@ -49,6 +55,7 @@ describe("ingest database pool budget", () => {
       writer: 8,
       api: 10,
       maintenance: 3,
+      authority: 1,
       lease: 1,
     });
 
@@ -63,6 +70,7 @@ describe("ingest database pool budget", () => {
       writer: 6,
       api: 0,
       maintenance: 2,
+      authority: 1,
       lease: 1,
     });
   });

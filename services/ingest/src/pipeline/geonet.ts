@@ -34,7 +34,7 @@ export async function runGeonet(
   attempt: PollAttempt,
 ): Promise<RunResult> {
   const started = Date.now();
-  const { at, permit } = attempt;
+  const { at } = attempt;
   try {
     const { counts, outcome } = await poll(src, acquisition, deps, attempt);
     return {
@@ -45,7 +45,7 @@ export async function runGeonet(
   } catch (err) {
     if (err instanceof WorkSuperseded || deps.signal?.aborted) throw err;
     const error = err instanceof Error ? err.message : String(err);
-    await recordAttempt(deps.sql, permit, {
+    await recordAttempt(attempt, {
       freshnessWindowSec: src.freshnessWindowSec,
       outcome: "error",
       attemptAt: at,

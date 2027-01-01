@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { InFlight, onceShutdown, shutdown } from "../shutdown.js";
+import { exitAfter, InFlight, onceShutdown, shutdown } from "../shutdown.js";
 
 const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -90,4 +90,38 @@ describe("shutdown", () => {
     expect(log.error).toHaveBeenCalledOnce();
     expect(log.error).toHaveBeenCalledWith("[ingest] shutdown failed:", failure);
   });
+});
+
+describe("the end of the process", () => {
+  it("comes once the shutdown is done, with its code", async () => {
+    const exit = vi.fn();
+    const order: string[] = [];
+    await exitAfter(async () => order.push("closed"), 1, exit);
+    expect(order).toEqual(["closed"]);
+    expect(exit.mock.calls).toEqual([[1]]);
+    process.exitCode = undefined;
+  });
+
+  it("comes all the same when the shutdown hangs or fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.fn();
+    void exitAfter(() => new Promise(() => {}), 1, exit, 20);
+    await vi.waitFor(() => expect(exit.mock.calls).toEqual([[1]]));
+    await exitAfter(() => Promise.reject(new Error("no")), 1, exit);
+    expect(exit).toHaveBeenCalledTimes(2);
+    error.mockRestore();
+    process.exitCode = undefined;
+  });
+});
+
+it("a server that never closes does not hold the shutdown up", async () => {
+  const end = vi.fn(async () => undefined);
+  await shutdown({
+    stop: [],
+    background: [],
+    app: { close: () => new Promise(() => {}) },
+    databases: [{ end }],
+    budgetMs: 20,
+  });
+  expect(end).toHaveBeenCalledWith({ timeout: 1 });
 });

@@ -10,7 +10,7 @@ import { readSourceOperationalStatus } from "../pipeline/source-status.js";
 import { registerFeedStatusRoute } from "../publish-routes.js";
 import { pollOf, recordPoll } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
-import { stubAuthority } from "./helpers/stub-authority.js";
+import { stubAttempt, stubAuthority } from "./helpers/stub-authority.js";
 
 test("a separate primary sees parser reasons, independent of rejections, until the next clean success", async () => {
   const db = await createTestDatabase();
@@ -26,7 +26,7 @@ test("a separate primary sees parser reasons, independent of rejections, until t
         identity,
         start,
         steps: new PollSteps(start),
-        attempt: { ...identity, closed: false },
+        attempt: stubAttempt(identity),
         deps: {
           authority: stubAuthority(),
           sql,

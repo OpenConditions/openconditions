@@ -1,0 +1,35 @@
+import type postgres from "postgres";
+import type { WorkAuthority } from "./lease.js";
+import { guardRole } from "./permit.js";
+import { WorkSuperseded } from "./superseded.js";
+
+/**
+ * `sql` for what a process does for its role alone: maintenance, derivations
+ * and repairs. Every transaction commits only while the role is held
+ * ({@link guardRole}), however late that is lost, so no such job has to check by
+ * itself; none begins once it is in doubt. A statement outside a transaction may
+ * only read: the maintenance pool starts read-only, and a job that writes one
+ * there fails at once.
+ */
+export function underRole(
+  sql: postgres.Sql,
+  authority: Pick<WorkAuthority, "owner" | "assured">,
+): postgres.Sql {
+  type Run = (tx: postgres.TransactionSql) => unknown;
+  const begin = async (...args: [Run] | [string, Run]) => {
+    const [options, run] = args.length === 1 ? ["", args[0]] : args;
+    if (/\bread only\b/i.test(options)) return sql.begin(options, run);
+    if (!authority.assured) {
+      const { role, incarnation } = authority.owner;
+      throw new WorkSuperseded({ sourceId: role, attemptId: incarnation }, "its role is in doubt");
+    }
+    return sql.begin(`read write ${options}`.trim(), async (tx) => {
+      const result = await run(tx);
+      await guardRole(tx, authority.owner);
+      return result;
+    });
+  };
+  return new Proxy(sql, {
+    get: (target, key) => (key === "begin" ? begin : Reflect.get(target, key)),
+  });
+}

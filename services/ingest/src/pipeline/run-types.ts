@@ -6,7 +6,6 @@ import {
 } from "@openconditions/core/server";
 import type {
   CatalogFeed,
-  DispatchGate,
   Env,
   FetchState,
   HeldPayload,
@@ -29,6 +28,7 @@ import { createResolverClient } from "@openconditions/openlr";
 import type postgres from "postgres";
 import type { WorkAuthority } from "../authority/lease.js";
 import type { Refusal, WorkPermit } from "../authority/permit.js";
+import type { Work } from "../authority/work.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import type { Compiled } from "../importers/decode.js";
@@ -115,11 +115,7 @@ export interface RunResult {
 }
 
 /** What every request of admitted work passes, and what ends it from outside. */
-export interface WorkEgress {
-  gate: DispatchGate;
-  /** Aborts when the work's process loses its role, or its feed is withdrawn or changed. */
-  signal: AbortSignal;
-}
+export type WorkEgress = Pick<Work, "gate" | "signal">;
 
 export interface RunDeps {
   /** The role the poll runs under: it is admitted, sends and commits by it. */
@@ -219,13 +215,10 @@ export interface RoleState {
   statusIndexWhole?: boolean;
 }
 
-/** A poll's open attempt row, and whether a status update has closed it yet. */
-export interface PollAttempt {
+/** A poll as admitted work, whose attempt a status update or its publication closes. */
+export interface PollAttempt extends Work {
   id: number;
   at: string;
-  /** The authority the attempt was opened under. */
-  permit: WorkPermit;
-  closed: boolean;
 }
 
 /** Archive destination and metadata for a poll's raw payloads. */

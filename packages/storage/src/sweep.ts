@@ -27,8 +27,6 @@ export interface SweepOptions {
   maxAgeSec: number;
   /** How long a tombstoned record and its revisions are kept for the history API (see `pruneRevisions` for a live one's). */
   historyDays: number;
-  /** The last step of every transaction that ends records: throws where the caller may not any more. */
-  guard?: (tx: postgres.TransactionSql) => Promise<void>;
 }
 
 export interface SweepCounts {
@@ -193,19 +191,7 @@ export async function sweepRecords(sql: postgres.Sql, opts: SweepOptions): Promi
     values: Parameters<typeof perSource>[4],
     act: Parameters<typeof perSource>[5],
     batch?: number,
-  ) =>
-    perSource(
-      sql,
-      busy,
-      rows,
-      where,
-      values,
-      async (publication, ids, sourceId) => {
-        await act(publication, ids, sourceId);
-        await opts.guard?.(publication.tx);
-      },
-      batch,
-    );
+  ) => perSource(sql, busy, rows, where, values, act, batch);
   for (const cls of CLASSES) {
     const rows = { table: cls, key: "id" };
     counts.dropped += await end(rows, ON_DEMAND_EXPIRED, [opts.now], dropOnDemand(cls));
@@ -408,11 +394,13 @@ async function deleteInBatches(
 ): Promise<number> {
   const cols = key.join(", ");
   return retentionBatches(busy, async () => {
-    const rows = await sql.unsafe(
-      `DELETE FROM conditions.${table} WHERE (${cols}) IN (
+    const rows = await sql.begin((tx) =>
+      tx.unsafe(
+        `DELETE FROM conditions.${table} WHERE (${cols}) IN (
          SELECT ${cols} FROM conditions.${table} WHERE ${where}
           LIMIT ${RETENTION_BATCH} FOR UPDATE SKIP LOCKED)`,
-      [...params],
+        [...params],
+      ),
     );
     return rows.count;
   });

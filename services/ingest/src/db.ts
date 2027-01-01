@@ -45,10 +45,17 @@ export function openIngestDatabase() {
   const maintenanceSql = postgres(DATABASE_URL, poolOptions.maintenance);
 
   /**
+   * Where work is admitted, its requests are reserved and its end is noted
+   * (`WorkAuthority.store`): statements of milliseconds, which no publication
+   * that holds the writers' connections keeps waiting.
+   */
+  const authoritySql = postgres(DATABASE_URL, poolOptions.authority);
+
+  /**
    * The one connection that takes and renews the process's role. Apart from the
    * others, so a renewal never waits behind a poll for a connection; its
    * statements give up well before the lease does, to be tried again.
    */
   const leaseSql = postgres(DATABASE_URL, poolOptions.lease);
-  return { sql, apiSql, maintenanceSql, leaseSql };
+  return { sql, apiSql, maintenanceSql, authoritySql, leaseSql };
 }

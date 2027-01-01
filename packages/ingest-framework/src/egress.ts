@@ -188,7 +188,7 @@ export interface FetchGuardOptions {
   osmQueryInterpreters?: ReadonlySet<string>;
   /** Max response-body bytes (declared + streamed). Aborts mid-stream when exceeded. */
   maxBytes: number;
-  /** Total deadline for DNS, redirects, headers and response body consumption. */
+  /** Total deadline for DNS, redirects, headers and response body consumption, without the wait for `dispatch`. */
   timeoutMs: number;
   /** Cap on redirect hops before giving up. */
   maxRedirects: number;
@@ -233,6 +233,36 @@ export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): P
     signal.addEventListener("abort", aborted, { once: true });
     operation.then(resolve, reject).finally(() => signal.removeEventListener("abort", aborted));
   });
+}
+
+/**
+ * The time one request has, its body and redirects included. The wait for its
+ * reservation is not the publisher's and is counted apart, within as much again.
+ */
+export function spentTime(budgetMs: number, late: (what: "fetch" | "reservation") => void) {
+  let left = budgetMs;
+  let since = performance.now();
+  const arm = (ms: number, what: "fetch" | "reservation") => {
+    const timer = setTimeout(() => late(what), ms);
+    timer.unref();
+    return timer;
+  };
+  let timer = arm(left, "fetch");
+  return {
+    /** Stops the clock, and returns what is left of it. */
+    pause(): number {
+      left = Math.max(0, left - (performance.now() - since));
+      clearTimeout(timer);
+      timer = arm(budgetMs, "reservation");
+      return left;
+    },
+    resume(): void {
+      clearTimeout(timer);
+      since = performance.now();
+      timer = arm(left, "fetch");
+    },
+    stop: () => clearTimeout(timer),
+  };
 }
 
 /** Bound streamed bytes and retain the request deadline until consumption or cancellation. */
@@ -322,6 +352,27 @@ export interface GuardedConnectOptions {
 type PinnedInit = RequestInit & { dispatcher?: unknown };
 
 /**
+ * Passes one request through `dispatch` outside its own time. A reservation
+ * that comes once the request was given up is of one never sent: it ends at once.
+ */
+export async function reserve(
+  dispatch: DispatchGate | undefined,
+  host: string,
+  time: ReturnType<typeof spentTime>,
+  signal: AbortSignal,
+): Promise<DispatchSettled | undefined> {
+  if (dispatch === undefined) return undefined;
+  const reserving = dispatch({ host, timeoutMs: time.pause() });
+  reserving.then(
+    (end) => signal.aborted && end(),
+    () => {},
+  );
+  const settled = await withinDeadline(reserving, signal);
+  time.resume();
+  return settled;
+}
+
+/**
  * Wraps `baseFetch` with the egress guard: validates the URL (scheme +
  * private-range + DNS), follows redirects manually so every `Location` is
  * re-validated (feeds rely on 302s, so this is the real SSRF bypass), applies a
@@ -352,12 +403,9 @@ export function guardedFetch(
     const signal = callerSignal
       ? AbortSignal.any([controller.signal, callerSignal])
       : controller.signal;
-    const deadline = performance.now() + opts.timeoutMs;
-    const timer = setTimeout(
-      () => controller.abort(new Error(`fetch timed out after ${opts.timeoutMs}ms`)),
-      opts.timeoutMs,
+    const time = spentTime(opts.timeoutMs, (what) =>
+      controller.abort(new Error(`${what} timed out after ${opts.timeoutMs}ms`)),
     );
-    timer.unref();
     let agent: Agent | undefined;
     let settled: DispatchSettled | undefined;
     let answer: Response | undefined;
@@ -369,7 +417,7 @@ export function guardedFetch(
     };
     const finish = (failed = false) => {
       settle();
-      clearTimeout(timer);
+      time.stop();
       if (agent) {
         void (failed ? agent.destroy() : agent.close()).catch(() => {});
         agent = undefined;
@@ -422,13 +470,7 @@ export function guardedFetch(
           },
         });
 
-        settled = await withinDeadline(
-          opts.dispatch?.({
-            host: destination.host,
-            timeoutMs: Math.max(0, deadline - performance.now()),
-          }) ?? Promise.resolve(undefined),
-          signal,
-        );
+        settled = await reserve(opts.dispatch, destination.host, time, signal);
         signal.throwIfAborted();
         const res = await withinDeadline(
           baseFetch(currentUrl, {

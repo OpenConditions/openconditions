@@ -4,10 +4,9 @@ import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { JobRefused } from "../authority/auxiliary.js";
-import { admitWork } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
 import { commandWork } from "../ops/command-work.js";
-import { approveFeed, testAuthority } from "./helpers/authority.js";
+import { admitWork, approveFeed, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 
 const ROOT = join(import.meta.dirname, "../../../..");
@@ -64,7 +63,7 @@ describe("an operator's command", () => {
     const authority = await testAuthority(db.sql);
     await approveFeed(db.sql, feed);
     const poll = () =>
-      admitWork(db.sql, authority, { feed, purpose: "poll", at: new Date().toISOString() });
+      admitWork(authority, { feed, purpose: "poll", at: new Date().toISOString() });
     const transport = vi.fn(async () => new Response("ok"));
     const work = commandWork(db.sql, "test", transport);
 

@@ -5,7 +5,7 @@ import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import { recordAttempt } from "../pipeline/source-status.js";
-import { openAttempt, recordPoll } from "./helpers/authority.js";
+import { asPoll, openAttempt, recordPoll } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 import { situationDraft } from "./helpers/situations.js";
@@ -153,12 +153,15 @@ describe("what a source's last accepted success promised", () => {
   });
 
   it("is what its attempt was admitted with, however the feed reads when it ends", async () => {
-    const permit = await openAttempt(sql, SOURCE, new Date().toISOString(), timing(600, 900));
-    await recordAttempt(sql, permit, {
-      outcome: "validated_unchanged",
-      attemptAt: new Date().toISOString(),
-      freshnessWindowSec: 7200,
-    });
+    const attemptAt = new Date().toISOString();
+    const permit = await openAttempt(sql, SOURCE, attemptAt, timing(600, 900));
+    await asPoll(sql, permit, attemptAt, (attempt) =>
+      recordAttempt(attempt, {
+        outcome: "validated_unchanged",
+        attemptAt,
+        freshnessWindowSec: 7200,
+      }),
+    );
     expect(await accepted()).toMatchObject({ cadence: 600, fresh: 900 });
   });
 

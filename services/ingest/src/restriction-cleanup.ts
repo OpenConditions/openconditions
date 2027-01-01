@@ -2,6 +2,8 @@ import { coreLog, type IngestRole } from "@openconditions/core/server";
 import type { Registry } from "@openconditions/model";
 import { reconcileFederation, refreshOutdatedFusions } from "@openconditions/storage";
 import type postgres from "postgres";
+import type { WorkAuthority } from "./authority/lease.js";
+import { underRole } from "./authority/role-sql.js";
 import { startFederationReconcile } from "./federation-reconcile.js";
 import { startFusedRefresh } from "./fused-refresh.js";
 import { archiveDir, pruneWithdrawnArchives } from "./pipeline/archive-build.js";
@@ -12,6 +14,8 @@ import type { BackgroundJob } from "./shutdown.js";
 export interface CleanupDeps {
   sql: postgres.Sql;
   maintenanceSql: postgres.Sql;
+  /** The role it is done under; nothing is stored once that is lost. */
+  authority: WorkAuthority;
   role: IngestRole;
   registry: Registry;
   instanceId: string;
@@ -29,7 +33,9 @@ export interface CleanupDeps {
  * may be kept no longer.
  */
 export function cleanUpAfterPolicyChange(deps: CleanupDeps): void {
-  const { sql, maintenanceSql, role, registry, instanceId } = deps;
+  const { authority, role, registry, instanceId } = deps;
+  const sql = underRole(deps.sql, authority);
+  const maintenanceSql = underRole(deps.maintenanceSql, authority);
   deps.background(
     once("raw purge", () =>
       purgeForbiddenRaw(maintenanceSql, {

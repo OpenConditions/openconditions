@@ -7,7 +7,7 @@ import {
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
-import type postgres from "postgres";
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   analyzeClosedObservationPartitions,
@@ -562,17 +562,15 @@ describe("days cut into hours", () => {
         INSERT INTO conditions.observation (series_id, retention_days, phenomenon_start,
           fetched_at, recorded_at, temporality, aggregation, value_num)
         VALUES (900003, 1, '2026-10-04T10:00:00Z', now(), now(), 'live', 'mean', 42)`;
-      const other = await own.sql.reserve();
+      const other = postgres(own.url, { max: 1, connection: { lock_timeout: 2_000 } });
       try {
-        await other`SET lock_timeout = '2s'`;
         const created = await ensureObservationPartitions(other, {
           classes: retentionClasses(production),
           now: new Date("2026-10-05T00:05:00Z"),
         });
         expect(created).toEqual(["observation_r1_d20261007"]);
       } finally {
-        await other`RESET lock_timeout`;
-        other.release();
+        await other.end();
       }
     });
     expect(await days()).toHaveLength(before + 1);

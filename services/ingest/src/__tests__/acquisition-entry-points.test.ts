@@ -254,7 +254,7 @@ it("an approval is a property of the feed object the plan hands out", async () =
   };
   // Approved, it goes on to ask the database for its admission.
   await runSource(permitAcquisition(feed), {
-    authority: stubAuthority(),
+    authority: { ...stubAuthority(), store: out.sql },
     sql: out.sql,
     fetch: out.fetch as never,
     lookup: out.lookup,

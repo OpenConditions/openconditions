@@ -3,7 +3,7 @@ import type { DispatchGate } from "@openconditions/ingest-framework";
 import { ATTEMPT_AUTHORIZED } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { WorkAuthority } from "./lease.js";
-import { type WorkPermit, WorkSuperseded } from "./permit.js";
+import { rememberSettled, type WorkPermit, WorkSuperseded } from "./permit.js";
 
 /** How long a request may lie between its reservation and the wire, and its end between there and here. */
 const SEND_MARGIN_MS = 10_000;
@@ -92,11 +92,11 @@ export interface WorkGate {
  * be under way.
  */
 export function workGate(
-  sql: postgres.Sql,
   authority: WorkAuthority,
   permit: WorkPermit,
   options: { perMinute?: number | undefined } = {},
 ): WorkGate {
+  const sql = authority.store;
   const settling = new Set<Promise<void>>();
   const paceMs = options.perMinute === undefined ? 0 : 60_000;
   return {
@@ -106,10 +106,11 @@ export function workGate(
       const reservation = await assertDispatch(sql, permit, request);
       return (response) => {
         const pauseMs = Math.max(paceMs, response ? refusalPauseMs(response) : 0);
-        // Unsettled, it clears by its deadline: a failure here only makes others wait.
-        const noted = settleDispatch(sql, reservation, pauseMs).catch((err: unknown) =>
-          coreLog.warn(`[ingest] ${permit.sourceId}: a request's end was not stored:`, err),
-        );
+        // Unsettled, it clears by its deadline: a failure here only makes another process wait.
+        const noted = settleDispatch(sql, reservation, pauseMs).catch((err: unknown) => {
+          coreLog.warn(`[ingest] ${permit.sourceId}: a request's end was not stored:`, err);
+          if (pauseMs <= 0) rememberSettled(permit.sourceId, reservation);
+        });
         settling.add(noted);
         void noted.finally(() => settling.delete(noted));
       };

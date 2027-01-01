@@ -3,12 +3,8 @@ import type { SkipCounts } from "@openconditions/ingest-framework";
 import { clearShrink, confirmUnchanged } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
-import {
-  type AttemptTerminal,
-  guardEffects,
-  guardRole,
-  type WorkPermit,
-} from "../authority/permit.js";
+import { type AttemptTerminal, guardRole } from "../authority/permit.js";
+import type { Work } from "../authority/work.js";
 import { scrubFeedMessage } from "../feed-error.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -291,22 +287,17 @@ async function acceptedTiming(sql: Sql, update: SourceStatusUpdate) {
 }
 
 /**
- * Records what admitted work came to where it published nothing: a not-modified
- * answer, an empty or partial one, a failure. One transaction, which commits only while the
- * work's authority holds, as a publication's does.
+ * Closes admitted work that published nothing with what it came to: a
+ * not-modified answer, an empty or partial one, a failure. One transaction, which
+ * commits only while the work's authority holds, as a publication's does.
  */
 export async function recordAttempt(
-  sql: postgres.Sql,
-  permit: WorkPermit,
+  { permit, close }: Pick<Work, "permit" | "close">,
   update: Omit<SourceStatusUpdate, "attemptId">,
 ): Promise<void> {
-  await sql.begin(async (tx) => {
-    const terminal = await upsertSourceStatus(tx, permit.sourceId, {
-      ...update,
-      attemptId: permit.attemptId,
-    });
-    await guardEffects(tx, permit, terminal);
-  });
+  await close((tx) =>
+    upsertSourceStatus(tx, permit.sourceId, { ...update, attemptId: permit.attemptId }),
+  );
 }
 
 /**
@@ -349,7 +340,7 @@ const POLL_ATTEMPT_RETENTION_DAYS = 31;
 /** Prune one bounded batch independently of source publication transactions.
  * Skip locked rows so concurrent maintenance workers never wait on each other. */
 export async function pruneSourcePollAttempts(
-  sql: Sql,
+  sql: postgres.Sql,
   options: { now?: string; batchSize?: number } = {},
 ): Promise<{ deleted: number }> {
   const batchSize = options.batchSize ?? 10_000;
@@ -358,7 +349,8 @@ export async function pruneSourcePollAttempts(
   }
   const now = new Date(options.now ?? new Date().toISOString());
   const cutoff = new Date(now.getTime() - POLL_ATTEMPT_RETENTION_DAYS * 86_400_000).toISOString();
-  const rows = await sql<{ id: string }[]>`
+  const rows = await sql.begin(
+    (tx) => tx<{ id: string }[]>`
     WITH expired AS (
       SELECT id FROM conditions.source_poll_attempt
       WHERE attempted_at < ${cutoff}::timestamptz
@@ -369,7 +361,8 @@ export async function pruneSourcePollAttempts(
     DELETE FROM conditions.source_poll_attempt attempt
     USING expired WHERE attempt.id = expired.id
     RETURNING attempt.id
-  `;
+  `,
+  );
   return { deleted: rows.length };
 }
 

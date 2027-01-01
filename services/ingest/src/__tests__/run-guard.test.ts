@@ -5,15 +5,20 @@ import { runSource } from "../pipeline/run.js";
 import { testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
-vi.mock("../authority/permit.js", async (original) =>
+vi.mock("../authority/work.js", async (original) =>
   (await import("./helpers/stub-authority.js")).admittingAll(await original()),
+);
+vi.mock("../authority/permit.js", async (original) =>
+  (await import("./helpers/stub-authority.js")).guardingNothing(await original()),
 );
 vi.mock("../authority/dispatch.js", async () =>
   (await import("./helpers/stub-authority.js")).sendingAll(),
 );
 vi.mock("../pipeline/source-status.js", async (original) => ({
   ...(await original<typeof import("../pipeline/source-status.js")>()),
-  recordAttempt: vi.fn(async () => {}),
+  recordAttempt: vi.fn(async (work: { closed: boolean }) => {
+    work.closed = true;
+  }),
 }));
 
 /**

@@ -59,7 +59,8 @@ export async function deriveBaselines(
     const keys = sites.slice(i, i + batchSites).map((s) => s.subject_key);
     // The rollup is probed by series through its primary key: joined, a batch
     // of series could be planned as a scan of every site's hours.
-    const rows = await sql<{ subject_key: string }[]>`
+    const rows = await sql.begin(
+      (tx) => tx<{ subject_key: string }[]>`
       WITH series AS MATERIALIZED (
         SELECT series_id, subject_key, source_id AS source FROM conditions.observation_latest
          WHERE subject_key = ANY(${keys}::text[]) AND property = 'traffic.speed'
@@ -115,7 +116,8 @@ export async function deriveBaselines(
         contributor_receipt_ids = EXCLUDED.contributor_receipt_ids,
         lineage_complete = EXCLUDED.lineage_complete,
         permission_licenses = EXCLUDED.permission_licenses, contributing = EXCLUDED.contributing
-      RETURNING subject_key`;
+      RETURNING subject_key`,
+    );
     upserted += rows.length;
   }
   return { upserted };

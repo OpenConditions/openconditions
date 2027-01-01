@@ -1,3 +1,5 @@
+import { coreLog } from "@openconditions/core/server";
+
 /** A job the boot runs in the background: the fusion refresh, the federation reconcile. */
 export interface BackgroundJob {
   /** Stops the job before its next batch. */
@@ -45,15 +47,19 @@ export class InFlight implements BackgroundJob {
  */
 const SHUTDOWN_BUDGET_MS = 8000;
 
+/** What closing the database may take past that: a statement still running is cut off. */
+const DATABASE_BUDGET_MS = 1000;
+
 export interface ServiceParts {
   /** Stops the timers: scheduler, record jobs, telemetry, limiter. */
   stop: readonly (() => void)[];
   background: readonly BackgroundJob[];
-  app: { close(): Promise<unknown> };
+  /** Absent until the server is built. */
+  app?: { close(): Promise<unknown> };
   /** Runs when everything ended within the budget, before the pools close. */
   drained?: () => Promise<unknown>;
   /** The connection pools, closed last. */
-  databases: readonly { end(): Promise<unknown> }[];
+  databases: readonly { end(options: { timeout: number }): Promise<unknown> }[];
   /** Default {@link SHUTDOWN_BUDGET_MS}. */
   budgetMs?: number;
 }
@@ -64,24 +70,51 @@ export interface ServiceParts {
  * streams), the batches and the work in flight finish (for at most the
  * budget), and the database closes last, so a stopped job ends stopped
  * rather than failed; a batch the budget cuts short is logged as stopped at
- * shutdown. `drained` is run before that, once nothing is under way any more, and
- * not at all when the budget cut something short.
+ * shutdown, and a statement of it is cut off a second later. `drained` is run
+ * before that, once nothing is under way any more, and not at all when the
+ * budget cut something short.
  */
 export async function shutdown(parts: ServiceParts): Promise<void> {
   for (const stop of parts.stop) stop();
   for (const job of parts.background) job.stop();
-  await parts.app.close();
   let timer: NodeJS.Timeout | undefined;
   const budget = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), parts.budgetMs ?? SHUTDOWN_BUDGET_MS);
   });
-  const done = Promise.all(parts.background.map((job) => job.done)).then(() => true as const);
+  const done = (async () => {
+    await parts.app?.close();
+    await Promise.all(parts.background.map((job) => job.done));
+    return true as const;
+  })();
   try {
     if (await Promise.race([done, budget])) await parts.drained?.();
   } finally {
     clearTimeout(timer);
   }
-  for (const database of parts.databases) await database.end();
+  await Promise.all(parts.databases.map((d) => d.end({ timeout: DATABASE_BUDGET_MS / 1000 })));
+}
+
+/** The longest a process lives on once it is to end, whatever holds its shutdown up. */
+const EXIT_WITHIN_MS = SHUTDOWN_BUDGET_MS + 2 * DATABASE_BUDGET_MS;
+
+/** Ends the process with `code` after `close`, or without it once that takes too long. */
+export async function exitAfter(
+  close: () => Promise<unknown>,
+  code: number,
+  exit: (code: number) => void = process.exit,
+  withinMs = EXIT_WITHIN_MS,
+): Promise<void> {
+  // Should nothing else keep the process alive, it ends with this as well.
+  process.exitCode = code;
+  const late = setTimeout(() => exit(code), withinMs);
+  late.unref();
+  try {
+    await close();
+  } catch (err) {
+    coreLog.error("[ingest] shutdown failed:", err);
+  }
+  clearTimeout(late);
+  exit(code);
 }
 
 /**

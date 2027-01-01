@@ -15,7 +15,7 @@ import {
 import { Cron } from "croner";
 import type postgres from "postgres";
 import type { WorkAuthority } from "./authority/lease.js";
-import { guardRole } from "./authority/permit.js";
+import { underRole } from "./authority/role-sql.js";
 import { rawArchiveOptionsFromEnv } from "./raw/archive.js";
 import { evictionPolicyFromEnv, evictRawPayloads } from "./raw/evict.js";
 import { purgeForbiddenRaw } from "./raw/purge.js";
@@ -44,7 +44,7 @@ export interface RecordJobsOptions {
    * The role the jobs run under. The primary runs those one process of a
    * deployment runs: partitions, rollups, the sweep and the fusion refresh;
    * every process looks after the raw payloads in its own archive directory. None
-   * begins once the role is in doubt.
+   * begins once the role is in doubt, nor commits anything once it is lost.
    */
   authority: WorkAuthority;
   env?: NodeJS.ProcessEnv;
@@ -139,15 +139,17 @@ export function windowedRuns(
 
 /**
  * Starts the scheduled jobs that keep the record tables in shape: the
- * fusion refresh on the writers' pool `sql`, the rest on `maintenanceSql`;
+ * fusion refresh on the writers' pool, the rest on the maintenance pool;
  * a process that is not the primary starts only the raw eviction. Returns a
  * function that stops them.
  */
 export function startRecordJobs(
-  sql: postgres.Sql,
-  maintenanceSql: postgres.Sql,
+  writerSql: postgres.Sql,
+  maintenancePool: postgres.Sql,
   opts: RecordJobsOptions,
 ): () => void {
+  const sql = underRole(writerSql, opts.authority);
+  const maintenanceSql = underRole(maintenancePool, opts.authority);
   const env = opts.env ?? process.env;
   const now = opts.now ?? (() => new Date());
   const historyDays = historyDaysFromEnv(env);
@@ -228,7 +230,7 @@ export function startRecordJobs(
     const { deleted, floorIso } = await pruneOutbox(maintenanceSql, { now: now().toISOString() });
     if (deleted > 0) coreLog.info(`[records] pruned ${deleted} event(s) older than ${floorIso}`);
   });
-  jobs.push(new Cron(EVENT_PRUNE_CRON, { catch: true }, events));
+  jobs.push(every(EVENT_PRUNE_CRON, events));
 
   const sweep = singleFlight("[records] sweep", async () => {
     const counts = await sweepRecords(maintenanceSql, {
@@ -237,7 +239,6 @@ export function startRecordJobs(
       now: now().toISOString(),
       maxAgeSec: ORPHAN_MAX_AGE_SEC,
       historyDays,
-      guard: (tx) => guardRole(tx, authority.owner),
     });
     if (Object.values(counts).some((n) => n > 0)) {
       coreLog.info(`[records] sweep ${JSON.stringify(counts)}`);

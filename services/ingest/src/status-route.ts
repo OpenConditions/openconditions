@@ -1,0 +1,27 @@
+import type { FastifyInstance } from "fastify";
+import type { WorkAuthority } from "./authority/lease.js";
+
+export interface StatusDeps {
+  authority: Pick<WorkAuthority, "assured">;
+  /** Whether this process waits for the role another one still has. */
+  standby: () => boolean;
+  /** Whether it says so, where a platform overlaps the two (`OPENCONDITIONS_INGEST_HANDOVER_MS`). */
+  handover: boolean;
+}
+
+/**
+ * `GET /status`, by which a platform tells whether the process is of use. One that
+ * should hold its role and cannot be sure of it is not: it asks no publisher,
+ * stores nothing and is about to end.
+ */
+export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): void {
+  app.get("/status", async (_req, reply) => {
+    const standby = deps.standby();
+    const fit = standby || deps.authority.assured;
+    return reply.status(fit ? 200 : 503).send({
+      status: fit ? "ok" : "role_lost",
+      service: "openconditions-ingest",
+      ...(deps.handover && { work: standby ? "standby" : "active" }),
+    });
+  });
+}

@@ -2,11 +2,14 @@
 import type { IngestRole } from "@openconditions/core/server";
 import type { WorkAuthority } from "../../authority/lease.js";
 import type { WorkPermit } from "../../authority/permit.js";
+import type { Work } from "../../authority/work.js";
+import type { PollAttempt } from "../../pipeline/run-types.js";
 
 export const stubAuthority = (role: IngestRole = "primary", assured = true): WorkAuthority => ({
   owner: { role, incarnation: 1, holder: "stub" },
   assured,
   signal: new AbortController().signal,
+  store: {} as never,
 });
 
 export const stubPermit = (sourceId: string, attemptId = 1): WorkPermit => ({
@@ -20,12 +23,31 @@ export const stubPermit = (sourceId: string, attemptId = 1): WorkPermit => ({
   generation: 1,
 });
 
-/** `authority/permit.js` for a suite that has no database to ask: every feed is admitted. */
-export const admittingAll = (permit: typeof import("../../authority/permit.js")) => ({
+/** Admitted work nothing checks: what an attempt is to the stages that only read it. */
+const stubWork = (permit: WorkPermit): Work => ({
+  permit,
+  closed: false,
+  gate: async () => () => {},
+  signal: new AbortController().signal,
+  commit: async (write) => write({} as never),
+  close: async () => {},
+});
+
+export const stubAttempt = ({ permit, at }: { permit: WorkPermit; at: string }): PollAttempt => ({
+  ...stubWork(permit),
+  id: permit.attemptId,
+  at,
+});
+
+/** `authority/work.js` for a suite without a database: every feed is admitted. */
+export const admittingAll = (work: typeof import("../../authority/work.js")) => ({
+  ...work,
+  admit: async () => ({ permit: stubPermit("stub") }),
+});
+
+/** `authority/permit.js` for the same: no effect is refused and every attempt closes. */
+export const guardingNothing = (permit: typeof import("../../authority/permit.js")) => ({
   ...permit,
-  admitWork: async (_sql: unknown, _authority: unknown, { feed }: { feed: { id: string } }) => ({
-    permit: stubPermit(feed.id),
-  }),
   guardEffects: async () => {},
   closeSuperseded: async () => true,
 });

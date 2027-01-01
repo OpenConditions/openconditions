@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedStatusStore } from "../feed-status.js";
 import { importers } from "../importers/installed.js";
 import { type RunDeps, runSource } from "../pipeline/run.js";
-import { recordAttempt } from "../pipeline/source-status.js";
+import { recordAttempt, upsertSourceStatus } from "../pipeline/source-status.js";
 import { runFeedOnce } from "../scheduler.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
-vi.mock("../authority/permit.js", async (original) =>
+vi.mock("../authority/work.js", async (original) =>
   (await import("./helpers/stub-authority.js")).admittingAll(await original()),
+);
+vi.mock("../authority/permit.js", async (original) =>
+  (await import("./helpers/stub-authority.js")).guardingNothing(await original()),
 );
 vi.mock("../authority/dispatch.js", async () =>
   (await import("./helpers/stub-authority.js")).sendingAll(),
@@ -16,6 +19,7 @@ vi.mock("../authority/dispatch.js", async () =>
 vi.mock("../pipeline/source-status.js", async (original) => ({
   ...(await original<typeof import("../pipeline/source-status.js")>()),
   recordAttempt: vi.fn(async () => {}),
+  upsertSourceStatus: vi.fn(async () => ({})),
 }));
 
 const secret = "fixture-subscription-7f02";
@@ -41,7 +45,7 @@ const failure = (marker = "upstream failed") => {
 };
 const deps = (over: Partial<RunDeps> = {}): RunDeps => ({
   authority: stubAuthority(),
-  sql: {} as never,
+  sql: { begin: async (run: (tx: object) => unknown) => run({}) } as never,
   now: () => "2026-10-28T00:00:00.000Z",
   env,
   lookup: async () => [{ address: "93.184.216.34", family: 4 }],
@@ -102,28 +106,28 @@ describe("feed error disclosure boundaries", () => {
       expect(result.count).toBe(0);
       expectSafe(result.error);
       expectSafe(log.mock.calls);
-      expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
+      expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[1].error);
       expect(log.mock.calls.flat().every((arg) => typeof arg === "string")).toBe(true);
     },
   );
 
   it("scrubs an escaped poll failure before closing its attempt and scheduler reporting", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(recordAttempt).mockClear();
+    vi.mocked(upsertSourceStatus).mockClear();
     const store = new FeedStatusStore();
     await runEscapedPoll(store);
-    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
+    expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
     expectSafe(log.mock.calls);
     expectSafe(store.get(feed.id)?.lastError);
   });
 
   it("scrubs a failed attempt-close diagnostic without replacing the original failure", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(recordAttempt).mockClear().mockRejectedValueOnce(failure("close failed"));
+    vi.mocked(upsertSourceStatus).mockClear().mockRejectedValueOnce(failure("close failed"));
     const store = new FeedStatusStore();
     await runEscapedPoll(store);
     const diagnostic = log.mock.calls.find(([line]) =>
-      String(line).includes("could not close poll attempt"),
+      String(line).includes("could not record how it failed"),
     );
     expectSafe(diagnostic, "close failed");
     expect(JSON.stringify(diagnostic)).not.toContain("upstream failed");
@@ -131,7 +135,7 @@ describe("feed error disclosure boundaries", () => {
     const original = store.get(feed.id)?.lastError;
     expectSafe(original);
     expect(original).not.toContain("close failed");
-    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
+    expectSafe(vi.mocked(upsertSourceStatus).mock.calls.at(-1)?.[2].error);
   });
 
   it("retains query-token scrubbing when a transport repeats an undeclared token", async () => {
@@ -149,7 +153,7 @@ describe("feed error disclosure boundaries", () => {
     );
     expectSafe(result.error);
     expectSafe(log.mock.calls);
-    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[2].error);
+    expectSafe(vi.mocked(recordAttempt).mock.calls.at(-1)?.[1].error);
   });
 
   it.each(["returned", "thrown", "non-error"])(

@@ -5,7 +5,7 @@ import { PollSteps } from "../pipeline/poll-steps.js";
 import { finishPoll } from "../pipeline/run-finish.js";
 import type { PollContext } from "../pipeline/run-types.js";
 import { repoFeed } from "./helpers/catalog.js";
-import { stubAuthority, stubPermit } from "./helpers/stub-authority.js";
+import { stubAttempt, stubAuthority, stubPermit } from "./helpers/stub-authority.js";
 
 const AT = "2026-12-28T10:00:00Z";
 const src = repoFeed("be-vlg-mow-charging");
@@ -19,7 +19,7 @@ function finishEmpty(skipped: SkipCounts = {}) {
       identity,
       start: Date.now(),
       steps: new PollSteps(Date.now()),
-      attempt: { ...identity, closed: false },
+      attempt: stubAttempt(identity),
       deps: {
         authority: stubAuthority(),
         sql: vi.fn() as never,

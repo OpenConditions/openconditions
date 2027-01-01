@@ -179,6 +179,10 @@ describe("evictRawPayloads", () => {
           statements++;
           return Reflect.apply(target, self, args);
         },
+        get(target, key) {
+          if (key === "begin") statements++;
+          return Reflect.get(target, key);
+        },
       });
 
       const dry = await evictRawPayloads(counted, { ...opts, dryRun: true });

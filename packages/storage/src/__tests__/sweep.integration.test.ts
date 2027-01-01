@@ -221,23 +221,6 @@ describe("sweepRecords", () => {
     expect(await sweep("2026-10-03T09:01:00Z")).toMatchObject({ orphaned: 1 });
   });
 
-  it("ends nothing once the caller may not any more", async () => {
-    await polled("nl-ndw-events", "2026-10-01T09:00:00Z");
-    await writeSnapshot(
-      sql,
-      "nl-ndw-events",
-      { situations: [situationDraft("guarded")] },
-      { ...write, complete: true },
-    );
-    const guard = async () => {
-      throw new Error("the role is gone");
-    };
-    await expect(sweep(LATER, { guard })).rejects.toThrow("the role is gone");
-    expect(await state("oc:situation:nl-ndw-events:guarded")).toMatchObject({
-      tombstone_reason: null,
-    });
-  });
-
   it("deletes on-demand rows at expiry, records and series alike", async () => {
     await polled("nl-ndw-events", LATER);
     await polled("nl-ndw-flow", LATER);

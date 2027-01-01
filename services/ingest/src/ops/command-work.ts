@@ -19,7 +19,7 @@ export function commandWork(
   transport: typeof fetch = undiciFetch as unknown as typeof fetch,
 ): CommandWork {
   return async (feed, run) => {
-    const taken = await takeRole(sql, { role: "operator" });
+    const taken = await takeRole(sql, { role: "operator", store: sql });
     if (taken.state !== "active") throw new JobRefused("another command is waiting for the role");
     const { lease } = taken;
     lease.started();

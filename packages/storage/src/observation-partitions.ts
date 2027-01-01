@@ -169,11 +169,12 @@ export function partitionCoverage(
  * Creates the history partitions every retention class needs: each class's
  * list partition, then its range partitions from the start of its retention
  * window to its look-ahead, `aheadDays` when given. A day of an hourly class
- * comes with its 24 hours. Idempotent; returns the list and range partitions
- * it created.
+ * comes with its 24 hours. Each partition is a transaction of its own, which
+ * waits for another service that makes or drops one and then looks again whether
+ * it is missing. Idempotent; returns the list and range partitions it created.
  */
 export async function ensureObservationPartitions(
-  sql: postgres.ISql,
+  sql: postgres.Sql,
   opts: { classes: readonly RetentionClass[]; now: Date; aheadDays?: number },
 ): Promise<string[]> {
   const now = opts.now.getTime();
@@ -182,26 +183,48 @@ export async function ensureObservationPartitions(
   for (const cls of opts.classes) {
     const parent = `observation_r${cls.days}`;
     if (!existing.has(parent)) {
-      await sql.unsafe(
+      const added = await inTurn(
+        sql,
+        parent,
+        false,
         `CREATE TABLE conditions.${parent} PARTITION OF conditions.observation
            FOR VALUES IN (${cls.days}) PARTITION BY RANGE (phenomenon_start)`,
       );
-      created.push(parent);
+      if (added) created.push(parent);
     }
     const aheadDays = opts.aheadDays ?? aheadOf(cls);
     for (const [name, from, to] of wanted(cls, now, aheadDays + MAINTENANCE_MARGIN_DAYS)) {
       if (existing.has(name)) continue;
-      await sql.unsafe(rangePartition(parent, name, from, to, cls.hourly));
-      created.push(name);
+      const added = rangePartition(parent, name, from, to, cls.hourly);
+      if (await inTurn(sql, name, false, added)) created.push(name);
     }
   }
   return created;
 }
 
+/** The advisory lock of partition DDL, so two services never create or drop one at once. */
+const PARTITION_LOCK = "conditions.observation partitions";
+
+/**
+ * Runs the DDL of one partition in a transaction under {@link PARTITION_LOCK},
+ * if the table still exists or is still missing, as the caller found it
+ * (`stands`). The wait for the lock is bounded by the pool's `lock_timeout`, as
+ * the DDL's own lock waits are.
+ */
+const inTurn = (sql: postgres.Sql, name: string, stands: boolean, ddl: string): Promise<boolean> =>
+  sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${PARTITION_LOCK}))`;
+    const [now] = await tx<{ stands: boolean }[]>`
+      SELECT to_regclass(${`conditions.${name}`}) IS NOT NULL AS stands`;
+    if (now?.stands !== stands) return false;
+    await tx.unsafe(ddl);
+    return true;
+  }) as Promise<boolean>;
+
 const bounds = (from: number, to: number) => `FOR VALUES FROM ('${iso(from)}') TO ('${iso(to)}')`;
 
 /**
- * The statements that add a range partition, run as one transaction: it is
+ * The statements that add a range partition, in one transaction: it is
  * built apart, its hours with it, and then attached. Attaching an empty table
  * does not wait for the class's writers, as creating it in place would, and
  * no reader or writer ever meets a day without its hours.
@@ -237,7 +260,7 @@ function rangePartition(parent: string, name: string, from: number, to: number, 
  * stays until the rollup has passed them. Returns the partitions it dropped.
  */
 export async function dropExpiredObservationPartitions(
-  sql: postgres.ISql,
+  sql: postgres.Sql,
   opts: { now: Date; registry: Registry },
 ): Promise<string[]> {
   const now = opts.now.getTime();
@@ -286,8 +309,7 @@ export async function dropExpiredObservationPartitions(
         if (held?.any) continue;
       }
     }
-    await sql.unsafe(`DROP TABLE conditions.${name}`);
-    dropped.push(name);
+    if (await inTurn(sql, name, true, `DROP TABLE conditions.${name}`)) dropped.push(name);
   }
   const remaining = new Set(await partitionNames(sql));
   for (const name of names) {
@@ -295,46 +317,29 @@ export async function dropExpiredObservationPartitions(
     if (parent === null || classes.has(Number(parent[1]))) continue;
     const prefix = `${name}_`;
     if ([...remaining].some((n) => n.startsWith(prefix))) continue;
-    await sql.unsafe(`DROP TABLE conditions.${name}`);
-    dropped.push(name);
+    if (await inTurn(sql, name, true, `DROP TABLE conditions.${name}`)) dropped.push(name);
   }
   return dropped;
 }
-
-/** The session advisory lock a partition run holds, so two services never create or drop one at once. */
-const PARTITION_LOCK = "conditions.observation partitions";
 
 /**
  * Creates the history partitions the registry's retention classes need
  * around `now` ({@link ensureObservationPartitions}) and drops those past
  * retention ({@link dropExpiredObservationPartitions}). The ingest service
- * runs it, and so does a federation service that lands peers' readings, so
- * it holds a session advisory lock on a connection of its own: a second run
- * waits for the first and then finds its partitions there, where both would
- * otherwise try to create the same table. The wait is bounded by the pool's
- * `lock_timeout`, as the DDL's own lock waits are.
+ * runs it, and so does a federation service that lands peers' readings: each
+ * partition is made or dropped by one of them, and the other finds it so.
  */
 export async function maintainObservationPartitions(
   sql: postgres.Sql,
   registry: Registry,
   now: Date,
 ): Promise<{ created: string[]; dropped: string[] }> {
-  const reserved = await sql.reserve();
-  try {
-    await reserved`SELECT pg_advisory_lock(hashtext(${PARTITION_LOCK}))`;
-    try {
-      const created = await ensureObservationPartitions(reserved, {
-        classes: retentionClasses(registry),
-        now,
-      });
-      const dropped = await dropExpiredObservationPartitions(reserved, { now, registry });
-      return { created, dropped };
-    } finally {
-      await reserved`SELECT pg_advisory_unlock(hashtext(${PARTITION_LOCK}))`;
-    }
-  } finally {
-    reserved.release();
-  }
+  const created = await ensureObservationPartitions(sql, {
+    classes: retentionClasses(registry),
+    now,
+  });
+  const dropped = await dropExpiredObservationPartitions(sql, { now, registry });
+  return { created, dropped };
 }
 
 /** What a range partition's name says. List parents never name a range. */
