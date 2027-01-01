@@ -73,7 +73,10 @@ const SEGMENT_CRON = "0 4 * * 1";
 const SEGMENT_PROFILE_CRON = "30 3 * * 1";
 
 /** Status timestamps consulted to decide whether a feed needs a startup catch-up. */
-export type CatchUpStatus = Pick<SourceOperationalStatus, "lastNetworkSuccessAt" | "lastAttemptAt">;
+export type CatchUpStatus = Pick<
+  SourceOperationalStatus,
+  "lastNetworkSuccessAt" | "lastAttemptAt" | "lastOutcome"
+>;
 
 const UNRESOLVED_HOST_GROUP = "";
 
@@ -125,7 +128,8 @@ function isWithinCadence(timestamp: string | undefined, cadenceMs: number, nowMs
 /**
  * Whether a feed should run a startup catch-up: true when neither its last
  * durable network success nor its last recorded poll attempt (success or
- * failure) is younger than its cadence.
+ * failure) is younger than its cadence. One held for want of room asked
+ * nothing that counts: the restart may well be what gave it room.
  */
 export function needsCatchUp(
   cadenceSec: number,
@@ -135,8 +139,7 @@ export function needsCatchUp(
   if (!status) return true;
   const cadenceMs = cadenceSec * 1000;
   if (isWithinCadence(status.lastNetworkSuccessAt, cadenceMs, nowMs)) return false;
-  if (isWithinCadence(status.lastAttemptAt, cadenceMs, nowMs)) return false;
-  return true;
+  return status.lastOutcome === "held" || !isWithinCadence(status.lastAttemptAt, cadenceMs, nowMs);
 }
 
 /**

@@ -109,22 +109,24 @@ describe("loadReference — station registries", () => {
     const runner = testImporters();
     onTestFinished(() => runner.close());
     let arrive = () => {};
-    const slow = (async () =>
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            arrive = () => {
-              controller.enqueue(Buffer.from(geojson));
-              controller.close();
-            };
-          },
-        }),
-      )) as unknown as typeof fetch;
+    const slow = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              arrive = () => {
+                controller.enqueue(Buffer.from(geojson));
+                controller.close();
+              };
+            },
+          }),
+        ),
+    );
     const began = vi.fn();
     const table = loadReference(
       feed(),
       "sites",
-      slow,
+      slow as unknown as typeof fetch,
       Date.now,
       undefined,
       {},
@@ -136,6 +138,7 @@ describe("loadReference — station registries", () => {
         },
       },
     );
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(began).not.toHaveBeenCalled();
     arrive();

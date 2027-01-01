@@ -190,6 +190,12 @@ describe("feedOffsetSec, feedHost and needsCatchUp", () => {
       ),
     ).toBe(true);
   });
+
+  it("is needed after a poll held for want of room, however recent", () => {
+    const lastAttemptAt = new Date(START_MS - 60_000).toISOString();
+    expect(needsCatchUp(86_400, { lastAttemptAt, lastOutcome: "held" }, START_MS)).toBe(true);
+    expect(needsCatchUp(86_400, { lastAttemptAt, lastOutcome: "failed" }, START_MS)).toBe(false);
+  });
 });
 
 describe("planCatchUps per-host spacing", () => {
