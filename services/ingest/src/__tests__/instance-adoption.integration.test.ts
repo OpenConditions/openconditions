@@ -99,10 +99,7 @@ describe("a process that follows the instance", () => {
       });
     await choose("peer.example.org");
     await process.renewed();
-    expect(process.steps).toEqual([
-      ["retire", IRVE],
-      ["take", MINETUR],
-    ]);
+    expect(process.steps).toEqual([["retire", IRVE], ["clean up"], ["take", MINETUR]]);
     expect(process.view().plan.decisions.get(IRVE)?.state).toBe("received");
 
     // The choice outlasts every other decision about the instance.

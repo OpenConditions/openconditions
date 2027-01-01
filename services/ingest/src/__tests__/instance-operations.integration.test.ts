@@ -1,7 +1,6 @@
 import { lockInstanceRevision } from "@openconditions/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
-import { slotOf } from "../domains.js";
 import { InvalidChange, retaining } from "../instance/configuration.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
@@ -15,6 +14,7 @@ import {
   MINETUR,
   ownDefinition,
   PARKREG,
+  readerOwnedCheckpoint,
   readers,
   type TestInstance,
   testInstance,
@@ -753,10 +753,7 @@ describe("a publisher's release", () => {
 });
 
 describe("state its reader keeps", () => {
-  // As that of a format whose state no check of the service reads, which would fix its version.
-  const { state: declared } = slotOf({ id: GEONET, domain: "hazards", format: "geonet" });
-  beforeEach(() => void Reflect.deleteProperty(declared!, "checked"));
-  afterEach(() => void Object.assign(declared!, { checked: true }));
+  beforeEach(readerOwnedCheckpoint);
   const keep = (version: number) => t.sql`
     INSERT INTO conditions.importer_checkpoint
       (source_id, scope, version, revision, as_of, coverage, importer, data)

@@ -1,6 +1,6 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import postgres from "postgres";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { JobRefused, type JobWork } from "../authority/auxiliary.js";
 import { workGate } from "../authority/dispatch.js";
@@ -18,6 +18,7 @@ import {
   IRVE,
   irveReader,
   MINETUR,
+  readerOwnedCheckpoint,
   readers,
   type TestInstance,
   testInstance,
@@ -102,6 +103,7 @@ describe("a feed given to the other process and back", () => {
 });
 
 describe("the last look before a release is installed", () => {
+  beforeEach(readerOwnedCheckpoint);
   const withState = (sequence: number, state: { version: number; reads: number[] }) =>
     testRelease(sequence, {
       readers: readers({ geonet: geonetReader(`geonet ${sequence}`, state) }),
@@ -114,7 +116,7 @@ describe("the last look before a release is installed", () => {
   /** A downgrade whose new reader knows states of version 1 alone. */
   async function downgrading() {
     t = await testInstance({ image: withState(3, { version: 2, reads: [1, 2] }) });
-    await t.approve(GEONET);
+    expect((await t.approve(GEONET)).outcome).toBe("committed");
     const older = withState(2, { version: 1, reads: [1] });
     await t.operations.import(await t.publisher.publish(older), WHO);
     return { release: { digest: older.digest, downgrade: true as const } };

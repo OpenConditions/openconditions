@@ -14,7 +14,7 @@ import {
 import type { ReleaseManifest } from "@openconditions/importer-contract";
 import { createTestDatabase, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { parse as parseJsonc } from "jsonc-parser";
-import { INGEST_DOMAINS } from "../../domains.js";
+import { INGEST_DOMAINS, slotOf } from "../../domains.js";
 import type { InstalledArtifact } from "../../importers/artifacts.js";
 import type { ImporterRunner } from "../../importers/runner.js";
 import type { InstanceContext } from "../../instance/basis.js";
@@ -72,6 +72,14 @@ export function ownDefinition(path: string, over: object = {}) {
 }
 
 export const irveReader = (code: string) => reader("charging/irve", "charging/irve", code);
+
+/** Model a checkpoint whose version is owned solely by the reader. Restore the host check after each test. */
+export function readerOwnedCheckpoint() {
+  const { state } = slotOf({ id: GEONET, domain: "hazards", format: "geonet" });
+  if (!state?.checked) throw new Error("expected a host-checked GeoNet checkpoint");
+  Reflect.deleteProperty(state, "checked");
+  return () => void Object.assign(state, { checked: true });
+}
 
 /** GeoNet's reader with other versions of its state. */
 export function geonetReader(
