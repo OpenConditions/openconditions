@@ -199,6 +199,7 @@ function roadRefOf(road: RoadRef): Record<string, unknown> | undefined {
   if (road.carriageway) out["carriageway"] = road.carriageway;
   if (road.milepostFrom !== undefined) out["milepostFrom"] = road.milepostFrom;
   if (road.milepostTo !== undefined) out["milepostTo"] = road.milepostTo;
+  if (road.kmFrom !== undefined) out["kmFrom"] = road.kmFrom;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

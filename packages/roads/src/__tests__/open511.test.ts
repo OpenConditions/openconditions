@@ -367,33 +367,33 @@ describe("parseOpen511 — GeoNames external reference", () => {
   });
 });
 
-describe("parseOpen511 — milepost from linear reference", () => {
+describe("parseOpen511 — kilometre from linear reference", () => {
   const eventWithLinearKm = (linearKm: unknown) =>
     incident({
       roads: [{ name: "Hwy 1" }],
       "+linear_reference_km": linearKm,
     });
 
-  it("sets roads[0].milepostFrom from +linear_reference_km (synthetic)", () => {
+  it("sets roads[0].kmFrom from +linear_reference_km (synthetic)", () => {
     const [ev] = parseOpen511(eventWithLinearKm(20.63), DRIVEBC_SOURCE);
-    expect(ev!.roads[0]!.milepostFrom).toBe(20.63);
+    expect(ev!.roads[0]!.kmFrom).toBe(20.63);
   });
 
-  it("treats -1 as a no-reference sentinel and leaves milepostFrom unset (synthetic)", () => {
+  it("treats -1 as a no-reference sentinel and leaves kmFrom unset (synthetic)", () => {
     const [ev] = parseOpen511(eventWithLinearKm(-1), DRIVEBC_SOURCE);
-    expect(ev!.roads[0]!.milepostFrom).toBeUndefined();
+    expect(ev!.roads[0]!.kmFrom).toBeUndefined();
   });
 
-  it("treats 0 as a no-reference sentinel and leaves milepostFrom unset (synthetic)", () => {
+  it("treats 0 as a no-reference sentinel and leaves kmFrom unset (synthetic)", () => {
     const [ev] = parseOpen511(eventWithLinearKm(0), DRIVEBC_SOURCE);
-    expect(ev!.roads[0]!.milepostFrom).toBeUndefined();
+    expect(ev!.roads[0]!.kmFrom).toBeUndefined();
   });
 
   it("ignores non-finite +linear_reference_km values (synthetic)", () => {
     const [a] = parseOpen511(eventWithLinearKm("nope"), DRIVEBC_SOURCE);
-    expect(a!.roads[0]!.milepostFrom).toBeUndefined();
+    expect(a!.roads[0]!.kmFrom).toBeUndefined();
     const [b] = parseOpen511(eventWithLinearKm(null), DRIVEBC_SOURCE);
-    expect(b!.roads[0]!.milepostFrom).toBeUndefined();
+    expect(b!.roads[0]!.kmFrom).toBeUndefined();
   });
 
   it("does not throw when +linear_reference_km is set but there is no road (synthetic)", () => {
@@ -405,22 +405,30 @@ describe("parseOpen511 — milepost from linear reference", () => {
     expect(ev!.roads).toEqual([]);
   });
 
-  it("sets milepostFrom only on the first road when several are present (synthetic)", () => {
+  it("sets kmFrom only on the first road when several are present (synthetic)", () => {
     const json = incident({
       roads: [{ name: "Hwy 1" }, { name: "Hwy 5" }],
       "+linear_reference_km": 33.3,
     });
     const [ev] = parseOpen511(json, DRIVEBC_SOURCE);
-    expect(ev!.roads[0]!.milepostFrom).toBe(33.3);
-    expect(ev!.roads[1]!.milepostFrom).toBeUndefined();
+    expect(ev!.roads[0]!.kmFrom).toBe(33.3);
+    expect(ev!.roads[1]!.kmFrom).toBeUndefined();
   });
 
-  it("extracts milepostFrom from the DriveBC fixture events that carry a real reference", () => {
+  it("extracts kmFrom from the DriveBC fixture events that carry a real reference", () => {
     const events = parseDriveBC();
-    const withMilepost = events.filter((e) => e.roads[0]?.milepostFrom != null);
-    expect(withMilepost.length).toBeGreaterThan(0);
-    for (const ev of withMilepost) {
-      expect(ev.roads[0]!.milepostFrom!).toBeGreaterThan(0);
+    const withKilometre = events.filter((e) => e.roads[0]?.kmFrom != null);
+    expect(withKilometre.length).toBeGreaterThan(0);
+    for (const ev of withKilometre) {
+      expect(ev.roads[0]!.kmFrom!).toBeGreaterThan(0);
     }
+  });
+
+  it("publishes the kilometre as one, and not as a milepost", () => {
+    const events = parseOpen511(eventWithLinearKm(20.63), DRIVEBC_SOURCE);
+    const [draft] = situationDrafts(events, { source: DRIVEBC_SOURCE });
+    const [road] = (draft!["location"] as { roads: object[] }).roads;
+    expect(road).toMatchObject({ kmFrom: 20.63 });
+    expect(road).not.toHaveProperty("milepostFrom");
   });
 });

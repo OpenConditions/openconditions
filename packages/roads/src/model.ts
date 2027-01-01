@@ -258,6 +258,8 @@ export interface RoadRef {
   carriageway?: "exit" | "entry" | "connector";
   milepostFrom?: number;
   milepostTo?: number;
+  /** Where on the road it starts, in kilometres of the road's own reference. */
+  kmFrom?: number;
 }
 
 /**

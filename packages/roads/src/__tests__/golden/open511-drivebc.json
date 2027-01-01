@@ -184,7 +184,7 @@
           ],
           "from": "Exit 26",
           "to": "Exit 20",
-          "milepostFrom": 20.63
+          "kmFrom": 20.63
         }
       ],
       "direction": {
@@ -265,7 +265,7 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "f6863e20935fdc51e9c17ea6a63fc724437f3b85502160afecaeeb2be2eb75dc"
+    "contentHash": "397915f5bf5ef6fa1476edd5e71e5cb6cbe8814737b4e51e424cc6457cbf263a"
   },
   {
     "id": "oc:situation:ca-bc-drivebc-events:DBC-71712",
@@ -444,7 +444,7 @@
           ],
           "from": "Davis Rd",
           "to": "Buller St",
-          "milepostFrom": 90.58
+          "kmFrom": 90.58
         }
       ],
       "direction": {
@@ -523,6 +523,6 @@
     "domain": "roads",
     "revision": 1,
     "recordedAt": "2026-09-18T10:00:00.000Z",
-    "contentHash": "dd0bc6225c217e17af70551ae5052c474a4b012c03c8bd8c500a623e35045a2d"
+    "contentHash": "a50e1e91677a803ec128b45ceef688f908ba6de2a27c5aa21647fb34b8daf95e"
   }
 ]

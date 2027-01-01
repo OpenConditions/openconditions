@@ -137,10 +137,8 @@ function geonamesExternalFromAreas(
   return undefined;
 }
 
-/** Open511 `+linear_reference_km` → km milepost; -1/0 are no-reference sentinels. */
-function milepostFromLinearReference(
-  extensionFields: Record<string, unknown> | undefined,
-): number | undefined {
+/** The kilometre of DriveBC's `+linear_reference_km`; -1 and 0 are no-reference sentinels. */
+function kilometreOf(extensionFields: Record<string, unknown> | undefined): number | undefined {
   const raw = extensionFields?.["+linear_reference_km"];
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return undefined;
   return raw;
@@ -332,9 +330,9 @@ export function parseOpen511(json: string | Buffer | object, src: SourceDescript
           : undefined;
 
       const roads = parseRoads(ev.roads);
-      const milepostFrom = milepostFromLinearReference(extensionFields);
-      if (milepostFrom != null && roads[0]) {
-        roads[0].milepostFrom = milepostFrom;
+      const kmFrom = kilometreOf(extensionFields);
+      if (kmFrom != null && roads[0]) {
+        roads[0].kmFrom = kmFrom;
       }
 
       const hasHeadline = typeof ev.headline === "string" && !!ev.headline;
