@@ -42,6 +42,8 @@ export const federationGrant = conditionsSchema.table(
     selection: jsonb("selection").notNull(),
     selectionHash: text("selection_hash").notNull(),
     generation: integer("generation").notNull().default(1),
+    /** Every generation through this one lost permission to retain events, even after reissue. */
+    withdrawnThrough: integer("withdrawn_through").notNull().default(0),
     /** The source's version when the audience was first given the selection: what was erased by then it never had. */
     sinceVersion: bigint("since_version", { mode: "number" }).notNull(),
     rightsDigest: text("rights_digest").notNull(),
@@ -92,6 +94,8 @@ export const sourceAuthority = conditionsSchema.table(
     logicalId: text("logical_id").notNull(),
     origin: text("origin"),
     generation: bigint("generation", { mode: "number" }).notNull().default(1),
+    /** All selection hashes required for a handover, including requests the peer refused. */
+    requiredSelections: text("required_selections").array().notNull().default(sql`'{}'::text[]`),
     shownOrigin: text("shown_origin"),
     shownGeneration: bigint("shown_generation", { mode: "number" }).notNull().default(0),
     chosenAt: tstz("chosen_at").notNull(),

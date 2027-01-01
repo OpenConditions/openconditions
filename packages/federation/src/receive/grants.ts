@@ -90,6 +90,7 @@ export interface HeldGrant {
   polled_at: Date | null;
   cadence_sec: number;
   expires_at: Date;
+  keep_events: boolean;
   event_version: number | null;
   event_ordinal: number | null;
   control_version: number | null;
@@ -106,6 +107,7 @@ const COLUMNS = [
   "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk",
   "received_version::float8 AS received_version, missing, refused",
   "polled_at, cadence_sec, expires_at",
+  "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
 ].join(", ");
@@ -385,6 +387,14 @@ export async function takeGrants(
     for (const [i, { selection, aliases = [] }] of wanted.entries()) {
       const named = { source: selection.source, selectionHash: selectionHash(selection) };
       const result = answer.results[i];
+      const row = held.get(named.selectionHash);
+      const withdrawn =
+        result && ("granted" in result ? result.granted.withdrawnThrough : result.withdrawnThrough);
+      if (row && withdrawn !== undefined && row.generation <= withdrawn) {
+        await closeGrants(tx, [row.ref], "withdrawn", now);
+        row.reason = "withdrawn";
+        row.state = "closed";
+      }
       if (result === undefined || "refused" in result) {
         outcomes.push(
           result === undefined
@@ -405,7 +415,6 @@ export async function takeGrants(
         [selection.source, ...aliases.filter((id) => id !== selection.source)],
         now,
       );
-      const row = held.get(named.selectionHash);
       if (!claim.ok) {
         // One that still stands is what is shown until the origin chosen since was read whole.
         if (row !== undefined) kept.add(row.ref);
@@ -481,11 +490,12 @@ async function beginGrant(
   now: string,
   before: HeldGrant | undefined,
 ): Promise<Taken> {
-  if (before !== undefined && before.epoch !== grant.epoch)
+  if (before !== undefined && (before.epoch !== grant.epoch || before.grant_id !== grant.grant))
     await closeGrants(tx, [before.ref], "restored", now);
   const emptied =
     before !== undefined &&
     (before.epoch !== grant.epoch ||
+      before.grant_id !== grant.grant ||
       (PURGED_REASONS as readonly (string | null)[]).includes(before.reason));
   if (emptied) {
     for (const table of ["peer_event", "peer_event_gap", "peer_mark"]) {
@@ -603,7 +613,9 @@ export function checksRequest(
         epoch: g.epoch,
         ...(g.base === null || lacking(g) ? {} : { base: g.base }),
         ...(controls === undefined ? {} : { controls }),
-        ...(eventClassesOf(g.selection).length === 0 || events === undefined ? {} : { events }),
+        ...(!g.keep_events || eventClassesOf(g.selection).length === 0 || events === undefined
+          ? {}
+          : { events }),
       };
     }),
   };
@@ -762,6 +774,7 @@ export async function takeChecks(
         todo.events = false;
         return;
       }
+      todo.events &&= held.keep_events && eventClassesOf(held.selection).length > 0;
       if (result.status === "changed" || lacking(held)) {
         await takeEvidence(tx, held.ref, result.evidence, false);
         todo.walk = true;

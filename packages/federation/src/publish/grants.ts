@@ -320,6 +320,7 @@ export interface GrantRow {
   generation: number;
   /** The source's version when its holder was first given this selection: what ended by then it never had. */
   since_version: string;
+  withdrawn_through: number;
   rights_digest: string;
   epoch: string;
   issued_at: Date;
@@ -353,6 +354,7 @@ function termsOf(ctx: PublisherContext, row: GrantRow, source: PublishedSource):
   return {
     grant: row.id,
     generation: row.generation,
+    ...(row.withdrawn_through > 0 ? { withdrawnThrough: row.withdrawn_through } : {}),
     epoch: row.epoch,
     ...describe(ctx.offerTo(row.audience), source),
     selection: row.selection_hash,
@@ -440,9 +442,6 @@ export async function requestGrants(
       UPDATE conditions.federation_grant SET closed_at = expires_at, closed_reason = 'expired'
        WHERE audience = ${audience} AND closed_at IS NULL AND expires_at <= ${now}`;
     const selections = asked.map((one) => Selection.safeParse(one));
-    const sources = await loadPublishedSources(tx, [
-      ...new Set(selections.flatMap((s) => (s.success ? [s.data.source] : []))),
-    ]);
     const hashes = selections.flatMap((s) => (s.success ? [selectionHash(s.data)] : []));
     // Reserve room for one complete replacement. Closed grants still owe
     // controls until their deadline, so refuse more churn before consuming it.
@@ -459,6 +458,9 @@ export async function requestGrants(
             AND (closed_at IS NULL OR selection_hash = ANY(${hashes}::text[])) FOR UPDATE`
       ).map((row) => [row.selection_hash, row]),
     );
+    const sources = await loadPublishedSources(tx, [
+      ...new Set(selections.flatMap((s) => (s.success ? [s.data.source] : []))),
+    ]);
     const kept = new Set<string>();
     const results: GrantsAnswer["results"] = [];
     for (const parsed of selections) {
@@ -472,13 +474,25 @@ export async function requestGrants(
       }
       const selection = parsed.data;
       const source = sources.get(selection.source);
-      const refused = refusalOf(selection, source, offer);
-      if (refused !== undefined || source === undefined || source.epoch === null) {
-        if (refused !== undefined) results.push(refused);
-        continue;
-      }
       const hash = selectionHash(selection);
       const row = held.get(hash);
+      const refused = refusalOf(selection, source, offer);
+      if (refused !== undefined || source === undefined || source.epoch === null) {
+        if (!refused) throw new Error("a grant needs a published source");
+        if (row && !source?.open && row.withdrawn_through < row.generation) {
+          await tx`UPDATE conditions.federation_grant SET withdrawn_through = generation,
+                    closed_at = COALESCE(closed_at, ${now}), closed_reason = 'withdrawn'
+                   WHERE id = ${row.id}`;
+          row.withdrawn_through = row.generation;
+          row.closed_at = new Date(now);
+        }
+        results.push(
+          row?.withdrawn_through
+            ? { ...refused, withdrawnThrough: row.withdrawn_through }
+            : refused,
+        );
+        continue;
+      }
       if (!row && remaining <= 0) {
         results.push({
           refused: "not_published",
@@ -494,6 +508,7 @@ export async function requestGrants(
         selection_hash: hash,
         generation: (row?.generation ?? 0) + 1,
         since_version: row?.since_version ?? String(source.version),
+        withdrawn_through: row?.withdrawn_through ?? 0,
         rights_digest: source.rightsDigest,
         epoch: source.epoch,
         issued_at: new Date(now),
@@ -608,8 +623,10 @@ function judge(
   const known = { grant, ...(source === undefined ? {} : { source }) };
   const end = (reason: "denied" | "withdrawn" | "expired" | "released") =>
     ({ ok: false, status: "ended", reason, ...known }) as const;
-  if (source === undefined || !source.open) return end("withdrawn");
+  if (source === undefined) return end("withdrawn");
   if (source.epoch !== ref.epoch) return { ok: false, status: "stale", reason: "epoch", ...known };
+  if (!source.open || (ref.generation > 0 && ref.generation <= grant.withdrawn_through))
+    return end("withdrawn");
   if (grant.closed_reason !== null) return end(grant.closed_reason);
   if (!source.own || !offered(ctx.offerTo(audience), grant.source_id)) return end("denied");
   if (

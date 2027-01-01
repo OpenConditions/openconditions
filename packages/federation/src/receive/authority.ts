@@ -46,13 +46,14 @@ export async function closeGrants(
 ): Promise<void> {
   if (refs.length === 0) return;
   const purge = purges(reason);
+  const resetControls = purge && reason !== "withdrawn";
   await tx`
     UPDATE conditions.peer_grant
        SET state = 'closed', reason = ${reason}, closed_at = COALESCE(closed_at, ${now}), walk = NULL,
            event_version = CASE WHEN NOT ${purge} THEN event_version END,
            event_ordinal = CASE WHEN NOT ${purge} THEN event_ordinal END,
-           control_version = CASE WHEN NOT ${purge} THEN control_version END,
-           control_ordinal = CASE WHEN NOT ${purge} THEN control_ordinal END
+           control_version = CASE WHEN NOT ${resetControls} THEN control_version END,
+           control_ordinal = CASE WHEN NOT ${resetControls} THEN control_ordinal END
      WHERE ref = ANY(${refs as number[]}::bigint[])
        AND (state <> 'closed' OR (${purge} AND reason <> ALL(${[...PURGED_REASONS]}::text[])))`;
 }

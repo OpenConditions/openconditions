@@ -12,7 +12,7 @@ import {
   LAST_ORDINAL,
   type Place,
 } from "../contract/messages.js";
-import { classesOf } from "../contract/selection.js";
+import { classesOf, eventClassesOf } from "../contract/selection.js";
 import { settleAuthority } from "./authority.js";
 import { erasedAmong, landWithErasures } from "./erasures.js";
 import {
@@ -744,7 +744,8 @@ export async function landEventsPage(
   return landWithErasures(ctx.sql, async (tx, erasing): Promise<EventsLanded> => {
     const held = await stillHeld(tx, grant, () => ctx.now());
     if (
-      held === undefined ||
+      !held?.keep_events ||
+      eventClassesOf(held.selection).length === 0 ||
       held.event_version !== grant.event_version ||
       held.event_ordinal !== grant.event_ordinal
     ) {

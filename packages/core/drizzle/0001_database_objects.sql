@@ -422,27 +422,6 @@ CREATE FUNCTION "conditions".reset_received(at timestamptz) RETURNS void LANGUAG
     received_version = 0, deadline_at = NULL, boundary_at = NULL
 $$;
 --> statement-breakpoint
--- Close the old grant synchronously, including grants under other local
--- names of the source. Otherwise a denial and its reversal between checks
--- would leave the old baseline and in-flight work valid.
-CREATE FUNCTION "conditions".reconsider_received() RETURNS trigger LANGUAGE plpgsql
-SET search_path = pg_catalog, pg_temp AS $$
-BEGIN
-  IF NEW.withheld IS DISTINCT FROM OLD.withheld THEN
-    UPDATE conditions.peer_grant g
-       SET state = 'closed', reason = 'policy', closed_at = now(), walk = NULL
-     WHERE g.state <> 'closed' AND (g.source_id = NEW.id OR EXISTS (
-       SELECT FROM conditions.source_authority a
-       JOIN conditions.source_authority b USING (logical_id)
-       WHERE a.source_id = NEW.id AND b.source_id = g.source_id));
-  END IF;
-  RETURN NEW;
-END;
-$$;
---> statement-breakpoint
-CREATE TRIGGER reconsider_received AFTER UPDATE ON "conditions"."source"
-  FOR EACH ROW EXECUTE FUNCTION "conditions".reconsider_received();
---> statement-breakpoint
 -- What a host calls in a database it restored from a backup, as its owner and
 -- before any service connects: the instance is held from then on, and what it had
 -- under way is over. OpenMapX calls a function of this name and these arguments
@@ -597,6 +576,62 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
            JOIN "conditions".source_authority b USING (logical_id) WHERE a.source_id = src)
          AND s.withheld && ARRAY['read', purpose])
 $$;
+--> statement-breakpoint
+-- Retention applies to every name chosen here, including a name added
+-- after a release. Lock the grants before removing history so an event page
+-- cannot land between clearing the cursor and deleting its bodies.
+CREATE FUNCTION "conditions".discard_forbidden_events(src text) RETURNS void LANGUAGE sql AS $$
+  WITH lost AS (
+    UPDATE conditions.peer_grant g SET event_version = NULL, event_ordinal = NULL
+     WHERE (g.source_id = src OR EXISTS (
+       SELECT FROM conditions.source_authority a
+       JOIN conditions.source_authority b USING (logical_id)
+       WHERE a.source_id = src AND b.source_id = g.source_id))
+       AND NOT conditions.peer_source_allows(g.source_id, 'keep')
+    RETURNING g.ref
+  ), gaps AS (
+    DELETE FROM conditions.peer_event_gap WHERE grant_ref IN (SELECT ref FROM lost)
+  )
+  DELETE FROM conditions.peer_event WHERE grant_ref IN (SELECT ref FROM lost)
+$$;
+--> statement-breakpoint
+-- Close the old grant synchronously, including grants under other local
+-- names of the source. Otherwise a denial and its reversal between checks
+-- would leave the old baseline and in-flight work valid.
+CREATE FUNCTION "conditions".reconsider_received() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'source_authority' THEN
+    PERFORM conditions.discard_forbidden_events(NEW.source_id);
+    RETURN NEW;
+  END IF;
+  IF NEW.withheld IS DISTINCT FROM OLD.withheld THEN
+    UPDATE conditions.peer_grant g
+       SET state = 'closed', reason = 'policy', closed_at = now(), walk = NULL
+     WHERE g.state <> 'closed' AND (g.source_id = NEW.id OR EXISTS (
+       SELECT FROM conditions.source_authority a
+       JOIN conditions.source_authority b USING (logical_id)
+       WHERE a.source_id = NEW.id AND b.source_id = g.source_id));
+    IF NEW.withheld && ARRAY['keep','read'] THEN
+      PERFORM conditions.discard_forbidden_events(NEW.id);
+    END IF;
+  END IF;
+  -- The subscriber may miss the entire prohibition, even on a closed grant.
+  IF (NEW.withheld @> '{copy}' AND NOT OLD.withheld @> '{copy}')
+     OR (NEW.access_mode <> 'bulk' AND OLD.access_mode = 'bulk') THEN
+    UPDATE conditions.federation_grant SET withdrawn_through = generation,
+           closed_at = COALESCE(closed_at, now()), closed_reason = 'withdrawn'
+     WHERE source_id = NEW.id AND withdrawn_through < generation;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER reconsider_received AFTER INSERT OR UPDATE ON "conditions"."source"
+  FOR EACH ROW EXECUTE FUNCTION "conditions".reconsider_received();
+--> statement-breakpoint
+CREATE TRIGGER reconsider_received_alias AFTER INSERT OR UPDATE OF logical_id ON "conditions"."source_authority"
+  FOR EACH ROW EXECUTE FUNCTION "conditions".reconsider_received();
 --> statement-breakpoint
 -- The grants whose records may be shown at `at`: read whole at least once,
 -- not run out, neither now nor by then, their peer not blocked here, and the

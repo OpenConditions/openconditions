@@ -8,11 +8,11 @@ import { holdRestored, releaseHold } from "@openconditions/core/server";
 import { advanceInstanceRevision, readInstanceRevision } from "@openconditions/storage";
 import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import type { Selection } from "../contract/index.js";
+import { PROTOCOL_VERSION, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
-import { PAGE_BUDGET, requestGrants } from "../publish/index.js";
-import { takeGrants } from "../receive/index.js";
+import { PAGE_BUDGET, readEvents, requestGrants } from "../publish/index.js";
+import { landEventsPage, takeGrants } from "../receive/index.js";
 import {
   A,
   B,
@@ -146,9 +146,26 @@ it("checks retention for event history separately from current display", async (
   await setPermissions(b.sql, FLOW, { retain: "no" });
   await exchange.ask([{ selection: history, aliases: [FLOW] }]);
   await exchange.walk(EVENTS);
-  await exchange.events(EVENTS);
+  expect((await exchange.check()).due.some((work) => work.events)).toBe(false);
+  const grant = await exchange.grant(EVENTS);
+  const request = {
+    type: "EventsRequest",
+    protocol: PROTOCOL_VERSION,
+    origin: A,
+    audience: B,
+    grant: grant.grant_id,
+    epoch: grant.epoch,
+    generation: grant.generation,
+  } as const;
+  const page = await readEvents(exchange.publisher, B, request);
+  if (!page.ok) throw new Error("no events");
+  expect(await landEventsPage(exchange.receiver, grant, request, page.value)).toEqual({
+    status: "stale",
+  });
   expect((await visible()).size).toBe(1);
   expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+  expect((await exchange.grant(EVENTS)).event_version).toBeNull();
 });
 
 it.each(["block", "alias policy", "restore", "journal"] as const)(
@@ -278,3 +295,26 @@ it("retires outgoing grants when the operator blocks the subscriber between requ
     await a.sql`SELECT closed_at,closed_reason FROM conditions.federation_grant WHERE audience=${B}`,
   ).toMatchObject([{ closed_at: new Date(start), closed_reason: "denied" }]);
 });
+
+it.each([false, true])(
+  "discards history on local alias denial, even when closed=%s",
+  async (closed) => {
+    await publishCatalogue(b);
+    const wanted = [{ selection: history, aliases: [FLOW] }];
+    await exchange.ask(wanted);
+    await exchange.round();
+    const before = await exchange.grant(EVENTS);
+    expect(before.event_version).not.toBeNull();
+    if (closed) await exchange.ask([]);
+    await setPermissions(b.sql, FLOW, { retain: "no" });
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+    expect(await exchange.grants(true)).toMatchObject([
+      { event_version: null, event_ordinal: null },
+    ]);
+    await setPermissions(b.sql, FLOW);
+    await exchange.ask(wanted);
+    await exchange.walk(EVENTS);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
+    expect((await exchange.check()).due.some((work) => work.events)).toBe(true);
+  },
+);

@@ -410,6 +410,9 @@ export class PeerPull {
       answer.value,
       restrictedRevision,
     );
+    this.#disposal ||= answer.value.results.some(
+      (r) => "refused" in r && r.withdrawnThrough !== undefined,
+    );
     for (const outcome of outcomes) this.#say(peer, outcome);
     this.#askedAt = this.#clock();
     this.#retryMs = outcomes.some(
@@ -640,6 +643,7 @@ export class PeerPull {
   }
 
   async #events(ctx: PageContext, peer: PeerRecord, grant: HeldGrant): Promise<boolean> {
+    if (!grant.keep_events) return false;
     const request: EventsRequest = {
       type: "EventsRequest",
       protocol: PROTOCOL_VERSION,
