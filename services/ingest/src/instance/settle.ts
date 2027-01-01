@@ -24,8 +24,10 @@ import { type Blocker, type Prepared, prepare } from "./preview.js";
  */
 function imageIsDue({ configuration, installed, held }: Basis, image: VouchedRelease): boolean {
   const { release, pinned } = configuration;
+  // A restore can commit the pin before its bundle is available. Starting
+  // the primary again must not pin the image in place of that release.
+  if (pinned || release === image.digest) return false;
   if (release === null) return true;
-  if (release === image.digest || pinned) return false;
   const known = held.find(({ digest }) => digest === release);
   const sequence = installed?.release.manifest.sequence ?? known?.sequence ?? 0;
   // Two builds of one sequence differ while it is worked on: the image that runs decides.

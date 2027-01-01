@@ -168,22 +168,42 @@ export async function viewOf(
  * states and the roles.
  */
 export async function readBasis(ctx: InstanceContext): Promise<Basis> {
-  const facts = await ctx.sql.begin("ISOLATION LEVEL REPEATABLE READ READ ONLY", async (tx) => ({
-    recovery: await readRecovery(tx),
-    revision: await readInstanceRevision(tx),
-    configuration: await readConfiguration(tx),
-    stored: await readState(tx),
-    held: await heldReleases(tx, ctx.secretsKey),
-    withdrawals: await readWithdrawals(tx),
-    trust: await storedTrust(tx),
-    kept: await readKeptStates(tx),
-    credentials: await readHeld(tx),
-    roles: await readProcessHolders(tx),
-  }));
+  const { pin, ...facts } = await ctx.sql.begin(
+    "ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    async (tx) => {
+      const configuration = await readConfiguration(tx);
+      const [restore] =
+        configuration.release === null && configuration.pinned
+          ? await tx<{ pin: { digest: string; sequence: number } | null }[]>`
+          SELECT report -> 'pin' AS pin FROM conditions.instance_recovery WHERE resumed_at IS NULL`
+          : [];
+      return {
+        configuration,
+        pin: restore?.pin,
+        recovery: await readRecovery(tx),
+        revision: await readInstanceRevision(tx),
+        stored: await readState(tx),
+        held: await heldReleases(tx, ctx.secretsKey),
+        withdrawals: await readWithdrawals(tx),
+        trust: await storedTrust(tx),
+        kept: await readKeptStates(tx),
+        credentials: await readHeld(tx),
+        roles: await readProcessHolders(tx),
+      };
+    },
+  );
   const { release } = facts.configuration;
   // Whoever works by the instance from here on runs nothing of what was taken back.
   ctx.importers.refuse(facts.withdrawals.keys());
-  if (release === null) return { ...facts, installed: undefined };
+  if (release === null) {
+    if (!facts.configuration.pinned) return { ...facts, installed: undefined };
+    const target = pin ? ` ${pin.sequence} (${pin.digest})` : "";
+    return {
+      ...facts,
+      installed: undefined,
+      unreadable: `pinned release${target} was not installed: import and apply it or choose a replacement`,
+    };
+  }
   try {
     const installed = await viewOf(await resolveRelease(ctx, release), facts.configuration);
     if (withdrawnFrom(installed, facts.withdrawals).whole) ctx.importers.refuse([release]);

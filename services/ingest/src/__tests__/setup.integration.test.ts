@@ -491,6 +491,33 @@ describe("a restore", () => {
     await fresh.restore(file);
   }, 120_000);
 
+  it("refuses to resume on a different revision than the one it read", async () => {
+    await setUp();
+    const { ctx, sql, restore } = await blank();
+    await restore(await exported());
+    // Another administrator commits after the resume operation takes its snapshot.
+    let changed = false;
+    const concurrent = new Proxy(sql, {
+      get(target, key) {
+        if (key !== "begin") return Reflect.get(target, key);
+        return async (...args: unknown[]) => {
+          const value = await Reflect.apply(target.begin, target, args);
+          if (!changed && typeof args[0] === "string" && args[0].includes("READ ONLY")) {
+            changed = true;
+            await sql`UPDATE conditions.instance_state SET revision = revision + 1`;
+          }
+          return value;
+        };
+      },
+    });
+    const operations = new InstanceOperations({ ...ctx, sql: concurrent });
+    await expect(operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(/changed/);
+    expect(changed).toBe(true);
+    expect((await readBasis(ctx)).recovery?.resumedAt).toBeNull();
+    expect(await sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
+    expect((await operations.resume({ ...WHO, ...CONFIRMED })).outcome).toBe("committed");
+  });
+
   it("judges the release anew: a pinned one has to be at hand, and a withdrawn one stays out", async () => {
     await setUp();
     const next = testRelease(4, { files: keyedFiles() });
@@ -512,6 +539,15 @@ describe("a restore", () => {
     const refused = await later.restore(await exported(), { bundle });
     expect(refused.installed).toBeUndefined();
     expect(refused.notInstalled).toMatch(/its publisher withdrew: it was broken/);
+    // A restart cannot turn the new image into the missing pin.
+    await settleInstance(later.ctx);
+    await settleInstance(later.ctx);
+    expect((await later.operations.status()).unreadable).toContain(release!.digest);
+    expect((await readBasis(later.ctx)).configuration).toMatchObject({
+      release: null,
+      pinned: true,
+    });
+    await expect(later.operations.exportSetup(RECOVERY, WHO)).rejects.toThrow(/pinned release/);
     await expect(later.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
       /it has no release to go on with/,
     );

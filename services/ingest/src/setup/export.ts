@@ -106,6 +106,9 @@ export async function exportSetup(
     const installed = (await heldReleases(tx, ctx.secretsKey)).find(
       ({ digest }) => digest === state?.release,
     );
+    if (state?.release_pinned && !installed) {
+      throw new UnusableExport("the pinned release cannot be exported: repair or replace it first");
+    }
     const sections = {} as SetupContents["sections"];
     for (const name of SECTION_NAMES) sections[name] = await readSection(tx, name);
     const contents: SetupContents = {

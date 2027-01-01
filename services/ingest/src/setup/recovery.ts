@@ -22,13 +22,7 @@ import { planAcquisition } from "../acquisition/plan.js";
 import { policiesOf } from "../acquisition/stored.js";
 import { knownCommit } from "../authority/known-commit.js";
 import { factsOf, slotOf } from "../domains.js";
-import {
-  type Basis,
-  type InstanceContext,
-  type ReleaseView,
-  readBasis,
-  selectUnder,
-} from "../instance/basis.js";
+import { type Basis, type InstanceContext, readBasis, selectUnder } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { prepare } from "../instance/preview.js";
@@ -191,10 +185,30 @@ export async function resumeInstance(
       `the ${RESTORED_FROM[held.recovery.origin]} is of ${held.recovery.exportedAt.toISOString()}: deny, revoke, erase and block again what was since then, and confirm it`,
     );
   }
+  const { recovery } = held;
   const { feeds } = held.installed.catalog;
   const approved = feeds.filter(({ id }) => held.stored.approvals.get(id)?.review != null);
   const decision = await knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
+    const [current] = await tx<
+      {
+        release: string | null;
+        restored_at: Date;
+        exported_revision: string;
+      }[]
+    >`
+      SELECT s.release, r.restored_at, r.exported_revision
+        FROM conditions.instance_state s CROSS JOIN conditions.instance_recovery r
+       FOR UPDATE OF r`;
+    if (
+      !current ||
+      revision !== held.revision.revision ||
+      current.release !== held.configuration.release ||
+      current.restored_at.getTime() !== recovery.restoredAt.getTime() ||
+      Number(current.exported_revision) !== recovery.exportedRevision
+    ) {
+      throw new InvalidChange("the restored instance changed: check it again before resuming");
+    }
     if (!(await releaseHold(tx))) throw new InvalidChange("it was resumed already");
     await holdUncertain(tx, feeds, ctx.env);
     return recordDecision(tx, {
@@ -210,7 +224,7 @@ export async function resumeInstance(
   // Only now the approvals. It is resumed whatever becomes of this: should it fail, or this
   // process end before, the next start of the primary does it.
   try {
-    await letFeedsGoOn(ctx, held.installed, who);
+    await letFeedsGoOn(ctx, who);
   } catch (err) {
     coreLog.error("[instance] resumed, and its feeds wait for the next start of ingest:", err);
   }
@@ -218,10 +232,11 @@ export async function resumeInstance(
 }
 
 /** Takes the hold off the approvals, over whatever was decided on the way. */
-async function letFeedsGoOn(ctx: InstanceContext, before: ReleaseView, who: Actor): Promise<void> {
+async function letFeedsGoOn(ctx: InstanceContext, who: Actor): Promise<void> {
   for (;;) {
     const basis = await readBasis(ctx);
-    const installed = basis.installed ?? before;
+    const { installed } = basis;
+    if (!installed) throw new InvalidChange(basis.unreadable ?? "no release is installed");
     try {
       const prepared = prepare(ctx, basis, {}, installed);
       await commitChange(ctx, basis, prepared, installed, {}, "start", who);

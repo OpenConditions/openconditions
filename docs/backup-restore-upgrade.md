@@ -314,6 +314,8 @@ Take the steps in this order. Until you resume the instance, it contacts no publ
 
    The command refuses a database or volume that holds anything, a damaged file, another instance's file and a wrong key. It prints what to supply again. If the instance had pinned an importer release that the image does not carry, add `--bundle` with [its bundle](importer-releases.md#get-a-release).
 
+   If the setup was restored but the pinned release could not be installed, leave the instance on hold. Restarting primary ingest preserves the pin. Check the release number and digest in `instance status`. [Install the pinned release](importer-releases.md#install-it) if it is still trusted, or review and apply a replacement. Check that the release you chose is installed before resuming.
+
 4. **Start primary ingest.** `GET /status` answers with `"recovery": "held"` and every other request with HTTP 503. Contributions and federation wait and report no health yet.
 5. **Repeat what was decided after the export**, from your log. Use `instance deny <feed>` and `instance credentials revoke <account>`. For each erased record run `instance setup erased <record id>`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
 6. **Supply what the export could not hold.** Log in to the accounts it listed and set the deployment's credentials, tokens and federation peers again.

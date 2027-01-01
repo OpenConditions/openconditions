@@ -328,6 +328,7 @@ export async function restoreSetup(
         (export_digest, exported_at, exported_revision, report)
       VALUES (${opened.digest}, ${exportedAt}, ${revision}, ${tx.json({
         needs: found.needs,
+        ...(release?.pinned ? { pin: { digest: release.digest, sequence: release.sequence } } : {}),
         sealed,
       } as never)})`;
     await recordDecision(tx, {
