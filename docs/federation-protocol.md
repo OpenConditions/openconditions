@@ -241,11 +241,11 @@ A selection names one `source` and, under `coverage`, the guarantee wanted for e
 
 Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection in the order asked, with a `granted` object or with `refused` and a `detail`. A selection takes at most 4096 bytes as JSON. An answer always has room for all 500 grants a request can ask for.
 
-A granted object names the selection by its hash. To compute it, sort `kinds` and `properties` and drop duplicates, put `uses` in the order `display`, `alerts`, `routing`, sort the keys of every object, leave out what is absent, write it as JSON without spaces and take the first 32 hexadecimal digits of its SHA-256. The `selections` in [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json) give examples. Refuse a grant with another hash or source than you asked for, or one that has already run out.
+A granted object names the selection by its hash. To compute it, sort `kinds` and `properties` and drop duplicates, put `uses` in the order `display`, `alerts`, `routing`, sort the keys of every object, leave out what is absent, write it as JSON without spaces and take the first 32 hexadecimal digits of its SHA-256. The `selections` in [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json) give examples. Refuse an expired grant. Check the source, hash and `uses` against your request. Refuse a mismatch even if the hash is correct.
 
 `aliases` are other sources the publisher offers you and holds for the same one. They're a hint for your operator. Never let them claim, rename or replace a source on your side. Read each source from one origin only.
 
-`uses` is what the grant lets you do with the records. Without `display` don't show them to anyone. Without `alerts` don't send alerts made from them. The publisher's own redistribution and derivation terms apply as well.
+`uses` is what the grant lets you do with the records. Without `display` don't show them to anyone. Without `alerts` don't send alerts made from them. Apply the publisher's redistribution and derivation terms and your own local restrictions under every alias you chose for the source.
 
 The answer's `budget` says how many `pages` the publisher serves you in any one minute, and how many `walks` of everything you can begin among them. Count what you send and wait before you exceed it. With more sources than walks a minute, the first read takes several minutes.
 
@@ -260,7 +260,7 @@ The answer's `budget` says how many `pages` the publisher serves you in any one 
 
 A grant lasts seven days and asking again extends it. Nothing received may be used after `expiresAt`, or more than seven days after the answer that gave the grant, whichever comes first. Apply that limit yourself by your own current clock, whatever the publisher states and whatever instant one of your readers asks about.
 
-There is one grant for each selection. Its `grant` ID stays the same when it ends and you ask for it again. The `generation` rises then, and whenever the source's rights change. Everything read under another generation is void, except for events and the positions you read events and erasures to, which stay while the epoch is the same.
+There is one grant for each selection. Its `grant` ID stays the same when it ends and you ask for it again. The `generation` rises then, and whenever the source's rights change. Everything read under another generation is void, except for events and the positions you read events and erasures to, which can stay while the epoch is the same and retention is allowed. A subscriber that restores its database must get fresh grants, read each selection in full and start its history requests again. Keep the erasure digests.
 
 ### What a subscriber keeps
 
@@ -287,14 +287,14 @@ Apply each answer and the progress it makes in one transaction. In that transact
 
 Send the `base`, and the control and event positions, of each grant. Leave `base` out while the grant has missing positions or a walk is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
 
-| `status`    | Meaning and what to do                                                                                                                                                                                                 |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unchanged` | The base still describes the present, until the optional `boundary`. Keep `base` and `version` from the answer in place of yours if it carries them.                                                                   |
-| `changed`   | A walk would say something new. Begin one, or go on with the one under way.                                                                                                                                            |
-| `pending`   | No data can be given now. After a restore, a source stays pending with `rebuilding` until the publisher has read it completely once. Keep what you hold, which ends with its evidence, and check again after a minute. |
-| `stale`     | With `generation` the grant has another generation. Stop showing what you read under it and ask for the grant again. With `epoch` its source has another history. Discard what you read under it, events included.     |
-| `ended`     | The grant ended, for the `reason` in [erasures and denial](#erasures-and-denial).                                                                                                                                      |
-| `invalid`   | The publisher doesn't know the `base` or `next` you sent. Forget both, keep showing what you hold and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.                |
+| `status`    | Meaning and what to do                                                                                                                                                                                             |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `unchanged` | The base still describes the present, until the optional `boundary`. Keep `base` and `version` from the answer in place of yours if it carries them.                                                               |
+| `changed`   | A walk would say something new. Begin one, or go on with the one under way.                                                                                                                                        |
+| `pending`   | Hide this grant's records and events immediately. Keep its rows while the publisher rebuilds the source. Check again in a minute and read the selection in full before showing it again.                           |
+| `stale`     | With `generation` the grant has another generation. Stop showing what you read under it and ask for the grant again. With `epoch` its source has another history. Discard what you read under it, events included. |
+| `ended`     | The grant ended, for the `reason` in [erasures and denial](#erasures-and-denial).                                                                                                                                  |
+| `invalid`   | The publisher doesn't know the `base` or `next` you sent. Forget both, keep showing what you hold and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.            |
 
 `controls` and `events` say that erasures or events are waiting. They come with any status, so an ended grant still learns of erasures.
 
@@ -338,6 +338,8 @@ An interval has one of two modes.
 - `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any record you hold there that it doesn't list, unless you hold it at a version after the page's. The publisher also uses it in a walk with a base, when it can no longer tell how a record in the stretch ended.
 - `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base that is in neither `items` nor `renewals`. A push brought it, and it ended since.
 
+If two grants cover a record, each grant authorizes only the version it received in that epoch. When a record moves out of one selection, a grant covering its new location cannot extend the first grant to that location. Apply this rule to readings and pushed changes too.
+
 An end names only a position, so it tells nobody about a record they don't hold. Take no item at a version at or before one at which you know that its position ended.
 
 A record past its own deadline isn't stated, and its source can renew it later. So a renewal can name a position you hold no record for. Keep such positions and ask for up to 200 of them in `bodies`, a list of `class` and `at`, on the next request for any page. The publisher goes through the list in order until the page is full. Each position it reaches is in exactly one of these fields.
@@ -350,9 +352,11 @@ A record past its own deadline isn't stated, and its source can renew it later. 
 
 Ask again for a position in none of them. A page that answers for no position asked for is an error of the publisher. `withheld` also lists records of the page's intervals that are too large, whether you asked for them or not. Tell your operator, as the publisher tells its own.
 
-A walk finishes with `done`. What you hold then is the source as of `startVersion`, so keep that version with `done.base` and forget the ends up to it. Changes made while the walk ran come with the next one. `done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+If a current page contains a record you must refuse or the publisher withholds, stop the walk. Hide that grant until a complete read succeeds. A later page cannot fill a hole in an earlier one. While requested bodies are missing, keep the last proven base and don't extend its deadlines or switch origins.
 
-A subscriber that lacks very many records can read everything instead. The reference subscriber does above 2,000, so a source that renews more records than that which it refuses is read whole after every poll.
+A complete walk finishes with `done`. What you hold then is the source as of `startVersion`, so keep that version with `done.base` and forget the ends up to it. Changes made while the walk ran come with the next one. `done.boundary` says when the state changes although nothing is written, because a reading that is known already begins then. An observed reading that begins more than 60 seconds ahead isn't part of the state yet. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+
+The reference subscriber starts a full read when it lacks more than 2,000 bodies.
 
 The publisher examines at most 8192 rows, states at most 2000 records and says at most 900,000 bytes about rows on a page, every position counted. It ends a page after two seconds.
 
@@ -378,14 +382,14 @@ Keep events as history. They never change what holds now, which comes from the c
 
 ### Erasures and denial
 
-Read controls before any page. Each one names the `class` and `position` of a record that was erased, and nothing else. You are told of every erasure in the classes of your grant, whether the record was in your selection or not. If you hold nothing at the position, there is nothing to do and nothing to learn from it.
+Read controls before any page. Each one names the `class` and `position` of a record that was erased, and nothing else. Controls cover the source, including classes outside the selection. An `observation` control names a series position. It can reach a subscriber that receives readings alone.
 
 For each control, in the transaction that saves `through`, do the following.
 
-1. Find the record, and the events of a record, at the class and position under any grant of the source that you hold of this publisher, ended ones included.
-2. Delete its content and its events everywhere you keep them.
-3. Remember that its ID was erased, by a digest if you don't want to keep the ID, and never take it again.
-4. Remember that the position ended, for any page or push still on its way.
+1. Remember the erased position with its publisher, source, epoch and class even if you have never seen the record. Keep it across completed walks and renewed grants.
+2. Look for its ID in current records, readings and events under every grant of that source from the publisher, including grants that ended.
+3. If you find the ID, keep its digest. Remove the record, its history, dependent readings and offers, and any signed bodies that name it.
+4. If you can't identify an erased parent, hide the affected grants and read the source again in full. Discard history that could still refer to the parent and request those events again.
 
 Compare every later page, of events too, with the erasures you remember, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
 
@@ -514,7 +518,7 @@ These rules apply to every record a peer sends, under a grant or pushed. Reject 
 
 A situation, feature or offer ID MUST fit in 512 UTF-8 bytes including class and namespace. This also applies to references. Treat IDs as opaque and URL-encode them in paths and queries. The publisher escapes literal percent signs and line breaks once in raw local IDs. For oversized source IDs it uses a stable digest and preserves the original in provenance.
 
-Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Store what these checks leave, never the object as it was sent. Set `evidence.routingEligible` to false, since a publisher decides only for itself whether a crowd report may steer traffic. Refuse an [erased](federation-gdpr.md) record under its full ID.
+Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Store what these checks leave, never the object as it was sent. Set `evidence.routingEligible` to false, since a publisher decides only for itself whether a crowd report may steer traffic. Apply the [erasure rules](federation-gdpr.md#how-a-record-is-recognised) to the ID, references and any new situation that repeats a locally erased statement.
 
 ## 7. Subscriptions
 
