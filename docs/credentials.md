@@ -19,6 +19,8 @@ instance credentials sg-lta
 
 Enter all fields of an account at once. Without further options the command asks for each value and doesn't show it.
 
+If a feed already has approval and the account has deployment variables, include [`--access same` or `--access changed`](#replace-a-credential) even the first time you enter values here. The other ingest process may have used credentials from the deployment.
+
 ```bash
 instance credentials set sg-lta --reason "own key"
 ```
@@ -59,11 +61,15 @@ The image decides which variable belongs to which account. A provider that arriv
 
 **Use one place per account.** If both the deployment and the instance hold values for an account, neither is used. Remove the variables and restart, or [revoke](#revoke-a-credential) the entered set.
 
+Before a process starts using a different account, contract or set of permissions, run `instance credentials set <account> --access changed --reason "<why>"` in the container that has the variables. Leave out `--value`. Check that the affected feeds are waiting for review. Once both processes have the new credentials, [review those feeds again](feeds.md#when-a-feed-needs-another-review).
+
 To revoke credentials that the deployment provides, run the same `revoke` command. They stay refused until the deployment provides others. If you ran it in a shell without those variables, the service can't compare them later. Confirm the new ones once with `instance credentials set <account> --access same --reason "<why>"` and no values.
 
 ## Log in to an account
 
 Some providers want you to log in and then issue tokens that expire. Ingest renews them itself. EUMETSAT's satellite feeds work this way. Start in a private terminal.
+
+If the provider requires a client ID, check `instance credentials <account>` and enter any missing fields first. When you have already entered credentials or logged in, add [`--access same` or `--access changed`](#replace-a-credential) to the login or import command.
 
 ```bash
 docker compose exec ingest node dist/instance.js login eumetsat --reason "satellite fires"
@@ -71,11 +77,15 @@ docker compose exec ingest node dist/instance.js login eumetsat --reason "satell
 
 Open the printed address, log in and paste the authorization code promptly. It expires within minutes. Then check the account.
 
+If the account or login settings changed while you were signing in, check the new settings and start again with a fresh code.
+
 ```bash
 instance credentials eumetsat
 ```
 
 Expect `login` to say `valid` with the time of the last renewal. The tokens are encrypted in the database and never printed. A login can lapse, for EUMETSAT after 30 days in which ingest didn't run. The feeds then stop and `instance status` asks for a new one. Ingest retries temporary errors by itself.
+
+If the status reports an outstanding refresh or an unknown refresh outcome, the provider may already have replaced the token. Log in again with a fresh authorization code. Importing the old token risks spending it twice.
 
 If you already have a refresh token, import it from a protected file on the host. The provider accepts it once. The command spends it and stores its replacement, so don't use the same token elsewhere.
 
