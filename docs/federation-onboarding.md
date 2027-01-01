@@ -210,9 +210,10 @@ The [read API](api.md) includes received records beside your own. In SQL, use th
 ## When a peer falls behind
 
 - **The peer doesn't answer.** The service waits 10 seconds and doubles the wait up to ten minutes. It goes on from the page it had reached. Other peers aren't affected.
-- **Records disappear.** A received record lasts only while the publisher confirms it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last confirmed poll. Contact with the peer alone doesn't extend anything.
+- **Records disappear.** A received record lasts only while the publisher's polls of its source carry it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last accepted poll. Contact with the peer alone doesn't extend anything.
 - **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). Missing events don't affect what is shown now.
-- **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them.
+- **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them. Records `too large for it to send` exceed 900,000 bytes, and only the publisher can change that. `received` counts both as `not taken`.
+- **The peer doesn't know what it gave out.** It lost the key or the state its page tokens depend on. The service reads the source whole again, and waits longer each time it happens in a row. Tell the peer's operator.
 - **Two installations answer as one peer.** The log says `two installations run as <peer>, and this one is the earlier`. The publisher was restored or moved and its old installation still runs. The service keeps what the newer one sent and refuses the older. Ask the operator to stop it.
 - **The source's terms changed.** The publisher issues a new grant and the source is read again from the start. If it withdrew its rights, the received records and events are deleted.
 

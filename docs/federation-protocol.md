@@ -248,12 +248,12 @@ The answers to grants and checks carry `history`, with the `epoch` of the publis
 
 Send the `base` from the last finished read of each grant, plus the last control and event positions. Leave `base` out while you still lack a record you were told of, or while a read is under way. The answer is `changed` then, so nothing you are missing is ever called unchanged. The publisher answers without building a page.
 
-- `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which says what the publisher's last accepted poll of the source carries and until when.
+- `unchanged` means the base still describes the present, until the optional `boundary`. If the answer carries a `base`, keep it in place of yours. It also carries `evidence`, which says until when the publisher's last accepted poll of the source lets records stand.
 - `changed` means a read would say something new.
 - `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once. For `stale` ask for the grant again. For `invalid` the publisher doesn't know the `base` or `next` you sent. Forget both and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.
 - `controls` and `events` say that erasures or events are waiting.
 
-`evidence` is the only thing that keeps received records alive. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
+`evidence` is the only thing that keeps received records alive. It comes with an `unchanged` answer and with the last page of a read, where it speaks for the source as it was when the read began. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
 
 | Field          | Meaning                                                                                                                                |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -262,9 +262,9 @@ Send the `base` from the last finished read of each grant, plus the last control
 | `statesUntil`  | Until when a reading of a [change-only property](registry.md) from a feed stands, if it has no `validUntil` of its own                 |
 | `recordsUntil` | Until when anything else stands at most, a situation, feature, offer or measurement alike. Crowd reports only have their own deadline. |
 
-The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. An ended state is a change of its own. A record always ends at the earliest of its own deadline, its instant here and the grant's `expiresAt`. Replace the evidence you hold when `polledAt` is later. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
+A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, or the `validUntil` of a reading. When the source falls silent, records end here without another word from the publisher.
 
-When the source falls silent, its records lapse at the subscriber as they do at the publisher.
+The publisher's own readers use the same `statesUntil`, whatever the poll covered. A poll that had to leave one broken reading out, or that only listed changes, carries every state the source hasn't ended. A state the source did end is a change, and arrives with a `validUntil`. Replace the evidence you hold when `polledAt` is later. `evidence` is null for a source that is never polled, and nothing lapses for want of a poll then.
 
 ### Current state
 
@@ -273,7 +273,7 @@ A read of a source is a walk over its records in the order they were first store
 Each page holds `intervals`, which are stretches of one class from `after` to `through`.
 
 - `whole` states every record of the grant in the stretch, except those the page lists in `withheld`. Drop any held record it doesn't list.
-- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`. Drop a held record that arrived after the base and isn't stated again.
+- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`, with the new `expiresAt` or null for none. Drop a record you hold at a version after the base that isn't stated again.
 
 `at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold.
 
@@ -316,7 +316,9 @@ Read controls before any page, also for a grant that ended. The publisher answer
 
 The publisher judges an erasure by what the record was in each of its events, not only by what it was last. You're told of a record you received as an incident even if it was erased as roadworks.
 
-- `erase` names one record. Delete its content and its events and never take it again.
+Save `through` and send it as `after`, with the `epoch` it came with. A position from another epoch starts over.
+
+- `erase` names one record. Delete its content and its events and never take it again. Compare every later page, of events too, with the erasures you hold, in the transaction that stores the page. Let no page be stored while you apply an erasure, or the record comes back with it.
 - `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant and read the source again.
 
 When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.

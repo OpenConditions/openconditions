@@ -1196,8 +1196,17 @@ describe("status-only polls", () => {
     await h.tick(0);
     h.answer.status = { b: "1.900" };
     await h.tick(300_000);
+    // Nothing changed: the poll is accepted all the same, so the states stand from it on.
+    const { id } = sitesAndStatusFeed("live-changes", LIVE_CHANGES_FORMAT);
+    const acceptedAt = async () => {
+      const [row] = await sql<{ at: Date }[]>`
+        SELECT accepted_finished_at AS at FROM conditions.source_status WHERE source = ${id}`;
+      return row!.at.getTime();
+    };
+    const before = await acceptedAt();
     h.answer.status = {};
     await h.tick(600_000);
+    expect(await acceptedAt()).toBeGreaterThan(before);
     expect(parseLive).toHaveBeenCalledTimes(1);
     expect(parseLiveStatus).toHaveBeenCalledTimes(2);
     expect(parseLiveStatus.mock.calls[1]![1]["status"]).toHaveLength(3);
