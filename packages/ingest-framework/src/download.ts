@@ -135,15 +135,16 @@ export async function downloadLargeArtifact(
   }
 
   const md5 = hash.digest("hex");
-  const bytes = (await stat(path)).size;
-
   try {
-    await verifyMd5Sidecar(url, md5, fetchImpl);
+    const bytes = (await stat(path)).size;
+    signal.throwIfAborted();
+    await verifyMd5Sidecar(url, md5, fetchImpl, signal);
+    signal.throwIfAborted();
+    return { path, dir, bytes, md5 };
   } catch (err) {
     await rm(dir, { recursive: true, force: true });
     throw err;
   }
-  return { path, dir, bytes, md5 };
 }
 
 /**
@@ -156,10 +157,11 @@ async function verifyMd5Sidecar(
   url: string,
   actualMd5: string,
   fetchImpl: typeof fetch,
+  signal: AbortSignal,
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetchImpl(`${url}.md5`);
+    res = await fetchImpl(`${url}.md5`, { signal });
   } catch {
     return; // sidecar unreachable — nothing to verify against
   }
