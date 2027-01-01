@@ -4,6 +4,7 @@ import {
   type CapPair,
   capCircle,
   capClassification,
+  capEventClassification,
   capGroupList,
   capPolygon,
   capReferences,
@@ -534,8 +535,9 @@ function tokens(vocabulary: string, raw: unknown): { values: string[]; unknown: 
  * not define, no category it defines, no event, a shape out of range, or an
  * info block or area that is no element; the message's other hazards are
  * kept. A category or response type CAP does not define, a resource the model
- * cannot hold, a time that names no instant and a language that is no tag are
- * left out of a hazard that is kept, as `unknown_value`.
+ * cannot hold, a time that names no instant, a language that is no tag and an
+ * event word a sender's list does not have are left out of a hazard that is
+ * kept, as `unknown_value`.
  */
 export function capDrafts(
   alert: CapAlert,
@@ -625,7 +627,10 @@ export function capDrafts(
     const parameters = pairs(info.parameter);
     const vtec = vtecEvents(parameters);
     const { resources, unread: unreadResources } = resourcesOf(infos);
-    // A time or language that does not read is left out, the hazard kept.
+    const coded = capClassification(pairs(info.eventCode), parameters);
+    const worded =
+      coded === undefined ? capEventClassification(alert.sender, event[0]?.text ?? "") : undefined;
+    // A time, a language or an event word that does not read is left out, the hazard kept.
     const unknown =
       categories.unknown +
       responses.unknown +
@@ -634,15 +639,13 @@ export function capDrafts(
       untimedReferences +
       unreadTimes(info) +
       unreadZones +
+      Number(worded === null) +
       infos.filter((i) => validLanguage(i) === undefined).length;
     if (unknown > 0) skipped.unknown_value = (skipped.unknown_value ?? 0) + unknown;
     // The first hazard keeps the message's id, so a reference to the message names a record.
     const baseId = opts.localId ?? alert.identifier;
     const localId = n === 0 ? baseId : `${baseId}#${n + 1}`;
-    const c = capClassification(pairs(info.eventCode), pairs(info.parameter)) ?? {
-      kind: "alert",
-      type: "other",
-    };
+    const c = coded ?? worded ?? { kind: "alert", type: "other" };
     const end = capEnd(info, opts.endOf);
     const ending =
       vtecEnding(vtec.events) ?? (responseType.includes("all_clear") ? "source_ended" : undefined);

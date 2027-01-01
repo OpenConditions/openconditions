@@ -5,6 +5,7 @@ import {
   situationCode,
 } from "@openconditions/model";
 import { describe, expect, it } from "vitest";
+import { capEventClassification } from "../classify.js";
 import {
   CAP_AU_CLASSES,
   CAP_CP_CLASSES,
@@ -12,6 +13,7 @@ import {
   METEOALARM_CLASSES,
   NWS_CLASSES,
   SAME_CLASSES,
+  SMN_CLASSES,
   VTEC_CLASSES,
 } from "../crosswalk/cap-events.js";
 import { GTFS_RT_HAZARD_CAUSES, ROAD511_HAZARD_TYPES } from "../crosswalk/emitters.js";
@@ -43,6 +45,7 @@ const TABLES = [
   METEOALARM_CLASSES,
   NWS_CLASSES,
   SAME_CLASSES,
+  SMN_CLASSES,
 ];
 
 function isRegistered(code: string): boolean {
@@ -65,6 +68,17 @@ describe("CAP event list coverage", () => {
     );
     expect(sorted(Object.keys(NWS_CLASSES))).toEqual(keys("NWS:", NWS_PRODUCTS));
     expect(sorted(Object.keys(SAME_CLASSES))).toEqual(keys("SAME:", SAME_EVENTS));
+  });
+
+  it("resolves SMN's event words, for SMN alone", () => {
+    for (const key of Object.keys(SMN_CLASSES)) {
+      const word = key.slice("SMN:".length);
+      const type = registry.crosswalk.situation("cap", key);
+      expect(type, key).toBeDefined();
+      expect(capEventClassification("smn@smn.gob.ar", word), key).toEqual(type);
+      expect(capEventClassification("w-nws.webmaster@noaa.gov", word)).toBeUndefined();
+    }
+    expect(capEventClassification("smn@smn.gob.ar", "Granizo")).toBeNull();
   });
 
   it("resolves both CAP-AU wildfire codes through the registry", () => {

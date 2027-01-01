@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { emptyParseOutput } from "@openconditions/ingest-framework/importer";
+import {
+  emptyParseOutput,
+  recordSkipped,
+  type SkipReason,
+} from "@openconditions/ingest-framework/importer";
 import { capReferences } from "@openconditions/model-hazards";
 import type { HazardsFeed } from "../records.js";
 import { capOutput } from "./accounting.js";
@@ -115,6 +119,8 @@ export function smnOutput(
       referenceIds: targets.get(id) ?? [],
     });
     out.situations.push(...drafts.drafts);
+    for (const [reason, count] of Object.entries(drafts.skipped))
+      recordSkipped(feed.id, reason as SkipReason, count);
   }
   out.records = {
     inputCount: alerts.length,

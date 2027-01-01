@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { drainSkipped } from "@openconditions/ingest-framework";
 import { expect, it } from "vitest";
 import { parseCap } from "../formats/cap.js";
 import { catalogFeed, parseContext } from "./helpers/hazards-feed.js";
@@ -14,13 +15,40 @@ it("projects SMN Spanish text, country, CAP identity, geometry and zoned validit
   const s = out.situations[0]!;
   expect(s).toMatchObject({
     kind: "alert",
-    type: "other",
+    type: "wind",
     location: { admin: { country: "AR" }, geometry: { type: "Polygon" } },
   });
   expect(JSON.stringify(s)).toContain("Evitá salir");
   expect(JSON.stringify(s)).toContain("2026-11-07T09:01:37-03:00");
   expect(out.observations).toEqual([]);
 });
+it("classifies the Spanish event words of SMN, and counts one it does not know", () => {
+  drainSkipped("ar-smn-alerts");
+  const classOf = (event: string, sender = "smn@smn.gob.ar") => {
+    const text = body
+      .toString()
+      .replace(/<event>.*?<\/event>/, `<event>${event}</event>`)
+      .replace("smn@smn.gob.ar", sender);
+    const [s] = parseCap(
+      catalogFeed("ar-smn-alerts"),
+      { alerts: [Buffer.from(text)] },
+      parseContext("2026-11-07T15:48:00Z"),
+    ).situations;
+    return [s?.["type"], s?.["subtype"]];
+  };
+  expect(classOf("Tormentas")).toEqual(["thunderstorm", undefined]);
+  expect(classOf("Lluvias")).toEqual(["rain", undefined]);
+  expect(classOf("Nevadas")).toEqual(["snow_ice", "snowfall"]);
+  expect(classOf("Viento")).toEqual(["wind", undefined]);
+  expect(classOf("Viento Zonda")).toEqual(["wind", undefined]);
+  expect(drainSkipped("ar-smn-alerts")).toEqual({});
+  expect(classOf("Ceniza volc\u00e1nica")).toEqual(["other", undefined]);
+  expect(drainSkipped("ar-smn-alerts")).toEqual({ unknown_value: 1 });
+  // Another sender's word is none of SMN's list, and names no hazard as any word without a code.
+  expect(classOf("Viento", "someone@example.test")).toEqual(["other", undefined]);
+  expect(drainSkipped("ar-smn-alerts")).toEqual({});
+});
+
 it("rejects a partial SMN CAP parse rather than withdrawing failed messages", () => {
   expect(() =>
     parseCap(
