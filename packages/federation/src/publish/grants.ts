@@ -153,7 +153,7 @@ interface SourceRow extends SourceTerms {
   readings_until: Date | null;
   offers_until: Date | null;
   records_until: Date | null;
-  restored: boolean;
+  awaiting_poll: boolean;
 }
 
 /** The sources of `ids` as they are published now, in one statement: what decides a grant is one state of it. */
@@ -185,7 +185,9 @@ async function loadPublishedSources(
            p.events_since, (p.pending OR s.pending_removal IS NOT NULL) AS pending,
            p.withheld AS reflected, e.polled_at,
            e.cadence_sec AS polled_every_sec, e.readings_until, e.offers_until, e.records_until,
-           EXISTS (SELECT 1 FROM conditions.instance_recovery) AS restored
+           EXISTS (SELECT 1 FROM conditions.instance_recovery)
+             AND NOT EXISTS (SELECT 1 FROM conditions.accepted_after_restore() fresh
+                              WHERE fresh.source = q.id) AS awaiting_poll
       FROM unnest(${ids as string[]}::text[]) AS q(id)
       LEFT JOIN conditions.source s ON s.id = q.id
       LEFT JOIN conditions.source_publication p ON p.source_id = q.id
@@ -247,7 +249,7 @@ function sourceOf(row: SourceRow): PublishedSource {
       !row.settled ||
       (row.reflected !== null && row.reflected !== withheld) ||
       // After a restore, what a source has here is a part of it until one poll read it whole.
-      (row.restored && !crowd && row.polled_at === null),
+      (!crowd && row.awaiting_poll),
     evidence: evidenceOf(row),
   };
 }

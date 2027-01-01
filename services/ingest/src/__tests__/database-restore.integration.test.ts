@@ -104,7 +104,11 @@ describe("a database that was restored from a backup", () => {
     await sql`UPDATE conditions.instance_recovery SET restored_at = now() - interval '9 days',
               resumed_at = now() - interval '8 days'`;
     expect(await archiveReadiness(sql)).toBe("partial");
-    await sql`UPDATE conditions.source_status SET accepted_finished_at = now() WHERE source = ${GEONET}`;
+    await sql`UPDATE conditions.source_status SET accepted_finished_at = now(),
+      accepted_readings_at = accepted_finished_at WHERE source = ${GEONET}`;
+    expect(await archiveReadiness(sql)).toBe("partial");
+    expect((await operations.status()).recovery?.state).toBe("rebuilding");
+    await sql`UPDATE conditions.source_status SET accepted_readings_at = NULL WHERE source = ${GEONET}`;
     expect(await archiveReadiness(sql)).toBe("ready");
     expect((await operations.status()).recovery?.state).toBe("complete");
   }, 60_000);

@@ -212,6 +212,28 @@ it.each(["block", "alias policy", "restore", "journal"] as const)(
   },
 );
 
+it("keeps a restored publisher pending until every part has answered again", async () => {
+  await exchange.ask([history]);
+  const page = async () => (await exchange.fetchPage(EVENTS)).answer;
+  expect(await page()).toMatchObject({ ok: true });
+  const pending = { ok: false, refusal: { status: "pending", reason: "rebuilding" } };
+  await a.sql`
+    INSERT INTO conditions.instance_recovery
+      (origin, exported_at, exported_revision, restored_at, resumed_at)
+    VALUES ('database', ${start}, 1, ${start}, ${start})`;
+  try {
+    expect(await page()).toMatchObject(pending);
+    await a.sql`UPDATE conditions.source_status
+       SET accepted_records_at = accepted_finished_at, accepted_finished_at = accepted_finished_at + interval '1 minute'
+     WHERE source = ${EVENTS}`;
+    expect(await page()).toMatchObject(pending);
+    await a.sql`UPDATE conditions.source_status SET accepted_records_at = NULL WHERE source = ${EVENTS}`;
+    expect(await page()).toMatchObject({ ok: true });
+  } finally {
+    await a.sql`DELETE FROM conditions.instance_recovery`;
+  }
+});
+
 it("hides a rebuilding source and discards a late page until a full walk succeeds", async () => {
   await exchange.ask([history]);
   await exchange.walk(EVENTS);

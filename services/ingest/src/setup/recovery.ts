@@ -294,12 +294,6 @@ export interface RecoveryStatus {
 /** One feed that never comes back keeps the others' archives waiting no longer than this. */
 const ARCHIVE_WAIT_DAYS = 7;
 
-/** Setup brings no successes. A database backup carries successes from the previous installation. */
-const acceptedAfterRestore = (sql: postgres.Sql) => sql`
-  SELECT t.source FROM conditions.source_status t CROSS JOIN conditions.instance_recovery r
-   WHERE r.resumed_at IS NOT NULL AND t.accepted_finished_at IS NOT NULL
-     AND (r.origin = 'setup' OR t.accepted_finished_at > r.restored_at)`;
-
 type ArchiveReadiness = "waiting" | "partial" | "ready";
 
 /** Wait for the selected bulk feeds, then report a partial archive if any are still missing. */
@@ -311,7 +305,7 @@ export async function archiveReadiness(sql: postgres.Sql): Promise<ArchiveReadin
         SELECT 1 FROM conditions.source_approval a
           JOIN conditions.source s ON s.id = a.source_id AND s.access_mode = 'bulk'
          WHERE a.review IS NOT NULL AND (a.blocked IS NULL OR a.blocked = 'recovering')
-           AND NOT EXISTS (SELECT 1 FROM (${acceptedAfterRestore(sql)}) fresh
+           AND NOT EXISTS (SELECT 1 FROM conditions.accepted_after_restore() fresh
                             WHERE fresh.source = a.source_id)
       ) THEN 'ready'
       WHEN r.resumed_at <= now() - make_interval(days => ${ARCHIVE_WAIT_DAYS}) THEN 'partial'
@@ -409,9 +403,9 @@ export async function recoveryStatus(
     };
   }
   const accepted = new Set(
-    (await ctx.sql<{ source: string }[]>`${acceptedAfterRestore(ctx.sql)}`).map(
-      ({ source }) => source,
-    ),
+    (
+      await ctx.sql<{ source: string }[]>`SELECT source FROM conditions.accepted_after_restore()`
+    ).map(({ source }) => source),
   );
   const selection = selectUnder(ctx, "primary", installed, configuration, basis);
   const plan = planAcquisition(selection, stored.approvals, policiesOf(stored));

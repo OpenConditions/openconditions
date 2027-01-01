@@ -13,6 +13,17 @@ CREATE FUNCTION "conditions".trusted_now() RETURNS timestamptz LANGUAGE sql STAB
   SELECT now()
 $$;
 --> statement-breakpoint
+-- A setup restore starts with no polls. A database restore brings back
+-- previous acceptances. A null part shares the completion time, while a
+-- part that has never answered carries the epoch. LEAST skips nulls.
+CREATE FUNCTION conditions.accepted_after_restore() RETURNS TABLE(source text)
+LANGUAGE sql STABLE AS $$
+  SELECT t.source FROM conditions.source_status t CROSS JOIN conditions.instance_recovery r
+   WHERE r.resumed_at IS NOT NULL AND t.accepted_finished_at IS NOT NULL
+     AND LEAST(t.accepted_finished_at, t.accepted_readings_at, t.accepted_records_at, t.accepted_offers_at)
+       > CASE WHEN r.origin = 'setup' THEN 'epoch'::timestamptz ELSE r.restored_at END
+$$;
+--> statement-breakpoint
 -- Whether this instance speaks for a source: no peer was chosen for it. Who
 -- speaks for a source alone asks its publisher, publishes it and passes it on.
 CREATE FUNCTION "conditions".source_is_own(source text) RETURNS boolean LANGUAGE sql STABLE AS $$
