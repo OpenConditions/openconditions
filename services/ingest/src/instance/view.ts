@@ -11,6 +11,7 @@ import { slotOf } from "../domains.js";
 import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
 import { slotMismatch } from "../importers/registry.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { bindParts, dependenciesOf } from "../releases/dependencies.js";
 import {
   type InstanceContext,
   readBasis,
@@ -113,6 +114,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     currentPolicies(selection.catalog, stored),
   );
 
+  const dependencies = dependenciesOf(view);
   const problems: Record<string, FeedProblem> = {};
   const families = new Map<string, string | undefined>();
   const runnable = async (feeds: AcquisitionPlan["bulk"]) => {
@@ -133,7 +135,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
           message: "this version of the service reads it otherwise than it is committed",
         };
       } else if (broken !== undefined) problems[feed.id] = { code: "importer", message: broken };
-      else kept.push(feed);
+      else kept.push(bindParts(feed, dependencies));
     }
     return kept;
   };
