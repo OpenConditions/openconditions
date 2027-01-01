@@ -100,12 +100,11 @@ it("keeps dated partial files and advertises only a new complete build after res
   await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
   const full = (await night(11))!.feature.path;
   expect(await ids(latest)).toEqual(both);
+  const contents = await readFile(full);
   expect((await discover()).files.feature).toEqual({
     url: expect.stringContaining(`/${basename(full)}`),
-    bytes: (await stat(full)).size,
-    sha256: createHash("sha256")
-      .update(await readFile(full))
-      .digest("hex"),
+    bytes: contents.length,
+    sha256: createHash("sha256").update(contents).digest("hex"),
   });
   expect(await ids(original)).toEqual(both);
   expect(await ids(partial)).toEqual([both[0]]);
