@@ -70,6 +70,7 @@ describe.each(["granted", "denied"])("with the source's display %s", (state) => 
       id: GEONET,
       kind: PRESET_NAMES[0]!,
       preview: applied[0]!,
+      key: applied[0]!,
     };
     const paths = ADMIN_ROUTES.filter(({ method }) => method === "GET").map(({ path }) =>
       path.replace(/\{(\w+)\}/g, (_, name: string) => given[name] ?? name),

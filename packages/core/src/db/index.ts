@@ -16,6 +16,7 @@ export {
   feedSetting,
   instanceDecision,
   instanceRecovery,
+  instanceRequest,
   localFeed,
   RECOVERY_ORIGINS,
   type RecoveryOrigin,

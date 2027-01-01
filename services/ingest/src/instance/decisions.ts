@@ -3,6 +3,38 @@ import type postgres from "postgres";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
+export class RequestConflict extends Error {
+  constructor() {
+    super(
+      "This attempt cannot be repeated. Look up the original decision and check the current state.",
+    );
+  }
+}
+
+/**
+ * Claim a name before doing work, including any provider call. Another listener
+ * or a replacement process may replay a matching decision, never start over
+ * when the first outcome is unknown. A decision alone proves no input binding.
+ */
+export async function claimRequest(sql: Sql, name: string, fingerprint: string) {
+  const claimed = await sql`
+    INSERT INTO conditions.instance_request (name, fingerprint)
+    SELECT ${name}, ${fingerprint}
+     WHERE NOT EXISTS (SELECT 1 FROM conditions.instance_decision WHERE request = ${name})
+    ON CONFLICT DO NOTHING`;
+  if (claimed.count === 1) return undefined;
+  await checkRequest(sql, name, fingerprint);
+  const previous = await findRequest(sql, name);
+  if (!previous) throw new RequestConflict();
+  return previous;
+}
+
+export async function checkRequest(sql: Sql, name: string, fingerprint: string) {
+  const [match] = await sql`
+    SELECT 1 FROM conditions.instance_request WHERE name = ${name} AND fingerprint = ${fingerprint}`;
+  if (!match) throw new RequestConflict();
+}
+
 /** Who takes a decision, and why: what the audit record says of it. */
 export interface Actor {
   /** `cli:<user>`, `api:<account>`, `image:<release>`, `publisher:<name>`. */

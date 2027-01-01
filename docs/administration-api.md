@@ -74,17 +74,17 @@ jq --argjson change "$change" '{change: $change, expected: {revision, digest},
 
 ### If you lose the answer
 
-Every request that decides something takes an optional `request`. Make up a name of 16 to 64 letters, digits, `-` and `_` for each attempt, such as a random UUID. If the connection breaks, the request times out or you get a 5xx status, the decision may still have been made. Ask under that name, or under the digest of the preview you applied.
+Give each new attempt a unique `request` name, such as a random UUID. This optional field takes 16 to 63 ASCII letters, digits, `-` or `_`. Keep the name until you know the outcome. If the connection breaks, the request times out or you get a 5xx status, the decision may still have been made. Look it up by name. For an apply without a name, use the preview digest of 64 lowercase hexadecimal characters.
 
 ```bash
 call "$admin/attempts/${ATTEMPT:?Set the name of the attempt or the digest}" | jq
 ```
 
-- `decided` comes with the `decision`.
+- `decided` comes with the `decision`. For a check or upload, read `decision.result.intake` to see what the service took in.
 - `running` means that it is still being worked on. An included `decision` is what already holds. Ask again later and send nothing new meanwhile.
-- `none` means that it is not being worked on and left no decision. Look at the current state before you send a new one.
+- `none` means the service sees no work or decision under that name. The outcome is still unknown. A delayed request can still arrive.
 
-Sending the same attempt again is safe. It waits for the one that is running or returns its decision.
+If you retry, use the same name, operation, actor, reason and inputs, including the exact bytes of an upload. Never give a retry a new name. The service can return a recorded result after a restart. If it cannot verify a match, it refuses the retry with HTTP 409 and `conflict`. Look up the original attempt again and check the current state before deciding what to do next.
 
 ### Decide about what you saw
 
@@ -148,7 +148,7 @@ Refusals have the form `{"error": "<kind>", "message": "<text>"}`.
 |    401 | The token is missing or wrong. The operator and metrics tokens don't work here.                                                                        |
 |    403 | The request comes from a browser. It carries a cookie, an `Origin` or a `Sec-Fetch` header other than `Sec-Fetch-Mode`. Call the API from your server. |
 |    404 | The path, feed, account or decision doesn't exist. The installed release defines which feeds and accounts there are.                                   |
-|    409 | `stale` means that something was decided since the preview or since what you saw. Look again. `busy` means that another import is running.             |
+|    409 | `stale` means the state changed. Look again. `busy` means other work is running. For `conflict`, [look up the attempt](#if-you-lose-the-answer).       |
 |    413 | The body is too large. The limit is 256 KiB, 4 MiB for a preview or apply and the size of a release for an import.                                     |
 |    421 | The `openconditions-instance` header is missing or names another instance.                                                                             |
 |    422 | The instance can't do what you ask, for example because a credential field is unknown. The message says what to change.                                |

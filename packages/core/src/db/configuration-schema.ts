@@ -47,6 +47,16 @@ export const DECISION_OUTCOMES = ["committed", "restricted", "refused"] as const
 export type DecisionOutcome = (typeof DECISION_OUTCOMES)[number];
 
 /**
+ * One administration request name can start work only once. The keyed fingerprint
+ * identifies an exact retry without keeping the body. An unnamed apply uses its
+ * preview digest here only once the decision takes effect.
+ */
+export const instanceRequest = conditionsSchema.table("instance_request", {
+  name: text("name").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+});
+
+/**
  * Every decision about the instance's configuration, in order: who took it,
  * why, against which revision, what was reviewed and what came of it. `preview`
  * identifies what was decided on; a request made again finds its decision by

@@ -74,7 +74,9 @@ function operation(route: AdminRoute, named: Named) {
       "401": refused("No management token, or another one"),
       "403": refused("It comes from a browser"),
       ...(route.params ? { "404": refused("There is nothing by that name") } : {}),
-      "409": refused("Something else changed meanwhile, or other work is in the way: look again"),
+      "409": refused(
+        "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
+      ),
       ...(route.body || route.file ? { "413": refused("The body is too large") } : {}),
       "421": refused("It names another instance, or none"),
       "422": refused("It asks for something that cannot be had; the message says what would help"),

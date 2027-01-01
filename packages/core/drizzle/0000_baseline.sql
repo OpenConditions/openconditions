@@ -162,6 +162,11 @@ CREATE TABLE "conditions"."instance_recovery" (
 	CONSTRAINT "instance_recovery_order_check" CHECK ("conditions"."instance_recovery"."resumed_at" >= "conditions"."instance_recovery"."restored_at")
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."instance_request" (
+	"name" text PRIMARY KEY NOT NULL,
+	"fingerprint" text NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."local_feed" (
 	"source_id" text PRIMARY KEY NOT NULL,
 	"domain" text NOT NULL,

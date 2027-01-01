@@ -81,6 +81,15 @@ it.each(["check", "import"])(
       });
       download.mockRejectedValue(new Error("offline"));
       expect((await submit()).json()).toEqual(intake);
+      // The publisher owns the decision. Its receipt still belongs to this
+      // caller's particular check or upload, including the incomplete bytes.
+      const different = await app.inject({
+        method: "POST",
+        url: `/admin/v1/import?actor=alex&reason=replace&request=${request}`,
+        headers: { ...headers, "content-type": "application/octet-stream" },
+        payload: await encodeBundle(bundle),
+      });
+      expect([different.statusCode, different.json().error]).toEqual([409, "conflict"]);
       expect(await t.operations.import(bundle, WHO)).toMatchObject({
         release: { digest: release.digest },
         withdrawn: [],

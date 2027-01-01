@@ -1,6 +1,6 @@
 {
-  "id": "c7218c66-34ad-4bf4-a31e-07c60109b4d0",
-  "prevId": "be5e44ac-43cf-46bb-8367-0c82bd3dba33",
+  "id": "ba4f2ff7-a359-4462-b290-4bfb310c30a0",
+  "prevId": "0e4ef844-ed6c-460c-9340-7b622e5dba48",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1143,6 +1143,31 @@
           "value": "\"conditions\".\"instance_recovery\".\"resumed_at\" >= \"conditions\".\"instance_recovery\".\"restored_at\""
         }
       },
+      "isRLSEnabled": false
+    },
+    "conditions.instance_request": {
+      "name": "instance_request",
+      "schema": "conditions",
+      "columns": {
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "conditions.local_feed": {

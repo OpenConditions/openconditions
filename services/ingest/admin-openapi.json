@@ -220,7 +220,7 @@
           "state": {
             "type": "string",
             "enum": ["decided", "running", "none"],
-            "description": "decided: it ended, in `decision`. running: it is being worked on; `decision` is what of it is in force so far. none: it is not under way here and left no record, so it did not arrive, ended without a decision, or the service stopped before it came to one"
+            "description": "decided: the recorded decision. running: work is under way here and any decision shown is already in force. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive."
           },
           "decision": {
             "$ref": "#/components/schemas/Decision"
@@ -1458,11 +1458,13 @@
           },
           "preview": {
             "description": "The digest of the preview it applied",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           },
           "request": {
             "description": "The name its caller gave the attempt",
-            "type": "string"
+            "type": "string",
+            "pattern": "^[\\w-]{16,63}$"
           },
           "outcome": {
             "type": "string",
@@ -2951,9 +2953,9 @@
         "type": "object",
         "properties": {
           "request": {
-            "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+            "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
             "type": "string",
-            "pattern": "^[\\w-]{16,64}$"
+            "pattern": "^[\\w-]{16,63}$"
           },
           "decision": {
             "description": "Withdrawal in force, independently of staging",
@@ -3317,7 +3319,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3413,7 +3415,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3525,7 +3527,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3598,9 +3600,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["actor", "reason"],
@@ -3651,7 +3653,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3749,10 +3751,10 @@
             "name": "request",
             "in": "query",
             "required": false,
-            "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+            "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
             "schema": {
               "type": "string",
-              "pattern": "^[\\w-]{16,64}$"
+              "pattern": "^[\\w-]{16,63}$"
             }
           }
         ],
@@ -3809,7 +3811,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4415,7 +4417,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4470,7 +4472,7 @@
     "/admin/v1/apply": {
       "post": {
         "operationId": "applyChange",
-        "summary": "Applies exactly what was previewed. Sent again with the same `expected` it waits for the attempt under way, or answers with the decision already made. Answers 409 when something else changed meanwhile. It can take a minute: every process at work tries new importers first.",
+        "summary": "Applies exactly what was previewed. An identical retry can recover the same decision. A reused name or preview with different inputs returns 409. Allow a minute for each active process to try new importers.",
         "parameters": [
           {
             "$ref": "#/components/parameters/instance"
@@ -4814,9 +4816,9 @@
                         "description": "Why, for the record"
                       },
                       "request": {
-                        "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                        "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                         "type": "string",
-                        "pattern": "^[\\w-]{16,64}$"
+                        "pattern": "^[\\w-]{16,63}$"
                       }
                     },
                     "required": ["change", "expected", "actor", "reason"],
@@ -5088,9 +5090,9 @@
                         "description": "Why, for the record"
                       },
                       "request": {
-                        "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                        "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                         "type": "string",
-                        "pattern": "^[\\w-]{16,64}$"
+                        "pattern": "^[\\w-]{16,63}$"
                       }
                     },
                     "required": ["configuration", "expected", "actor", "reason"],
@@ -5143,7 +5145,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5198,7 +5200,7 @@
     "/admin/v1/attempts/{key}": {
       "get": {
         "operationId": "getAttempt",
-        "summary": "What became of a request whose answer was lost: ask again while it is `running`, and send nothing anew before it is `none`.",
+        "summary": "Look up a lost reply. Ask again while running. Even if none is visible, retry only the same request under the same name.",
         "parameters": [
           {
             "$ref": "#/components/parameters/instance"
@@ -5210,7 +5212,7 @@
             "description": "The `request` the attempt was made under, or the digest of the preview it applied",
             "schema": {
               "type": "string",
-              "pattern": "^[\\w-]{16,64}$"
+              "pattern": "^(?:[\\w-]{16,63}|[0-9a-f]{64})$"
             }
           }
         ],
@@ -5266,7 +5268,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5359,7 +5361,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5672,7 +5674,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6029,7 +6031,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6136,7 +6138,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6248,7 +6250,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6339,9 +6341,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["ids", "actor", "reason"],
@@ -6392,7 +6394,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6484,9 +6486,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["ids", "actor", "reason"],
@@ -6537,7 +6539,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6641,9 +6643,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["feeds", "actor", "reason"],
@@ -6694,7 +6696,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6777,9 +6779,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["actor", "reason"],
@@ -6830,7 +6832,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7125,7 +7127,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7221,7 +7223,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7337,9 +7339,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["seen", "actor", "reason"],
@@ -7400,7 +7402,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7493,9 +7495,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["actor", "reason"],
@@ -7556,7 +7558,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7679,7 +7681,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7793,9 +7795,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["login", "answer", "seen", "actor", "reason"],
@@ -7856,7 +7858,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7985,9 +7987,9 @@
                     "description": "Why, for the record"
                   },
                   "request": {
-                    "description": "A name the caller makes up for this attempt and uses for no other. Where the answer is lost, `GET /attempts/{key}` tells by it what became of the attempt. An attempt that ended in a decision is answered with it when it is sent again",
+                    "description": "A unique name for one attempt. After losing a reply, look up GET /attempts/{key}. Retry only with the same name, actor, operation and inputs, including any uploaded bytes.",
                     "type": "string",
-                    "pattern": "^[\\w-]{16,64}$"
+                    "pattern": "^[\\w-]{16,63}$"
                   }
                 },
                 "required": ["refreshToken", "seen", "actor", "reason"],
@@ -8048,7 +8050,7 @@
             }
           },
           "409": {
-            "description": "Something else changed meanwhile, or other work is in the way: look again",
+            "description": "The state changed (stale), work is in progress (busy), or the service cannot verify an identical retry (conflict). Look up the original attempt before proceeding.",
             "content": {
               "application/json": {
                 "schema": {

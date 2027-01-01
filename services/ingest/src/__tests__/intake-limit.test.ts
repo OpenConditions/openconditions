@@ -1,5 +1,7 @@
 import type { AddressInfo } from "node:net";
-import { expect, it } from "vitest";
+import { PassThrough } from "node:stream";
+import { sha256Hex } from "@openconditions/model";
+import { expect, it, vi } from "vitest";
 import { createAdminServer } from "../admin/server.js";
 import { CommitUnknown } from "../authority/known-commit.js";
 import type { InstanceOperations } from "../instance/operations.js";
@@ -36,7 +38,8 @@ it("reserves one intake across uploads and checks until disconnect cancels the d
     async import() {
       return summary;
     },
-    async requested() {
+    requestFingerprint: sha256Hex,
+    async claimRequest() {
       return undefined;
     },
   };
@@ -90,7 +93,12 @@ it.each(["check", "import"])("leaves an uncertain %s decision open for lookup", 
   const app = createAdminServer({
     instanceId: "example.org",
     token,
-    operations: { check: lost, import: lost } as unknown as InstanceOperations,
+    operations: {
+      requestFingerprint: sha256Hex,
+      claimRequest: async () => undefined,
+      check: lost,
+      import: lost,
+    } as unknown as InstanceOperations,
   });
   try {
     const file = method === "import";
@@ -110,6 +118,54 @@ it.each(["check", "import"])("leaves an uncertain %s decision open for lookup", 
     expect(response.statusCode).toBe(500);
     expect(response.json()).toMatchObject({ error: "internal" });
   } finally {
+    await app.close();
+  }
+});
+
+it("shows a slow upload as running and never shares an answer before comparing bytes", async () => {
+  const request = "upload-0123456789";
+  const token = "test".repeat(10);
+  const headers = { authorization: `Bearer ${token}`, "openconditions-instance": "example.org" };
+  const upload = vi.fn(async () => ({
+    publisher: "example",
+    currentUntil: "2030-01-01T00:00:00Z",
+    offered: [],
+    withdrawn: [],
+    blocked: [],
+  }));
+  const app = createAdminServer({
+    operations: {
+      requested: async () => undefined,
+      requestFingerprint: sha256Hex,
+      claimRequest: async () => undefined,
+      import: upload,
+    } as unknown as InstanceOperations,
+    instanceId: "example.org",
+    token,
+  });
+  const body = new PassThrough();
+  const post = (payload: PassThrough | Buffer) =>
+    app.inject({
+      method: "POST",
+      url: `/admin/v1/import?actor=test&reason=fixture&request=${request}`,
+      headers: { ...headers, "content-type": "application/octet-stream" },
+      payload,
+    });
+  try {
+    const pending = post(body);
+    body.write("first bytes");
+    await expect
+      .poll(async () =>
+        (await app.inject({ url: `/admin/v1/attempts/${request}`, headers })).json(),
+      )
+      .toEqual({ state: "running" });
+    expect((await post(Buffer.from("different"))).statusCode).toBe(409);
+    expect(upload).not.toHaveBeenCalled();
+    body.end("last bytes");
+    expect((await pending).statusCode).toBe(200);
+    expect(upload).toHaveBeenCalledOnce();
+  } finally {
+    body.end();
     await app.close();
   }
 });

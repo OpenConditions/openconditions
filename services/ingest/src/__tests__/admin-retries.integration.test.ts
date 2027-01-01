@@ -1,0 +1,179 @@
+import { dumpHolds, dumpTable } from "@openconditions/test-database";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createAdminServer } from "../admin/server.js";
+import { CommitUnknown } from "../authority/known-commit.js";
+import { InstanceOperations } from "../instance/operations.js";
+import { encodeBundle } from "../releases/bundle.js";
+import * as origin from "../releases/origin.js";
+import {
+  INSTANCE,
+  IRVE,
+  type TestInstance,
+  testInstance,
+  testRelease,
+  WHO,
+} from "./helpers/instance.js";
+import { ACCOUNT, keyedFiles } from "./helpers/keyed.js";
+
+const token = "test".repeat(10);
+const headers = { authorization: `Bearer ${token}`, "openconditions-instance": INSTANCE };
+const who = { actor: "alex", reason: "a test" };
+const request = "a".repeat(63);
+let t: TestInstance;
+const listener = () =>
+  createAdminServer({ operations: new InstanceOperations(t.ctx), instanceId: INSTANCE, token });
+let app: ReturnType<typeof listener>;
+beforeEach(async () => {
+  t = await testInstance({ image: testRelease(1, { files: keyedFiles() }) });
+  app = listener();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await app.close();
+  await t.close();
+});
+const restart = async () => {
+  await app.close();
+  app = listener();
+};
+const post = (path: string, body: object) =>
+  app.inject({ method: "POST", url: `/admin/v1/${path}`, headers, payload: { ...who, ...body } });
+const lookup = (key = request) =>
+  app.inject({ method: "GET", url: `/admin/v1/attempts/${key}`, headers });
+const conflict = async (response: ReturnType<typeof post>) => {
+  const answer = await response;
+  expect([answer.statusCode, answer.json().error]).toEqual([409, "conflict"]);
+};
+
+it("accepts only distinct request and preview names", async () => {
+  for (const key of ["a".repeat(15), "a".repeat(64), "z".repeat(64)]) {
+    expect((await post("repair", { request: key })).statusCode).toBe(400);
+  }
+  expect((await lookup("z".repeat(64))).statusCode).toBe(400);
+  expect((await lookup("a".repeat(64))).json()).toEqual({ state: "none" });
+  const first = await post("repair", { request });
+  expect(first.statusCode).toBe(200);
+  expect((await lookup()).json()).toEqual({ state: "decided", decision: first.json() });
+});
+
+it("replays the same request after restart, never another operation or actor", async () => {
+  const first = await post("repair", { request });
+  expect(first.statusCode).toBe(200);
+  await restart();
+  expect((await post("repair", { request })).json()).toEqual(first.json());
+  await conflict(post("repair", { request, actor: "other" }));
+  await conflict(post("repair", { request, reason: "else" }));
+  await conflict(post("pause", { ids: [IRVE], request }));
+  await conflict(post("deny", { ids: [IRVE], request }));
+  const unbound = "old-0123456789abcdef";
+  await t.operations.repair({ ...WHO, request: unbound });
+  await conflict(post("repair", { request: unbound }));
+});
+
+it.each([true, false])("binds the whole apply even by preview alone (named %s)", async (named) => {
+  const change = { feeds: { [IRVE]: {} } };
+  const { revision, digest } = await t.operations.preview(change);
+  const body = { change, expected: { revision, digest }, ...(named ? { request } : {}) };
+  const first = await post("apply", body);
+  expect(first.json().outcome).toBe("committed");
+  await restart();
+  expect((await post("apply", body)).json()).toEqual(first.json());
+  for (const altered of [
+    { actor: "other" },
+    { uncertainCost: true },
+    { expected: { revision: revision + 1, digest } },
+    { change: {} },
+    { request: "another-0123456789" },
+  ])
+    await conflict(post("apply", { ...body, ...altered }));
+});
+
+it("cannot start the same check in a second listener or after an unconfirmed outcome", async () => {
+  let stop!: () => void;
+  const waiting = new Promise<never>((_, reject) => {
+    stop = () => reject(new CommitUnknown("uncertain"));
+  });
+  const download = vi.spyOn(origin, "downloadBundle").mockReturnValue(waiting);
+  const started = post("check", { request });
+  const other = listener();
+  try {
+    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    await conflict(
+      other.inject({
+        method: "POST",
+        url: "/admin/v1/check",
+        headers,
+        payload: { ...who, request },
+      }),
+    );
+    await conflict(post("check", { request, actor: "another" }));
+  } finally {
+    stop();
+    await other.close();
+  }
+  expect((await started).statusCode).toBe(500);
+  await restart();
+  expect((await lookup()).json()).toEqual({ state: "none" });
+  await conflict(post("check", { request }));
+  expect(download).toHaveBeenCalledOnce();
+});
+
+it("binds upload bytes and distinguishes a check, even when nothing was withdrawn", async () => {
+  const bundle = await t.publisher.publish(testRelease(2));
+  const bytes = await encodeBundle(bundle);
+  const upload = (payload: Buffer) =>
+    app.inject({
+      method: "POST",
+      url: `/admin/v1/import?actor=alex&reason=test&request=${request}`,
+      headers: { ...headers, "content-type": "application/octet-stream" },
+      payload,
+    });
+  const download = vi.spyOn(origin, "downloadBundle").mockResolvedValue(bundle);
+  const first = await upload(bytes);
+  expect(first.json().release).toMatchObject({ sequence: 2 });
+  await restart();
+  expect((await upload(bytes)).json()).toEqual(first.json());
+  await conflict(upload(Buffer.from("different")));
+  await conflict(post("check", { reason: "test", request }));
+  expect(download).not.toHaveBeenCalled();
+  expect((await lookup()).json()).toMatchObject({
+    state: "decided",
+    decision: { result: { intake: first.json() } },
+  });
+});
+
+it("never repeats a named denial after another operator has restored the feed", async () => {
+  await t.approve(IRVE);
+  const deny = (key: string) => post("deny", { ids: [IRVE], uses: ["display"], request: key });
+  const first = await deny(request);
+  expect(first.json().denied).toContain(IRVE);
+  const other = "another-0123456789";
+  const unchanged = await deny(other);
+  expect(unchanged.json().unchanged).toContain(IRVE);
+  await t.apply({ feeds: { [IRVE]: { retained: true } } });
+  const revision = (await t.operations.status()).revision;
+  await restart();
+  expect((await deny(request)).json()).toEqual(first.json());
+  expect((await deny(other)).json()).toEqual(unchanged.json());
+  expect((await t.operations.status()).revision).toBe(revision);
+});
+
+it("binds credential inputs and account without retaining the submitted values", async () => {
+  const password = "test-password-3839";
+  const set = (values: object, account = ACCOUNT) =>
+    app.inject({
+      method: "PUT",
+      url: `/admin/v1/credentials/${account}`,
+      headers,
+      payload: { ...who, request, seen: { version: 0, identity: 0 }, values },
+    });
+  const first = await set({ user: "one", password });
+  expect(first.statusCode, first.body).toBe(200);
+  await restart();
+  expect((await set({ password, user: "one" })).json()).toEqual(first.json());
+  await conflict(set({ user: "one", password: "changed" }));
+  await conflict(set({ user: "one", password }, "other"));
+  for (const table of ["instance_request", "instance_decision"]) {
+    expect(dumpHolds(await dumpTable(t.sql, table), password)).toBe(false);
+  }
+});
