@@ -2,23 +2,32 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { answerKeys, requestDigest } from "../acquisition/execution.js";
 import type { Transfers } from "../authority/spent.js";
 import type { PollCosts, Spread } from "./measured.js";
-import type { TrialSample } from "./sizing.js";
+import type { TransferEvidence, TrialSample } from "./sizing.js";
 
 /**
  * A replacement reader must measure its own work. The transfers of unchanged
- * inputs still count, even across a new review of a different endpoint.
+ * inputs still count, even across a new review of a different endpoint or a
+ * trial that failed in between. `recent` is what earlier polls transferred: a
+ * trial may decode files from memory that only a failed one requested.
  */
 export function transferPeaks(
   feed: CatalogFeed,
   current: Transfers,
-  prior?: TrialSample,
+  prior?: TransferEvidence,
+  recent: PollCosts["byRole"] = {},
 ): Transfers {
-  if (!prior) return current;
   const byRole = { ...current.byRole };
   const keys = answerKeys(feed);
-  for (const [role, before] of Object.entries(prior.transfers.byRole)) {
+  const earlier = [
+    ...Object.entries(prior?.transfers.byRole ?? {}),
+    ...Object.entries(recent).map(
+      ([role, { bytes, requests, ...part }]) =>
+        [role, { ...part, bytes: bytes.high, requests: requests.high }] as const,
+    ),
+  ];
+  for (const [role, before] of earlier) {
     if (keys[role] !== before.key) continue;
-    const part = current.byRole[role];
+    const part = byRole[role];
     byRole[role] = part
       ? {
           key: part.key,
@@ -29,7 +38,7 @@ export function transferPeaks(
       : before;
   }
   // Common work cannot be attributed to an individual endpoint.
-  const common = prior.requestDigest === requestDigest(feed) ? prior.transfers : undefined;
+  const common = prior?.requestDigest === requestDigest(feed) ? prior.transfers : undefined;
   return {
     commonBytes: Math.max(current.commonBytes, common?.commonBytes ?? 0),
     commonRequests: Math.max(current.commonRequests, common?.commonRequests ?? 0),

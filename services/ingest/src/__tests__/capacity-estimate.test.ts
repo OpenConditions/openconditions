@@ -467,6 +467,47 @@ it("prices a six-hour reference separately from the five-minute poll and retains
   expect(cost.deviceWritesPerDay.high).toBe(2 * 100 * 288);
 });
 
+it("still prices the daily files of a feed whose last trial failed, and not those of another account", () => {
+  const feed = repoFeed("fr-irve-charging");
+  const key = answerKeys(feed);
+  const part = (role: string, cadenceSec: number, bytes: number) => ({
+    [role]: { key: key[role]!, cadenceSec, requests: 1, bytes },
+  });
+  const history: FeedMeasured = {
+    polls: 0,
+    records: 5,
+    derived: 0,
+    series: [],
+    qualification: {
+      execution: executionDigest(feed),
+      schedule: scheduleKey(feed),
+      role: "primary",
+      generation: 1,
+      epoch: 0,
+      state: "failed",
+      evidence: {
+        requestDigest: requestDigest(feed),
+        coldBytes: 111_000,
+        transfers: {
+          commonBytes: 0,
+          commonRequests: 0,
+          byRole: {
+            ...part("main", 86_400, 100_000),
+            ...part("status", 600, 1000),
+            ...part("tariffs", 86_400, 10_000),
+          },
+        },
+      },
+    },
+  };
+  const cost = feedCost(feed, feed, history, ROWS, ctx());
+  expect(cost.qualification).toBe("failed");
+  expect(cost.downloadPerDay).toMatchObject({ high: 254_000, basis: "measured" });
+  expect(cost.requestsPerDay).toMatchObject({ high: 146 });
+  const other = readAs(feed, { publisher: 2 });
+  expect(feedCost(other, feed, history, ROWS, ctx()).downloadPerDay.basis).not.toBe("measured");
+});
+
 it("uses ordinary role counters without promoting the source to a high-volume trial", () => {
   const src = repoFeed("fi-digitraffic-events");
   const ordinary = { ...MEASURED, role: "primary", cpuMs: 5, peakMemoryBytes: 2048 };

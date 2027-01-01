@@ -78,6 +78,9 @@ export interface TrialSample {
   peakMemoryBytes?: number;
 }
 
+/** What of a measurement outlives its reader and its seven days: what the same requests transferred. */
+export type TransferEvidence = Pick<TrialSample, "requestDigest" | "transfers" | "coldBytes">;
+
 export interface Qualification {
   generation: number;
   epoch: number;
@@ -86,4 +89,6 @@ export interface Qualification {
   role: string;
   state: "failed" | "running" | "qualified";
   sample?: TrialSample;
+  /** In place of a sample, from the last one there was. It qualifies nothing. */
+  evidence?: TransferEvidence;
 }

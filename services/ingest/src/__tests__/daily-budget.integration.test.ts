@@ -3,7 +3,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { readBy } from "../acquisition/execution.js";
+import { readAs, readBy } from "../acquisition/execution.js";
 import { guardEffects, NOTHING_PUBLISHED } from "../authority/permit.js";
 import { beginTransfer, spentBy } from "../authority/spent.js";
 import { estimateCapacity } from "../capacity/estimate.js";
@@ -257,6 +257,99 @@ it("replaces only the moved endpoint's peak and still charges both retained bodi
   await (await claim(moved, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
   const larger = await claim(moved, { main: 10_001, status: 0, tariffs: 0 });
   await expect(larger.publish()).rejects.toThrow("daily budget");
+});
+
+it("prices retained daily files after a failed trial, in the preview and in admission, but never another account's", async () => {
+  const { sql } = db;
+  const feed = repoFeed("fr-irve-charging");
+  const limit = (downloadPerDay: number) =>
+    sql`UPDATE conditions.instance_state SET capacity=${sql.json({ databaseBytes: 100_000_000_000, downloadPerDay })}`;
+  const preview = async (src: CatalogFeed) =>
+    estimateCapacity([src], new Map([[feed.id, src]]), await readMeasured(sql, [feed.id]), {
+      registry: productionRegistry(),
+      lanes: laneLayout(2048),
+      capacity: { downloadPerDay: 200_000 },
+      hourlyDays: 35,
+    });
+  const aged = () =>
+    sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  await limit(254_000);
+  await (await claim(feed, { main: 100_000, status: 1000, tariffs: 10_000 })).publish();
+  const broken = readBy(feed, "broken");
+  await expect((await claim(broken, {})).publish("validated_unchanged")).rejects.toThrow(
+    "complete, measured publication",
+  );
+  await aged();
+  // The trial is spent and the history gone. The daily files cost what they did.
+  expect((await preview(broken)).feeds).toMatchObject([
+    { qualification: "failed", downloadPerDay: { high: 254_000, basis: "measured" } },
+  ]);
+  const corrected = readBy(feed, "corrected");
+  await (await claim(corrected, { status: 1000 })).publish();
+  await aged();
+  await (await claim(corrected, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
+  const standing = await preview(corrected);
+  expect(standing.totals.downloadPerDay.high).toBe(254_000);
+  expect(standing.warnings).toContainEqual(
+    expect.objectContaining({ code: "may_exceed", limit: "downloadPerDay" }),
+  );
+  // Between the price of status alone and that of all three files.
+  await limit(200_000);
+  await expect(claim(corrected, { status: 0 })).rejects.toThrow("daily budget");
+  await endAttempts(sql, feed.id);
+
+  const other = readAs(feed, { publisher: 2 });
+  await (await claim(other, { main: 300, status: 50, tariffs: 100 })).publish();
+  await aged();
+  expect((await preview(other)).totals.downloadPerDay.high).toBe(7600);
+});
+
+it("keeps the peaks of an expired measurement for the next trial", async () => {
+  const { sql } = db;
+  const feed = repoFeed("fr-irve-charging");
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
+  await (await claim(feed, { main: 100_000, status: 1000, tariffs: 10_000 })).publish();
+  await sql`UPDATE conditions.storage_qualification SET measured_at=now()-interval '8 days'`;
+  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  await expect(claim(feed, { status: 1000 })).rejects.toThrow("qualification failed, expired");
+  await endAttempts(sql, feed.id);
+  await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${feed.id}`;
+  await (await claim(feed, { status: 1000 })).publish();
+  expect(
+    await sql`SELECT sample->'coldBytes' AS cold, sample->'transfers'->'byRole' AS roles,
+      prior_sample FROM conditions.storage_qualification`,
+  ).toMatchObject([
+    {
+      cold: 111_000,
+      roles: { main: { bytes: 100_000 }, status: { bytes: 1000 }, tariffs: { bytes: 10_000 } },
+      prior_sample: null,
+    },
+  ]);
+});
+
+it("keeps what a failed first trial transferred for the reader that decodes it from memory", async () => {
+  const { sql } = db;
+  const feed = repoFeed("fr-irve-charging");
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
+  const first = await claim(readBy(feed, "broken"), {
+    main: 100_000,
+    status: 1000,
+    tariffs: 10_000,
+  });
+  await expect(first.publish("validated_unchanged")).rejects.toThrow("complete");
+  const corrected = readBy(feed, "corrected");
+  await (await claim(corrected, { status: 1000 })).publish();
+  await sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days' WHERE source=${feed.id}`;
+  await (await claim(corrected, { main: 0, status: 0, tariffs: 0 })).publish("validated_unchanged");
+  const measured = (await readMeasured(sql, [feed.id])).feeds.get(feed.id)!;
+  expect(
+    recurringCosts(
+      feed.cadenceSec,
+      measured,
+      measured.qualification!.sample,
+      measured.qualification!.schedule,
+    ).downloads?.high,
+  ).toBe(254_000);
 });
 
 it("keeps an unknown transfer from passing a download limit despite earlier measured peaks", async () => {

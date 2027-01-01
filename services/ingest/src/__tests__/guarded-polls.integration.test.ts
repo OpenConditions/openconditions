@@ -53,6 +53,9 @@ const claim = () =>
 const accepted = () => db.sql`
   SELECT accepted_attempt_id,accepted_finished_at,accepted_readings_at,accepted_offers_at,
          accepted_records_at FROM conditions.source_status WHERE source=${feed.id}`;
+const agePolls = () =>
+  db.sql`UPDATE conditions.source_poll_attempt SET attempted_at=now()-interval '8 days'
+    WHERE source=${feed.id}`;
 
 function answer(role: string, national: boolean, now: string) {
   const part = role === "main" ? "static" : role === "tariffs" ? "tariffs" : "dynamic";
@@ -85,6 +88,7 @@ async function worker(
   options: {
     national?: boolean;
     failTariffs?: boolean;
+    failStatus?: boolean;
     /** Every file is new again: no validator matches. */
     changed?: boolean;
     installed?: boolean;
@@ -118,6 +122,7 @@ async function worker(
           calls.push(etag ? `${name} ${etag}` : name);
           states.push((await qualification())?.state);
           if (options.failTariffs && name === "tariffs") return new Response(null, { status: 404 });
+          if (options.failStatus && name === "status") return new Response(null, { status: 404 });
           if (etag && !options.changed) return new Response(null, { status: 304 });
           return new Response(answer(name, !!options.national, now), {
             headers: { etag: `"${name}"` },
@@ -575,3 +580,63 @@ it("renews a measurement only with live status, up to its longest permitted inte
   expect(primary.calls.at(-1)).toBe('status "status"');
   expect((await measuredAt()).getTime()).toBeGreaterThan(before.getTime() + 6 * day * 1000);
 }, 60_000);
+
+it.each(["a corrected reader", "a pause and resume"])(
+  "keeps the daily transfers through a failed trial and %s, then holds the feed to a limit that counts them",
+  async (remedy) => {
+    const { sql } = db;
+    const first = await worker(feed, "primary");
+    expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
+    const cold = (await qualification())!.sample!;
+    const broken = permitAcquisition(readBy(feed, "broken"));
+    const failing = await worker(broken, "primary", {
+      memory: first.job.retire("replaced"),
+      fetchState: first.fetchState,
+      failStatus: true,
+    });
+    expect(await failing.tick(600)).toMatchObject({ outcome: "failed" });
+    expect(failing.states).toEqual(["running"]);
+    const spent = (await qualification())!;
+    expect(spent.state).toBe("failed");
+    expect(spent.sample).toBeUndefined();
+    expect(await failing.tick(1200)).toMatchObject({
+      outcome: "held",
+      held: { qualification: true },
+    });
+
+    if (remedy === "a pause and resume")
+      await sql`UPDATE conditions.source_approval SET generation=generation+1 WHERE source_id=${feed.id}`;
+    const src =
+      remedy === "a pause and resume" ? broken : permitAcquisition(readBy(feed, "corrected"));
+    const next = await worker(src, "primary", {
+      memory: failing.job.retire("corrected"),
+      fetchState: failing.fetchState,
+    });
+    // The trial asks for a status body and decodes both daily files from memory.
+    expect(await next.tick(1800)).toMatchObject({ outcome: "changed" });
+    expect(next.calls).toEqual(["status"]);
+    expect(await qualification()).toMatchObject({
+      state: "qualified",
+      generation: 3,
+      sample: { transfers: cold.transfers, coldBytes: cold.coldBytes },
+    });
+    expect(await claim()).toMatchObject([{ prior_sample: null }]);
+
+    await agePolls();
+    expect(await next.tick(day)).toMatchObject({ outcome: "changed", count: 0 });
+    expect(next.calls.slice(1)).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
+    const { main, status, tariffs } = cold.transfers.byRole;
+    const total = main!.bytes + tariffs!.bytes + 144 * status!.bytes;
+    const limit = (bytes: number) =>
+      sql`UPDATE conditions.instance_state
+        SET capacity=${sql.json({ databaseBytes: 100_000_000_000, downloadPerDay: bytes })}`;
+    await limit(total);
+    expect(await next.tick(day + 600)).toMatchObject({ outcome: "validated_unchanged" });
+    await limit(total - 1);
+    expect(await next.tick(day + 1200)).toMatchObject({
+      outcome: "held",
+      error: expect.stringContaining("daily budget"),
+    });
+  },
+  60_000,
+);

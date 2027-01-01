@@ -5,6 +5,7 @@ import { beginTransfer, spentBy, transfersOf } from "../authority/spent.js";
 import { observedRoles } from "../capacity/measured.js";
 import { recurringCosts, transferPeaks } from "../capacity/recurring.js";
 import type { TrialSample } from "../capacity/sizing.js";
+import { qualifications } from "../capacity/telemetry.js";
 import { slotOf } from "../domains.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { fetchDataRoles } from "../pipeline/run-fetch.js";
@@ -15,6 +16,7 @@ import { stubAuthority, stubPermit } from "./helpers/stub-authority.js";
 const feed = repoFeed("fr-irve-charging");
 const daily = withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { status: 86_400 } });
 const bodies = { main: 100_000, status: 1000, tariffs: 10_000 };
+const NOTHING = { commonBytes: 0, commonRequests: 0 };
 
 // Run the real role fetches, retaining accepted answers across timer edits.
 function worker(incompleteRole?: string) {
@@ -178,4 +180,39 @@ it("discards the previous account's peaks in qualification and recent history", 
 it("keeps an incomplete daily answer on the poll interval, even when the HTTP response succeeded", async () => {
   const reading = await worker("main")(feed, { main: 100, status: 30, tariffs: 200 });
   expect(costs(feed, reading)).toEqual([289, 18_920]);
+});
+
+it("keeps the transfers of an unchanged feed when a trial in between measured nothing, and after expiry", async () => {
+  const poll = worker();
+  const cold = await poll(feed, bodies);
+  const stored = async (state: string, sample: unknown, prior_sample: unknown) =>
+    (
+      await qualifications(
+        (async () => [{ source_id: feed.id, state, sample, prior_sample }]) as never,
+        [feed.id],
+      )
+    ).get(feed.id)!;
+  for (const held of [await stored("failed", null, cold), await stored("failed", cold, null)]) {
+    // Neither qualifies anything. Only what the same requests transferred still counts.
+    expect(held.sample).toBeUndefined();
+    const transfers = transferPeaks(feed, { ...NOTHING, byRole: {} }, held.evidence);
+    expect(costs(feed, { ...cold, transfers })).toEqual([146, 254_000]);
+    const other = readAs(feed, { publisher: 2 });
+    expect(transferPeaks(other, { ...NOTHING, byRole: {} }, held.evidence).byRole).toEqual({});
+  }
+  const qualified = await stored("qualified", cold, null);
+  expect(qualified.sample).toEqual(cold);
+  expect(qualified.evidence).toBeUndefined();
+  expect((await stored("failed", null, null)).evidence).toBeUndefined();
+});
+
+it("counts the files a failed first trial fetched once another reader decodes them from memory", async () => {
+  const failed = await worker()(feed, bodies);
+  const status = { status: failed.transfers.byRole["status"]! };
+  const recent = observedRoles([failed.transfers.byRole], 1);
+  const current = { ...NOTHING, byRole: status };
+  const transfers = transferPeaks(feed, current, undefined, recent);
+  expect(costs(feed, { ...failed, transfers })).toEqual([146, 254_000]);
+  const other = readAs(feed, { publisher: 2 });
+  expect(transferPeaks(other, { ...NOTHING, byRole: {} }, undefined, recent).byRole).toEqual({});
 });

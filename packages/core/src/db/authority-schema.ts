@@ -232,7 +232,11 @@ export const storageReservation = conditionsSchema.table(
   ],
 );
 
-/** One bounded trial per selected execution. A crash leaves the trial spent. */
+/**
+ * One bounded trial per selected execution. A crash leaves the trial spent.
+ * `prior_sample` is the last measurement before a trial that has none of its own yet.
+ * It qualifies nothing, but the transfers of unchanged inputs still count.
+ */
 export const storageQualification = conditionsSchema.table(
   "storage_qualification",
   {
@@ -245,12 +249,17 @@ export const storageQualification = conditionsSchema.table(
     attemptId: bigint("attempt_id", { mode: "number" }).notNull(),
     measuredAt: tstz("measured_at"),
     sample: jsonb("sample"),
+    priorSample: jsonb("prior_sample"),
   },
   (t) => [
     check("storage_qualification_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
     check(
       "storage_qualification_sample_check",
       sql`(${t.measuredAt} IS NULL) = (${t.sample} IS NULL)`,
+    ),
+    check(
+      "storage_qualification_prior_check",
+      sql`${t.sample} IS NULL OR ${t.priorSample} IS NULL`,
     ),
   ],
 );

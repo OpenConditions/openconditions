@@ -362,7 +362,8 @@ export function feedCost(
   // A new reader can use prior transfer sizes without inheriting qualification.
   // A changed request has no measured range until the new endpoint answers.
   const requests = requestDigest(feed);
-  const known = prior?.sample?.requestDigest === requests ? prior.sample.transfers : undefined;
+  const last = prior?.sample ?? prior?.evidence;
+  const known = last?.requestDigest === requests ? last.transfers : undefined;
   const changed =
     !known &&
     ((now && requestDigest(now) !== requests) ||

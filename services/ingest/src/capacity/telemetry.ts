@@ -22,9 +22,13 @@ export async function counters() {
 /** A bounded row per source, independent of poll history pruning. */
 export async function qualifications(sql: Sql, ids: readonly string[]) {
   const rows = await sql<
-    (Omit<Qualification, "sample"> & { source_id: string; sample: TrialSample | null })[]
+    (Omit<Qualification, "sample" | "evidence"> & {
+      source_id: string;
+      sample: TrialSample | null;
+      prior_sample: TrialSample | null;
+    })[]
   >`
-    SELECT q.source_id,q.execution,q.schedule,q.generation,q.epoch,q.role,q.sample,
+    SELECT q.source_id,q.execution,q.schedule,q.generation,q.epoch,q.role,q.sample,q.prior_sample,
            CASE WHEN q.measured_at BETWEEN clock_timestamp()-make_interval(days=>${QUALIFICATION_DAYS}) AND clock_timestamp()
                THEN 'qualified'
              WHEN a.outcome='running' AND EXISTS (
@@ -35,13 +39,12 @@ export async function qualifications(sql: Sql, ids: readonly string[]) {
       LEFT JOIN conditions.source_poll_attempt a ON a.id=q.attempt_id
      WHERE q.source_id=ANY(${[...ids]}::text[])`;
   return new Map(
-    rows.map(({ source_id, sample, ...row }) => [
-      source_id,
-      {
-        ...row,
-        ...(row.state === "qualified" && sample ? { sample } : {}),
-      },
-    ]),
+    rows.map(({ source_id, sample, prior_sample, ...row }): [string, Qualification] => {
+      const last = sample ?? prior_sample;
+      const standing =
+        row.state === "qualified" && sample ? { sample } : last ? { evidence: last } : {};
+      return [source_id, { ...row, ...standing }];
+    }),
   );
 }
 

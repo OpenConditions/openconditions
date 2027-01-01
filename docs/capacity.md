@@ -49,7 +49,7 @@ instance costs
 Each figure is a range with its source in parentheses.
 
 - **declared** comes from the feed's definition, such as its interval and request limits.
-- **measured** uses up to 300 of the feed's polls in the last seven days. The upper end also allows for peaks recorded during the current qualification. A slower endpoint, such as a station list, counts at its own interval.
+- **measured** uses up to 300 of the feed's polls in the last seven days. The upper end also allows for the largest transfer measured earlier for the same request. A slower endpoint, such as a station list, counts at its own interval.
 - **unknown** means that neither can tell. A new feed has no measured downloads, writes or storage until it has been polled. The total then shows a lower bound.
 
 Database writes count the database's write-ahead log while a poll is stored. Other work at the same time is included, so the low end is closer to the feed's own share. Device writes stay unknown until you [measure them](#measure-your-own-hardware). The reader figures show how much heap readers of each size may use together. The ingest peak includes the parent, children and buffers in each Linux cgroup. The CPU figure includes work that ran in that group at the same time. Ingest reports CPU and peak memory as unknown when it cannot read the cgroup v2 counters.
@@ -108,6 +108,8 @@ Run `instance costs`. Look for `qualified` after a complete publication fits the
 Changing only the request rate with `--per-minute` keeps the previous trial result, including a failure. If you move a feed to another worker, its trial waits until that worker can request every missing file, including optional ones.
 
 A trial also waits for a poll that can confirm current conditions. For a feed with live status, that is the next permitted status request. Suppose daily station lists and prices accompany status every two days. After an importer update, the feed requests nothing until status is due, then fetches all three. The reason in `/feeds/status` names the endpoint it is waiting for. An already qualified feed keeps refreshing its daily files.
+
+A failed or expired trial does not reset the download estimate. Files that the feed still requests in the same way, with the same account, keep their highest measured size.
 
 - `required` means the current selection still needs its trial. Check the database limit and the reason in `/feeds/status`.
 - `running` means the trial is underway.

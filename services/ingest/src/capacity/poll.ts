@@ -32,7 +32,10 @@ type Tx = postgres.TransactionSql;
 export class QualificationHeld extends NoRoom {}
 const held = (why: string) => new NoRoom(`held: ${why}`);
 
-/** A spent trial is deliberately durable even when the owner dies before fetching. */
+/**
+ * A spent trial is deliberately durable even when the owner dies before
+ * fetching. What was measured before it stays beside the claim until a trial succeeds.
+ */
 async function startTrial(sql: postgres.Sql, feed: CatalogFeed, permit: WorkPermit) {
   const { attemptId, role, generation, approvalEpoch } = permit;
   await knownCommit(sql, async (tx) => {
@@ -46,7 +49,7 @@ async function startTrial(sql: postgres.Sql, feed: CatalogFeed, permit: WorkPerm
           AND execution=${executionDigest(feed)} AND schedule=${scheduleKey(feed)}
       ON CONFLICT(source_id) DO UPDATE SET execution=excluded.execution,schedule=excluded.schedule,
         generation=excluded.generation,epoch=excluded.epoch,role=excluded.role,attempt_id=excluded.attempt_id,
-        measured_at=NULL,sample=NULL
+        measured_at=NULL,sample=NULL,prior_sample=COALESCE(q.sample,q.prior_sample)
       WHERE (q.execution,q.generation,q.epoch,q.role) IS DISTINCT FROM
         (excluded.execution,excluded.generation,excluded.epoch,excluded.role)`;
     if (claimed.count !== 1)
@@ -207,6 +210,7 @@ export async function pollSpace(
   const same =
     owner && owner.execution === executionDigest(feed) && owner.generation === permit.generation;
   const sample = same ? owner.sample : undefined;
+  const evidence = previous?.sample ?? previous?.evidence;
   // A replacement reader must qualify its own decode and publication. Only
   // the measured transfers for the very same requests can carry over.
   const transfer =
@@ -350,11 +354,16 @@ export async function pollSpace(
         const growthBytes = large ? await projectedHistory(tx, feed) : 0;
         const after = await roleCounters();
         const { cpuMs } = after;
+        const recent = trial
+          ? (await readPollCosts(tx, [feed.id])).get(feed.id)?.byRole
+          : undefined;
+        // Retained inputs are not sent again, but a cold start would need them.
+        const cold = evidence?.requestDigest === requestDigest(feed) ? evidence.coldBytes : 0;
         const reading: TrialSample = {
           requestDigest: requestDigest(feed),
-          transfers: transferPeaks(feed, transfersOf(spent), previous?.sample),
+          transfers: transferPeaks(feed, transfersOf(spent), evidence, recent),
           growthBytes,
-          coldBytes: transfer?.coldBytes ?? spent.receivedBytes,
+          coldBytes: transfer?.coldBytes ?? Math.max(cold, spent.receivedBytes),
           bytes: Math.max(transfer?.bytes ?? 0, spent.receivedBytes),
           wal: Math.max(sample?.wal ?? 0, wal),
           outputs: sample?.outputs ?? outputs,
@@ -377,7 +386,7 @@ export async function pollSpace(
         checkTime();
         const updated =
           await tx`UPDATE conditions.storage_qualification SET measured_at=clock_timestamp(),schedule=${scheduleKey(feed)},
-          sample=${tx.json(reading as never)} WHERE source_id=${feed.id} AND generation=${permit.generation}
+          sample=${tx.json(reading as never)},prior_sample=NULL WHERE source_id=${feed.id} AND generation=${permit.generation}
           AND epoch=${permit.approvalEpoch} AND execution=${executionDigest(feed)}
           AND role=${permit.role} AND (${!!sample} OR attempt_id=${permit.attemptId})`;
         if (updated.count !== 1) throw held("qualification changed during publication");
