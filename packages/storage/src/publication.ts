@@ -231,7 +231,7 @@ export class SourcePublication {
   ): Promise<number> {
     if (changes.length === 0) return 0;
     const state = await this.#state(sourceId);
-    const events = changes.flatMap((change) => eventOf(cls, change, state) ?? []);
+    const events = changes.flatMap((change) => eventOf(change, state) ?? []);
     const told = state.captured.includes(cls) ? events : await this.#journalled(cls, events);
     await this.#append(sourceId, state, cls, told);
     return told.length;
@@ -263,7 +263,7 @@ export class SourcePublication {
     const shared = new Set(rows.map((r) => r.id));
     const events = ended
       .filter((change) => shared.has(idOf(change)))
-      .map((change) => endOf(cls, change, state));
+      .map((change) => endOf(change, state));
     await this.#append(sourceId, state, cls, events);
     return gone + events.length;
   }

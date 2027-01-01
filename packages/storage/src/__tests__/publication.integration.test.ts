@@ -447,8 +447,8 @@ describe("events", () => {
     await writeSnapshot(sql, EVENTS, { situations: [incident("a", at(13.4, 52.5))] }, ctx(T2));
     await writeSnapshot(sql, EVENTS, { situations: [] }, ctx(T2, { complete: true }));
     const events = await eventsOf(EVENTS);
-    const amsterdam = { kind: "incident", bbox: [4.9, 52.37, 4.9, 52.37], priority: true };
-    const berlin = { kind: "incident", bbox: [13.4, 52.5, 13.4, 52.5], priority: true };
+    const amsterdam = { kind: "incident", bbox: [4.9, 52.37, 4.9, 52.37] };
+    const berlin = { kind: "incident", bbox: [13.4, 52.5, 13.4, 52.5] };
     const previous = {
       domain: "roads",
       origin: "feed",

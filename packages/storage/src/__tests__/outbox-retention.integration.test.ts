@@ -2,11 +2,7 @@ import { ERASURE_TOLD_SEC } from "@openconditions/core/server";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  DEFAULT_OUTBOX_RETENTION_SEC,
-  EVENTS_SERVED_SEC,
-  pruneOutbox,
-} from "../outbox-retention.js";
+import { EVENTS_SERVED_SEC, OUTBOX_RETENTION_SEC, pruneOutbox } from "../outbox-retention.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -38,7 +34,7 @@ async function seedEntry(recordId: string, createdAt: string, source = "events")
       (source_id, version, ordinal, position, operation, record_class, record_id, kind, domain, revision,
        snapshot, after, created_at)
     VALUES (${source}, ${version}, 1, ${version}, 'create', 'situation', ${recordId}, 'incident', 'roads', 1,
-            ${sql.json({ id: recordId })}, '{"bbox":null,"priority":true}', ${createdAt}::timestamptz)`;
+            ${sql.json({ id: recordId })}, '{"bbox":null}', ${createdAt}::timestamptz)`;
 }
 
 async function survivingRecordIds(): Promise<string[]> {
@@ -70,8 +66,7 @@ describe("pruneOutbox — how long the journal is kept", () => {
 
     const result = await pruneOutbox(sql, { now: NOW });
 
-    // Default floor = Tier-1 (30d) + 7d safety margin = 37 days.
-    const floorSec = DEFAULT_OUTBOX_RETENTION_SEC;
+    const floorSec = OUTBOX_RETENTION_SEC;
     expect(floorSec).toBe(EVENTS_SERVED_SEC + 7 * DAY_SEC);
     expect(result.floorIso).toBe(new Date(NOW_MS - floorSec * 1000).toISOString());
     expect(result.deleted).toBe(2);
@@ -109,85 +104,18 @@ describe("pruneOutbox — how long the journal is kept", () => {
     expect(await survivingRecordIds()).toEqual(["recent-5d"]);
   }, 30_000);
 
-  it("never lets the floor fall below the window peers are served plus the safety margin even with a tiny retentionSec", async () => {
-    await seedEntry("twenty-20d", daysAgo(20));
-    await seedEntry("forty-40d", daysAgo(40));
-
-    const result = await pruneOutbox(sql, { now: NOW, retentionSec: DAY_SEC });
-
-    // max(1d, 30d + 7d margin) = 37d, applied UNCONDITIONALLY — the margin is
-    // never dropped, so the archive-redirect's pre-window rows always survive.
-    expect(result.floorIso).toBe(
-      new Date(NOW_MS - DEFAULT_OUTBOX_RETENTION_SEC * 1000).toISOString(),
-    );
-    expect(DEFAULT_OUTBOX_RETENTION_SEC).toBeGreaterThan(EVENTS_SERVED_SEC);
-    expect(result.deleted).toBe(1);
-    expect(await survivingRecordIds()).toEqual(["twenty-20d"]);
-  }, 30_000);
-
   it("survives a row exactly at the floor (strict `<`, not `<=`)", async () => {
     // now - floorSec exactly: must NOT be pruned (the delete predicate is `<`).
-    await seedEntry("exactly-at-floor", daysAgo(DEFAULT_OUTBOX_RETENTION_SEC / DAY_SEC));
+    await seedEntry("exactly-at-floor", daysAgo(OUTBOX_RETENTION_SEC / DAY_SEC));
     await seedEntry(
       "one-sec-past-floor",
-      new Date(NOW_MS - (DEFAULT_OUTBOX_RETENTION_SEC + 1) * 1000).toISOString(),
+      new Date(NOW_MS - (OUTBOX_RETENTION_SEC + 1) * 1000).toISOString(),
     );
 
     const result = await pruneOutbox(sql, { now: NOW });
 
     expect(result.deleted).toBe(1);
     expect(await survivingRecordIds()).toEqual(["exactly-at-floor"]);
-  }, 30_000);
-
-  it("fails CLOSED on a provided-but-unparseable archiveHighWaterIso (does not prune)", async () => {
-    await seedEntry("old-60d", daysAgo(60));
-
-    // An empty string (the Compose `${VAR:-}` trap) or garbage must THROW, never
-    // silently skip the guard and delete un-archived pre-window rows.
-    await expect(pruneOutbox(sql, { now: NOW, archiveHighWaterIso: "" })).rejects.toThrow(
-      TypeError,
-    );
-    await expect(pruneOutbox(sql, { now: NOW, archiveHighWaterIso: "not-a-date" })).rejects.toThrow(
-      /archiveHighWaterIso/,
-    );
-
-    // Nothing was deleted — the throw happened before the DELETE.
-    expect(await survivingRecordIds()).toEqual(["old-60d"]);
-  }, 30_000);
-
-  it("archive-coverage guard: never prunes past what the archive has captured", async () => {
-    await seedEntry("forty-40d", daysAgo(40));
-    await seedEntry("sixty-60d", daysAgo(60));
-
-    // Default floor = 37d, but the archive has only durably captured up to 50d
-    // ago. Effective cutoff = min(now-37d, now-50d) = now-50d, so the 40-day-old
-    // row (past the window but NEWER than the archive high-water) SURVIVES.
-    const result = await pruneOutbox(sql, {
-      now: NOW,
-      archiveHighWaterIso: daysAgo(50),
-    });
-
-    // floorIso is still the retention floor (37d), not the effective cutoff.
-    expect(result.floorIso).toBe(
-      new Date(NOW_MS - DEFAULT_OUTBOX_RETENTION_SEC * 1000).toISOString(),
-    );
-    expect(result.deleted).toBe(1);
-    expect(await survivingRecordIds()).toEqual(["forty-40d"]);
-  }, 30_000);
-
-  it("archive high-water newer than the floor never widens pruning past the floor", async () => {
-    await seedEntry("recent-10d", daysAgo(10));
-    await seedEntry("past-40d", daysAgo(40));
-
-    // Archive captured up to 5 days ago (newer than the 37d floor). The floor
-    // still protects everything inside 37d; cutoff stays at the floor.
-    const result = await pruneOutbox(sql, {
-      now: NOW,
-      archiveHighWaterIso: daysAgo(5),
-    });
-
-    expect(result.deleted).toBe(1);
-    expect(await survivingRecordIds()).toEqual(["recent-10d"]);
   }, 30_000);
 
   it("deletes a backlog larger than one batch across multiple chunks", async () => {

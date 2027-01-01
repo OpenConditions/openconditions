@@ -781,13 +781,14 @@ export const blockList = conditionsSchema.table("block_list", {
  * (`source_publication`) and its ordinal in that transaction. That is the
  * order the changes of a source were committed in, and the one a peer reads
  * them in; events of two sources have no order. `(txid, seq)` is the position
- * the public outbox, which goes over every source at once, continues from. The writer takes a nondecreasing transaction fence under the source
- * lock and inserts in ordinal order, so the two orders agree for each source.
+ * the public outbox, which goes over every source at once, continues from. The
+ * writer takes a nondecreasing transaction fence under the source lock and
+ * inserts in ordinal order, so the two orders agree for each source.
  *
  * `snapshot` is the record as the public could see it at that change, never
  * rewritten: no reporter, no merged source whose terms are not public, extras
  * only of a source that federates them. `before` and `after` say who could
- * see the record around the change (`{ bbox, priority, evidence? }`, null when
+ * see the record around the change (`{ kind, bbox, evidence? }`, null when
  * nobody could), so a reader whose area it left can be told so without what
  * it became. A delete carries its reason and no record. An erasure removes every
  * event of the record, its end included, and leaves an `erase` entry that says
@@ -874,16 +875,16 @@ export const federationOutbox = conditionsSchema.table(
  * Which history the journal's entries belong to: at most one row. `txid` is a
  * raw transaction id, so a cursor only means something within one database
  * history. `epoch` names the current one; the federation service starts a new
- * epoch at boot, emptying the journal, when
- * the row is missing (the operator's request after rolling the database
- * back), when the database is another one than it was (a dump restored into
- * a new database, a database re-created from a template, a move to another
- * cluster), when transaction ids went back (a logical restore) or when the
- * Postgres timeline changed (point-in-time recovery, promotion). `seen_xid`
- * is the highest transaction id the service has seen the database at;
- * `timeline_id` the timeline it last ran on, `database_oid` the database's
- * OID and `system_identifier` the cluster's, each null while it could not be
- * read. Every page states the epoch, so a subscriber knows its cursor is void.
+ * epoch at boot, emptying the journal, when the row is missing (the operator's
+ * request after rolling the database back), when the database is another one
+ * than it was (a dump restored into a new database, a database re-created from
+ * a template, a move to another cluster), when transaction ids went back (a
+ * logical restore) or when the Postgres timeline changed (point-in-time
+ * recovery, promotion). `seen_xid` is the highest transaction id the service
+ * has seen the database at; `timeline_id` the timeline it last ran on,
+ * `database_oid` the database's OID and `system_identifier` the cluster's, each
+ * null while it could not be read. Every page states the epoch, so a subscriber
+ * knows its cursor is void.
  */
 export const federationJournal = conditionsSchema.table(
   "federation_journal",

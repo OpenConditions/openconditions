@@ -1,5 +1,4 @@
 import { recordWithheld, type SourceExit } from "@openconditions/core";
-import type { RevisionedClass } from "@openconditions/core/server";
 import {
   type FederableRecord,
   federatedSnapshot,
@@ -18,16 +17,14 @@ export interface RecordChange {
 }
 
 /**
- * Who could see a record: what a reader's kinds, area, urgency and evidence
- * limits are held against, without what the record says.
+ * Who could see a record: what a reader's kinds, area and evidence limits are
+ * held against, without what the record says.
  */
 export interface SelectionFacts {
   /** What it was then: a record can become of another kind. */
   kind: string;
   /** `[west, south, east, north]`; null for a record that is nowhere. */
   bbox: [number, number, number, number] | null;
-  /** It closes a road or all its lanes, or is an incident. */
-  priority: boolean;
   /** The evidence state of a crowd report. */
   evidence?: string;
 }
@@ -81,11 +78,7 @@ interface SourceRights {
 }
 
 /** Who a source's record may be shown to, null when to nobody: it ended, or may not leave here. */
-function selectionOf(
-  cls: RevisionedClass,
-  record: Rec | undefined,
-  rights: SourceRights,
-): SelectionFacts | null {
+function selectionOf(record: Rec | undefined, rights: SourceRights): SelectionFacts | null {
   if (record === undefined || record["tombstone"] !== undefined) return null;
   const { origin } = record["provenance"] as { origin?: string };
   if (recordWithheld(rights.withheld, origin, "copy")) return null;
@@ -97,17 +90,12 @@ function selectionOf(
   return {
     kind: record["kind"] as string,
     bbox: bboxOf((record["location"] as { geometry?: unknown } | undefined)?.geometry),
-    priority: cls === "situation" && isUrgent(record),
     ...(evidence === undefined ? {} : { evidence }),
   };
 }
 
-function beforeOf(
-  cls: RevisionedClass,
-  record: Rec | undefined,
-  rights: SourceRights,
-): PriorSelectionFacts | null {
-  const facts = selectionOf(cls, record, rights);
+function beforeOf(record: Rec | undefined, rights: SourceRights): PriorSelectionFacts | null {
+  const facts = selectionOf(record, rights);
   if (!facts || !record) return null;
   const { origin, privacy, sourceUpdatedAt } = record["provenance"] as {
     origin?: string;
@@ -123,15 +111,6 @@ function beforeOf(
     ...(privacy?.class === undefined ? {} : { privacy: privacy.class }),
     ...(statedAt === undefined ? {} : { statedAt }),
   };
-}
-
-function isUrgent(situation: Rec): boolean {
-  if (situation["kind"] === "incident") return true;
-  return ((situation["effects"] as Rec[] | undefined) ?? []).some(
-    (e) =>
-      e["kind"] === "closure" ||
-      (e["kind"] === "lane_restriction" && e["vehicleImpact"] === "all_lanes_closed"),
-  );
 }
 
 /** The box around every position of a GeoJSON geometry. */
@@ -182,14 +161,10 @@ const subjectOf = (record: Rec) => ({
 });
 
 /** The event of one change, or undefined when nobody could see the record before or after it. */
-export function eventOf(
-  cls: RevisionedClass,
-  change: RecordChange,
-  rights: SourceRights,
-): RecordEvent | undefined {
-  const before = beforeOf(cls, change.before, rights);
-  const after = selectionOf(cls, change.after, rights);
-  if (after === null) return before === null ? undefined : endOf(cls, change, rights);
+export function eventOf(change: RecordChange, rights: SourceRights): RecordEvent | undefined {
+  const before = beforeOf(change.before, rights);
+  const after = selectionOf(change.after, rights);
+  if (after === null) return before === null ? undefined : endOf(change, rights);
   return {
     ...subjectOf(change.after),
     operation: before === null ? "create" : "update",
@@ -204,17 +179,13 @@ export function eventOf(
  * The delete that ends a record for whoever could see it before. A source
  * withheld since was not when it was told of.
  */
-export function endOf(
-  cls: RevisionedClass,
-  { before, after }: RecordChange,
-  rights: SourceRights,
-): RecordEvent {
+export function endOf({ before, after }: RecordChange, rights: SourceRights): RecordEvent {
   return {
     ...subjectOf(after),
     operation: "delete",
     snapshot: null,
     tombstone_reason: reasonOf(after),
-    before: beforeOf(cls, before, { ...rights, withheld: [] }),
+    before: beforeOf(before, { ...rights, withheld: [] }),
     after: null,
   };
 }

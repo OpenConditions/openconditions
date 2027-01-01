@@ -230,7 +230,7 @@ export function roadworksDraft(local: string, over: Rec & { lon?: number } = {})
   });
 }
 
-export function laneRestriction(local: string, vehicleImpact: string): Rec {
+function laneRestriction(local: string, vehicleImpact: string): Rec {
   return {
     id: `${local}/lane_restriction`,
     kind: "lane_restriction",

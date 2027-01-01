@@ -4,15 +4,12 @@
  * events of the last 30 days under a grant, and anyone the last day of the public
  * outbox. The static GeoParquet archive serves older history.
  *
- * Keep at least 37 days, even if the caller requests less. The extra seven days
- * protect readers in the middle of a page and keep the rows that
- * `lastPreFloorEntry` in `services/federation/src/outbox-window.ts` needs to
- * see that a cursor is stale.
- *
- * Without an archive high-water mark, pruning deletes every row whose
- * `created_at` is strictly before that floor. What peers are told of erasures
- * under their grants is kept longer and by itself: as long as a grant that stood
- * when a record was erased may still be answered.
+ * Entries stay for 37 days. The extra seven protect readers in the middle of a
+ * page and keep the rows that `lastPreFloorEntry` in
+ * `services/federation/src/outbox-window.ts` needs to see that a cursor is
+ * stale. What peers are told of erasures under their grants is kept longer and
+ * by itself: as long as a grant that stood when a record was erased may still be
+ * answered.
  */
 import { ERASURE_TOLD_SEC } from "@openconditions/core/server";
 import type postgres from "postgres";
@@ -24,14 +21,8 @@ import type postgres from "postgres";
  */
 export const EVENTS_SERVED_SEC = 2_592_000;
 
-/**
- * Safety margin added on top of that window (7 days), so a reader at the very edge of the window is
- * never cut off between the serve boundary and the prune cutoff.
- */
-export const OUTBOX_RETENTION_SAFETY_MARGIN_SEC = 604_800;
-
-/** Retention when no `retentionSec` is given: 37 days. */
-export const DEFAULT_OUTBOX_RETENTION_SEC = EVENTS_SERVED_SEC + OUTBOX_RETENTION_SAFETY_MARGIN_SEC;
+/** How long an entry stays: a week past that window, so nobody at its edge is cut off. */
+export const OUTBOX_RETENTION_SEC = EVENTS_SERVED_SEC + 604_800;
 
 /**
  * Rows per statement. A pool commits each batch separately and releases locks between deletes.
@@ -39,18 +30,8 @@ export const DEFAULT_OUTBOX_RETENTION_SEC = EVENTS_SERVED_SEC + OUTBOX_RETENTION
 export const DEFAULT_OUTBOX_PRUNE_BATCH_SIZE = 10_000;
 
 export interface PruneOutboxOptions {
-  /**
-   * Requested retention in seconds, never less than
-   * {@link DEFAULT_OUTBOX_RETENTION_SEC}, which is also the default. A non-finite
-   * value falls back to it.
-   */
-  retentionSec?: number;
   /** The evaluation instant (ISO 8601). */
   now: string;
-  /**
-   * The newest `created_at` (ISO 8601) durably captured by the archive. If supplied, prune only before the earlier of this instant and the time floor. An invalid instant aborts the prune.
-   */
-  archiveHighWaterIso?: string;
   /**
    * Max rows per statement. Positive fractions round down to at least one row. A non-finite or non-positive value falls back to {@link DEFAULT_OUTBOX_PRUNE_BATCH_SIZE}. Pass a pool for per-batch commits.
    */
@@ -60,22 +41,13 @@ export interface PruneOutboxOptions {
 export interface PruneOutboxResult {
   /** Number of journal rows deleted. */
   deleted: number;
-  /** The computed retention floor (`now - floorSec`) as an ISO 8601 instant. */
+  /** The instant before which entries went (ISO 8601). */
   floorIso: string;
 }
 
-/** The requested retention, never less than the default, whose margin keeps what shows a stale cursor. */
-const resolveFloorSec = (retentionSec: number | undefined): number =>
-  Math.max(
-    retentionSec !== undefined && Number.isFinite(retentionSec) ? retentionSec : 0,
-    DEFAULT_OUTBOX_RETENTION_SEC,
-  );
-
 /**
- * Prunes journal rows older than the floor, honouring the
- * archive-coverage guard. Idempotent — a second run at the same `now` deletes
- * nothing. Returns the number deleted and the computed floor (the retention
- * boundary, not the archive-adjusted effective cutoff).
+ * Prunes journal rows older than {@link OUTBOX_RETENTION_SEC}. Idempotent: a
+ * second run at the same `now` deletes nothing.
  *
  * A source's per-class floors rise with the events that go, in the same
  * transaction, so what is provable stays known after every event has aged
@@ -86,31 +58,8 @@ export async function pruneOutbox(
   sql: postgres.Sql,
   opts: PruneOutboxOptions,
 ): Promise<PruneOutboxResult> {
-  const floorSec = resolveFloorSec(opts.retentionSec);
   const nowMs = Date.parse(opts.now);
-  const floorMs = nowMs - floorSec * 1000;
-  const floorIso = new Date(floorMs).toISOString();
-
-  // Fail CLOSED on a provided-but-unparseable high-water: an empty string (the
-  // classic Compose `${VAR:-}` interpolation) or garbage must NOT silently skip
-  // the guard and delete un-archived rows the operator asked to protect — throw.
-  let cutoffIso = floorIso;
-  if (opts.archiveHighWaterIso !== undefined) {
-    const archiveMs = Date.parse(opts.archiveHighWaterIso);
-    if (!Number.isFinite(archiveMs)) {
-      throw new TypeError(
-        `pruneOutbox: archiveHighWaterIso must be a valid ISO 8601 instant, got ` +
-          `"${opts.archiveHighWaterIso}"`,
-      );
-    }
-    if (archiveMs < floorMs) {
-      // Normalize to a Z-suffixed UTC instant before it reaches Postgres, so the
-      // ::timestamptz coercion reads it in UTC (a TZ-naive ISO would be
-      // server-local to Postgres but UTC to Date.parse) — consistent with the
-      // now-floor path, which already goes through toISOString().
-      cutoffIso = new Date(archiveMs).toISOString();
-    }
-  }
+  const floorIso = new Date(nowMs - OUTBOX_RETENTION_SEC * 1000).toISOString();
 
   const batchSize =
     opts.batchSize !== undefined && Number.isFinite(opts.batchSize) && opts.batchSize > 0
@@ -124,7 +73,7 @@ export async function pruneOutbox(
        WHERE erased_at < ${new Date(nowMs - ERASURE_TOLD_SEC * 1000)}`,
   );
   const due = (db: postgres.Sql | postgres.TransactionSql) =>
-    db`created_at < ${cutoffIso}::timestamptz`;
+    db`created_at < ${floorIso}::timestamptz`;
 
   let deleted = 0;
   const sources = await sql<{ source_id: string }[]>`

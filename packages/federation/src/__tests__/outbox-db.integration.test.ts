@@ -35,7 +35,6 @@ import {
   incidentDraft,
   journalFrontier,
   journalSize,
-  laneRestriction,
   offerDraft,
   offerId,
   REPORTER_KEY,
@@ -178,9 +177,6 @@ describe("capture in the writing transaction", () => {
     ]);
     expect(offers[1]!.snapshot!["maxPrice"]).toMatchObject({ amount: "25.00" });
     expect(offers[2]).toMatchObject({ snapshot: null, tombstone_reason: "superseded" });
-    expect([...features, ...offers].some((e) => e.before?.priority || e.after?.priority)).toBe(
-      false,
-    );
   });
 
   it("journals a restored record as a create", async () => {
@@ -301,37 +297,6 @@ describe("capture in the writing transaction", () => {
     expect((await journalFor(situationId("bystander"))).map((e) => e.operation)).toEqual([
       "create",
     ]);
-  });
-
-  it("marks priority for a closure, all lanes closed, or an incident", async () => {
-    await writeOwn(sql, incidentDraft("incident-no-effects", { effects: [] }));
-    await writeOwn(
-      sql,
-      roadworksDraft("works-closure", {
-        effects: [(incidentDraft("works-closure")["effects"] as unknown[])[0]],
-      }),
-    );
-    await writeOwn(
-      sql,
-      roadworksDraft("works-all-lanes", {
-        effects: [laneRestriction("works-all-lanes/now", "all_lanes_closed")],
-      }),
-    );
-    await writeOwn(
-      sql,
-      roadworksDraft("works-some-lanes", {
-        effects: [laneRestriction("works-some-lanes/now", "some_lanes_closed")],
-      }),
-    );
-    await writeOwn(sql, roadworksDraft("works-phased"));
-
-    const priority = async (local: string) =>
-      (await journalFor(situationId(local)))[0]!.after!.priority;
-    expect(await priority("incident-no-effects")).toBe(true);
-    expect(await priority("works-closure")).toBe(true);
-    expect(await priority("works-all-lanes")).toBe(true);
-    expect(await priority("works-some-lanes")).toBe(false);
-    expect(await priority("works-phased")).toBe(false);
   });
 });
 
@@ -566,12 +531,11 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
     }
   });
 
-  it("applies the time floor and priority restriction before limiting a resumed page", async () => {
+  it("applies the time floor before limiting a resumed page", async () => {
     await publishSources(sql, ["nl-ndw-events"], async (publication) => {
       for (const draft of [
         incidentDraft("cursor"),
         incidentDraft("old"),
-        roadworksDraft("ordinary"),
         incidentDraft("at-floor"),
       ]) {
         await writeRecordIn(publication, { draft }, writeCtx());

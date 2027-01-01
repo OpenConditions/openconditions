@@ -160,7 +160,7 @@ afterAll(async () => {
 }, 30_000);
 
 describe("events through the ingest situation path", () => {
-  it("journals a priority closure, skips an unchanged poll, then records its update and withdrawal", async () => {
+  it("journals a closure, skips an unchanged poll, then records its update and withdrawal", async () => {
     await poll([situationDraft("A46")], "2026-09-06T10:00:00.000Z");
     const created = await journal();
     expect(created).toEqual([
@@ -170,7 +170,7 @@ describe("events through the ingest situation path", () => {
         operation: "create",
         kind: "closure",
         before: null,
-        after: { kind: expect.any(String), bbox: expect.any(Array), priority: true },
+        after: { kind: expect.any(String), bbox: expect.any(Array) },
         revision: 1,
         tombstone_reason: null,
       },
