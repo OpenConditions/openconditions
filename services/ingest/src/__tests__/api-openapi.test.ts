@@ -273,11 +273,23 @@ describe("the OpenAPI document", () => {
     }
   });
 
-  it("documents the rate limit's 429 on every route and the stream cap's 503", () => {
+  it("documents what any answer can meet: the rate limit, a full server and too large a read", () => {
     const { responses } = operations();
-    for (const route of API_ROUTES) expect(responses(route.path)["429"], route.path).toBeDefined();
-    expect(responses("/stream")["503"]).toBeDefined();
-    expect(responses("/situations")["503"]).toBeUndefined();
+    for (const route of [...API_ROUTES, ...PUBLISH_ROUTES]) {
+      expect(responses(route.path)["429"], route.path).toBeDefined();
+      expect(responses(route.path)["503"], route.path).toBeDefined();
+    }
+    const unlimited = [...API_ROUTES, ...PUBLISH_ROUTES]
+      .map((r) => r.path)
+      .filter((path) => responses(path)["413"] === undefined);
+    // What reads no records: the service's own definitions, its catalogue and its state.
+    expect(unlimited.sort()).toEqual([
+      "/feeds/status",
+      "/openapi.json",
+      "/schemas/{path}",
+      "/sources",
+      "/taxonomy",
+    ]);
   });
 
   it("says a single record past its expiry answers 404, and when /features/{id} refetches", () => {

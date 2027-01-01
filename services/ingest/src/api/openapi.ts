@@ -31,11 +31,20 @@ export interface ApiRoute {
   notFound?: boolean;
   /** A public emitter: reads in the public scope even for the operator. */
   alwaysPublic?: boolean;
-  /** When the route answers 503. */
+  /** When the route answers 503, beside {@link BUSY}. */
   unavailable?: string;
-  /** A complete feed must be narrowed when either resource bound is exceeded. */
-  tooLarge?: string;
+  /** What is too much for the route, where that is not {@link TOO_LARGE}; false where nothing is. */
+  tooLarge?: string | false;
+  /** False for an answer without an `ETag`, which nobody can ask about again. */
+  tagged?: false;
 }
+
+/** Any answer can meet a server that has no room for it (`client-bounds.ts`). */
+const BUSY =
+  "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry";
+/** A read stops at a size, whatever its `limit` (`AnswerTooLarge`). */
+const TOO_LARGE =
+  "The records matched take more than one answer may hold; ask for a smaller limit, area or selection";
 
 const RecordId = z
   .string()
@@ -99,6 +108,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     unavailable: "The server is busy or a newer version arrived during the download. Retry later.",
     produces: ["application/xml"],
     alwaysPublic: true,
+    tagged: false,
   },
   {
     path: "/cifs.xml",
@@ -135,12 +145,15 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/stream",
     operationId: "streamSituations",
     summary:
-      "Server-sent events: up to 20,000 live matching public situations, then changes (`event: situation`) and removals (`event: remove`). Polls run 15 s after the preceding read/write cycle. Each connection starts a new replacement view; clients must clear that subscription on every successful open, including reconnects. Last-Event-ID is ignored; event IDs identify records, not replay cursors. No initial-completion marker or durable replay; the cap can truncate large results.",
+      "Server-sent events: the live matching public situations, then changes (`event: situation`) and removals (`event: remove`). A selection of more than 20,000 situations, or of more than the server's memory for streams, answers 413. One that grows past either later ends with `event: limit` and the reason; nothing is removed for it. Polls run 15 s after the preceding read/write cycle. Each connection starts a new replacement view; clients must clear that subscription on every successful open, including reconnects. Last-Event-ID is ignored; event IDs identify records, not replay cursors. No initial-completion marker or durable replay.",
     query: StreamQuery,
     produces: ["text/event-stream"],
     alwaysPublic: true,
+    tooLarge:
+      "More than 20,000 situations match, or more than the live streams may hold; ask for a smaller bbox, fewer kinds or one source",
     unavailable:
-      "The instance serves as many live streams as it allows; `Retry-After` says when to retry",
+      "The instance serves as many live streams as it allows, or has no memory left for another; `Retry-After` says when to retry",
+    tagged: false,
   },
   {
     path: "/situations/{id}",
@@ -228,7 +241,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/observations",
     operationId: "getSeries",
     summary:
-      "One series over a range: raw readings within the property's raw retention, hourly or daily rollups beyond it (or as `resolution` asks), oldest first, one page. Raw records carry their own immutable historical provenance. Each rollup includes `provenance` (the distinct captured publisher/rights snapshots of its samples) and `lineageComplete`; incomplete or non-public buckets are withheld from public scope. `X-Data-License` lists only licences of returned records/buckets, including stated upstream licences. A series that keeps no history (a lane's or a vehicle class's) answers 400: its reading in effect is at `/observations/latest`.",
+      "One series over a range: raw readings within the property's raw retention, hourly or daily rollups beyond it (or as `resolution` asks), oldest first, one page. Raw records carry their own immutable historical provenance. Each rollup includes `provenance` (the distinct captured publisher/rights snapshots of its samples) and `lineageComplete`; incomplete or non-public buckets are withheld from public scope. With rollups, `through` is the instant up to which periods are summarised: a later one is not there yet. `X-Data-License` lists only licences of returned records/buckets, including stated upstream licences. A series that keeps no history (a lane's or a vehicle class's) answers 400: its reading in effect is at `/observations/latest`.",
     query: SeriesQuery,
     produces: ["application/json"],
     notFound: true,
@@ -246,6 +259,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
     operationId: "getTaxonomy",
     summary: "The running registry: domains, kinds, types, properties, effects, vocabularies.",
     produces: ["application/json"],
+    tooLarge: false,
+    tagged: false,
   },
   {
     path: "/schemas/{path}",
@@ -254,6 +269,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
     params: { path: z.string().min(1).describe("e.g. index.json or situation/incident@1.json") },
     produces: ["application/schema+json"],
     notFound: true,
+    tooLarge: false,
+    tagged: false,
   },
   {
     path: "/coverage",
@@ -268,12 +285,15 @@ export const API_ROUTES: readonly ApiRoute[] = [
     summary:
       "The feeds this instance serves, by id: name, source format (`format`) and `qualifier` where the feed has one, licence (`license`, the permission policy ID, and `licensing`, captured scoped definitions and notices), attribution, homepage, terms (url, review date and note), the `notice` the publisher requires to accompany any display of its data, rights, and coverage (the ISO 3166 `countries` a feed covers, or the `bbox` an on-demand feed answers for; a global one covers the world), for crediting and disclosing them and for knowing which areas a feed stands for. A camera feed whose stills a consumer may proxy lists their hosts in `imageHosts` (an exact host, `*.domain`, or `host/path/`). Catalogue children are credited through their parent; disabled feeds are left out. A restricted feed is listed and marked `restricted` (its records are withheld from the public scope, the entry is metadata). The list is the same in both scopes; `scope` (`public` or `operator`) names the scope the request was served in, so a consumer knows whether the restricted feeds' records reach it. `crowd` credits the instance's crowd reports, which are no feed: `{ id: \"crowd\", name, license, licensing, url?, rights }`, for the readings and contributor lists naming the source `crowd` (crowd readings stay on the instance that landed them; a crowd record, a federated one included, carries its own credit in `provenance.attribution`).",
     produces: ["application/json"],
+    tooLarge: false,
   },
   {
     path: "/openapi.json",
     operationId: "getOpenApi",
     summary: "This document.",
     produces: ["application/json"],
+    tooLarge: false,
+    tagged: false,
   },
 ];
 
@@ -309,12 +329,14 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
         .optional(),
     }),
     produces: ["application/json"],
+    tooLarge: false,
+    tagged: false,
   },
   {
     path: "/valhalla/exclusions.json",
     operationId: "getValhallaExclusions",
     summary:
-      "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. `Cache-Control` lasts until the earliest freshness, expiry, validity end or transition of a served condition, at most 90 s." +
+      "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. Valhalla takes few points, so at most 45 are given: each closure gets one before any gets a second, and `omitted_closures` names the conditions left without." +
       LICENSE_HEADER,
     query: z.object({ bbox: PublishBbox, at: PublishAt.optional() }),
     produces: ["application/json"],
@@ -336,6 +358,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
       "OSM way IDs of matched speed links and opted-in travel-time routes, including those without a usable speed. The single column way_id holds up to 250,000 distinct IDs. Public requests exclude restricted inputs. Use only for indexing, never as evidence of a current speed." +
       LICENSE_HEADER,
     produces: ["text/csv"],
+    tagged: false,
   },
   {
     path: "/segments/speed.csv",
@@ -476,6 +499,14 @@ export function openApiDocument() {
             description: "OK",
             content: Object.fromEntries(route.produces.map((type) => [type, {}])),
           },
+          ...(route.tagged === false
+            ? {}
+            : {
+                "304": {
+                  description:
+                    "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use",
+                },
+              }),
           ...(route.query || route.params ? { "400": { description: "Invalid request" } } : {}),
           "401": {
             description:
@@ -483,17 +514,23 @@ export function openApiDocument() {
             content: { "application/json": {} },
           },
           ...(route.notFound ? { "404": { description: "No such record, series or schema" } } : {}),
-          ...(route.tooLarge
-            ? { "413": { description: route.tooLarge, content: { "application/json": {} } } }
-            : {}),
+          ...(route.tooLarge === false
+            ? {}
+            : {
+                "413": {
+                  description: route.tooLarge ?? TOO_LARGE,
+                  content: { "application/json": {} },
+                },
+              }),
           // Every route but the health probe is rate-limited, the operator exempt.
           "429": {
             description: "The client's rate limit is spent; `Retry-After` says when to retry",
             content: { "application/json": {} },
           },
-          ...(route.unavailable
-            ? { "503": { description: route.unavailable, content: { "application/json": {} } } }
-            : {}),
+          "503": {
+            description: [route.unavailable, BUSY].filter(Boolean).join(". "),
+            content: { "application/json": {} },
+          },
         },
       },
       ...(route.path === "/traff.xml" ? { post: traffSubscription } : {}),

@@ -129,9 +129,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -237,6 +237,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -246,8 +249,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -369,9 +384,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -472,6 +487,9 @@
               "application/geo+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -481,8 +499,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -604,9 +634,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -707,6 +737,9 @@
               "application/ld+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -716,8 +749,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -909,6 +954,9 @@
               "application/xml": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -926,6 +974,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1037,7 +1091,7 @@
             }
           },
           "503": {
-            "description": "The server is busy or a newer version arrived during the download. Retry later.",
+            "description": "The server is busy or a newer version arrived during the download. Retry later.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1228,6 +1282,9 @@
               "application/xml": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1245,6 +1302,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1389,6 +1452,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1406,6 +1472,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1527,9 +1599,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -1630,6 +1702,9 @@
               "application/xml": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1639,8 +1714,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1651,7 +1738,7 @@
     "/stream": {
       "get": {
         "operationId": "streamSituations",
-        "summary": "Server-sent events: up to 20,000 live matching public situations, then changes (`event: situation`) and removals (`event: remove`). Polls run 15 s after the preceding read/write cycle. Each connection starts a new replacement view; clients must clear that subscription on every successful open, including reconnects. Last-Event-ID is ignored; event IDs identify records, not replay cursors. No initial-completion marker or durable replay; the cap can truncate large results.",
+        "summary": "Server-sent events: the live matching public situations, then changes (`event: situation`) and removals (`event: remove`). A selection of more than 20,000 situations, or of more than the server's memory for streams, answers 413. One that grows past either later ends with `event: limit` and the reason; nothing is removed for it. Polls run 15 s after the preceding read/write cycle. Each connection starts a new replacement view; clients must clear that subscription on every successful open, including reconnects. Last-Event-ID is ignored; event IDs identify records, not replay cursors. No initial-completion marker or durable replay.",
         "parameters": [
           {
             "name": "bbox",
@@ -1760,6 +1847,12 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "More than 20,000 situations match, or more than the live streams may hold; ask for a smaller bbox, fewer kinds or one source",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
             "content": {
@@ -1767,7 +1860,7 @@
             }
           },
           "503": {
-            "description": "The instance serves as many live streams as it allows; `Retry-After` says when to retry",
+            "description": "The instance serves as many live streams as it allows, or has no memory left for another; `Retry-After` says when to retry. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1815,6 +1908,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -1827,8 +1923,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -1940,9 +2048,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -1991,6 +2099,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2000,8 +2111,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2113,9 +2236,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2137,6 +2260,9 @@
               "application/geo+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2146,8 +2272,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2259,9 +2397,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2283,6 +2421,9 @@
               "application/ld+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2292,8 +2433,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2375,6 +2528,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2387,8 +2543,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2513,9 +2681,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2542,6 +2710,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2551,8 +2722,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2590,6 +2773,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2602,8 +2788,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2742,9 +2940,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -2771,6 +2969,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2780,8 +2981,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2874,6 +3087,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -2883,8 +3099,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -2895,7 +3123,7 @@
     "/observations": {
       "get": {
         "operationId": "getSeries",
-        "summary": "One series over a range: raw readings within the property's raw retention, hourly or daily rollups beyond it (or as `resolution` asks), oldest first, one page. Raw records carry their own immutable historical provenance. Each rollup includes `provenance` (the distinct captured publisher/rights snapshots of its samples) and `lineageComplete`; incomplete or non-public buckets are withheld from public scope. `X-Data-License` lists only licences of returned records/buckets, including stated upstream licences. A series that keeps no history (a lane's or a vehicle class's) answers 400: its reading in effect is at `/observations/latest`.",
+        "summary": "One series over a range: raw readings within the property's raw retention, hourly or daily rollups beyond it (or as `resolution` asks), oldest first, one page. Raw records carry their own immutable historical provenance. Each rollup includes `provenance` (the distinct captured publisher/rights snapshots of its samples) and `lineageComplete`; incomplete or non-public buckets are withheld from public scope. With rollups, `through` is the instant up to which periods are summarised: a later one is not there yet. `X-Data-License` lists only licences of returned records/buckets, including stated upstream licences. A series that keeps no history (a lane's or a vehicle class's) answers 400: its reading in effect is at `/observations/latest`.",
         "parameters": [
           {
             "name": "subject",
@@ -2993,9 +3221,9 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "opaque: the `next` of the previous page, sent back as it was"
+              "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
             },
-            "description": "opaque: the `next` of the previous page, sent back as it was"
+            "description": "opaque: the `next` of the previous page, sent back as it was. A page can be short, or empty, and still have one: the last page is the one without"
           },
           {
             "name": "limit",
@@ -3022,6 +3250,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3034,8 +3265,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3082,6 +3325,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3094,8 +3340,20 @@
           "404": {
             "description": "No such record, series or schema"
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3129,6 +3387,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3183,6 +3447,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -3205,14 +3475,29 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
             "content": {
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3238,6 +3523,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
             "content": {
@@ -3246,6 +3534,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3279,6 +3573,12 @@
           },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3329,6 +3629,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
           }
         }
       }
@@ -3336,7 +3642,7 @@
     "/valhalla/exclusions.json": {
       "get": {
         "operationId": "getValhallaExclusions",
-        "summary": "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. `Cache-Control` lasts until the earliest freshness, expiry, validity end or transition of a served condition, at most 90 s. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The bound closures in effect at `at` inside `bbox` as Valhalla exclusions, with the routing evidence they come from (`routing_evidence`, as `/segments/conditions.json` serves it). Only `exact` and `likely` bindings are read. Valhalla takes few points, so at most 45 are given: each closure gets one before any gets a second, and `omitted_closures` names the conditions left without. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
         "parameters": [
           {
             "name": "bbox",
@@ -3372,6 +3678,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3381,8 +3690,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3419,6 +3740,9 @@
               "application/geo+json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3428,8 +3752,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3461,6 +3797,12 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
             "content": {
@@ -3468,7 +3810,7 @@
             }
           },
           "503": {
-            "description": "The inventory exceeds 250,000 way IDs. No partial list is served.",
+            "description": "The inventory exceeds 250,000 way IDs. No partial list is served.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3506,11 +3848,20 @@
               "text/csv": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
             "content": {
               "application/json": {}
             }
@@ -3522,7 +3873,7 @@
             }
           },
           "503": {
-            "description": "The complete speed CSV exceeds 32 MiB or the router geometry limits. No partial feed is served.",
+            "description": "The complete speed CSV exceeds 32 MiB or the router geometry limits. No partial feed is served.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3560,11 +3911,20 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
           "401": {
             "description": "A bearer token other than the configured operator token (with none configured, a bearer token reads in public scope)",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
             "content": {
               "application/json": {}
             }
@@ -3576,7 +3936,7 @@
             }
           },
           "503": {
-            "description": "The complete profiles JSON exceeds 64 MiB, 65,536 profiles or the router geometry or structure limits. No partial feed is served.",
+            "description": "The complete profiles JSON exceeds 64 MiB, 65,536 profiles or the router geometry or structure limits. No partial feed is served.. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
@@ -3634,6 +3994,9 @@
               "application/json": {}
             }
           },
+          "304": {
+            "description": "What `If-None-Match` names still stands. In public scope every answer here has an `ETag` and has to be asked about before each use"
+          },
           "400": {
             "description": "Invalid request"
           },
@@ -3643,8 +4006,20 @@
               "application/json": {}
             }
           },
+          "413": {
+            "description": "The records matched take more than one answer may hold; ask for a smaller limit, area or selection",
+            "content": {
+              "application/json": {}
+            }
+          },
           "429": {
             "description": "The client's rate limit is spent; `Retry-After` says when to retry",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "503": {
+            "description": "The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }
