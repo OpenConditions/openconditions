@@ -30,6 +30,7 @@ import {
   type RoleState,
   type RunDeps,
   type RunResult,
+  returnToAccepted,
 } from "./run-types.js";
 
 export interface ParseRolesInput {
@@ -195,6 +196,7 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     // The index stands for the publication this decode was to replace; a poll
     // that fails leaves none, so the next one decodes in full again.
     if (deps.roles) delete deps.roles.statusIndex;
+    if (keptRoles) giveUpUnreadable(slot, keptRoles);
     return failParse(err);
   }
   if (deps.roles) delete deps.roles.statusIndex;
@@ -215,6 +217,30 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     if (lists.length > 0) keptRoles.statusIndexWhole = result.withheld === undefined;
   }
   return result;
+}
+
+/** How often a payload that cannot be decoded is tried before the last one that could takes its place. */
+const DECODE_TRIES = 3;
+
+/**
+ * Counts a failed decode against the payloads nobody accepted yet. One that fails
+ * again and again leaves for what its role was accepted with before, so a broken
+ * register does not keep the live states beside it out until its next interval. A
+ * role of changes and its snapshot are only ever right together, and stay.
+ */
+function giveUpUnreadable(slot: SlotDescriptor, roles: RoleState): void {
+  const together = new Set(
+    Object.entries(slot.roles).flatMap(([role, { accumulatesSince }]) =>
+      accumulatesSince === undefined ? [] : [role, accumulatesSince],
+    ),
+  );
+  for (const [role, waiting] of Object.entries(roles.unaccepted)) {
+    const failures = waiting.failures + 1;
+    roles.unaccepted[role] = { ...waiting, failures };
+    if (failures >= DECODE_TRIES && waiting.before !== undefined && !together.has(role)) {
+      returnToAccepted(roles, role);
+    }
+  }
 }
 
 /** Whether the feed is read now as it was when the index was built. */

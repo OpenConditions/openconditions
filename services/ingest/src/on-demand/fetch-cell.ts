@@ -285,11 +285,12 @@ async function claimCell(
       const state = cellState(entry, now);
       if (state === "fresh" && entry?.answer) throw new NotClaimed(entry.answer);
       if (state === "backoff") throw new NotClaimed("failed");
-      if (!(await takeCellTokens(tx, feed, now))) throw new NotClaimed("limited");
+      if (!(await takeCellTokens(tx, feed))) throw new NotClaimed("limited");
       return admitted;
     });
     if ("permit" in admission) return admission;
     const { reason } = admission.refused;
+    if (reason === "paused") return { outcome: "limited" };
     return { outcome: reason === "busy" || reason === "outstanding" ? "busy" : "unavailable" };
   } catch (err) {
     if (!(err instanceof NotClaimed)) throw err;
@@ -330,7 +331,7 @@ function meteredGate(
     if (paid > 0) paid -= 1;
     else if (
       budget.take(1) !== undefined ||
-      !(await takeCellTokens(deps.authority.store, feed, deps.now(), 1))
+      !(await takeCellTokens(deps.authority.store, feed, 1))
     ) {
       throw new QuotaExhausted("the request limit of the source or the read is spent");
     }

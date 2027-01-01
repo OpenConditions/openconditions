@@ -60,6 +60,7 @@ const USAGE = `usage: instance status
        instance preview <change> [--costs]
        instance apply <change> --preview <token> --reason <text>
                       [--code-publisher <name> --code <digest>...]
+                      [--accept-uncertain-cost]
        instance decision <token>
        instance pause <feed>... --reason <text>
        instance resume <feed>... --reason <text>
@@ -165,6 +166,7 @@ const OPTIONS = {
   preview: one,
   "code-publisher": one,
   code: list,
+  "accept-uncertain-cost": flag,
   use: list,
   value: list,
   access: one,
@@ -626,6 +628,7 @@ async function dispatch(call: Invocation): Promise<number> {
           change,
           expected,
           ...(publisher === undefined ? {} : { code: { publisher, digests: values.code ?? [] } }),
+          ...(values["accept-uncertain-cost"] ? { uncertainCost: true as const } : {}),
         }),
       );
     }
@@ -800,7 +803,11 @@ async function revoke({ rest, values, sql, env, deps }: Invocation, instanceId: 
   return 0;
 }
 
-function applyLines({ release }: Preview, token: string, options: readonly string[]): string[] {
+function applyLines(
+  { release, capacity }: Preview,
+  token: string,
+  options: readonly string[],
+): string[] {
   const code = release?.code ?? [];
   const publisher = release?.to.publisher ?? "";
   return [
@@ -818,6 +825,7 @@ function applyLines({ release }: Preview, token: string, options: readonly strin
       ...(code.length > 0
         ? [`--code-publisher ${quoted(publisher)}`, ...code.map(({ digest }) => `--code ${digest}`)]
         : []),
+      ...(capacity?.uncertain.length ? ["--accept-uncertain-cost"] : []),
       '--reason "<why>"',
     ].join(" \\\n    ")}`,
   ];

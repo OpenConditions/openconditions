@@ -75,18 +75,31 @@ test("a download whose poll lost its approval is not kept, and what it cost stil
 
 test("both products share an atomic budget; reservations are not reported as bytes", async () => {
   const stores = [0, 1].map(() => jmaDownloadStore(db.sql, permit));
-  await stores[0]!.reserve("shared", "2026-11-07", JMA_DAILY_BYTES - 10);
-  const results = await Promise.allSettled(
-    stores.map((store) => store.reserve("shared", "2026-11-07", 10)),
-  );
+  await stores[0]!.reserve("shared", at, JMA_DAILY_BYTES - 10);
+  const results = await Promise.allSettled(stores.map((store) => store.reserve("shared", at, 10)));
   await Promise.all(stores.map((store) => store.release()));
   expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
   expect(await budget("shared")).toEqual({ used: 0, reserved: JMA_DAILY_BYTES });
 });
 
+test("the budget is of the database's day, and a clock that is set back finds it spent", async () => {
+  const store = jmaDownloadStore(db.sql, permit);
+  const today = await store.reserve("stepped", at, JMA_DAILY_BYTES);
+  const [now] = await db.sql<{ day: string }[]>`
+    SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date::text AS day`;
+  expect(today).toBe(now?.day);
+  // The clock ran ahead by years for a while, and every day it showed left a receipt.
+  await db.sql`
+    INSERT INTO conditions.jma_budget (egress, day, used)
+    SELECT 'stepped', (clock_timestamp() AT TIME ZONE 'UTC')::date + 1000 + n, 1
+      FROM generate_series(1, 3) AS n`;
+  await expect(store.reserve("stepped", at, 1)).rejects.toThrow("daily budget unavailable");
+  await store.release();
+});
+
 test("an exhausted budget sends nothing", async () => {
   const store = jmaDownloadStore(db.sql, permit);
-  await store.reserve("spent", "2026-11-07", JMA_DAILY_BYTES - 7_999_999);
+  await store.reserve("spent", at, JMA_DAILY_BYTES - 7_999_999);
   await store.release();
   const fetch = vi.fn<typeof globalThis.fetch>();
   await expect(jmaRead(port("spent", fetch), "report", message)).rejects.toThrow(

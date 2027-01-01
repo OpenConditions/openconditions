@@ -82,6 +82,29 @@ it("gives out of a result what the contract describes, and nothing else it may h
   });
 });
 
+it("passes explicit cost acceptance to apply and reports which costs were accepted", async () => {
+  const uncertainCost = ["No measurement for this feed"];
+  const call = serve({
+    made: async () => undefined,
+    apply: async (request: { uncertainCost?: true }) => ({
+      ...decision,
+      action: "apply",
+      result: request.uncertainCost ? { uncertainCost } : {},
+    }),
+  });
+  const payload = {
+    ...who,
+    expected: { digest: DIGEST, revision: 1 },
+    change: { feeds: { "fr-irve-charging": {} } },
+  };
+  const first = await call("POST", "/apply", payload);
+  expect(first.statusCode, first.body).toBe(200);
+  expect(first.json().result).not.toHaveProperty("uncertainCost");
+  const accepted = await call("POST", "/apply", { ...payload, uncertainCost: true });
+  expect(accepted.statusCode, accepted.body).toBe(200);
+  expect(accepted.json().result).toMatchObject({ uncertainCost });
+});
+
 it("answers with no result that is not what the contract says", async () => {
   const call = serve({ decisions: async () => [{ ...decision, outcome: "a-secret-4711" }] });
   const answer = await call("GET", "/decisions");

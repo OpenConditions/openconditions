@@ -53,4 +53,10 @@ export interface CatalogFeed extends FeedDefinition {
   selectionState?: "approved" | "discovered";
   /** The outputs of its slot this instance keeps, as its operator selected them; absent, all. */
   outputs?: readonly string[];
+  /**
+   * False where the operator keeps no raw file of it. That is the archive alone: what
+   * a poll remembers to ask each endpoint no sooner than its interval, and to read
+   * its answers together, is not meant. `rawRetention: "none"` forbids that as well.
+   */
+  keepsRawFiles?: false;
 }

@@ -27,7 +27,7 @@ vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
 }));
 
 const GB = 1e9;
-let rooms: Partial<Record<Place, Room>>;
+let rooms: Partial<Record<Place, Room | null>>;
 let clock: number;
 let guard: StorageGuard;
 const database = (free: number) => {
@@ -88,15 +88,61 @@ describe("what stops for want of room", () => {
     await guard.look();
     expect(guard.holds("capture")).toBeUndefined();
     await database(9);
-    const blind = vi.spyOn(console, "warn").mockImplementation(() => {});
-    rooms = Object.defineProperty({}, "database", {
-      get: () => {
-        throw new Error("the database is away");
-      },
-    });
+    rooms = { database: null };
+    clock = 200_000;
     await guard.look();
-    expect(guard.holds("readings")).toBeDefined();
-    blind.mockRestore();
+    expect(guard.holds("readings")).toBe(
+      "held: nobody could look at the room of the database for a while",
+    );
+    // No limit is declared any more.
+    rooms = {};
+    await guard.look();
+    expect(guard.holds("readings")).toBeUndefined();
+  });
+
+  it("is what can wait once nobody could look for a while, however much room there was", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await database(500);
+    const stopped = () =>
+      (["capture", "export", "rebuild", "demand", "readings", "events"] as const).filter(
+        (work) => guard.holds(work) !== undefined,
+      );
+    for (const fails of [
+      // The place answers nothing, or the whole look does not come back.
+      async () => {
+        rooms = { database: null };
+        await guard.look();
+      },
+      async () => {
+        rooms = { database: null };
+        rooms = Object.defineProperty({}, "database", {
+          get: () => {
+            throw new Error("away");
+          },
+        });
+        await guard.look();
+      },
+    ]) {
+      await database(500);
+      const seen = clock;
+      clock = seen + 89_000;
+      await fails();
+      expect(stopped()).toEqual([]);
+      clock = seen + 91_000;
+      await fails();
+      expect(stopped()).toEqual(["capture", "export", "rebuild", "demand"]);
+      expect(guard.pressure("database")).toBe("tight");
+      // A large write is not begun on what was seen long ago either.
+      await expect(guard.admit("events", "database", 1)).rejects.toThrow("nobody could look");
+      await expect(guard.admit("events")).resolves.toBeUndefined();
+      await database(500);
+      expect(stopped()).toEqual([]);
+    }
+    // One that could never be looked at is not taken to be empty.
+    rooms = { raw: null };
+    await guard.look();
+    expect(guard.holds("capture")).toBeDefined();
+    warn.mockRestore();
   });
 
   it("is checked anew before a decode, and a large one has to fit beside the reserve", async () => {
@@ -175,10 +221,7 @@ describe("a feed without room", () => {
     expect(text).toMatch(/feed_poll_total\{[^}]*outcome="held"[^}]*\} 2/);
     expect(text).toContain('openconditions_storage_pressure{place="database"} 2');
 
-    const eased = vi.fn();
-    guard.onEased(eased);
     await database(40);
-    expect(eased).toHaveBeenCalledTimes(1);
     await job.trigger();
     expect(runSource).toHaveBeenCalledTimes(1);
     expect(job.waitsForRoom).toBe(false);
@@ -213,6 +256,27 @@ describe("a feed without room", () => {
   });
 });
 
+describe("whoever waits for room", () => {
+  const MB = 1e6;
+  const database = (free: number) => {
+    rooms = { database: { free: free * MB, reserve: 1000 * MB } };
+    return guard.look();
+  };
+
+  it("is told at every look, and not only when a pressure changes", async () => {
+    await database(2200);
+    const told: (string | undefined)[] = [];
+    const stop = guard.onLook(() => void told.push(guard.lacks("database", 1500 * MB)));
+    await database(2400);
+    await database(2900);
+    expect(guard.pressure("database")).toBe("none");
+    expect(told).toEqual([expect.stringMatching(/^held/), undefined]);
+    stop();
+    await database(3000);
+    expect(told).toHaveLength(2);
+  });
+});
+
 describe("the room that is read", () => {
   it("is the database's against its declared size, and a volume's own before its folder is made", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oc-room-"));
@@ -227,6 +291,14 @@ describe("the room that is read", () => {
       expect(undeclared.database).toBeUndefined();
       expect(undeclared.raw?.free).toBeGreaterThan(0);
       expect(undeclared).not.toHaveProperty("archive");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const away = (async () => {
+        throw new Error("away");
+      }) as never;
+      const unread = await roomReader(away, () => ({ databaseBytes: 1000 }), { raw: dir })();
+      expect(unread.database).toBeNull();
+      expect(unread.raw?.free).toBeGreaterThan(0);
+      warn.mockRestore();
     } finally {
       await rm(dir, { recursive: true });
     }

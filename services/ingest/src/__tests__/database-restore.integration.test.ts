@@ -87,8 +87,8 @@ describe("a database that was restored from a backup", () => {
   it("counts every budget of before as spent, whatever the backup says of it", async () => {
     await t.approve(IRVE, MINETUR);
     await t.sql`
-      INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, day, day_count)
-      SELECT source_id, 50, now() - interval '1 day', current_date - 1, 1
+      INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, days)
+      SELECT source_id, 50, now() - interval '1 day', jsonb_build_object((current_date - 1)::text, 1)
         FROM conditions.source_approval ON CONFLICT DO NOTHING`;
     const restored = await backup();
     await start(restored.ctx);

@@ -1,4 +1,5 @@
 import {
+  coreLog,
   type InstanceRecovery,
   type RecoveryOrigin,
   recordErasure,
@@ -11,12 +12,23 @@ import {
   PUN_BUDGET,
   PUN_HOST,
 } from "@openconditions/ingest-framework";
-import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
+import {
+  advanceInstanceRevision,
+  lockInstanceRevision,
+  StaleRevisionError,
+} from "@openconditions/storage";
 import type postgres from "postgres";
 import { planAcquisition } from "../acquisition/plan.js";
 import { policiesOf } from "../acquisition/stored.js";
+import { knownCommit } from "../authority/known-commit.js";
 import { factsOf, slotOf } from "../domains.js";
-import { type Basis, type InstanceContext, readBasis, selectUnder } from "../instance/basis.js";
+import {
+  type Basis,
+  type InstanceContext,
+  type ReleaseView,
+  readBasis,
+  selectUnder,
+} from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { prepare } from "../instance/preview.js";
@@ -70,12 +82,13 @@ async function holdUncertain(
       accessMode === "on_demand" && (perMinute ?? perDay) !== undefined,
   );
   await tx`
-    INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, day, day_count)
-    SELECT f.id, 0, now(), (now() AT TIME ZONE 'UTC')::date, f.used
+    INSERT INTO conditions.on_demand_quota AS q (source_id, tokens, refilled_at, days)
+    SELECT f.id, 0, now(),
+           jsonb_build_object(to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD'), f.used)
       FROM unnest(${limited.map(({ id }) => id)}::text[],
                   ${limited.map(({ requestLimits }) => requestLimits?.perDay ?? 0)}::int[]) AS f (id, used)
     ON CONFLICT (source_id) DO UPDATE SET tokens = 0, refilled_at = excluded.refilled_at,
-      day = excluded.day, day_count = excluded.day_count`;
+      days = q.days || excluded.days`;
   if (feeds.some((feed) => factsOf(feed).delivery === "generation")) {
     await tx`
       INSERT INTO conditions.provider_account (key, opened_at, requests, bytes)
@@ -122,7 +135,7 @@ export async function repeatErasures(
       "name each record by its full id, as oc:situation:<instance>:<local id>",
     );
   }
-  return sql.begin(async (tx) => {
+  return knownCommit(sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const now = new Date().toISOString();
     for (const id of ids) await recordErasure(tx, id, now);
@@ -136,7 +149,7 @@ export async function repeatErasures(
       review: { records: ids.length },
       result: {},
     });
-  }) as Promise<Decision>;
+  });
 }
 
 /** What an operator confirms when a restored instance goes on: nobody but them can know either. */
@@ -180,7 +193,7 @@ export async function resumeInstance(
   }
   const { feeds } = held.installed.catalog;
   const approved = feeds.filter(({ id }) => held.stored.approvals.get(id)?.review != null);
-  const decision = (await ctx.sql.begin(async (tx) => {
+  const decision = await knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     if (!(await releaseHold(tx))) throw new InvalidChange("it was resumed already");
     await holdUncertain(tx, feeds, ctx.env);
@@ -193,12 +206,30 @@ export async function resumeInstance(
       review: { previousStopped, restrictionsCurrent },
       result: { feeds: approved.map(({ id }) => id).sort() },
     });
-  })) as Decision;
-  // Only now the approvals: should this process end before, the next start of the primary does it.
-  const basis = await readBasis(ctx);
-  const installed = basis.installed ?? held.installed;
-  await commitChange(ctx, basis, prepare(ctx, basis, {}, installed), installed, {}, "start", who);
+  });
+  // Only now the approvals. It is resumed whatever becomes of this: should it fail, or this
+  // process end before, the next start of the primary does it.
+  try {
+    await letFeedsGoOn(ctx, held.installed, who);
+  } catch (err) {
+    coreLog.error("[instance] resumed, and its feeds wait for the next start of ingest:", err);
+  }
   return decision;
+}
+
+/** Takes the hold off the approvals, over whatever was decided on the way. */
+async function letFeedsGoOn(ctx: InstanceContext, before: ReleaseView, who: Actor): Promise<void> {
+  for (;;) {
+    const basis = await readBasis(ctx);
+    const installed = basis.installed ?? before;
+    try {
+      const prepared = prepare(ctx, basis, {}, installed);
+      await commitChange(ctx, basis, prepared, installed, {}, "start", who);
+      return;
+    } catch (err) {
+      if (!(err instanceof StaleRevisionError)) throw err;
+    }
+  }
 }
 
 /** How one product of a restored instance stands. */

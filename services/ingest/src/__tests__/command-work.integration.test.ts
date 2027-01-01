@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SecretsKey } from "@openconditions/core/server";
+import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
 import { syncSources } from "@openconditions/storage";
 import {
   createTestDatabase,
@@ -19,11 +19,13 @@ import { repoFeed } from "./helpers/catalog.js";
 
 const ROOT = join(import.meta.dirname, "../../../..");
 const feed = repoFeed("fr-irve-charging");
+const INSTANCE = "test.example.org";
 const URL_ASKED = "https://93.184.216.34/file";
 let db: TestDatabase;
 
 beforeAll(async () => {
   db = await createTestDatabase();
+  await sealInstanceId(db.sql, INSTANCE);
 });
 afterAll(() => db?.close());
 beforeEach(async () => {
@@ -45,6 +47,7 @@ describe("an operator's command", () => {
     });
     const answer = await commandWork(
       db.sql,
+      INSTANCE,
       "test",
       transport,
     )(feed, async ({ fetch }) => (await fetch(URL_ASKED)).text());
@@ -74,7 +77,7 @@ describe("an operator's command", () => {
     const poll = () =>
       admitWork(authority, { feed, purpose: "poll", at: new Date().toISOString() });
     const transport = vi.fn(async () => new Response("ok"));
-    const work = commandWork(db.sql, "test", transport);
+    const work = commandWork(db.sql, INSTANCE, "test", transport);
 
     await work(feed, async () => {
       expect(await poll()).toEqual({ refused: { reason: "busy" } });
@@ -93,7 +96,13 @@ describe("an operator's command", () => {
       [variable]: "s3cret",
     };
     const held = () =>
-      commandWork(db.sql, "test", vi.fn(), env)(keyed, ({ credentials }) => credentials());
+      commandWork(
+        db.sql,
+        INSTANCE,
+        "test",
+        vi.fn(),
+        env,
+      )(keyed, ({ credentials }) => credentials());
     expect(await held()).toEqual({ "gb-plug-charging.api_key": "s3cret" });
     const context = {
       instanceId: "test.example.org",
@@ -111,7 +120,7 @@ describe("an operator's command", () => {
     await db.sql`
       INSERT INTO conditions.importer_withdrawal (digest, reason, withdrawn_at)
       VALUES (${digest}, 'a mistake', now())`;
-    await commandWork(db.sql, "test", vi.fn())(feed, async () => "done");
+    await commandWork(db.sql, INSTANCE, "test", vi.fn())(feed, async () => "done");
     expect([...(refuse.mock.calls[0]?.[0] ?? [])]).toEqual([digest]);
   });
 
@@ -121,13 +130,13 @@ describe("an operator's command", () => {
       UPDATE conditions.source
          SET effective_policy = jsonb_set(effective_policy, '{denied}', '["display"]')`;
     const transport = vi.fn(async () => new Response("ok"));
-    const work = commandWork(db.sql, "test", transport);
+    const work = commandWork(db.sql, INSTANCE, "test", transport);
     await expect(work(feed, ({ fetch }) => fetch(URL_ASKED))).rejects.toThrow(JobRefused);
     expect(transport).not.toHaveBeenCalled();
   });
 
   it("closes the attempt as failed and gives the role up when it throws", async () => {
-    const work = commandWork(db.sql, "test", vi.fn());
+    const work = commandWork(db.sql, INSTANCE, "test", vi.fn());
     await expect(work(feed, () => Promise.reject(new Error("no file")))).rejects.toThrow("no file");
     expect(await db.sql`SELECT outcome, error FROM conditions.source_poll_attempt`).toEqual([
       { outcome: "failed", error: "no file" },

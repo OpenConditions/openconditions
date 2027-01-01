@@ -70,6 +70,24 @@ const files = async (dir: string) =>
 const pendingRoles = (pending: readonly { role: string }[]) => pending.map((p) => p.role);
 
 describe("a purge of raw files", () => {
+  it("reopens every volume for erasure even if its raw archive was already cleared", async () => {
+    await sql`UPDATE conditions.source SET raw_retention = 'unarchived' WHERE id = ${SOURCE}`;
+    onTestFinished(async () => {
+      await sql`UPDATE conditions.source SET raw_retention = DEFAULT WHERE id = ${SOURCE}`;
+    });
+    await mkdir(join(heavy, "acquisition"));
+    const cache = join(heavy, "acquisition", `${SOURCE}.cache`);
+    await writeFile(cache, "accepted working data");
+    await purge(primary, "primary");
+    expect((await purge(heavy, "heavy")).pending).toEqual([]);
+    expect(existsSync(cache)).toBe(true);
+
+    await eraseRecord(sql, ERASED, { registry, instanceId: "test.local", now: at.toISOString() });
+    expect(pendingRoles((await purge(primary, "primary")).pending)).toEqual(["heavy"]);
+    expect((await purge(heavy, "heavy")).pending).toEqual([]);
+    expect(existsSync(cache)).toBe(false);
+  });
+
   it("covers a stopped volume and staged files that no index names", async () => {
     await mkdir(join(primary, "acquisition"));
     await writeFile(join(primary, "acquisition", `${SOURCE}.cache.4711.tmp`), "half a cache");

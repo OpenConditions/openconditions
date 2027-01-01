@@ -211,6 +211,7 @@ export async function runSession(
           payloadHashes: evidence.payloadHashes,
         },
         statesComplete: true,
+        states: { confirmed: evidence.networkValidated, standIn: false },
         offersLeftOut: false,
         // A record left out would be missing from every later poll too: the state counts it as told.
         atomicCandidate: true,

@@ -92,6 +92,8 @@ class LanePool {
   readonly #children = new Set<ImporterChild>();
   /** Children running or being started. */
   #live = 0;
+  /** Children that were told to end and may still hold their memory. */
+  readonly #ending = new Set<Promise<void>>();
   readonly #places: Places;
   #closed = false;
   /** Throws for an artifact that may not run any more. */
@@ -136,6 +138,23 @@ class LanePool {
     for (const child of this.#children) if (gone(child.artifact)) void child.kill();
   }
 
+  /** Starts an artifact of its own for a look at it, and ends it again. */
+  async try<T>(artifact: InstalledArtifact, look: (child: ImporterChild) => T): Promise<T> {
+    this.#admit(artifact);
+    const release = await this.#places.take({ interactive: true });
+    try {
+      const child = await this.#start(artifact);
+      this.#live--;
+      try {
+        return look(child);
+      } finally {
+        await this.#end(child);
+      }
+    } finally {
+      release();
+    }
+  }
+
   async close(): Promise<void> {
     this.#closed = true;
     this.#places.close(closedError());
@@ -159,17 +178,23 @@ class LanePool {
       this.#idle = this.#idle.filter((entry) => entry !== warm);
       return warm.child;
     }
-    const gone: Promise<void>[] = [];
+    return this.#start(artifact);
+  }
+
+  /** A new child, in place of the longest idle one where there are as many as may be. */
+  async #start(artifact: InstalledArtifact): Promise<ImporterChild> {
     while (this.#live >= this.#size.children) {
       const oldest = this.#idle[0];
       if (oldest === undefined) break;
-      gone.push(this.#drop(oldest));
+      void this.#drop(oldest);
     }
     this.#live++;
     try {
-      // The memory of the ones it replaces is free before a new one takes its own.
-      await Promise.all([...gone, ...stale.map(({ child }) => child.kill())]);
+      // The memory of those that leave is free before a new one takes its own.
+      await Promise.all(this.#ending);
+      this.#admit(artifact);
       await verifyArtifact(artifact);
+      this.#admit(artifact);
       const child = await ImporterChild.start(artifact, {
         heapMb: this.#size.heapMb,
         log: (line) => coreLog.warn(`[importer] ${artifact.family}: ${line}`),
@@ -214,14 +239,21 @@ class LanePool {
 
   async #end(child: ImporterChild): Promise<void> {
     this.#children.delete(child);
-    await child.kill();
+    const ended = child.kill();
+    this.#ending.add(ended);
+    try {
+      await ended;
+    } finally {
+      this.#ending.delete(ended);
+    }
   }
 }
 
 /**
  * Runs readers from `artifacts` in three lanes: small jobs a few at a time, one
  * place among them kept for reads, a large one alone, and a stream's child, which
- * keeps the tables it joins against. Of the work itself, whatever lane it
+ * keeps the tables it joins against, or takes turns with large ones where there is
+ * memory for one of them only ({@link laneLayout}). Of the work itself, whatever lane it
  * decodes in, one large piece and a few smaller ones are under way at a time,
  * each for as long as its {@link WorkTurn} lasts. Every child has a heap of its
  * own, so one that outgrows it ends alone. The bytes of an artifact are checked
@@ -247,23 +279,25 @@ export function createImporterRunner(opts: {
       `the importer ${artifact.family} ${artifact.digest.slice(0, 12)} was withdrawn by its publisher`,
     );
   };
+  // Lanes of the same size object are one: their work takes turns with the same children.
+  const pools = new Map<LaneSize, LanePool>();
+  const poolOf = (lane: Lane): LanePool => {
+    const size = layout[lane];
+    const pool = pools.get(size) ?? new LanePool(size, idleMs, admit);
+    pools.set(size, pool);
+    return pool;
+  };
   const lanes: Readonly<Record<Lane, LanePool>> = {
-    small: new LanePool(layout.small, idleMs, admit),
-    large: new LanePool(layout.large, idleMs, admit),
-    stream: new LanePool(layout.stream, idleMs, admit),
+    small: poolOf("small"),
+    large: poolOf("large"),
+    stream: poolOf("stream"),
   };
   const turns = new Turns();
-  const log = (family: string) => (line: string) => coreLog.warn(`[importer] ${family}: ${line}`);
   /** The native artifacts that ran contained here, by digest. */
   const contained = new Set<string>();
-  const probe = async (artifact: InstalledArtifact) => {
-    admit(artifact);
-    await verifyArtifact(artifact);
-    const heapMb = layout.small.heapMb;
-    const child = await ImporterChild.start(artifact, { heapMb, log: log(artifact.family) });
-    await child.kill();
-    return { served: child.served, auxiliary: child.auxiliary };
-  };
+  // One of the small children like any other, so a trial takes no memory beside theirs.
+  const probe = (artifact: InstalledArtifact) =>
+    lanes.small.try(artifact, ({ served, auxiliary }) => ({ served, auxiliary }));
   /** Learns whether an artifact can be held here: a native one is started once, to ask this kernel. */
   const activate = async (artifact: InstalledArtifact) => {
     const unfit = artifact.target === "node" ? nodeUnfit() : undefined;
@@ -285,7 +319,7 @@ export function createImporterRunner(opts: {
     refuse: (digests) => {
       const before = refused.size;
       for (const digest of digests) refused.add(digest);
-      if (refused.size > before) for (const lane of Object.values(lanes)) lane.end(isRefused);
+      if (refused.size > before) for (const pool of pools.values()) pool.end(isRefused);
     },
     run: async (artifact, { invoke, bodies, classes, signal, interactive, ...job }) => {
       const lane = laneOf(job.lane, job.bytes, layout);
@@ -318,7 +352,8 @@ export function createImporterRunner(opts: {
     },
     children: () => {
       const of = (lane: Lane) =>
-        [...lanes[lane].children]
+        // Of lanes that share their children, the first says which there are.
+        [...(lane === "stream" && lanes.stream === lanes.large ? [] : lanes[lane].children)]
           .filter((child) => child.alive)
           .map((child) => ({
             family: child.artifact.family,
@@ -328,7 +363,7 @@ export function createImporterRunner(opts: {
     },
     async close() {
       turns.close(closedError());
-      await Promise.all([lanes.small.close(), lanes.large.close(), lanes.stream.close()]);
+      await Promise.all([...pools.values()].map((pool) => pool.close()));
     },
   };
   return runner;

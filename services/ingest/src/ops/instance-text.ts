@@ -397,8 +397,9 @@ export function statusLines(status: InstanceStatus): string[] {
       ),
     ]),
     "",
-    ...status.feeds.map(({ id, role, approved, adoption, blocked, running, waiting }) => {
-      const state = blocked ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
+    ...status.feeds.map(({ id, role, approved, adoption, blocked, unused, running, waiting }) => {
+      const stands = blocked && (unused === undefined ? blocked : `${blocked}: ${unused}`);
+      const state = stands ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";

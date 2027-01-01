@@ -163,8 +163,11 @@ export async function testInstance(
     publisher,
     placed,
     operations,
-    /** Previews a change and applies exactly that, its code approved unless told otherwise. */
-    async apply(change: Change, options: { code?: "approved" | "none" } = {}) {
+    /** Previews a change and applies exactly that, its code and cost accepted unless told otherwise. */
+    async apply(
+      change: Change,
+      options: { code?: "approved" | "none"; cost?: "accepted" | "none" } = {},
+    ) {
       const preview = await operations.preview(change);
       const { code = [], to } = preview.release ?? {};
       return operations.apply({
@@ -173,6 +176,9 @@ export async function testInstance(
         expected: preview,
         ...(code.length > 0 && options.code !== "none"
           ? { code: { publisher: to?.publisher ?? "", digests: code.map(({ digest }) => digest) } }
+          : {}),
+        ...(preview.capacity?.uncertain.length && options.cost !== "none"
+          ? { uncertainCost: true as const }
           : {}),
       });
     },

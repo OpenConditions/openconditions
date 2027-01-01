@@ -17,6 +17,7 @@ export function requestDefinition(feed: CatalogFeed): Record<string, unknown> {
     permissions: _permissions,
     restricted: _restricted,
     outputs: _outputs,
+    keepsRawFiles: _rawFiles,
     endpoints,
     ...rest
   } = feed;

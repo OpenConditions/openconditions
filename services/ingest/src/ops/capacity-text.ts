@@ -84,7 +84,7 @@ function feedLines(feed: FeedCost): string[] {
 
 /** The cost of a selection: its totals, its feeds when they are asked for, and what may not fit. */
 export function capacityLines(capacity: CapacityPreview, options: { feeds: boolean }): string[] {
-  const { totals, memory, feeds, limits, databaseBytes, warnings } = capacity;
+  const { totals, memory, feeds, limits, databaseBytes, warnings, uncertain } = capacity;
   if (feeds.length === 0) return [];
   const of = (limit: number | undefined) =>
     limit === undefined ? "; no limit declared" : `; limit ${bytes(limit)}`;
@@ -107,6 +107,9 @@ export function capacityLines(capacity: CapacityPreview, options: { feeds: boole
     ...(options.feeds ? ["", ...feeds.flatMap((feed) => [...feedLines(feed), ""])] : []),
     ...(warnings.length > 0
       ? ["Worth knowing:", ...warnings.map(({ message }) => `  - ${message}`)]
+      : []),
+    ...(uncertain.length > 0
+      ? ["To accept, or to try with less first:", ...uncertain.map((message) => `  - ${message}`)]
       : []),
   ];
 }

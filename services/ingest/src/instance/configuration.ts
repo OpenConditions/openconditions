@@ -336,6 +336,19 @@ export function outputsKept(
   return kept.length === offered.length ? undefined : kept;
 }
 
+/**
+ * A feed of which nothing may be kept between two polls, with all its data
+ * endpoints at the longest of their intervals. Each poll then has to ask for all of
+ * them, and none is asked sooner than its publisher allows.
+ */
+export function atOneInterval(feed: CatalogFeed): CatalogFeed {
+  if (feed.rawRetention !== "none") return feed;
+  const asked = Object.entries(feed.endpoints).filter(([, { decoder }]) => decoder === undefined);
+  const cadenceSec = Math.max(feed.cadenceSec, ...asked.map(([, endpoint]) => endpoint.cadenceSec));
+  const all = asked.map(([role, endpoint]) => [role, { ...endpoint, cadenceSec }]);
+  return { ...feed, cadenceSec, endpoints: { ...feed.endpoints, ...Object.fromEntries(all) } };
+}
+
 /** A feed as it is read here: the catalogue's definition with what the operator set for it. */
 export function withSettings(feed: CatalogFeed, settings: FeedSettings): CatalogFeed {
   const { cadence, options } = settings;
@@ -354,7 +367,7 @@ export function withSettings(feed: CatalogFeed, settings: FeedSettings): Catalog
     ...(options.perMinute === undefined
       ? {}
       : { requestLimits: { ...feed.requestLimits, perMinute: options.perMinute } }),
-    ...(options.keepRaw === false ? { rawRetention: "none" as const } : {}),
+    ...(options.keepRaw === false ? { keepsRawFiles: false as const } : {}),
     ...(outputs === undefined ? {} : { outputs }),
   };
 }

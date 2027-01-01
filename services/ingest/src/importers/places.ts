@@ -14,9 +14,13 @@ interface Waiting {
   fail: (reason: Error) => void;
 }
 
+/** So many readers go before work nobody waits for, and then one piece of that has its turn. */
+const READERS_IN_A_ROW = 4;
+
 /**
  * A bounded number of places. Whoever waits for an answer is served first, in
- * the order asked; the others by group, the one served longest ago first, and in
+ * the order asked, and after a few of them one of the others, so that reads
+ * without end hold no poll up for good. The others are served by group, the one served longest ago first, and in
  * the order asked within one: a registry whose fifty feeds fall due at once has
  * one turn before everybody else's next, not fifty. The reserved places are
  * never given to work nobody waits for, so a read does not stand behind polls.
@@ -29,6 +33,8 @@ export class Places {
   #background = 0;
   readonly #waiting: Waiting[] = [];
   #served = 0;
+  /** The readers served one after the other while other work could have had the place. */
+  #readers = 0;
   /** When each group last had a place, by the count of those given. */
   readonly #last = new Map<string, number>();
   #closed: Error | undefined;
@@ -74,6 +80,9 @@ export class Places {
   }
 
   #give({ interactive, group }: Pick<Waiting, "interactive" | "group">): void {
+    const passed = interactive && this.#free(false) && this.#waiting.some((w) => !w.interactive);
+    if (!interactive) this.#readers = 0;
+    else if (passed) this.#readers += 1;
     this.#count(interactive, 1);
     // A read costs its registry's polls no turn of theirs.
     if (!interactive) this.#last.set(group, ++this.#served);
@@ -82,12 +91,15 @@ export class Places {
   /** Whose turn is next: undefined when nobody waits. */
   #first(): Waiting | undefined {
     const reader = this.#waiting.find(({ interactive }) => interactive);
-    if (reader !== undefined) return reader;
     const last = ({ group }: Waiting) => this.#last.get(group) ?? 0;
-    return this.#waiting.reduce<Waiting | undefined>(
-      (best, other) => (best === undefined || last(other) < last(best) ? other : best),
-      undefined,
-    );
+    const work = this.#waiting
+      .filter(({ interactive }) => !interactive)
+      .reduce<Waiting | undefined>(
+        (best, other) => (best === undefined || last(other) < last(best) ? other : best),
+        undefined,
+      );
+    const due = work !== undefined && this.#readers >= READERS_IN_A_ROW && this.#free(false);
+    return due ? work : (reader ?? work);
   }
 
   /** Hands the free places straight on, so nobody new gets in between. */

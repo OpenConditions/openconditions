@@ -2,6 +2,7 @@ import { type SourceExit, withheldExits, withheldFrom } from "@openconditions/co
 import { OPERATOR_ERASURE } from "@openconditions/core/server";
 import type { PolicyTransition, StandingPolicy } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { endManualWork } from "./attempt-authority.js";
 import type { Sql } from "./bulk.js";
 
 /** A source's policy in force and when what it allows last changed. */
@@ -86,8 +87,9 @@ export async function applySourcePolicies(
       return { id, policy: stored, reason, changed, copies };
     })
     .sort((a, b) => (a.id < b.id ? -1 : 1));
-  const before = await tx<{ id: string; withheld: SourceExit[] }[]>`
-    SELECT id, withheld FROM conditions.source
+  const before = await tx<{ id: string; withheld: SourceExit[]; denied: string[] }[]>`
+    SELECT id, withheld, COALESCE(effective_policy -> 'denied', '[]') AS denied
+      FROM conditions.source
      WHERE id = ANY(${rows.map((r) => r.id)}::text[]) ORDER BY id FOR UPDATE`;
   await tx`
     UPDATE conditions.source s SET
@@ -104,11 +106,22 @@ export async function applySourcePolicies(
   if ([...transitions].some(([id, step]) => step.tightened && copied.has(id))) {
     await tx`DELETE FROM conditions.archive_file`;
   }
+  // What an operator runs on a source has no approval that could end with the use.
+  const restricted = before.filter(({ id, denied }) => {
+    const step = transitions.get(id);
+    return step?.tightened || step?.policy.denied.some((use) => !denied.includes(use));
+  });
+  if (restricted.length > 0) {
+    await endManualWork(
+      tx,
+      restricted.map(({ id }) => id),
+    );
+  }
   await requestRawPurges(tx);
 }
 
-/** A source whose raw files may not be kept, by its policy or by its definition. */
-export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention = 'none')`;
+/** A source of whose documents nothing may be kept, by its policy or by its definition. */
+export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention IS NOT DISTINCT FROM 'none')`;
 
 /**
  * A source of which no raw file is kept: one that may have none, and one of
@@ -118,9 +131,12 @@ export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention =
 export const RAW_UNKEPT = `(${RAW_FORBIDDEN} OR EXISTS (
   SELECT 1 FROM conditions.federation_tombstone e WHERE ${OPERATOR_ERASURE("e")} AND e.namespace = s.id))`;
 
+/** With archives off, only the working cache can remain, and only while permitted. */
+export const RAW_UNARCHIVED = `(${RAW_UNKEPT} OR s.raw_retention IS NOT DISTINCT FROM 'unarchived')`;
+
 /**
  * Asks every process role that ever ran to remove what its volume holds of each
- * source of which no raw file is kept ({@link RAW_UNKEPT}) and that was ever
+ * source of which no raw file is kept ({@link RAW_UNARCHIVED}) and that was ever
  * worked for here, whether or not the index names a file of it: an interrupted
  * write leaves one it does not. It withdraws the request of a source that may
  * keep them again, and opens one anew that was settled before something was
@@ -137,26 +153,32 @@ export const RAW_UNKEPT = `(${RAW_FORBIDDEN} OR EXISTS (
 export async function requestRawPurges(tx: postgres.TransactionSql): Promise<void> {
   await tx`
     DELETE FROM conditions.raw_purge p USING conditions.source s
-     WHERE s.id = p.source_id AND NOT ${tx.unsafe(RAW_UNKEPT)}`;
+     WHERE s.id = p.source_id AND NOT ${tx.unsafe(RAW_UNARCHIVED)}`;
   await tx`
     UPDATE conditions.raw_purge p SET requested_at = now(), completed_at = NULL
      WHERE p.completed_at IS NOT NULL AND EXISTS (
        SELECT 1 FROM conditions.raw_payload h
         WHERE h.source_id = p.source_id AND h.evicted_at IS NULL AND h.last_seen_at > p.completed_at)`;
-  const requested = await tx<{ source_id: string }[]>`
-    INSERT INTO conditions.raw_purge (source_id, role)
-    SELECT s.id, r.role FROM conditions.source s
+  // An archive-only purge leaves the polling cache intact. An erasure or a
+  // retention denial must reopen that request even on a stopped volume.
+  const requested = await tx<{ source_id: string; include_cache: boolean }[]>`
+    INSERT INTO conditions.raw_purge AS p (source_id, role, include_cache)
+    SELECT s.id, r.role, ${tx.unsafe(RAW_UNKEPT)} FROM conditions.source s
      CROSS JOIN (SELECT 'primary' AS role UNION SELECT role FROM conditions.ingest_role_lease
                   WHERE role <> 'operator') r
-     WHERE ${tx.unsafe(RAW_UNKEPT)}
+     WHERE ${tx.unsafe(RAW_UNARCHIVED)}
        AND (EXISTS (SELECT 1 FROM conditions.raw_payload h WHERE h.source_id = s.id)
          OR EXISTS (SELECT 1 FROM conditions.source_status t WHERE t.source = s.id)
          OR EXISTS (SELECT 1 FROM conditions.source_poll_attempt a WHERE a.source = s.id)
          OR EXISTS (SELECT 1 FROM conditions.source_approval a WHERE a.source_id = s.id))
      ORDER BY s.id, r.role
-    ON CONFLICT DO NOTHING RETURNING source_id`;
+    ON CONFLICT (source_id, role) DO UPDATE
+       SET include_cache = excluded.include_cache, requested_at = now(), completed_at = NULL
+     WHERE p.include_cache <> excluded.include_cache
+    RETURNING source_id, include_cache`;
+  const cleared = new Set(requested.filter((r) => r.include_cache).map((r) => r.source_id));
   const undocumented = tx`(${tx.unsafe(RAW_FORBIDDEN)}
-    OR s.id = ANY(${[...new Set(requested.map((r) => r.source_id))]}::text[]))`;
+    OR s.id = ANY(${[...cleared]}::text[]))`;
   await tx`
     DELETE FROM conditions.jma_download d USING conditions.source s
      WHERE s.id = d.source_id AND ${undocumented}`;

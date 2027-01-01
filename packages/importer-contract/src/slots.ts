@@ -62,6 +62,12 @@ export interface RoleDescriptor {
    */
   status?: boolean;
   /**
+   * Set on an optional role that states what is current beside the required ones,
+   * in answers no poll reads alone: while it fails, they do not confirm what it
+   * said last. A `status` role is one in any case.
+   */
+  live?: true;
+  /**
    * Set on a `status` role whose every answer lists all the states its publisher
    * holds now, so that the readings a `status` decode gives it are every
    * polled change-only reading of the source: one stored and not among them

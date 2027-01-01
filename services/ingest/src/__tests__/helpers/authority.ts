@@ -79,7 +79,8 @@ export async function approveFeed(
     VALUES (${feed.id}, 'r1.test', '{}', ${role === "heavy"}, ${execution}, 1, ${schedule})
     ON CONFLICT (source_id) DO UPDATE SET
       review = excluded.review, delegated = excluded.delegated, execution = excluded.execution,
-      generation = p.generation + CASE WHEN p.execution = excluded.execution THEN 0 ELSE 1 END,
+      generation = p.generation + CASE WHEN p.execution = excluded.execution
+                                        AND p.delegated = excluded.delegated THEN 0 ELSE 1 END,
       schedule = excluded.schedule`;
 }
 
@@ -174,6 +175,7 @@ export async function openAttempt(
     incarnation: owner.incarnation,
     approvalEpoch: row!.epoch,
     generation: row!.generation,
+    publisher: { accounts: [] },
   };
 }
 

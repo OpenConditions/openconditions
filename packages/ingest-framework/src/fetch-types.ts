@@ -184,8 +184,13 @@ export interface FetchOptions {
   state?: FetchState;
   /** What will decode the answer. Validators of an answer another one decoded serve only where the body is held. */
   reader?: string;
-  /** Whether the caller holds the role's latest payloads, so that an unchanged answer can be decoded again. */
+  /** Whether the caller holds the payloads the role was last accepted with, so that an unchanged answer can be decoded again. */
   holdsAnswer?: boolean;
+  /**
+   * Whether the caller decodes the role from what it holds whenever the answer is
+   * unchanged: where it holds nothing, the role is asked for as a whole.
+   */
+  decodesHeld?: boolean;
   /** Acquires a role whose requests its reader plans; without it such a role is refused. */
   planned?: PlannedRole;
   /** Cancels acquisition, including queue and body waits. */

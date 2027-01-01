@@ -185,6 +185,7 @@ export const rawPurge = conditionsSchema.table(
     sourceId: text("source_id").notNull(),
     role: text("role").notNull(),
     requestedAt: tstz("requested_at").notNull().defaultNow(),
+    includeCache: boolean("include_cache").notNull(),
     completedAt: tstz("completed_at"),
   },
   (t) => [

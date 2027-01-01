@@ -33,6 +33,7 @@ import {
   writeSnapshotIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
+import { knownCommit } from "../authority/known-commit.js";
 import { type AttemptTerminal, guardEffects, type WorkPermit } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
 import { slotOf } from "../domains.js";
@@ -267,6 +268,8 @@ interface PublicationInput {
   now: string;
   model: WriteModel;
   session?: SessionPublication;
+  /** Whether the roles that state what is current have answered; default they have. */
+  statesConfirmed?: boolean;
 }
 
 /** Opens a poll's publication, a session's only while the state it was made from stands. */
@@ -345,6 +348,7 @@ async function recordPublication(
     outcome,
     attemptAt: input.poll.at,
     networkValidated: input.session?.networkValidated ?? true,
+    ...(input.statesConfirmed === false ? { publicationFresh: false } : {}),
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
@@ -396,7 +400,7 @@ export async function publishSituations(
       : situations.length === 0 && whole
         ? "complete_empty"
         : "changed";
-  return sql.begin(async (tx) => {
+  return knownCommit(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
     // A delayed generation can still be within its freshness window. Check
     // under the same lock as withdrawals, including after a terminal-only poll.
@@ -561,7 +565,7 @@ export async function publishFlows(
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
-  const published = sql.begin(async (tx) => {
+  const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
     const { output } = input;
     const summary = await writeSnapshotIn(
@@ -636,7 +640,7 @@ export async function publishFlows(
     const terminal = await recordPublication(tx, src, input, counts, outcome);
     await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
-  }) as Promise<Published>;
+  });
   return withCache(cache, published);
 }
 
@@ -703,7 +707,7 @@ export async function publishFeatures(
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
-  const published = sql.begin(async (tx) => {
+  const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
     const { output } = input;
     const context = writeContext(input);
@@ -871,7 +875,7 @@ export async function publishFeatures(
     }
     await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
-  }) as Promise<Published>;
+  });
   return withCache(cache, published);
 }
 
@@ -900,7 +904,7 @@ export async function publishReadings(
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
-  const published = sql.begin(async (tx) => {
+  const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);
     const summary = await writeSnapshotIn(
       publication,
@@ -938,7 +942,7 @@ export async function publishReadings(
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
     await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
-  }) as Promise<Published>;
+  });
   return withCache(cache, published);
 }
 

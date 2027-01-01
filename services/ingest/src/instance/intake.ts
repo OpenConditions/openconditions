@@ -5,6 +5,7 @@ import {
   UnsupportedRelease,
 } from "@openconditions/importer-contract";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
+import { knownCommit } from "../authority/known-commit.js";
 import type { Bundle } from "../releases/bundle.js";
 import { assertContent, HOST_SUPPORT, type Release, sha256 } from "../releases/release.js";
 import {
@@ -168,7 +169,7 @@ export async function takeBundle(
   if (release === undefined) return summary;
   const voucher = { origin: "publisher" as const, publisher: decision.publisher };
   const opened = release;
-  await ctx.sql.begin(async (tx) => {
+  await knownCommit(ctx.sql, async (tx) => {
     await lockInstanceRevision(tx);
     const held = await heldReleases(tx, ctx.secretsKey);
     const installed = await tx<{ release: string | null }[]>`
@@ -196,7 +197,7 @@ async function takeDecision(
 ): Promise<Pick<Intake, "withdrawn" | "blocked"> | undefined> {
   // Read before the lock: which feeds rest on what follows from the installed release alone.
   const basis = await readBasis(ctx);
-  return ctx.sql.begin(async (tx) => {
+  return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const stored = await storedTrust(tx);
     if (revision !== basis.revision.revision || !isSameTrust(stored, known)) return undefined;
@@ -235,7 +236,7 @@ async function takeDecision(
       result: { blocked },
     });
     return { withdrawn, blocked };
-  }) as Promise<Pick<Intake, "withdrawn" | "blocked"> | undefined>;
+  });
 }
 
 const isSameTrust = (a: readonly VerifiedMetadata[], b: readonly VerifiedMetadata[]): boolean =>

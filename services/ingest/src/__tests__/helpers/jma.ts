@@ -107,7 +107,7 @@ export function memoryStore(
     hold: async (url) => kept.get(url),
     save: async (url, value) => void kept.set(url, value),
     release: async () => {},
-    reserve: async () => {},
+    reserve: async () => "2026-11-07",
     settle: async () => {},
     ...over,
   };

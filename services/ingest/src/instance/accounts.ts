@@ -13,11 +13,13 @@ import {
 } from "@openconditions/ingest-framework";
 import {
   advanceInstanceRevision,
+  endManualWork,
   lockInstanceRevision,
   StaleRevisionError,
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import { z } from "zod";
+import { knownCommit } from "../authority/known-commit.js";
 import { deploymentSet, variableOf } from "../credentials/deployment.js";
 import { feedLogin, type RequiredAccount, requiredAccounts } from "../credentials/requirements.js";
 import {
@@ -242,6 +244,7 @@ async function endApprovals(tx: postgres.TransactionSql, account: string): Promi
       blocked = NULL, updated_at = now()
      WHERE review IS NOT NULL AND accounts @> ARRAY[${account}]::text[]
     RETURNING source_id`;
+  await endManualWork(tx);
   return ended.map(({ source_id }) => source_id).sort();
 }
 
@@ -326,7 +329,7 @@ export async function setCredentials(
   ) {
     throw new InvalidChange(`these are the credentials of ${account} that were revoked`);
   }
-  return ctx.sql.begin(async (tx) => {
+  return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockAccount(tx, basis, account, change.seen);
     const { version } = await writeSet(
       tx,
@@ -348,7 +351,7 @@ export async function setCredentials(
       review: { account, access, fields: [...fields.keys()].sort() },
       result: { version, ended },
     });
-  }) as Promise<Decision>;
+  });
 }
 
 /** How long a revocation waits for a refresh of the same login to be over before it leaves the tokens to it. */
@@ -370,7 +373,7 @@ export async function revokeCredentials(
   if ((await verifyInstanceId(ctx.sql, ctx.instanceId)) !== "match") {
     throw new InvalidChange("the database belongs to no instance yet: there is nothing to revoke");
   }
-  const decision = (await ctx.sql.begin(async (tx) => {
+  const decision = await knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const set = (await readSets(tx, [account])).get(account);
     const provisioned = deploymentSet(ctx.env, account);
@@ -390,6 +393,7 @@ export async function revokeCredentials(
       UPDATE conditions.source_approval SET generation = generation + 1, updated_at = now()
        WHERE review IS NOT NULL AND accounts @> ARRAY[${account}]::text[]
       RETURNING source_id`;
+    await endManualWork(tx);
     const advanced = await advanceInstanceRevision(tx);
     return recordDecision(tx, {
       ...who,
@@ -400,7 +404,7 @@ export async function revokeCredentials(
       review: { account },
       result: { version, stopped: stopped.map(({ source_id }) => source_id).sort() },
     });
-  })) as Decision;
+  });
   // A refresh may hold the row as long as its request takes; the revocation is in force without this.
   await ctx.sql
     .begin(async (tx) => {
@@ -571,9 +575,9 @@ async function takeLogin(
     read: async () => undefined,
     locked: (_key, fn) => fn(undefined, async () => {}),
   });
-  const work = commandWork(ctx.sql, "login", ctx.fetch);
+  const work = commandWork(ctx.sql, ctx.instanceId, "login", ctx.fetch);
   const grant = await work(feed, ({ fetch }) => obtain(held, request(fetch)));
-  return ctx.sql.begin(async (tx) => {
+  return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockAccount(tx, basis, account, seen);
     await writeGrant(tx, ctx.secretsKey, account, grant);
     const identity = identityOf(basis, account, access);
@@ -593,5 +597,5 @@ async function takeLogin(
       review: { account, access },
       result: { ended },
     });
-  }) as Promise<Decision>;
+  });
 }

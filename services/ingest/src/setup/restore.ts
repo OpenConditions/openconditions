@@ -7,6 +7,7 @@ import {
   verifySecretsKeyCheck,
 } from "@openconditions/core/server";
 import type postgres from "postgres";
+import { knownCommit } from "../authority/known-commit.js";
 import { SECRET_VARIABLES } from "../credentials/provisioned.js";
 import type { InstanceContext, VouchedRelease } from "../instance/basis.js";
 import { readBasis, resolveRelease, viewOf } from "../instance/basis.js";
@@ -304,7 +305,7 @@ export async function restoreSetup(
   }
   await assertNoLeftovers(ctx.env);
   await runMigrations(request.databaseUrl);
-  await ctx.sql.begin(async (tx) => {
+  await knownCommit(ctx.sql, async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'), hashtext('restore'))`;
     const taken = await occupied(tx);
     if (taken.length > 0) {

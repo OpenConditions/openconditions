@@ -22,17 +22,20 @@ interface PeerGrant {
   properties: readonly string[];
 }
 
-/**
- * What the stored data and the grants say of the feeds a decision weighs: those
- * of `named`, and those `configuration` collects for less than everything.
- */
-export async function readStandings(
-  sql: Sql,
+/** The feeds whose standing a decision weighs: those of `named`, and those collected for less than everything. */
+export function weighedFeeds(
   { feeds }: Pick<Configuration, "feeds">,
   named: readonly string[] = [],
-): Promise<Map<string, FeedStanding>> {
+): string[] {
   const limited = [...feeds].flatMap(([id, { options }]) => (options.uses ? [id] : []));
-  const ids = [...new Set([...limited, ...named])].sort();
+  return [...new Set([...limited, ...named])].sort();
+}
+
+/** What the stored data and the grants say of feeds. */
+export async function readStandings(
+  sql: Sql,
+  ids: readonly string[],
+): Promise<Map<string, FeedStanding>> {
   if (ids.length === 0) return new Map();
   const rows = await sql<
     { id: string; places: FeedStanding["places"] | null; grants: PeerGrant[] }[]
@@ -51,7 +54,7 @@ export async function readStandings(
                FROM conditions.federation_grant g
               WHERE g.source_id = q.id AND g.closed_at IS NULL AND g.expires_at > now()),
              '[]'::jsonb) AS grants
-      FROM unnest(${ids}::text[]) AS q(id)`;
+      FROM unnest(${[...ids]}::text[]) AS q(id)`;
   return new Map(
     rows.map(({ id, places, grants }) => [id, { ...(places ? { places } : {}), grants }]),
   );
@@ -89,7 +92,8 @@ function unroutable(
 /**
  * Why a feed serves nothing it is collected for, which is why it is not asked
  * either; undefined where it serves something, or nobody can tell before its first
- * poll. A peer's grant counts whatever the feed is collected for here.
+ * poll. A peer's grant is no reason to collect it: a peer gets a part of what this
+ * instance decided to collect for itself, and the answer says so where one gets nothing.
  */
 export function servesNothing(
   feed: CatalogFeed,
@@ -98,11 +102,15 @@ export function servesNothing(
   env: NodeJS.ProcessEnv,
 ): string | undefined {
   const { uses } = settings.options;
-  if (uses === undefined || uses.includes("display") || (standing?.grants.length ?? 0) > 0) {
-    return undefined;
-  }
-  return unroutable(feed, settings, standing, env);
+  if (uses === undefined || uses.includes("display")) return undefined;
+  const why = unroutable(feed, settings, standing, env);
+  const peers = (standing?.grants ?? []).map(({ audience }) => audience);
+  return why === undefined || peers.length === 0 ? why : `${why}. ${grantsNothing(peers)}`;
 }
+
+/** What a grant comes to while its feed is not asked, and what would change that. */
+const grantsNothing = (peers: readonly string[]): string =>
+  `what ${[...new Set(peers)].join(", ")} was granted of it brings nothing new: a grant starts no collection. Collect it for display to have something to hand on`;
 
 /** The outputs among `names` a peer reads something of: history is never handed on. */
 export function outputsGranted(

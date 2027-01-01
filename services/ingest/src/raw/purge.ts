@@ -1,7 +1,7 @@
 import { access, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { coreLog, type IngestRole } from "@openconditions/core/server";
-import { RAW_UNKEPT, requestRawPurges } from "@openconditions/storage";
+import { RAW_UNARCHIVED, RAW_UNKEPT, requestRawPurges } from "@openconditions/storage";
 import type postgres from "postgres";
 import { clearingRaw } from "./keeping.js";
 
@@ -59,15 +59,15 @@ export async function purgeForbiddenRaw(
   opts: { dir: string; role: IngestRole; now: Date },
 ): Promise<PurgeResult> {
   await sql.begin((tx) => requestRawPurges(tx));
-  const forbidden = await sql<{ id: string; pending: boolean }[]>`
-    SELECT s.id, EXISTS (SELECT 1 FROM conditions.raw_purge p
+  const forbidden = await sql<{ id: string; pending: boolean; cached: boolean }[]>`
+    SELECT s.id, NOT ${sql.unsafe(RAW_UNKEPT)} AS cached, EXISTS (SELECT 1 FROM conditions.raw_purge p
                           WHERE p.source_id = s.id AND p.completed_at IS NULL) AS pending
-      FROM conditions.source s WHERE ${sql.unsafe(RAW_UNKEPT)} ORDER BY s.id`;
+      FROM conditions.source s WHERE ${sql.unsafe(RAW_UNARCHIVED)} ORDER BY s.id`;
   const removed = new Map<string, number>();
-  for (const { id, pending } of forbidden) {
+  for (const { id, pending, cached } of forbidden) {
     if (!DIRECTORY.test(id)) continue;
     try {
-      const n = await purgeSource(sql, id, pending, opts);
+      const n = await purgeSource(sql, id, pending, cached, opts);
       if (n > 0) removed.set(id, n);
     } catch (err) {
       coreLog.error(`[raw] ${id}: what this volume holds of it could not be removed:`, err);
@@ -81,10 +81,15 @@ async function purgeSource(
   sql: postgres.Sql,
   id: string,
   pending: boolean,
+  cached: boolean,
   opts: { dir: string; role: IngestRole; now: Date },
 ): Promise<number> {
   const payloads = join(opts.dir, id);
-  if (!pending && !(await exists(payloads)) && (await cacheFiles(opts.dir, id)).length === 0) {
+  if (
+    !pending &&
+    !(await exists(payloads)) &&
+    (cached || (await cacheFiles(opts.dir, id)).length === 0)
+  ) {
     return 0;
   }
   return sql.begin(async (tx) => {
@@ -101,11 +106,14 @@ async function purgeSource(
       throw new Error(`there is no ${opts.dir}, and the index names files of the source`);
     }
     await rm(payloads, { recursive: true, force: true });
-    for (const file of await cacheFiles(opts.dir, id)) await rm(file, { force: true });
+    if (!cached) {
+      for (const file of await cacheFiles(opts.dir, id)) await rm(file, { force: true });
+    }
     await evict(tx, id, opts.now, here);
     await tx`
         UPDATE conditions.raw_purge p SET completed_at = ${opts.now}
          WHERE p.source_id = ${id} AND p.role = ${opts.role} AND p.completed_at IS NULL
+           AND p.include_cache = ${!cached}
            AND NOT EXISTS (SELECT 1 FROM conditions.source_poll_attempt a
                             WHERE a.source = p.source_id AND a.outcome = 'running'
                               AND a.attempted_at <= p.requested_at)`;

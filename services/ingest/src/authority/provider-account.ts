@@ -4,6 +4,7 @@ import {
   ProviderBudgetSpent,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { countFromNow } from "./pause.js";
 
 /**
  * The accounts of the publishers whose budget or refusal has to outlive the
@@ -13,6 +14,7 @@ import type postgres from "postgres";
 export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
   return (key) => ({
     async read(): Promise<ProviderBalance> {
+      await countFromNow(sql, [key]);
       const [row] = await sql<
         { not_before: Date | null; failures: number; requests: number; bytes: string }[]
       >`SELECT not_before, failures, requests, bytes FROM conditions.provider_account
@@ -25,6 +27,7 @@ export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
       };
     },
     async charge({ windowMs, requests, bytes: most }, bytes) {
+      await countFromNow(sql, [key]);
       const over = sql`(a.opened_at + make_interval(secs => ${windowMs / 1000}) <= clock_timestamp())`;
       const [charged] =
         bytes > most || requests < 1
@@ -46,6 +49,7 @@ export function storedAccounts(sql: postgres.Sql): ProviderAccounts {
     },
     async pause(notBefore, failures) {
       const until = notBefore > 0 ? new Date(notBefore) : null;
+      await countFromNow(sql, [key]);
       await sql`
         INSERT INTO conditions.provider_account (key, opened_at, not_before, failures)
         VALUES (${key}, clock_timestamp(), ${until}, ${failures})

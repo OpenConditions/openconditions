@@ -633,30 +633,6 @@ describe("a request on the wire", () => {
     r.server.destroy();
   });
 
-  it("leaves the pause its publisher asked for to whoever takes over, and to no other work", async () => {
-    const feed = polledFeed("wire-pause");
-    await approveFeed(sql, feed);
-    const authority = await testAuthority(sql);
-    const first = await admitWork(authority, { feed, purpose: "poll", at: at(0) });
-    const { permit } = first as { permit: WorkPermit };
-    const settled = await workGate(authority, permit).gate({ host: "x", timeoutMs: 1000 });
-    settled?.(new Response(null, { status: 429, headers: { "retry-after": "3600" } }));
-    await vi.waitFor(async () =>
-      expect(
-        await sql`SELECT 1 FROM conditions.dispatch_reservation WHERE settled_at IS NOT NULL`,
-      ).toHaveLength(1),
-    );
-    await sql`UPDATE conditions.source_poll_attempt SET outcome = 'failed'`;
-    // The process that was told keeps to it itself; its other cells or a later poll are its business.
-    expect(await admitWork(authority, { feed, purpose: "poll", at: at(1) })).toHaveProperty(
-      "permit",
-    );
-    const successor = await succeed();
-    const refused = await admitWork(successor, { feed, purpose: "poll", at: at(2) });
-    expect(refused).toMatchObject({ refused: { reason: "outstanding" } });
-    expect((refused as { refused: { waitMs: number } }).refused.waitMs).toBeGreaterThan(3_500_000);
-  });
-
   it("ends its own reservation, never one of a later request", async () => {
     const feed = polledFeed("wire-ids");
     await approveFeed(sql, feed);

@@ -85,9 +85,11 @@ describe("a change", () => {
       destinations: ["proxy.transport.data.gouv.fr", "www.data.gouv.fr"],
     });
 
-    const request = { ...WHO, change, expected: preview };
+    expect(preview.capacity?.uncertain).toEqual([expect.stringContaining(GEONET)]);
+    const request = { ...WHO, change, expected: preview, uncertainCost: true as const };
     const decision = await t.operations.apply(request);
     expect(decision).toMatchObject({ outcome: "committed", baseRevision: 1, revision: 2, ...WHO });
+    expect(decision.result).toMatchObject({ uncertainCost: preview.capacity?.uncertain });
     expect(await approvalOf(GEONET)).toMatchObject({ delegated: true, generation: 1 });
     // Whoever lost the answer asks again, or asks what became of it: nothing happens twice.
     expect(await t.operations.apply(request)).toEqual(decision);

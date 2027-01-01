@@ -59,6 +59,7 @@ CREATE TABLE "conditions"."raw_purge" (
 	"source_id" text NOT NULL,
 	"role" text NOT NULL,
 	"requested_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"include_cache" boolean NOT NULL,
 	"completed_at" timestamp with time zone,
 	CONSTRAINT "raw_purge_pkey" PRIMARY KEY("source_id","role"),
 	CONSTRAINT "raw_purge_role_check" CHECK ("role" IN ('primary', 'heavy'))
@@ -1075,8 +1076,7 @@ CREATE TABLE "conditions"."on_demand_quota" (
 	"source_id" text PRIMARY KEY NOT NULL,
 	"tokens" real NOT NULL,
 	"refilled_at" timestamp with time zone NOT NULL,
-	"day" date NOT NULL,
-	"day_count" integer NOT NULL
+	"days" jsonb DEFAULT '{}'::jsonb NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."osm_road" (

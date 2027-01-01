@@ -9,7 +9,6 @@ import {
   bigint,
   boolean,
   check,
-  date,
   doublePrecision,
   foreignKey,
   index,
@@ -888,14 +887,15 @@ export const onDemandFetch = conditionsSchema.table(
 /**
  * The request budget of each on-demand source, kept in the database so a
  * restart does not reset it: a per-minute token bucket (`tokens`, last
- * refilled at `refilled_at`) and the requests made on the UTC day `day`.
+ * refilled at `refilled_at`) and the requests made on each of the last UTC days
+ * (`days`, `{"2027-01-31": 12}`), by the database's clock. Each day keeps its own
+ * count, so a clock that is set back finds what was spent on that day.
  */
 export const onDemandQuota = conditionsSchema.table("on_demand_quota", {
   sourceId: text("source_id").primaryKey(),
   tokens: real("tokens").notNull(),
   refilledAt: timestamp("refilled_at", { withTimezone: true }).notNull(),
-  day: date("day").notNull(),
-  dayCount: integer("day_count").notNull(),
+  days: jsonb("days").notNull().default({}),
 });
 
 /**

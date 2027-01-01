@@ -183,7 +183,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     bodyLimit: CONFIGURATION_BYTES,
     response: decisionSchema,
     run: async (operations, { body }) => {
-      const { expected, code } = body;
+      const { expected, code, uncertainCost } = body;
       const earlier = await operations.made(expected.digest);
       if (earlier !== undefined) return shownDecision(earlier);
       return decided(
@@ -192,6 +192,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
           change: await changeIn(operations, body),
           expected,
           ...(code ? { code } : {}),
+          ...(uncertainCost ? { uncertainCost } : {}),
         }),
       );
     },

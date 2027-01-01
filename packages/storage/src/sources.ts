@@ -44,6 +44,8 @@ export interface SourceEntry {
   cadenceSec: number;
   freshnessWindowSec: number;
   rawRetention?: string;
+  /** False where the operator keeps no raw file of it, whatever its rights allow. */
+  keepsRawFiles?: false;
   extrasAllow?: readonly string[];
   extrasFederate?: boolean;
   laneNumbering?: string;
@@ -155,7 +157,10 @@ export async function syncSourcesIn(
     rights: s.rights ?? null,
     cadence_sec: s.cadenceSec,
     freshness_window_sec: s.freshnessWindowSec,
-    raw_retention: s.rawRetention ?? null,
+    raw_retention:
+      s.keepsRawFiles === false && s.rawRetention !== "none"
+        ? "unarchived"
+        : (s.rawRetention ?? null),
     extras_allow: [...(s.extrasAllow ?? [])],
     extras_federate: s.extrasFederate ?? false,
     lane_numbering: s.laneNumbering ?? null,

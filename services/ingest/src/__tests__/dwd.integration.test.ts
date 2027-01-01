@@ -381,10 +381,11 @@ test.each(["absent", "ended", "restricted"])(
     expect(station.components.map((c: { key: string }) => c.key)).toContain(
       air[0].subject.componentKey,
     );
-    // The failed generation's accepted listing validator must not replace "good".
+    // The failed generation's listing was not accepted, and the one that was is not held since
+    // the state was lost: it is asked for as a whole, by neither's validator.
     now = "2026-11-07T23:08:00Z";
     expect((await tick()).error).toMatch(/incoherent retained observation/);
-    expect(validators.at(-1)).toBe("good");
+    expect(validators.at(-1)).toBeNull();
     if (mode === "restricted") {
       missingTu = false;
       roles = createRoleState();

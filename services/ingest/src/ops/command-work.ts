@@ -28,14 +28,15 @@ export type CommandWork = <T>(
 ) => Promise<T>;
 
 /**
- * The work of an operator's command against the instance in `sql`: under the
- * `operator` role, which one command holds at a time, beside a running service.
- * Every request passes the same gate as a poll's and is reserved for the feed,
- * so neither side asks the publisher while the other does. Importers that were
- * withdrawn read nothing here either.
+ * The work of an operator's command against the instance `instanceId` in `sql`:
+ * under the `operator` role, which one command holds at a time, beside a running
+ * service. Every request passes the same gate as a poll's and is reserved for
+ * the feed, so neither side asks the publisher while the other does. A denial, a
+ * revocation or a switch to a peer while it runs ends it.
  */
 export function commandWork(
   sql: postgres.Sql,
+  instanceId: string,
   command: string,
   transport: typeof fetch = undiciFetch as unknown as typeof fetch,
   env: NodeJS.ProcessEnv = process.env,
@@ -48,18 +49,23 @@ export function commandWork(
     const credentials = async () =>
       credentialSource(sql, {
         env,
-        instanceId: resolveInstanceId(env),
+        instanceId,
         secretsKey: secretsKeyFromEnv(env),
       }).of(feed);
     try {
       importers().refuse([...(await readWithdrawals(sql)).keys()]);
       let result: { value: Awaited<ReturnType<typeof run>> } | undefined;
-      await runJob({ sql, authority: lease, fetch: transport }, { command, feed }, async (work) => {
-        result = { value: await run({ ...work, credentials }) };
-      });
-      if (result === undefined) {
+      const ran = await runJob(
+        { sql, authority: lease, fetch: transport },
+        { command, instanceId, feed },
+        async (work) => {
+          result = { value: await run({ ...work, credentials }) };
+          return true;
+        },
+      );
+      if (ran === undefined || result === undefined) {
         throw new JobRefused(
-          `${feed.id}: not asked. A poll of it runs, a request of one may still be under way, or its display was denied`,
+          `${feed.id}: not asked, or not to the end. A poll of it runs, a request of one may still be under way, its publisher asked for a pause, its display was denied, or it is read from a peer`,
         );
       }
       return result.value;
@@ -75,9 +81,10 @@ export async function withCommandWork<T>(
   run: (work: CommandWork) => Promise<T>,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<T> {
+  const instanceId = resolveInstanceId(env);
   const sql = postgres(requireCredential(env, "DATABASE_URL"), { max: 2 });
   try {
-    return await run(commandWork(sql, command, undefined, env));
+    return await run(commandWork(sql, instanceId, command, undefined, env));
   } finally {
     await sql.end();
   }

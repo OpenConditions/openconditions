@@ -1,6 +1,6 @@
 {
-  "id": "91d173a7-bcef-46f0-8ada-adc6a72d1df1",
-  "prevId": "f570c657-adf9-47d1-afbb-9a860489e58f",
+  "id": "0707bd11-60c7-440f-a465-ba58a51cebc3",
+  "prevId": "bd8621c5-8010-462a-a2e4-3508075853cb",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -439,6 +439,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "include_cache": {
+          "name": "include_cache",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
         },
         "completed_at": {
           "name": "completed_at",
@@ -8194,17 +8200,12 @@
           "primaryKey": false,
           "notNull": true
         },
-        "day": {
-          "name": "day",
-          "type": "date",
+        "days": {
+          "name": "days",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": true
-        },
-        "day_count": {
-          "name": "day_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "'{}'::jsonb"
         }
       },
       "indexes": {},

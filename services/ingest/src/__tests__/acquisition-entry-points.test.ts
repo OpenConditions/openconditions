@@ -255,5 +255,5 @@ it("an approval is a property of the feed object the plan hands out", async () =
     lookup: out.lookup,
     now: () => NOW,
   }).catch(() => {});
-  expect(out.statements[0]).toContain("openconditions-admission");
+  expect(out.statements[0]).toContain("pg_advisory_xact_lock");
 });

@@ -52,6 +52,7 @@ import {
   type RunResult,
   rolesDue,
   type Sql,
+  type StatesHeard,
 } from "./run-types.js";
 import { runSession } from "./session.js";
 import { recordAttempt, type SourceStatusUpdate, upsertSourceStatus } from "./source-status.js";
@@ -59,6 +60,7 @@ import { TRUSTED_CHECKS } from "./trusted-checks.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
 export {
+  acceptedRoles,
   createOpenlrClient,
   createRoleState,
   dataRoles,
@@ -127,6 +129,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   const attemptAt = deps.now();
   if (src.rawRetention === "none" && deps.roles !== undefined) {
     deps.roles.payloads = {};
+    deps.roles.unaccepted = {};
     deps.roles.urls = {};
     deps.roles.items = {};
     deps.roles.answers = {};
@@ -153,7 +156,6 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     const end = await carryOut(deps, admission.permit, {
       name: src.id,
       ...(deps.retired ? { ends: [deps.retired] } : {}),
-      perMinute: src.requestLimits?.perMinute,
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: (work) =>
         runAdmitted(
@@ -194,6 +196,9 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   }
 }
 
+/** A poll of one payload that answered: it states everything. */
+const HEARD: StatesHeard = { confirmed: true, standIn: false };
+
 /** The longest a poll waits for a request of earlier work before it leaves its tick. */
 const MAX_ADMISSION_WAIT_MS = 120_000;
 
@@ -207,8 +212,9 @@ interface PollRoles {
 /**
  * A poll works on a copy of its feed's memory: its payloads, cadences and
  * index only become the feed's once it ended under its authority. A format that
- * accepts a poll whole or not at all takes nothing over from a failed one; any other
- * keeps what it fetched, so a payload that did not parse is still there to stand in.
+ * accepts a poll whole or not at all takes nothing over from a failed one. Any other
+ * keeps what it fetched as not accepted yet (`RoleState.unaccepted`): the next poll
+ * reads it once more, without asking for it again before its interval.
  */
 function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles | undefined {
   if (accepted === undefined) return undefined;
@@ -218,6 +224,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
     lastFetchedAt: { ...accepted.lastFetchedAt },
     payloads: { ...accepted.payloads },
     urls: { ...accepted.urls },
+    unaccepted: { ...accepted.unaccepted },
     items: { ...accepted.items },
     failing: { ...accepted.failing },
     answers: Object.fromEntries(
@@ -403,6 +410,7 @@ async function runAttempt(
     acceptFetch?: () => void;
     warning?: string;
     statesComplete: boolean;
+    states: StatesHeard;
     offersLeftOut: boolean;
     window?: MessageWindow;
   }): PollContext => ({
@@ -421,6 +429,7 @@ async function runAttempt(
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
     statesComplete: opts.statesComplete,
+    states: opts.states,
     offersLeftOut: opts.offersLeftOut,
     atomicCandidate: slot.atomicCandidate === true,
     ...(opts.window ? { window: opts.window } : {}),
@@ -470,7 +479,7 @@ async function runAttempt(
         return failStream(err);
       }
       return await finishPoll(
-        buildPollContext({ statesComplete: true, offersLeftOut: false }),
+        buildPollContext({ statesComplete: true, states: HEARD, offersLeftOut: false }),
         slot,
         decoded.output,
         { heldPayload: true, skipped: decoded.skipped },
@@ -524,6 +533,7 @@ async function runAttempt(
         acceptFetch: () => fetched.acceptFetch(readerOf(src, decodedBy)),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         statesComplete: fetched.statesComplete,
+        states: fetched.states,
         offersLeftOut: fetched.offersLeftOut,
         ...(window ? { window } : {}),
       }),

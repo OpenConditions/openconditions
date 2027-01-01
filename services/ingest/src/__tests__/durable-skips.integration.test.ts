@@ -36,6 +36,7 @@ test("a separate primary sees parser reasons, independent of rejections, until t
         },
         recordStatus: async () => {},
         statesComplete: true,
+        states: { confirmed: true, standIn: false },
         offersLeftOut: false,
         atomicCandidate: false,
       },

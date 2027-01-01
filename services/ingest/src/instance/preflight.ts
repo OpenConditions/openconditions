@@ -91,10 +91,18 @@ export interface PreflightOutcome {
  */
 export async function preflightRoles(
   sql: postgres.Sql,
-  request: { id: string; release: string; families: Record<IngestRole, string[]> },
+  request: {
+    id: string;
+    release: string;
+    families: Record<IngestRole, string[]>;
+    /** The role of whoever asks, who tried them already. */
+    except?: IngestRole;
+  },
   waitMs = ANSWER_MS,
 ): Promise<PreflightOutcome> {
-  const asked = INGEST_ROLES.filter((role) => request.families[role].length > 0);
+  const asked = INGEST_ROLES.filter(
+    (role) => role !== request.except && request.families[role].length > 0,
+  );
   if (asked.length === 0) return { problems: [], waiting: [] };
   const live = async () => {
     const holders = await readProcessHolders(sql);

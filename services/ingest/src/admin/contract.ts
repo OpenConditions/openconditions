@@ -117,6 +117,7 @@ const blockerSchema = z
       "requalify",
       "code_approval",
       "over_capacity",
+      "uncertain_cost",
       "preflight",
       "undecided",
     ]),
@@ -214,6 +215,10 @@ const resultSchema = z.object({
   restricted: z.array(restrictionSchema).optional(),
   waiting: z.array(roleSchema).optional().describe("The roles without a process to try it"),
   code: z.object({ publisher: z.string(), digests: z.array(digest) }).optional(),
+  uncertainCost: z
+    .array(z.string())
+    .optional()
+    .describe("The uncertain costs the operator accepted"),
   unchanged: z.literal(true).optional(),
   denied: ids.optional(),
   blocked: ids.optional(),
@@ -361,6 +366,9 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
           insideArea: z.number().optional(),
         }),
         lane: laneSchema,
+        large: z
+          .boolean()
+          .describe("Its answers are large, or each poll writes the readings of a whole network"),
         ageSec: amountSchema,
         recoverySec: amountSchema,
         historyDays: z.number().optional(),
@@ -385,6 +393,9 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
         message: z.string(),
       }),
     ),
+    uncertain: z
+      .array(z.string())
+      .describe("Costs that require explicit acceptance with uncertainCost before applying"),
   }),
 ).meta({ id: "CapacityPreview" });
 export const costsSchema = z
@@ -531,6 +542,10 @@ export const statusSchema = describes<ShownStatus>()(
           .optional()
           .describe("on_demand: its data is as old as the last read that needed it"),
         blocked: z.enum(FEED_BLOCKS).optional(),
+        unused: z
+          .string()
+          .optional()
+          .describe("Why what is selected of it serves nothing, which is why it is not asked"),
         running: z
           .object({ since: instant, role: roleSchema, current: z.boolean() })
           .optional()
@@ -759,6 +774,10 @@ export const applyRequest = changeRequest({
     .strictObject({ publisher: z.string().max(200), digests: z.array(digest).max(1_000) })
     .optional()
     .describe("Accepts the importers the preview lists under release.code"),
+  uncertainCost: z
+    .literal(true)
+    .optional()
+    .describe("Accepts the uncertain costs listed in the preview and records that choice"),
   ...whoFields,
 });
 export const feedsRequest = z.strictObject({

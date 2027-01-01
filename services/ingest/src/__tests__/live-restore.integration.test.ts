@@ -45,6 +45,9 @@ it("is held on a database somebody restored from a backup, which knows nothing o
   first.child.kill("SIGKILL");
   await first.exited;
   // The backup, and what was decided after it.
+  await lost.db.sql`
+    INSERT INTO conditions.on_demand_quota (source_id, tokens, refilled_at, days)
+    VALUES ('ocm-charging', 5, now(), '{"2025-01-01": 8}')`;
   live = await liveService({ succeeds: lost, restored: true });
   expect((await lost.instance("deny", FUEL, ...WHY)).code).toBe(0);
   const asked = lost.provider.asked.length;
@@ -63,6 +66,11 @@ it("is held on a database somebody restored from a backup, which knows nothing o
   expect((await live.instance("deny", FUEL, ...WHY)).code).toBe(0);
   const confirmed = ["--previous-stopped", "--restrictions-current", ...WHY];
   expect(await live.instance("setup", "resume", ...confirmed)).toMatchObject({ code: 0 });
+  const [quota] = await live.db.sql`
+    SELECT tokens, days -> '2025-01-01' AS prior,
+           days -> to_char(refilled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS spent
+      FROM conditions.on_demand_quota WHERE source_id = 'ocm-charging'`;
+  expect(quota).toMatchObject({ tokens: 0, prior: 8, spent: 2000 });
   const served = async () => {
     const answer = await held.get("/feeds/status");
     await answer.arrayBuffer();

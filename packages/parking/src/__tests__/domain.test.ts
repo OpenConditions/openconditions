@@ -75,7 +75,7 @@ test("parkingDomain registers every format with produces", () => {
     "parkapi-v3": {
       main: { required: true },
       sources: { required: true },
-      spots: { required: false },
+      spots: { required: false, live: true },
     },
     "vegvesen-parkreg": { main: { required: true }, inventory: { required: true } },
     rdw: { specs: { required: true }, areas: { required: true } },

@@ -14,6 +14,7 @@ import type { FeedStatusStore } from "./feed-status.js";
 import type { ImporterRunner } from "./importers/runner.js";
 import { loadAcquisitionCache, saveAcquisitionCache } from "./pipeline/acquisition-cache.js";
 import {
+  acceptedRoles,
   createRoleState,
   type runSource as defaultRunSource,
   type RoleState,
@@ -274,7 +275,7 @@ export class FeedJob {
     if (path === undefined || this.#loaded) return;
     const cache = await loadAcquisitionCache(path, requestDigest(feed));
     this.#fetchState = cache?.state ?? createFetchState();
-    if (cache) this.#roles = cache.roles;
+    if (cache) this.#roles = { ...createRoleState(), ...cache.roles };
     // Previous process starts may still occupy the shared IP's request window.
     this.#fetchState.pacers.set(feed.id, {
       starts: Array.from({ length: feed.requestLimits?.perMinute ?? 1 }, () => Date.now()),
@@ -288,7 +289,7 @@ export class FeedJob {
     if (path === undefined || this.#fetchState === undefined) return;
     const state = this.#fetchState;
     await keepingRaw(this.#ctx.sql, feed.id, () =>
-      saveAcquisitionCache(path, requestDigest(feed), this.#roles, state),
+      saveAcquisitionCache(path, requestDigest(feed), acceptedRoles(this.#roles), state),
     ).catch((error) => coreLog.error(`[scheduler] ${feed.id}: cache write failed`, error));
   }
 }

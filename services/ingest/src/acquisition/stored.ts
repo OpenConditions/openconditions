@@ -49,6 +49,27 @@ export const NEVER_APPROVED: Approval = {
   accounts: [],
 };
 
+/**
+ * The generation an approval has as `after` where it was `before`. It advances
+ * with every change of who works for the source, by which accounts, or how, and
+ * with every block: work admitted before such a change is over for good, also once
+ * the change is taken back. Every writer of approvals goes by this one rule.
+ */
+export function generationAfter(
+  before: Approval,
+  after: Pick<Approval, "delegated" | "execution" | "blocked" | "accounts">,
+): number {
+  const sameAccounts =
+    before.accounts.length === after.accounts.length &&
+    before.accounts.every((account) => after.accounts.includes(account));
+  const goesOn =
+    before.execution === after.execution &&
+    before.delegated === after.delegated &&
+    sameAccounts &&
+    (after.blocked === null || before.blocked !== null);
+  return before.generation + (goesOn ? 0 : 1);
+}
+
 /** What the database holds of the sources: what was approved, what is allowed, what is kept. */
 export interface StoredState {
   approvals: ReadonlyMap<string, Approval>;
