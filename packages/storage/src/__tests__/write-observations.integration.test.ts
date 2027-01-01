@@ -151,6 +151,7 @@ describe("observation writes", () => {
       outsideRetention: 0,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
     const [latest] = await sql`
       SELECT subject_key, property, qualifier_key, source_id, subject_kind, feature_id,
@@ -204,6 +205,7 @@ describe("observation writes", () => {
       outsideRetention: 0,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
   });
 
@@ -336,6 +338,7 @@ describe("observation writes", () => {
       outsideRetention: 0,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
     expect(await sql`SELECT * FROM conditions.observation_latest`).toEqual(before);
     expect(await history()).toHaveLength(1);
@@ -906,6 +909,7 @@ describe("observation writes", () => {
       outsideRetention: 1,
       pastRollup: 0,
       ended: 0,
+      erased: 0,
     });
   });
 
