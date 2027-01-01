@@ -23,11 +23,11 @@ The actor is the public description of your instance. Replace the example ID, pu
 
 ```dotenv
 OPENCONDITIONS_FEDERATION_ENABLED=true
-OPENCONDITIONS_FEDERATION_ACTOR='{"instanceId":"nl.example.org","baseUrl":"https://nl.example.org","operator":"Example operator","jurisdiction":"NL","coverage":{"iso3166":["NL"]},"license":"CC-BY-4.0","trustTier":1,"capabilities":{"convergenceBound":300}}'
+OPENCONDITIONS_FEDERATION_ACTOR='{"instanceId":"nl.example.org","baseUrl":"https://nl.example.org","operator":"Example operator","jurisdiction":"NL","coverage":{"iso3166":["NL"]},"license":"CC-BY-4.0","trustTier":1}'
 OPENCONDITIONS_FEDERATION_PEERS='[]'
 ```
 
-`convergenceBound` is the number of seconds before the service warns about journal lag. The running build supplies the supported protocol, schemas, wire formats, delivery modes and filter keys. Don't configure those capabilities, `maxEventRate` or actor-wide `mtlsRequired`. Outside the OpenMapX form, the actor and peer variables can also name mounted JSON files. Use paths inside the container.
+The running build adds the protocol, schemas and filter keys it supports. Outside the OpenMapX form, the actor and peer variables can also name mounted JSON files. Use paths inside the container.
 
 With the standalone profile enabled, start the project and check it locally.
 
@@ -41,7 +41,7 @@ Look for `"federation":true`, the expected actor URL in `id`, your `instanceId` 
 
 ## Deploying it
 
-Route these paths under the actor's public `baseUrl`. See the [reverse proxy examples](reverse-proxies.md). For a prefix such as `https://maps.example.org/conditions`, strip only `/conditions` before forwarding. Preserve the remaining path and query verbatim for signature verification. Don't buffer `/peer/stream`.
+Route these paths under the actor's public `baseUrl`. See the [reverse proxy examples](reverse-proxies.md). For a prefix such as `https://maps.example.org/conditions`, strip only `/conditions` before forwarding. Preserve the remaining path and query verbatim for signature verification.
 
 | Public path                    | Destination                                                                                                                                                                               |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -162,7 +162,7 @@ To offer only part of a source, put it under `offer.selections` instead of `offe
 }
 ```
 
-Each request must fit one selection in full. A peer can ask for a smaller area or fewer properties. It cannot combine the area of one selection with the uses of another. If you omit `uses`, the peer can only display the data. A selection can allow `alerts` too. A peer can ask for current records when you offer events. Check the peer's grants after applying the settings. If a request exceeds the offer, narrow it on the receiving side. Use signed pull for these selections. Whole sources listed under `offer.sources` can also travel through the journal and webhooks. The offer controls peer delivery. Public downloads remain public.
+Each request must fit one selection in full. A peer can ask for a smaller area or fewer properties. It cannot combine the area of one selection with the uses of another. If you omit `uses`, the peer can only display the data. A selection can allow `alerts` too. A peer can ask for current records when you offer events. Check the peer's grants after applying the settings. If a request exceeds the offer, narrow it on the receiving side. The offer controls what this peer reads under a grant. The [public journal](federation-protocol.md#6-the-public-journal) and public downloads stay open to everyone.
 
 ### Know what is guaranteed
 
@@ -228,21 +228,6 @@ Records from the previous origin remain visible only while they are still permit
 
 One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`, because they share a product and operator or because the peer says so. What a peer calls its source never changes an origin here. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers. Neither `crowd` nor your fused records can be an alias.
 
-### Add push
-
-Push is optional and never replaces `receive`. It brings closures and incidents a little earlier, under a grant you already hold. Add `subscribe` to the peer record to have the peer send matching priority changes to `<baseUrl>/peer/inbox`.
-
-```json
-{
-  "subscribe": {
-    "filter": { "classes": ["situation"], "kinds": ["closure", "incident"] },
-    "priorityOnly": true
-  }
-}
-```
-
-A webhook needs a bounded filter. Subscriptions last 30 days. Hourly upkeep creates missing subscriptions, repairs disabled pushes and renews leases with 15 days or less left. Removing `subscribe` locally stops upkeep but leaves the remote lease. Arrange termination with the publisher or send a [signed subscription delete](federation-protocol.md#7-subscriptions).
-
 ## Read what you receive in SQL
 
 The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They check the grant, the chosen origin, the record's deadline and your local policy under every alias. The default is display for the operator. Name another use as the second argument, as in `conditions.peer_readings(now(), 'alerts')`, when you read for that use. For public display use a third argument, as in `conditions.peer_features(now(), 'display', 'share')`. The `peer_` tables also contain records that no longer apply. Keep direct table access for administration.
@@ -280,7 +265,7 @@ In a built checkout, use `pnpm --filter @openconditions/federation-api federatio
 | `block <instanceId> [--reason <text>]`                         | Stop signed exchange with this peer in both directions and hide everything received from it. Public access remains. The local block records `federation-admin` as the operator. Include a reference in the reason if needed. |
 | `blocked` or `unblock <instanceId>`                            | List blocks or lift one.                                                                                                                                                                                                     |
 | `erase <class> <recordId>`                                     | [Erase a situation, feature or offer](federation-gdpr.md) with everything about it and keep it out from then on.                                                                                                             |
-| `lift <recordId>`                                              | End an erasure, so that the record may come back.                                                                                                                                                                            |
+| `lift <recordId>`                                              | End an erasure, so that the record may come back. If a peer publishes it, its source is read again after the next check. Its history stays gone.                                                                             |
 
 ## Keys and rotation
 
@@ -294,19 +279,19 @@ Follow the [backup and restore procedure](backup-restore-upgrade.md). A [restore
 
 - **Registry.** Preserve `/data/registry` separately. OpenMapX excludes this volume from managed backups. Restore the latest trusted cache. If it's gone, verify the current root and metadata versions out of band before starting with a fresh cache. See [registry recovery](federation-registry.md#if-verification-fails).
 - **Journal.** Cursors belong to a database history, called an epoch. A restore to a different database, transaction IDs going backwards or a timeline change normally starts a new epoch. Detection depends on the database role's permissions. After an in-place physical rollback, or if you can't rely on detection, run `DELETE FROM conditions.federation_journal;` in the restored database before starting federation. Keep `conditions.federation_outbox` intact.
-- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, empties the journal and starts a new history for every source. Your peers delete what they received of the former one, get new grants and read each source again from the start.
+- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch empties the journal and starts a new history for every source. Your peers delete what they received of the former one, get new grants and read each source again from the start.
 
 A subscriber needs no command after its publisher was restored. It deletes what it held, its events included, because the publisher can no longer say what was erased of it. Then it reads each source again. After a restored setup, the publisher gives a source again only once it has read it completely. A restored **subscriber** keeps its erasure digests. It asks for new grants and reads each source and its available history again, even if the publisher hasn't changed. Until a publisher answers, its records stay hidden. Check `received` on both sides once traffic resumes.
 
 ## Journal lag
 
-Check `GET /status/journal` on the internal listener. `heldSince` is null when no entries are held back. If `lagSec` exceeds `convergenceBound`, look for a long-running write transaction anywhere on the PostgreSQL server. The log names the application when permissions allow. The service checks once a minute. `/status` can stay healthy throughout.
+The [public journal](federation-protocol.md#6-the-public-journal) waits for every open write transaction on the PostgreSQL server. What peers read under their grants doesn't. Check `GET /status/journal` on the internal listener. `heldSince` is null when no entries are held back. The service checks once a minute and warns when `lagSec` exceeds five minutes. Look for a long-running write transaction anywhere on the server. The log names the application when permissions allow. `/status` can stay healthy throughout.
 
 For a dedicated deployment, `OPENCONDITIONS_DB_POOL_MAX` defaults to four connections, plus one separate lock connection. Allow room for the admin command. `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` defaults to 300000 per startup wait. It makes two fewer pages at a time than it has connections, so small requests always find one.
 
 ## Peers on a private network
 
-The service checks each destination and redirect, including registry hosts. To allow a private peer, add only the required hostnames to `OPENCONDITIONS_EGRESS_ALLOWED_HOSTS` on each calling side, separated by commas. Other private, loopback and link-local addresses are refused. Webhook inboxes normally require public HTTPS. The private HTTP exception only applies to an allowed host matching the subscriber's actor host.
+The service checks each destination and redirect, including registry hosts. To allow a private peer, add only the required hostnames to `OPENCONDITIONS_EGRESS_ALLOWED_HOSTS` on each calling side, separated by commas. Other private, loopback and link-local addresses are refused.
 
 `OPENCONDITIONS_FETCH_TIMEOUT_MS` defaults to 60000 for ordinary requests and `OPENCONDITIONS_MAX_REDIRECTS` to five.
 
@@ -346,4 +331,4 @@ When the certificate header is configured, federation refuses to start unless ev
 
 The same proxy list controls `X-Forwarded-For` for anonymous `/peer/outbox` reads. Federation applies the tier 0 budget per client address (per /64 for IPv6). With no list it ignores forwarded addresses, so everyone behind a proxy shares the proxy’s budget. See [running behind reverse proxies](reverse-proxies.md).
 
-For a peer that requires mutual TLS of this instance, set `OPENCONDITIONS_FEDERATION_CLIENT_CERT_FILE` and `OPENCONDITIONS_FEDERATION_CLIENT_KEY_FILE` to the files of a PEM certificate and its key (or give the PEM itself in the variables without `_FILE`). Use each value in only one form. Restart the service to pick up a new certificate. Missing or mismatched pairs prevent startup. The service presents that certificate on every request it sends to a peer: its pulls, the webhook pushes, the subscription upkeep and the capability refresh. The registry is fetched without it. The certificate must be one the peer's proxy trusts, and its SHA-256 fingerprint (`openssl x509 -in client.pem -noout -fingerprint -sha256`) is what the other operator pins in `mtlsFingerprints`.
+For a peer that requires mutual TLS of this instance, set `OPENCONDITIONS_FEDERATION_CLIENT_CERT_FILE` and `OPENCONDITIONS_FEDERATION_CLIENT_KEY_FILE` to the files of a PEM certificate and its key (or give the PEM itself in the variables without `_FILE`). Use each value in only one form. Restart the service to pick up a new certificate. Missing or mismatched pairs prevent startup. The service presents that certificate on every request it sends to a peer. The registry is fetched without it. The certificate must be one the peer's proxy trusts, and its SHA-256 fingerprint (`openssl x509 -in client.pem -noout -fingerprint -sha256`) is what the other operator pins in `mtlsFingerprints`.

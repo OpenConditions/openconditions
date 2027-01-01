@@ -56,7 +56,7 @@ For federation, make the dated files available at `<baseUrl>/archive` or set `OP
 
 ### Archive links in the federation outbox
 
-`GET /peer/outbox` normally serves the last 24 hours for tier 0, 30 days for tier 1 and at least 30 days for tier 2. To meet an older build, it can extend the start of that window by up to 36 hours. Investigate missed builds before relying on an older snapshot.
+`GET /peer/outbox` normally serves the last 24 hours. To meet an older build, it can extend the start of that window by up to 36 hours. Investigate missed builds before relying on an older snapshot.
 
 If settled journal entries after the requested cursor predate the served window, the signed page includes `beyondWindow: true`. Once all four classes are indexed, `archive` gives the build time and each file's URL, byte count and SHA-256 digest. Check the size and digest before using a file. Another OpenConditions instance doesn't import it. It [reads each source under a grant](federation-onboarding.md#pin-the-peer-and-choose-what-to-read) instead.
 

@@ -20,7 +20,7 @@ The registry uses [The Update Framework (TUF)](https://theupdateframework.io/). 
 | `OPENCONDITIONS_FEDERATION_REGISTRY_ROOT`  | Trusted `root.json` as inline JSON or a path inside the container                                                                                |
 | `OPENCONDITIONS_FEDERATION_REGISTRY_CACHE` | Persistent, private directory for rollback history and verified peers. Defaults to `./data/registry`, or `/data/registry` in the managed volume. |
 
-The service checks the registry at startup and daily. A verified entry adds authorized keys to the instance's pins. Local settings take precedence for the peer's URL, tier and subscriptions. A peer known only from the registry gets the public tier regardless of the tier in its entry. Configure wider access explicitly. Removing a local pin alone won't revoke a key the registry still authorizes. [Block the peer](federation-onboarding.md#operator-commands) if you need to stop exchange immediately.
+The service checks the registry at startup and daily. A verified entry adds authorized keys to the instance's pins. Local settings take precedence for the peer's URL, tier and what is exchanged with it. A peer known only from the registry gets the public tier regardless of the tier in its entry. Configure wider access explicitly. Removing a local pin alone won't revoke a key the registry still authorizes. [Block the peer](federation-onboarding.md#operator-commands) if you need to stop exchange immediately.
 
 ### If verification fails
 

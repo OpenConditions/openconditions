@@ -38,7 +38,7 @@ Maintaining a component doesn’t make you the project steward. Before a volunta
 
 For a [federation protocol](docs/federation-protocol.md) change that affects other peers, start or join an [Ideas discussion](https://github.com/OpenConditions/openconditions/discussions/categories/ideas) before writing code. Describe the problem, who needs the change and which alternatives you considered. Use a sample request and response to show what happens when the publisher upgrades first and when the subscriber upgrades first.
 
-Invite independent implementers to try the example and operators to flag migration problems. Maintainers explain the decision in the same discussion and link the PR. Update the specification and [test vectors](docs/federation-protocol.md#11-test-vectors) together. Clarifications and small fixes that preserve compatibility can go straight to a PR.
+Invite independent implementers to try the example and operators to flag migration problems. Maintainers explain the decision in the same discussion and link the PR. Update the specification and [test vectors](docs/federation-protocol.md#9-test-vectors) together. Clarifications and small fixes that preserve compatibility can go straight to a PR.
 
 For an independent implementation, see the [reuse terms for the specification and examples](LICENSING.md#reusing-the-federation-protocol). We welcome independently maintained libraries under compatible licenses. Link to the upstream project and its terms when proposing a dependency. Contribute upstream under its own rules. If several projects depend on a shared specification, anyone can propose joint governance in Discussions, including who would review changes and decide compatibility questions.
 

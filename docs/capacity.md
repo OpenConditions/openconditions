@@ -168,7 +168,7 @@ Keep separate allowances for PostgreSQL, other services and full recovery, and c
 
 ### Deliveries to peers
 
-The peer budget applies at delivery. An unused grant does not stop local polls. Each signed data response, public journal page, stream batch of records or webhook reserves its payload bytes before sending. Retries count again, and a disconnected client can leave part of a reservation unused. When a page no longer fits, requests return HTTP 429, streams close and webhooks wait.
+The peer budget applies at delivery. An unused grant does not stop local polls. Each signed data response and public journal page reserves its payload bytes before sending. Retries count again. When a page no longer fits, requests return HTTP 429.
 
 For [signed pulls](federation-protocol.md#5-reading-a-source), check the `Federation-Reason` header. With `delivery-day-spent`, the response can fit on a fresh day. With `delivery-too-large`, even the full daily allowance falls short. The error gives the response size in bytes. Ask for fewer grants or [narrow the selection](federation-onboarding.md#select-a-source) that needs the large page. If a single record still takes too much, the publisher can raise `peer-egress` to cover the page and the day's other traffic. [Check the exchange](federation-onboarding.md#check-the-first-exchange) again after the change.
 

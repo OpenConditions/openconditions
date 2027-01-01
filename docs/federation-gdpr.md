@@ -48,7 +48,7 @@ Notify recipients through the channels agreed with each operator. Record whom yo
 
 Agree on the data categories, rights contacts, legal roles, retention, notice periods and incident response before enabling exchange. The provenance chain helps find the parties involved. It cannot determine their legal roles. A report's expiry time is an operational limit, independent of any deadline for handling a request.
 
-This sample covers road and traffic events. Review it for both jurisdictions and the actual data you plan to exchange, including any public archive or journal access. Agree separately on any required data processing arrangements. Subscription filters alone don't restrict who can read a public record.
+This sample covers road and traffic events. Review it for both jurisdictions and the actual data you plan to exchange, including any public archive or journal access. Agree separately on any required data processing arrangements. An offer to one peer doesn't restrict who can read a public record.
 
 > ### Memorandum of Understanding for OpenConditions federation peering
 >
@@ -101,9 +101,8 @@ This sample covers road and traffic events. Review it for both jurisdictions and
 >    re-publishing.
 > 9. **Termination.** Either party may terminate with [30] days written
 >    notice, or immediately on material breach or key compromise. On
->    termination the parties remove each other's pins, disable subscriptions,
->    and each applies its documented retention/deletion schedule to already
->    received data.
+>    termination the parties remove each other's pins, and each applies its
+>    documented retention/deletion schedule to already received data.
 > 10. **Review.** The parties review this MoU on peering changes (new event
 >     categories, tier changes) and at least every [12] months.
 >

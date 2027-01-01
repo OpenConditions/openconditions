@@ -50,7 +50,7 @@ Unchanged records stay current without being rewritten. What was in effect stand
 
 Cleanup can remove the last trace of a withdrawn record. The source's `repair_floor` then rises to the version that ended it. Someone who last read the source at a lower version has to compare everything it holds. The same applies when the source's `epoch` changes after a database is restored.
 
-Situations also have ordered events in `federation_outbox`, whether or not any peer subscribes. An event carries the public record as it was at that change. The change and its event commit together. Set [`OPENCONDITIONS_EVENT_CLASSES`](configuration.md#storage-and-retention) to add features or offers, of every source or of single ones. Readings have no events. A class has events from the moment you add it. Earlier changes aren't added afterwards, and peers are told so. Ingest removes events after 37 days.
+Situations also have ordered events in `federation_outbox`, whether or not any peer reads them. An event carries the public record as it was at that change. The change and its event commit together. Set [`OPENCONDITIONS_EVENT_CLASSES`](configuration.md#storage-and-retention) to add features or offers, of every source or of single ones. Readings have no events. A class has events from the moment you add it. Earlier changes aren't added afterwards, and peers are told so. Ingest removes events after 37 days.
 
 Catalogue changes can require a background reconciliation. A source that becomes restricted, or that you [read from a peer](federation-onboarding.md#choose-or-switch-the-origin-of-a-source) from now on, stops publishing changes immediately, and deletions still go to peers that might have copies. Interrupted reconciliation resumes on boot.
 

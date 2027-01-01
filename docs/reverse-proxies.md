@@ -188,9 +188,9 @@ http:
 
 ## Event streams
 
-Disable caching and response buffering for both streams at every hop, including the CDN. Both services send `X-Accel-Buffering: no` for Nginx. Keep idle timeouts well above 15 seconds and check for total connection time limits too. Ingest polls about 15 seconds after the previous cycle finishes and sends a ping if nothing changed. Federation normally sends a ping every three seconds. A slow read or a backed-up connection can delay these intervals.
+Disable caching and response buffering for the [public stream](public-stream-reconnect.md) at every hop, including the CDN. Ingest sends `X-Accel-Buffering: no` for Nginx. Keep idle timeouts well above 15 seconds and check for total connection time limits too. Ingest polls about 15 seconds after the previous cycle finishes and sends a ping if nothing changed. A slow read or a backed-up connection can delay this interval.
 
-On a [public stream](public-stream-reconnect.md), a reconnect starts a new snapshot. Ingest ignores `Last-Event-ID`. On an [authenticated peer stream](federation-protocol.md#the-event-stream), preserve the signed `after` query parameter. Clients use it to resume from their last applied cursor, subject to the journal epoch.
+A reconnect starts a new snapshot. Ingest ignores `Last-Event-ID`.
 
 ## Check your setup
 
@@ -213,4 +213,4 @@ Check that the public stream sends the first records or a ping promptly, then co
 curl -N https://maps.example.org/stream
 ```
 
-In a test environment, force a timeout, add a record while disconnected, then reconnect through the normal listener. Check that the public snapshot includes both the unchanged and new records. On a signed peer stream with a matching subscription, resume from the last applied ID and check that only the new entry arrives.
+In a test environment, force a timeout, add a record while disconnected, then reconnect through the normal listener. Check that the public snapshot includes both the unchanged and new records.
