@@ -27,14 +27,14 @@ With internet access, ask for the newest one.
 instance check
 ```
 
-For an offline server, fetch the same file on a connected machine. The `importers` branch carries the publisher's current decision, including renewals and withdrawals. A numbered release asset stays as it was on publication day. Its signatures can expire after 60 days and it can miss a withdrawal even before then.
+For an offline server, fetch the same file on a connected machine. The address leads to the repository's `importers` branch, which carries the publisher's current decision, including renewals and withdrawals. A numbered release asset stays as it was on publication day. Its signatures can expire after 60 days and it can miss a withdrawal even before then.
 
 In an empty directory on the connected machine, run
 
 ```bash
 curl --fail --max-time 600 --max-filesize 587202560 \
   --output openconditions-importers.bundle \
-  https://raw.githubusercontent.com/OpenConditions/openconditions/importers/openconditions-importers.bundle
+  https://openconditions.org/importers/openconditions-importers.bundle
 ```
 
 If you [trust another publisher](#trust-another-publisher), use its configured HTTPS address. If the download fails, discard the file. Otherwise carry it to the offline server. From the directory with your Compose file, copy it into ingest and import it.

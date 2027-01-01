@@ -50,6 +50,15 @@ Two holders, one after the other, check the key IDs, the thresholds and the publ
 1. Create the environment `importer-release`. Require a reviewer other than the person who started the run, prevent self-review and allow only the `main` branch. Add the secrets `IMPORTER_RELEASE_KEY` and `IMPORTER_TIMESTAMP_KEY` with the PEM text of the two private keys. Then delete the local copies, except one protected backup.
 2. Create the environment `importer-timestamp` for `main` only, without reviewers, and add `IMPORTER_TIMESTAMP_KEY`. The scheduled renewal uses it.
 3. Add a ruleset for the branch `importers` and the tags `importers-*` that restricts creating, updating and deleting them. Let GitHub Actions bypass it. The branch is replaced with each publication, so don't block force pushes for that bypass.
+4. Have the website answer `https://openconditions.org/importers/openconditions-importers.bundle`. Every image asks there for as long as it runs, so the address has to outlive the repository's name and host. It can serve the file or redirect to it. Images follow a redirect within `openconditions.org` and its subdomains, or to `raw.githubusercontent.com`. In the website's nginx configuration, redirect to the `importers` branch.
+
+   ```nginx
+   location = /importers/openconditions-importers.bundle {
+     return 307 https://raw.githubusercontent.com/OpenConditions/openconditions/importers/openconditions-importers.bundle;
+   }
+   ```
+
+   Once the branch exists, run `curl --fail --location --head` with the address and expect HTTP 200.
 
 ## Publish a release
 

@@ -5,16 +5,22 @@ import { type Bundle, decodeBundle, MAX_BUNDLE_BYTES } from "./bundle.js";
 /** Names another address of the bundle, such as a mirror's: a fixed setting of the deployment. */
 export const RELEASE_ORIGIN = "OPENCONDITIONS_IMPORTER_ORIGIN";
 
-/** The project's own: one file, on a branch of its own, that always holds the newest bundle. */
+/**
+ * The project's own: one file that always holds the newest bundle. An image asks
+ * for it at this address for as long as it runs, so the address is the project's and names
+ * nobody it may leave. Its website answers with the file or leads to where the
+ * file lies now: elsewhere on the project's domain, or with its repository.
+ */
+const PROJECT = "openconditions.org";
 const PUBLISHED = {
-  url: "https://raw.githubusercontent.com/OpenConditions/openconditions/importers/openconditions-importers.bundle",
-  hosts: ["raw.githubusercontent.com"],
+  url: `https://${PROJECT}/importers/openconditions-importers.bundle`,
+  hosts: [PROJECT, `.${PROJECT}`, "raw.githubusercontent.com"],
 };
 
 const TIMEOUT_MS = 10 * 60_000;
 const MAX_REDIRECTS = 3;
 
-/** Where the bundle lies, and the only hosts its download may pass. */
+/** Where the bundle lies, and the only hosts its download may pass: one with a dot before it stands for those below it. */
 export function releaseOrigin(env: NodeJS.ProcessEnv = process.env): {
   url: string;
   hosts: readonly string[];
@@ -27,6 +33,9 @@ export function releaseOrigin(env: NodeJS.ProcessEnv = process.env): {
   }
   return { url: url.href, hosts: [url.host] };
 }
+
+const passes = (host: string, hosts: readonly string[]) =>
+  hosts.some((known) => (known.startsWith(".") ? host.endsWith(known) : host === known));
 
 /**
  * Downloads the bundle from its fixed origin. Every hop is held to the
@@ -45,7 +54,7 @@ export async function downloadBundle(
       timeoutMs: TIMEOUT_MS,
       maxRedirects: MAX_REDIRECTS,
       dispatch: async ({ host }) => {
-        if (!hosts.includes(host)) throw new Error(`the download leads to ${host}, not its origin`);
+        if (!passes(host, hosts)) throw new Error(`the download leads to ${host}, not its origin`);
         return () => {};
       },
     },

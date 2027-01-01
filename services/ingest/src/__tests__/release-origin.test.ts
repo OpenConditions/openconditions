@@ -60,8 +60,37 @@ describe("the online check", () => {
     await expect(downloadBundle(env, server({}))).rejects.toThrow("HTTP 404");
   });
 
+  it("asks the project's own address, and follows it wherever the project keeps the file", async () => {
+    const { url: own } = releaseOrigin({});
+    expect(own).toBe("https://openconditions.org/importers/openconditions-importers.bundle");
+    const bytes = await bundle();
+    const leadingTo = (location: string) =>
+      server({
+        [own]: () => new Response(null, { status: 307, headers: { location } }),
+        [location]: () => new Response(body(bytes)),
+      });
+    for (const kept of [
+      "https://raw.githubusercontent.com/OpenConditions/openconditions/importers/openconditions-importers.bundle",
+      "https://downloads.openconditions.org/openconditions-importers.bundle",
+      "https://openconditions.org/files/openconditions-importers.bundle",
+    ]) {
+      const origin = leadingTo(kept);
+      expect((await downloadBundle({}, origin)).targets.size).toBe(2);
+      expect(origin.asked).toEqual([own, kept]);
+    }
+    for (const strange of [
+      "https://elsewhere.example/b",
+      "https://notopenconditions.org/b",
+      "https://openconditions.org.example/b",
+      "http://openconditions.org:8080/b",
+    ]) {
+      const origin = leadingTo(strange);
+      await expect(downloadBundle({}, origin), strange).rejects.toThrow("not its origin");
+      expect(origin.asked).toEqual([own]);
+    }
+  });
+
   it("has a fixed address, which only the deployment can replace by another", () => {
-    expect(releaseOrigin({})).toMatchObject({ hosts: ["raw.githubusercontent.com"] });
     for (const bad of [
       "http://mirror.example/x",
       "https://user:pass@mirror.example/x",
