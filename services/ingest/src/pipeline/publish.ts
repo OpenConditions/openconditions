@@ -18,6 +18,7 @@ import {
   type Licensing,
   type Registry,
   type RoutingRights,
+  sourceRecordId,
 } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import type { FlowOutput } from "@openconditions/road-network";
@@ -25,6 +26,7 @@ import {
   LatestCache,
   type LatestCacheWrite,
   openSourcePublication,
+  type SourcePublication,
   tombstoneRecords,
   type WriteContext,
   type WriteSummary,
@@ -51,6 +53,7 @@ import {
 } from "./ownership.js";
 import { advanceClocks } from "./report-clocks.js";
 import { checkRetainedReadings } from "./retained-readings.js";
+import type { SessionPublication } from "./session.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
 
@@ -264,6 +267,57 @@ interface PublicationInput {
   durationMs: number;
   now: string;
   model: WriteModel;
+  session?: SessionPublication;
+}
+
+/** Opens a poll's publication, a session's only while the state it was made from stands. */
+async function openPublication(
+  tx: postgres.TransactionSql,
+  sourceId: string,
+  { session }: PublicationInput,
+): Promise<SourcePublication> {
+  const publication = await openSourcePublication(tx, [sourceId]);
+  await session?.begin(tx);
+  return publication;
+}
+
+/** Closes it with its attempt, a session's with the state it came to. */
+async function closePublication(
+  tx: postgres.TransactionSql,
+  { session, poll }: PublicationInput,
+  terminal: AttemptTerminal,
+): Promise<void> {
+  await session?.commit(tx);
+  await guardEffects(tx, poll.permit, terminal);
+}
+
+/**
+ * Ends the records of a class the publisher ended itself, and those whose own
+ * expiry is past, in a source that says nothing by leaving a record out.
+ */
+async function endStated(
+  publication: SourcePublication,
+  sourceId: string,
+  cls: "situation" | "feature",
+  ended: readonly string[],
+  context: WriteContext,
+  summary: WriteSummary,
+): Promise<void> {
+  const { tx } = publication;
+  const ids = ended.map((id) => sourceRecordId(cls, sourceId, id));
+  const rows = await tx<{ id: string; stated: boolean }[]>`
+    SELECT id, id = ANY(${ids}::text[]) AS stated FROM conditions.${tx(cls)}
+     WHERE source_id = ${sourceId} AND tombstoned_at IS NULL
+       AND (id = ANY(${ids}::text[]) OR expires_at <= ${context.now}::timestamptz)`;
+  for (const [stated, reason] of [
+    [true, "withdrawn"],
+    [false, "expired"],
+  ] as const) {
+    const of = rows.filter((row) => row.stated === stated).map(({ id }) => id);
+    if (of.length === 0) continue;
+    await tombstoneRecords(publication, sourceId, cls, of, reason, context, summary);
+    if (stated) summary.counts[cls].withdrawn += of.length;
+  }
 }
 
 /** A publication's outcome, as its source's status stores it and its poll returns it. */
@@ -288,7 +342,7 @@ async function recordPublication(
     freshnessWindowSec: src.freshnessWindowSec,
     outcome,
     attemptAt: input.poll.at,
-    networkValidated: true,
+    networkValidated: input.session?.networkValidated ?? true,
     durationMs: input.durationMs,
     attemptId: input.poll.id,
     ...(input.skipped ? { skipped: input.skipped } : {}),
@@ -332,13 +386,16 @@ export async function publishSituations(
 ): Promise<{ summary: WriteSummary; outcome: PublicationOutcome }> {
   const situations = input.situations;
   const ids = situations.map((d) => String(d["id"]));
-  const outcome: PublicationOutcome = input.bulletin
-    ? "partial"
-    : situations.length === 0 && input.situationsComplete !== false
-      ? "complete_empty"
-      : "changed";
+  const { session } = input;
+  const whole = input.situationsComplete !== false;
+  let outcome: PublicationOutcome =
+    input.bulletin || session?.partial
+      ? "partial"
+      : situations.length === 0 && whole
+        ? "complete_empty"
+        : "changed";
   return sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPublication(tx, src.id, input);
     // A delayed generation can still be within its freshness window. Check
     // under the same lock as withdrawals, including after a terminal-only poll.
     const published = input.sourcePublishedAt;
@@ -382,11 +439,14 @@ export async function publishSituations(
     const context = {
       ...writeContext(input),
       atomicCandidate: input.atomicCandidate === true,
-      complete: window
-        ? false
-        : { feature: true, situation: input.situationsComplete ?? true, offer: true },
+      complete: window ? false : { feature: true, situation: whole, offer: true },
+      // Restated from a state, they are no word of the publisher's that they still hold.
+      rebuilt: session !== undefined && whole,
     };
     const summary = await writeSnapshotIn(publication, src.id, { situations }, context);
+    if (session && !whole) {
+      await endStated(publication, src.id, "situation", session.ended, context, summary);
+    }
     if (window && bulletin) {
       if (summary.rejected.length > 0)
         throw new Error("bulletin: a rejected record refuses all of its messages");
@@ -402,6 +462,7 @@ export async function publishSituations(
       SELECT count(*)::int AS live FROM conditions.situation
        WHERE source_id = ${src.id} AND tombstoned_at IS NULL`;
     const live = liveRow?.live ?? 0;
+    if (session && live === 0 && outcome === "changed") outcome = "complete_empty";
     const counts = summary.counts.situation;
     if (repeated && (counts.created || counts.restored || counts.updated || counts.withdrawn))
       throw new Error("conflicting situation snapshots at the same publication time");
@@ -409,7 +470,7 @@ export async function publishSituations(
       freshnessWindowSec: src.freshnessWindowSec,
       outcome,
       attemptAt: input.poll.at,
-      networkValidated: true,
+      networkValidated: session?.networkValidated ?? true,
       durationMs: input.durationMs,
       attemptId: input.poll.id,
       ...(input.skipped ? { skipped: input.skipped } : {}),
@@ -419,6 +480,7 @@ export async function publishSituations(
             error: `partial bulletin: expired=${bulletin.expired}, withheld=${bulletin.withheld}, unresolved=${bulletin.diagnostics.length}`,
           }
         : {}),
+      ...(session?.partial ? { error: session.partial } : {}),
       publication: {
         activeEvents: live,
         rowCount: live,
@@ -431,7 +493,7 @@ export async function publishSituations(
     if (published !== undefined) {
       await tx`UPDATE conditions.source_status SET source_published_at = ${published}::timestamptz WHERE source = ${src.id}`;
     }
-    await guardEffects(tx, input.poll.permit, terminal);
+    await closePublication(tx, input, terminal);
     return { summary, outcome };
   }) as Promise<{ summary: WriteSummary; outcome: PublicationOutcome }>;
 }
@@ -498,7 +560,7 @@ export async function publishFlows(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPublication(tx, src.id, input);
     const { output } = input;
     const summary = await writeSnapshotIn(
       publication,
@@ -569,7 +631,7 @@ export async function publishFlows(
     };
     const outcome = "changed";
     const terminal = await recordPublication(tx, src, input, counts, outcome);
-    await guardEffects(tx, input.poll.permit, terminal);
+    await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
   }) as Promise<Published>;
   return withCache(cache, published);
@@ -639,7 +701,7 @@ export async function publishFeatures(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPublication(tx, src.id, input);
     const { output } = input;
     const context = writeContext(input);
     if (input.covered) {
@@ -804,7 +866,7 @@ export async function publishFeatures(
         SET source_published_at = ${output.publication.sourcePublishedAt}::timestamptz
         WHERE source = ${src.id}`;
     }
-    await guardEffects(tx, input.poll.permit, terminal);
+    await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
   }) as Promise<Published>;
   return withCache(cache, published);
@@ -836,7 +898,7 @@ export async function publishReadings(
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
   const published = sql.begin(async (tx) => {
-    const publication = await openSourcePublication(tx, [src.id]);
+    const publication = await openPublication(tx, src.id, input);
     const summary = await writeSnapshotIn(
       publication,
       src.id,
@@ -871,7 +933,7 @@ export async function publishReadings(
     };
     const outcome = "changed";
     const terminal = await recordPublication(tx, src, input, counts, outcome, input.warning);
-    await guardEffects(tx, input.poll.permit, terminal);
+    await closePublication(tx, input, terminal);
     return { summary, counts, outcome };
   }) as Promise<Published>;
   return withCache(cache, published);
@@ -910,11 +972,7 @@ interface PublicationCounts {
 }
 
 /** The write context of a poll's complete snapshot. */
-export function writeContext(input: {
-  poll: PollIdentity;
-  now: string;
-  model: WriteModel;
-}): WriteContext {
+function writeContext(input: { poll: PollIdentity; now: string; model: WriteModel }): WriteContext {
   return {
     registry: input.model.registry,
     instanceId: input.model.instanceId,

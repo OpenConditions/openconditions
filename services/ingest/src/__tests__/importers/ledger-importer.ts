@@ -27,6 +27,38 @@ interface Ledger {
 
 const HOUR = 3_600_000;
 
+/** An earthquake an answer names under `quakes`, in force for an hour. */
+const quake = (feed: { id: string; format: string }, id: string, fetchedAt: string) => ({
+  id: `oc:situation:${feed.id}:${id}`,
+  class: "situation",
+  kind: "natural_hazard",
+  type: "earthquake",
+  temporality: "live",
+  planned: false,
+  certainty: "observed",
+  severity: { label: "unknown" },
+  headline: [{ lang: "en", text: id }],
+  validity: { status: "active" },
+  effects: [],
+  details: { kind: "natural_hazard", v: 1 },
+  location: {
+    geometry: { type: "Point", coordinates: [174, -41] },
+    extent: "point",
+    geometryOrigin: "source",
+    fuzziness: "exact",
+  },
+  provenance: {
+    origin: "feed",
+    sourceId: feed.id,
+    sourceFormat: feed.format,
+    accessMode: "bulk",
+    recordId: id,
+    attribution: { provider: "payload claim", license: "payload claim" },
+    privacy: { class: "authoritative" },
+  },
+  freshness: { fetchedAt, expiresAt: new Date(Date.parse(fetchedAt) + HOUR).toISOString() },
+});
+
 /**
  * A reader in GeoNet's place, whose state lists the polls it has seen. It
  * writes and reads the versions it is built with, so a test can put one after
@@ -100,8 +132,16 @@ export function ledger(state: { version: number; reads: number[] }): Importer {
             : { polls: [] };
           const data = Buffer.from(JSON.stringify({ polls: [...held.polls, ctx.fetchedAt] }));
           const version = misdeed === "other-version" ? state.version + 1 : state.version;
+          const told = (ctx.answers ?? []).map(
+            ({ body }) =>
+              JSON.parse(String(body ?? "{}")) as { quakes?: string[]; ended?: string[] },
+          );
+          const ended = [...new Set(told.flatMap((answer) => answer.ended ?? []))];
+          const quakes = [...new Set(told.flatMap((answer) => answer.quakes ?? []))];
           return {
             ...emptyParseOutput(),
+            situations: quakes.map((id) => quake(feed, id, ctx.fetchedAt)),
+            ...(ended.length > 0 ? { ended } : {}),
             ...(misdeed === "forget-state" ? {} : { state: { version, data } }),
           };
         },

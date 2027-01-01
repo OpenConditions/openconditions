@@ -828,7 +828,7 @@ describe("JMA durable worker publication", () => {
         )
         .replace("2012-02-14T12:42:53Z", "2012-02-14T12:44:53Z"),
     );
-    await expect(runSource(feed, deps)).rejects.toThrow("office");
+    expect((await runSource(feed, deps)).error).toContain("office");
     const [after] = [{ value: await jmaState(feed.id) }];
     expect(after!.value).toEqual(before!.value);
     expect((await get("/situations?domain=hazards&type=earthquake"))["records"]).toHaveLength(1);
@@ -850,7 +850,7 @@ describe("JMA durable worker publication", () => {
     const [last] =
       await sql`SELECT outcome FROM conditions.source_poll_attempt WHERE source=${feed.id} ORDER BY id DESC LIMIT 1`;
     expect(last!.outcome).toBe("superseded");
-    await expect(runSource(repoFeed("jp-jma-alerts"), deps)).rejects.toThrow("bootstrap");
+    expect((await runSource(repoFeed("jp-jma-alerts"), deps)).error).toContain("bootstrap");
   });
   it("serves complementary earthquake families and independent cancellations through the portable API", async () => {
     const feed = repoFeed("jp-jma-quakes");
@@ -1256,7 +1256,7 @@ describe("JMA durable worker publication", () => {
       await sql`CREATE TRIGGER refuse_state BEFORE UPDATE ON conditions.importer_checkpoint
         FOR EACH ROW EXECUTE FUNCTION conditions.refuse_state()`;
       try {
-        await expect(runSource(feed, deps)).rejects.toThrow("forced publication rollback");
+        expect((await runSource(feed, deps)).error).toContain("forced publication rollback");
       } finally {
         await sql`DROP FUNCTION conditions.refuse_state() CASCADE`;
       }
@@ -1427,7 +1427,7 @@ describe("JMA durable worker publication", () => {
       message = `https://www.data.jma.go.jp/developer/xml/data/${stamp}_0_VXSE52_010000.xml`;
       payload = native.replace("2026-11-07T03:00:00Z", clock);
       fetcher.mockClear();
-      await expect(runSource(feed, deps)).rejects.toThrow(`JMA: ${refusal}`);
+      expect((await runSource(feed, deps)).error).toContain(`JMA: ${refusal}`);
       expect(fetcher.mock.calls.map(([url]) => String(url))).toContain(message);
       const [after] = [{ value: await jmaState(feed.id) }];
       expect(after!.value).toEqual(state!.value);

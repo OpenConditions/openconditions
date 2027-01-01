@@ -97,11 +97,10 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/checkpoint.ts": "the state a source's own polls resume from",
   "services/ingest/src/pipeline/fintraffic-native.ts":
     "when a station's free-flow speed was last asked for",
-  "services/ingest/src/pipeline/geonet.ts": "the source's own stored records",
   "services/ingest/src/pipeline/graph-state.ts": "which records the graph's readiness waits for",
   "services/ingest/src/pipeline/jma-download-store.ts":
     "the documents a source's own polls resume from",
-  "services/ingest/src/pipeline/jma-run.ts": "the source's own stored records",
+  "services/ingest/src/pipeline/jma-checks.ts": "the source's own stored records",
   "services/ingest/src/pipeline/kept-offers.ts": "the source's own stored records",
   "services/ingest/src/pipeline/osm-maxspeed.ts":
     "which sites lack a free-flow speed; the one it writes is OpenStreetMap's",

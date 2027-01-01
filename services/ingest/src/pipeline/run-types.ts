@@ -38,6 +38,7 @@ import type { CachePacing } from "./cache-pacing.js";
 import type { MessageWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
 import type { PollIdentity, WriteModel } from "./publish.js";
+import type { SessionPublication } from "./session.js";
 import type { SourcePollOutcome, SourceStatusUpdate } from "./source-status.js";
 
 export type Sql = postgres.Sql;
@@ -251,6 +252,8 @@ export interface PollContext {
   /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
   offersLeftOut: boolean;
   atomicCandidate: boolean;
+  /** What the publication commits besides its records, where its reader builds on a state. */
+  session?: SessionPublication;
 }
 
 export function createRoleState(): RoleState {

@@ -1,12 +1,6 @@
 import { deserialize, serialize } from "node:v8";
 import { coreLog, type RawTier } from "@openconditions/core/server";
-import {
-  type AcquisitionDescriptor,
-  type Facts,
-  plannedBy,
-  slotFacts,
-  slotKey,
-} from "@openconditions/importer-contract";
+import { type Facts, plannedBy, slotFacts, slotKey } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   feedSecretValues,
@@ -30,13 +24,10 @@ import { acquisitionBudget } from "./acquisition-budget.js";
 import { bodyStreamFrom } from "./body-stream.js";
 import { cachePacing } from "./cache-pacing.js";
 import { endpointUrls } from "./facts.js";
-import { runGeonet } from "./geonet.js";
 import type { HeldDocument } from "./held-document.js";
-import { runJma } from "./jma-run.js";
 import { fetchStreamedBody, streamFeed } from "./measured-data.js";
 import type { MessageWindow } from "./message-window.js";
 import { PollSteps } from "./poll-steps.js";
-import { writeModel } from "./publish.js";
 import { loadReference, referenceOutdated } from "./reference.js";
 import { fetchDataRoles } from "./run-fetch.js";
 import { finishPoll } from "./run-finish.js";
@@ -54,7 +45,9 @@ import {
   rolesDue,
   type Sql,
 } from "./run-types.js";
+import { runSession } from "./session.js";
 import { recordAttempt, type SourceStatusUpdate, upsertSourceStatus } from "./source-status.js";
+import { TRUSTED_CHECKS } from "./trusted-checks.js";
 
 export type { RoleState, RunDeps, RunResult } from "./run-types.js";
 export {
@@ -270,39 +263,6 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   };
 }
 
-/**
- * The slots whose reader builds on a state of its own, each with the trusted
- * transaction that decides what of a proposed state and its records may
- * stand. A slot with a state and no transaction here is not polled.
- */
-const CHECKPOINTED: Readonly<
-  Record<
-    string,
-    (
-      src: CatalogFeed,
-      acquisition: AcquisitionDescriptor,
-      deps: RunDeps,
-      attempt: PollAttempt,
-    ) => Promise<RunResult>
-  >
-> = {
-  "hazards/jma-xml": runJma,
-  "hazards/geonet": (src, acquisition, deps, attempt) =>
-    runGeonet(
-      src,
-      acquisition,
-      {
-        sql: deps.sql,
-        fetch: feedFetch(src, deps),
-        model: writeModel(deps.model),
-        ...(deps.egress ? { signal: deps.egress.signal } : {}),
-        ...(deps.raw ? { raw: deps.raw } : {}),
-        ...(deps.importers ? { importers: deps.importers } : {}),
-      },
-      attempt,
-    ),
-};
-
 /** Runs an admitted poll by the acquisition its slot declares. */
 async function runAdmitted(
   src: CatalogFeed,
@@ -322,11 +282,8 @@ async function runAdmitted(
     await assertMayKeep(deps.sql, src.id);
   }
   if (slot.state === undefined) return runAttempt(src, deps, attempt, due);
-  const run = CHECKPOINTED[key];
-  if (run === undefined || acquisition === undefined) {
-    throw new Error(`${key}: nothing here can commit the state its reader keeps`);
-  }
-  return run(src, acquisition, deps, attempt);
+  if (acquisition === undefined) throw new Error(`${key}: a state needs a plan to build on it`);
+  return runSession(src, acquisition, deps, attempt, TRUSTED_CHECKS[key]);
 }
 
 /** Refuses a poll that builds on bodies of earlier ones while its source may keep none. */

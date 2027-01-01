@@ -25,11 +25,13 @@ test("hazardsDomain registers the cap format over its alerts, index and areas ro
   for (const [code, format] of Object.entries(hazardsDomain.slots)) expect(format.id).toBe(code);
 });
 
-test("the formats that keep a state are planned, never archived with uncleared rights, and end nothing by absence", () => {
+test("the formats that keep a state are planned, never archived with uncleared rights, and end nothing an answer leaves out", () => {
   const stateful = Object.values(hazardsDomain.slots).filter((slot) => slot.state);
   expect(stateful.map(({ id }) => id)).toEqual(["jma-xml", "geonet"]);
   for (const slot of stateful) {
-    expect(slot, slot.id).toMatchObject({ completeness: { absence: "kept" }, modes: ["full"] });
+    // JMA's records are restated from its state whole, GeoNet's are what changed.
+    const absence = slot.id === "geonet" ? "kept" : "ends";
+    expect(slot, slot.id).toMatchObject({ completeness: { absence }, modes: ["full"] });
     expect(Object.keys(slot.operations!).length, slot.id).toBeGreaterThan(0);
   }
   expect(hazardsDomain.slots["jma-xml"]).toMatchObject({

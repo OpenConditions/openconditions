@@ -14,9 +14,9 @@ import { REPO_CATALOG } from "./helpers/catalog.js";
 const NAMED_IN_HOST: Readonly<Record<string, string>> = {
   "services/ingest/src/scheduler.ts fintraffic-tms":
     "authorizes the nightly requests for one publisher's sensor constants, which the review lists apart",
-  "services/ingest/src/pipeline/run.ts hazards/jma-xml":
+  "services/ingest/src/pipeline/trusted-checks.ts hazards/jma-xml":
     "checks JMA's lifecycle, rights and shared download account before a state is stored",
-  "services/ingest/src/pipeline/run.ts hazards/geonet":
+  "services/ingest/src/pipeline/trusted-checks.ts hazards/geonet":
     "checks GeoNet's coverage, revisions and withdrawals before a state is stored",
   "services/ingest/src/ops/qualify-irve.ts fr-irve-charging":
     "the command is the check of this feed",

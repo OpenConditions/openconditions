@@ -47,8 +47,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
         outputBytes: 48_000_000,
         artifactBytes: 48_000_000,
       },
-      // Everything still in force is restated from the state, never from an index.
-      completeness: { absence: "kept" },
+      // Every decode restates all that is in force from its state, never from an index.
+      completeness: { absence: "ends" },
       // Whose rights the reports embed is not cleared.
       retention: { raw: "never" },
     },

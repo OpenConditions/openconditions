@@ -170,6 +170,7 @@ function publicationInput(poll: PollContext, skipped: SkipCounts) {
     durationMs: Date.now() - poll.start,
     now: poll.deps.now(),
     model: writeModel(poll.deps.model),
+    ...(poll.session ? { session: poll.session } : {}),
   };
 }
 
@@ -283,12 +284,15 @@ async function finishEventPoll(
   const polledAt = new Date(poll.attempt.at);
   const situations = resolved.map((draft) => stampAttribution(draft, src, polledAt));
 
+  const whole =
+    slotFacts(slot).completeness.absence !== "kept" && (parse.situationsComplete ?? true);
   // Shrink tripwire: a complete snapshot withdraws every situation it does not
   // hold, so a suspiciously shrunk fresh set is as dangerous as a parse error.
   // An accounted snapshot needs no ratio heuristic: every input record has an
   // explicit disposition, and the unlocatable check inside the publication
   // transaction protects a still-published record.
-  if (accounting === undefined && !inspection?.completeEmpty) {
+  const accounted = accounting !== undefined || poll.session?.accounted === true;
+  if (whole && !accounted && !inspection?.completeEmpty) {
     const shrunk = await shrinkTripped(deps.sql, src.id, situations.length, deps.now());
     if (shrunk) return failShrunk(poll, "event", "situations", situations.length, shrunk);
   }
@@ -300,8 +304,7 @@ async function finishEventPoll(
     published = await publishSituations(deps.sql, src, {
       situations,
       ...(poll.window ? { window: poll.window, bulletin: parse.bulletin } : {}),
-      situationsComplete:
-        slotFacts(slot).completeness.absence !== "kept" && (parse.situationsComplete ?? true),
+      situationsComplete: whole,
       sourcePublishedAt: parse.situationsPublishedAt,
       atomicCandidate: poll.atomicCandidate,
       clocks: parse.clocks,
