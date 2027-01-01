@@ -422,6 +422,19 @@ export async function readWhole(tx: Tx, ref: number): Promise<void> {
      WHERE ref = ${ref} AND state <> 'closed'`;
 }
 
+/**
+ * Gives up a walk whose publisher does not know its own notes of it any more,
+ * and begins one of everything, unless another was begun or landed meanwhile.
+ */
+export async function restartWalk(ctx: ReceiverContext, grant: HeldGrant): Promise<void> {
+  await ctx.sql.begin(async (tx) => {
+    const held = await stillHeld(tx, grant);
+    if (held?.walk?.id === grant.walk?.id && held?.walk?.page === grant.walk?.page) {
+      await readWhole(tx, grant.ref);
+    }
+  });
+}
+
 /** The request that goes on with a grant's walk, or begins one, noted before it is sent. */
 export async function nextPageRequest(
   ctx: ReceiverContext,
@@ -510,6 +523,8 @@ export interface Due {
   events: boolean;
   /** The grant is to be asked for again. */
   grant: boolean;
+  /** Its publisher did not know the base it was sent, which the walk then begins without. */
+  invalid: boolean;
 }
 
 /** Takes over what the publisher's last poll carries: given only with an answer the base covers. */
@@ -562,6 +577,7 @@ export async function takeChecks(
       events: result.events,
       walk: false,
       grant: false,
+      invalid: false,
     };
     if (grant.state === "closed") {
       if (todo.controls) due.push({ ...todo, events: false });
@@ -587,6 +603,7 @@ export async function takeChecks(
         case "invalid":
           await readWhole(tx, held.ref);
           todo.walk = true;
+          todo.invalid = true;
           return;
         case "changed":
           todo.walk = true;

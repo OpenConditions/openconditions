@@ -250,7 +250,7 @@ Send the `base` from the last finished read of each grant, plus the last control
 
 - `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which says what the publisher's last accepted poll of the source carries and until when.
 - `changed` means a read would say something new.
-- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once.
+- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why. After a restore, a source stays `pending` with `rebuilding` until the publisher has read it completely once. For `stale` ask for the grant again. For `invalid` the publisher doesn't know the `base` or `next` you sent. Forget both and read everything, once. If the next one is `invalid` too, wait longer before each further attempt.
 - `controls` and `events` say that erasures or events are waiting.
 
 `evidence` is the only thing that keeps received records alive. A successful exchange between two instances says nothing about whether the publisher still reaches its source, so never extend a record because a check succeeded.
@@ -483,7 +483,7 @@ At expiry the subscription disappears from listings and no longer drives deliver
 
 ### Webhooks
 
-Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filtered entries without sending empty pages.
+Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It pushes to several peers at once and to each of them one page at a time. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filtered entries without sending empty pages.
 
 A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and every delete. Push is an early word and never the whole of a source. Read the source under a grant to receive everything. The publisher stops pushing to blocked or untrusted peers.
 
