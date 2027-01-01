@@ -366,7 +366,12 @@ const totalsOf = (feeds: readonly FeedCost[]) =>
 /** The memory the lanes in use may take: bounded by their children, never by the number of feeds. */
 function memoryOf(feeds: readonly FeedCost[], lanes: LaneLayout): LaneMemory[] {
   return (["small", "large", "stream"] as const).flatMap((lane) => {
-    const n = feeds.filter((feed) => feed.lane === lane).length;
+    // Lanes that share their children are one: what either needs is counted once.
+    if (lane === "stream" && lanes.stream === lanes.large) return [];
+    const shared = lane === "large" && lanes.stream === lanes.large;
+    const n = feeds.filter(
+      (feed) => feed.lane === lane || (shared && feed.lane === "stream"),
+    ).length;
     const { children, heapMb } = lanes[lane];
     return n === 0 ? [] : [{ lane, feeds: n, bytes: Math.min(n, children) * heapMb * 1024 * 1024 }];
   });

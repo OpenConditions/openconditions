@@ -19,7 +19,14 @@ import {
 import { ImporterChild, ImporterError } from "../importers/child-process.js";
 import { confine, nodeUnfit, unfiltered } from "../importers/confine.js";
 import { decode, factsFor } from "../importers/decode.js";
-import { importerMemoryMb, isLarge, LARGE_BYTES, laneLayout, laneOf } from "../importers/lanes.js";
+import {
+  importerMemoryMb,
+  isLarge,
+  LARGE_BYTES,
+  laneLayout,
+  laneOf,
+  layoutMb,
+} from "../importers/lanes.js";
 import { SLOTS } from "../importers/registry.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { WorkTurn } from "../importers/work-turn.js";
@@ -488,6 +495,42 @@ describe("the lanes", { timeout: 60_000 }, () => {
     await settled;
   });
 
+  it("count a trial among the children there may be, and take none of them for longer", async () => {
+    // However many trials there are, no more processes run than the budget has heaps for.
+    const alive = new Set<object>();
+    let most = 0;
+    const start = ImporterChild.start.bind(ImporterChild);
+    const starting = vi.spyOn(ImporterChild, "start").mockImplementation(async (...args) => {
+      const key = {};
+      most = Math.max(most, alive.add(key).size);
+      const child = await start(...args);
+      const kill = child.kill.bind(child);
+      child.kill = () => kill().finally(() => alive.delete(key));
+      return child;
+    });
+    try {
+      const small = { children: 2, active: 2, reserved: 1, heapMb: 96 };
+      const runner = runnerOf(
+        { "fuel/registers": probe },
+        { layout: { ...laneLayout(2048), small } },
+      );
+      const stop = new AbortController();
+      const hanging = order(runner, { do: "hang" }, { signal: stop.signal });
+      hanging.catch(() => {});
+      await vi.waitFor(() => expect(runner.children().small).toHaveLength(1), 10_000);
+      const trials = await Promise.all([1, 2, 3].map(() => runner.probe(probe)));
+      expect(trials.map(({ served }) => served.length > 0)).toEqual([true, true, true]);
+      expect(starting).toHaveBeenCalledTimes(4);
+      expect(most).toBe(2);
+      // The trial's process is gone, and the work beside it goes on.
+      expect(alive.size).toBe(1);
+      stop.abort(new Error("enough"));
+      await expect(hanging).rejects.toThrow();
+    } finally {
+      starting.mockRestore();
+    }
+  });
+
   it("admit large work of any lane one piece at a time, until its turn ends", async () => {
     const small = { children: 2, active: 2, heapMb: 96 };
     const runner = testImporters({ layout: { ...laneLayout(2048), small } });
@@ -545,16 +588,40 @@ describe("the lanes", { timeout: 60_000 }, () => {
     expect(isLarge(LARGE_BYTES - 1, laneLayout(1000))).toBe(true);
   });
 
+  it("fit every budget that holds them at all, and say what to change where one does not", () => {
+    for (let budget = 704; budget < 12_000; budget += 1) {
+      const layout = laneLayout(budget);
+      const pools = [...new Set(Object.values(layout))];
+      const most = pools.reduce((sum, l) => sum + l.children * l.heapMb, 0);
+      if (most > budget) throw new Error(`${budget} MB came to ${most}`);
+      // A poll has a small child beside the one kept for reads, and large work what it needs.
+      expect(layout.small.active - (layout.small.reserved ?? 0)).toBeGreaterThanOrEqual(1);
+      expect(layout.small.heapMb).toBeGreaterThanOrEqual(96);
+      expect(layout.large.heapMb).toBeGreaterThanOrEqual(512);
+      expect(layout.stream.heapMb).toBeGreaterThanOrEqual(256);
+    }
+    expect(() => laneLayout(512)).toThrow(
+      /have 512 MB of memory and need at least 704: set OPENCONDITIONS_IMPORTER_MEMORY_MB to 704 or more, or give the container at least 2012 MB/,
+    );
+    expect(laneLayout(2048).small).toMatchObject({ children: 4, active: 3 });
+  });
+
+  it("serve large work and streams with one child where there is memory for one alone", async () => {
+    const layout = laneLayout(800);
+    expect(layout.stream).toBe(layout.large);
+    expect(layoutMb(layout)).toBeLessThanOrEqual(800);
+  });
+
   it("give every child they may keep a heap that fits the readers' memory together", () => {
     const layout = laneLayout(3000);
-    const total = Object.values(layout).reduce((sum, l) => sum + l.children * l.heapMb, 0);
-    expect(total).toBeLessThanOrEqual(3000);
+    expect(layoutMb(layout)).toBeLessThanOrEqual(3000);
     expect(layout.large).toMatchObject({ children: 1, active: 1 });
     expect(layout.stream).toMatchObject({ children: 1, active: 1 });
     expect(importerMemoryMb({ OPENCONDITIONS_IMPORTER_MEMORY_MB: "900" })).toBe(900);
-    for (const unset of ["", "0", "-5", "lots"]) {
-      expect(importerMemoryMb({ OPENCONDITIONS_IMPORTER_MEMORY_MB: unset })).toBe(
-        importerMemoryMb({}),
+    expect(importerMemoryMb({ OPENCONDITIONS_IMPORTER_MEMORY_MB: "" })).toBe(importerMemoryMb({}));
+    for (const senseless of ["0", "-5", "lots"]) {
+      expect(() => importerMemoryMb({ OPENCONDITIONS_IMPORTER_MEMORY_MB: senseless })).toThrow(
+        /whole number of MB/,
       );
     }
   });

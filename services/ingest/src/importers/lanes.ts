@@ -10,6 +10,7 @@ export interface LaneSize {
   heapMb: number;
 }
 
+/** The size of each lane. Two that name the very same one share its children. */
 export type LaneLayout = Readonly<Record<Lane, LaneSize>>;
 
 const MB = 1024 * 1024;
@@ -17,8 +18,14 @@ const MB = 1024 * 1024;
 /** Each lane's share of the memory all readers may take together. */
 const SHARE = { large: 0.6, stream: 0.24, small: 0.16 };
 
-/** The least heap a lane's child is given, whatever the machine. */
+/** The least heap a lane's child is given: with less its readers fail on what they are there for. */
 const LEAST_MB = { large: 512, stream: 256, small: 96 };
+
+/** How many small children there are at most, and at least: one for a read and one for polls. */
+const SMALL_CHILDREN = { most: 4, least: 2 };
+
+/** The least all readers can do with: two small ones, and one that serves large work and streams in turn. */
+const LEAST_BUDGET_MB = SMALL_CHILDREN.least * LEAST_MB.small + LEAST_MB.large;
 
 /** The readers' part of the container's memory, unless the operator sets it. */
 const DEFAULT_PART = 0.35;
@@ -36,34 +43,70 @@ export const LARGE_BYTES = 16 * MB;
 /**
  * The memory all readers together may use for their heaps, in MB:
  * `OPENCONDITIONS_IMPORTER_MEMORY_MB`; unset, a fixed part of the container's
- * limit, else of the machine's memory.
+ * limit, else of the machine's memory. Throws on a setting that is no number of MB.
  */
 export function importerMemoryMb(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env["OPENCONDITIONS_IMPORTER_MEMORY_MB"];
-  const mb = raw === undefined || raw === "" ? Number.NaN : Number(raw);
-  if (Number.isSafeInteger(mb) && mb > 0) return mb;
+  if (raw !== undefined && raw !== "") {
+    const mb = Number(raw);
+    if (Number.isSafeInteger(mb) && mb > 0) return mb;
+    throw new Error("OPENCONDITIONS_IMPORTER_MEMORY_MB must be a whole number of MB");
+  }
   const limit = process.constrainedMemory();
   const total = totalmem();
   return Math.floor(((limit > 0 && limit < total ? limit : total) / MB) * DEFAULT_PART);
 }
 
 /**
- * Splits the readers' memory over the lanes so that every child each lane may
- * keep, idle ones included, fits it at once.
+ * Splits the readers' memory over the lanes so that the heaps of every child
+ * there may be at once, idle ones and trials included, fit it together. With
+ * less memory there are fewer small children, then large work and streams share one
+ * child. Throws, saying what to change, where not even that fits.
  */
 export function laneLayout(memoryMb = importerMemoryMb()): LaneLayout {
-  const lane = (name: Lane, children: number, active: number, reserved = 0): LaneSize => ({
-    children,
-    active,
-    reserved,
-    heapMb: Math.max(LEAST_MB[name], Math.floor((memoryMb * SHARE[name]) / children)),
-  });
+  if (memoryMb < LEAST_BUDGET_MB) {
+    throw new Error(
+      `importers have ${memoryMb} MB of memory and need at least ${LEAST_BUDGET_MB}: ` +
+        `set OPENCONDITIONS_IMPORTER_MEMORY_MB to ${LEAST_BUDGET_MB} or more, or give the container ` +
+        `at least ${Math.ceil(LEAST_BUDGET_MB / DEFAULT_PART)} MB`,
+    );
+  }
+  for (const apart of [true, false]) {
+    const big = LEAST_MB.large + (apart ? LEAST_MB.stream : 0);
+    const children = Math.min(SMALL_CHILDREN.most, Math.floor((memoryMb - big) / LEAST_MB.small));
+    if (children >= SMALL_CHILDREN.least) return split(memoryMb, children, apart);
+  }
+  throw new Error("unreachable: the least budget holds the least layout");
+}
+
+/** The layout of so many small children whose heaps come to no more than the memory there is. */
+function split(memoryMb: number, children: number, apart: boolean): LaneLayout {
+  const smallMb = Math.max(LEAST_MB.small, Math.floor((memoryMb * SHARE.small) / children));
+  const rest = memoryMb - children * smallMb;
+  const streamMb = apart
+    ? Math.max(LEAST_MB.stream, Math.floor((rest * SHARE.stream) / (SHARE.stream + SHARE.large)))
+    : 0;
+  const one = (heapMb: number): LaneSize => ({ children: 1, active: 1, reserved: 0, heapMb });
+  const large = one(rest - streamMb);
   return {
-    small: lane("small", 4, 3, 1),
-    large: lane("large", 1, 1),
-    stream: lane("stream", 1, 1),
+    // One place is kept for reads; with few children a poll still has one beside it.
+    small: {
+      children,
+      active: Math.max(SMALL_CHILDREN.least, children - 1),
+      reserved: 1,
+      heapMb: smallMb,
+    },
+    large,
+    stream: apart ? one(streamMb) : large,
   };
 }
+
+/** What the heaps of every child a layout allows come to together. */
+export const layoutMb = (layout: LaneLayout): number =>
+  [...new Set(Object.values(layout))].reduce(
+    (sum, { children, heapMb }) => sum + children * heapMb,
+    0,
+  );
 
 /**
  * The one rule of what is large: work that reads `bytes` which a small child's

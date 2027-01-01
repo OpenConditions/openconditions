@@ -72,6 +72,58 @@ describe("places", () => {
   });
 });
 
+describe("places under readers without end", () => {
+  /** Serves `n` readers one after another, others waiting before each of them leaves. */
+  async function readers(places: Places, n: number) {
+    const next = () => places.take({ interactive: true });
+    const waiting = Array.from({ length: 3 }, next);
+    for (let i = 0; i < n; i++) {
+      waiting.push(next());
+      (await waiting.shift()!)();
+    }
+    return waiting;
+  }
+
+  it.each([
+    ["one place", 1, 0],
+    ["a small lane", 3, 1],
+    ["a small lane of two", 2, 1],
+  ])("give the work behind them its turn in %s, again and again", async (_what, size, reserved) => {
+    const places = new Places(size, reserved);
+    let served = 0;
+    const hold = Array.from({ length: size }, () => places.take({ interactive: true }));
+    for (let i = 0; i < 50; i++) {
+      void places.take({ group: `g${i % 3}` }).then((release) => {
+        served += 1;
+        release();
+      });
+    }
+    const rest = readers(places, 1_000);
+    for (const taken of hold) (await taken)();
+    const left = await rest;
+    // All of it was served while readers still waited.
+    expect(served).toBe(50);
+    for (const release of left) (await release)();
+  });
+
+  it("still keep the reserved place for the next reader when their turn comes", async () => {
+    const places = new Places(2, 1);
+    const polls = [places.take({ group: "a" }), places.take({ group: "b" })];
+    const first = await polls[0]!;
+    for (let i = 0; i < 20; i++) (await places.take({ interactive: true }))();
+    let second = false;
+    void polls[1]!.then(() => {
+      second = true;
+    });
+    await flush();
+    expect(second).toBe(false);
+    first();
+    await polls[1];
+    await flush();
+    expect(second).toBe(true);
+  });
+});
+
 describe("places that many want at once", () => {
   it("give each registry one turn before anybody's next, however many feeds of it are due", async () => {
     const places = new Places(1);
