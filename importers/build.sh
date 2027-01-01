@@ -19,10 +19,13 @@ if ! command -v cargo >/dev/null 2>&1; then
   }
   image=$(sed -n 's/^FROM .*\(rust:[^ ]*\) AS .*/\1/p' ../services/ingest/Dockerfile)
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/openconditions-native"
-  mkdir -p "$cache/target" "$cache/registry" dist
+  # Every checkout is built at one path, and Cargo tells a changed source by its
+  # date alone: with a directory in common it would hand out another one's build.
+  target="$cache/target-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"
+  mkdir -p "$target" "$cache/registry" dist
   exec docker run --rm --cpus="${CPUS:-2}" --memory=3g \
     -v "$PWD:/importers:ro" -v "$PWD/dist:/importers/dist" \
-    -v "$cache/target:/target" -v "$cache/registry:/usr/local/cargo/registry" \
+    -v "$target:/target" -v "$cache/registry:/usr/local/cargo/registry" \
     -e CARGO_TARGET_DIR=/target -e NATIVE_OWNER="$(id -u):$(id -g)" \
     "$image" /importers/build.sh "$@"
 fi
