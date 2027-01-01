@@ -40,6 +40,8 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "jma_download",
   "oauth_grant",
   "observation",
+  "observation_cleanup",
+  "observation_descriptor",
   "observation_latest",
   "observation_revision",
   "observation_rollup_daily",

@@ -1171,7 +1171,7 @@ describe("observation writes", () => {
     expect(await history()).toEqual([]);
   });
 
-  it("count readings the rollup has already passed, and keep them as history", async () => {
+  it("count and refuse readings the rollup has already passed", async () => {
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-10-01T10:00:00Z')`;
     try {
@@ -1187,7 +1187,7 @@ describe("observation writes", () => {
         },
         ctx,
       );
-      expect(summary.observations).toMatchObject({ history: 3, pastRollup: 1 });
+      expect(summary.observations).toMatchObject({ history: 2, pastRollup: 1 });
     } finally {
       await sql`DELETE FROM conditions.observation_rollup_progress`;
     }

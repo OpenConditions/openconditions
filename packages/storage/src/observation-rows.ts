@@ -12,7 +12,18 @@ import type { WriteContext } from "./write-records.js";
 
 export type Rec = Record<string, unknown>;
 
+export interface SeriesTurnover {
+  births: number;
+  overlap: number;
+  descriptors: number;
+  receipts: number;
+  /** PostgreSQL row bytes for new series, immutable descriptors and receipts, excluding indexes and WAL. */
+  bytes: number;
+}
+
 export interface ObservationCounts {
+  /** Growth of retained metadata on a flow publication. */
+  turnover?: SeriesTurnover;
   /** Readings that moved a series' latest row. */
   latest: number;
   /** Readings written to the history partitions. */
@@ -29,10 +40,7 @@ export interface ObservationCounts {
   unchanged: number;
   /** Readings not kept as history because their retention window or the look-ahead does not reach them. */
   outsideRetention: number;
-  /**
-   * Readings kept as history in a period their property's rollup has already
-   * closed: they arrived after its lateness allowance and never reach it.
-   */
+  /** Measurements refused because their rollup period has already closed. */
   pastRollup: number;
   /** Readings left out because the operator erased what they are about. */
   erased: number;
@@ -100,6 +108,7 @@ export interface Latest {
   credit_provenance: unknown;
   baseline: unknown;
   contributor_receipt_id: string | null;
+  descriptor_id: string | null;
   expires_at: Date | null;
   /** The reading states a `validUntil`: for a polled series, a complete poll ended it. */
   ended: boolean;
@@ -163,6 +172,7 @@ export const READING_COLUMNS_OF_LATEST = SERIES_COLUMNS.filter(
 );
 
 export const HISTORY_COLUMNS: ColumnSpec[] = [
+  { name: "descriptor_id", type: "bigint" },
   { name: "series_id", type: "bigint" },
   { name: "retention_days", type: "smallint" },
   { name: "phenomenon_start", type: "timestamptz" },
@@ -193,6 +203,7 @@ export const HISTORY_KEY = ["series_id", "phenomenon_start", "issued_at", "reten
  * a reading a feed re-sends unchanged is left as it is.
  */
 const READING_COLUMNS = [
+  "descriptor_id",
   "phenomenon_end",
   "result_time",
   "valid_until",

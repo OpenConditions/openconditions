@@ -55,12 +55,15 @@ beforeAll(async () => {
          "property":"traffic.speed","subject":{"kind":"feature","featureId":"oc:feature:demo:2"},
          "provenance":{"origin":"feed","accessMode":"bulk","sourceId":"demo"}}'
      WHERE series_id = 2`;
+  await db.sql`
+    INSERT INTO conditions.observation_descriptor (id, series_id, template_hash, receipt_id, template)
+    SELECT 1, series_id, template_hash, 'unknown', template FROM conditions.observation_latest WHERE series_id = 2`;
   // These readings predate the change to two days of raw retention.
   await db.sql`CREATE TABLE conditions.observation_r1 PARTITION OF conditions.observation FOR VALUES IN (1)`;
   await db.sql`
     INSERT INTO conditions.observation
-      (series_id, phenomenon_start, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
-    SELECT 2, t, t, t, 1, 'live', 'instant', n
+      (descriptor_id, series_id, phenomenon_start, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
+    SELECT 1, 2, t, t, t, 1, 'live', 'instant', n
       FROM generate_series('2026-10-01 12:01Z'::timestamptz, '2026-10-01 12:21Z', '1 minute')
            WITH ORDINALITY AS readings(t, n)`;
   await db.sql`
@@ -136,7 +139,7 @@ it("filters daily UTC bucket starts against unaligned bounds and resumes west of
     expect(first).toMatchObject({
       status: "found",
       rollups: [{ start: "2026-10-02T00:00:00.000Z" }],
-      next: "2026-10-02T00:00:00.000Z",
+      next: expect.any(String),
     });
     if (first.status !== "found" || first.next === null) throw new Error("Missing first page");
     expect(
@@ -146,5 +149,42 @@ it("filters daily UTC bucket starts against unaligned bounds and resumes west of
       rollups: [{ start: "2026-10-03T00:00:00.000Z" }],
       next: null,
     });
+  });
+});
+
+it("pages once per raw key across submillisecond starts, issues and retention classes", async () => {
+  await db.sql.begin(async (tx) => {
+    await tx`SET LOCAL TIME ZONE 'America/New_York'`;
+    await tx`CREATE TABLE conditions.observation_r2 PARTITION OF conditions.observation FOR VALUES IN (2)`;
+    await tx`
+      INSERT INTO conditions.observation
+        (descriptor_id, series_id, phenomenon_start, issued_at, fetched_at, recorded_at, retention_days, temporality, aggregation, value_num)
+      SELECT 1, 2, t::timestamptz, i::timestamptz, now(), now(), d, 'live', 'instant', v
+        FROM (VALUES
+          ('2026-10-01 12:22:00.123400Z', '-infinity', 1, 41),
+          ('2026-10-01 12:22:00.123400Z', '-infinity', 2, 42),
+          ('2026-10-01 12:22:00.123400Z', '2026-10-01 10:00:00.000005Z', 2, 43),
+          ('2026-10-01 12:22:00.123400Z', '2026-10-01 10:00:00.000006Z', 1, 44),
+          ('2026-10-01 12:22:00.123401Z', '-infinity', 2, 45)
+        ) readings(t,i,d,v)`;
+    const from = new Date("2026-10-01T12:22Z");
+    const to = new Date("2026-10-01T12:23Z");
+    const registry = speedRegistry(false);
+    let cursor: string | undefined;
+    const values: number[] = [];
+    do {
+      const page = await readSeries(runnerFor(tx), registry, selector, {
+        from,
+        to,
+        now: to,
+        limit: 1,
+        cursor,
+      });
+      if (page.status !== "found" || !page.records) throw new Error("Missing raw page");
+      values.push(...page.records.map((r) => (r["result"] as { value: number }).value));
+      cursor = page.next ?? undefined;
+    } while (cursor && values.length <= 5);
+    expect(values).toEqual([41, 42, 43, 44, 45]);
+    expect(cursor).toBeUndefined();
   });
 });

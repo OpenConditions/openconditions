@@ -2,6 +2,7 @@ import { historyRowOf, templateHash, templateOf, validWhilePolled } from "@openc
 import { historyEligible, jcs, type ValidationResult } from "@openconditions/model";
 import { insertRows, upsertClause } from "./bulk.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
+import { pinDescriptors } from "./observation-descriptors.js";
 import { cachedUnchanged, type LatestLookup, loadLatest } from "./observation-latest-lookup.js";
 import { partitionCoverage, retentionDaysOf } from "./observation-partitions.js";
 import {
@@ -56,11 +57,11 @@ export interface SeriesWrite {
   /** What earlier polls left in the series' rows, when the write keeps such a cache. */
   cache: LatestCacheWrite | undefined;
   restates: RestatesDigest;
-  frontiers: Map<string, number>;
   counts: ObservationCounts;
   /** Ends the stage under way (`readings/<stage>`). */
   lap: (stage: string) => void;
   receipts: ReceiptCache;
+  population: Map<string, { births: number; overlap: number }>;
 }
 
 /** Writes the readings of a slice of a write's series, keyed as `keyString` keys them. */
@@ -68,7 +69,7 @@ export async function writeSeries(
   write: SeriesWrite,
   slice: readonly (readonly [string, PendingSeries])[],
 ): Promise<void> {
-  const { publication, sourceId, ctx, rejected, seal, cache, frontiers, counts, lap } = write;
+  const { publication, sourceId, ctx, rejected, seal, cache, counts, lap } = write;
   const { hash: hashOf, receipts } = write;
   const { tx } = publication;
   const now = Date.parse(ctx.now);
@@ -170,7 +171,11 @@ export async function writeSeries(
         sameResult(inEffectProvenance, creditProvenance(draft));
       const superseded =
         polled && held !== undefined && !renewed && startOf(draft) < held.effective_from.getTime();
-      if ((!polled && identical) || restated || superseded) {
+      if (
+        (!polled && identical && sameResult(inEffectProvenance, creditProvenance(draft))) ||
+        restated ||
+        superseded
+      ) {
         counts.unchanged++;
         // A reading fetched again keeps its row; only the expiry its source now states moves.
         if (
@@ -220,7 +225,7 @@ export async function writeSeries(
   const readingRows: Rec[] = [];
   // The whole row of a series written by its reading alone, should its row have gone.
   const wholeRowOf = new Map<number, () => Rec>();
-  const history: { key: string; row: Rec }[] = [];
+  const history: { key: string; row: Rec; record: Rec }[] = [];
   // The history row of the reading each series' latest row takes, if it has one.
   const newestHistoryOf = new Map<string, Rec>();
   // The reading each series' latest row takes.
@@ -246,8 +251,6 @@ export async function writeSeries(
       ctx.keepsHistory === false || (component && property.retention?.componentHistory === false)
         ? undefined
         : retentionDaysOf(property);
-    const rollupPeriod = property.retention?.rollup?.period;
-    const frontier = rollupPeriod === undefined ? undefined : frontiers.get(rollupPeriod);
     for (const record of records) {
       const effective = effectiveFrom(record);
       const current = prev === undefined || Date.parse(effective) >= prev.effective_from.getTime();
@@ -271,14 +274,13 @@ export async function writeSeries(
         (changed || creditChanged || !property.retention?.changeOnly)
       ) {
         if (covers(retentionDays, startOf(record))) {
-          if (frontier !== undefined && startOf(record) < frontier) counts.pastRollup++;
           const row = {
             retention_days: retentionDays,
             // Poll attempts outlive finite history only; a keep-everything row
             // keeps its payload hash itself.
             ...historyRowOf(record, property.result, retentionDays > 0 ? ctx : {}),
           };
-          history.push({ key: k, row });
+          history.push({ key: k, row, record });
           if (current) newestHistoryOf.set(k, row);
           acquisitions.push({ row, provenance: record["provenance"] as Rec, history: true });
         } else {
@@ -311,7 +313,7 @@ export async function writeSeries(
   lap("readings/receipts");
 
   const returning = "series_id, subject_key, property, qualifier_key, source_id";
-  type Written = { series_id: number } & Record<
+  type Written = { series_id: number; bytes?: number } & Record<
     "subject_key" | "property" | "qualifier_key" | "source_id",
     string
   >;
@@ -325,7 +327,9 @@ export async function writeSeries(
           AND (observation_latest.template->'location') IS DISTINCT FROM (excluded.template->'location')
           THEN GREATEST(observation_latest.location_changed_at,excluded.effective_from)
           ELSE observation_latest.location_changed_at END`,
-        returning,
+        returning: counts.turnover
+          ? `${returning}, pg_column_size(observation_latest) AS bytes`
+          : returning,
       })
     ).rows;
   // A series whose template did not change: only its reading moves.
@@ -355,7 +359,42 @@ export async function writeSeries(
     const k = seriesRowKey(w, w.source_id);
     ids.set(k, Number(w.series_id));
     writtenIds.set(k, Number(w.series_id));
+    if (counts.turnover && !latest.has(k)) counts.turnover.bytes += w.bytes ?? 0;
   }
+  if (counts.turnover) {
+    // Use the full series key already compared in this slice. Count a
+    // repeated instant once, and include warm-cache hits in the overlap.
+    for (const [k, { key, drafts }] of slice) {
+      const first = drafts[0];
+      if (
+        !first ||
+        first["forecast"] ||
+        (first["subject"] as Rec)["kind"] !== "feature" ||
+        (first["provenance"] as Rec)["origin"] !== "feed" ||
+        (first["provenance"] as Rec)["accessMode"] !== "bulk" ||
+        (typeof first["validUntil"] === "string" && Date.parse(first["validUntil"]) <= now)
+      )
+        continue;
+      const held = latest.has(k) || cached.has(k);
+      if (!held && !writtenIds.has(k)) continue;
+      const tally = write.population.get(key.property) ?? { births: 0, overlap: 0 };
+      const field = held ? "overlap" : "births";
+      tally[field]++;
+      counts.turnover[field]++;
+      write.population.set(key.property, tally);
+    }
+  }
+  await pinDescriptors(
+    tx,
+    history.map(({ key, row, record }) => ({
+      row,
+      record,
+      seriesId: Number(ids.get(key)),
+      latest: latest.get(key),
+      hash: newestHistoryOf.get(key) === row ? newestOf.get(key)?.templateHash : undefined,
+    })),
+    counts.turnover,
+  );
   // One statement may not touch a row twice: a reading repeated in one poll
   // keeps its last copy, however its source spelled the instants.
   const rows = new Map(
@@ -400,16 +439,12 @@ export async function writeSeries(
         cache.set(k, {
           seriesId: id,
           contentHash: newest["contentHash"] as string,
-          ...(polled
-            ? {
-                templateHash: writtenRow.templateHash,
-                restates: write.restates(
-                  newest["result"],
-                  creditProvenance(newest),
-                  newest["baseline"] ?? null,
-                ),
-              }
-            : {}),
+          templateHash: writtenRow.templateHash,
+          restates: write.restates(
+            newest["result"],
+            creditProvenance(newest),
+            newest["baseline"] ?? null,
+          ),
           effectiveFrom: startOf(newest),
           expiresAt: expiryOf(newest),
           ended: newest["validUntil"] !== undefined,
@@ -420,12 +455,8 @@ export async function writeSeries(
       cache.set(k, {
         seriesId: Number(held.series_id),
         contentHash: held.content_hash,
-        ...(polled
-          ? {
-              templateHash: held.template_hash,
-              restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
-            }
-          : {}),
+        templateHash: held.template_hash,
+        restates: write.restates(held.result, held.credit_provenance, held.baseline ?? null),
         effectiveFrom: held.effective_from.getTime(),
         expiresAt:
           movedTo === undefined

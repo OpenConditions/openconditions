@@ -11,11 +11,11 @@ export interface LatestEntry {
   /** The content hash of the reading in effect. */
   contentHash: string;
   /**
-   * For a polled change-only series, a digest of what a reading restating
+   * A digest of what a reading restating
    * the one in effect matches: its result, credit and baseline.
    */
   restates?: string;
-  /** Fences the merged credit of a polled series, which its content hash omits. */
+  /** Fences the merged credit of a series, which its content hash omits. */
   templateHash?: string;
   /** When the reading in effect took effect, ms since the epoch. */
   effectiveFrom: number;

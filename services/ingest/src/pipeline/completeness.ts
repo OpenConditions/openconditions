@@ -163,7 +163,7 @@ async function turnoverOf(
 }
 
 /** Whether a source's ids stand for the same things from one answer to the next. */
-const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsIds">): boolean =>
+export const keepsIds = (slot: SlotDescriptor, feed: Pick<CatalogFeed, "renewsIds">): boolean =>
   slotFacts(slot).completeness.ids === "stable" && feed.renewsIds !== true;
 
 /**

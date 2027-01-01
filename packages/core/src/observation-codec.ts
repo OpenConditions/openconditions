@@ -90,8 +90,8 @@ function fusionRecordIds(record: Rec): string[] | undefined {
 }
 
 /**
- * The parts of an observation every reading of its series shares: what it
- * is about and who published it. A history row stores none of them.
+ * The metadata shared until the next change of a series. Each retained
+ * reading pins the descriptor in force when that reading was acquired.
  */
 export function templateOf(record: Rec): Rec {
   const provenance = { ...(record["provenance"] as Rec) };
@@ -382,7 +382,7 @@ const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : (
 
 /**
  * Rebuilds the stored observation a history row was written from, given its
- * series template and, when the row names one, its poll's payload hashes.
+ * pinned template and, when the row names one, its poll's payload hashes.
  * The id, canonical id and content hash are derived again. Instants read back
  * in UTC with milliseconds: a source's spelling of an instant is not kept
  * (the id already treats two spellings as one point), so the content hash is

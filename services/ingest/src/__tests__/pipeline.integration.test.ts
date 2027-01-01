@@ -294,8 +294,8 @@ describe("writeSnapshotIn — binding work", () => {
 });
 
 /** Live measurement sites of a source: a site missing from one poll is not withdrawn. */
-async function liveFeatures(source: string): Promise<number> {
-  const [row] = await sql<{ n: number }[]>`
+async function liveFeatures(source: string, database = sql): Promise<number> {
+  const [row] = await database<{ n: number }[]>`
     SELECT count(*)::int AS n FROM conditions.feature
      WHERE source_id = ${source} AND tombstoned_at IS NULL`;
   return row!.n;
@@ -323,9 +323,16 @@ const fetchServing =
     return new Response(body, { status: 200 });
   };
 const fakeFetch = fetchServing(speedPayload);
-const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString()) =>
+// A fixed historical clock needs its own retention window and rollup frontier.
+async function historicalDatabase() {
+  const historical = await createTestDatabase({ pool: { max: 3 } });
+  onTestFinished(() => historical.close());
+  return historical.sql;
+}
+
+const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString(), database = sql) =>
   runSource(ndwFlowFeed, {
-    sql,
+    sql: database,
     fetch: fetchFn as typeof fetch,
     now,
     lookup: fakeLookup,
@@ -540,6 +547,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
   }, 60_000);
 
   it("keeps site speeds as history and counts those the rollup has already passed", async () => {
+    const sql = await historicalDatabase();
     // The fixture's readings are of 2026-06-24 10:09–10:10: poll as of then.
     const at = "2026-06-24T10:10:00.000Z";
     await ensureObservationPartitions(sql, {
@@ -548,31 +556,26 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
     });
     await sql`INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
       VALUES ('hourly', '2026-06-24T10:00:00Z')`;
-    // Earlier polls already hold these readings; history is kept when a reading is new.
+    // Replay the same readings as new after closing their hour.
     const forget = () =>
       sql`DELETE FROM conditions.observation_latest WHERE source_id = 'nl-ndw-flow'`;
-    try {
-      await forget();
-      clearReferenceCaches();
-      const onTime = await poll(fakeFetch, () => at);
-      expect(onTime.error).toBeUndefined();
-      expect(onTime.pastRollup).toBeUndefined();
-      const history = await sql<{ property: string; n: number }[]>`
+    clearReferenceCaches();
+    const onTime = await poll(fakeFetch, () => at, sql);
+    expect(onTime.error).toBeUndefined();
+    expect(onTime.pastRollup).toBeUndefined();
+    const history = await sql<{ property: string; n: number }[]>`
         SELECT l.property, count(*)::int AS n FROM conditions.observation o
           JOIN conditions.observation_latest l USING (series_id)
          WHERE l.source_id = 'nl-ndw-flow' GROUP BY 1 ORDER BY 1`;
-      // Site speeds only: volumes keep their latest row.
-      expect(history).toEqual([{ property: "traffic.speed", n: 3 }]);
+    // Site speeds only: volumes keep their latest row.
+    expect(history).toEqual([{ property: "traffic.speed", n: 3 }]);
 
-      await sql`UPDATE conditions.observation_rollup_progress SET finalized_before = '2026-06-24T11:00:00Z'`;
-      await forget();
-      clearReferenceCaches();
-      const late = await poll(fakeFetch, () => "2026-06-24T10:11:00.000Z");
-      expect(late.error).toBeUndefined();
-      expect(late.pastRollup).toBe(3);
-    } finally {
-      await sql`DELETE FROM conditions.observation_rollup_progress`;
-    }
+    await sql`UPDATE conditions.observation_rollup_progress SET finalized_before = '2026-06-24T11:00:00Z'`;
+    await forget();
+    clearReferenceCaches();
+    const late = await poll(fakeFetch, () => "2026-06-24T10:11:00.000Z", sql);
+    expect(late.error).toBeUndefined();
+    expect(late.pastRollup).toBe(3);
   }, 60_000);
 
   it("preserves the last good publication on a cold site-table failure", async () => {
@@ -602,6 +605,7 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
 
 describe("flow feed — NDW v3 captured snapshots", () => {
   it("streams both gzip endpoints and persists version-matched channels at their source times", async () => {
+    const sql = await historicalDatabase();
     const feed = { ...ndwFlowFeed, id: "nl-ndw-v3-test-flow" };
     const fixtures = path.resolve(
       import.meta.dirname,
@@ -625,7 +629,7 @@ describe("flow feed — NDW v3 captured snapshots", () => {
       importers: readers,
     });
     expect(result.error).toBeUndefined();
-    expect(await liveFeatures(feed.id)).toBe(2);
+    expect(await liveFeatures(feed.id, sql)).toBe(2);
     const rows = await sql<{ value_num: number; effective_from: Date; effective_until: Date }[]>`
       SELECT value_num, effective_from, effective_until FROM conditions.observation_latest
       WHERE source_id = ${feed.id} AND component_key = '8' AND property = 'traffic.speed'`;

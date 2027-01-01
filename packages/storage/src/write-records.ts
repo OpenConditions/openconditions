@@ -73,6 +73,8 @@ export interface WriteContext extends PollRef {
   restatesTransient?: boolean;
   /** False when the operator keeps no history of the source: its readings only move their latest rows. */
   keepsHistory?: false;
+  /** Measure flow series growth. Enforce overlap for complete stable-id polls. */
+  stableSeries?: boolean;
   /** The most records of one class a poll may hold (default `MAX_ROWS_PER_SOURCE`). */
   maxRowsPerClass?: number;
   /**
@@ -350,6 +352,11 @@ export async function writeSnapshotIn(
     { ...ctx, changedFeatures, stepsMs: summary.stepsMs },
     summary.rejected,
   );
+  if (ctx.atomicCandidate && summary.observations.pastRollup > 0) {
+    throw new Error(
+      `atomic candidate: refused ${summary.observations.pastRollup} reading(s) after their rollup closed`,
+    );
+  }
   summary.erased += summary.observations.erased;
   lap("readings");
   const unstated = ctx.statesComplete

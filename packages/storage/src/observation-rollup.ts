@@ -148,40 +148,45 @@ export async function rollupObservations(
   const step = opts.period === "hourly" ? HOUR_MS : DAY_MS;
   const cutoff = floorTo(opts.now.getTime() - ROLLUP_LATENESS_HOURS * HOUR_MS, step);
   if (properties.length === 0) return { rows: 0 };
-  const [progress] = await sql<{ finalized_before: Date }[]>`
-    SELECT finalized_before FROM conditions.observation_rollup_progress
-     WHERE period = ${opts.period}`;
-  // Only the first run looks for the oldest reading: later ones start at the
-  // frontier, and the block range index on time cannot answer a minimum
-  // without reading every partition's summary and its blocks.
-  const [first] =
-    progress === undefined
-      ? await sql<{ oldest: Date | null }[]>`
-          SELECT min(phenomenon_start) AS oldest FROM conditions.observation`
-      : [];
-  const startAt = progress?.finalized_before ?? first?.oldest;
-  if (startAt == null) return { rows: 0 };
-  let from = floorTo(new Date(startAt).getTime(), step);
-  if (from >= cutoff) return { rows: 0 };
-
   let rows = 0;
-  while (from < cutoff) {
-    const to = Math.min(from + Math.max(BATCH_HOURS * HOUR_MS, step), cutoff);
-    rows += await deriving(sql, async (tx) => {
-      const result = await tx.unsafe(
-        rollupStatement(opts.period),
-        rollupParameters(properties, new Date(from), new Date(to)),
-      );
+  let advanced = false;
+  for (;;) {
+    const batch = await deriving(sql, async (tx) => {
+      // Serialize even the first minimum and an empty bucket with admission.
+      // Re-read the frontier after every wait, including a competing catch-up.
+      await tx`LOCK TABLE conditions.observation_rollup_progress IN SHARE ROW EXCLUSIVE MODE`;
+      const [progress] = await tx<{ finalized_before: Date }[]>`
+        SELECT finalized_before FROM conditions.observation_rollup_progress
+         WHERE period = ${opts.period}`;
+      if (progress && progress.finalized_before.getTime() >= cutoff) return;
+      const [first] = progress
+        ? []
+        : await tx<{ oldest: Date | null }[]>`
+        SELECT min(phenomenon_start) AS oldest FROM conditions.observation`;
+      const start = progress?.finalized_before ?? first?.oldest;
+      const from = start ? floorTo(start.getTime(), step) : cutoff;
+      const to = Math.min(from + BATCH_HOURS * HOUR_MS, cutoff);
+      const count =
+        from < to
+          ? (
+              await tx.unsafe(
+                rollupStatement(opts.period),
+                rollupParameters(properties, new Date(from), new Date(to)),
+              )
+            ).count
+          : 0;
       await tx`
         INSERT INTO conditions.observation_rollup_progress (period, finalized_before)
         VALUES (${opts.period}, ${new Date(to).toISOString()})
-        ON CONFLICT (period) DO UPDATE SET finalized_before = GREATEST(
-          observation_rollup_progress.finalized_before, excluded.finalized_before)`;
-      return result.count;
+        ON CONFLICT (period) DO UPDATE SET finalized_before = excluded.finalized_before`;
+      return { count, to };
     });
-    from = to;
+    if (!batch) break;
+    advanced = true;
+    rows += batch.count;
+    if (batch.to === cutoff) break;
   }
-  return { through: new Date(cutoff).toISOString(), rows };
+  return advanced ? { through: new Date(cutoff).toISOString(), rows } : { rows };
 }
 
 /** How long rollups are kept: hourly 35 days (the longest window a derivation reads), daily 400. */

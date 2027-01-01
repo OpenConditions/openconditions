@@ -203,6 +203,40 @@ export async function readCanonical(
       };
 }
 
+/** Shared by range, page and evidence reads of raw samples aliased o. */
+export const HISTORY_JOINS = `
+      JOIN conditions.observation_descriptor d ON d.id = o.descriptor_id AND d.series_id = o.series_id
+      LEFT JOIN conditions.source_poll_attempt a ON a.id = o.fetch_id
+      LEFT JOIN conditions.contributor_receipt receipt
+        ON receipt.id = o.extra #>> '{provenance,creditReceiptId}'
+       AND receipt.id = d.receipt_id AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}`;
+
+/** One preceding reading and those within a report's lifetime, using the acquired metadata. */
+export async function readObservationNeighbours(
+  sql: postgres.Sql,
+  registry: Registry,
+  seriesId: string,
+  at: Date,
+  alive: Date,
+): Promise<Rec[]> {
+  const rows = await sql<(Rec & { template: Rec; payload_hashes: string[] | null })[]>`
+    SELECT o.*, d.template, a.payload_hashes, receipt.provenance AS captured_provenance
+    FROM (
+      (SELECT * FROM conditions.observation
+        WHERE series_id = ${seriesId}::bigint AND phenomenon_start <= ${at}
+        ORDER BY phenomenon_start DESC, issued_at DESC, retention_days DESC LIMIT 1)
+      UNION ALL
+      (SELECT * FROM conditions.observation
+        WHERE series_id = ${seriesId}::bigint AND phenomenon_start > ${at}
+          AND phenomenon_start <= ${alive})
+    ) o ${sql.unsafe(HISTORY_JOINS)}
+    WHERE receipt.provenance IS NOT NULL AND (o.raw_part IS NULL OR a.payload_hashes[o.raw_part + 1] IS NOT NULL)
+    ORDER BY o.phenomenon_start, o.issued_at, o.retention_days`;
+  return rows.map((row) =>
+    recordFromHistory(registry, row.template, row, row.payload_hashes ?? []),
+  );
+}
+
 /**
  * A series' readings whose phenomenon starts in [from, to), oldest first,
  * each rebuilt as the stored observation it was written from.
@@ -214,15 +248,14 @@ export async function readObservationHistory(
   range: { from: string; to: string },
 ): Promise<Rec[]> {
   const rows = await sql<(Rec & { template: Rec; payload_hashes: string[] | null })[]>`
-    SELECT o.*, l.template, a.payload_hashes, receipt.provenance AS captured_provenance
+    SELECT o.*, d.template, a.payload_hashes, receipt.provenance AS captured_provenance
       FROM conditions.observation_latest l
       JOIN conditions.observation o ON o.series_id = l.series_id
-      LEFT JOIN conditions.source_poll_attempt a ON a.id = o.fetch_id
-      LEFT JOIN conditions.contributor_receipt receipt ON receipt.id = o.extra #>> '{provenance,creditReceiptId}' AND receipt.version = ${CONTRIBUTOR_RECEIPT_VERSION}
+      ${sql.unsafe(HISTORY_JOINS)}
      WHERE l.subject_key = ${key.subjectKey} AND l.property = ${key.property}
        AND l.qualifier_key = ${key.qualifierKey} AND l.source_id = ${key.sourceId}
        AND o.phenomenon_start >= ${range.from} AND o.phenomenon_start < ${range.to}
-     ORDER BY o.phenomenon_start, o.issued_at`;
+     ORDER BY o.phenomenon_start, o.issued_at, o.retention_days`;
   return rows.map((row) =>
     recordFromHistory(registry, row.template, row, row.payload_hashes ?? []),
   );

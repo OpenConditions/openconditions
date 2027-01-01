@@ -584,6 +584,7 @@ export async function publishFlows(
     restatesTransient?: boolean;
     /** Whether the readings are kept as history; default true. */
     keepsHistory?: boolean;
+    stableSeries?: boolean;
   },
 ): Promise<Published> {
   const cache = latestCache.begin(src.id);
@@ -605,10 +606,16 @@ export async function publishFlows(
           feature: input.featuresComplete,
         },
         restatesTransient: input.restatesTransient === true,
+        stableSeries: input.stableSeries === true,
         ...(input.keepsHistory === false ? { keepsHistory: false } : {}),
         latestCache: cache,
       },
     );
+    if (input.atomic && summary.observations.pastRollup > 0) {
+      throw new Error(
+        `atomic measurements: refused ${summary.observations.pastRollup} reading(s) after their rollup closed`,
+      );
+    }
     if (
       input.atomic &&
       (summary.rejected.length > 0 || summary.observations.withheld !== undefined)

@@ -4,6 +4,7 @@ import {
   analyzeClosedObservationPartitions,
   isLockTimeout,
   maintainObservationPartitions,
+  pruneObservationMetadata,
   pruneOutbox,
   pruneRevisions,
   pruneRollups,
@@ -243,6 +244,12 @@ export function startRecordJobs(
     if (Object.values(counts).some((n) => n > 0)) {
       coreLog.info(`[records] sweep ${JSON.stringify(counts)}`);
     }
+    const metadata = await pruneObservationMetadata(maintenanceSql, {
+      now: now().toISOString(),
+      historyDays,
+    });
+    if (Object.values(metadata).some((n) => n > 0))
+      coreLog.info(`[records] observation metadata ${JSON.stringify(metadata)}`);
     const revisions = await pruneRevisions(maintenanceSql, {
       now: now().toISOString(),
       historyDays,

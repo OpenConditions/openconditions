@@ -44,6 +44,8 @@ export {
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
 export {
   derivationGate,
+  observationCleanup,
+  observationDescriptor,
   observationLatest,
   observationRollupDaily,
   observationRollupHourly,
@@ -72,6 +74,7 @@ export {
   readCanonical,
   readLatestObservation,
   readObservationHistory,
+  readObservationNeighbours,
   readRecord,
   readRevisions,
   scanLatestObservations,

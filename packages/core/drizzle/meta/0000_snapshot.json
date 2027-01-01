@@ -1,5 +1,5 @@
 {
-  "id": "30878643-2c14-41d4-a0f5-fcc4d87ba4e1",
+  "id": "6f895ad7-f211-4c2b-b5bd-2909c50e8422",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1970,6 +1970,117 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "conditions.observation_cleanup": {
+      "name": "observation_cleanup",
+      "schema": "conditions",
+      "columns": {
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "after_id": {
+          "name": "after_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "through_id": {
+          "name": "through_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.observation_descriptor": {
+      "name": "observation_descriptor",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "byDefault",
+            "name": "observation_descriptor_id_seq",
+            "schema": "conditions",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "series_id": {
+          "name": "series_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "template_hash": {
+          "name": "template_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "receipt_id": {
+          "name": "receipt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "template": {
+          "name": "template",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "observation_descriptor_receipt_hash_idx": {
+          "name": "observation_descriptor_receipt_hash_idx",
+          "columns": [
+            {
+              "expression": "hashtext(\"receipt_id\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "observation_descriptor_series_id_template_hash_receipt_id_key": {
+          "name": "observation_descriptor_series_id_template_hash_receipt_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "series_id",
+            "template_hash",
+            "receipt_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "conditions.observation_latest": {
       "name": "observation_latest",
       "schema": "conditions",
@@ -2266,6 +2377,21 @@
           "method": "btree",
           "with": {}
         },
+        "observation_latest_receipt_hash_idx": {
+          "name": "observation_latest_receipt_hash_idx",
+          "columns": [
+            {
+              "expression": "hashtext(\"contributor_receipt_id\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "observation_latest_source_id_series_id_idx": {
           "name": "observation_latest_source_id_series_id_idx",
           "columns": [
@@ -2458,6 +2584,38 @@
         }
       },
       "indexes": {
+        "observation_rollup_daily_single_receipt_idx": {
+          "name": "observation_rollup_daily_single_receipt_idx",
+          "columns": [
+            {
+              "expression": "hashtext(\"contributor_receipt_ids\"[array_lower(\"contributor_receipt_ids\",1)])",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"observation_rollup_daily\".\"contributor_receipt_ids\") = 1",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "observation_rollup_daily_multiple_receipts_idx": {
+          "name": "observation_rollup_daily_multiple_receipts_idx",
+          "columns": [
+            {
+              "expression": "contributor_receipt_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"observation_rollup_daily\".\"contributor_receipt_ids\") > 1",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
         "observation_rollup_daily_day_utc_idx": {
           "name": "observation_rollup_daily_day_utc_idx",
           "columns": [
@@ -2571,6 +2729,38 @@
         }
       },
       "indexes": {
+        "observation_rollup_hourly_single_receipt_idx": {
+          "name": "observation_rollup_hourly_single_receipt_idx",
+          "columns": [
+            {
+              "expression": "hashtext(\"contributor_receipt_ids\"[array_lower(\"contributor_receipt_ids\",1)])",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"observation_rollup_hourly\".\"contributor_receipt_ids\") = 1",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "observation_rollup_hourly_multiple_receipts_idx": {
+          "name": "observation_rollup_hourly_multiple_receipts_idx",
+          "columns": [
+            {
+              "expression": "contributor_receipt_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"observation_rollup_hourly\".\"contributor_receipt_ids\") > 1",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
         "observation_rollup_hourly_hour_utc_idx": {
           "name": "observation_rollup_hourly_hour_utc_idx",
           "columns": [
@@ -9450,7 +9640,40 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "segment_profile_single_receipt_idx": {
+          "name": "segment_profile_single_receipt_idx",
+          "columns": [
+            {
+              "expression": "hashtext(\"contributor_receipt_ids\"[array_lower(\"contributor_receipt_ids\",1)])",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"segment_profile\".\"contributor_receipt_ids\") = 1",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "segment_profile_multiple_receipts_idx": {
+          "name": "segment_profile_multiple_receipts_idx",
+          "columns": [
+            {
+              "expression": "contributor_receipt_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"segment_profile\".\"contributor_receipt_ids\") > 1",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "segment_profile_pkey": {
@@ -9764,6 +9987,38 @@
         }
       },
       "indexes": {
+        "sensor_baseline_single_receipt_idx": {
+          "name": "sensor_baseline_single_receipt_idx",
+          "columns": [
+            {
+              "expression": "hashtext(\"contributor_receipt_ids\"[array_lower(\"contributor_receipt_ids\",1)])",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"sensor_baseline\".\"contributor_receipt_ids\") = 1",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sensor_baseline_multiple_receipts_idx": {
+          "name": "sensor_baseline_multiple_receipts_idx",
+          "columns": [
+            {
+              "expression": "contributor_receipt_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "cardinality(\"conditions\".\"sensor_baseline\".\"contributor_receipt_ids\") > 1",
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
         "sensor_baseline_source_dow_bucket_tod_bucket_idx": {
           "name": "sensor_baseline_source_dow_bucket_tod_bucket_idx",
           "columns": [

@@ -76,32 +76,54 @@ it("keeps a later on-demand change separate from history before the held state",
   expect((await latest()).since_at).toEqual(new Date(time("15")));
 });
 
-it.each(["10", "15"])("moves merged credit on a warm cache at minute %s", async (minute) => {
-  const cache = new LatestCache(10);
-  async function publish(minute: string, provider: string, writer = cache) {
-    const draft = los(minute, "queuing");
-    const provenance = {
-      ...(draft["provenance"] as Rec),
-      mergedSources: [
-        { source: "other", recordId: "sample", attribution: { provider, license: "CC0-1.0" } },
-      ],
-    };
-    const latestCache = writer.begin(source);
-    const summary = await write([{ ...draft, provenance }], { latestCache });
-    expect(summary.rejected).toEqual([]);
-    latestCache.commit();
-    return summary.observations;
-  }
-  await publish("10", "First");
-  expect(cache.size).toBe(1);
-  expect(await publish(minute, "Second")).toMatchObject({ latest: 1, unchanged: 0 });
-  expect((await latest()).record["provenance"]).toMatchObject({
-    mergedSources: [{ attribution: { provider: "Second" } }],
-  });
-  // Another writer may correct only the merged credit, leaving the content hash unchanged.
-  expect(await publish(minute, "Third", new LatestCache(10))).toMatchObject({ latest: 1 });
-  expect(await publish(minute, "Second")).toMatchObject({ latest: 1, unchanged: 0 });
-});
+it.each([
+  ["10", false],
+  ["15", false],
+  ["10", true],
+] as const)(
+  "moves merged credit on a warm cache at minute %s (measured %s)",
+  async (minute, measured) => {
+    const cache = new LatestCache(10);
+    async function publish(minute: string, provider: string, writer = cache) {
+      const draft = measured
+        ? observationDraft(
+            "traffic.speed",
+            { type: "quantity", value: 55, unit: "km/h" },
+            { at: time(minute), aggregation: "mean" },
+          )
+        : los(minute, "queuing");
+      const provenance = {
+        ...(draft["provenance"] as Rec),
+        mergedSources: [
+          { source: "other", recordId: "sample", attribution: { provider, license: "CC0-1.0" } },
+        ],
+      };
+      const latestCache = writer.begin(source);
+      const summary = await write([{ ...draft, provenance }], { latestCache });
+      expect(summary.rejected).toEqual([]);
+      latestCache.commit();
+      return summary.observations;
+    }
+    await publish("10", "First");
+    if (measured) await publish("10", "First");
+    expect(cache.size).toBe(1);
+    expect(await publish(minute, "Second")).toMatchObject({ latest: 1, unchanged: 0 });
+    expect((await latest()).record["provenance"]).toMatchObject({
+      mergedSources: [{ attribution: { provider: "Second" } }],
+    });
+    if (measured) {
+      const [credit] = await db.sql`SELECT r.provenance FROM conditions.observation o
+      JOIN conditions.observation_descriptor d ON d.id=o.descriptor_id
+      JOIN conditions.contributor_receipt r ON r.id=d.receipt_id`;
+      expect(credit?.provenance).toMatchObject({
+        mergedSources: [{ attribution: { provider: "Second" } }],
+      });
+    }
+    // Another writer may correct only the merged credit, leaving the content hash unchanged.
+    expect(await publish(minute, "Third", new LatestCache(10))).toMatchObject({ latest: 1 });
+    expect(await publish(minute, "Second")).toMatchObject({ latest: 1, unchanged: 0 });
+  },
+);
 
 it.each([true, false])("rejects just the unhashable draft (first = %s)", async (first) => {
   const bad: Rec = { ...los(first ? "05" : "15", "free_flow"), unknownExtra: true };

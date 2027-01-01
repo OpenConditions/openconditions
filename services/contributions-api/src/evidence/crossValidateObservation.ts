@@ -10,12 +10,8 @@
  * a fresh feed, and the feed may be what is wrong.
  */
 
-import {
-  canonicalKeyOf,
-  noneWithheld,
-  recordFromHistory,
-  withPolledValidity,
-} from "@openconditions/core";
+import { canonicalKeyOf, noneWithheld, withPolledValidity } from "@openconditions/core";
+import { readObservationNeighbours } from "@openconditions/core/server";
 import {
   type AgreeingObservation,
   observationConfirms,
@@ -43,7 +39,6 @@ interface FeedSeries {
   series_id: string;
   source_id: string;
   record: Rec;
-  template: Rec;
 }
 
 const startOf = (record: Rec) => {
@@ -120,7 +115,7 @@ async function feedSeries(sql: Sql, crowd: CrowdRow): Promise<FeedSeries[]> {
   if (crowd.feature_id === null) {
     return sql<FeedSeries[]>`
       SELECT series_id::text AS series_id, source_id,
-             conditions.observation_record(template, reading) AS record, template
+             conditions.observation_record(template, reading) AS record
         FROM conditions.observation_latest l WHERE ${own} AND l.subject_key = ${crowd.subject_key}`;
   }
   const [canonical] = await loadCanonical(sql, [crowd.feature_id]);
@@ -134,7 +129,7 @@ async function feedSeries(sql: Sql, crowd: CrowdRow): Promise<FeedSeries[]> {
   if (pairs.length === 0) return [];
   return sql<FeedSeries[]>`
     SELECT l.series_id::text AS series_id, l.source_id,
-           conditions.observation_record(l.template, l.reading) AS record, l.template
+           conditions.observation_record(l.template, l.reading) AS record
       FROM conditions.observation_latest l
       JOIN jsonb_to_recordset(${JSON.stringify(pairs)}::text::jsonb) AS p("featureId" text, key text)
         ON l.feature_id = p."featureId" AND l.component_key IS NOT DISTINCT FROM p.key
@@ -164,17 +159,15 @@ async function readingsAround(
   const latestStart = startOf(latest);
   if (latestStart <= alive) out.push(latest);
   if (latestStart > at) {
-    const rows = await sql<Rec[]>`
-      (SELECT * FROM conditions.observation
-        WHERE series_id = ${series.series_id}::bigint
-          AND phenomenon_start <= ${new Date(at).toISOString()}
-        ORDER BY phenomenon_start DESC LIMIT 1)
-      UNION ALL
-      (SELECT * FROM conditions.observation
-        WHERE series_id = ${series.series_id}::bigint
-          AND phenomenon_start > ${new Date(at).toISOString()}
-          AND phenomenon_start <= ${new Date(alive).toISOString()})`;
-    for (const row of rows) out.push(recordFromHistory(registry, series.template, row));
+    out.push(
+      ...(await readObservationNeighbours(
+        sql,
+        registry,
+        series.series_id,
+        new Date(at),
+        new Date(alive),
+      )),
+    );
   }
   return out;
 }

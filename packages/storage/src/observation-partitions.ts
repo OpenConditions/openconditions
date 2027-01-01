@@ -35,6 +35,7 @@ export async function deleteSeriesHistory(
   const ids = seriesIds as string[];
   const samples = await tx`
     DELETE FROM conditions.observation WHERE series_id = ANY(${ids}::bigint[])`;
+  await tx`DELETE FROM conditions.observation_descriptor WHERE series_id = ANY(${ids}::bigint[])`;
   const hourly = await tx`
     DELETE FROM conditions.observation_rollup_hourly WHERE series_id = ANY(${ids}::bigint[])`;
   const daily = await tx`
@@ -130,6 +131,43 @@ const MAINTENANCE_MARGIN_DAYS = 1;
  */
 const DROP_SLACK_MS = 60 * 60 * 1000;
 
+/**
+ * Take the shared side before reading progress, including when there is no
+ * progress row yet. READ COMMITTED gives this next statement a fresh snapshot
+ * after any wait. Other polls can write concurrently until the next closure.
+ */
+export async function admitHistory(
+  tx: postgres.TransactionSql,
+  period: string,
+  days: number | undefined,
+  now: number,
+  held?: Map<string, number>,
+): Promise<Map<string, number>> {
+  if (!held) {
+    await tx`LOCK TABLE conditions.observation_rollup_progress IN SHARE MODE`;
+    held = await rollupFrontiers(tx);
+  }
+  if (days) {
+    // At the first day we should have dropped, stop adding to the backlog.
+    // Before the first closure only test for data in those expired partitions.
+    const before = dayStart(now - DROP_SLACK_MS) - days * DAY_MS;
+    const frontier = held.get(period);
+    const blocked =
+      frontier === undefined
+        ? (
+            await tx`SELECT 1 FROM conditions.observation
+           WHERE retention_days = ${days} AND phenomenon_start < ${new Date(before)} LIMIT 1`
+          ).length > 0
+        : frontier < before;
+    if (blocked) {
+      throw new Error(
+        `${period} rollup has not closed through ${iso(before)}; resume history after catch-up`,
+      );
+    }
+  }
+  return held;
+}
+
 /** The instants [from, to) a class's partitions around `now` hold. */
 function windowOf(cls: RetentionClass, now: number, aheadDays: number) {
   const windows = wanted(cls, now, aheadDays);
@@ -219,12 +257,24 @@ const PARTITION_LOCK = "conditions.observation partitions";
  * (`stands`). The wait for the lock is bounded by the pool's `lock_timeout`, as
  * the DDL's own lock waits are.
  */
-const inTurn = (sql: postgres.Sql, name: string, stands: boolean, ddl: string): Promise<boolean> =>
+const inTurn = (
+  sql: postgres.Sql,
+  name: string,
+  stands: boolean,
+  ddl: string,
+  protectedRows?: (tx: postgres.TransactionSql) => Promise<boolean>,
+): Promise<boolean> =>
   sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${PARTITION_LOCK}))`;
     const [now] = await tx<{ stands: boolean }[]>`
       SELECT to_regclass(${`conditions.${name}`}) IS NOT NULL AS stands`;
     if (now?.stands !== stands) return false;
+    if (protectedRows) {
+      // Wait out writers to this day before deciding it is empty. Keep new
+      // inserts out until the drop commits. Other days remain writable.
+      await tx.unsafe(`LOCK TABLE conditions.${name} IN SHARE MODE`);
+      if (await protectedRows(tx)) return false;
+    }
     await tx.unsafe(ddl);
     return true;
   }) as Promise<boolean>;
@@ -283,11 +333,11 @@ export async function dropExpiredObservationPartitions(
     rolledUpProperties.set(period, [...(rolledUpProperties.get(period) ?? []), p.code]);
   }
   const frontiers = await rollupFrontiers(sql);
-  const awaitsRollup = async (name: string, end: number) => {
+  const awaitsRollup = async (tx: postgres.TransactionSql, name: string, end: number) => {
     for (const [period, properties] of rolledUpProperties) {
       const frontier = frontiers.get(period) ?? 0;
       if (end <= frontier) continue;
-      const [held] = await sql.unsafe<{ any: boolean }[]>(
+      const [held] = await tx.unsafe<{ any: boolean }[]>(
         `SELECT EXISTS (
            SELECT 1 FROM conditions.${name} o
              JOIN conditions.observation_latest l ON l.series_id = o.series_id
@@ -305,19 +355,19 @@ export async function dropExpiredObservationPartitions(
     // An hour goes with its day.
     if (range === undefined || range.unit === "hour") continue;
     const { days, end, unit } = range;
+    let protectedRows: ((tx: postgres.TransactionSql) => Promise<boolean>) | undefined;
     if (!classes.has(days)) {
-      if (await awaitsRollup(name, end)) continue;
+      protectedRows = (tx) => awaitsRollup(tx, name, end);
     } else {
       if (unit !== "day" || days === 0 || end > now - days * DAY_MS - DROP_SLACK_MS) continue;
       const pending = [...(rolledUp.get(days) ?? [])].some((p) => (frontiers.get(p) ?? 0) < end);
       if (pending) {
-        const [held] = await sql.unsafe<{ any: boolean }[]>(
-          `SELECT EXISTS (SELECT 1 FROM conditions.${name}) AS any`,
-        );
-        if (held?.any) continue;
+        protectedRows = async (tx) =>
+          (await tx.unsafe(`SELECT 1 FROM conditions.${name} LIMIT 1`)).length > 0;
       }
     }
-    if (await inTurn(sql, name, true, `DROP TABLE conditions.${name}`)) dropped.push(name);
+    if (await inTurn(sql, name, true, `DROP TABLE conditions.${name}`, protectedRows))
+      dropped.push(name);
   }
   const remaining = new Set(await partitionNames(sql));
   for (const name of names) {

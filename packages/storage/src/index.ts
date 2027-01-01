@@ -28,6 +28,7 @@ export {
   type RemoveLeftOutOptions,
   removeLeftOut,
 } from "./left-out.js";
+export { pruneObservationMetadata } from "./observation-cleanup.js";
 export * from "./observation-partitions.js";
 export * from "./observation-rollup.js";
 export * from "./outbox-retention.js";

@@ -56,7 +56,7 @@ Catalogue changes can require a background reconciliation. A source that becomes
 
 ## Observations
 
-`observation_latest` keeps one current reading per subject, property, qualifiers and source. Its series ID stays stable when the reading changes. A shared template holds fields such as subject and location. Compact history rows in `observation` store the changing fields and refer to captured credits.
+`observation_latest` keeps one current reading per subject, property, qualifiers and source. Its series ID stays stable when the reading changes. Each raw sample in `observation` refers to the version of the subject, location and publisher details in `observation_descriptor` that came with that reading. If a station moves, earlier samples keep their original coordinates and credits.
 
 The [registry](registry.md) decides which readings have history. `changeOnly` suppresses duplicate results. `latestOnly` keeps no history. A reading can have both policies and stay valid while its source continues to poll. Transient detections such as `fire.frp` disappear at expiry. On-demand and fused readings have no series history.
 
@@ -64,13 +64,21 @@ In the production registry only `traffic.speed` retains history. Site speeds kee
 
 Raw history is partitioned by UTC day. A day of speeds is cut further into 24 hours, so a poll writes to one small index and finished hours stay untouched. An hourly job creates partitions ahead of time. A speed dated after the next UTC day can become the latest reading but is left out of the history.
 
-Rollup work waits six hours after a period ends. A reading that arrives later can enter raw history without contributing to the summary. Ingest drops a whole day once its readings are past retention and the rollup has read them, so some raw rows stay on disk beyond the requested window. Use [the series API](api.md) to check what a client can read. A request for unsupported history returns HTTP 400.
+The rollup job waits at least six hours after a period ends before closing it. Once the job closes an hour, ingest refuses later measurements and corrections for that hour, including changes to credits alone. Check the ingest log for the number refused. The raw samples and the summary stay as they were when the hour closed.
+
+Ingest drops a day of raw readings only after retention expires and the rollup has processed them. If a rollup falls behind far enough to prevent a scheduled drop, ingest can pause writes to that history. Check `observation_rollup_progress.finalized_before` for the period named in the error. Leave the raw partitions in place and check that the next rollup advances the timestamp past the affected day. Polls can resume once the job catches up.
+
+Use [the series API](api.md) to check what a client can read. Pass `next` back as `cursor` with the same query. Each page keeps the first page's resolution, even when the start of the range has aged out of raw history. Retention still applies at the time of each request, so a later page can be empty. A request for unsupported history returns HTTP 400.
+
+Every five minutes the sweep checks a batch of series, descriptors and credit receipts. An expired bulk reading or a speed series whose site has disappeared can be removed after the [history window](#revisions-and-lifecycle) once its samples, summaries and dependent measurements are gone. The sweep keeps descriptors while raw readings refer to them and keeps receipts used by current readings, descriptors, summaries, baselines or road profiles.
 
 ### Speeds on road segments
 
 Every five minutes ingest derives the speeds for maps and routing from the latest readings into `segment_speed`. It writes only the intervals that changed, including those with just a newer observation time, credit or permission, and removes the ones that ended. `segment_speed_publication` says when the last refresh completed, on which road graph and whether it includes travel times. The speeds and this record commit together. The traffic tile, `/segments.geojson` and `/segments/speed.csv` show speeds only for the current ready graph when the refresh completed less than 15 minutes ago. A future `published_at` also hides speeds. A measured interval and any estimate it supplies expire as soon as the first contributing reading expires, even if the refresh completed more recently.
 
 ### Write batches
+
+For a complete flow poll with stable IDs, ingest checks how many series the feed still reports for each property. If at least two new series replace more than half of the stored series for a property, ingest holds back the publication. Check the new and retained counts in the error against the publisher's station list. Repeating the same poll won't approve the change. Set [`renewsIds`](adding-feeds.md#updates-and-withdrawals) only if the publisher routinely assigns new IDs. Earlier readings still expire on schedule.
 
 A poll can contain up to 100,000 records of a class and, by default, one million observations. An over-limit poll leaves the previous publication intact. [Write batch size](configuration.md) limits rows per bulk statement inside the transaction. Lower it on each affected process if large records exhaust PostgreSQL memory. Check that the poll still fits its interval. The setting doesn't bound bytes, index work or statements that send only IDs.
 
