@@ -13,9 +13,11 @@
 import {
   type Answered,
   ChecksRequest,
-  type ContractMessage,
+  type ControlsPage,
   ControlsRequest,
+  type CurrentPage,
   CurrentRequest,
+  type EventsPage,
   EventsRequest,
   GrantsRequest,
   grantsStand,
@@ -137,7 +139,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     req: FastifyRequest,
     reply: FastifyReply,
     valid: () => Promise<boolean>,
-    answered: Answered<{ type: ContractMessage }>,
+    answered: Answered<ControlsPage | CurrentPage | EventsPage>,
   ) =>
     answered.ok
       ? sendSigned(ctx, req, reply, 200, answered.value, valid)
@@ -152,7 +154,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
       valid,
       message,
     }: { peer: PeerRecord; valid: () => Promise<boolean>; message: CurrentRequest | EventsRequest },
-    make: () => Promise<Answered<{ type: ContractMessage }>>,
+    make: () => Promise<Answered<CurrentPage | EventsPage>>,
   ) {
     const hungUp = new AbortController();
     reply.raw.once("close", () => hungUp.abort());

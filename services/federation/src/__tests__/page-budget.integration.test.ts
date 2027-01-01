@@ -20,6 +20,7 @@ import {
   type Service,
   start,
 } from "./service-fixtures.integration.js";
+import { responseVerifier, signed } from "./signed-requests.js";
 
 const A = "a.example.org";
 const B = "b.example.org";
@@ -76,6 +77,58 @@ const holdsErased = async () =>
     await b.sql`
       SELECT 1 FROM conditions.peer_record WHERE record_id LIKE '%:erased'`
   ).length > 0;
+
+it("delivers and counts a signed withdrawal at the daily ceiling but holds a mixed grant answer", async () => {
+  const path = "/peer/grants";
+  const ask = async (...sources: string[]) => {
+    const request = await signed(
+      b.key,
+      "POST",
+      path,
+      {
+        type: "GrantsRequest",
+        protocol: "0.4",
+        origin: A,
+        audience: B,
+        selections: sources.map((source) => ({ source, coverage: { situation: "current" } })),
+      },
+      `https://${A}`,
+    );
+    const response = await a.app.inject({ method: "POST", url: path, ...request });
+    if (response.statusCode === 200) {
+      const verified = await responseVerifier(
+        a.key,
+        response,
+      )({
+        method: "POST",
+        url: `https://${A}${path}`,
+        headers: request.headers,
+      });
+      expect(verified.ok).toBe(true);
+    }
+    return response;
+  };
+  const bytes = async () => {
+    const [row] = await a.sql<
+      { bytes: number }[]
+    >`SELECT bytes::float8 AS bytes FROM conditions.federation_egress`;
+    return row!.bytes;
+  };
+  const granted = await ask(EVENTS);
+  expect(granted.json().results).toMatchObject([{ granted: { generation: 1 } }]);
+  const consumed = await bytes();
+  await a.sql`INSERT INTO conditions.instance_state (revision, capacity)
+    VALUES (0, jsonb_build_object('peerEgressPerDay', ${consumed}::bigint))
+    ON CONFLICT (id) DO UPDATE SET capacity=excluded.capacity`;
+  const mixed = await ask("nl-unknown", EVENTS);
+  expect(mixed.statusCode).toBe(429);
+  expect(await bytes()).toBe(consumed);
+  await publishCatalogue(a, { [EVENTS]: { restricted: true } });
+  const refused = await ask(EVENTS);
+  expect(refused.statusCode).toBe(200);
+  expect(refused.json().results).toMatchObject([{ refused: "not_published", withdrawnThrough: 1 }]);
+  expect(await bytes()).toBe(consumed + refused.rawPayload.byteLength);
+});
 
 /** Lets the pull run as its service would for `sec` seconds, or until `done`. */
 async function run(pull: PeerPull, sec: number, done: () => Promise<boolean>): Promise<number> {

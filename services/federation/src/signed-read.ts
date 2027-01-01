@@ -1,6 +1,7 @@
 import {
   type ContractMessage,
   FEDERATION_JSON,
+  type GrantsAnswer,
   type InstanceKey,
   MESSAGE_MAX_BYTES,
   reserveDelivery,
@@ -24,7 +25,7 @@ export async function sendSigned(
   req: FastifyRequest,
   reply: FastifyReply,
   status: number,
-  message: { type: ContractMessage },
+  message: GrantsAnswer | { type: Exclude<ContractMessage, "GrantsAnswer"> },
   valid: () => Promise<boolean>,
 ) {
   const body = Buffer.from(JSON.stringify(message));
@@ -47,7 +48,13 @@ export async function sendSigned(
     status,
     request: answered,
   });
-  const control = ["ChecksAnswer", "GrantRefusal", "ControlsPage"].includes(message.type);
+  // A refusal can withdraw earlier generations. A batch that also grants
+  // anything is still an ordinary data response.
+  const control =
+    ["ChecksAnswer", "GrantRefusal", "ControlsPage"].includes(message.type) ||
+    (message.type === "GrantsAnswer" &&
+      message.results.length > 0 &&
+      message.results.every((result) => "refused" in result));
   if (!(await reserveDelivery(ctx.sql, body.byteLength, control ? "control" : "data"))) {
     return reply
       .status(429)
