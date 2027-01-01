@@ -159,8 +159,8 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     response: decisionSchema,
     run: async (operations, { body }) => {
       const { expected, code, ...rest } = body;
-      const earlier = await operations.decision(expected.digest);
-      if (earlier?.outcome === "committed") return earlier;
+      const earlier = await operations.made(expected.digest);
+      if (earlier !== undefined) return earlier;
       return operations.apply({
         ...apiActor(body),
         change: await changeIn(operations, rest),

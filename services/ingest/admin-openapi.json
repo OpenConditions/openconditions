@@ -248,8 +248,8 @@
                               "properties": {
                                 "code": {
                                   "type": "string",
-                                  "enum": ["version", "importer"],
-                                  "description": "version: this service reads the feed otherwise than it is committed. importer: what reads it does not run there"
+                                  "enum": ["version", "slot", "importer"],
+                                  "description": "version: this service reads the feed otherwise than it is committed. slot: the installed release was built against another description of its format. importer: what reads it does not run there"
                                 },
                                 "message": {
                                   "type": "string"
@@ -307,8 +307,8 @@
                             "properties": {
                               "code": {
                                 "type": "string",
-                                "enum": ["version", "importer"],
-                                "description": "version: this service reads the feed otherwise than it is committed. importer: what reads it does not run there"
+                                "enum": ["version", "slot", "importer"],
+                                "description": "version: this service reads the feed otherwise than it is committed. slot: the installed release was built against another description of its format. importer: what reads it does not run there"
                               },
                               "message": {
                                 "type": "string"
@@ -2836,6 +2836,7 @@
                               "state_unreadable",
                               "no_way_back",
                               "unknown_feed",
+                              "catalogue",
                               "setting",
                               "requalify",
                               "code_approval",

@@ -51,7 +51,7 @@ import { createAdoption, createPreflightResponder } from "./instance/adoption.js
 import { openInstance } from "./instance/context.js";
 import { InstanceOperations } from "./instance/operations.js";
 import { settleInstance } from "./instance/settle.js";
-import { type RoleView, readRoleView } from "./instance/view.js";
+import { logReport, type RoleView, readRoleView } from "./instance/view.js";
 import { startMemTelemetry } from "./mem.js";
 import {
   createMetricsServer,
@@ -241,6 +241,7 @@ async function boot() {
     standby: () => standby,
     handover: timeoutMs > 0,
     recovering: () => view.held,
+    halted: () => view.report.halted !== undefined,
   });
   // The on-demand cell fetches and feed polls shutdown waits for.
   const inFlight = new InFlight();
@@ -350,10 +351,10 @@ async function boot() {
       view = next;
       removeWhatIsLeftOut(next);
       useArtifacts(releaseArtifacts(next.release));
-      const digests = next.release.manifest.artifacts.map(({ digest }) => digest);
-      void instance.cache.keep(new Set(digests)).catch(() => {});
+      void instance.cache.tidy(sql).catch(() => {});
     };
     adopted(view);
+    logReport(view.report);
     lease.adopted({
       revision: view.revision.revision,
       release: view.release.digest,

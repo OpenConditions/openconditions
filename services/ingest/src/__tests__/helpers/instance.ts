@@ -13,6 +13,7 @@ import {
 } from "@openconditions/core/server";
 import type { ReleaseManifest } from "@openconditions/importer-contract";
 import { createTestDatabase, TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { parse as parseJsonc } from "jsonc-parser";
 import { INGEST_DOMAINS } from "../../domains.js";
 import type { InstalledArtifact } from "../../importers/artifacts.js";
 import type { ImporterRunner } from "../../importers/runner.js";
@@ -61,6 +62,15 @@ export const readers = (over: Readonly<Record<string, TestReader>> = {}): TestRe
     ...over,
   });
 
+/** The one feed of a catalogue file as a definition of the instance's own, with `over` in place of what it says. */
+export function ownDefinition(path: string, over: object = {}) {
+  const [, domain = "", region = ""] = /^feeds\/(.+)\/(.+)\.jsonc$/.exec(path) ?? [];
+  const { feeds } = parseJsonc(CATALOGUE[path] ?? "", [], { allowTrailingComma: true }) as {
+    feeds: object[];
+  };
+  return { domain, region, definition: { ...feeds[0], ...over } };
+}
+
 export const irveReader = (code: string) => reader("charging/irve", "charging/irve", code);
 
 /** GeoNet's reader with other versions of its state. */
@@ -86,8 +96,14 @@ export const testRelease = (
     ...(parts.over ? { over: parts.over } : {}),
   });
 
-/** A runner that runs nothing and says every reader serves what it should, but for `broken`. */
-export function tryingRunner(broken: ReadonlyMap<string, string> = new Map()): ImporterRunner {
+/**
+ * A runner that runs nothing and says every reader serves what it should, but
+ * for `broken`; `tried` is told of each before.
+ */
+export function tryingRunner(
+  broken: ReadonlyMap<string, string> = new Map(),
+  tried: (artifact: InstalledArtifact) => Promise<void> = async () => {},
+): ImporterRunner {
   const unused = async (): Promise<never> => {
     throw new Error("nothing is decoded here");
   };
@@ -95,6 +111,7 @@ export function tryingRunner(broken: ReadonlyMap<string, string> = new Map()): I
     artifact: unused,
     with: (artifacts) => ({ ...runner, artifact: (family) => artifacts.current(family) }),
     probe: async (artifact: InstalledArtifact) => {
+      await tried(artifact);
       const problem = broken.get(artifact.family);
       if (problem !== undefined) throw new Error(problem);
       return { served: artifact.slots, auxiliary: artifact.auxiliary ?? [] };

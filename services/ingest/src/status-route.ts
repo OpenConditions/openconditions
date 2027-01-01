@@ -9,12 +9,16 @@ export interface StatusDeps {
   handover: boolean;
   /** Whether a restored instance still waits for its operator, and answers nothing else. */
   recovering: () => boolean;
+  /** Whether no importer works here: it serves what is stored, and nothing new comes in. */
+  halted: () => boolean;
 }
 
 /**
  * `GET /status`, by which a platform tells whether the process is of use. One that
  * should hold its role and cannot be sure of it is not: it asks no publisher,
- * stores nothing and is about to end.
+ * stores nothing and is about to end. One whose importers stand still is fit all the
+ * same, since another start would not help it: it says so without the reason,
+ * which is the operator's to read.
  */
 export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): void {
   app.get("/status", async (_req, reply) => {
@@ -25,6 +29,7 @@ export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): voi
       service: "openconditions-ingest",
       ...(deps.handover && { work: standby ? "standby" : "active" }),
       ...(deps.recovering() && { recovery: "held" }),
+      ...(deps.halted() && { importers: "halted" }),
     });
   });
 }

@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { missingCredentials } from "../auth.js";
-import { type LocalFeed, loadCatalog, localFeedId, readCatalogDir } from "../catalog/load.js";
+import {
+  InvalidCatalog,
+  type LocalFeed,
+  loadCatalog,
+  localFeedId,
+  readCatalogDir,
+} from "../catalog/load.js";
 import type { ChildFeed } from "../catalog/resolvers.js";
 import { resolveEndpointUrls } from "../catalog/templates.js";
 import { fixture, otherDomain, testDomain, testDomainWith } from "./helpers/catalog-domain.js";
@@ -146,11 +152,45 @@ describe("loadCatalog", () => {
     test("asks no publisher more than the release established, and enables nothing it disabled", () => {
       const faster = { main: { url: "https://example.test/ndw", cadenceSec: 10 } };
       expect(() => load(own({ endpoints: faster }))).toThrow(
-        /de-ndw-events: polled more often than every/,
+        /de-ndw-events: its main polled more often than every/,
       );
       expect(() => load(own({ operator: "dead" }))).toThrow(
         /de-dead-events: the release keeps it disabled \(endpoint gone\)/,
       );
+    });
+
+    test("is held to the release's interval of each endpoint, and to its quota a day", async () => {
+      const at = (cadenceSec: number, decoder?: string) => ({
+        url: "https://example.test/x",
+        cadenceSec,
+        ...(decoder ? { decoder } : {}),
+      });
+      const endpoints = { main: at(600), sites: at(86_400, "datex2-sites") };
+      const requestLimits = { perMinute: 10, perDay: 100 };
+      await mkdir(path.join(dir, "roads"));
+      await writeFile(
+        path.join(dir, "roads", "de.jsonc"),
+        JSON.stringify({
+          $schema: "../schema/roads.schema.json",
+          feeds: [{ ...feed("ndw"), endpoints, requestLimits }],
+        }),
+      );
+      const over = (given: object) => () =>
+        loadCatalog([testDomain], dir, {
+          local: [own({ endpoints, requestLimits, ...given })],
+        });
+      expect(over({})).not.toThrow();
+      expect(over({ endpoints: { ...endpoints, main: at(3600) } })).not.toThrow();
+      // Its data comes no more often, and its reference would.
+      expect(over({ endpoints: { ...endpoints, sites: at(3600, "datex2-sites") } })).toThrow(
+        /de-ndw-events: its sites polled more often than every 86400 s/,
+      );
+      expect(over({ requestLimits: { perMinute: 10, perDay: 101 } })).toThrow(
+        /more than its publisher's 100 requests a day/,
+      );
+      expect(over({ requestLimits: { perMinute: 10 } })).toThrow(/100 requests a day/);
+      expect(over({ requestLimits: { perDay: 100 } })).toThrow(/10 requests a minute/);
+      expect(over({ requestLimits: undefined })).toThrow(InvalidCatalog);
     });
 
     test("has the id its region file would give it", () => {

@@ -4,7 +4,7 @@ import type postgres from "postgres";
 import type { Adoption, RoleOwner } from "../authority/lease.js";
 import { type InstanceContext, resolveRelease } from "./basis.js";
 import { answerPreflight, openPreflights, tryRelease } from "./preflight.js";
-import { type RoleView, readRoleView } from "./view.js";
+import { logReport, type RoleView, readRoleView } from "./view.js";
 
 /** Which of the feeds a process works for it may not work for any more, whatever replaces them. */
 async function endedFeeds(
@@ -70,11 +70,7 @@ export function createAdoption(deps: AdoptionDeps): (to: InstanceRevision) => Pr
     }
     const view = await readRoleView(ctx, role);
     deps.take(view);
-    const { problems = {}, halted } = view.report;
-    if (halted !== undefined) coreLog.error(`[ingest] working for no feed: ${halted}`);
-    for (const [id, problem] of Object.entries(problems)) {
-      coreLog.error(`[ingest] ${id}: not polled here: ${problem}`);
-    }
+    logReport(view.report);
     const { sequence } = view.release.manifest;
     coreLog.info(`[ingest] took up revision ${view.revision.revision}, release ${sequence}`);
     deps.adopted(adoptionOf(view));

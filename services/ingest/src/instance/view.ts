@@ -1,4 +1,5 @@
-import type { IngestRole } from "@openconditions/core/server";
+import { coreLog, type IngestRole } from "@openconditions/core/server";
+import { slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { InstanceRevision } from "@openconditions/storage";
 import { executionDigest, scheduleKey } from "../acquisition/execution.js";
@@ -8,6 +9,7 @@ import type { FeedProblem, RoleReport } from "../authority/lease.js";
 import type { Capacity } from "../capacity/limits.js";
 import { slotOf } from "../domains.js";
 import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
+import { slotMismatch } from "../importers/registry.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import {
   type InstanceContext,
@@ -32,8 +34,8 @@ export interface RoleView {
   report: RoleReport;
 }
 
-/** Readers this process has started before, by digest: each is tried once. */
-const tried = new Map<string, string | undefined>();
+/** Readers that ran here before, by digest: each is tried until it does. */
+const ran = new Set<string>();
 
 const familyOf = (feed: CatalogFeed) => `${feed.domain}/${slotOf(feed).family}`;
 
@@ -49,21 +51,36 @@ async function problemOf(
   } catch (err) {
     return (err as Error).message;
   }
-  if (tried.has(digest)) return tried.get(digest);
+  if (ran.has(digest)) return undefined;
   // The image's own were started when it was built; a native one is still asked what contains it here.
   const own = ctx.image.manifest.artifacts.find((a) => a.digest === digest);
   const problem =
     own?.target === "node" ? undefined : await tryRelease(ctx.importers, release, [family]);
   // One that failed is tried again: what it lacked may have been put right.
-  if (problem === undefined) tried.set(digest, undefined);
+  if (problem === undefined) ran.add(digest);
   return problem;
 }
 
 /**
+ * Why this host can hold no reader; undefined where it can. Asked of one of the
+ * image's own, which ran when that was built: what keeps it from running now is the
+ * host, and no feed's reader would fare better.
+ */
+async function hostProblem({ image, importers }: InstanceContext): Promise<string | undefined> {
+  const own = image.manifest.artifacts.find(({ target }) => target === "node");
+  if (own === undefined || ran.has(own.digest)) return undefined;
+  const problem = await tryRelease(importers, image, [own.family]);
+  if (problem === undefined) ran.add(own.digest);
+  return problem && `no importer can run on this host: ${problem}`;
+}
+
+/**
  * Reads what is committed and takes up what of it this process can work by. A
- * feed is left out, and reported, when its reader does not run here or when this
- * version of the service reads it otherwise than it was approved; the rest goes
- * on. Without a release that it can read the process works for no feed.
+ * feed is left out, and reported, when its reader does not run here, when that
+ * was built against another description of its format than this version of the
+ * service has, or when this version reads it otherwise than it was approved; the
+ * rest goes on. Without a release that it can read, or on a host that holds no
+ * reader, the process works for no feed.
  */
 export async function readRoleView(ctx: InstanceContext, role: IngestRole): Promise<RoleView> {
   const basis = await readBasis(ctx);
@@ -72,14 +89,16 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     installed ??
     (await viewOf({ ...ctx.image, voucher: { origin: "image" } }, { local: new Map() }));
   const { release } = view;
+  const halted =
+    installed === undefined
+      ? (basis.unreadable ?? "no importer release is installed yet")
+      : await hostProblem(ctx);
   const selection = selectUnder(ctx, role, view, configuration, basis);
   const none = (approval: Approval): Approval => ({ ...approval, review: null, delegated: false });
   const approvals = new Map(
     [...stored.approvals].map(([id, approval]) => [
       id,
-      installed === undefined || (role === "heavy" && !approval.delegated)
-        ? none(approval)
-        : approval,
+      halted !== undefined || (role === "heavy" && !approval.delegated) ? none(approval) : approval,
     ]),
   );
   const plan = planAcquisition(
@@ -97,7 +116,9 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
       const family = familyOf(feed);
       if (!families.has(family)) families.set(family, await problemOf(ctx, release, family));
       const broken = families.get(family);
-      if (
+      const mismatch = slotMismatch(release.manifest, slotKey(feed.domain, feed.format));
+      if (mismatch !== undefined) problems[feed.id] = { code: "slot", message: mismatch };
+      else if (
         approval?.execution !== executionDigest(feed) ||
         approval.schedule !== scheduleKey(feed)
       ) {
@@ -121,10 +142,6 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
       return gap === undefined ? [] : [[id, gap]];
     }),
   );
-  const halted =
-    installed === undefined
-      ? (basis.unreadable ?? "no importer release is installed yet")
-      : undefined;
   return {
     revision,
     release,
@@ -138,6 +155,14 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
       ...(halted === undefined ? {} : { halted }),
     },
   };
+}
+
+/** Logs what keeps a process from working for a feed, or for any. */
+export function logReport({ problems = {}, halted }: RoleReport): void {
+  if (halted !== undefined) coreLog.error(`[ingest] working for no feed: ${halted}`);
+  for (const [id, { message }] of Object.entries(problems)) {
+    coreLog.error(`[ingest] ${id}: not polled here: ${message}`);
+  }
 }
 
 const delegatedOf = (approvals: ReadonlyMap<string, Approval>): Set<string> =>

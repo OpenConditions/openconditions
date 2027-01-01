@@ -23,10 +23,13 @@ Enter all fields of an account at once. Without further options the command asks
 instance credentials set sg-lta --reason "own key"
 ```
 
-For certificates and for scripts, name a file for each field. A `-` in place of the path reads the value from the standard input. Keep values out of command arguments, shell history and screenshots. With Compose, copy the files into the container first and remove them afterwards.
+For certificates and for scripts, name a file for each field. A `-` in place of the path reads the value from the standard input. Keep values out of command arguments, shell history and screenshots. With Compose, write the files into the container first and remove them afterwards. `docker compose cp` would hand a protected file to root with the mode it has, and ingest could not read it.
 
 ```bash
+docker compose exec -T ingest sh -c 'umask 077; cat > /tmp/cert.pem' < cert.pem
+docker compose exec -T ingest sh -c 'umask 077; cat > /tmp/key.pem' < key.pem
 instance credentials set mobilithek --value cert=/tmp/cert.pem --value key=/tmp/key.pem --reason "new account"
+docker compose exec -T ingest rm /tmp/cert.pem /tmp/key.pem
 ```
 
 The values are encrypted with the [secrets key](identity.md#secrets-encrypted-at-rest) and stored in the database. Both ingest processes use them within seconds, without a restart. You can enter them before or after you [approve the feed](feeds.md#approve-feeds). A feed that lacks a credential isn't polled, and nothing is sent to its provider.
@@ -46,7 +49,7 @@ If a credential leaked, take it away first and then revoke it at the provider.
 instance credentials revoke sg-lta --reason "key was published"
 ```
 
-This works while ingest is down. Requests under way with the old values store nothing, and no further ones start. The approvals stay, and the feeds go on once you enter a new set.
+Check that the answer names the right account. An account of which nothing is held here and that no approved feed uses is refused, so a mistyped name does not pass for a revocation. The command works while ingest is down. Requests under way with the old values store nothing, and no further ones start. The approvals stay, and the feeds go on once you enter a new set.
 
 ## Provision credentials with the deployment
 

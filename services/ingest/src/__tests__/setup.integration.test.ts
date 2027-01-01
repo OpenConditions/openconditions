@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,16 +21,19 @@ import { SECTIONS } from "../setup/contents.js";
 import { openSetup } from "../setup/file.js";
 import { admitWork, testAuthority } from "./helpers/authority.js";
 import {
+  CATALOGUE,
   GEONET,
   INSTANCE,
   IRVE,
   MINETUR,
+  readers,
   type TestInstance,
   testInstance,
   testRelease,
   WHO,
 } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles } from "./helpers/keyed.js";
+import { servedBy } from "./helpers/releases.js";
 
 const RECOVERY = SecretsKey.parse("5e".repeat(32));
 const OTHER_KEY = SecretsKey.parse("ab".repeat(32));
@@ -354,6 +358,71 @@ describe("a restore", () => {
         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
       SELECT unnest(${[IRVE, GEONET, KEYED_FEED]}::text[]), now(), 60, 60, 900`;
     expect((await operations.status()).recovery).toMatchObject({ state: "complete" });
+  }, 60_000);
+
+  it("leaves a scheduled feed with a quota a day alone until the next day begins", async () => {
+    const irve = "feeds/charging/fr.jsonc";
+    const limited = CATALOGUE[irve]!.replace(
+      '"tier": "aggregator",',
+      '"tier": "aggregator", "requestLimits": { "perDay": 300 },',
+    );
+    await t.close();
+    t = await testInstance({
+      image: testRelease(3, { files: { ...keyedFiles(), [irve]: limited } }),
+    });
+    await setUp();
+    const { operations, ctx, sql, restore } = await blank();
+    await restore(await exported());
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    const { recovery } = await operations.status();
+    const why = recovery!.products
+      .find(({ product }) => product === "charging/charging")!
+      .waiting.find(({ id }) => id === IRVE)!.why;
+    const said = new Date(why.split("asked again from ")[1]!);
+    expect(said.toISOString()).toMatch(/T00:00:00\.000Z$/);
+    const [until] = await sql<{ id: string; at: Date }[]>`
+      SELECT max(clear_at) AS at FROM conditions.dispatch_reservation WHERE source_id = ${IRVE}`;
+    expect(until!.at.getTime()).toBeGreaterThanOrEqual(said.getTime());
+    const feed = (await readRoleView(ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
+    const authority = await testAuthority(sql);
+    const poll = { feed, purpose: "poll" as const, at: new Date().toISOString() };
+    expect(await admitWork(authority, poll)).toMatchObject({ refused: { reason: "outstanding" } });
+    // One without a quota goes on as soon as no earlier request can be under way.
+    const [other] = await sql<{ soon: boolean }[]>`
+      SELECT max(clear_at) < now() + interval '10 minutes' AS soon
+        FROM conditions.dispatch_reservation WHERE source_id = ${KEYED_FEED}`;
+    expect(other!.soon).toBe(true);
+  }, 60_000);
+
+  it("does not ask for a feed that served nothing before either", async () => {
+    const flow = "fi-fintraffic-flow";
+    await t.close();
+    t = await testInstance({
+      image: testRelease(3, {
+        files: {
+          "feeds/roads/fi.jsonc": readFileSync(
+            new URL("../../../../feeds/roads/fi.jsonc", import.meta.url),
+            "utf8",
+          ),
+        },
+        readers: readers({
+          sensors: {
+            family: "roads/sensors",
+            code: Buffer.from("sensors 1"),
+            slots: servedBy("roads/fintraffic-tms"),
+          },
+        }),
+      }),
+    });
+    // It measures at points, of which routing takes nothing.
+    await t.apply({ feeds: { [flow]: { options: { uses: ["routing"] } } } });
+    const { operations, ctx, restore } = await blank();
+    await restore(await exported());
+    const blocked = async () => (await readBasis(ctx)).stored.approvals.get(flow)?.blocked;
+    expect(await blocked()).toBe("unused");
+    await operations.resume({ ...WHO, ...CONFIRMED });
+    expect(await blocked()).toBe("unused");
+    expect((await readRoleView(ctx, "primary")).plan.bulk).toEqual([]);
   }, 60_000);
 
   it("is taken only by a database and volumes that hold nothing", async () => {

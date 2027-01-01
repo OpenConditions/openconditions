@@ -1,11 +1,6 @@
 import { createHash } from "node:crypto";
 import { type FeedBlock, INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
-import {
-  type ImporterArtifact,
-  type SlotDescriptor,
-  slotAgreement,
-  slotKey,
-} from "@openconditions/importer-contract";
+import { type ImporterArtifact, slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { executionDigest, scheduleOf } from "../acquisition/execution.js";
@@ -29,7 +24,7 @@ import type { CapacityPreview } from "../capacity/estimate.js";
 import type { CredentialGap } from "../credentials/source.js";
 import { domainOf, factsOf, slotOf } from "../domains.js";
 import { artifactFor } from "../importers/artifacts.js";
-import { SLOTS } from "../importers/registry.js";
+import { slotMismatch } from "../importers/registry.js";
 import type { ReleaseVoucher } from "../releases/release.js";
 import { decisionExpiry, type TrustDecision } from "../releases/trust.js";
 import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from "./basis.js";
@@ -108,6 +103,7 @@ export interface Blocker {
     | "state_unreadable"
     | "no_way_back"
     | "unknown_feed"
+    | "catalogue"
     | "setting"
     | "requalify"
     | "code_approval"
@@ -246,7 +242,7 @@ export function prepare(
     change,
     ...(release ? { release } : {}),
     feeds,
-    restricts: restrictionsOf(basis, next, configuration),
+    restricts: restrictionsOf(basis, target, next, configuration),
     blockers,
     preflight: familiesToTry(installed, target, plan, before),
     ...(configuration.pinned === basis.configuration.pinned ? {} : { pin: configuration.pinned }),
@@ -606,12 +602,25 @@ function familiesToTry(
   ) as Preview["preflight"];
 }
 
+/**
+ * Whether a feed's work stands still before the rest of a change is tried. What
+ * only follows from another release, such as that its reader was withdrawn, is
+ * no reason to stop the one at work before that release is installed.
+ */
+export const blocksAtOnce = (
+  { installed }: Basis,
+  { release }: ReleaseView,
+  block: FeedBlock,
+): boolean => block === "paused" || installed?.release.digest === release.digest;
+
 /** What a change takes away: approvals and uses, the operator's own and the publisher's terms'. */
 function restrictionsOf(
-  { stored, configuration: before }: Basis,
+  basis: Basis,
+  target: ReleaseView,
   next: NextState,
   configuration: Configuration,
 ): Preview["restricts"] {
+  const { stored, configuration: before } = basis;
   const found: Preview["restricts"] = [];
   for (const [id, { tightened }] of next.policies) {
     if (tightened && stored.policies.has(id)) {
@@ -625,7 +634,7 @@ function restrictionsOf(
       continue;
     }
     const why = next.approvals.get(id)?.blocked;
-    if (!blocked && why) {
+    if (!blocked && why && blocksAtOnce(basis, target, why)) {
       found.push({
         id,
         why,
@@ -792,13 +801,12 @@ function slotProblem(view: ReleaseView, slot: string): Omit<Blocker, "feed"> | u
       remedy: "deselect or pause the feed, or run the service on a platform the release supports",
     };
   }
-  const described = jcs(view.release.manifest.slots[slot] ?? {});
-  if (described !== jcs(slotAgreement(SLOTS.get(slot) as SlotDescriptor))) {
-    return {
-      code: "slot_mismatch",
-      message: `release ${sequence} was built against another description of ${slot} than this service has`,
-      remedy: "install a release made for this service's version, or the matching service",
-    };
-  }
-  return undefined;
+  const mismatch = slotMismatch(view.release.manifest, slot);
+  return mismatch === undefined
+    ? undefined
+    : {
+        code: "slot_mismatch",
+        message: mismatch,
+        remedy: "install a release made for this service's version, or the matching service",
+      };
 }

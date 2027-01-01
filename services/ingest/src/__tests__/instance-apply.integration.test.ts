@@ -1,6 +1,10 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
+import { verifyArtifact } from "../importers/artifacts.js";
 import { createPreflightResponder } from "../instance/adoption.js";
+import type { Decision } from "../instance/decisions.js";
 import { readRoleView } from "../instance/view.js";
 import {
   CATALOGUE,
@@ -155,10 +159,65 @@ describe("what a change takes away", () => {
       SELECT effective_policy #>> '{permissions,redistribute}' AS redistribute
         FROM conditions.source WHERE id = ${IRVE}`;
     expect(source?.["redistribute"]).toBe("no");
-    // Repeating the request repeats nothing: it is refused, and what it took stays taken.
-    await expect(t.operations.apply({ ...WHO, change, expected: preview })).rejects.toThrow(
-      "preview the change again",
-    );
+    // Repeating the request repeats nothing: it is told what came of it, as is whoever asks later.
+    expect(await t.operations.apply({ ...WHO, change, expected: preview })).toEqual(decision);
+    expect(await t.operations.decision(preview.digest)).toEqual(decision);
+  });
+
+  it("is on the record from the moment it is in force, whatever becomes of its caller", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    const change = { release: { digest: release.digest }, feeds: { [MINETUR]: null } };
+    const expected = await t.operations.preview(change);
+    const request = { ...WHO, change, expected };
+    let found: [Decision | undefined, Decision] | undefined;
+    t.ctx.importers = tryingRunner(new Map(), async () => {
+      // As another command, or the same one sent again, sees it meanwhile.
+      found ??= [
+        await t.operations.decision(expected.digest),
+        await t.operations.apply({ ...request }),
+      ];
+    });
+    const decision = await t.apply(change);
+    expect(decision).toMatchObject({ outcome: "committed", baseRevision: 2, revision: 4 });
+    const [meanwhile, repeated] = found!;
+    expect(meanwhile).toMatchObject({
+      ...WHO,
+      outcome: "restricted",
+      revision: 3,
+      result: { restricted: [{ id: MINETUR }] },
+    });
+    expect(blockersOf(meanwhile!)[0]?.message).toContain("was not decided");
+    expect(repeated).toEqual(meanwhile);
+    // One decision, one record.
+    expect(
+      await t.sql`SELECT outcome FROM conditions.instance_decision WHERE preview = ${expected.digest}`,
+    ).toEqual([{ outcome: "committed" }]);
+  });
+
+  it("leaves the importers of the rest where they are tried from", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, MINETUR);
+    const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+    await t.operations.import(await t.publisher.publish(release), WHO);
+    t.ctx.importers = tryingRunner(new Map(), async (artifact) => {
+      // The service takes up what was taken away, and tidies up after itself.
+      await t.ctx.cache.tidy(t.sql);
+      await verifyArtifact(artifact);
+    });
+    const change = { release: { digest: release.digest }, feeds: { [MINETUR]: null } };
+    expect((await t.apply(change)).outcome).toBe("committed");
+
+    // Once no release that is held has it, its file goes.
+    const files = () => readdir(join(t.directory, "importers"));
+    expect(await files()).toHaveLength(1);
+    await t.sql`
+      UPDATE conditions.instance_state SET release = previous_release, previous_release = NULL`;
+    await t.sql`DELETE FROM conditions.importer_release WHERE digest = ${release.digest}`;
+    await t.ctx.cache.tidy(t.sql);
+    expect(await files()).toEqual([]);
   });
 
   it("is not believed of a release its publisher took back", async () => {
@@ -176,6 +235,26 @@ describe("what a change takes away", () => {
     expect(decision.outcome).toBe("refused");
     expect(await approvalOf(IRVE)).toMatchObject({ review: expect.any(String), epoch: 0 });
   });
+});
+
+it("a withdrawal that comes in while its release is tried keeps that out", async () => {
+  t = await testInstance();
+  const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
+  const bundle = await t.publisher.publish(release);
+  await t.operations.import(bundle, WHO);
+  const withdrawn = { digest: release.digest, reason: "a mistake", at: "2027-01-01T00:00:00Z" };
+  const notice = await t.publisher.publish(undefined, { previous: bundle, withdraw: [withdrawn] });
+  let told = false;
+  t.ctx.importers = tryingRunner(new Map(), async () => {
+    if (told) return;
+    told = true;
+    await t.operations.import(notice, WHO);
+  });
+  const decision = await t.apply({ release: { digest: release.digest }, feeds: { [IRVE]: {} } });
+  expect([told, decision.outcome]).toEqual([true, "refused"]);
+  expect(blockersOf(decision)[0]?.message).toContain("preview the change again");
+  expect(await installed()).toBe(1);
+  expect(await approvalOf(IRVE)).toBeUndefined();
 });
 
 describe("a denial", () => {

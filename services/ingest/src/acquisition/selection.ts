@@ -213,10 +213,12 @@ export function selectionOf(source: SelectionSource): Selection {
     requested.set(id, accepted?.get(id) ?? { id, ...(standing ? { review: standing } : {}) });
     const feed = reviewable.get(id)?.feed;
     if (settings.role === "heavy" && feed?.accessMode !== "on_demand") workerFeeds.add(id);
-    if (recovering) blocked.set(id, "recovering");
+    const idle = feed !== undefined && unused?.(feed) === true;
+    // What a restored feed was unused for is known from its approval alone, so that keeps it.
+    if (recovering) blocked.set(id, idle ? "unused" : "recovering");
     else if (feed && withdrawn?.(feed)) blocked.set(id, "withdrawn");
     else if (settings.paused) blocked.set(id, "paused");
-    else if (feed && unused?.(feed)) blocked.set(id, "unused");
+    else if (idle) blocked.set(id, "unused");
   }
   const { catalog, keeper, held } = source;
   const unprovided = new Map(

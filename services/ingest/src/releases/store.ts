@@ -189,14 +189,27 @@ export class ExecutionCache {
     return path;
   }
 
-  /** Removes every file but those of `digests`. */
-  async keep(digests: ReadonlySet<string>): Promise<void> {
+  /**
+   * Removes the files of no release that is held any more. One that is staged or
+   * being tried is held like the installed one, so nothing about to start goes:
+   * {@link collectReleases} alone says what nobody needs.
+   */
+  async tidy(sql: Sql): Promise<void> {
+    // Listed first: what is written from here on is not looked at.
     const names = await readdir(this.directory).catch(() => []);
+    if (names.length === 0) return;
+    const held = await sql<{ digest: string }[]>`
+      SELECT DISTINCT digest FROM conditions.importer_release_content
+       WHERE digest = ANY(${names.map((name) => name.slice(0, 64))}::text[])`;
+    const needed = new Set(held.map(({ digest }) => digest));
     for (const name of names) {
-      if (!digests.has(name.slice(0, 64))) await rm(join(this.directory, name), { force: true });
+      if (!needed.has(name.slice(0, 64))) await rm(join(this.directory, name), { force: true });
     }
   }
 }
+
+/** No release goes by the digest here that this instance's seal vouches for. */
+export class UnknownRelease extends Error {}
 
 /**
  * A release as the database holds it. Throws unless it is there and its
@@ -212,7 +225,7 @@ export async function storedRelease(
 ): Promise<Release & { held: HeldRelease }> {
   const held = (await heldReleases(sql, key)).find((release) => release.digest === digest);
   if (held === undefined) {
-    throw new Error(`no release ${digest.slice(0, 12)} is held that anyone vouches for`);
+    throw new UnknownRelease(`no release ${digest.slice(0, 12)} is held that anyone vouches for`);
   }
   if (image?.digest === digest) return { ...image, held };
   const bytes = await storedContent(sql, digest);

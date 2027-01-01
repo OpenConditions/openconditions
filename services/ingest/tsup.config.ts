@@ -26,7 +26,7 @@ const repoTrust = fileURLToPath(new URL("./trust", import.meta.url));
 const bundledTrust = fileURLToPath(new URL("./dist/trust/root.json", import.meta.url));
 
 export default defineConfig({
-  // The operator's commands (`node dist/feed-review.js` in the image) run from
+  // The operator's commands (`node dist/instance.js` in the image) run from
   // files of their own, next to the entry.
   entry: {
     index: "src/index.ts",

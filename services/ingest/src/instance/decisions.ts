@@ -30,11 +30,26 @@ export interface Decision extends Actor {
 
 const text = (value: string) => value.slice(0, 1_000);
 
+/**
+ * Records a decision, or completes the record of `opened`: the same decision
+ * as far as it was in force before the rest of it was made.
+ */
 export async function recordDecision(
   sql: Sql,
   decision: Omit<Decision, "id" | "at">,
+  opened?: Decision,
 ): Promise<Decision> {
   const { actor, reason, action, baseRevision, revision, preview, outcome } = decision;
+  if (opened !== undefined) {
+    const changed = await sql`
+      UPDATE conditions.instance_decision
+         SET revision = ${revision ?? null}, outcome = ${outcome},
+             review = ${sql.json(decision.review as never)},
+             result = ${sql.json(decision.result as never)}
+       WHERE id = ${opened.id}`;
+    if (changed.count !== 1) throw new Error("the decision was not recorded");
+    return { ...decision, id: opened.id, at: opened.at };
+  }
   const [row] = await sql<{ id: string; at: Date }[]>`
     INSERT INTO conditions.instance_decision
       (actor, reason, action, base_revision, revision, preview, outcome, review, result)
@@ -81,10 +96,13 @@ export async function readDecisions(sql: Sql, limit = 20): Promise<Decision[]> {
   return rows.map(decisionOf);
 }
 
-/** What became of what a preview showed: the committed decision, else the last attempt at it. */
+/** Whether anything of a decision is in force: it is never made again then. */
+export const isInForce = ({ outcome }: Decision): boolean => outcome !== "refused";
+
+/** What became of what a preview showed: the decision that took effect, else the last attempt at it. */
 export async function findDecision(sql: Sql, preview: string): Promise<Decision | undefined> {
   const [row] = await sql<DecisionRow[]>`
     SELECT * FROM conditions.instance_decision WHERE preview = ${preview}
-     ORDER BY outcome = 'committed' DESC, id DESC LIMIT 1`;
+     ORDER BY outcome <> 'refused' DESC, id DESC LIMIT 1`;
   return row && decisionOf(row);
 }

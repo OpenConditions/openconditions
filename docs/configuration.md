@@ -70,7 +70,9 @@ docker compose exec -T ingest sh -c 'cat > /tmp/feed.jsonc' < feed.jsonc
 instance preview --define /tmp/feed.jsonc --approve fi-example-events
 ```
 
-The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, poll more often than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it. `--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
+The preview names a malformed definition and the ID it goes by. Your definition cannot enable a feed the release disables, ask any of its endpoints more often, allow more requests a minute or a day than the release's definition or use a method its publisher forbids, such as [searching Canadian Datamart listings](provider-coverage.md#canadian-alerts-and-weather). Name credentials in it and never write a secret into it. `--undefine <feed>` removes it. If the release has a feed under that ID, its own definition applies again and needs a review where it differs.
+
+A later image or importer release can lower what its definition allows or disable the feed. Yours is then in the way of the whole release, which [stays out](importer-releases.md#with-a-new-image) until you adapt or remove it.
 
 ### Credentials
 
@@ -134,7 +136,7 @@ To keep less of a feed, to see what your selection writes or to stop ingest befo
 
 ## Memory
 
-Compose and OpenMapX allow `8g` for primary ingest and `6g` for the heavy process. The image sets the main Node.js old-space limit to 50% of container memory. The importers, the child processes that read what feeds answer, can together use another 35%. The importer of DATEX II traffic measurements is a native Linux executable that takes the same share as its hard limit. It needs kernel 5.9 or later with seccomp. Where it cannot run, those feeds report why in `/feeds/status` and publish nothing. The other importers need Node.js 25 or later, which the image has, because older versions cannot deny a process the network. Allow room for buffers, decompression, database writes and graph rebuilds. The national charging registers can consume several gigabytes together. Check memory during full imports before lowering a limit.
+Compose and OpenMapX allow `8g` for primary ingest and `6g` for the heavy process. The image sets the main Node.js old-space limit to 50% of container memory. The importers, the child processes that read what feeds answer, can together use another 35%. The importer of DATEX II traffic measurements is a native Linux executable that takes the same share as its hard limit. Where it cannot run, those feeds report why in `/feeds/status` and publish nothing. All importers need [Linux 5.9 or later](compose.md#if-no-importer-runs) with seccomp. The other ones also need Node.js 25 or later, which the image has, because older versions cannot deny a process the network. Allow room for buffers, decompression, database writes and graph rebuilds. The national charging registers can consume several gigabytes together. Check memory during full imports before lowering a limit.
 
 | Setting                                    | Default                 | When to change it                                                                                                                                                |
 | ------------------------------------------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

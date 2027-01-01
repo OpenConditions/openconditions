@@ -130,6 +130,8 @@ const deny = async (...args: string[]) => {
   return { code, text: lines.join("\n") };
 };
 
+const RECORD = { ...WHO, action: "update", baseRevision: 1, review: {}, result: {} };
+
 describe("a use withdrawn by the catalogue", () => {
   const keep = { [FEED]: { approve: false as const }, [OTHER]: { approve: false as const } };
 
@@ -141,7 +143,7 @@ describe("a use withdrawn by the catalogue", () => {
     const narrow = stating({ redistribution: false });
     const { basis, prepared } = await decisions.over(narrow, keep);
     // Nothing follows its restrictions: what it was to share is no longer so.
-    await commitRestrictions(sql, basis, prepared);
+    await commitRestrictions(sql, basis, prepared, RECORD);
     expect([await served(), await served(OTHER)]).toEqual([0, 1]);
     expect((await shared()).operations).toEqual([]);
     expect(await sql`SELECT 1 FROM conditions.archive_file`).toHaveLength(0);
@@ -205,7 +207,9 @@ describe("a use withdrawn by the catalogue", () => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${FEED}))`;
         const { basis, prepared } = await decisions.over(stating({ redistribution: false }), keep);
         await sql`SET lock_timeout = '2s'`;
-        expect(await commitRestrictions(sql, basis, prepared)).toBeGreaterThan(0);
+        expect(await commitRestrictions(sql, basis, prepared, RECORD)).toMatchObject({
+          outcome: "restricted",
+        });
         expect((await readApprovals(sql)).get(FEED)).toMatchObject({ review: null });
         expect(await served()).toBe(0);
       });

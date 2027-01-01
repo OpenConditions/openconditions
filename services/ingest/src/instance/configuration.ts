@@ -1,6 +1,11 @@
 import { INGEST_ROLES, type IngestRole } from "@openconditions/core/server";
 import { outputIssue, sha256Schema } from "@openconditions/importer-contract";
-import { type CatalogFeed, type LocalFeed, localFeedId } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  InvalidCatalog,
+  type LocalFeed,
+  localFeedId,
+} from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { z } from "zod";
 import {
@@ -150,11 +155,20 @@ export const configurationFileSchema = z.strictObject({
 
 export type ConfigurationFile = z.infer<typeof configurationFileSchema>;
 
+/** The id a feed definition of one's own goes by; throws {@link InvalidChange} when it is malformed. */
+export function ownFeedId(feed: LocalFeed): string {
+  try {
+    return localFeedId(feed, INGEST_DOMAINS);
+  } catch (err) {
+    throw err instanceof InvalidCatalog
+      ? new InvalidChange(err.message.replace(/\s*\n\s*/g, " "))
+      : err;
+  }
+}
+
 /** The change that makes `current` what the file says; feeds it does not name are deselected. */
 export function changeTo(current: Configuration, file: ConfigurationFile): Change {
-  const local = new Map(
-    (file.local ?? []).map((feed) => [localFeedId(feed, INGEST_DOMAINS), feed] as const),
-  );
+  const local = new Map((file.local ?? []).map((feed) => [ownFeedId(feed), feed] as const));
   const { digest, pinned } = file.release ?? {};
   const feeds = Object.entries(file.feeds).map(([id, feed]): [string, FeedChange] => {
     const known = Object.keys(current.feeds.get(id)?.cadence ?? {});
@@ -238,7 +252,7 @@ export function changed(current: Configuration, change: Change): Configuration {
         `the definition given for ${id} holds a secret at ${secrets.join(", ")}: name a credential field there, and enter its value with the feed's credentials`,
       );
     }
-    const derived = localFeedId(feed, INGEST_DOMAINS);
+    const derived = ownFeedId(feed);
     if (derived !== id) {
       throw new InvalidChange(`the definition given for ${id} is that of ${derived}`);
     }

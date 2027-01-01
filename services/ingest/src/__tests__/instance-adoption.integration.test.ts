@@ -1,6 +1,7 @@
 import { readInstanceRevision } from "@openconditions/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Adoption } from "../authority/lease.js";
+import { SLOTS } from "../importers/registry.js";
 import { createAdoption } from "../instance/adoption.js";
 import { type RoleView, readRoleView } from "../instance/view.js";
 import {
@@ -12,6 +13,7 @@ import {
   type TestInstance,
   testInstance,
   testRelease,
+  tryingRunner,
   WHO,
 } from "./helpers/instance.js";
 
@@ -122,6 +124,53 @@ describe("a process that follows the instance", () => {
       await digestOf(before, "charging/irve"),
     );
   });
+});
+
+it.each(["primary", "heavy"] as const)(
+  "a %s process that describes a format otherwise than the installed release does leaves its feeds out",
+  async (role) => {
+    t = await testInstance();
+    await t.apply({ feeds: { [IRVE]: { role }, [MINETUR]: { role } }, release: { pinned: true } });
+    expect((await readRoleView(t.ctx, role)).report).toEqual({});
+    // Another build of the service, to which what a payload leaves out means something else.
+    const known = SLOTS.get("fuel/minetur")!;
+    const get = SLOTS.get.bind(SLOTS);
+    vi.spyOn(SLOTS, "get").mockImplementation((slot) =>
+      slot === "fuel/minetur"
+        ? { ...known, completeness: { ...known.completeness, absence: "kept" } }
+        : get(slot),
+    );
+    const { plan, report } = await readRoleView(t.ctx, role);
+    expect(plan.bulk.map(({ id }) => id)).toEqual([IRVE]);
+    expect(report.problems).toEqual({
+      [MINETUR]: {
+        code: "slot",
+        message: expect.stringContaining("another description of fuel/minetur"),
+      },
+    });
+  },
+);
+
+it("a process whose host cannot hold an importer works for no feed, and says what it takes", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  t = await testInstance({
+    image: testRelease(1, { readers: readers({ irve: irveReader("never tried") }) }),
+  });
+  await t.approve(IRVE, MINETUR);
+  const process = await following();
+  const why = "importers need Linux 5.9 or later";
+  t.ctx.importers = tryingRunner(new Map([["charging/irve", why]]));
+  // No other reader is tried: where the image's own cannot be held, none can.
+  t.ctx.image = t.placed(
+    testRelease(1, { readers: readers({ irve: irveReader("never tried either") }) }),
+  );
+  await t.operations.pause([MINETUR], true, WHO);
+  await process.renewed();
+  expect(process.view().plan.bulk).toEqual([]);
+  expect(process.adopted.at(-1)?.report.halted).toContain(why);
+  expect(error.mock.calls.flat().join("\n")).toContain(why);
+  t.ctx.importers = tryingRunner();
+  expect((await readRoleView(t.ctx, "primary")).report.halted).toBeUndefined();
 });
 
 it("a process of another version leaves out what it would read otherwise, and nothing else", async () => {

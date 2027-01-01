@@ -179,28 +179,37 @@ export async function takeBundle(
   return { ...summary, release: { sequence: release.manifest.sequence, digest: release.digest } };
 }
 
-/** Keeps a verified decision, and stops what it takes back. */
+/**
+ * Keeps a verified decision, and stops what it takes back. Once any release that
+ * was on offer is none by it, or a part of one is taken back, the instance is at
+ * another revision: nothing decided on the word before is committed after it.
+ */
 async function takeDecision(
   ctx: InstanceContext,
   decision: TrustDecision,
-  { reason }: Actor,
+  who: Actor,
 ): Promise<Pick<Intake, "withdrawn" | "blocked">> {
   // Read before the lock: which feeds rest on what follows from the installed release alone.
   const basis = await readBasis(ctx);
-  return ctx.sql.begin(async (tx) => {
+  const taken = (await ctx.sql.begin(async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
+    // Another release may have been installed meanwhile.
+    if (revision !== basis.revision.revision) return undefined;
+    const gone = listedReleases(await storedTrust(tx)).filter(
+      ({ sequence, digest }) => decision.releases.get(sequence)?.digest !== digest,
+    );
     await storeTrust(tx, decision.metadata);
     const withdrawn = await storeWithdrawals(tx, decision.withdrawn);
-    if (withdrawn.length === 0 || basis.installed === undefined) return { withdrawn, blocked: [] };
-    const { release, catalog } = basis.installed;
-    const rests = withdrawnFrom(release, new Map(withdrawn.map((digest) => [digest, ""])));
-    const ids = catalog.feeds.filter(rests).map(({ id }) => id);
+    if (withdrawn.length + gone.length === 0) return { withdrawn, blocked: [] };
+    const rests = basis.installed
+      ? withdrawnFrom(basis.installed.release, new Map(withdrawn.map((digest) => [digest, ""])))
+      : () => false;
+    const ids = (basis.installed?.catalog.feeds ?? []).filter(rests).map(({ id }) => id);
     const rows = await tx<{ source_id: string }[]>`
       SELECT source_id FROM conditions.source_approval
        WHERE review IS NOT NULL AND blocked IS DISTINCT FROM 'withdrawn'
          AND source_id = ANY(${ids}::text[]) ORDER BY source_id FOR UPDATE`;
     const blocked = rows.map(({ source_id }) => source_id);
-    if (blocked.length === 0) return { withdrawn, blocked };
     await tx`
       UPDATE conditions.source_approval SET blocked = 'withdrawn', generation = generation + 1,
         updated_at = now()
@@ -208,14 +217,18 @@ async function takeDecision(
     const advanced = await advanceInstanceRevision(tx);
     await recordDecision(tx, {
       actor: `publisher:${decision.publisher}`,
-      reason,
+      reason: who.reason,
       action: "withdraw",
       baseRevision: revision,
       revision: advanced,
       outcome: "restricted",
-      review: { withdrawn: decision.withdrawn.filter(({ digest }) => withdrawn.includes(digest)) },
+      review: {
+        withdrawn: decision.withdrawn.filter(({ digest }) => withdrawn.includes(digest)),
+        noLongerOffered: gone.map(({ sequence }) => sequence),
+      },
       result: { blocked },
     });
     return { withdrawn, blocked };
-  }) as Promise<Pick<Intake, "withdrawn" | "blocked">>;
+  })) as Pick<Intake, "withdrawn" | "blocked"> | undefined;
+  return taken ?? takeDecision(ctx, decision, who);
 }

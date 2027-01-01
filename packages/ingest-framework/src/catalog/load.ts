@@ -71,6 +71,9 @@ export interface Catalog {
   credentials: SharedCredentials;
 }
 
+/** A catalogue that cannot be used as it is written; its message names each thing that is wrong. */
+export class InvalidCatalog extends Error {}
+
 /** Generated JSON Schemas sit beside the domain directories. */
 const SCHEMA_DIR = "schema";
 
@@ -146,7 +149,7 @@ function regionOf(file: string, errors: string[]): Region | undefined {
 }
 
 function throwIfAny(errors: string[], what: string): void {
-  if (errors.length > 0) throw new Error(`${what}:\n  ${errors.join("\n  ")}`);
+  if (errors.length > 0) throw new InvalidCatalog(`${what}:\n  ${errors.join("\n  ")}`);
 }
 
 /** One file of a catalogue: where it lies below the catalogue, what to call it, and its text. */
@@ -278,7 +281,8 @@ function localFiles(feeds: readonly LocalFeed[], domains: readonly IngestDomain[
 export function localFeedId(feed: LocalFeed, domains: readonly IngestDomain[]): string {
   const [file] = localFiles([feed], domains);
   const [definition] = file?.feeds ?? [];
-  if (file === undefined || definition === undefined) throw new Error("no feed is defined");
+  if (file === undefined || definition === undefined)
+    throw new InvalidCatalog("no feed is defined");
   return feedIdIn(file, definition);
 }
 
@@ -299,12 +303,21 @@ function overrideErrors(id: string, own: FeedDefinition, release: FeedDefinition
   if (release.disabled && !own.disabled) {
     errors.push(`${id}: the release keeps it disabled (${release.disabled.reason})`);
   }
-  if (dataCadence(own) < dataCadence(release)) {
-    errors.push(`${id}: polled more often than every ${dataCadence(release)} s`);
+  for (const [role, { cadenceSec }] of Object.entries(own.endpoints)) {
+    // One the release does not have is held to the fastest data it does.
+    const least = release.endpoints[role]?.cadenceSec ?? dataCadence(release);
+    if (cadenceSec < least) {
+      errors.push(`${id}: its ${role} polled more often than every ${least} s`);
+    }
   }
-  const limit = release.requestLimits?.perMinute;
-  if (limit !== undefined && (own.requestLimits?.perMinute ?? Number.POSITIVE_INFINITY) > limit) {
-    errors.push(`${id}: more than its publisher's ${limit} requests a minute`);
+  for (const [limit, unit] of [
+    ["perMinute", "minute"],
+    ["perDay", "day"],
+  ] as const) {
+    const most = release.requestLimits?.[limit];
+    if (most !== undefined && (own.requestLimits?.[limit] ?? Number.POSITIVE_INFINITY) > most) {
+      errors.push(`${id}: more than its publisher's ${most} requests a ${unit}`);
+    }
   }
   return errors;
 }

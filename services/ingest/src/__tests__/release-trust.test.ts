@@ -134,6 +134,24 @@ describe("what a publisher's bundle proves", () => {
     );
   });
 
+  it("needs another publisher's name once the root keys are stolen as well", async () => {
+    const robbed = new TestPublisher();
+    for (let version = 2; version <= 4; version++) robbed.rotate();
+    const known = (await verifyTrust(robbed.trustRoot, [], await robbed.publish(release(2))))
+      .metadata;
+    /** The root of the next service image: entirely new keys, whatever number it has. */
+    const replaced = async (name: string) => {
+      const owner = new TestPublisher(name);
+      owner.rotate();
+      const bundle = await owner.publish(release(3));
+      return verifyTrust(owner.roots[1] as Buffer, known, bundle);
+    };
+    await expect(replaced(robbed.name)).rejects.toThrow("it knows root 2, and root 4 replaced");
+    await expect(replaced("Test importers, 2027")).resolves.toMatchObject({
+      publisher: "Test importers, 2027",
+    });
+  });
+
   it("is judged by its own publisher's history alone, when a deployment changes publishers", async () => {
     const first = new TestPublisher("First");
     first.rotate();

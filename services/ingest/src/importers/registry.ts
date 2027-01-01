@@ -6,10 +6,13 @@ import { hazardsDomain } from "@openconditions/hazards/descriptor";
 import {
   type AuxiliaryDescriptor,
   decodersOf,
+  type ReleaseManifest,
   type SlotDescriptor,
+  slotAgreement,
   slotKey,
 } from "@openconditions/importer-contract";
 import { type DomainDescriptor, slotRegistry } from "@openconditions/ingest-framework/importer";
+import { jcs } from "@openconditions/model";
 import { parkingDomain } from "@openconditions/parking/descriptor";
 import { roadsDomain } from "@openconditions/roads/descriptor";
 import { vehiclesDomain } from "@openconditions/vehicles/descriptor";
@@ -30,6 +33,21 @@ export const DOMAINS: readonly DomainDescriptor[] = [
 
 /** Every slot of those domains by its key, such as `charging/irve`. */
 export const SLOTS: ReadonlyMap<string, SlotDescriptor> = slotRegistry(DOMAINS);
+
+/**
+ * Why a release's readers of a slot are not what this service takes them for:
+ * they were built against another description of it, such as of what it means that a
+ * record is absent. Undefined where both have the same.
+ */
+export function slotMismatch(
+  { sequence, slots }: Pick<ReleaseManifest, "sequence" | "slots">,
+  slot: string,
+): string | undefined {
+  const described = jcs(slots[slot] ?? {});
+  return described === jcs(slotAgreement(SLOTS.get(slot) as SlotDescriptor))
+    ? undefined
+    : `release ${sequence} was built against another description of ${slot} than this service has`;
+}
 
 /** Every auxiliary operation of those domains, with its key, such as `roads/osm-extract-ways`. */
 export const AUXILIARY: ReadonlyMap<AuxiliaryDescriptor, string> = new Map(

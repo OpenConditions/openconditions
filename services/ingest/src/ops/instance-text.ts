@@ -239,7 +239,7 @@ export function previewLines(
 }
 
 /** One decision on one line. */
-export const decisionLine = ({
+const decisionLine = ({
   at,
   actor,
   action,
@@ -249,6 +249,12 @@ export const decisionLine = ({
 }: InstanceStatus["decisions"][number]): string =>
   `${at} ${action} by ${actor}: ${outcome}${revision ? ` at ${revision}` : ""}` +
   (reason ? ` (${reason})` : "");
+
+/** The same, and what kept the rest of it from being in force. */
+export const decisionLines = (decision: InstanceStatus["decisions"][number]): string[] => {
+  const { blockers = [] } = decision.result as { blockers?: readonly Blocker[] };
+  return [decisionLine(decision), ...blockerLines(blockers)];
+};
 
 /** One feed of the list: how it stands, and what it waits for. */
 export const feedLine = ({ id, state, role, credentials, disabled }: FeedView): string =>
@@ -360,6 +366,6 @@ export function statusLines(status: InstanceStatus): string[] {
       return `${id}: ${state}, ${role}${work}`;
     }),
     "",
-    ...status.decisions.map(decisionLine),
+    ...status.decisions.flatMap(decisionLines),
   ];
 }

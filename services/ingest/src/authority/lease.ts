@@ -48,9 +48,10 @@ export interface RoleHolder extends RoleOwner {
 export interface FeedProblem {
   /**
    * `version`: this version of the service reads the feed otherwise than it is
-   * committed. `importer`: what reads it does not run here.
+   * committed. `slot`: the installed release was built against another
+   * description of its format. `importer`: what reads it does not run here.
    */
-  code: "version" | "importer";
+  code: "version" | "slot" | "importer";
   message: string;
 }
 
