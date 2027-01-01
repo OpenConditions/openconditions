@@ -1,4 +1,5 @@
 {
   "sequence": 1,
+  "testedHosts": [{ "core": "0.1.0", "execution": "x1", "schema": 1798801586932 }],
   "retirements": []
 }

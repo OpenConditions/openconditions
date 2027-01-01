@@ -5,7 +5,9 @@ import { join } from "node:path";
 import {
   artifactPath,
   CAPABILITIES,
+  type HostPair,
   type HostSupport,
+  hostKey,
   PROTOCOL_VERSION,
   parseRelease,
   RELEASE_LIMITS,
@@ -13,14 +15,28 @@ import {
   releaseContents,
 } from "@openconditions/importer-contract";
 import { MODEL_VERSION } from "@openconditions/model";
+import pins from "../../importer-pins.json" with { type: "json" };
 import type { InstalledArtifact } from "../importers/artifacts.js";
+import { HOST_PAIR } from "./host.js";
 
-/** What this service can run and store. */
-export const HOST_SUPPORT: HostSupport = {
-  protocol: PROTOCOL_VERSION,
-  capabilities: CAPABILITIES,
-  model: MODEL_VERSION,
-};
+/** Pins are a decision of the image that retested them, never of an incoming release. */
+export function hostSupport(
+  pair: HostPair,
+  qualified: readonly { pair: HostPair; digest: string }[],
+): HostSupport {
+  const tested = new Set(
+    qualified.filter((pin) => hostKey(pin.pair) === hostKey(pair)).map((pin) => pin.digest),
+  );
+  return {
+    pair,
+    testedPin: (bytes) => tested.size > 0 && tested.has(sha256(bytes)),
+    protocol: PROTOCOL_VERSION,
+    capabilities: CAPABILITIES,
+    model: MODEL_VERSION,
+  };
+}
+
+export const HOST_SUPPORT = hostSupport(HOST_PAIR, pins);
 
 /** The manifest's name in a directory that holds a release. */
 export const RELEASE_MANIFEST = "release.json";

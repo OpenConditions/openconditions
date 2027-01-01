@@ -14,7 +14,8 @@ import {
   UnsupportedRelease,
 } from "../index.js";
 
-const HOST = { protocol: PROTOCOL_VERSION, capabilities: CAPABILITIES, model: "0.1.0" };
+const pair = { core: "1.2.3", execution: "x1", schema: 123 };
+const HOST = { pair, protocol: PROTOCOL_VERSION, capabilities: CAPABILITIES, model: "0.1.0" };
 const digest = (fill: string) => fill.repeat(64);
 
 const artifact = (over: object = {}) => ({
@@ -32,6 +33,7 @@ const artifact = (over: object = {}) => ({
 const manifest = (over: object = {}) => ({
   format: RELEASE_FORMAT,
   sequence: 7,
+  testedHosts: [pair],
   protocol: PROTOCOL_VERSION,
   capabilities: ["status"],
   model: "0.1.0",
@@ -152,6 +154,28 @@ describe("a release manifest", () => {
     expect(() => read(manifest({ artifacts: [artifact({ auxiliary })] }))).toThrow(
       "charging/registry is not described",
     );
+  });
+
+  it("requires a tested Core patch, execution and database together, even with compatible protocols", () => {
+    const patches = [
+      { ...pair, core: "1.2.2" },
+      { ...pair, execution: "x2" },
+      { ...pair, schema: 124 },
+    ];
+    const other = manifest({ testedHosts: patches });
+    expect(() => read(other)).toThrow(UnsupportedRelease);
+    expect(() => read(other)).toThrow(/not tested.*1.2.3/);
+    expect(read(other, { ...HOST, pair: patches[0]! }).sequence).toBe(7);
+    for (const testedHosts of [[], [pair, pair], [{ ...pair, core: "1.2.*" }], undefined]) {
+      expect(() => read(manifest({ testedHosts }))).toThrow();
+    }
+  });
+
+  it("refuses duplicate manifest members even when the last one would be supported", () => {
+    const bytes = Buffer.from(
+      JSON.stringify(manifest()).replace('{"format"', '{"testedHosts":[],"format"'),
+    );
+    expect(() => parseRelease(bytes, HOST)).toThrow();
   });
 
   it("is refused by name where the host lacks what it needs", () => {

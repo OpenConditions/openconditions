@@ -2,10 +2,8 @@ import { createHash } from "node:crypto";
 import { type CatalogFeed, requestDefinition } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
 import { slotOf } from "../domains.js";
+import { HOST_PAIR } from "../releases/host.js";
 import { requestsOf } from "./requests.js";
-
-/** The version of how this service reads a feed: raising it retires work admitted before. */
-const EXECUTION_VERSION = "x1";
 
 /** Set on a feed by the release it is read under, and kept by a copy of the feed. */
 const IMPORTER: unique symbol = Symbol.for("openconditions.feed-importer");
@@ -94,7 +92,7 @@ function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
   const told = slotOf(feed).facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
   const digest = {
     requests: sha256(definition),
-    execution: `${EXECUTION_VERSION}.${sha256({ ...definition, importer: importerOf(feed), told, outputs: feed.outputs, keepsRawFiles: feed.keepsRawFiles })}`,
+    execution: `${HOST_PAIR.execution}.${sha256({ ...definition, importer: importerOf(feed), told, outputs: feed.outputs, keepsRawFiles: feed.keepsRawFiles })}`,
   };
   digests.set(feed, digest);
   return digest;

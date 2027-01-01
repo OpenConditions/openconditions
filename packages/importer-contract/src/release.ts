@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { importerArtifactSchema } from "./artifact.js";
 import { instantSchema, sha256Schema } from "./facts.js";
+import { decodeJson } from "./json.js";
 import { CAPABILITIES } from "./messages.js";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import type { AuxiliaryDescriptor, SlotDescriptor, StateDescriptor } from "./slots.js";
@@ -88,8 +89,29 @@ const needsSchema = z.looseObject({
   model: z.string(),
 });
 
+/** An exact Core patch and the execution and database revisions it was tested with. */
+export const hostPairSchema = z.strictObject({
+  core: z
+    .string()
+    .max(40)
+    .regex(/^\d+\.\d+\.\d+$/),
+  execution: z
+    .string()
+    .max(40)
+    .regex(/^x[1-9]\d*$/),
+  schema: z.int().positive(),
+});
+
+export type HostPair = z.infer<typeof hostPairSchema>;
+
+export const hostKey = ({ core, execution, schema }: HostPair) =>
+  `Core ${core}, execution ${execution}, schema ${schema}`;
+
 /** The versions a host offers a release. */
 export interface HostSupport {
+  pair: HostPair;
+  /** Earlier immutable releases requalified by this host after publication. */
+  testedPin?(bytes: Uint8Array): boolean;
   protocol: number;
   capabilities: readonly string[];
   model: string;
@@ -105,6 +127,7 @@ export const releaseManifestSchema = z
     format: z.literal(RELEASE_FORMAT),
     /** Counts the importer releases, apart from the versions of the services. */
     sequence: z.int().positive(),
+    testedHosts: z.array(hostPairSchema).min(1).max(32),
     /** The importer protocol its readers speak. */
     protocol: z.literal(PROTOCOL_VERSION),
     /** What a host must be able to do to run all of it. */
@@ -149,6 +172,8 @@ function releaseIssues(release: Omit<ReleaseManifest, "format" | "protocol">): s
   const issues = repeated(contents.map(({ path }) => path)).map(
     (path) => `the path ${path} is listed twice`,
   );
+  for (const key of repeated(release.testedHosts.map(hostKey)))
+    issues.push(`${key} is listed twice`);
   const total = contents.reduce((sum, { bytes }) => sum + bytes, 0);
   if (contents.length > RELEASE_LIMITS.contents) issues.push("it lists too many files");
   if (total > RELEASE_LIMITS.totalBytes) issues.push("its files are too large together");
@@ -223,7 +248,7 @@ export function parseRelease(bytes: Uint8Array, host: HostSupport): ReleaseManif
   }
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    value = decodeJson(bytes);
   } catch {
     throw new Error("the release manifest is no JSON");
   }
@@ -233,7 +258,16 @@ export function parseRelease(bytes: Uint8Array, host: HostSupport): ReleaseManif
     if (lacks !== undefined) throw new UnsupportedRelease(lacks);
   }
   const release = releaseManifestSchema.safeParse(value);
-  if (release.success) return release.data;
+  if (release.success) {
+    const key = hostKey(host.pair);
+    if (
+      !release.data.testedHosts.some((pair) => hostKey(pair) === key) &&
+      !host.testedPin?.(bytes)
+    ) {
+      throw new UnsupportedRelease(`release ${release.data.sequence} was not tested with ${key}`);
+    }
+    return release.data;
+  }
   const [issue] = release.error.issues;
   throw new Error(
     `the release manifest is malformed at ${issue?.path.join(".") || "its root"}: ${issue?.message}`,

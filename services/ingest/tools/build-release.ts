@@ -112,7 +112,7 @@ export async function buildRelease(
     format: RELEASE_FORMAT,
     ...(JSON.parse(await readFile(DECLARED, "utf8")) as Pick<
       ReleaseManifest,
-      "sequence" | "retirements"
+      "sequence" | "retirements" | "testedHosts"
     >),
     protocol: PROTOCOL_VERSION,
     capabilities: CAPABILITIES.filter((capability) => needed.has(capability)),
