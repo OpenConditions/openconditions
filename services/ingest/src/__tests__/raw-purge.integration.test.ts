@@ -100,6 +100,27 @@ describe("a purge of raw files", () => {
     expect(bodies.map((body) => body.toString()).sort()).toEqual(["elsewhere", "new"]);
   });
 
+  it("cannot acknowledge a second erasure with a pass that started before the first lift", async () => {
+    await capture(primary, "old");
+    await erase();
+    let underway!: ReturnType<typeof purge>;
+    await sql.begin(async (held) => {
+      await held`SELECT 1 FROM conditions.raw_payload WHERE source_id = ${SOURCE} FOR UPDATE`;
+      underway = purge(primary, "primary");
+      // The worker has read its generation and is waiting to lock the index entry.
+      await expect
+        .poll(async () => (await sql`SELECT 1 FROM pg_locks WHERE NOT granted`).length)
+        .toBe(1);
+      await liftRecord(sql, ERASED.id);
+      await erase();
+      await liftRecord(sql, ERASED.id);
+    });
+    expect(pendingRoles((await underway).pending).sort()).toEqual(["heavy", "primary"]);
+    await capture(primary, "new");
+    expect(pendingRoles((await purge(primary, "primary")).pending)).toEqual(["heavy"]);
+    expect(await files(primary)).toHaveLength(1);
+  });
+
   it("does not acknowledge an absent volume with only unindexed files or evict a new copy on confirmation", async () => {
     await mkdir(join(heavy, SOURCE));
     await writeFile(join(heavy, SOURCE, "orphan.zst"), "orphan");
