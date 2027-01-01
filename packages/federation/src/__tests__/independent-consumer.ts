@@ -125,15 +125,21 @@ export class Subscriber {
   products = () => this.#message("ProductsRequest", {});
   askForGrants = () => this.#message("GrantsRequest", { selections: this.selections });
 
+  #complete(g: Grant): boolean {
+    return (
+      g.missing.length === 0 &&
+      g.walk === undefined &&
+      ![...g.records.values()].some((r) => r.version > (g.baseVersion ?? 0))
+    );
+  }
+
   check(): Json {
     const checks = [...this.grants.values()].map((g) => ({
       grant: g.grant,
       generation: g.generation,
       epoch: g.epoch,
       // A record that is missing is never said to be unchanged.
-      ...(g.base !== undefined && g.missing.length === 0 && g.walk === undefined
-        ? { base: g.base }
-        : {}),
+      ...(g.base !== undefined && this.#complete(g) ? { base: g.base } : {}),
       ...(g.controlsTo ? { controls: g.controlsTo } : {}),
       ...(g.eventsTo ? { events: g.eventsTo } : {}),
     }));
@@ -323,7 +329,7 @@ export class Subscriber {
         continue;
       }
       if (g.state === "ended" || g.until <= ms(now)) continue;
-      if (result["status"] === "changed" || g.missing.length > 0 || g.walk !== undefined) {
+      if (result["status"] === "changed" || !this.#complete(g)) {
         this.#hear(g, result["evidence"], false);
         continue;
       }

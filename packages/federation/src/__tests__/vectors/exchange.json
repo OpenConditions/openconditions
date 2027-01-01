@@ -148,7 +148,7 @@
               "projection": "public",
               "eventWindowSec": 2592000,
               "rights": {
-                "digest": "30501974b6076798011d477693b70032",
+                "digest": "90e6517d814143ad0d5a3e84302e95f0",
                 "license": "CC0-1.0",
                 "attribution": "nl-ndw-events"
               },
@@ -170,7 +170,7 @@
               "projection": "public",
               "eventWindowSec": 2592000,
               "rights": {
-                "digest": "30501974b6076798011d477693b70032",
+                "digest": "90e6517d814143ad0d5a3e84302e95f0",
                 "license": "CC0-1.0",
                 "attribution": "nl-ndw-flow"
               },
@@ -3989,7 +3989,6 @@
             "grant": "00000000-0000-4000-8000-000000000002",
             "generation": 1,
             "epoch": "00000000-0000-4000-8000-000000000003",
-            "base": "token-018",
             "events": {
               "version": 101,
               "ordinal": 2147483647
@@ -4807,7 +4806,7 @@
               "projection": "public",
               "eventWindowSec": 2592000,
               "rights": {
-                "digest": "30501974b6076798011d477693b70032",
+                "digest": "90e6517d814143ad0d5a3e84302e95f0",
                 "license": "CC0-1.0",
                 "attribution": "nl-ndw-events"
               },
@@ -4829,7 +4828,7 @@
               "projection": "public",
               "eventWindowSec": 2592000,
               "rights": {
-                "digest": "30501974b6076798011d477693b70032",
+                "digest": "90e6517d814143ad0d5a3e84302e95f0",
                 "license": "CC0-1.0",
                 "attribution": "nl-ndw-flow"
               },

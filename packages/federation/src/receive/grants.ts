@@ -192,7 +192,7 @@ export async function stillHeld(
  */
 export async function voidBaseline(
   tx: Tx,
-  ref: number,
+  ref: number | number[],
   reason: string,
   refused = 0,
 ): Promise<void> {
@@ -202,7 +202,7 @@ export async function voidBaseline(
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
            polled_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
-     WHERE ref = ${ref} AND state <> 'closed'`;
+     WHERE ref = ANY(${Array.isArray(ref) ? ref : [ref]}::bigint[]) AND state <> 'closed'`;
 }
 
 /** An answer of an installation that another one of the same instance has replaced. */
@@ -572,9 +572,11 @@ const namedMissing = (missing: HeldGrant["missing"]): Place[] =>
     .flatMap(([cls, positions]) => positions.map((at) => ({ class: cls as RecordClass, at })))
     .slice(0, MAX_NAMED_BODIES);
 
-/** Whether the grant still lacks something its base speaks for: a record to ask for, or a walk to finish. */
-const lacking = (g: Pick<HeldGrant, "walk" | "missing">): boolean =>
-  g.walk !== null || Object.keys(g.missing).length > 0;
+/** A check cannot reconcile records received beyond the base, even when the area is empty again. */
+const lacking = (g: HeldGrant): boolean =>
+  g.walk !== null ||
+  Object.keys(g.missing).length > 0 ||
+  g.received_version > (g.base_version ?? 0);
 
 const positionOf = (version: number | null, ordinal: number | null): EventPosition | undefined =>
   version === null || ordinal === null ? undefined : { version, ordinal };
