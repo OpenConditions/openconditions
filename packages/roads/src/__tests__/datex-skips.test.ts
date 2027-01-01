@@ -56,13 +56,9 @@ describe.each(["v2", "v3"] as const)("DATEX %s situation skips", (version) => {
     });
   });
 
-  it("drops every record of a model version it does not read", () => {
-    const { events, skipped } = parseRecord(version, {
-      recordClass: "Accident",
-      modelBaseVersion: "1",
-    });
-    expect(events).toEqual([]);
-    expect(skipped).toEqual({ unsupported_version: 1 });
+  it("refuses a document of a model version it does not read", () => {
+    const record = { recordClass: "Accident", modelBaseVersion: "1" };
+    expect(() => parseRecord(version, record)).toThrow("DATEX II 1 is not read");
   });
 
   it("drops a record it cannot place as having no geometry", () => {
@@ -124,7 +120,6 @@ describe("DATEX complete snapshots", () => {
   });
 
   it("refuses a snapshot of a model version it does not read", () => {
-    drainSkipped(DATEX_TEST_SOURCE.id);
     const report = parseDatexSnapshot(
       datexDocument("v2", { recordClass: "Accident", modelBaseVersion: "1" }),
       DATEX_TEST_SOURCE,
@@ -132,7 +127,6 @@ describe("DATEX complete snapshots", () => {
     expect(report.errors).toEqual([
       { code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" },
     ]);
-    expect(drainSkipped(DATEX_TEST_SOURCE.id)).toEqual({ unsupported_version: 1 });
   });
 });
 

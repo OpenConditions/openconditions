@@ -5,6 +5,7 @@ import { OPEN511, open511Classification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadRef } from "./model.js";
+import { recordsOf } from "./reader-fields.js";
 import { buildLocalSchedule, isoDayToICal, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseOf } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
@@ -151,11 +152,6 @@ function groupedRelatedIds(grouped: unknown): string[] | undefined {
   return ids.length > 0 ? ids : undefined;
 }
 
-interface Open511Payload {
-  events?: Open511Event[];
-  [key: string]: unknown;
-}
-
 function localId(rawId: string): string {
   const lastSlash = rawId.lastIndexOf("/");
   return lastSlash >= 0 ? rawId.slice(lastSlash + 1) : rawId;
@@ -290,18 +286,7 @@ function unknownValuesOf(ev: Open511Event): number {
  * before return.
  */
 export function parseOpen511(json: string | Buffer | object, src: SourceDescriptor): RoadEvent[] {
-  let payload: Open511Payload | null;
-  try {
-    const str = Buffer.isBuffer(json) ? json.toString("utf8") : json;
-    payload = (typeof str === "string" ? JSON.parse(str) : str) as Open511Payload | null;
-  } catch (err) {
-    coreLog.warn("[open511] failed to parse JSON input:", err);
-    return [];
-  }
-
-  if (payload === null) throw new Error("[open511] null JSON document");
-  const events = payload.events;
-  if (!Array.isArray(events) || events.length === 0) return [];
+  const events = recordsOf(json, "the Open511 answer", "events") as Open511Event[];
 
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;

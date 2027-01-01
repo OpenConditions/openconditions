@@ -210,12 +210,9 @@ describe("parseAutobahn — warning fixture", () => {
     expect(parseAutobahn({ warning: [] }, AUTOBAHN_SOURCE, "warning")).toEqual([]);
   });
 
-  it("returns no events for a missing service key", () => {
-    expect(parseAutobahn({}, AUTOBAHN_SOURCE, "warning")).toEqual([]);
-  });
-
-  it("returns no events for an invalid JSON string", () => {
-    expect(parseAutobahn("not-valid-json", AUTOBAHN_SOURCE, "warning")).toEqual([]);
+  it("refuses a missing service key and an invalid JSON string", () => {
+    for (const body of [{}, { warning: null }, { message: "down" }, "not-valid-json"])
+      expect(() => parseAutobahn(body, AUTOBAHN_SOURCE)).toThrow("the Autobahn answer");
   });
 });
 

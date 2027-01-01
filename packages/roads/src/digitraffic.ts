@@ -1,6 +1,6 @@
 import type { GeoJsonGeometry, Severity } from "@openconditions/core";
 import { coreLog, deriveSeverity, orderedLine } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   DIGITRAFFIC_SITUATIONS,
   digitrafficClassification,
@@ -26,6 +26,7 @@ import {
   type RoadSnapshotReport,
   reconcileRoadSnapshots,
   snapshotFingerprint,
+  withEnvelope,
 } from "./snapshot.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -998,6 +999,7 @@ function parseDigitrafficInternal(
     };
   }
 
+  if (Buffer.isBuffer(input)) accountFor(input);
   const publicationTime = toRestrictionInstant(payload["dataUpdatedTime"]);
   if (strictMetadata && payload["dataUpdatedTime"] != null && publicationTime === null) {
     return {
@@ -1037,8 +1039,8 @@ export function parseDigitrafficSnapshot(
 
 /**
  * Parse a Digitraffic (Fintraffic) traffic-message Simple GeoJSON feed and
- * return an array of RoadEvent observations. Invalid input yields an empty
- * array; per-feature problems are logged, and the features left out for them
+ * return an array of RoadEvent observations. Throws on a body without its
+ * features; per-feature problems are logged, and the features left out for them
  * are counted as malformed.
  *
  * Records are reconciled by their own `situationId`, not by proximity: two
@@ -1049,7 +1051,7 @@ export function parseDigitraffic(
   geojson: string | Buffer | object,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const report = parseDigitrafficInternal(geojson, src, {}, false);
+  const report = withEnvelope(parseDigitrafficInternal(geojson, src, {}, false));
   // A feature without a usable identity or version is left out here; the
   // reporting entry point refuses the whole snapshot for it instead.
   recordSkipped(src.id, "malformed", report.inputCount - report.records.length);

@@ -9,7 +9,7 @@ import {
   plausibleSpeed,
   unreadStatus,
 } from "./flow-reading.js";
-import { jsonValue, num } from "./reader-fields.js";
+import { num, parseJson } from "./reader-fields.js";
 import type { SourceDescriptor } from "./types.js";
 
 /** The geometry types {@link toFlowGeometry} reads a position from. */
@@ -74,7 +74,7 @@ export function parseGeojsonFlow(
   const mapping = src.flowMap;
   if (!mapping) return { readings: [], failed: true };
 
-  const payload = jsonValue(input);
+  const payload = parseJson(input);
   const features = (payload as { features?: unknown })?.features;
   // A hard failure (error page, wrong shape) has no features array at all; a
   // well-formed FeatureCollection with zero features is a legitimate empty cycle.

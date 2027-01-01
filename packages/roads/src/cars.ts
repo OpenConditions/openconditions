@@ -1,5 +1,5 @@
 import { coreLog, type GeoJsonGeometry, scheduleTimezoneForGeometry } from "@openconditions/core";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
 import {
   CARS_SITUATIONS,
   carsClassification,
@@ -15,6 +15,7 @@ import {
   type RoadSnapshotReport,
   reconcileRoadSnapshots,
   snapshotFingerprint,
+  withEnvelope,
 } from "./snapshot.js";
 import positiveDirections from "./snapshots/nysdot-positive-directions.json" with { type: "json" };
 import type { SourceDescriptor } from "./types.js";
@@ -473,6 +474,7 @@ export function parseCarsSnapshot(
       errors: [{ code: "invalid_envelope", id: null, sourcePath: "$" }],
     };
   }
+  accountFor(input);
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
   data.forEach((raw, index) => {
@@ -499,7 +501,7 @@ export function parseCarsSnapshot(
  * malformed; a complete snapshot refuses the whole response for it instead.
  */
 export function parseCars(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  const report = parseCarsSnapshot(input, src);
+  const report = withEnvelope(parseCarsSnapshot(input, src));
   for (const error of report.errors) {
     coreLog.warn(`[cars] ${src.id}: ${error.code} at ${error.sourcePath}`);
   }

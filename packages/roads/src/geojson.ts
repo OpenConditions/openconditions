@@ -294,9 +294,7 @@ function defaultHeadline(type: RoadEventType): string {
 }
 
 export function parseGeoJson(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  const text = typeof input === "string" ? input : input.toString("utf8");
-  const collection = readFeatureCollection(text);
-  if (!collection) return [];
+  const collection = readFeatureCollection(input);
   return featuresToRoadEvents(collection.features as Feature[], collection.crs, src, "geojson");
 }
 

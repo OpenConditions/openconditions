@@ -103,10 +103,10 @@ describe("parseOhgoEvents — incidents", () => {
 });
 
 describe("parseOhgoEvents — malformed input", () => {
-  it("returns [] for unparseable JSON, a missing envelope or a non-array payload", () => {
-    expect(parseOhgoEvents("not json", SRC)).toEqual([]);
-    expect(parseOhgoEvents(JSON.stringify({ nothing: true }), SRC)).toEqual([]);
-    expect(parseOhgoEvents(JSON.stringify({ Results: "nope" }), SRC)).toEqual([]);
-    expect(parseOhgoEvents(JSON.stringify([]), SRC)).toEqual([]);
+  it("refuses unparseable JSON and a missing envelope, and reads an empty one", () => {
+    for (const body of ["not json", '{"nothing":true}', '{"Results":"nope"}', "[]"])
+      expect(() => parseOhgoEvents(body, SRC), body).toThrow("the OHGO answer");
+    expect(parseOhgoEvents('{"Results":[]}', SRC)).toEqual([]);
+    expect(parseOhgoEvents('{"results":[]}', SRC)).toEqual([]);
   });
 });

@@ -1193,15 +1193,16 @@ describe("parseWzdx — skipped records and unread values, by reason", () => {
     });
   });
 
-  it("counts every feature of a feed in a version it does not read", () => {
+  it("refuses a feed in a version it does not read", () => {
     const features = [feature(core()), feature(core(), LINE, "g")];
     for (const header of [
       { road_event_feed_info: { version: "2.0" } },
       { road_event_feed_info: { version: "1.0" } },
       { feed_info: { version: "5.0" } },
     ]) {
-      expect(parse({ type: "FeatureCollection", ...header, features })).toEqual([]);
-      expect(drainSkipped(SRC.id)).toEqual({ unsupported_version: 2 });
+      expect(() => parse({ type: "FeatureCollection", ...header, features })).toThrow(
+        /WZDx version \d\.0 is not read/,
+      );
     }
   });
 

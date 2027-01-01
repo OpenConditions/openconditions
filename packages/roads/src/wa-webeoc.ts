@@ -1,4 +1,4 @@
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
 import { boundRestrictionIssue, registeredClassification } from "@openconditions/model-roads";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent } from "./model.js";
@@ -65,6 +65,7 @@ export function parseWaWebeocSnapshot(
   ) {
     throw new Error("wa-webeoc: incompatible response CRS");
   }
+  accountFor(input);
   const report: RoadSnapshotReport = { inputCount: doc.features.length, records: [], errors: [] };
   // This is retrieval time only; never a source publication/occurrence instant.
   const now = new Date().toISOString();

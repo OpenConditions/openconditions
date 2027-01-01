@@ -118,7 +118,9 @@ it("uses configured district despite missing wire district; rejects missing conf
   row.cms.location.district = "Not Reported";
   expect(parse([row]).features).toHaveLength(1);
   expect(() => parse([row], { ...feed, caltransDistrict: undefined })).toThrow(/district/);
-  expect(() => parseCaltransCms(feed, { main: [Buffer.from("{}")] }, ctx)).toThrow(/array/);
+  expect(() => parseCaltransCms(feed, { main: [Buffer.from("{}")] }, ctx)).toThrow(
+    /no list at data/,
+  );
 });
 it("retains distinct D03/D11 duplicates and drops placeholders/implausible positions without snapshot authority", () => {
   for (const [district, count] of [

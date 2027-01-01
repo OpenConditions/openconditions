@@ -57,9 +57,13 @@ describe("parseGddkia", () => {
     expect(works[0]!.type).toBe("roadworks");
   });
 
-  it("skips records without coordinates and tolerates non-XML", () => {
+  it("skips records without coordinates, and refuses a body without its list", () => {
     expect(parseGddkia("<utrudnienia><utr><typ>U</typ></utr></utrudnienia>", SRC)).toEqual([]);
-    expect(parseGddkia("", SRC)).toEqual([]);
+    for (const empty of ["<utrudnienia/>", '<utrudnienia gen="2026-06-22T12:00:00"></utrudnienia>'])
+      expect(parseGddkia(empty, SRC), empty).toEqual([]);
+    expect(() => parseGddkia("", SRC)).toThrow("Invalid XML");
+    expect(() => parseGddkia("<utrudnienia><utr><typ>U</typ>", SRC)).toThrow("Invalid XML");
+    expect(() => parseGddkia("<error>down</error>", SRC)).toThrow("no list of obstructions");
   });
 });
 

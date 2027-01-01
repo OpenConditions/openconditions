@@ -167,6 +167,16 @@ function validateRecord(record: RoadSnapshotRecord): void {
   }
 }
 
+/** The errors of a body that is no list of records at all, beside those of one record. */
+const ENVELOPE_ERRORS = new Set(["invalid_json", "invalid_envelope", "missing_records_path"]);
+
+/** A report whose body held a list of records. Throws on any other, which lists nothing either. */
+export function withEnvelope(report: RoadSnapshotReport): RoadSnapshotReport {
+  const error = report.errors.find(({ code }) => ENVELOPE_ERRORS.has(code));
+  if (error) throw new Error(`snapshot parse error ${error.code} at ${error.sourcePath}`);
+  return report;
+}
+
 /**
  * Reconcile every partition of one source into a single accounted snapshot.
  *

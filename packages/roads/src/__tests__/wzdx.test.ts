@@ -39,15 +39,16 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
     expect(events.every((ev) => ev.domain === "roads")).toBe(true);
   });
 
-  it("returns [] without throwing when a feed returns HTML instead of JSON", () => {
-    expect(parseWzdx("<!DOCTYPE html><html><body>Forbidden</body></html>", WZDX_SOURCE)).toEqual(
-      [],
-    );
-    expect(parseWzdx("  \n  <html></html>", WZDX_SOURCE)).toEqual([]);
+  it.each([
+    ["an HTML page", "<!DOCTYPE html><html><body>Forbidden</body></html>"],
+    ["malformed JSON", "{not json"],
+    ["an object without features", '{"message":"Forbidden"}'],
+  ])("refuses %s, which is no feed without work zones", (_, body) => {
+    expect(() => parseWzdx(body, WZDX_SOURCE)).toThrow("the WZDx feed");
   });
 
-  it("returns [] without throwing on malformed JSON", () => {
-    expect(parseWzdx("{not json", WZDX_SOURCE)).toEqual([]);
+  it("reads a feed without work zones", () => {
+    expect(parseWzdx('{"type":"FeatureCollection","features":[]}', WZDX_SOURCE)).toEqual([]);
   });
 
   it("maps work-zone features to type:'roadworks' with isPlanned:true", () => {
@@ -224,10 +225,6 @@ describe("parseWzdx — WZDx v4.2 fixture", () => {
 
   it("never throws on empty features array", () => {
     expect(parseWzdx({ type: "FeatureCollection", features: [] }, WZDX_SOURCE)).toEqual([]);
-  });
-
-  it("never throws on invalid JSON string", () => {
-    expect(parseWzdx("not-valid-json", WZDX_SOURCE)).toEqual([]);
   });
 
   it.each([

@@ -1,6 +1,6 @@
 import { scheduleTimezoneForGeometry } from "@openconditions/core";
 import { isXmlObject } from "@openconditions/datex2";
-import { recordSkipped } from "@openconditions/ingest-framework/importer";
+import { accountFor, recordSkipped } from "@openconditions/ingest-framework/importer";
 import type { DirectionRef, Issue, Schedule } from "@openconditions/model";
 import { cifsClassification, isCifsType, isValidCifsPair } from "@openconditions/model-roads";
 import {
@@ -46,6 +46,7 @@ export function parseCifsSnapshot(
   src: SourceDescriptor,
 ): RoadSnapshotReport {
   const { format, incidents } = extractRawIncidents(input);
+  accountFor(input);
   const report: RoadSnapshotReport = { inputCount: incidents.length, records: [], errors: [] };
   const now = new Date().toISOString();
 

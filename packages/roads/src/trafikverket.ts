@@ -1,11 +1,12 @@
 import { toIsoTimestamp, validityBound } from "@openconditions/core";
+import { listAt } from "@openconditions/ingest-framework/importer";
 import { TRAFIKVERKET_SITUATIONS, trafikverketClassification } from "@openconditions/model-roads";
 import type { Geometry, Position } from "geojson";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { jsonValue } from "./reader-fields.js";
+import { answerOf } from "./reader-fields.js";
 import { coarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -214,9 +215,11 @@ export function parseTrafikverket(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const data = jsonValue(input);
-  const results = (data as { RESPONSE?: { RESULT?: unknown[] } })?.RESPONSE?.RESULT;
-  if (!Array.isArray(results)) return [];
+  const what = "the object API answer";
+  // A query the API refuses has an ERROR where its Situation list would be.
+  const results = answerOf(input, what, (doc) =>
+    listAt(doc, what, "RESPONSE.RESULT").map((result) => listAt(result, what, "Situation")),
+  ) as Situation[][];
 
   const excluded = new Set((src.excludeMessageTypes ?? []).map((t) => t.trim().toLowerCase()));
   const fetchedAt = new Date().toISOString();
@@ -224,10 +227,8 @@ export function parseTrafikverket(
   let skippedNoGeometry = 0;
   let malformed = 0;
   let unknownValues = 0;
-  for (const result of results) {
-    const situations = (result as { Situation?: unknown[] })?.Situation;
-    if (!Array.isArray(situations)) continue;
-    for (const sit of situations as Situation[]) {
+  for (const situations of results) {
+    for (const sit of situations) {
       // Only a query with includedeletedobjects returns these; a withdrawn situation is no event.
       if (sit?.Deleted === true) continue;
       const deviations = sit?.Deviation;

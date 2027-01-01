@@ -4,6 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { COMPASS_POINTS, observationId, sourceRecordId } from "@openconditions/model";
@@ -97,9 +98,7 @@ export function parseCarsSigns(
   const out = emptyParseOutput();
   const fetched = Date.parse(ctx.fetchedAt);
   for (const body of payloads["main"] ?? []) {
-    const doc: unknown = JSON.parse(body.toString("utf8"));
-    if (!Array.isArray(doc)) throw new Error("the sign list is not an array");
-    for (const raw of doc as CarsSign[]) {
+    for (const raw of readList(body, "the sign list") as CarsSign[]) {
       if (raw === null || typeof raw !== "object") {
         recordSkipped(feed.id, "malformed");
         continue;

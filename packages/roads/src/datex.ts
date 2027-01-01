@@ -10,7 +10,11 @@ import {
   recId,
   xmlNodeToArray,
 } from "@openconditions/datex2";
-import { recordSkipped, reprojectorFor } from "@openconditions/ingest-framework/importer";
+import {
+  accountFor,
+  recordSkipped,
+  reprojectorFor,
+} from "@openconditions/ingest-framework/importer";
 import {
   datexClassification,
   datexDiscriminator,
@@ -124,23 +128,18 @@ function parseDatexInternal(
   const records: RoadSnapshotRecord[] = [];
   const errors: RoadSnapshotReport["errors"] = [];
 
-  if (sourceRecords === undefined) {
-    if (strictMetadata) errors.push({ code: "invalid_envelope", id: null, sourcePath: "$" });
-    return { withGeom, unresolved, records, errors, inputCount: 0 };
-  }
+  if (sourceRecords === undefined) throw new Error("the document holds no SituationPublication");
 
   // A DATEX version this parser was not written against (v1, or a future
-  // major) shares element names with v2 and v3 but not their meaning. Its
-  // records are counted, not read; a complete snapshot of one is refused
-  // rather than read as the publisher withdrawing everything.
+  // major) shares element names with v2 and v3 but not their meaning. It is
+  // refused rather than read as the publisher withdrawing everything.
   const modelVersion = datexModelVersion(input);
   if (modelVersion !== undefined && !READ_MODEL_VERSIONS.has(modelVersion)) {
-    recordSkipped(src.id, "unsupported_version", sourceRecords.length);
-    if (strictMetadata) {
-      errors.push({ code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" });
-    }
+    if (!strictMetadata) throw new Error(`DATEX II ${modelVersion} is not read`);
+    errors.push({ code: "unsupported_version", id: null, sourcePath: "modelBaseVersion" });
     return { withGeom, unresolved, records, errors, inputCount: sourceRecords.length };
   }
+  accountFor(input);
 
   const geometryStats = createGeometryStats();
 

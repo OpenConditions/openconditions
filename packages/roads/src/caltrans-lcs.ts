@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -334,6 +335,7 @@ export function parseCaltransLcs(
   const doc = JSON.parse(body.toString());
   if (!Array.isArray(doc?.data) || doc.error)
     throw new Error("caltrans-lcs: invalid district envelope");
+  accountFor(body);
   const out = emptyParseOutput();
   // No timestamp on an empty array: let the previous generation expire.
   out.situationsComplete = doc.data.length > 0 && feed.snapshot?.completeness === "complete";

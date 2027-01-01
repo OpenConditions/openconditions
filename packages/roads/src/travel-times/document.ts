@@ -1,7 +1,8 @@
-import type {
-  DocumentReader,
-  ParseContext,
-  SlotReader,
+import {
+  accountFor,
+  type DocumentReader,
+  type ParseContext,
+  type SlotReader,
 } from "@openconditions/ingest-framework/importer";
 import type { RoadReaderFeed } from "../feed-schema.js";
 import { feedToSourceDescriptor } from "../feeds.js";
@@ -35,5 +36,7 @@ export const parseTravelTimes: NonNullable<SlotReader<RoadReaderFeed>["full"]> =
   }
   const reader = travelTimeDocument(feed, ctx);
   reader.write(document);
-  return reader.close();
+  const output = reader.close();
+  accountFor(document);
+  return output;
 };

@@ -128,9 +128,10 @@ describe("parseVicDisruptions — unplanned v2", () => {
 });
 
 describe("parseVicDisruptions — malformed input", () => {
-  it("returns [] for unparseable JSON or an unrecognised envelope", () => {
-    expect(parseVicDisruptions("not json", PLANNED)).toEqual([]);
-    expect(parseVicDisruptions(JSON.stringify({ nothing: true }), PLANNED)).toEqual([]);
-    expect(parseVicDisruptions(JSON.stringify([]), PLANNED)).toEqual([]);
+  it("refuses unparseable JSON and an unrecognised envelope, and reads an empty one", () => {
+    for (const body of ["not json", '{"nothing":true}', "[]"])
+      expect(() => parseVicDisruptions(body, PLANNED), body).toThrow("the disruption list");
+    expect(parseVicDisruptions('{"disruptions":[]}', PLANNED)).toEqual([]);
+    expect(parseVicDisruptions('{"features":[]}', PLANNED)).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { observationId } from "@openconditions/model";
@@ -50,8 +51,7 @@ export function parseCaltransCms(
   const body = bodies[0];
   if (bodies.length !== 1 || !body)
     throw new Error("caltrans-cms requires exactly one district payload");
-  const doc = obj(JSON.parse(body.toString("utf8")));
-  if (!Array.isArray(doc["data"])) throw new Error("caltrans-cms data must be an array");
+  const signs = readList(body, "the caltrans-cms answer", "data");
   const out = emptyParseOutput();
   out.featuresComplete = feed.caltransSnapshotQualified === true;
   const seen = new Set<string>();
@@ -64,7 +64,7 @@ export function parseCaltransCms(
       ),
     ).toISOString(),
   };
-  for (const row of doc["data"]) {
+  for (const row of signs) {
     const raw = obj(obj(row)["cms"]),
       loc = obj(raw["location"]),
       message = obj(raw["message"]);

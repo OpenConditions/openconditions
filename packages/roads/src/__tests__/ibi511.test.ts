@@ -97,10 +97,11 @@ describe("parseIbi511", () => {
     expect(out[0]!.dataUpdatedAt).toBe(new Date(1757532060 * 1000).toISOString());
   });
 
-  it("skips events without usable geometry and tolerates malformed input", () => {
+  it("skips events without usable geometry, and refuses an answer that is no list", () => {
     expect(parseIbi511([{ ID: 9, EventType: "closures" }], SRC)).toEqual([]);
-    expect(parseIbi511("not json", SRC)).toEqual([]);
-    expect(parseIbi511(JSON.stringify({ not: "an array" }), SRC)).toEqual([]);
+    expect(parseIbi511("[]", SRC)).toEqual([]);
+    for (const answer of ["not json", '{"not":"an array"}'])
+      expect(() => parseIbi511(answer, SRC), answer).toThrow("the event list");
   });
 });
 
@@ -245,12 +246,13 @@ describe("parseIbi511Conditions", () => {
     expect(out).toEqual([]);
   });
 
-  it("skips records with no usable geometry and tolerates malformed input", () => {
+  it("skips records with no usable geometry, and refuses an answer that is no list", () => {
     expect(parseIbi511Conditions([{ RoadwayName: "9", Condition: ["Icy"] }], ON)).toEqual([]);
     expect(
       parseIbi511Conditions([{ RoadwayName: "9", Condition: ["Icy"], Polyline: null }], ON),
     ).toEqual([]);
-    expect(parseIbi511Conditions("not json", ON)).toEqual([]);
-    expect(parseIbi511Conditions(JSON.stringify({ not: "an array" }), ON)).toEqual([]);
+    expect(parseIbi511Conditions("[]", ON)).toEqual([]);
+    for (const answer of ["not json", '{"not":"an array"}'])
+      expect(() => parseIbi511Conditions(answer, ON), answer).toThrow("the condition list");
   });
 });

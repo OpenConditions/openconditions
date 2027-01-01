@@ -83,7 +83,5 @@ describe("Alert-C edition checks", () => {
 });
 
 it.each(["autobahn", "open511"])("refuses a null %s poll explicitly", (format) => {
-  expect(() => parseEvents(roadFeed({ format }), [Buffer.from("null")])).toThrow(
-    "null JSON document",
-  );
+  expect(() => parseEvents(roadFeed({ format }), [Buffer.from("null")])).toThrow(/answer/);
 });

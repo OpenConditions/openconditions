@@ -1,6 +1,10 @@
 import type { Confidence, GeoJsonGeometry } from "@openconditions/core";
 import { coreLog, deriveSeverity } from "@openconditions/core";
-import { type RecordSkipReason, recordSkipped } from "@openconditions/ingest-framework/importer";
+import {
+  listAt,
+  type RecordSkipReason,
+  recordSkipped,
+} from "@openconditions/ingest-framework/importer";
 import {
   toRestrictionInstant,
   WZDX,
@@ -19,6 +23,7 @@ import {
   type RoadRef,
   type SituationHints,
 } from "./model.js";
+import { answerOf } from "./reader-fields.js";
 import { coarseOf, coarseType } from "./situation/classes.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -784,42 +789,22 @@ function unreadVersion(feed: WzdxFeed): string | undefined {
  * FeatureCollection) and return an array of RoadEvent observations. Severity
  * is always derived from vehicle_impact and lane data.
  *
- * What is left out is counted per source: a feed in a version the parser does
- * not read (`unsupported_version`), a feature with no valid geometry
+ * Throws on a feed without features, or with features in a version the parser
+ * does not read. What is left out is counted per source: a feature with no valid geometry
  * (`no_geometry`), one without the required `event_type` or that cannot be
  * read (`malformed`), and one whose `event_type` is not a WZDx road event type
  * (`unknown_type`). An enumerated value outside the standard is left out of
  * the event that carries it and counted as `unknown_value`.
  */
 export function parseWzdx(geojson: string | Buffer | object, src: SourceDescriptor): RoadEvent[] {
-  let feed: WzdxFeed;
-  try {
-    const str = Buffer.isBuffer(geojson) ? geojson.toString("utf8") : geojson;
-    if (typeof str === "string") {
-      // A feed that returns an HTML block/login/error page with a 2xx isn't JSON;
-      // skip cleanly instead of letting JSON.parse throw a noisy SyntaxError.
-      if (str.trimStart().startsWith("<")) {
-        coreLog.warn(`[wzdx] ${src.id}: feed returned HTML, not JSON; skipping`);
-        return [];
-      }
-      feed = JSON.parse(str) as WzdxFeed;
-    } else {
-      feed = str as WzdxFeed;
-    }
-  } catch (err) {
-    coreLog.warn(`[wzdx] ${src.id}: failed to parse JSON input:`, err);
-    return [];
-  }
-
-  const features = feed?.features;
-  if (!Array.isArray(features) || features.length === 0) return [];
-
+  const feed = answerOf(geojson, "the WZDx feed", (doc) => {
+    listAt(doc, "the WZDx feed", "features");
+    return doc as WzdxFeed & { features: NonNullable<WzdxFeed["features"]> };
+  });
+  const { features } = feed;
+  if (features.length === 0) return [];
   const version = unreadVersion(feed);
-  if (version !== undefined) {
-    coreLog.warn(`[wzdx] ${src.id}: WZDx version ${version} is not read; skipping the feed`);
-    recordSkipped(src.id, "unsupported_version", features.length);
-    return [];
-  }
+  if (version !== undefined) throw new Error(`WZDx version ${version} is not read`);
 
   const out: RoadEvent[] = [];
   const skipped: Partial<Record<RecordSkipReason, number>> = {};

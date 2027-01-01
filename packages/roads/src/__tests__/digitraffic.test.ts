@@ -142,12 +142,9 @@ describe("parseDigitraffic — fixture", () => {
     ).toEqual([]);
   });
 
-  it("returns no events for an invalid JSON string", () => {
-    expect(parseDigitraffic("not-valid-json", DIGITRAFFIC_SOURCE)).toEqual([]);
-  });
-
-  it("returns no events for a missing features key", () => {
-    expect(parseDigitraffic({ type: "FeatureCollection" }, DIGITRAFFIC_SOURCE)).toEqual([]);
+  it("refuses an invalid JSON string and a missing features key", () => {
+    for (const body of ["not-valid-json", { type: "FeatureCollection" }])
+      expect(() => parseDigitraffic(body, DIGITRAFFIC_SOURCE)).toThrow("snapshot parse error");
   });
 });
 

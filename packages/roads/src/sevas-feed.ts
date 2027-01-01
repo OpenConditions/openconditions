@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -24,6 +25,7 @@ export function parseSevasFeed(
   if (input?.length !== 1 || !doc) throw new Error("sevas: expected one complete source document");
   const source = feedToSourceDescriptor(feed, new Date(ctx.fetchedAt));
   const snapshot = reconcileRoadSnapshots([parseSevasSnapshot(doc, source)]);
+  accountFor(doc);
   const members = new Map<string, string[]>();
   const output = emptyParseOutput();
   output.situations = situationDrafts(snapshot.observations, {

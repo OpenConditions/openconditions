@@ -4,7 +4,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { jsonValue } from "./reader-fields.js";
+import { recordsOf } from "./reader-fields.js";
 import type { CoarseType } from "./situation/classes.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -141,8 +141,7 @@ function typeOf(ev: IbiEvent): CoarseType {
 }
 
 export function parseIbi511(input: string | Buffer | unknown, src: SourceDescriptor): RoadEvent[] {
-  const data = jsonValue(input);
-  const events = Array.isArray(data) ? (data as unknown[]) : [];
+  const events = recordsOf(input, "the event list");
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;
   let malformed = 0;
@@ -310,15 +309,14 @@ function conditionGeometry(rec: IbiConditionRecord): RoadEvent["geometry"] | und
 /**
  * Parse an IBI 511 road/winter-conditions payload into RoadEvents. Records whose
  * conditions are all nominal are left out; those that carry no usable
- * geometry are counted as such, and those that are no object as malformed. A
- * malformed body yields [].
+ * geometry are counted as such, and those that are no object as malformed.
+ * Throws on a body that is no list.
  */
 export function parseIbi511Conditions(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const data = jsonValue(input);
-  const records = Array.isArray(data) ? (data as unknown[]) : [];
+  const records = recordsOf(input, "the condition list");
   const now = new Date().toISOString();
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;

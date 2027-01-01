@@ -51,9 +51,10 @@ describe("parseLtaIncidents", () => {
     expect(a[0]!.id.startsWith("sg-lta-events:")).toBe(true);
   });
 
-  it("skips records without coordinates and tolerates malformed input", () => {
+  it("skips records without coordinates, and refuses an answer without its list", () => {
     expect(parseLtaIncidents(body([{ Type: "Accident", Message: "no coords" }]), SRC)).toEqual([]);
-    expect(parseLtaIncidents("not json", SRC)).toEqual([]);
-    expect(parseLtaIncidents(JSON.stringify({ value: "nope" }), SRC)).toEqual([]);
+    expect(parseLtaIncidents(body([]), SRC)).toEqual([]);
+    for (const answer of ["not json", '{"value":"nope"}'])
+      expect(() => parseLtaIncidents(answer, SRC), answer).toThrow("the incident list");
   });
 });

@@ -5,6 +5,7 @@ import {
   getXmlChildText,
   parseXmlDocument,
 } from "@openconditions/datex2";
+import { accountFor } from "@openconditions/ingest-framework/importer";
 import { gddkiaClassification } from "@openconditions/model-roads";
 import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
@@ -53,17 +54,14 @@ function kilometre(value: string | undefined): number | undefined {
 }
 
 export function parseGddkia(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  let doc: ReturnType<typeof parseXmlDocument>;
-  try {
-    doc = parseXmlDocument(input, {
-      ignoreAttributes: true,
-      isArray: (n: string) => n === "utr",
-    });
-  } catch {
-    return [];
-  }
+  const doc = parseXmlDocument(input, {
+    ignoreAttributes: true,
+    isArray: (n: string) => n === "utr",
+  });
+  // The root of a list of nothing reads as an empty text.
+  if (!Object.hasOwn(doc, "utrudnienia")) throw new Error("gddkia: no list of obstructions");
+  accountFor(input);
   const root = getXmlChild(doc, "utrudnienia");
-  if (!root) return [];
 
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;

@@ -6,7 +6,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { parseJson, str } from "./reader-fields.js";
+import { answerOf, str } from "./reader-fields.js";
 import { entryOf, usableGeometry } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
 
@@ -311,23 +311,18 @@ function parseUnplanned(features: unknown[], src: SourceDescriptor, now: string)
  * usable geometry are left out and counted as such; records that are no
  * object or have no id as malformed. An event type or subtype the crosswalk
  * does not know, and a recurrence in values the model cannot hold, is counted
- * as an unknown value. A malformed body yields [].
+ * as an unknown value. Throws on a body that is neither dataset.
  *
  * The planned dataset paginates by `nextPageDetails.nextPageToken`, which the
  * fetch layer's offset pagination cannot express. A response that reports more
  * records makes the poll partial (`statedMore`).
  */
 export function parseVicDisruptions(input: string | Buffer, src: SourceDescriptor): RoadEvent[] {
-  const payload = parseJson(input);
-  const body = obj(payload);
-  if (!body) return [];
   const now = new Date().toISOString();
-
-  if (Array.isArray(body.disruptions)) {
-    return dedupeRoadEvents(parsePlanned(body.disruptions, src, now));
-  }
-  if (Array.isArray(body.features)) {
-    return dedupeRoadEvents(parseUnplanned(body.features, src, now));
-  }
-  return [];
+  const events = answerOf(input, "the disruption list", (payload) => {
+    const { disruptions, features } = obj(payload) ?? {};
+    if (Array.isArray(disruptions)) return parsePlanned(disruptions, src, now);
+    return Array.isArray(features) ? parseUnplanned(features, src, now) : undefined;
+  });
+  return dedupeRoadEvents(events);
 }

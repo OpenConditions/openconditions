@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type ParseContext,
   type ParseOutput,
@@ -42,6 +43,7 @@ export function flows(parse: FlowParser): NonNullable<SlotReader<RoadReaderFeed>
       if (failed) {
         throw new Error(`flow parser reported a hard parse failure for source ${feed.id}`);
       }
+      accountFor(payload);
       const flow = flowOutput(readings, { source, format: feed.format, ctx });
       out.features.push(...flow.features);
       out.observations.push(...flow.observations);

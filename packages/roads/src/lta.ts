@@ -3,7 +3,7 @@ import { dedupeRoadEvents } from "./dedupe.js";
 import { recordEventSkips } from "./event-skips.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { RoadEvent, RoadEventType } from "./model.js";
-import { jsonValue } from "./reader-fields.js";
+import { recordsOf } from "./reader-fields.js";
 import { coarseType } from "./situation/classes.js";
 import { entryOf } from "./situation/location.js";
 import type { SourceDescriptor } from "./types.js";
@@ -53,9 +53,7 @@ export function parseLtaIncidents(
   input: string | Buffer | unknown,
   src: SourceDescriptor,
 ): RoadEvent[] {
-  const data = jsonValue(input);
-  const value = (data as { value?: unknown })?.value;
-  const incidents = Array.isArray(value) ? (value as unknown[]) : [];
+  const incidents = recordsOf(input, "the incident list", "value");
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;
   let malformed = 0;

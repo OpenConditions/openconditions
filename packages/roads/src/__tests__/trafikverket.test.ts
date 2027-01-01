@@ -66,12 +66,15 @@ describe("parseTrafikverket", () => {
     expect(out[0]!.sourceFormat).toBe("trafikverket");
   });
 
-  it("skips deviations without geometry and tolerates malformed input", () => {
+  it("skips deviations without geometry, and refuses an answer without its situations", () => {
     expect(
       parseTrafikverket(body([{ Deviation: [{ Id: "x", MessageType: "Olycka" }] }]), SRC),
     ).toEqual([]);
-    expect(parseTrafikverket("not json", SRC)).toEqual([]);
-    expect(parseTrafikverket(JSON.stringify({ RESPONSE: {} }), SRC)).toEqual([]);
+    expect(parseTrafikverket(body([]), SRC)).toEqual([]);
+    const error = { ERROR: { SOURCE: "Request", MESSAGE: "Invalid authentication" } };
+    for (const answer of [{ RESPONSE: {} }, { RESPONSE: { RESULT: [error] } }])
+      expect(() => parseTrafikverket(JSON.stringify(answer), SRC)).toThrow("holds no list");
+    expect(() => parseTrafikverket("not json", SRC)).toThrow("is not JSON");
   });
 
   describe("geometry", () => {

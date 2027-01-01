@@ -193,8 +193,9 @@ describe("parseOpen511 — DriveBC fixture", () => {
     expect(parseOpen511({ events: [] }, DRIVEBC_SOURCE)).toEqual([]);
   });
 
-  it("never throws on completely missing events field", () => {
-    expect(() => parseOpen511({}, DRIVEBC_SOURCE)).not.toThrow();
+  it("refuses an answer without its events, and reads one of none", () => {
+    expect(() => parseOpen511({}, DRIVEBC_SOURCE)).toThrow("no list at events");
+    expect(parseOpen511({ events: [] }, DRIVEBC_SOURCE)).toEqual([]);
   });
 });
 

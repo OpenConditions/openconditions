@@ -6,6 +6,7 @@ import { AUTOBAHN_SITUATIONS, autobahnClassification } from "@openconditions/mod
 import { dedupeRoadEvents } from "./dedupe.js";
 import { feedOrigin } from "./feed-origin.js";
 import type { LaneStatus, Restriction, RoadEvent, RoadEventType, RoadRef } from "./model.js";
+import { answerOf } from "./reader-fields.js";
 import { buildLocalSchedule, type LocalSchedule, withTimezone } from "./schedule.js";
 import { coarseType } from "./situation/classes.js";
 import { usableGeometry } from "./situation/location.js";
@@ -429,21 +430,13 @@ export function parseAutobahn(
   src: SourceDescriptor,
   service?: "warning" | "closure" | "roadworks",
 ): RoadEvent[] {
-  let payload: AutobahnPayload;
-  try {
-    const str = Buffer.isBuffer(json) ? json.toString("utf8") : json;
-    payload = (typeof str === "string" ? JSON.parse(str) : str) as AutobahnPayload;
-  } catch (err) {
-    coreLog.warn("[autobahn] failed to parse JSON input:", err);
-    return [];
-  }
-
-  if (payload === null) throw new Error("[autobahn] null JSON document");
-  const resolvedService = service ?? detectService(payload);
-  if (!resolvedService) return [];
-
-  const items = payload[resolvedService];
-  if (!Array.isArray(items) || items.length === 0) return [];
+  // An answer names its service by the list it holds; one without any is none.
+  const [resolvedService, items] = answerOf(json, "the Autobahn answer", (doc) => {
+    const payload = (doc ?? {}) as AutobahnPayload;
+    const named = service ?? detectService(payload);
+    const list = named && payload[named];
+    return Array.isArray(list) ? ([named, list] as const) : undefined;
+  }) as readonly [AutobahnService, AutobahnItem[]];
 
   const out: RoadEvent[] = [];
   let skippedNoGeometry = 0;
