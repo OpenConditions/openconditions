@@ -177,7 +177,7 @@ function declaredRequests(feed: CatalogFeed): Amount {
     0,
   );
   const planned = plannedBy(slotOf(feed), feed);
-  const perPoll = planned?.requests ?? feed.acquisitionLimits?.requests;
+  const perPoll = planned || feed.acquisitionLimits ? trialLimits(feed).requests : undefined;
   if (perPoll !== undefined) return { low, high: perPoll * pollsPerDay(feed), basis: "declared" };
   // Pages, items, links and values of a field are only counted by asking.
   const open =
@@ -188,7 +188,7 @@ function declaredRequests(feed: CatalogFeed): Amount {
 
 function declaredDownload(feed: CatalogFeed): Amount {
   const perPoll =
-    plannedBy(slotOf(feed), feed)?.totalBytes ?? feed.acquisitionLimits?.bytes ?? undefined;
+    plannedBy(slotOf(feed), feed) || feed.acquisitionLimits ? trialLimits(feed).bytes : undefined;
   return perPoll === undefined
     ? UNKNOWN
     : { low: 0, high: perPoll * pollsPerDay(feed), basis: "declared" };

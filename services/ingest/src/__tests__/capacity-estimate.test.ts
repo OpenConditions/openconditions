@@ -9,6 +9,7 @@ import {
   uncertainCosts,
 } from "../capacity/estimate.js";
 import type { FeedMeasured, InstanceMeasured } from "../capacity/measured.js";
+import { trialLimits } from "../capacity/sizing.js";
 import { laneLayout } from "../importers/lanes.js";
 import { capacityLines } from "../ops/capacity-text.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
@@ -211,4 +212,25 @@ describe("a whole selection", () => {
     expect(text).toContain("downloads in a day cannot be told to stay within the limit");
     expect(text).toContain("small readers");
   });
+});
+
+it("uses the reviewed multipart and generation envelopes, intersecting tighter feed caps", () => {
+  expect(trialLimits(repoFeed("de-dwd-cdc-weather"))).toEqual({
+    requests: 3000,
+    bytes: 16777216,
+    deadlineSec: 1200,
+  });
+  expect(trialLimits(repoFeed("nz-geonet-quakes"))).toEqual({
+    requests: 1800,
+    bytes: 32000000,
+    deadlineSec: 300,
+  });
+  const feed = repoFeed("it-agid-pun-charging");
+  const acquisitionLimits = { requests: 10, bytes: 999999999, deadlineSec: 90 };
+  expect(trialLimits({ ...feed, acquisitionLimits })).toEqual({
+    requests: 10,
+    bytes: 402653184,
+    deadlineSec: 90,
+  });
+  expect(trialLimits(flowFeed())).toEqual({ requests: 512, bytes: 536870912, deadlineSec: 300 });
 });
