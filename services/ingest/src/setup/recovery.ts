@@ -61,9 +61,18 @@ async function holdUncertain(
         requests = excluded.requests, bytes = excluded.bytes`;
   }
   const clearAfterSec = feeds.map((feed) => {
-    const limits = Object.values(feed.endpoints).map(({ timeoutSec = 0 }) => timeoutSec * 1000);
+    const endpoints = Object.values(feed.endpoints);
+    const limits = endpoints.map(({ timeoutSec = 0 }) => timeoutSec * 1000);
     const transportMs = Math.max(timeoutMs, ...limits) + SETTLE_MS;
-    return Math.max(transportMs, usesMirror(feed) ? PUN_BUDGET.windowMs : 0) / 1000;
+    // A cold poll can need every role. No last start survived reliably, even
+    // for a feed without a daily quota. Keep this out of accepted evidence.
+    const intervalSec =
+      feed.accessMode === "on_demand" ? 0 : Math.max(0, ...endpoints.map((e) => e.cadenceSec));
+    return Math.max(
+      intervalSec,
+      transportMs / 1000,
+      usesMirror(feed) ? PUN_BUDGET.windowMs / 1000 : 0,
+    );
   });
   // A cell has its own counter below. Dispatch also checks shared account
   // limits, including on feeds that do not declare a limit themselves.
@@ -193,8 +202,8 @@ export async function resumeInstance(
     );
   }
   const { recovery } = held;
-  const { feeds } = held.installed.catalog;
   const trial = await recoveryTrial(ctx, held, held.installed, {});
+  const { feeds } = trial.ready.selection.catalog;
   const approved = feeds.filter(({ id }) => trial.ready.next.approvals.get(id)?.review != null);
   const release = async (tx: postgres.TransactionSql) => {
     const [current] = await tx<
@@ -387,7 +396,13 @@ export async function recoveryStatus(
   const selection = selectUnder(ctx, "primary", installed, configuration, basis);
   const plan = planAcquisition(selection, stored.approvals, policiesOf(stored));
   const selected = installed.catalog.feeds.filter(({ id }) => configuration.feeds.has(id));
+  const reservations = await ctx.sql<{ source_id: string; until: Date }[]>`
+    SELECT source_id, max(clear_at) AS until FROM conditions.dispatch_reservation
+     WHERE role = 'operator' AND attempt_id = 0 AND clear_at > ${now}
+     GROUP BY source_id`;
+  const reserved = new Map(reservations.map(({ source_id, until }) => [source_id, until]));
   const products = new Map<string, ProductRecovery>();
+  let awaitingPoll = false;
   for (const feed of selected) {
     const product = `${feed.domain}/${feed.product}`;
     const entry = products.get(product) ?? {
@@ -399,13 +414,24 @@ export async function recoveryStatus(
     };
     products.set(product, entry);
     const state = plan.decisions.get(feed.id)?.state;
-    const until = recovery.resumedAt && budgetUntil(feed, recovery.resumedAt, now);
+    const budget = recovery.resumedAt && budgetUntil(feed, recovery.resumedAt, now);
+    const reservation = reserved.get(feed.id);
+    const until = reservation && (!budget || reservation > budget) ? reservation : budget;
+    const missing = plan.unprovided.get(feed.id)?.message;
+    if (
+      state === "approved" &&
+      !missing &&
+      feed.accessMode !== "on_demand" &&
+      !accepted.has(feed.id)
+    ) {
+      awaitingPoll = true;
+    }
     const why =
       state === "review_required"
         ? "its terms or requests are others than the ones approved: review it"
         : state !== "approved"
           ? `it is ${state}`
-          : (plan.unprovided.get(feed.id)?.message ??
+          : (missing ??
             (until && !accepted.has(feed.id)
               ? `what was asked of its publisher before is not known: asked again from ${until.toISOString()}`
               : undefined));
@@ -420,11 +446,7 @@ export async function recoveryStatus(
   }
   const all = [...products.values()].sort((a, b) => (a.product < b.product ? -1 : 1));
   return {
-    state: held
-      ? "held"
-      : all.some(({ state }) => state === "rebuilding")
-        ? "rebuilding"
-        : "complete",
+    state: held ? "held" : awaitingPoll ? "rebuilding" : "complete",
     ...common,
     products: all,
     lost: lostOf(recovery, selected),

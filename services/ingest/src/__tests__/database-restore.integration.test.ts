@@ -134,6 +134,14 @@ describe("a database that was restored from a backup", () => {
       expect.arrayContaining([IRVE, MINETUR]),
     );
     const { recovery } = await restored.operations.status();
+    const [window] = await restored.sql<{ at: Date }[]>`
+      SELECT max(clear_at) AS at FROM conditions.dispatch_reservation WHERE source_id = ${IRVE}`;
+    expect(window!.at.getTime()).toBeGreaterThanOrEqual(
+      Date.parse(recovery!.resumedAt!) + 86_400_000,
+    );
+    expect(
+      recovery!.products.find((p) => p.product === "charging/charging")?.waiting,
+    ).toContainEqual({ id: IRVE, why: expect.stringContaining(window!.at.toISOString()) });
     // Read before the backup is not read since: none of it passes for current.
     expect(recovery).toMatchObject({ state: "rebuilding" });
   }, 60_000);

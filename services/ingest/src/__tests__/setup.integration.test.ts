@@ -629,7 +629,7 @@ describe("a restore", () => {
     expect((await operations.status()).recovery).toMatchObject({ state: "complete" });
   }, 60_000);
 
-  it("leaves a scheduled feed with a quota a day alone until the next day begins", async () => {
+  it("waits out lost endpoint starts even beyond midnight and on an uncapped local schedule", async () => {
     const irve = "feeds/charging/fr.jsonc";
     const limited = CATALOGUE[irve]!.replace(
       '"tier": "aggregator",',
@@ -640,6 +640,7 @@ describe("a restore", () => {
       image: testRelease(3, { files: { ...keyedFiles(), [irve]: limited } }),
     });
     await setUp();
+    await t.apply({ feeds: { [KEYED_FEED]: { cadence: { main: 7200 } } } });
     const { operations, ctx, sql, restore } = await blank();
     await restore(await exported());
     await operations.resume({ ...WHO, ...CONFIRMED });
@@ -648,19 +649,44 @@ describe("a restore", () => {
       .find(({ product }) => product === "charging/charging")!
       .waiting.find(({ id }) => id === IRVE)!.why;
     const said = new Date(why.split("asked again from ")[1]!);
-    expect(said.toISOString()).toMatch(/T00:00:00\.000Z$/);
-    const [until] = await sql<{ id: string; at: Date }[]>`
+    const resumed = new Date(recovery!.resumedAt!);
+    const midnight = new Date(resumed);
+    midnight.setUTCHours(24, 0, 0, 0);
+    expect(said.getTime()).toBeGreaterThanOrEqual(midnight.getTime());
+    expect(said.getTime()).toBeGreaterThanOrEqual(resumed.getTime() + 86_400_000);
+    const [until] = await sql<{ at: Date }[]>`
       SELECT max(clear_at) AS at FROM conditions.dispatch_reservation WHERE source_id = ${IRVE}`;
-    expect(until!.at.getTime()).toBeGreaterThanOrEqual(said.getTime());
-    const feed = (await readRoleView(ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
-    const authority = await testAuthority(sql);
-    const poll = { feed, purpose: "poll" as const, at: new Date().toISOString() };
-    expect(await admitWork(authority, poll)).toMatchObject({ refused: { reason: "outstanding" } });
-    // One without a quota goes on as soon as no earlier request can be under way.
-    const [other] = await sql<{ soon: boolean }[]>`
-      SELECT max(clear_at) < now() + interval '10 minutes' AS soon
+    expect(until!.at).toEqual(said);
+    const [other] = await sql<{ protected: boolean }[]>`
+      SELECT clear_at >= reserved_at + interval '2 hours' AS protected
         FROM conditions.dispatch_reservation WHERE source_id = ${KEYED_FEED}`;
-    expect(other!.soon).toBe(true);
+    expect(other!.protected).toBe(true);
+    const { plan } = await readRoleView(ctx, "primary");
+    const authority = await testAuthority(sql);
+    const poll = (id: string) =>
+      admitWork(authority, {
+        feed: plan.bulk.find((f) => f.id === id)!,
+        purpose: "poll",
+        at: new Date().toISOString(),
+      });
+    const advance = async (id: string, hours: number) => {
+      await sql`UPDATE conditions.dispatch_reservation SET reserved_at=reserved_at-make_interval(hours=>${hours}),
+        clear_at=clear_at-make_interval(hours=>${hours}) WHERE source_id=${id}`;
+    };
+    for (const [id, hours] of [
+      [IRVE, 24],
+      [KEYED_FEED, 2],
+    ] as const) {
+      await advance(id, hours - 1);
+      expect(await poll(id)).toMatchObject({ refused: { reason: "outstanding" } });
+      expect((await qualifications(sql, [id])).size).toBe(0);
+      expect(
+        await sql`SELECT 1 FROM conditions.source_poll_attempt WHERE source=${id}`,
+      ).toHaveLength(0);
+      await advance(id, 1);
+      expect(await poll(id)).toHaveProperty("permit");
+    }
+    expect(await sql`SELECT * FROM conditions.accepted_after_restore()`).toHaveLength(0);
   }, 60_000);
 
   it("keeps the first measured PUN pass for the end of the restored mirror account window", async () => {

@@ -150,7 +150,13 @@ it("comes back held, learns of a denial the export is older than, and reads its 
   expect(live.provider.asked).toHaveLength(asked);
   expect(await recovery()).toMatchObject({
     state: "rebuilding",
-    products: [{ product: "fuel/fuel", state: "rebuilding", rebuilding: [FUEL] }],
+    products: [
+      {
+        product: "fuel/fuel",
+        state: "waiting",
+        waiting: [{ id: FUEL, why: expect.stringContaining("asked again from ") }],
+      },
+    ],
   });
   await live.db.sql`UPDATE conditions.dispatch_reservation
                        SET reserved_at = now() - interval '1 hour', clear_at = now()`;
