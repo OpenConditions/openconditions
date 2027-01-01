@@ -109,6 +109,9 @@ export async function* scanRecords(
     const rows = await sql.unsafe<Rec[]>(
       `SELECT id, record${EVIDENCE[cls]} FROM conditions.${cls} r
         WHERE tombstoned_at IS NULL AND id > $1 AND ${selectionSettled("r")}
+          AND NOT EXISTS (SELECT 1 FROM conditions.source_authority a
+                           WHERE a.source_id = r.source_id
+                             AND (a.origin IS NOT NULL OR a.shown_generation < a.generation))
         ORDER BY id LIMIT $2`,
       [after, pageSize],
     );
@@ -134,6 +137,10 @@ export async function* scanLatestObservations(
              conditions.observation_record(template, reading) AS record
         FROM conditions.observation_latest l
        WHERE l.series_id > ${after}::bigint
+         AND NOT EXISTS (SELECT 1 FROM conditions.source_authority a
+                          WHERE (a.origin IS NOT NULL OR a.shown_generation < a.generation)
+                            AND (a.source_id = l.source_id OR a.source_id = ANY(l.fused_sources)
+                                 OR a.source_id = l.fused_location_source))
          AND NOT EXISTS (SELECT 1 FROM conditions.source s
                           WHERE s.pending_removal IS NOT NULL
                             AND (s.id = l.source_id OR s.id = ANY(l.fused_sources)

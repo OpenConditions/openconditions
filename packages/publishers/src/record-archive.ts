@@ -293,6 +293,9 @@ const BUILT_AT = "openconditions:built_at";
 /** Last withdrawal visible to the original build. Rewrites never advance it. */
 const GENERATION = "openconditions:archive_generation";
 
+/** The publishing choices in force at the original build, independent of later erasures. */
+const AUTHORITY = "openconditions:archive_authority";
+
 const ROW_GROUP_SIZE = 1000;
 
 /** Writes rows already in a class's archive columns, one bounded row group at a time. */
@@ -302,6 +305,7 @@ async function writeArchiveRows(
   builtAt: string | undefined,
   writer: Writer,
   generation?: string,
+  authority?: string,
 ): Promise<void> {
   await parquetWriteRows({
     writer,
@@ -316,6 +320,7 @@ async function writeArchiveRows(
       GEO_METADATA,
       ...(builtAt === undefined ? [] : [{ key: BUILT_AT, value: builtAt }]),
       ...(generation === undefined ? [] : [{ key: GENERATION, value: generation }]),
+      ...(authority === undefined ? [] : [{ key: AUTHORITY, value: authority }]),
     ],
   });
 }
@@ -333,7 +338,7 @@ export async function writeRecordArchive(
   pages: AsyncIterable<readonly ArchivableRecord[]>,
   now: string,
   writer: Writer,
-  opts: ArchiveOptions & { generation?: string } = {},
+  opts: ArchiveOptions & { generation?: string; authority?: string } = {},
 ): Promise<void> {
   const columns = recordArchiveColumns(cls);
   async function* rows(): AsyncGenerator<Record<string, unknown>> {
@@ -343,7 +348,7 @@ export async function writeRecordArchive(
       }
     }
   }
-  await writeArchiveRows(cls, rows(), now, writer, opts.generation);
+  await writeArchiveRows(cls, rows(), now, writer, opts.generation, opts.authority);
 }
 
 /** The most rows a row group of an archive file read here may hold. */
@@ -424,12 +429,15 @@ export interface ArchiveRow {
 /** What becomes of a row: it goes, it stays as it was written, or its record is replaced. */
 export type ArchiveRowFate = "drop" | "keep" | ArchivableRecord;
 
-/** When the build of an archive file began, as the file states it; undefined in one that does not. */
-export async function archiveBuiltAt(filePath: string): Promise<string | undefined> {
+/** Read the original build time and publishing choices, even after a rewrite. */
+export async function archiveBuild(filePath: string) {
   const { key_value_metadata: stated } = await parquetMetadataAsync(
     await asyncBufferFromFile(filePath),
   );
-  return stated?.find(({ key }) => key === BUILT_AT)?.value;
+  return {
+    builtAt: stated?.find(({ key }) => key === BUILT_AT)?.value,
+    authority: stated?.find(({ key }) => key === AUTHORITY)?.value,
+  };
 }
 
 /**
@@ -491,6 +499,7 @@ export async function pruneRecordArchive(
       }
     }
   }
-  await writeArchiveRows(cls, rows(), await archiveBuiltAt(filePath), writer(), generation);
+  const { builtAt, authority } = await archiveBuild(filePath);
+  await writeArchiveRows(cls, rows(), builtAt, writer(), generation, authority);
   return changes.size;
 }

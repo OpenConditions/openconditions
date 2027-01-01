@@ -194,14 +194,19 @@ export async function freeArchives(
   return freed;
 }
 
-/** Has every stable name stand for the newest dated file of its class, where there is one. */
-export async function alignLatest(dir: string): Promise<void> {
-  const names = await archiveNames(dir);
+/** The stable names follow the listed night. Dated history survives a change of authority. */
+export async function alignLatest(
+  dir: string,
+  files: readonly { recordClass: RecordClass; fileName: string }[],
+): Promise<void> {
   for (const cls of ARCHIVE_CLASSES) {
-    const newest = names.filter((n) => n.cls === cls && n.day !== undefined).at(-1);
-    if (newest === undefined) continue;
-    const file = path.join(dir, newest.name);
+    const listed = files.find((f) => f.recordClass === cls);
     const latest = path.join(dir, latestName(cls));
+    if (!listed) {
+      await rm(latest, { force: true });
+      continue;
+    }
+    const file = path.join(dir, listed.fileName);
     const same = await inodeOf(latest).then(
       async (inode) => inode === (await inodeOf(file)),
       () => false,

@@ -19,7 +19,7 @@ import {
   type ArchivableRecord,
   type ArchiveRow,
   type ArchiveRowFate,
-  archiveBuiltAt,
+  archiveBuild,
   writeRecordArchive,
 } from "@openconditions/publishers";
 import { readInstanceRevision } from "@openconditions/storage";
@@ -244,12 +244,12 @@ async function reconcileArchives(sql: Sql, dir: string, built?: Built): Promise<
       rows += freed.rows;
       if (!freed.whole) return rows;
     }
-    await alignLatest(dir);
-    const files = await listingOf(dir);
+    const files = await listingOf(dir, await publicationChoice(sql));
     const states = withdrawn.digest === undefined ? [] : (await archiveStates(dir)).values();
     const notes = [...states].map(noteOf);
     const settled = await sql.begin(async (tx) => {
       if (!(await stillAt(tx, restrictedRevision))) return false;
+      await alignLatest(dir, files);
       await list(tx, files);
       await tx`DELETE FROM conditions.archive_erasure WHERE key <> ALL(${notes}::text[])`;
       await tx`
@@ -274,15 +274,25 @@ interface ListedFile {
   builtAt: string;
 }
 
+/** A restored night cannot prove authority by its timestamp. A return to local
+ * collection is a new choice even if the same peer supplied it before. */
+async function publicationChoice(sql: Sql | postgres.TransactionSql): Promise<string | undefined> {
+  const rows = await sql`
+    SELECT source_id, generation, origin, chosen_at FROM conditions.source_authority
+     ORDER BY source_id COLLATE "C"`;
+  return rows.length ? sha256Hex(JSON.stringify(rows)) : undefined;
+}
+
 /** The newest whole night in `dir` as it is listed; empty when there is none, or it does not say when it was built. */
-async function listingOf(dir: string): Promise<ListedFile[]> {
+async function listingOf(dir: string, authority: string | undefined): Promise<ListedFile[]> {
   const night = await newestNight(dir);
   if (night === undefined) return [];
   await settle(dir);
   const files = await Promise.all(
     [...night].map(async ([recordClass, file]) => {
-      const builtAt = await archiveBuiltAt(file).catch(() => undefined);
-      if (builtAt === undefined) return undefined;
+      const build = await archiveBuild(file).catch(() => undefined);
+      if (build?.builtAt === undefined || build.authority !== authority) return undefined;
+      const { builtAt } = build;
       const [{ size }, sha256] = await Promise.all([stat(file), sha256Of(file)]);
       return { recordClass, fileName: path.basename(file), sha256, bytes: size, builtAt };
     }),
@@ -442,6 +452,7 @@ async function buildCurrent(
       const files: WrittenArchive[] = [];
       await sql.begin("isolation level repeatable read read only", async (tx) => {
         // Nothing stored is erased, but the files are what leaves here: they are held to it again.
+        const authority = await publicationChoice(tx);
         const erasures = await standingErasures(tx);
         const erased = (record: ArchivableRecord) => erasures.concern(record);
         const [cut] = await tx<{ marker: string }[]>`
@@ -462,6 +473,7 @@ async function buildCurrent(
             ...opts,
             erased,
             ...(cut && { generation: cut.marker }),
+            ...(authority && { authority }),
           });
           await settle(temp);
           const { size } = await stat(temp);

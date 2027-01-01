@@ -175,6 +175,8 @@ async function sameSource(tx: Tx, ids: readonly string[]): Promise<string[]> {
 /** Reflects a change in the approval and tells every process to discard earlier output. */
 async function markOrigin(tx: Tx, ids: readonly string[]): Promise<void> {
   await advanceInstanceRevision(tx, { restricts: true });
+  // Only an archive built under this choice can be advertised as current.
+  await tx`DELETE FROM conditions.archive_file`;
   await tx`
     UPDATE conditions.source_approval
        SET blocked = CASE WHEN conditions.source_is_own(source_id) THEN NULLIF(blocked, 'received')

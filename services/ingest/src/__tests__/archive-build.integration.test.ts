@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { recordErasure, scanRecords } from "@openconditions/core/server";
+import { switchAuthority } from "@openconditions/federation";
 import { syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { parquetMetadata, parquetReadObjects } from "hyparquet";
@@ -36,7 +37,7 @@ afterAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.archive_erasure,
+  await sql`TRUNCATE conditions.situation, conditions.archive_erasure, conditions.source_authority,
     conditions.federation_tombstone CASCADE`;
 });
 
@@ -186,6 +187,45 @@ describe("nightly static archive", () => {
       file: await bufferOf(result!.observation.path),
     })) as { id: string; validUntil?: string }[];
     expect(rows.map((r) => r.id)).toEqual([expect.stringContaining("oc:observation:nl-polled:")]);
+  }, 60_000);
+
+  it("keeps earlier nights but never offers a displaced source as the latest mirror", async () => {
+    const sourceId = "de-autobahn-events";
+    const dir = await archiveDirectory();
+    const latest = path.join(dir, "archive-situation.parquet");
+    const build = async (day: number) => {
+      const result = await buildDailyArchive(sql, {
+        now: () => new Date(Date.UTC(2026, 8, day, 3)),
+        outputDir: dir,
+      });
+      return result!.situation.path;
+    };
+    const choose = (origin: string | null) =>
+      switchAuthority(sql, { sourceId, origin, now: new Date().toISOString(), by: "operator" });
+    await writeSituations(sql, sourceId, [situationDraft("local")]);
+    const original = await build(7);
+    const ids = ["oc:situation:de-autobahn-events:local"];
+    expect(await readIds(latest)).toEqual(ids);
+    await choose("peer.example");
+    expect(await notedFiles()).toEqual([]);
+    await pruneWithdrawnArchives(sql, dir);
+    expect(await notedFiles()).toEqual([]);
+    await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readIds(original)).toEqual(ids);
+    expect(await readIds(await build(8))).toEqual([]);
+    expect(await readIds(latest)).toEqual([]);
+    expect(await notedFiles()).toHaveLength(4);
+
+    await choose(null);
+    // An earlier set of files comes back with a volume restore.
+    for (const cls of ["situation", "feature", "offer", "observation"]) {
+      await rm(path.join(dir, `archive-${cls}-2026-09-08.parquet`));
+    }
+    await pruneWithdrawnArchives(sql, dir);
+    expect(await notedFiles()).toEqual([]);
+    await expect(stat(latest)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readIds(await build(9))).toEqual([]);
+    expect(await readIds(original)).toEqual(ids);
   }, 60_000);
 
   it("moves each latest name to the newest build", async () => {
