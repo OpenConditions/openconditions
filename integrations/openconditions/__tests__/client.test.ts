@@ -229,6 +229,21 @@ describe("setup", () => {
       timeoutMs: 5_000,
     });
 
+    statusResponse = { status: "ok", recovery: "held", restricted: 22 };
+    await expect(check()).resolves.toMatchObject({
+      status: "down",
+      error: expect.stringMatching(/recovery/i),
+    });
+    statusResponse = { status: "ok", importers: "halted" };
+    await expect(check()).resolves.toMatchObject({
+      status: "down",
+      error: expect.stringMatching(/importers.*halted/i),
+    });
+    statusResponse = {};
+    await expect(check()).resolves.toMatchObject({ status: "down" });
+    statusResponse = { status: "ok", restricted: 22 };
+    await expect(check()).resolves.toMatchObject({ status: "up" });
+
     statusResponse = httpStatus(503);
     await expect(check()).resolves.toMatchObject({
       status: "down",

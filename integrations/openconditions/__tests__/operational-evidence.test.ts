@@ -10,6 +10,7 @@ import { setup } from "../src/backend/index.js";
 import { createParkingSiteProvider } from "../src/backend/parking/provider.js";
 import { createRoadConditionsProvider } from "../src/backend/road-conditions/provider.js";
 import {
+  createLiveSources,
   createSourceScopes,
   type OcSource,
   type SourceScope,
@@ -553,11 +554,7 @@ describe("site coverage evidence from OpenConditions", () => {
     expect((await charging.getOperationalEvidence()).feeds).toHaveLength(6);
     expect((await parking.getOperationalEvidence()).feeds).toHaveLength(2);
     expect((await fuel.getOperationalEvidence()).feeds).toHaveLength(3);
-    const cameras = createCameraProvider(
-      client,
-      { ...EVERY_SOURCE, mediaHosts: () => [] },
-      { evidence: reader },
-    );
+    const cameras = createCameraProvider(client, createLiveSources(), { evidence: reader });
     assert.isDefined(cameras.getOperationalEvidence);
     expect((await cameras.getOperationalEvidence()).feeds).toEqual([]);
     const roads = await road.getOperationalEvidence();

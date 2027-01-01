@@ -804,7 +804,7 @@ describe("data-flow disclosures", () => {
         /OpenStreetMap|Overpass|MobiData|ParkAPI|NDW|RDW|SBB|Deutsche Bahn|BahnPark|Mobidrom|Karlsruhe/i,
       );
     }
-    expect(stringsEn.dataSources["domain:parking-sites"].dataSent).toMatch(/grid cells/);
+    expect(stringsEn.dataSources["domain:parking-sites"].dataSent).toMatch(/stored data only/i);
     expect(stringsEn.description).toMatch(/parking/i);
     expect(stringsDe.description).toMatch(/Park/);
   });

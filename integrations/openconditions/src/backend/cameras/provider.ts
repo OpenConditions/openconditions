@@ -2,7 +2,7 @@ import type { CameraProvider } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
 import type { SiteProviderOptions } from "../evidence/read.js";
 import { createFeatureReader, excludedBy } from "../features/read.js";
-import type { MediaSources } from "../sources.js";
+import { currentCameraSources, type MediaSources } from "../sources.js";
 import { recordToCamera } from "./map.js";
 
 const PROVIDER_ID = "cameras-openconditions";
@@ -34,7 +34,7 @@ const EXPAND = "components,latest";
 export function createCameraProvider(
   client: OpenConditionsClient,
   sources: MediaSources,
-  options: SiteProviderOptions = {},
+  options: SiteProviderOptions & { publicOnly?: boolean } = {},
 ): CameraProvider {
   const now = options.now ?? (() => new Date());
   const evidence = options.evidence;
@@ -63,7 +63,10 @@ export function createCameraProvider(
     },
     async getCamera(id, q) {
       if (!sources.ready) return null;
-      return reader.open(id, excludedBy(sources, q?.excludedSourceIds));
+      const current = await currentCameraSources(client, sources, options.publicOnly ?? false);
+      if (!current.size) return null;
+      const excluded = excludedBy(sources, q?.excludedSourceIds);
+      return reader.open(id, (feed) => !current.has(feed) || excluded(feed));
     },
     ...(evidence ? { getOperationalEvidence: () => evidence.read("cameras") } : {}),
   };

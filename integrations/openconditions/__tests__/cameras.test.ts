@@ -5,11 +5,12 @@ import { assert, describe, expect, test } from "vitest";
 import { recordToCamera } from "../src/backend/cameras/map.js";
 import { createCameraProvider } from "../src/backend/cameras/provider.js";
 import { itemIdOf, type LatestReading } from "../src/backend/features/record.js";
-import type { MediaSources } from "../src/backend/sources.js";
+import { createLiveSources, type MediaSources } from "../src/backend/sources.js";
 import stringsDe from "../strings/de.json" with { type: "json" };
 import stringsEn from "../strings/en.json" with { type: "json" };
 import featureResponse from "./fixtures/feature-camera.json" with { type: "json" };
 import featuresResponse from "./fixtures/features-cameras.json" with { type: "json" };
+import sourcesAnswer from "./fixtures/sources.json" with { type: "json" };
 import {
   EVERY_SOURCE as BASE_SOURCES,
   BASE_URL,
@@ -70,14 +71,34 @@ function withStaleView(): Body & Rec {
 
 const HOSTS: Record<string, string[]> = { [DIGITRAFFIC]: ["weathercam.digitraffic.fi"] };
 
+const synchronized = createLiveSources();
+synchronized.updateDescribed(catalogue().sources);
+
 /** A live list that lists every source; Digitraffic declares its image host, OSM none. */
 const EVERY_SOURCE: MediaSources = {
   ...BASE_SOURCES,
+  matchesCameraDeclaration: synchronized.matchesCameraDeclaration,
   mediaHosts: (id) => HOSTS[id] ?? [],
 };
 
+function catalogue() {
+  const sources = [DIGITRAFFIC, OSM].map((id) => ({
+    ...sourcesAnswer.sources[0],
+    format: "camera",
+    rights: { ...sourcesAnswer.sources[0].rights, display: true },
+    id,
+    domain: "cameras",
+    restricted: false,
+    permissions: { display: "yes" },
+    imageHosts: HOSTS[id] ?? [],
+  }));
+  return { scope: "public", sources };
+}
+
 function providerWith(respond: Responder, sources: MediaSources = EVERY_SOURCE, now = NOW) {
-  const http = fakeHttpClient(respond);
+  const http = fakeHttpClient((req) =>
+    req.url === `${BASE_URL}/sources` ? catalogue() : respond(req),
+  );
   const client = connectedClient({ url: BASE_URL }, null, http);
   return { http, provider: createCameraProvider(client, sources, { now: () => now }) };
 }
@@ -127,8 +148,10 @@ describe("cameras-openconditions", () => {
       contributors: expect.arrayContaining([expect.objectContaining({ sourceId: DIGITRAFFIC })]),
       key: "C0150301",
       name: "Inkooseen",
-      imageUrl: "https://weathercam.digitraffic.fi/C0150301.jpg",
-      thumbnailUrl: "https://weathercam.digitraffic.fi/C0150301.jpg?thumbnail=true",
+      imageUrl:
+        "https://weathercam.digitraffic.fi/C0150301.jpg#camera=oc%3Afeature%3Afi-digitraffic-cameras%3AC01503&view=C0150301&source=fi-digitraffic-cameras",
+      thumbnailUrl:
+        "https://weathercam.digitraffic.fi/C0150301.jpg?thumbnail=true#camera=oc%3Afeature%3Afi-digitraffic-cameras%3AC01503&view=C0150301&source=fi-digitraffic-cameras",
       imageRedistribution: "allowed",
       status: "online",
       refreshSec: 600,
@@ -333,7 +356,7 @@ describe("cameras-openconditions", () => {
     expect(view.thumbnailUrl).toBeUndefined();
   });
 
-  test("links the browser opens are kept only when they are web links", () => {
+  test("retains safe publisher links but withholds direct streams and players", () => {
     const answer = body();
     viewValueOf(answer, "C0150301").streamUrl = "javascript:alert(1)";
     viewValueOf(answer, "C0150301").streamType = "hls";
@@ -343,14 +366,12 @@ describe("cameras-openconditions", () => {
       name: [{ lang: "en", text: "Fintraffic" }],
       website: "javascript:alert(1)",
     };
-    (recordOf(answer).details as Rec).playerEmbedUrl = "data:text/html,<p>";
+    (recordOf(answer).details as Rec).playerEmbedUrl = "https://stream.example.org/player";
     const camera = mappedCamera(answer);
     expect(camera.views[0]).not.toHaveProperty("streamUrl");
     expect(camera.views[0]).not.toHaveProperty("streamType");
-    expect(camera.views[1]).toMatchObject({
-      streamUrl: "https://stream.example.org/c.m3u8",
-      streamType: "hls",
-    });
+    expect(camera.views[1]).not.toHaveProperty("streamUrl");
+    expect(camera.views[1]).not.toHaveProperty("streamType");
     expect(camera.operator).toEqual({ name: "Fintraffic" });
     expect(camera).not.toHaveProperty("playerEmbedUrl");
 
@@ -385,11 +406,16 @@ describe("cameras-openconditions", () => {
 
   test("a fused still is kept when any of its contributors declares the host", () => {
     const answer = body();
+    const view = (recordOf(answer).components as Rec[]).find((c) => c.key === "osm-cameras/0");
+    assert.isDefined(view);
+    rec(view.details).imageRedistribution = "allowed";
     const reading = readingOf(answer, "osm-cameras/0");
     reading.contributors = [OSM, DIGITRAFFIC];
     rec(rec(reading.result).value).imageUrl = "https://weathercam.digitraffic.fi/X.jpg";
     const camera = mappedCamera(answer);
-    expect(camera.views[3]?.imageUrl).toBe("https://weathercam.digitraffic.fi/X.jpg");
+    expect(camera.views[3]?.imageUrl).toBe(
+      "https://weathercam.digitraffic.fi/X.jpg#camera=oc%3Afeature%3Afi-digitraffic-cameras%3AC01503&view=osm-cameras%2F0&source=fi-digitraffic-cameras",
+    );
     expect(camera.detailUrl).toBeUndefined();
   });
 
@@ -498,6 +524,65 @@ describe("cameras-openconditions", () => {
     expect(http.calls).toHaveLength(0);
   });
 
+  test.each(["link_only", "unknown"])(
+    "keeps a publisher link but no proxied still for %s",
+    (terms) => {
+      const answer = body();
+      rec((recordOf(answer).components as Rec[])[0].details).imageRedistribution = terms;
+      const [view] = mappedCamera(answer).views;
+      expect(view.detailUrl).toBe("https://weathercam.digitraffic.fi/C0150301.jpg");
+      expect(view.imageUrl).toBeUndefined();
+      expect(view.thumbnailUrl).toBeUndefined();
+    },
+  );
+
+  test("opening a camera checks current display, audience and host declarations even with a warm listing", async () => {
+    const list = catalogue();
+    let failure = false;
+    const http = fakeHttpClient((req) => {
+      if (req.url === `${BASE_URL}/sources`) {
+        if (failure) throw new Error("unavailable");
+        return list;
+      }
+      return req.method === "getResponse" ? NOT_FOUND : body();
+    });
+    const provider = createCameraProvider(
+      connectedClient({ url: BASE_URL }, null, http),
+      EVERY_SOURCE,
+      {
+        now: () => NOW,
+        publicOnly: true,
+      },
+    );
+    await provider.searchCameras(BBOX);
+    expect((await provider.getCamera(STATION))?.views[0].imageUrl).toContain("#camera=");
+    const [feed, other] = list.sources;
+    other.imageHosts = [...feed.imageHosts];
+    feed.permissions.display = "no";
+    expect(await provider.getCamera(STATION)).toBeNull();
+    feed.permissions.display = "unknown";
+    expect(await provider.getCamera(STATION)).toBeNull();
+    feed.permissions.display = "yes";
+    list.sources.push({ ...feed, permissions: { display: "no" } });
+    expect(await provider.getCamera(STATION)).toBeNull();
+    list.sources.pop();
+    feed.rights.display = false;
+    expect(await provider.getCamera(STATION)).toBeNull();
+    feed.rights.display = true;
+    feed.name = "Changed publisher";
+    expect(await provider.getCamera(STATION)).toBeNull();
+    feed.name = sourcesAnswer.sources[0].name;
+    expect((await provider.getCamera(STATION))?.views[0].imageUrl).toContain("#camera=");
+    list.scope = "operator";
+    feed.restricted = true;
+    expect(await provider.getCamera(STATION)).toBeNull();
+    feed.restricted = false;
+    feed.imageHosts = [];
+    expect(await provider.getCamera(STATION)).toBeNull();
+    failure = true;
+    await expect(provider.getCamera(STATION)).rejects.toThrow("unavailable");
+  });
+
   test("getCamera of an id no search returned reads one feature", async () => {
     const id = "oc:feature:fi-digitraffic-cameras:C01632";
     const { http, provider } = providerWith((req) =>
@@ -509,8 +594,9 @@ describe("cameras-openconditions", () => {
     const camera = await provider.getCamera(id);
     assert.isNotNull(camera);
 
-    expect(http.calls).toHaveLength(1);
-    expect(http.calls[0]?.options?.params).toEqual({
+    expect(http.calls).toHaveLength(2);
+    expect(http.calls[0]?.url).toBe(`${BASE_URL}/sources`);
+    expect(http.calls[1]?.options?.params).toEqual({
       acquisition: "stored",
       expand: "components,latest",
     });
@@ -550,15 +636,17 @@ describe("cameras-openconditions", () => {
 });
 
 describe("data-flow disclosures", () => {
-  test("the cameras data-sent text says video and players load in the browser after consent", () => {
+  test("the camera disclosure rules out direct browser playback", () => {
     for (const strings of [stringsEn, stringsDe]) {
       const flow = strings.dataSources["domain:cameras"];
       expect(flow.dataSent).not.toMatch(/OpenStreetMap|Overpass|Windy|Digitraffic|Trafikverket/i);
     }
-    expect(stringsEn.dataSources["domain:cameras"].dataSent).toMatch(/browser/);
-    expect(stringsEn.dataSources["domain:cameras"].dataSent).toMatch(/Load media/);
-    expect(stringsDe.dataSources["domain:cameras"].dataSent).toMatch(/Browser/);
-    expect(stringsDe.dataSources["domain:cameras"].dataSent).toMatch(/Medien laden/);
+    expect(stringsEn.dataSources["domain:cameras"].dataSent).toMatch(
+      /browser does not load streams.*players/i,
+    );
+    expect(stringsDe.dataSources["domain:cameras"].dataSent).toMatch(
+      /Browser lädt keine Streams.*Player/i,
+    );
     expect(stringsEn.description).toMatch(/camera/i);
     expect(stringsDe.description).toMatch(/kamera/i);
   });

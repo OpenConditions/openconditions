@@ -80,12 +80,6 @@ const DOMAINS: Readonly<Record<string, string>> = {
   border: "border-crossings",
 };
 
-/**
- * The OpenMapX domains whose data also reaches the browser directly: a
- * camera's video stream or player page loads there once the user consents.
- */
-const MIXED_EXPOSURE: ReadonlySet<string> = new Set(["cameras"]);
-
 /** How often the list is read again. */
 export const SOURCE_SYNC_INTERVAL_MS = 300_000;
 /** How soon a failed read is tried again. */
@@ -159,8 +153,7 @@ function providerCountryOf(source: OcSource): string {
 /**
  * An OpenConditions source as an OpenMapX data source, or undefined for a
  * source in a domain OpenMapX does not serve. OpenMapX reads every source
- * server-side through OpenConditions; only camera streams and players reach
- * the browser directly, after consent. A camera feed's image hosts become
+ * server-side through OpenConditions. A camera feed's image hosts become
  * the media hosts the image proxy may fetch its stills from.
  */
 export function toDataSource(source: OcSource): IntegrationDataSource | undefined {
@@ -200,7 +193,7 @@ export function toDataSource(source: OcSource): IntegrationDataSource | undefine
       ),
     },
     ...(mediaHosts.length > 0 ? { mediaHosts } : {}),
-    endUserExposure: MIXED_EXPOSURE.has(domain) ? "mixed" : "server-only",
+    endUserExposure: "server-only",
     personalData: false,
     cookies: false,
   };
@@ -317,6 +310,35 @@ function dataSourcesOf(answer: unknown, publicOnly = false): ReadList {
   return out;
 }
 
+/**
+ * A camera detail can trigger a publisher request. The last synchronized
+ * catalogue is only an upper bound, even when its next refresh failed.
+ * A changed declaration (including credits, rights or redirect hosts) must
+ * go through the host's normal policy review before it authorizes media.
+ */
+export async function currentCameraSources(
+  client: OpenConditionsClient,
+  sources: MediaSources,
+  publicOnly: boolean,
+): Promise<Set<string>> {
+  const answer = await client.get<OcSourceList>("/sources", undefined, { timeoutMs: 5_000 });
+  const cameras = answer.sources.filter((s) => s?.domain === "cameras");
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const { id } of cameras) {
+    if (seen.has(id)) ambiguous.add(id);
+    seen.add(id);
+  }
+  const { described } = dataSourcesOf({ scope: answer.scope, sources: cameras }, publicOnly);
+  const allowed = new Set<string>();
+  for (const source of described) {
+    if (ambiguous.has(source.id) || source.rights.display === false) continue;
+    if (permissionOf(source, "display", source.rights.display ?? null) !== "yes") continue;
+    if (sources.matchesCameraDeclaration(source)) allowed.add(source.id);
+  }
+  return allowed;
+}
+
 /** How a listed source is fetched and where it applies, as `/sources` describes it. */
 export interface SourceScope {
   accessMode: "bulk" | "on_demand";
@@ -421,6 +443,7 @@ export interface LiveSources {
 export interface MediaSources extends LiveSources {
   /** The source's media hosts; none for a source that declares none or is not listed. */
   mediaHosts(sourceId: string): readonly string[];
+  matchesCameraDeclaration(source: OcSource): boolean;
 }
 
 export interface UpdatableLiveSources extends MediaSources {
@@ -428,8 +451,12 @@ export interface UpdatableLiveSources extends MediaSources {
     list: readonly (Pick<IntegrationDataSource, "sourceId" | "url" | "mediaHosts"> &
       Partial<IntegrationDataSource>)[],
   ): void;
-  /** Takes the formats, qualifiers and notices from the sources as OpenConditions describes them. */
-  updateDescribed(list: readonly Pick<OcSource, "id" | "format" | "qualifier" | "notice">[]): void;
+  /** Takes camera declarations, formats, qualifiers and notices as OpenConditions describes them. */
+  updateDescribed(
+    list: readonly (Pick<OcSource, "id" | "format" | "qualifier" | "notice"> & {
+      domain?: string;
+    })[],
+  ): void;
   /** Takes the crowd's credit; undefined when the list states none. */
   updateCrowd(credit: Attribution | undefined): void;
 }
@@ -445,6 +472,7 @@ export function createLiveSources(): UpdatableLiveSources {
   let links: ReadonlyMap<string, string> | undefined;
   let receipts = new Map<string, Attribution[]>();
   let media: ReadonlyMap<string, readonly string[]> = new Map();
+  let cameraDeclarations = new Map<string, string>();
   let notices: ReadonlyMap<string, string> = new Map();
   let fire: ReadonlyMap<FireInstrument, readonly string[]> = new Map();
   let crowdListed = false;
@@ -463,6 +491,8 @@ export function createLiveSources(): UpdatableLiveSources {
     },
     link: (sourceId) => links?.get(sourceId),
     mediaHosts: (sourceId) => media.get(sourceId) ?? [],
+    matchesCameraDeclaration: (source) =>
+      cameraDeclarations.get(source.id) === JSON.stringify(source),
     noticeOf: (sourceId) => (links?.has(sourceId) ? notices.get(sourceId) : undefined),
     // Only feeds the host accepted count, so a dropped feed's pixels are never read.
     fireSources: (instrument) =>
@@ -484,6 +514,12 @@ export function createLiveSources(): UpdatableLiveSources {
       media = new Map(list.flatMap((ds) => (ds.mediaHosts ? [[ds.sourceId, ds.mediaHosts]] : [])));
     },
     updateDescribed(list) {
+      // Capture the individual declaration, without the catalogue's generatedAt.
+      cameraDeclarations = new Map(
+        list.flatMap((source) =>
+          source.domain === "cameras" ? [[source.id, JSON.stringify(source)] as const] : [],
+        ),
+      );
       notices = new Map(
         list.flatMap(({ id, notice }) =>
           typeof notice === "string" && notice.trim() !== "" ? [[id, notice] as const] : [],

@@ -79,7 +79,17 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
   ctx.registerHealthCheck(async () => {
     const start = Date.now();
     try {
-      await client.get("/status", undefined, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS });
+      // Recovery and importer repair need a live process, so both can return HTTP 200.
+      const state = await client.get<{ status?: string; recovery?: string; importers?: string }>(
+        "/status",
+        undefined,
+        { timeoutMs: HEALTH_CHECK_TIMEOUT_MS },
+      );
+      if (state?.status !== "ok") throw new Error("OpenConditions did not confirm readiness.");
+      if (state.recovery === "held") throw new Error("OpenConditions is held for recovery.");
+      if (state.importers === "halted") {
+        throw new Error("OpenConditions importers are halted. Only stored data is available.");
+      }
       return { status: "up", responseTime: Date.now() - start };
     } catch (error) {
       return {
@@ -117,7 +127,9 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
   ctx.registerFuelStationProvider(createFuelStationProvider(client, sources, { evidence }));
   ctx.registerParkingSiteProvider(createParkingSiteProvider(client, sources, { evidence }));
   ctx.registerChargingSiteProvider(createChargingSiteProvider(client, sources, { evidence }));
-  ctx.registerCameraProvider(createCameraProvider(client, sources, { evidence }));
+  ctx.registerCameraProvider(
+    createCameraProvider(client, sources, { evidence, publicOnly: url !== null }),
+  );
   ctx.registerMessageSignProvider(createMessageSignProvider(client, sources));
   ctx.registerRoadWeatherProvider(createRoadWeatherProvider(client, sources));
   ctx.registerServiceVehicleProvider(createServiceVehicleProvider(client, sources));

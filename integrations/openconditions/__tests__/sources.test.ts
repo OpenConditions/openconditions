@@ -334,15 +334,14 @@ describe("toDataSource", () => {
       sourceId: "gb-eng-tfl-cameras",
       domain: "cameras",
       mediaHosts: ["s3-eu-west-1.amazonaws.com/jamcams.tfl.gov.uk/"],
-      // Streams and players load in the browser after the user's consent.
-      endUserExposure: "mixed",
+      endUserExposure: "server-only",
     });
     expect(validateDataSource(cameras, manifest.domains).valid).toBe(true);
 
     // A camera feed without image hosts has none to admit; another domain never has any.
     const osm = dataSource(ocSource({ id: "osm-cameras", domain: "cameras" }));
     expect(osm).not.toHaveProperty("mediaHosts");
-    expect(osm.endUserExposure).toBe("mixed");
+    expect(osm.endUserExposure).toBe("server-only");
     expect(toDataSource(ocSource())).toMatchObject({ endUserExposure: "server-only" });
   });
 
@@ -746,8 +745,28 @@ describe("data-flow disclosures", () => {
         );
       }
     }
-    expect(stringsEn.dataSources["domain:fuel-stations"].dataSent).toMatch(/API key/);
-    expect(stringsEn.dataSources["domain:road-conditions"].dataSent).toMatch(/grid cells/);
+  });
+
+  test("explains which lookups read stored data and when the image proxy contacts a publisher", () => {
+    for (const domain of [
+      "road-conditions",
+      "fuel-stations",
+      "charging-sites",
+      "parking-sites",
+      "cameras",
+    ] as const) {
+      const en = stringsEn.dataSources[`domain:${domain}`].dataSent;
+      const de = stringsDe.dataSources[`domain:${domain}`].dataSent;
+      expect(en, domain).toMatch(/stored data/i);
+      expect(de, domain).toMatch(/gespeicherte Daten/i);
+      if (domain === "cameras") {
+        expect(en).toMatch(/image proxy.*publisher/i);
+        expect(de).toMatch(/Bildproxy.*Anbieter/i);
+      } else if (domain !== "road-conditions") {
+        expect(en, domain).toMatch(/neither.*nor an operator API key to the publisher/i);
+        expect(de, domain).toMatch(/Anbieter weder.*noch einen API-Schlüssel des Betreibers/i);
+      }
+    }
   });
 });
 

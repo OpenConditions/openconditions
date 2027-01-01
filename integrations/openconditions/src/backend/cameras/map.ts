@@ -41,14 +41,6 @@ const CAMERA_STATUSES: ReadonlySet<string> = new Set<CameraStatus>([
 const REDISTRIBUTION: ReadonlySet<string> = new Set<NonNullable<CameraView["imageRedistribution"]>>(
   ["allowed", "link_only", "unknown"],
 );
-const STREAM_TYPES: ReadonlySet<string> = new Set<NonNullable<CameraView["streamType"]>>([
-  "hls",
-  "rtsp",
-  "mjpeg",
-  "webrtc",
-  "mp4",
-]);
-
 export type CameraSources = Pick<MediaSources, "link" | "mediaHosts">;
 
 const NO_SOURCES: CameraSources = {
@@ -93,13 +85,14 @@ function roadOf(value: unknown): string | undefined {
  * image link to Windy), not the survivor. A view of the survivor without
  * them takes the camera's, which are the survivor's.
  *
- * A still is kept only when a source behind its reading declares the still's
- * host among its media hosts: the image proxy fetches no other. An
+ * Only a republishable still on a reading source's declared host can go
+ * through the proxy. The fragment lets it look up the exact view again. An
  * undeclared still is no image; it becomes its view's link when the view has
  * none, so the user can still see it at its publisher, and the camera's link
  * when it is the survivor's and the camera has none. A thumbnail on an
- * undeclared host, or of an undeclared still, is dropped. Links the browser
- * opens (page, player, stream, operator website) are kept only when http(s).
+ * undeclared host, or of an undeclared still, is dropped. Keep web links
+ * to publishers, but omit players and streams whose requests would bypass
+ * the proxy's checks after a withdrawal.
  *
  * Every source `excluded` holds is taken out: its credit, its readings (a
  * fused reading with an excluded contributor too) and the views it
@@ -144,27 +137,23 @@ export function recordToCamera(
 
     const reading = newestReading(readings, "camera.image", key);
     const value = rec(rec(reading?.result).value);
-    // A fused reading names its contributors; any of them declaring the host admits the still.
     const contributors = reading ? readingFeeds(reading) : [];
-    const declared = (url: string) =>
-      contributors.some((sourceId) => matchesMediaHost(url, sources.mediaHosts(sourceId)));
+    const stillUrl = (raw: string | undefined) => {
+      if (!raw || imageRedistribution !== "allowed") return;
+      const source = contributors.find((feed) => matchesMediaHost(raw, sources.mediaHosts(feed)));
+      if (!source) return;
+      const url = new URL(raw);
+      url.hash = new URLSearchParams({ camera: id, view: key, source }).toString();
+      return url.href;
+    };
 
-    let imageUrl = str(value.imageUrl);
-    let still = true;
-    if (imageUrl !== undefined && !declared(imageUrl)) {
-      viewPage ??= webUrl(imageUrl);
-      // Only the survivor's still may stand for the camera's page.
-      if (ownView) detailUrl ??= webUrl(imageUrl);
-      imageUrl = undefined;
-      still = false;
+    const still = str(value.imageUrl);
+    const imageUrl = stillUrl(still);
+    if (still && !imageUrl) {
+      viewPage ??= webUrl(still);
+      if (ownView) detailUrl ??= webUrl(still);
     }
-    // A thumbnail goes with an undeclared still: it stands for the same image.
-    const thumbnail = str(value.thumbnailUrl);
-    const thumbnailUrl =
-      still && thumbnail !== undefined && declared(thumbnail) ? thumbnail : undefined;
-    // The browser opens the stream itself, so only a web link is passed on.
-    const streamUrl = webUrl(value.streamUrl);
-    const streamType = oneOf<NonNullable<CameraView["streamType"]>>(STREAM_TYPES, value.streamType);
+    const thumbnailUrl = still && !imageUrl ? undefined : stillUrl(str(value.thumbnailUrl));
     const imageAt = str(value.imageAt);
     const until = reading?.validUntil === undefined ? Number.NaN : Date.parse(reading.validUntil);
 
@@ -197,8 +186,6 @@ export function recordToCamera(
       ...(road ? { road } : {}),
       ...(imageUrl ? { imageUrl } : {}),
       ...(thumbnailUrl ? { thumbnailUrl } : {}),
-      ...(streamUrl ? { streamUrl } : {}),
-      ...(streamUrl && streamType ? { streamType } : {}),
       status: (reading && oneOf<CameraStatus>(CAMERA_STATUSES, value.status)) || "unknown",
       ...(refreshSec !== undefined ? { refreshSec } : {}),
       ...(imageAt ? { imageAt } : {}),
@@ -215,7 +202,6 @@ export function recordToCamera(
   const operator = rec(record.operator);
   const operatorName = firstText(operator.name);
   const operatorSite = webUrl(operator.website);
-  const playerEmbedUrl = webUrl(details.playerEmbedUrl);
   return {
     id,
     name: name ?? "",
@@ -226,20 +212,6 @@ export function recordToCamera(
       ? { operator: { name: operatorName, ...(operatorSite ? { website: operatorSite } : {}) } }
       : {}),
     ...(detailUrl ? { detailUrl } : {}),
-    ...(playerEmbedUrl
-      ? {
-          playerEmbedUrl,
-          playerContributors: snapshotContributors(
-            kept
-              .filter((source) => source.id === survivor.id)
-              .map((source) => credit(source, sources)),
-            upstreamCredits(
-              kept.filter((source) => source.id === survivor.id),
-              sources,
-            ),
-          ),
-        }
-      : {}),
     views,
     sources: [...new Set(kept.map((s) => s.id))],
     attributions: snapshotContributors(

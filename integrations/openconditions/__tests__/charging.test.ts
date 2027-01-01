@@ -713,7 +713,7 @@ describe("data-flow disclosures", () => {
         /OpenStreetMap|Overpass|Open Charge Map|MobiData|NDW|BNetzA|Bundesnetzagentur|Karlsruhe/i,
       );
     }
-    expect(stringsEn.dataSources["domain:charging-sites"].dataSent).toMatch(/grid cells/);
+    expect(stringsEn.dataSources["domain:charging-sites"].dataSent).toMatch(/stored data only/i);
     expect(stringsEn.description).toMatch(/charging/i);
     expect(stringsDe.description).toMatch(/Ladestation/);
   });

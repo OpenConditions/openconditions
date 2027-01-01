@@ -4,28 +4,28 @@
   "dataSources": {
     "domain:road-conditions": {
       "purpose": "Road incidents, roadworks, closures and traffic flow, read through OpenConditions",
-      "dataSent": "OpenMapX sends the selected OpenConditions server (local or remote) map and route areas (bounding boxes), filters and event IDs, and OpenConditions reads road data by area from its own store, filled by polling its sources on its own schedule. A source it fetched on demand (none today) would receive the grid cells covering the area",
+      "dataSent": "OpenMapX sends map and route areas, filters and event IDs to the selected local or remote OpenConditions server. It reads stored data. Opening the map does not send the search area to publishers.",
       "dataReceived": "Situations with location, validity, severity and their effects on traffic"
     },
     "domain:fuel-stations": {
       "purpose": "Fuel stations and their fuel prices, read through OpenConditions",
-      "dataSent": "The selected OpenConditions server (local or remote) receives the search area and may receive a site ID. OpenConditions fetches some sources on demand: such a source receives the grid cells, or their centre points, covering the searched map area (or a box of about 200 m around a station when one is opened), and a keyed source also receives the operator's API key. Sources OpenConditions polls in bulk receive nothing",
+      "dataSent": "The selected local or remote OpenConditions server receives the search area and may receive a site ID or the area around the site (about 200 m across). OpenMapX requests stored data only. This lookup sends neither the search area nor an operator API key to the publisher.",
       "dataReceived": "Stations with address, brand, opening hours, the fuels they sell and their prices"
     },
     "domain:parking-sites": {
       "purpose": "Car parks and other parking sites with their free spaces and tariffs, read through OpenConditions",
-      "dataSent": "The selected OpenConditions server (local or remote) receives the search area and may receive a site ID. OpenConditions fetches some sources on demand: such a source receives the grid cells covering the searched map area (or a box of about 200 m around a site when one is opened). Sources OpenConditions polls in bulk receive nothing",
+      "dataSent": "The selected local or remote OpenConditions server receives the search area and may receive a site ID or the area around the site (about 200 m across). OpenMapX requests stored data only. This lookup sends neither the search area nor an operator API key to the publisher.",
       "dataReceived": "Parking sites with address, operator, opening hours, capacity, free spaces, spaces for particular vehicles and user groups, and tariffs"
     },
     "domain:charging-sites": {
       "purpose": "EV charging sites with their charge points, connectors, live status and tariffs, read through OpenConditions",
-      "dataSent": "The selected OpenConditions server (local or remote) receives the search area and may receive a site ID. OpenConditions fetches some sources on demand: such a source receives the grid cells covering the searched map area (or a box of about 200 m around a site when one is opened), and a keyed source also receives the operator's API key. Sources OpenConditions polls in bulk receive nothing",
+      "dataSent": "The selected local or remote OpenConditions server receives the search area and may receive a site ID or the area around the site (about 200 m across). OpenMapX requests stored data only. This lookup sends neither the search area nor an operator API key to the publisher.",
       "dataReceived": "Charging sites with address, operator, opening hours, charge points, connector types and power, the live status of charge points, and tariffs"
     },
     "domain:cameras": {
       "purpose": "Traffic, weather and scenic cameras with their views and current images, read through OpenConditions",
-      "dataSent": "The selected OpenConditions server (local or remote) receives the search area and may receive a camera ID. A source it fetches on demand receives the grid cells covering the searched map area (or a box of about 200 m around a camera when one is opened), and a keyed source also receives the operator's API key; sources it polls in bulk receive nothing. Camera stills are fetched by the OpenMapX server and shown through its image proxy. Video streams and third-party players load in the browser directly, only after the user clicks \"Load media\", so their provider receives the user's IP address and browser details",
-      "dataReceived": "Cameras with location, type, operator, their views with direction, status and refresh interval, the current image or stream of each view, and a link to the publisher's page"
+      "dataSent": "The selected local or remote OpenConditions server receives the search area and may receive a camera ID or an area about 200 m across around a camera. OpenMapX reads stored data and checks the source and camera record before requesting an approved still image. The OpenMapX image proxy sends the image request to the publisher. The browser does not load streams or third-party players.",
+      "dataReceived": "Camera locations, types and operators, viewing directions, status, refresh intervals, approved still images and links to the publisher"
     },
     "domain:message-signs": {
       "purpose": "Dynamic message signs along the roads and the messages they show, read through OpenConditions",
