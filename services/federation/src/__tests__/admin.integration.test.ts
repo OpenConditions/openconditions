@@ -174,6 +174,10 @@ describe("the federation admin command", () => {
       { source_id: "nl-rws", origin: PEER },
       { source_id: "rijkswaterstaat", origin: PEER },
     ]);
+    await sql`UPDATE conditions.source_authority SET required_selections=ARRAY['one','two'] WHERE source_id='nl-rws'`;
+    expect((await run("received")).lines).toContain(
+      `nl-rws from ${PEER} awaits 2 required grants before handover`,
+    );
     // This instance is named as local, so a typing slip never reads it as a peer.
     expect((await run("origin", "nl-rws", OWN_INSTANCE)).code).toBe(2);
   });

@@ -36,13 +36,18 @@ $$;
 -- Called with every walk of a peer's source that ends and every accepted poll.
 CREATE FUNCTION "conditions".settle_authority(src text, at timestamptz) RETURNS void
 LANGUAGE sql AS $$
-  WITH grants AS (
-    SELECT bool_or(g.state = 'current') AND NOT bool_or(g.state = 'pending' OR g.missing <> '{}' OR g.refused <> 0) AS read_whole
+  WITH required AS (
+    SELECT s.source_id, s.origin, s.generation, unnest(s.required_selections) AS selection_hash
       FROM "conditions".source_authority a
-      JOIN "conditions".source_authority s ON s.logical_id = a.logical_id
-      JOIN "conditions".peer_grant g ON g.source_id = s.source_id AND g.origin = s.origin
-       AND g.authority_generation = s.generation AND g.state <> 'closed'
+      JOIN "conditions".source_authority s ON s.logical_id = a.logical_id AND s.origin = a.origin
      WHERE a.source_id = src AND a.origin IS NOT NULL
+  ), grants AS (
+    SELECT count(*) > 0 AND bool_and(g.ref IS NOT NULL AND g.state = 'current'
+           AND g.walk IS NULL AND g.missing = '{}' AND g.refused = 0
+           AND g.expires_at > GREATEST(at, "conditions".trusted_now())) AS read_whole
+      FROM required r LEFT JOIN "conditions".peer_grant g
+        ON g.source_id = r.source_id AND g.origin = r.origin
+       AND g.authority_generation = r.generation AND g.selection_hash = r.selection_hash
   ), settled AS (
     UPDATE "conditions".source_authority t
        SET shown_origin = t.origin, shown_generation = t.generation

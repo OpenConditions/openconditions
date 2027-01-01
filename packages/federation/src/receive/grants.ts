@@ -59,8 +59,6 @@ export interface WalkState {
   /** The last interval landed: its class, and where it ended. */
   class: string | null;
   through: number;
-  /** The earliest deadline stated so far, still to come. */
-  deadline: string | null;
 }
 
 export interface HeldGrant {
@@ -81,6 +79,7 @@ export interface HeldGrant {
   base_version: number | null;
   boundary_at: Date | null;
   deadline_at: Date | null;
+  confirmation_until: Date | null;
   walk: WalkState | null;
   /** The latest version anything of it was received at. */
   received_version: number;
@@ -107,6 +106,11 @@ const COLUMNS = [
   "baseline, base, base_version::float8 AS base_version, boundary_at, deadline_at, walk",
   "received_version::float8 AS received_version, missing, refused",
   "polled_at, cadence_sec, expires_at",
+  `CASE WHEN source_id <> 'crowd' THEN LEAST(
+      CASE WHEN selection->'coverage' ? 'observation' THEN readings_until END,
+      CASE WHEN selection->'coverage' ? 'offer' THEN offers_until END,
+      CASE WHEN selection->'coverage' ?| ARRAY['feature','situation'] THEN records_until END)
+    END AS confirmation_until`,
   "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
   "event_version::float8 AS event_version, event_ordinal",
   "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
@@ -122,6 +126,21 @@ export async function heldGrants(
     `SELECT ${COLUMNS} FROM conditions.peer_grant
       WHERE origin = $1 ${opts.closed === true ? "" : "AND state <> 'closed'"} ORDER BY ref`,
     [origin],
+  );
+}
+
+/** Recheck every sibling at handover. The choice is already locked across its local aliases. */
+export async function transferringGrants(tx: Tx, sourceId: string) {
+  return tx.unsafe<(HeldGrant & { readable: boolean })[]>(
+    `SELECT ${COLUMNS}, conditions.peer_source_allows(g.source_id, 'read') AS readable
+     FROM conditions.peer_grant g
+      WHERE EXISTS (SELECT FROM conditions.source_authority a
+       JOIN conditions.source_authority s USING (logical_id)
+       WHERE a.source_id=$1 AND a.origin IS NOT NULL AND a.shown_generation<a.generation
+         AND s.source_id=g.source_id AND s.origin=g.origin AND s.generation=g.authority_generation
+         AND g.selection_hash=ANY(s.required_selections))
+      ORDER BY ref`,
+    [sourceId],
   );
 }
 
@@ -194,7 +213,7 @@ export async function stillHeld(
  */
 export async function voidBaseline(
   tx: Tx,
-  ref: number,
+  ref: number | number[],
   reason: string,
   refused = 0,
 ): Promise<void> {
@@ -204,7 +223,7 @@ export async function voidBaseline(
            base_version = NULL, base_at = NULL, boundary_at = NULL, deadline_at = NULL, walk = NULL,
            polled_at = NULL, cadence_sec = 0, readings_until = NULL, offers_until = NULL,
            records_until = NULL, received_version = 0, missing = '{}'::jsonb
-     WHERE ref = ${ref} AND state <> 'closed'`;
+     WHERE ref = ANY(${typeof ref === "number" ? [ref] : ref}::bigint[]) AND state <> 'closed'`;
 }
 
 /** An answer of an installation that another one of the same instance has replaced. */
@@ -262,6 +281,43 @@ export async function takeHistory(
 const lockPeer = (tx: Tx, origin: string) =>
   tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer_grant:${origin}`}, 0))`;
 
+/** The configured selection set, including unsupported or refused products, fences an explicit switch. */
+async function requireSelections(tx: Tx, origin: string, wanted: readonly WantedSource[]) {
+  const scopes = wanted.map(({ selection }) => ({
+    source: selection.source,
+    hash: selectionHash(selection),
+  }));
+  const changed = await tx<{ source_id: string }[]>`
+    WITH wanted AS (
+      SELECT source, array_agg(DISTINCT hash ORDER BY hash) AS hashes
+      FROM jsonb_to_recordset(${JSON.stringify(scopes)}::text::jsonb) AS w(source text, hash text)
+      GROUP BY source
+    ), required AS (
+      SELECT a.source_id, COALESCE(w.hashes, '{}'::text[]) AS hashes
+      FROM conditions.source_authority a LEFT JOIN wanted w ON w.source = a.source_id
+      WHERE a.origin = ${origin} AND a.shown_generation < a.generation
+    )
+    UPDATE conditions.source_authority a SET required_selections = r.hashes
+      FROM required r WHERE a.source_id = r.source_id AND a.required_selections <> r.hashes
+      RETURNING a.source_id`;
+  // A narrower configuration may leave only already completed grants. Require
+  // a fresh walk so the next check can finish the handover under that choice.
+  if (changed.length === 0) return;
+  const rows = await tx<{ ref: number }[]>`
+    SELECT g.ref::float8 AS ref FROM conditions.peer_grant g
+    JOIN conditions.source_authority a ON a.source_id=g.source_id AND a.origin=g.origin
+      AND a.generation=g.authority_generation
+    WHERE g.origin=${origin} AND g.state='current'
+      AND g.source_id=ANY(${changed.map((r) => r.source_id)}::text[])
+    ORDER BY g.ref FOR UPDATE OF g`;
+  if (rows.length)
+    await voidBaseline(
+      tx,
+      rows.map((r) => r.ref),
+      "selection",
+    );
+}
+
 /** What an instance asks a peer for of one source, with the ids it is known by here. */
 export interface WantedSource {
   selection: Selection;
@@ -307,6 +363,7 @@ export async function reconcileGrants(
     })),
   );
   return sql.begin(async (tx) => {
+    for (const [origin, selections] of configured) await requireSelections(tx, origin, selections);
     const close = async (where: postgres.PendingQuery<postgres.Row[]>, reason: string) => {
       const rows = await tx<{ ref: string }[]>`
         SELECT g.ref::text AS ref FROM conditions.peer_grant g WHERE ${where} ORDER BY g.ref FOR UPDATE`;
@@ -484,6 +541,7 @@ export async function takeGrants(
       "not_granted",
       now,
     );
+    await requireSelections(tx, origin, wanted);
     return outcomes;
   }) as Promise<GrantOutcome[]>;
 }
@@ -571,7 +629,6 @@ const newWalk = (from: Pick<HeldGrant, "base" | "base_version"> | null): WalkSta
   startVersion: null,
   class: null,
   through: 0,
-  deadline: null,
 });
 
 /** Has a grant read whole again, what it holds shown meanwhile: every stretch of it is compared as it comes. */

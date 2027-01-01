@@ -219,23 +219,45 @@ async function receivedLines(sql: postgres.Sql): Promise<string[]> {
       missing: number;
       gaps: number;
       members: number;
+      expired: boolean;
+      no_history: boolean;
+      transferring: boolean;
     }[]
   >`
     SELECT g.source_id, g.origin, g.state, g.reason, g.walked_at, g.polled_at, g.refused,
+           g.expires_at <= conditions.trusted_now() AS expired,
+           NOT conditions.peer_source_allows(g.source_id, 'keep') AND EXISTS (
+             SELECT 1 FROM jsonb_each_text(g.selection->'coverage') WHERE value='events') AS no_history,
+           EXISTS (SELECT FROM conditions.source_authority a WHERE a.source_id=g.source_id AND a.origin=g.origin
+             AND a.shown_generation<a.generation) AS transferring,
            (SELECT COALESCE(sum(jsonb_array_length(m.value)), 0)::int FROM jsonb_each(g.missing) m) AS missing,
            (SELECT count(*)::int FROM conditions.peer_event_gap e WHERE e.grant_ref = g.ref) AS gaps,
            (SELECT count(*)::int FROM conditions.peer_member m
              WHERE m.grant_ref = g.ref AND m.baseline = g.baseline) AS members
-      FROM conditions.peer_grant g WHERE g.state <> 'closed' ORDER BY g.source_id, g.origin`;
+      FROM conditions.peer_grant g WHERE g.state <> 'closed' OR g.reason='paced' ORDER BY g.source_id, g.origin`;
   const at = (t: Date | null) => t?.toISOString() ?? "never";
   const lines = grants.map(
     (g) =>
-      `${g.source_id} from ${g.origin}: ${g.state}${g.reason === null ? "" : ` (${g.reason})`}, ` +
+      `${g.source_id} from ${g.origin}: ${g.expired ? "expired" : g.state}${g.reason === null ? "" : ` (${g.reason})`}, ` +
+      (g.transferring ? "waiting for all selected scopes before display, " : "") +
+      (g.no_history ? "local policy excludes event history, " : "") +
       `${g.members} records, read ${at(g.walked_at)}, source polled ${at(g.polled_at)}` +
       `${g.refused > 0 ? `, ${g.refused} not taken` : ""}` +
       `${g.missing > 0 ? `, ${g.missing} missing` : ""}` +
       `${g.gaps > 0 ? `, ${g.gaps} gaps in its events` : ""}`,
   );
+  const pending = await sql<{ source_id: string; origin: string; missing: number }[]>`
+    SELECT a.source_id,a.origin,count(*)::int AS missing
+      FROM conditions.source_authority a CROSS JOIN LATERAL unnest(a.required_selections) w(hash)
+      WHERE a.origin IS NOT NULL AND a.shown_generation<a.generation AND NOT EXISTS (
+        SELECT FROM conditions.peer_grant g WHERE g.origin=a.origin AND g.source_id=a.source_id
+          AND g.authority_generation=a.generation AND g.selection_hash=w.hash
+          AND g.state<>'closed' AND g.expires_at>conditions.trusted_now())
+      GROUP BY a.source_id,a.origin ORDER BY a.source_id,a.origin`;
+  for (const row of pending)
+    lines.push(
+      `${row.source_id} from ${row.origin} awaits ${row.missing} required grants before handover`,
+    );
   if (lines.length === 0) lines.push("no source is read from a peer");
   for (const o of await suspectedOverlaps(sql)) {
     lines.push(

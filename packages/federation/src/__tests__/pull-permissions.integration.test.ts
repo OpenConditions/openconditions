@@ -12,7 +12,13 @@ import { PROTOCOL_VERSION, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
 import { PAGE_BUDGET, readChecks, readEvents, requestGrants } from "../publish/index.js";
-import { checksRequest, landEventsPage, takeChecks, takeGrants } from "../receive/index.js";
+import {
+  checksRequest,
+  landEventsPage,
+  switchAuthority,
+  takeChecks,
+  takeGrants,
+} from "../receive/index.js";
 import {
   A,
   B,
@@ -368,3 +374,77 @@ it.each(["missing", "extra", "same id", "reordered"])(
     expect(await exchange.grants(true)).toEqual(held);
   },
 );
+
+it.each(["refused", "expired", "too late", "tight", "product"] as const)(
+  "preserves direct authority until all required selections can stand (%s)",
+  async (kind) => {
+    await publishCatalogue(b);
+    await poll(b, EVENTS, start, { situations: [closure("direct", start)] });
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: A, by: "test", now: start });
+    const second: Selection = {
+      source: EVENTS,
+      coverage: { feature: kind === "refused" ? "events" : "current" },
+    };
+    const chosen = async () =>
+      (
+        await b.sql`SELECT shown_origin FROM conditions.source_authority WHERE source_id=${EVENTS}`
+      )[0]?.["shown_origin"];
+    const direct = async () =>
+      (
+        await listSituations(reader, { limit: 10, scope: "operator", at: new Date(clock.now) })
+      ).records.map((r) => r["id"]);
+    if (kind === "tight")
+      await poll(a, EVENTS, start, {
+        situations: [closure("one", start, { expiresAt: "2026-10-01T10:02:25.000Z" })],
+      });
+    await exchange.ask(kind === "refused" || kind === "expired" ? [history, second] : [history]);
+    const first = await exchange.fetchPage(EVENTS);
+    if (!first.answer.ok || !first.answer.value.evidence) throw new Error("no current page");
+    if (kind === "product") first.answer.value.evidence.recordsUntil = "2026-10-01T10:02:25.000Z";
+    if (kind === "too late") clock.advance(3599);
+    await exchange.land(first.held, first.request, first.answer.value);
+    if (kind === "expired") {
+      const [, other] = await exchange.grants();
+      if (!other) throw new Error("second selection missing");
+      await b.sql`UPDATE conditions.peer_grant SET expires_at=${clock.now} WHERE ref=${first.held.ref}`;
+      const another = new Exchange(exchange.publisher, exchange.receiver);
+      another.grant = async () =>
+        (await another.grants()).find((g) => g.ref === other.ref) ?? other;
+      await another.walk(EVENTS);
+    }
+    expect(await chosen()).toBeNull();
+    expect((await visible()).size).toBe(0);
+    if (kind !== "too late") expect(await direct()).toEqual([`oc:situation:${EVENTS}:direct`]);
+    if (kind === "refused") {
+      await exchange.ask([history]);
+      await exchange.walk(EVENTS);
+      expect(await chosen()).toBe(A);
+      expect(await direct()).toEqual([id]);
+    }
+  },
+);
+
+it("keeps the first remaining deadline through partial changes and clears it after an empty repair", async () => {
+  const expiresAt = "2026-10-01T10:10:00.000Z";
+  const first = closure("one", start, { expiresAt });
+  await poll(a, EVENTS, start, { situations: [first, closure("other", start)] });
+  await exchange.ask([history]);
+  await exchange.walk(EVENTS);
+  const deadline = async () => (await exchange.grant(EVENTS)).deadline_at?.toISOString();
+  expect(await deadline()).toBe(expiresAt);
+  clock.advance(60);
+  await poll(
+    a,
+    EVENTS,
+    clock.now,
+    { situations: [closure("other", clock.now, { lon: 5 })] },
+    { complete: false },
+  );
+  await exchange.walk(EVENTS);
+  expect(await deadline()).toBe(expiresAt);
+  await poll(a, EVENTS, clock.advance(60), { situations: [] });
+  await b.sql`UPDATE conditions.peer_grant SET base=NULL,base_version=NULL`;
+  await exchange.walk(EVENTS);
+  expect((await visible()).size).toBe(0);
+  expect(await deadline()).toBeUndefined();
+});

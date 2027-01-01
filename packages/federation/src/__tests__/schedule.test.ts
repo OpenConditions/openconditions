@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { backoffSec, nextCheck, OVERHEADS, worstDelaySec } from "../receive/schedule.js";
+import {
+  backoffSec,
+  canLand,
+  grantClock,
+  nextCheck,
+  OVERHEADS,
+  worstDelaySec,
+} from "../receive/schedule.js";
 
 const NOW = Date.parse("2026-10-01T10:00:00.000Z");
 const sec = (n: number) => NOW + n * 1000;
@@ -67,3 +74,33 @@ it("reserves time strictly inside the margin, including one lost response", () =
     false,
   );
 });
+
+it.each([151, 179, 180])(
+  "refuses a deadline at 180 after a delayed walk ending at %i",
+  (elapsed) => {
+    expect(
+      nextCheck(
+        { polledAt: NOW, cadenceSec: 120, deadline: sec(180), boundary: null },
+        sec(elapsed),
+      ).keepsDeadline,
+    ).toBe(false);
+  },
+);
+
+it.each(["deadline_at", "confirmation_until", "expires_at"] as const)(
+  "uses the first effective limit even when only %s changes",
+  (field) => {
+    const clock = grantClock({
+      polled_at: new Date(NOW),
+      cadence_sec: 120,
+      boundary_at: null,
+      deadline_at: new Date(sec(900)),
+      expires_at: new Date(sec(900)),
+      confirmation_until: new Date(sec(900)),
+      [field]: new Date(sec(145)),
+    });
+    expect(nextCheck(clock, NOW).keepsDeadline).toBe(false);
+    expect(canLand(clock, sec(109))).toBe(true);
+    expect(canLand(clock, sec(110))).toBe(false);
+  },
+);

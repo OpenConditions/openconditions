@@ -35,7 +35,9 @@ export { landPushedPage, PushedPageError, type PushLanded } from "./push.js";
 export {
   backoffSec,
   CONTROL_TIMEOUT_MS,
+  canLand,
   type GrantClock,
+  grantClock,
   MAX_QUIET_SEC,
   MIN_SLOT_SEC,
   nextCheck,

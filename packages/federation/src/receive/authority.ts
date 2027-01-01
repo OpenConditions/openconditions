@@ -73,9 +73,23 @@ export async function heldAuthority(
   sourceId: string,
   { settles = false }: { settles?: boolean } = {},
 ): Promise<Authority | undefined> {
-  const [row] = await tx<{ origin: string | null; generation: string }[]>`
-    SELECT origin, generation::text AS generation FROM conditions.source_authority
-     WHERE source_id = ${sourceId} ${settles ? tx`FOR NO KEY UPDATE` : tx`FOR SHARE`}`;
+  // Two aliases finishing concurrently must see one another's completed walks.
+  const rows = await tx<
+    { source_id: string; origin: string | null; generation: string; transferring: boolean }[]
+  >`
+    SELECT source_id, origin, generation::text AS generation, shown_generation < generation AS transferring FROM conditions.source_authority
+     WHERE ${
+       settles
+         ? tx`logical_id = (SELECT logical_id FROM conditions.source_authority WHERE source_id = ${sourceId})
+       ORDER BY source_id FOR NO KEY UPDATE`
+         : tx`source_id = ${sourceId} FOR SHARE`
+     }`;
+  // The completing page may need every sibling and the displaced grants.
+  // Lock them in the same order as erasures, before locking the page's own grant.
+  if (settles && rows.some((r) => r.transferring)) {
+    await tx`SELECT 1 FROM conditions.peer_grant WHERE source_id=ANY(${rows.map((r) => r.source_id)}::text[]) ORDER BY ref FOR UPDATE`;
+  }
+  const row = rows.find((r) => r.source_id === sourceId);
   return row === undefined ? undefined : { origin: row.origin, generation: Number(row.generation) };
 }
 
@@ -130,9 +144,15 @@ export async function claimSource(
   if (ids[0] === CROWD_SOURCE_ID) return { ok: true, generation: 0 };
   // takeGrants holds the instance revision across all the choices in this answer.
   const rows = await tx<
-    { source_id: string; logical_id: string; origin: string | null; generation: string }[]
+    {
+      source_id: string;
+      logical_id: string;
+      origin: string | null;
+      generation: string;
+      transferring: boolean;
+    }[]
   >`
-    SELECT source_id, logical_id, origin, generation::text AS generation
+    SELECT source_id, logical_id, origin, generation::text AS generation, shown_generation < generation AS transferring
       FROM conditions.source_authority
      WHERE source_id = ANY(${ids as unknown as string[]}::text[]) ORDER BY source_id FOR UPDATE`;
   const other = rows.find((row) => row.origin !== origin);
@@ -148,11 +168,12 @@ export async function claimSource(
   const generation = Number(chosen?.generation ?? rows[0]?.generation ?? 1);
   const logicalId = chosen?.logical_id ?? ids[0];
   if (free.length > 0) {
-    // Nothing of them is shown here, so nothing has to be shown until the peer was read.
+    // A name added to a handover waits for the same complete baseline.
+    const transferring = rows.some((row) => row.transferring);
     await tx`
       INSERT INTO conditions.source_authority
         (source_id, logical_id, origin, generation, shown_origin, shown_generation, chosen_at, chosen_by)
-      SELECT q.id, ${logicalId}, ${origin}, ${generation}, ${origin}, ${generation}, ${now},
+      SELECT q.id, ${logicalId}, ${origin}, ${generation}, ${transferring ? null : origin}, ${transferring ? 0 : generation}, ${now},
              'configuration'
         FROM unnest(${free}::text[]) AS q(id)`;
     await endDirectWork(tx, free);
@@ -245,7 +266,7 @@ export async function switchAuthority(
         FROM unnest(${moved}::text[]) AS q(id)
       ON CONFLICT (source_id) DO UPDATE
         SET origin = excluded.origin, generation = excluded.generation,
-            chosen_at = excluded.chosen_at, chosen_by = excluded.chosen_by`;
+            required_selections = '{}', chosen_at = excluded.chosen_at, chosen_by = excluded.chosen_by`;
     await joinIds(tx, sources, opts.sourceId);
     if (moved.length > 0) {
       await markOrigin(tx, moved);

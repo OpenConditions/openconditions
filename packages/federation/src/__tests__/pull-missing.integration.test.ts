@@ -108,6 +108,9 @@ describe("records renewed that the subscriber never had", () => {
     expect(named.reduce((sum, n) => sum + n, 0)).toBeGreaterThan(0);
     await exchange.round();
     expect(await state()).toEqual({ shown: 12, missing: 0, refused: 0 });
+    expect((await exchange.grant(EVENTS)).deadline_at?.getTime()).toBe(
+      Date.parse(clock.now) + 600_000,
+    );
   });
 
   it("are dropped only once the publisher says they are gone", async () => {
