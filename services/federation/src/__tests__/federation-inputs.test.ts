@@ -73,6 +73,7 @@ describe("federation startup", () => {
     try {
       const response = await app.inject({ method: "GET", url: ACTOR_WELL_KNOWN_PATH });
       expect(response.json()).toMatchObject({ outbox: "https://me.example.org/peer/outbox" });
+      expect(app.server.requestTimeout).toBe(30_000);
     } finally {
       await app.close();
     }

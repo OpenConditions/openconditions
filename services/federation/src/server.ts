@@ -123,6 +123,8 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   const proxies = settings.trustedProxies;
   const app = Fastify({
     logger: options.logger ?? requestLog,
+    // A message is 1 MiB at most; a connection is not kept for one that never comes whole.
+    requestTimeout: 30_000,
     ...(proxies !== undefined
       ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }
       : {}),

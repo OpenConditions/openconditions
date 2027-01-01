@@ -255,6 +255,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   const app = Fastify({
     logger: options.logger ?? requestLog,
+    // The largest body is a batch of blinded tokens; a report is canonical within 64 KiB.
+    bodyLimit: 256 * 1024,
+    requestTimeout: 30_000,
     routerOptions: { maxParamLength: RECORD_ID_MAX_BYTES },
     ...(proxies !== undefined
       ? { trustProxy: (address: string) => isTrustedProxy(proxies, address) }

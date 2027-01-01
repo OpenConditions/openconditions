@@ -162,6 +162,17 @@ describe("the enrollment limit behind reverse proxies", () => {
   });
 });
 
+it("waits half a minute for a request, and takes no body larger than a batch of tokens", async () => {
+  const server = await app("");
+  expect(server.server.requestTimeout).toBe(30_000);
+  const res = await server.inject({
+    method: "POST",
+    url: "/contrib/tokens",
+    payload: { padding: "x".repeat(256 * 1024) },
+  });
+  expect(res.statusCode).toBe(413);
+});
+
 describe("GET /contrib/reporter/me behind reverse proxies", () => {
   it("meters reads by resolved client and gives malformed addresses one allowance", async () => {
     const server = await app(CHAIN);
