@@ -596,6 +596,9 @@ export function registerFeedStatusRoute(
   });
 }
 
+/** The stretches one answer of `/segments.geojson` holds at most. */
+const MAX_SEGMENTS = 20_000;
+
 /**
  * The segment-spine endpoints: routing outputs over bound situation effects
  *   GET /valhalla/exclusions.json · /segments/conditions.json
@@ -678,15 +681,11 @@ export function registerPublishRoutes(
     // postgres-js returns `timestamptz` as a JS `Date`, not a string (same as
     // the observations readers) -- coerce to ISO before handing rows to
     // segmentsToGeoJSON, which expects SegmentSpeedRow.observedAt as a string.
-    const rawRows = await dbOf(req).execute<
-      Array<
-        Omit<SegmentSpeedRow, "observedAt"> & {
-          observedAt?: string | Date | null;
-          permissionLicenses: string[] | null;
-        }
-      >
-    >(
-      `SELECT s.segment_id AS "segmentId", s.dir, s.highway, s.ref,
+    // Measured stretches first: a box that holds more than the limit then lacks
+    // segments with nothing to say, not the jam on one of them.
+    const segments = (
+      measured: boolean,
+    ) => `(SELECT s.segment_id AS "segmentId", s.dir, s.highway, s.ref,
               ST_AsGeoJSON(measurement.geom) AS geojson,
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               sp.speed_ratio AS "speedRatio", sp.los, sp.confidence,
@@ -705,9 +704,22 @@ export function registerPublishRoutes(
        ) measurement
        WHERE s.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
          AND measurement.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
-       LIMIT 20000`,
-      [west, south, east, north],
-    );
+         AND sp.segment_id IS ${measured ? "NOT " : ""}NULL
+       LIMIT ${MAX_SEGMENTS + 1})`;
+    const found = await dbOf(req).execute<
+      Array<
+        Omit<SegmentSpeedRow, "observedAt"> & {
+          observedAt?: string | Date | null;
+          permissionLicenses: string[] | null;
+        }
+      >
+    >(`${segments(true)} UNION ALL ${segments(false)} LIMIT ${MAX_SEGMENTS + 1}`, [
+      west,
+      south,
+      east,
+      north,
+    ]);
+    const rawRows = found.slice(0, MAX_SEGMENTS);
     const rows: SegmentSpeedRow[] = rawRows.map((row) => ({
       ...row,
       observedAt: row.observedAt instanceof Date ? row.observedAt.toISOString() : row.observedAt,
@@ -723,7 +735,10 @@ export function registerPublishRoutes(
         rawRows.length > 0,
       ),
     );
-    return reply.send(segmentsToGeoJSON(rows));
+    return reply.send({
+      ...segmentsToGeoJSON(rows),
+      ...(found.length > rawRows.length ? { truncated: true } : {}),
+    });
   });
 
   app.get("/segments/speed-ways.csv", async (req, reply) => {

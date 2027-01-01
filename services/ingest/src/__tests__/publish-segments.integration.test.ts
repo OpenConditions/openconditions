@@ -213,6 +213,44 @@ describe("GET /segments.geojson", () => {
     });
   }, 30_000);
 
+  it("keeps the jam of a box that holds more segments than an answer, and says that it was cut", async () => {
+    const box = "bbox=9.99,49.99,10.3,50.01";
+    const read = async (app: FastifyInstance) => {
+      const body = (
+        await app.inject({ method: "GET", url: `/segments.geojson?${box}` })
+      ).json() as {
+        features: { properties: Record<string, unknown> }[];
+        truncated?: boolean;
+      };
+      const [first] = body.features;
+      return [body.features.length, first?.properties["segment_id"], body.truncated];
+    };
+    const fill = (from: number, to: number) => sql`
+      INSERT INTO conditions.road_segment
+        (segment_id, way_id, dir, geom, highway, length_m, min_zoom, free_flow_kph, computed_at)
+      SELECT n || ':z', 1000000 + n, 'f', ST_SetSRID(ST_MakeLine(
+          ST_Point(10 + n / 100000.0, 50), ST_Point(10.00001 + n / 100000.0, 50)), 4326),
+        'primary', 1, 5, 50, ${NOW} FROM generate_series(${from}::int, ${to}::int) n`;
+    await fill(1, 20_000);
+    await sql`
+      INSERT INTO conditions.segment_speed
+        (from_fraction, to_fraction, segment_id, current_kph, free_flow_kph, speed_ratio, los,
+         confidence, source_tier, contributing, is_estimated, observed_at, permission_licenses)
+      VALUES (0, 1, '20000:z', 5, 50, 0.1, 'stationary', 'measured', 'sensor',
+        ARRAY['test-source'], false, ${NOW}, ARRAY['CC0-1.0'])`;
+    await speedsOfNow(sql);
+    try {
+      await withApp(undefined, async (app) => {
+        expect(await read(app)).toEqual([20_000, "20000:z", undefined]);
+        await fill(20_001, 20_001);
+        expect(await read(app)).toEqual([20_000, "20000:z", true]);
+      });
+    } finally {
+      await sql`DELETE FROM conditions.segment_speed WHERE segment_id LIKE '%:z'`;
+      await sql`DELETE FROM conditions.road_segment WHERE segment_id LIKE '%:z'`;
+    }
+  }, 30_000);
+
   it("rejects a request with no bbox", async () => {
     await withApp(undefined, async (app) => {
       const res = await app.inject({ method: "GET", url: "/segments.geojson" });

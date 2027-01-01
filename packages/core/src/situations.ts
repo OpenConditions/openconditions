@@ -2,7 +2,7 @@ import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
 import { standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { pageOverBoth, receivedRelation } from "./received.js";
+import { pageClosuresFirst, pageOverBoth, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -58,6 +58,8 @@ export interface SituationQuery extends RecordFilters {
    * grant for that use holds it, and expires with that grant. Default `display`.
    */
   use?: GrantedUse;
+  /** Every situation that closes a road before all others, each part by id. */
+  closuresFirst?: boolean;
   /** The last id of the previous page. */
   cursor?: string;
   limit: number;
@@ -127,19 +129,44 @@ function situationPageSql(
  * snapshot for both. The origin may change between requests.
  */
 export async function listSituations(db: QueryRunner, q: SituationQuery): Promise<SituationPage> {
-  const page = await pageOverBoth(
-    q.cursor,
-    q.limit,
-    (cursor, limit) => situationPage(db, { ...q, cursor, limit }, false),
-    async (cursor, limit) =>
-      q.ownOnly === true
+  const part =
+    (received: boolean, closures?: boolean) =>
+    async (
+      cursor: string | undefined,
+      limit: number,
+    ): Promise<{ rows: Rec[]; next: string | null }> =>
+      received && q.ownOnly === true
         ? { rows: [], next: null }
-        : situationPage(db, { ...q, cursor, limit }, true),
-  );
+        : situationPage(db, { ...q, cursor, limit, closures }, received);
+  const page = q.closuresFirst
+    ? await pageClosuresFirst(q.cursor, q.limit, (of) => part(of.received, of.closures))
+    : await pageOverBoth(q.cursor, q.limit, part(false), part(true));
   return { records: page.rows, next: page.next };
 }
 
-type PagedQuery = Omit<SituationQuery, "cursor"> & { cursor: string | undefined };
+type PagedQuery = Omit<SituationQuery, "cursor"> & {
+  cursor: string | undefined;
+  /** Only the situations that close a road, or only the others; absent, both. */
+  closures: boolean | undefined;
+};
+
+const CLOSING = `(@.kind == "closure"
+  || (@.kind == "lane_restriction" && @.vehicleImpact == "all_lanes_closed"))`;
+
+/**
+ * Whether the situation aliased `s` closes a road to anybody: by its kind, or by
+ * an effect of its own or of a phase that leaves no lane open. A received one
+ * has its effects in its record alone.
+ */
+const closesRoadSql = (received: boolean): string =>
+  received
+    ? `(s.kind = 'closure'
+        OR jsonb_path_exists(s.record, '$.effects[*] ? ${CLOSING}')
+        OR jsonb_path_exists(s.record, '$.details.phases[*].effects[*] ? ${CLOSING}'))`
+    : `(s.kind = 'closure' OR EXISTS (
+         SELECT 1 FROM conditions.situation_effect c WHERE c.situation_id = s.id
+            AND (c.kind = 'closure' OR (c.kind = 'lane_restriction'
+              AND c.value ->> 'vehicleImpact' = 'all_lanes_closed'))))`;
 
 /** One page of this instance's situations, or of the received ones: the same filters over either. */
 async function situationPage(
@@ -200,6 +227,8 @@ async function situationPage(
       `(s.valid_from IS NULL OR s.valid_from <= $1::timestamptz + make_interval(days => ${p(q.horizonDays)}))`,
     );
   }
+  if (q.closures !== undefined)
+    clauses.push(`${q.closures ? "" : "NOT "}${closesRoadSql(received)}`);
   if (q.cursor !== undefined) clauses.push(`s.id > ${p(q.cursor)}`);
   // A world of alert polygons is megabytes at full detail; a map drawing it
   // asks for fewer positions. The filters above read the stored geometry.

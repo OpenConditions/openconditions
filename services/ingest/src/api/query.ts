@@ -2,8 +2,10 @@ import {
   CONFIDENCE_LEVELS,
   GRANTED_USES,
   gridCellCount,
+  isClosuresFirstCursor,
   isReadingCursor,
   isRecordCursor,
+  isSituationCursor,
   MAX_GRID_CELLS,
 } from "@openconditions/core";
 import { z } from "zod";
@@ -164,7 +166,21 @@ export const SituationListQuery = SituationListBase.extend({
       "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display",
     )
     .optional(),
-}).superRefine(checkSituationWindow);
+  order: z
+    .enum(["id", "closures"])
+    .describe(
+      "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id",
+    )
+    .optional(),
+  cursor: cursorOf(isSituationCursor),
+})
+  .superRefine(checkSituationWindow)
+  .superRefine((q, ctx) => {
+    if (q.cursor === undefined) return;
+    if (isClosuresFirstCursor(q.cursor) !== (q.order === "closures")) {
+      ctx.addIssue({ code: "custom", path: ["cursor"], message: "cursor is of another order" });
+    }
+  });
 
 /** A complete TraFF feed has the same filters, but no externally visible page. */
 export const TraffQuery = SituationListBase.omit({ cursor: true, limit: true })

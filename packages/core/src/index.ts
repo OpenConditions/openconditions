@@ -10,7 +10,13 @@ export * from "./observations.js";
 export * from "./offers.js";
 export { readOwnRecord } from "./own-record.js";
 export * from "./query-runner.js";
-export { isReadingCursor, isRecordCursor, readReceivedRecord } from "./received.js";
+export {
+  isClosuresFirstCursor,
+  isReadingCursor,
+  isRecordCursor,
+  isSituationCursor,
+  readReceivedRecord,
+} from "./received.js";
 export { derivedExit, type RecordFilters, readExit, type Scope } from "./record-filters.js";
 export * from "./record-namespace.js";
 export * from "./routing-evidence.js";

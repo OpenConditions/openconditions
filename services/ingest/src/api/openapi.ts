@@ -323,7 +323,7 @@ export const PUBLISH_ROUTES: readonly ApiRoute[] = [
     path: "/segments.geojson",
     operationId: "listSegmentsGeoJson",
     summary:
-      "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, with a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties." +
+      "The directed road segments inside `bbox` as a GeoJSON FeatureCollection, those with a speed first. It holds at most 20,000 and says `truncated: true` if the box has more. There is a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties." +
       LICENSE_HEADER,
     query: z.object({ bbox: PublishBbox }),
     produces: ["application/geo+json"],

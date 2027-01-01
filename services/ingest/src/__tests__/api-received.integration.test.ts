@@ -302,6 +302,40 @@ it("lists a peer's situations for the uses its grant names, and this instance's 
   expect(await walk("/situations", "&use=alerts")).toEqual(own);
 });
 
+it("lists a peer's closures before what closes nothing here", async () => {
+  const own = (local: string) => `oc:situation:${OWN}:${local}`;
+  const order = async () => walk("/situations", "&order=closures");
+  const opens = (table: "situation" | "peer_record", id: string, closes: boolean) => {
+    const kind = closes ? "closure" : "roadworks";
+    const idOf = ours.sql(table === "situation" ? "id" : "record_id");
+    return ours.sql`
+      UPDATE conditions.${ours.sql(table)}
+         SET kind = ${kind}, record = jsonb_set(record, '{kind}', to_jsonb(${kind}::text))
+       WHERE ${idOf} = ${id}`;
+  };
+  expect(await order()).toEqual([own("d1"), own("d2"), events("n1"), events("n2")]);
+  const [{ record } = { record: {} }] = await ours.sql<{ record: Rec }[]>`
+    SELECT record FROM conditions.peer_record WHERE record_id = ${events("n1")}`;
+  const effects = ours.sql`UPDATE conditions.situation_effect SET kind = 'advisory'
+     WHERE situation_id = ${own("d1")}`;
+  try {
+    await effects;
+    await opens("situation", own("d1"), false);
+    await opens("peer_record", events("n1"), false);
+    // It still closes the road by its effect.
+    expect(await order()).toEqual([own("d2"), events("n1"), events("n2"), own("d1")]);
+    await ours.sql`UPDATE conditions.peer_record
+        SET record = jsonb_set(record, '{effects}', '[]') WHERE record_id = ${events("n1")}`;
+    expect(await order()).toEqual([own("d2"), events("n2"), own("d1"), events("n1")]);
+  } finally {
+    await ours.sql`UPDATE conditions.situation_effect SET kind = 'closure'
+       WHERE situation_id = ${own("d1")}`;
+    await opens("situation", own("d1"), true);
+    await ours.sql`UPDATE conditions.peer_record SET kind = 'closure', record = ${ours.sql.json(record as never)}
+       WHERE record_id = ${events("n1")}`;
+  }
+});
+
 it("leaves what a peer sent out of the feeds navigation routes by", async () => {
   const own = ["d1", "d2"].map((local) => `oc:situation:${OWN}:${local}`);
   expect(await walk("/situations")).toHaveLength(4);

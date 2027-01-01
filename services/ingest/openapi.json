@@ -211,6 +211,17 @@
               "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
             },
             "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [
@@ -440,6 +451,17 @@
               "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
             },
             "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [{}],
@@ -664,6 +686,17 @@
               "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
             },
             "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [{}],
@@ -1576,6 +1609,17 @@
               "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
             },
             "description": "what the reader does with the situations. One a peer sent is listed only while a grant for that use holds it, and its expiresAt is that grant's. Name alerts before warning anyone of a situation: a grant to display one is none to send alerts from it. Situations this instance collected itself are listed for every use. Default display"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["id", "closures"],
+              "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
+            },
+            "description": "closures lists every situation that closes a road, to anybody, before all others, each part by id, so that a reader that stops before the last page misses none of them as long as it has room for them. Send it with every page. Default id"
           }
         ],
         "security": [{}],
@@ -3349,7 +3393,7 @@
     "/segments.geojson": {
       "get": {
         "operationId": "listSegmentsGeoJson",
-        "summary": "The directed road segments inside `bbox` (at most 20,000) as a GeoJSON FeatureCollection, with a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
+        "summary": "The directed road segments inside `bbox` as a GeoJSON FeatureCollection, those with a speed first. It holds at most 20,000 and says `truncated: true` if the box has more. There is a feature per measured interval or counter, clipped to from_fraction and to_fraction in travel order. Each carries its current fused speed, level of service and confidence where available, and per field the sources and contributors behind it. A speed to which a source contributed that is withheld from the scope is left out: the segment keeps its geometry without speed properties. `X-Data-License` lists the licences of the rows served (`unknown` when there are none).",
         "parameters": [
           {
             "name": "bbox",

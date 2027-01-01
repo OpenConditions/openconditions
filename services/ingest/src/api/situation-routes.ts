@@ -113,6 +113,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.from ? { from: new Date(q.from), to: q.to ? new Date(q.to) : at } : {}),
         ...(q.simplify !== undefined ? { simplify: q.simplify } : {}),
         ...(q.use ? { use: q.use } : {}),
+        ...(q.order === "closures" ? { closuresFirst: true } : {}),
         ...(q.cursor ? { cursor: q.cursor } : {}),
       }),
     );
