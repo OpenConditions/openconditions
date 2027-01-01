@@ -1,12 +1,10 @@
 import {
   type Catalog,
   type CatalogFeed,
-  materializeCatalogChildren,
   type RightsDeclaration,
   resolveAttribution,
 } from "@openconditions/ingest-framework";
 import type { SourceEntry } from "@openconditions/storage";
-import { INGEST_DOMAINS } from "./domains.js";
 
 /**
  * Every source the catalogue states rights for: the feeds it offers, active,
@@ -16,30 +14,22 @@ import { INGEST_DOMAINS } from "./domains.js";
  * display credits name. A source no layer holds any more is not listed: its
  * row keeps the rights last known. Whether the operator approved a feed is
  * recorded apart from this (`source_approval`). An entry declares what every
- * definition of its id does: where a feed is offered and its retired twin says
- * otherwise, both count.
+ * definition of its id does: where a feed is offered and its retired twin, or the
+ * release's own definition of a feed the instance defines itself, says otherwise,
+ * both count.
  * An attribution's `{year}` is the year of `at`, the boot that syncs them:
  * the stored credit is only the fallback of a reading that carries none.
  */
 export function catalogueSources(catalog: Catalog, at: Date = new Date()): SourceEntry[] {
   const offered = new Set(catalog.feeds.map((feed) => feed.id));
-  // A disabled registry grants no admissions. Resolve its current children
-  // for their rights even if an old approval is missing or no longer valid.
-  const retired = materializeCatalogChildren(
-    catalog.disabled.flatMap((feed) =>
-      feed.catalog?.approvedChildren === undefined
-        ? []
-        : [{ ...feed, catalog: { ...feed.catalog, approvedChildren: [] } }],
-    ),
-    INGEST_DOMAINS,
-  );
   const definitions = new Map<string, CatalogFeed[]>();
   for (const feed of [
     ...catalog.feeds,
     ...catalog.discovered,
     ...catalog.disabled,
-    ...retired.discovered,
+    ...catalog.retired,
     ...catalog.sources,
+    ...catalog.overridden,
   ]) {
     const known = definitions.get(feed.id);
     if (known) known.push(feed);

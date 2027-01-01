@@ -5,7 +5,7 @@ description: Configure a standalone instance with bundled or external PostGIS, s
 
 # Deploy with Docker Compose
 
-**Check the ingest image before you start.** The 0.12.0 image lacks `dist/bootstrap.js` and `dist/feed-review.js`, which these files require. It treats an empty feed list as every feed. Both Compose ingest services refuse to start without the review command, even when you supply the database. If the [Compose files](https://github.com/OpenConditions/openconditions/tree/main/deploy/compose) still pin 0.12.0, [run one feed from source](getting-started.md). For Compose, use both files from a [release](https://github.com/OpenConditions/openconditions/releases) that includes the command and [check its images](#checking-the-deployment).
+**Check the ingest image before you start.** The 0.12.0 image lacks `dist/bootstrap.js` and `dist/instance.js`, which these files require. Without configuration it polls every feed. Both Compose ingest services refuse to start without the `instance` command, even when you supply the database. If the [Compose files](https://github.com/OpenConditions/openconditions/tree/main/deploy/compose) still pin 0.12.0, [run one feed from source](getting-started.md). For Compose, use both files from a [release](https://github.com/OpenConditions/openconditions/releases) that includes the command and [check its images](#checking-the-deployment).
 
 Use Linux amd64 with Docker Compose 2.24 or later. A standalone instance needs ingest and PostgreSQL with PostGIS. The example runs both and sets an `8g` memory limit for ingest. Leave room for PostgreSQL and the host. For a database you already manage, follow [the external setup](#a-database-of-your-own). For a map, see [OpenMapX](openmapx.md).
 
@@ -24,7 +24,6 @@ Edit `.env` and clear any conflicting shell exports. Compose gives exported vari
 1. Choose a lower-case DNS name you control for `OPENCONDITIONS_INSTANCE_ID`. Ingest [seals it in the database](identity.md#the-instance-id) on first start. Keep the same ID when restoring.
 2. Generate `OPENCONDITIONS_SECRETS_KEY` once with `openssl rand -hex 32`. Save a protected recovery copy separately from the database backup. A new key cannot decrypt [stored grants or private keys](identity.md#secrets-encrypted-at-rest).
 3. Run `openssl rand -hex 24` twice. Use different results for `POSTGRES_PASSWORD` and `OPENCONDITIONS_INGEST_PASSWORD`. The example builds both URLs. Leave the optional service URLs present and empty.
-4. Leave `OPENCONDITIONS_INGEST_FEEDS` empty for the first start. The instance then contacts no publisher.
 
 For the bundled database, keep `COMPOSE_FILE=compose.yaml:compose.bundled.yaml`. Run `docker compose config --services`. Expect `postgis`, `bootstrap` and `ingest`. Then start the instance.
 
@@ -35,19 +34,14 @@ curl -fsS http://127.0.0.1:4100/status
 
 Compose waits for PostGIS to accept TCP connections, then `bootstrap` [prepares the database](database-migrations.md#preparing-a-standalone-database) and exits. Ingest applies migrations and starts the API. If setup fails, run `docker compose logs bootstrap ingest`, correct the settings and retry.
 
-Look for `status: ok`. Now review the feeds you want, for example Finnish road events.
+Look for `status: ok`. The instance contacts no publisher yet. Now review the feeds you want, for example Finnish road events.
 
 ```bash
-docker compose exec ingest node dist/feed-review.js fi-digitraffic-events
+instance() { docker compose exec ingest node dist/instance.js "$@"; }
+instance preview --approve fi-digitraffic-events
 ```
 
-Check the terms and requests it shows. To accept them, put its last line in `.env` in place of the empty `OPENCONDITIONS_INGEST_FEEDS` and apply it.
-
-```bash
-docker compose up --detach --wait
-```
-
-[Check the feed's first poll](feeds.md#check-the-result). A healthy API can still have no records. Keep the approved value in `.env` across restarts and updates, and [review again](feeds.md#when-a-feed-needs-another-review) when ingest asks for it.
+Check the terms and requests it shows. To accept them, run the `instance apply` command it prints with your reason. The feed is polled without a restart. [Check its first poll](feeds.md#check-the-result). A healthy API can still have no records. The database keeps the approval across restarts and updates. [Review again](feeds.md#when-a-feed-needs-another-review) when `instance status` asks for it.
 
 ## A database of your own
 
@@ -66,14 +60,14 @@ When adding a database role, supply the administrator URL again, repeat manual s
 
 ## Optional services
 
-Stop the stack with its old profiles before reassigning feeds or changing services. In `.env` set `COMPOSE_PROFILES` to a comma-separated list, for example `heavy,contributions`. Set the corresponding variables. For contributions, generate the two secrets separately with `openssl rand -hex 32`. Each database URL needs the [matching service login](database-migrations.md#preparing-a-standalone-database).
+Stop the stack with its old profiles before changing services. In `.env` set `COMPOSE_PROFILES` to a comma-separated list, for example `heavy,contributions`. Set the corresponding variables. For contributions, generate the two secrets separately with `openssl rand -hex 32`. Each database URL needs the [matching service login](database-migrations.md#preparing-a-standalone-database).
 
-| Profile         | Service                                                                                                          | Settings                                                                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `heavy`         | [A second ingest process](ingest.md#a-second-ingest-process)                                                     | `OPENCONDITIONS_INGEST_WORKER_FEEDS`, IDs of approved feeds. Primary ingest leaves them alone even when the profile is off |
-| `contributions` | [Crowd reports](contributions.md)                                                                                | `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL`, `OPENCONDITIONS_GRANT_SECRET`, `OPENCONDITIONS_REVIEWER_TOKEN`                |
-| `federation`    | [Exchange with peers](federation-onboarding.md)                                                                  | `OPENCONDITIONS_FEDERATION_DATABASE_URL` and the exchange settings in `federation.env`                                     |
-| `openlr`        | [OpenLR resolver](https://github.com/OpenConditions/openconditions/blob/main/services/openlr-resolver/README.md) | `OPENCONDITIONS_OPENLR_DATABASE_URL` in `.env` and `OPENLR_RESOLVER_URL=http://openlr-resolver:4200` in `ingest.env`       |
+| Profile         | Service                                                                                                          | Settings                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `heavy`         | [A second ingest process](ingest.md#a-second-ingest-process)                                                     | None in `.env`. Assign feeds with `instance preview --role`. They wait while the profile is off                      |
+| `contributions` | [Crowd reports](contributions.md)                                                                                | `OPENCONDITIONS_CONTRIBUTIONS_DATABASE_URL`, `OPENCONDITIONS_GRANT_SECRET`, `OPENCONDITIONS_REVIEWER_TOKEN`          |
+| `federation`    | [Exchange with peers](federation-onboarding.md)                                                                  | `OPENCONDITIONS_FEDERATION_DATABASE_URL` and the exchange settings in `federation.env`                               |
+| `openlr`        | [OpenLR resolver](https://github.com/OpenConditions/openconditions/blob/main/services/openlr-resolver/README.md) | `OPENCONDITIONS_OPENLR_DATABASE_URL` in `.env` and `OPENLR_RESOLVER_URL=http://openlr-resolver:4200` in `ingest.env` |
 
 The bundled catalogue has no feed that requires OpenLR. For a source that needs it, [build the graph](https://github.com/OpenConditions/openconditions/blob/main/services/openlr-resolver/README.md#building-the-graph) as its own owner and grant the [reader role](https://github.com/OpenConditions/openconditions/blob/main/services/openlr-resolver/README.md#database-roles) access. Bootstrap manages neither role. Give only the reader URL to the resolver. It reads the secret file into its own process environment. Its image checks HTTP health without querying the graph, so try a known reference against your graph before enabling a feed that needs it.
 
@@ -197,7 +191,7 @@ Keep a separate copy of the secrets key. With the old files and profiles, stop t
 A new PostgreSQL major version needs a dump and restore. For a compatible update, run `docker compose down` with the old files and profiles after the backup succeeds. Replace both YAML files from the same release and review the new example settings. The generated configuration disables [rolling handover](ingest.md#rolling-deployments).
 
 1. Run `docker compose up --detach --wait ingest` to apply migrations with only primary ingest and its dependencies.
-2. Check `GET /status` and the ingest logs. Feeds whose terms or requests changed [wait for a review](feeds.md#when-a-feed-needs-another-review). If the update applied migration 0009, [verify observation keys and the fusion refresh](database-migrations.md#verify-migration-0009).
+2. Check `GET /status`, the ingest logs and `instance status`. The image [installs its own importer release](importer-releases.md#with-a-new-image). Feeds whose terms or requests changed [wait for a review](feeds.md#when-a-feed-needs-another-review). If the update applied migration 0009, [verify observation keys and the fusion refresh](database-migrations.md#verify-migration-0009).
 3. Run `docker compose up --detach --wait` to bring up the enabled profiles. Check each service and confirm that [polls resume](feeds.md#check-the-result).
 
 ## Coolify

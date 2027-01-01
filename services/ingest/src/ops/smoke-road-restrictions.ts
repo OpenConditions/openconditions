@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { coreLog } from "@openconditions/core/server";
 import {
+  type Catalog,
   createFetchState,
   type FeedEndpoint,
   feedSecretValues,
@@ -13,7 +14,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { isVehicleSpecific, situationEffects } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
-import { domainOf, loadIngestCatalog, slotOf } from "../domains.js";
+import { domainOf, loadCheckoutCatalog, slotOf } from "../domains.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
 import { parseMainPayloads } from "../pipeline/parse.js";
@@ -51,6 +52,8 @@ export interface RunRestrictionSmokeDeps {
   /** The guarded fetch of admitted work; every request of the run goes through it. */
   fetch: typeof fetch;
   now?: () => string;
+  /** The catalogue its source is in; default the checkout's. */
+  catalog?: Pick<Catalog, "feeds">;
 }
 
 interface RequestRecord {
@@ -158,8 +161,8 @@ function recordingFetch(
   }) as typeof fetch;
 }
 
-async function smokeFeed(id: string) {
-  const feed = (await loadIngestCatalog()).feeds.find((candidate) => candidate.id === id);
+function smokeFeed(id: string, catalog: Pick<Catalog, "feeds"> = loadCheckoutCatalog()) {
+  const feed = catalog.feeds.find((candidate) => candidate.id === id);
   if (!feed) throw new Error(`smoke: restriction smoke source not configured`);
   return feed;
 }
@@ -182,7 +185,7 @@ export async function runRestrictionSmoke(
   if (!options.outputDir || options.outputDir.trim() === "") {
     throw new Error("smoke: an output directory is required");
   }
-  const feed = await smokeFeed(options.sourceId);
+  const feed = smokeFeed(options.sourceId, deps.catalog);
   const checkedAt = (deps.now ?? (() => new Date().toISOString()))();
   if (!Number.isFinite(Date.parse(checkedAt))) throw new Error("smoke: invalid checked time");
 
@@ -339,7 +342,7 @@ export async function main(args: string[]): Promise<void> {
     for (const note of databaseReport.notes) coreLog.info(`[smoke] ${note}`);
     return;
   }
-  const feed = await smokeFeed(options.sourceId);
+  const feed = smokeFeed(options.sourceId);
   const report = await withCommandWork("smoke-road-restrictions", (work) =>
     work(feed, ({ fetch }) => runRestrictionSmoke(options, { fetch })),
   );

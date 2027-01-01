@@ -33,6 +33,7 @@ const sidebars: SidebarsConfig = {
         "configuration",
         "identity",
         "ingest",
+        "importer-releases",
         "reverse-proxies",
         "monitoring",
         "troubleshooting",

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { importers } from "../importers/installed.js";
 import { type RunDeps, runSource } from "../pipeline/run.js";
 import { recordAttempt } from "../pipeline/source-status.js";
-import { runFeedOnce } from "../scheduler.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 

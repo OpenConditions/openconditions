@@ -188,7 +188,13 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       // Whatever it read into memory goes with it: the next poll starts from the last accepted one.
       const why = egress.signal.aborted ? egress.signal.reason : err;
       await retire(deps, attempt, why instanceof Error ? why.message : String(why));
-      return { count: 0, durationMs: Date.now() - started, superseded: true };
+      const superseded: RunResult = {
+        count: 0,
+        durationMs: Date.now() - started,
+        superseded: true,
+      };
+      roles?.settle(superseded);
+      return superseded;
     }
     roles?.settle(undefined);
     if (!attempt.closed) {
@@ -269,7 +275,7 @@ async function retire(deps: RunDeps, attempt: PollAttempt, why: string): Promise
 /** What a poll reads and changes of its feed's memory, and what of it the next one sees. */
 interface PollRoles {
   candidate: RoleState;
-  /** Makes the poll's changes the feed's, as its outcome allows; never called for a superseded one. */
+  /** Makes the poll's changes the feed's, as its outcome allows: none of a superseded one. */
   settle: (result: RunResult | undefined) => void;
 }
 
@@ -308,6 +314,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
           result.outcome !== "partial" &&
           !(slot.atomicMeasurements && (result.rejected ?? 0) > 0);
         if (!kept) restore();
+        else delete accepted.reparse;
       },
     };
   }
@@ -325,6 +332,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   return {
     candidate,
     settle(result) {
+      if (result?.superseded) return;
       const succeeded =
         result !== undefined &&
         result.error === undefined &&
@@ -334,6 +342,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
           result.outcome === "complete_empty");
       if (slot.transactionalRoles && !succeeded) return;
       Object.assign(accepted, candidate);
+      if (succeeded) delete accepted.reparse;
       if (candidate.statusIndex === undefined) delete accepted.statusIndex;
       if (candidate.statusIndexWhole === undefined) delete accepted.statusIndexWhole;
     },

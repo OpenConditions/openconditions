@@ -123,8 +123,6 @@ describe("createTrustProxy with a proxy chain", () => {
             OPENCONDITIONS_INSTANCE_ID: "proxy.example.org",
             OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
             OPENCONDITIONS_INGEST_ROLE: role,
-            OPENCONDITIONS_INGEST_FEEDS: "de-bw-mobidata-parking",
-            OPENCONDITIONS_INGEST_WORKER_FEEDS: "de-bw-mobidata-parking",
             TRUST_PROXY_CHAIN_CIDRS: "0.0.0.0/1,128.0.0.0/1",
           },
         },

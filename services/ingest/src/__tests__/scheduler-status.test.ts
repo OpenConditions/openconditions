@@ -1,9 +1,10 @@
 import { missingCredentials } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
+import { scheduleFeed } from "../feed-job.js";
+import { createBindingDrain, runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
-import { createBindingDrain, runFeedOnce, scheduleFeed } from "../scheduler.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";

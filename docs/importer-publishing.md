@@ -1,0 +1,94 @@
+---
+title: Publish importer releases
+description: Create the signing keys, publish, renew and withdraw importer releases, replace a key and recover from a compromise.
+---
+
+# Publish importer releases
+
+This runbook is for the owners of the repository. Operators follow [Update importers](importer-releases.md). **No key exists and nothing was published until the [key ceremony](#create-the-keys) has been held.** Until then images carry no trust root and refuse every release from outside.
+
+## How trust is arranged
+
+A release is a directory with a manifest, `release.json`, that names every byte of its importers, catalogue, registry snapshots and licence notices. Its builds are reproducible, so anyone can compare a published digest with a build of their own. Publishing signs the manifest with [TUF](https://theupdateframework.io/) metadata.
+
+| Key                               | Signs                                                    | Kept                                         |
+| --------------------------------- | -------------------------------------------------------- | -------------------------------------------- |
+| Root keys, at least three holders | Which keys may sign the rest. Two holders have to agree. | By each holder, offline                      |
+| Release key                       | Which releases are offered and what was withdrawn        | Secret of the `importer-release` environment |
+| Timestamp key                     | That this is still so, for 60 days at a time             | Secret of both environments                  |
+
+The roots are in [`services/ingest/trust`](https://github.com/OpenConditions/openconditions/tree/main/services/ingest/trust), and an image carries the newest one. They are separate from the [federation registry's](federation-registry.md). The branch and the release assets are only a way to deliver a bundle. Whoever can write to them can withhold news but not forge a release.
+
+## Create the keys
+
+Each root holder needs OpenSSL 3 and makes a key on a machine they control. Only the `.pub` file leaves it. Keep two protected copies in different places.
+
+```bash
+umask 077
+openssl genpkey -algorithm ed25519 -out holder.pem
+openssl pkey -in holder.pem -pubout -out holder.pub
+```
+
+One owner makes the release key and the timestamp key the same way. In a clean checkout of `main` with the public keys collected in `$keys`, prepare the tool and write the root.
+
+```bash
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm turbo run build --filter=@openconditions/importer-contract... --filter=@openconditions/model...
+tool() { pnpm --silent --filter @openconditions/ingest run importer-release "$@"; }
+root="$PWD/services/ingest/trust/1.root.json"
+tool create-root --publisher "OpenConditions" --version 1 --threshold 2 \
+  --root-key "$keys/a.pub" --root-key "$keys/b.pub" --root-key "$keys/c.pub" \
+  --release-key "$keys/release.pub" --timestamp-key "$keys/timestamp.pub" --out "$root"
+```
+
+Two holders, one after the other, check the key IDs, the thresholds and the publisher in the file against their own notes and sign it with `tool sign-root "$root" --key /path/to/holder.pem`. Commit the signed root in a pull request that every holder reviews. A root is valid for two years. Plan its replacement before then.
+
+## Set up the repository once
+
+1. Create the environment `importer-release`. Require a reviewer other than the person who started the run, prevent self-review and allow only the `main` branch. Add the secrets `IMPORTER_RELEASE_KEY` and `IMPORTER_TIMESTAMP_KEY` with the PEM text of the two private keys. Then delete the local copies, except one protected backup.
+2. Create the environment `importer-timestamp` for `main` only, without reviewers, and add `IMPORTER_TIMESTAMP_KEY`. The scheduled renewal uses it.
+3. Add a ruleset for the branch `importers` and the tags `importers-*` that restricts creating, updating and deleting them. Let GitHub Actions bypass it. The branch is replaced with each publication, so don't block force pushes for that bypass.
+
+## Publish a release
+
+1. In a pull request, raise `sequence` in [`services/ingest/importer-release.json`](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/importer-release.json) above the last published number. Add a `retirements` entry for each feed the release no longer has. Merge it and wait for the full qualification of `main`.
+2. Run the [Importer release workflow](https://github.com/OpenConditions/openconditions/blob/main/.github/workflows/importer-release.yml) on `main` with `review`. Two machines build the release and the run compares every file. The summary lists the manifest digest, each changed part and retired feeds since the last publication.
+3. Compare the digest with a build of your own if you can. Use an x64 Linux machine, the same commit and `OPENCONDITIONS_SOURCE_COMMIT` set to its full SHA.
+
+   ```bash
+   importers/build.sh
+   pnpm turbo run build --filter=@openconditions/ingest^...
+   OPENCONDITIONS_NATIVE_IMPORTERS=required OPENCONDITIONS_SOURCE_COMMIT=$(git rev-parse HEAD) \
+     pnpm --filter @openconditions/ingest run importer-release build "$(mktemp -d)"
+   ```
+
+4. Run the workflow with `publish` for the same commit. It builds and describes the release again and then waits. Approve the `importer-release` environment only if the digest is the one you reviewed.
+
+The signing job checks that digest again, signs and cannot write to the repository. Another job without a key verifies the bundle from the first root on, keeps it as an asset of the release `importers-<number>` and puts it on the `importers` branch. On an empty instance, confirm with `instance check` and `instance preview --release staged`. If a run stops in between, rerun its failed jobs. They continue with the bundle that was signed.
+
+Ship a service image from the same commit if the release needs a newer service. A server with an older one refuses it with an explanation.
+
+Raise `sequence` also before a product release if importers or feeds changed since the last published number. A server that installed the published release keeps it when an image brings other contents under the same number.
+
+## Renew the signatures
+
+The scheduled run signs the timestamp again twice a month. If it fails, servers keep polling, but after 60 days `instance check` refuses the expired bundle. Run the workflow with `refresh` after fixing the cause. The list of releases itself is valid for 400 days and is signed again by every publication or withdrawal.
+
+## Withdraw a release or an importer
+
+Run the workflow with `withdraw`, the full digest and a reason operators can act on. To withdraw a whole release, use its manifest digest. To withdraw one importer or file in every release that has it, use the digest from the manifest. A withdrawal cannot be taken back. Publish a fixed release under the next number, and announce the withdrawal. Servers learn of it only when they check or import.
+
+## Replace a key
+
+Make the new public key and write the next root with `--version` one higher, the complete set of root keys and the keys that stay. The same two holders sign it. If root keys change, two holders of the old root and two of the new one have to sign. Commit it as `<version>.root.json` and keep the earlier files. Replace the environment secrets, raise `sequence` and publish with `rotated` checked, which accepts the bundle the earlier key signed. Until that publication, the renewal refuses to run.
+
+Servers follow the chain of roots in the bundle and need no change.
+
+## If a key may be compromised
+
+1. Delete the secrets from both environments and disable the workflow.
+2. Compare the `importers` branch with the assets of the `importers-*` releases and your own record. If it holds a bundle you didn't publish, put the last good asset back with `node scripts/importer-branch.mjs push <bundle> <commit on the branch>`, as an owner the ruleset lets through.
+3. [Replace](#replace-a-key) both the release and the timestamp key in one new root, whichever of them is affected. Servers then no longer go by anything the old keys signed.
+4. Publish, and withdraw the digest of each release you didn't make. Announce both with the digests.
+
+If two root keys are compromised, servers can no longer tell a new root from a forged one. Write a root with entirely new keys under the next version number, remove the earlier files from `services/ingest/trust`, ship it in a new service release and tell operators to install that image. Sign the first bundle under it by hand without `--previous` and with every withdrawal so far repeated, and put it on the branch as above. In the meantime operators should not run `instance check`.

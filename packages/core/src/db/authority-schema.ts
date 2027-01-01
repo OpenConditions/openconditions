@@ -1,7 +1,19 @@
 import { enumCheckSql } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { bigint, check, index, integer, primaryKey, smallint, text } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  primaryKey,
+  smallint,
+  text,
+} from "drizzle-orm/pg-core";
 import { conditionsSchema, tstz } from "./columns.js";
+import { importerRelease } from "./release-schema.js";
 
 /**
  * What one ingest process of a deployment does: the `primary` serves the API,
@@ -25,7 +37,10 @@ export type WorkRole = (typeof WORK_ROLES)[number];
  * state is refused even where the newer one looks the same.
  * `restricted_revision` is the revision of the last change that took a use
  * away: output assembled since an earlier one may hold what no longer goes out.
- * Without the row, nothing was ever committed.
+ * `release` is the importer release every process runs, and `previous_release`
+ * the one it replaced, kept so that it can be gone back to. A pinned release
+ * is not replaced by the one a newer image carries. Without the row, nothing
+ * was ever committed.
  */
 export const instanceState = conditionsSchema.table(
   "instance_state",
@@ -33,9 +48,24 @@ export const instanceState = conditionsSchema.table(
     id: smallint("id").primaryKey().default(1),
     revision: bigint("revision", { mode: "number" }).notNull(),
     restrictedRevision: bigint("restricted_revision", { mode: "number" }).notNull().default(0),
+    release: text("release"),
+    previousRelease: text("previous_release"),
+    releasePinned: boolean("release_pinned").notNull().default(false),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    foreignKey({
+      name: "instance_state_release_fkey",
+      columns: [t.release],
+      foreignColumns: [importerRelease.digest],
+    }),
+    foreignKey({
+      name: "instance_state_previous_release_fkey",
+      columns: [t.previousRelease],
+      foreignColumns: [importerRelease.digest],
+    }),
+    index("instance_state_release_idx").on(t.release),
+    index("instance_state_previous_release_idx").on(t.previousRelease),
     check("instance_state_id_check", sql`${t.id} = 1`),
     check("instance_state_restricted_check", sql`${t.restrictedRevision} <= ${t.revision}`),
   ],
@@ -60,6 +90,10 @@ export const ingestRoleLease = conditionsSchema.table(
     compatibility: text("compatibility").notNull(),
     /** The instance revision the holder last acted on. */
     adoptedRevision: bigint("adopted_revision", { mode: "number" }).notNull().default(0),
+    /** The importer release the holder runs, which is kept while it does. */
+    release: text("release"),
+    /** What the holder says of itself: the feeds it cannot run as committed, and why. */
+    report: jsonb("report").notNull().default({}),
     acquiredAt: tstz("acquired_at").notNull(),
     expiresAt: tstz("expires_at").notNull(),
     /** Set by an owner that stopped with nothing outstanding: the role is free at once. */

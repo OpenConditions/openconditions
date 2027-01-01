@@ -115,7 +115,7 @@ export const RAW_FORBIDDEN = `(s.effective_policy #>> '{permissions,retain}' = '
 /**
  * Deletes what the database itself holds of the documents of the sources whose
  * raw files may be kept no longer: JMA's downloads and SMN's messages. It asks
- * every role that ever ran to remove what its volume holds, and withdraws the request of one that
+ * every process role that ever ran to remove what its volume holds, and withdraws the request of one that
  * may keep them again. A volume confirmed clean stays so: the archive indexes
  * nothing of such a source, and no poll from before the request was left. Which
  * files go is each role's own finding (`purgeForbiddenRaw`): it also removes
@@ -128,7 +128,8 @@ export async function requestRawPurges(tx: postgres.TransactionSql): Promise<voi
   await tx`
     INSERT INTO conditions.raw_purge (source_id, role)
     SELECT s.id, r.role FROM conditions.source s
-     CROSS JOIN (SELECT 'primary' AS role UNION SELECT role FROM conditions.ingest_role_lease) r
+     CROSS JOIN (SELECT 'primary' AS role UNION SELECT role FROM conditions.ingest_role_lease
+                  WHERE role <> 'operator') r
      WHERE ${tx.unsafe(RAW_FORBIDDEN)}
        AND EXISTS (SELECT 1 FROM conditions.raw_payload h
                     WHERE h.source_id = s.id AND h.evicted_at IS NULL)

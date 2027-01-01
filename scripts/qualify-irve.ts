@@ -20,7 +20,7 @@ const baseline =
   values.baseline === undefined
     ? undefined
     : (JSON.parse(readFileSync(values.baseline, "utf8")) as IrveReport);
-const feed = await irveFeed();
+const feed = irveFeed();
 const report = await withCommandWork("qualify-irve", (work) =>
   work(feed, ({ fetch }) => qualifyIrve(fetch, baseline)),
 );

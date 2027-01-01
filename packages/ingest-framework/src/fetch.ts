@@ -37,6 +37,7 @@ import { memoryAccounts } from "./provider-account.js";
 import { assertProviderMethod, listingInit, listingRoles } from "./provider-policy.js";
 import { acquirePun, onPunHost, punElapsedMs, punHostFetch } from "./pun.js";
 import { feedSecretValues, redactSecrets } from "./redact.js";
+import { requestDefinition } from "./request-definition.js";
 import { unzipEntries } from "./zip.js";
 
 export {
@@ -59,6 +60,17 @@ const DEFAULT_MAX_ZIP_ENTRIES = 10_000;
 const sharedFetchState = createFetchState();
 /** What a caller without stored accounts shares within this process. */
 const fallbackAccounts = memoryAccounts();
+
+/**
+ * Has a feed's next requests ask for whole answers again, though the publisher
+ * may have nothing new: what was made of the last ones does not stand any more.
+ * Its pacing and a refusal it has to wait out stay.
+ */
+export function forgetValidators(feedId: string, state: FetchState = sharedFetchState): void {
+  for (const key of state.conditional.keys()) {
+    if (key.startsWith(`${feedId}#`)) state.conditional.delete(key);
+  }
+}
 
 /** Shallow equality match of a resolved child against a catalog filter. */
 function matchesFilter(child: ChildFeed, filter?: Record<string, unknown>): boolean {
@@ -160,11 +172,7 @@ export async function fetchEndpoint(
     opts.slot?.shownWhile === "http-fresh"
       ? createHttpFreshness(feed, baseFetch, opts.at ?? Date.now())
       : undefined;
-  if (none) {
-    for (const key of state.conditional.keys()) {
-      if (key.startsWith(`${feed.id}#`)) state.conditional.delete(key);
-    }
-  }
+  if (none) forgetValidators(feed.id, state);
   const result = await abortable(
     fetchRole(
       feed,
@@ -402,9 +410,9 @@ async function fetchRole(
   const stateKey = `${feed.id}#${role}`;
   const config = endpoint.expand
     ? createHash("sha256")
-        .update(JSON.stringify([feed, urls]))
+        .update(JSON.stringify([requestDefinition(feed), urls]))
         .digest("hex")
-    : JSON.stringify(feed);
+    : JSON.stringify(requestDefinition(feed));
   const reuse = feed.rawRetention !== "none" && state.sourceConfig.get(stateKey) === config;
 
   // An `expand` credential with no items yet — a dormant, uncredentialed feed.

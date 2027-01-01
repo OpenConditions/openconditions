@@ -16,7 +16,7 @@ Run the commands as the instance owner in the OpenMapX instance directory with i
 
 ## Run local services
 
-Choose a [permanent instance ID](identity.md). Keep `remoteEndpoint` empty. Ingest starts without a feed and contacts no publisher until you [approve one](feeds.md#approve-feeds). The published 0.12.0 services predate this. They poll every eligible feed when the list is empty and take plain IDs, so with them add `--set ingestFeeds=fi-digitraffic-events` to the installation.
+Choose a [permanent instance ID](identity.md). Keep `remoteEndpoint` empty. Ingest starts without a feed and contacts no publisher until you [approve one](feeds.md#approve-feeds). The published 0.12.0 services predate this. They poll every eligible feed from the start and have no `instance` command.
 
 ```bash
 openmapx ext preview openconditions
@@ -35,10 +35,11 @@ In **Admin → System → Services**, check that `openconditions-ingest` and `op
 Review the feeds you want in the ingest container. Find its name with `docker ps` and set `INGEST` to it. The example reviews one Finnish road feed.
 
 ```bash
-docker exec "${INGEST:?Set the ingest container name}" node dist/feed-review.js fi-digitraffic-events
+instance() { docker exec "${INGEST:?Set the ingest container name}" node dist/instance.js "$@"; }
+instance preview --approve fi-digitraffic-events
 ```
 
-If you accept the terms and requests, copy the value after `OPENCONDITIONS_INGEST_FEEDS=` into `ingestFeeds` under **Admin → Extensions → Installed → OpenConditions → Settings**. The heavy service gets the same value. The entries belong to your instance ID, so you cannot copy them from another installation. Keep the value when you update the extension. A feed with changed terms or requests waits for another review.
+If you accept the terms and requests, run the `instance apply` command it prints with your reason. The feed is polled without a restart. The instance keeps the approval when you update the extension. A feed with changed terms or requests [waits for another review](feeds.md#when-a-feed-needs-another-review).
 
 For a keyed source, find the [credential](feed-credentials.md) under the service's **Credentials**. Set the displayed variable in the host's private `infra/docker/.env` (mode `0600`) and run `openmapx services update openconditions-ingest`. [Check the service settings](configuration.md#configuration-under-openmapx) for overrides.
 

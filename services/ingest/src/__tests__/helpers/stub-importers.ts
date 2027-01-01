@@ -66,7 +66,9 @@ export function defineStubDomain(d: {
  */
 export function stubImporters(domain: StubDomain): ImporterRunner {
   const digest = "0".repeat(64);
-  return {
+  const runner: ImporterRunner = {
+    with: () => runner,
+    probe: async (artifact) => ({ served: artifact.slots, auxiliary: artifact.auxiliary ?? [] }),
     artifact: async (family) => ({
       family,
       target: "node",
@@ -152,4 +154,5 @@ export function stubImporters(domain: StubDomain): ImporterRunner {
     children: () => ({ small: [], large: [], stream: [] }),
     close: async () => {},
   };
+  return runner;
 }

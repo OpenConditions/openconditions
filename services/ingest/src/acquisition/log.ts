@@ -24,14 +24,21 @@ export function logAcquisition(
   const held = selected("review_required").filter((id) => plan.decisions.get(id)?.held);
   if (held.length > 0) {
     log.warn(
-      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with feed-review --retained <feed id>`,
+      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with instance preview --retained <feed id>`,
     );
   }
   const pending = selected("review_required").filter((id) => !held.includes(id));
   if (pending.length > 0) {
     log.warn(
-      `[ingest] ${names(pending)}: selected but not approved. Run feed-review for the current terms and the value to configure`,
+      `[ingest] ${names(pending)}: selected but not approved. Read the current terms with instance preview --approve <feed id>`,
     );
+  }
+  for (const state of ["paused", "withdrawn"] as const) {
+    const still = selected(state);
+    if (still.length > 0) {
+      const why = state === "paused" ? "paused" : "their importer was withdrawn by its publisher";
+      log.warn(`[ingest] ${names(still)}: approved, and not polled: ${why}`);
+    }
   }
   const disabled = selected("disabled");
   if (disabled.length > 0) {

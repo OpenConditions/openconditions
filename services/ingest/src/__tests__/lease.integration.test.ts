@@ -14,6 +14,9 @@ import {
 } from "../authority/lease.js";
 import { RoleTaken, takeRole } from "../authority/takeover.js";
 
+/** A process that acts on `revision` and runs no release. */
+const adoption = (revision: number) => ({ revision, release: null, report: {} });
+
 /** Short enough to wait out, in the proportions of the service's own. */
 const timing = { durationMs: 600, renewMs: 100, safetyMs: 100, takeoverMs: 100 };
 const LONG = { durationMs: 60_000, renewMs: 5_000, safetyMs: 5_000, takeoverMs: 5_000 };
@@ -81,11 +84,11 @@ describe("one lease per role", () => {
   it("is not revived by a late renewal, with or without a successor", async () => {
     const owner = (await claim(a, "a"))!;
     await expireIn(-0.001);
-    expect(await renewRole(a, owner, 0, LONG)).toBeUndefined();
+    expect(await renewRole(a, owner, adoption(0), LONG)).toBeUndefined();
     expect((await readRoleHolders(db.sql, LONG)).get("primary")).toMatchObject({ live: false });
     await expireIn(-6);
     const next = (await claim(b, "b"))!;
-    expect(await renewRole(a, owner, 0, LONG)).toBeUndefined();
+    expect(await renewRole(a, owner, adoption(0), LONG)).toBeUndefined();
     expect(await releaseRole(a, owner)).toBe(false);
     expect((await readRoleHolders(db.sql, LONG)).get("primary")).toMatchObject({
       holder: "b",
@@ -185,7 +188,7 @@ describe("a kept lease", () => {
   it("reads the instance's revision back, also one that came and went unannounced", async () => {
     const seen: number[] = [];
     const kept = lease(a, (await claim(a, "a"))!, { onRevision: (r) => seen.push(r.revision) });
-    kept.adopted(0);
+    kept.adopted(adoption(0));
     await kept.renew();
     expect(seen).toEqual([]);
     // A to B to A: the state looks the same, the revision does not.
@@ -195,10 +198,13 @@ describe("a kept lease", () => {
     await kept.renew();
     // Told until the process acts on it.
     expect(seen).toEqual([2, 2]);
-    kept.adopted(2);
+    kept.adopted({ ...adoption(2), report: { problems: { "xx-feed": "broken" } } });
     await kept.renew();
     expect(seen).toEqual([2, 2]);
-    expect((await readRoleHolders(db.sql)).get("primary")?.adoptedRevision).toBe(2);
+    expect((await readRoleHolders(db.sql)).get("primary")).toMatchObject({
+      adoptedRevision: 2,
+      report: { problems: { "xx-feed": "broken" } },
+    });
     await expect(
       db.sql.begin((tx) => advanceInstanceRevision(tx, { expected: 0 })),
     ).rejects.toThrow(/at revision 2, not 0/);

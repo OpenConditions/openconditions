@@ -1,0 +1,317 @@
+import { constants } from "node:fs";
+import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { SecretsKey, TrustMetadata } from "@openconditions/core/server";
+import {
+  parseRelease,
+  releaseContents,
+  sha256Schema,
+  type Withdrawal,
+} from "@openconditions/importer-contract";
+import type postgres from "postgres";
+import { z } from "zod";
+import {
+  assertContent,
+  contentAt,
+  HOST_SUPPORT,
+  type Release,
+  type ReleaseVoucher,
+  readPlainFile,
+  sha256,
+} from "./release.js";
+import type { VerifiedMetadata } from "./trust.js";
+
+type Sql = postgres.Sql | postgres.TransactionSql;
+
+/** A release this instance holds, as its row describes it. */
+export interface HeldRelease {
+  digest: string;
+  sequence: number;
+  voucher: ReleaseVoucher;
+  staged: boolean;
+  importedAt: Date;
+}
+
+const voucherSchema = z.discriminatedUnion("origin", [
+  z.strictObject({ origin: z.literal("image"), sequence: z.int().positive() }),
+  z.strictObject({
+    origin: z.literal("publisher"),
+    publisher: z.string(),
+    sequence: z.int().positive(),
+  }),
+]);
+
+const place = (digest: string) => ({
+  table: "importer_release",
+  column: "attestation",
+  row: digest,
+});
+
+interface ReleaseRow {
+  digest: string;
+  ciphertext: Buffer;
+  iv: Buffer;
+  tag: Buffer;
+  staged: boolean;
+  imported_at: Date;
+}
+
+/** What vouches for a row, which only this instance's secrets key can have sealed. */
+function heldOf(row: ReleaseRow, key: SecretsKey): HeldRelease {
+  const text = key.openText(row, place(row.digest));
+  const { sequence, ...voucher } = voucherSchema.parse(JSON.parse(text));
+  const { digest, staged, imported_at: importedAt } = row;
+  return { digest, sequence, voucher, staged, importedAt };
+}
+
+/**
+ * Every release whose voucher opens, the newest sequence first. A row that
+ * was altered or written by anyone without the key is no release.
+ */
+export async function heldReleases(sql: Sql, key: SecretsKey): Promise<HeldRelease[]> {
+  const rows = await sql<ReleaseRow[]>`
+    SELECT digest, attestation_ciphertext AS ciphertext, attestation_iv AS iv,
+           attestation_tag AS tag, staged, imported_at
+      FROM conditions.importer_release ORDER BY sequence DESC, imported_at DESC`;
+  return rows.flatMap((row) => {
+    try {
+      return [heldOf(row, key)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * Stores a verified release whole: its manifest and each part once, by digest,
+ * with the voucher for it sealed beside. Parts already stored are not read again.
+ * As `staged` it takes the place of the one staged before; else a staged one is
+ * installed by it.
+ */
+export async function storeRelease(
+  tx: postgres.TransactionSql,
+  key: SecretsKey,
+  release: Release,
+  voucher: ReleaseVoucher,
+  staged: boolean,
+): Promise<void> {
+  const contents = new Map(
+    releaseContents(release.manifest).map((content) => [content.digest, content.path]),
+  );
+  const known = await tx<{ digest: string }[]>`
+    SELECT digest FROM conditions.release_content
+     WHERE digest = ANY(${[release.digest, ...contents.keys()]}::text[])`;
+  const stored = new Set(known.map(({ digest }) => digest));
+  const keep = (digest: string, data: Buffer) =>
+    tx`INSERT INTO conditions.release_content (digest, data) VALUES (${digest}, ${data})
+       ON CONFLICT DO NOTHING`;
+  if (!stored.has(release.digest)) await keep(release.digest, release.bytes);
+  for (const [digest, path] of contents) {
+    if (!stored.has(digest)) await keep(digest, await release.read(path));
+  }
+  const { sequence } = release.manifest;
+  const sealed = key.seal(JSON.stringify({ ...voucher, sequence }), place(release.digest));
+  if (staged) await tx`UPDATE conditions.importer_release SET staged = false WHERE staged`;
+  await tx`
+    INSERT INTO conditions.importer_release
+      (digest, sequence, attestation_ciphertext, attestation_iv, attestation_tag, staged)
+    VALUES (${release.digest}, ${sequence}, ${Buffer.from(sealed.ciphertext)},
+            ${Buffer.from(sealed.iv)}, ${Buffer.from(sealed.tag)}, ${staged})
+    ON CONFLICT (digest) DO UPDATE SET
+      attestation_ciphertext = excluded.attestation_ciphertext,
+      attestation_iv = excluded.attestation_iv, attestation_tag = excluded.attestation_tag,
+      staged = excluded.staged, imported_at = now()`;
+  await tx`
+    INSERT INTO conditions.importer_release_content (release, digest)
+    SELECT ${release.digest}, unnest(${[...contents.keys()]}::text[])
+    ON CONFLICT DO NOTHING`;
+}
+
+/** Reads one stored part, held to the digest it was asked by. */
+async function storedContent(sql: Sql, digest: string): Promise<Buffer> {
+  const [row] = await sql<{ data: Buffer }[]>`
+    SELECT data FROM conditions.release_content WHERE digest = ${digest}`;
+  if (row === undefined) throw new Error(`the content ${digest} is not stored`);
+  if (sha256(row.data) !== digest) throw new Error(`the stored content ${digest} was altered`);
+  return row.data;
+}
+
+/**
+ * The files readers are started from, one for each artifact by its digest.
+ * Everything in it can be made again from the database, and nothing in it is
+ * believed: a file is used only as the bytes its digest names.
+ */
+export class ExecutionCache {
+  readonly #making = new Map<string, Promise<string>>();
+
+  constructor(private readonly directory: string) {}
+
+  /** The file of an artifact, written anew from `read` unless it is there as it should be. */
+  file(
+    artifact: { digest: string; bytes: number; target: "node" | "native" },
+    read: () => Promise<Buffer>,
+  ): Promise<string> {
+    const name = `${artifact.digest}${artifact.target === "node" ? ".mjs" : ""}`;
+    const making =
+      this.#making.get(name) ??
+      this.#make(name, artifact, read).finally(() => this.#making.delete(name));
+    this.#making.set(name, making);
+    return making;
+  }
+
+  async #make(
+    name: string,
+    artifact: { digest: string; bytes: number; target: "node" | "native" },
+    read: () => Promise<Buffer>,
+  ): Promise<string> {
+    const path = join(this.directory, name);
+    try {
+      assertContent(name, await readPlainFile(path, artifact.bytes), artifact);
+      return path;
+    } catch {
+      // Absent, or not what its name says: it is replaced either way.
+    }
+    const bytes = await read();
+    assertContent(name, bytes, artifact);
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const partial = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+    const file = await open(
+      partial,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+      artifact.target === "node" ? 0o400 : 0o500,
+    );
+    try {
+      await file.writeFile(bytes);
+    } finally {
+      await file.close();
+    }
+    await rename(partial, path);
+    return path;
+  }
+
+  /** Removes every file but those of `digests`. */
+  async keep(digests: ReadonlySet<string>): Promise<void> {
+    const names = await readdir(this.directory).catch(() => []);
+    for (const name of names) {
+      if (!digests.has(name.slice(0, 64))) await rm(join(this.directory, name), { force: true });
+    }
+  }
+}
+
+/**
+ * A release as the database holds it. Throws unless it is there and its
+ * voucher opens; every part is checked each time it is read. What the image
+ * carries too is taken from there, and a reader is otherwise run from `cache`.
+ */
+export async function storedRelease(
+  sql: Sql,
+  key: SecretsKey,
+  digest: string,
+  cache: ExecutionCache,
+  image?: Release,
+): Promise<Release & { held: HeldRelease }> {
+  const held = (await heldReleases(sql, key)).find((release) => release.digest === digest);
+  if (held === undefined) {
+    throw new Error(`no release ${digest.slice(0, 12)} is held that anyone vouches for`);
+  }
+  if (image?.digest === digest) return { ...image, held };
+  const bytes = await storedContent(sql, digest);
+  const manifest = parseRelease(bytes, HOST_SUPPORT);
+  const shipped = new Map(image?.manifest.artifacts.map((a) => [a.digest, a] as const));
+  return {
+    digest,
+    manifest,
+    bytes,
+    held,
+    read: async (path) => {
+      const content = contentAt(manifest, path);
+      const data = await storedContent(sql, content.digest);
+      assertContent(path, data, content);
+      return data;
+    },
+    locate: async (artifact) => {
+      const own = shipped.get(artifact.digest);
+      if (image !== undefined && own !== undefined) {
+        return { ...artifact, path: (await image.locate(own)).path };
+      }
+      const read = () => storedContent(sql, artifact.digest);
+      return { ...artifact, path: await cache.file(artifact, read) };
+    },
+  };
+}
+
+/**
+ * Drops the releases nobody needs any more with the content only they had:
+ * all but the installed one, the one before it, the staged one, the ones in
+ * `keep`, and those a process at work still runs or is trying.
+ */
+export async function collectReleases(
+  tx: postgres.TransactionSql,
+  keep: readonly string[] = [],
+): Promise<{ releases: number; contents: number }> {
+  const releases = await tx`
+    DELETE FROM conditions.importer_release r
+     WHERE NOT r.staged AND NOT (r.digest = ANY(${[...keep]}::text[]))
+       AND NOT EXISTS (SELECT 1 FROM conditions.instance_state s
+                        WHERE r.digest IN (s.release, s.previous_release))
+       AND NOT EXISTS (SELECT 1 FROM conditions.ingest_role_lease l
+                        WHERE l.release = r.digest AND l.released_at IS NULL
+                          AND l.expires_at > clock_timestamp())
+       AND NOT EXISTS (SELECT 1 FROM conditions.release_preflight p
+                        WHERE p.release = r.digest AND p.expires_at > clock_timestamp())`;
+  const contents = await tx`
+    DELETE FROM conditions.release_content c
+     WHERE NOT EXISTS (SELECT 1 FROM conditions.importer_release r WHERE r.digest = c.digest)
+       AND NOT EXISTS (SELECT 1 FROM conditions.importer_release_content l
+                        WHERE l.digest = c.digest)`;
+  return { releases: releases.count, contents: contents.count };
+}
+
+/** The trust metadata verified last. */
+export async function storedTrust(sql: Sql): Promise<VerifiedMetadata[]> {
+  const rows = await sql<
+    { name: TrustMetadata; version: string; data: Buffer; expires_at: Date }[]
+  >`SELECT name, version, data, expires_at FROM conditions.importer_trust`;
+  return rows.map(({ name, version, data, expires_at: expiresAt }) => ({
+    name,
+    version: Number(version),
+    data,
+    expiresAt,
+  }));
+}
+
+export async function storeTrust(
+  tx: postgres.TransactionSql,
+  metadata: readonly VerifiedMetadata[],
+): Promise<void> {
+  for (const { name, version, data, expiresAt } of metadata) {
+    await tx`
+      INSERT INTO conditions.importer_trust (name, version, data, expires_at)
+      VALUES (${name}, ${version}, ${data}, ${expiresAt})
+      ON CONFLICT (name) DO UPDATE SET version = excluded.version, data = excluded.data,
+        expires_at = excluded.expires_at, verified_at = now()`;
+  }
+}
+
+/** Every digest that was ever taken back, with why. */
+export async function readWithdrawals(sql: Sql): Promise<Map<string, string>> {
+  const rows = await sql<{ digest: string; reason: string }[]>`
+    SELECT digest, reason FROM conditions.importer_withdrawal`;
+  return new Map(rows.map(({ digest, reason }) => [digest, reason]));
+}
+
+/** Notes what was taken back, and returns the digests this instance did not know of yet. */
+export async function storeWithdrawals(
+  tx: postgres.TransactionSql,
+  withdrawn: readonly Withdrawal[],
+): Promise<string[]> {
+  const added: string[] = [];
+  for (const { digest, reason, at } of withdrawn) {
+    const [row] = await tx<{ digest: string }[]>`
+      INSERT INTO conditions.importer_withdrawal (digest, reason, withdrawn_at)
+      VALUES (${sha256Schema.parse(digest)}, ${reason}, ${at})
+      ON CONFLICT DO NOTHING RETURNING digest`;
+    if (row !== undefined) added.push(row.digest);
+  }
+  return added;
+}

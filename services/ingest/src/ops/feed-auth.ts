@@ -16,7 +16,7 @@ import {
   type StoredGrant,
 } from "@openconditions/ingest-framework";
 import postgres from "postgres";
-import { loadIngestCatalog } from "../domains.js";
+import { useInstalledRelease } from "../instance/context.js";
 import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
 import { type CommandWork, commandWork } from "./command-work.js";
 
@@ -232,7 +232,7 @@ async function main(): Promise<void> {
     // A key other than the one the ingest service sealed the check row with
     // stops here, before a login is stored under it.
     await verifySecretsKeyCheck(sql, secretsKey);
-    const catalog = await loadIngestCatalog();
+    const catalog = await useInstalledRelease(sql);
     process.exitCode = await runFeedAuthCommand(process.argv.slice(2), {
       feeds: [...catalog.feeds, ...catalog.disabled],
       grants: createOAuthGrants(sql, secretsKey),

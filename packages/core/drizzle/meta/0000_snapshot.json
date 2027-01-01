@@ -1,5 +1,5 @@
 {
-  "id": "ba1048ac-27c4-49b8-ba24-c1d1f1af8d14",
+  "id": "a4453591-e962-4c03-bec0-81530634a0c8",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -160,6 +160,19 @@
           "notNull": true,
           "default": 0
         },
+        "release": {
+          "name": "release",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "report": {
+          "name": "report",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
         "acquired_at": {
           "name": "acquired_at",
           "type": "timestamp with time zone",
@@ -236,6 +249,25 @@
           "notNull": true,
           "default": 0
         },
+        "release": {
+          "name": "release",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "previous_release": {
+          "name": "previous_release",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "release_pinned": {
+          "name": "release_pinned",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -244,8 +276,68 @@
           "default": "now()"
         }
       },
-      "indexes": {},
-      "foreignKeys": {},
+      "indexes": {
+        "instance_state_release_idx": {
+          "name": "instance_state_release_idx",
+          "columns": [
+            {
+              "expression": "release",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "instance_state_previous_release_idx": {
+          "name": "instance_state_previous_release_idx",
+          "columns": [
+            {
+              "expression": "previous_release",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "instance_state_release_fkey": {
+          "name": "instance_state_release_fkey",
+          "tableFrom": "instance_state",
+          "tableTo": "importer_release",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "release"
+          ],
+          "columnsTo": [
+            "digest"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "instance_state_previous_release_fkey": {
+          "name": "instance_state_previous_release_fkey",
+          "tableFrom": "instance_state",
+          "tableTo": "importer_release",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "previous_release"
+          ],
+          "columnsTo": [
+            "digest"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -688,6 +780,340 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.feed_setting": {
+      "name": "feed_setting",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'primary'"
+        },
+        "paused": {
+          "name": "paused",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "cadence": {
+          "name": "cadence",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "options": {
+          "name": "options",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "feed_setting_role_check": {
+          "name": "feed_setting_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.instance_decision": {
+      "name": "instance_decision",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "byDefault",
+            "name": "instance_decision_id_seq",
+            "schema": "conditions",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_revision": {
+          "name": "base_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "preview": {
+          "name": "preview",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "review": {
+          "name": "review",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "instance_decision_at_idx": {
+          "name": "instance_decision_at_idx",
+          "columns": [
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "instance_decision_committed_key": {
+          "name": "instance_decision_committed_key",
+          "columns": [
+            {
+              "expression": "preview",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"conditions\".\"instance_decision\".\"outcome\" = 'committed'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "instance_decision_outcome_check": {
+          "name": "instance_decision_outcome_check",
+          "value": "\"outcome\" IN ('committed', 'restricted', 'refused')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.local_feed": {
+      "name": "local_feed",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "domain": {
+          "name": "domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region": {
+          "name": "region",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "definition": {
+          "name": "definition",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.release_preflight": {
+      "name": "release_preflight",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "release": {
+          "name": "release",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "families": {
+          "name": "families",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.release_preflight_answer": {
+      "name": "release_preflight_answer",
+      "schema": "conditions",
+      "columns": {
+        "preflight": {
+          "name": "preflight",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "incarnation": {
+          "name": "incarnation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "problem": {
+          "name": "problem",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "release_preflight_answer_preflight_fkey": {
+          "name": "release_preflight_answer_preflight_fkey",
+          "tableFrom": "release_preflight_answer",
+          "tableTo": "release_preflight",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "preflight"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "release_preflight_answer_pkey": {
+          "name": "release_preflight_answer_pkey",
+          "columns": [
+            "preflight",
+            "role",
+            "incarnation"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "release_preflight_answer_role_check": {
+          "name": "release_preflight_answer_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
       "isRLSEnabled": false
     },
     "conditions.report_evidence": {
@@ -5829,6 +6255,302 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "conditions.importer_release": {
+      "name": "importer_release",
+      "schema": "conditions",
+      "columns": {
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attestation_ciphertext": {
+          "name": "attestation_ciphertext",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attestation_iv": {
+          "name": "attestation_iv",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attestation_tag": {
+          "name": "attestation_tag",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "staged": {
+          "name": "staged",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "imported_at": {
+          "name": "imported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "importer_release_sequence_idx": {
+          "name": "importer_release_sequence_idx",
+          "columns": [
+            {
+              "expression": "sequence",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "importer_release_digest_fkey": {
+          "name": "importer_release_digest_fkey",
+          "tableFrom": "importer_release",
+          "tableTo": "release_content",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "digest"
+          ],
+          "columnsTo": [
+            "digest"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "importer_release_sequence_check": {
+          "name": "importer_release_sequence_check",
+          "value": "\"conditions\".\"importer_release\".\"sequence\" > 0"
+        },
+        "importer_release_attestation_check": {
+          "name": "importer_release_attestation_check",
+          "value": "(\"attestation_ciphertext\" IS NULL) = (\"attestation_iv\" IS NULL) AND (\"attestation_iv\" IS NULL) = (\"attestation_tag\" IS NULL) AND octet_length(\"attestation_iv\") = 12 AND octet_length(\"attestation_tag\") = 16"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.importer_release_content": {
+      "name": "importer_release_content",
+      "schema": "conditions",
+      "columns": {
+        "release": {
+          "name": "release",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "importer_release_content_digest_idx": {
+          "name": "importer_release_content_digest_idx",
+          "columns": [
+            {
+              "expression": "digest",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "importer_release_content_release_fkey": {
+          "name": "importer_release_content_release_fkey",
+          "tableFrom": "importer_release_content",
+          "tableTo": "importer_release",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "release"
+          ],
+          "columnsTo": [
+            "digest"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "importer_release_content_digest_fkey": {
+          "name": "importer_release_content_digest_fkey",
+          "tableFrom": "importer_release_content",
+          "tableTo": "release_content",
+          "schemaTo": "conditions",
+          "columnsFrom": [
+            "digest"
+          ],
+          "columnsTo": [
+            "digest"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "importer_release_content_pkey": {
+          "name": "importer_release_content_pkey",
+          "columns": [
+            "release",
+            "digest"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.importer_trust": {
+      "name": "importer_trust",
+      "schema": "conditions",
+      "columns": {
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "importer_trust_name_check": {
+          "name": "importer_trust_name_check",
+          "value": "\"name\" IN ('root', 'timestamp', 'snapshot', 'targets')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.importer_withdrawal": {
+      "name": "importer_withdrawal",
+      "schema": "conditions",
+      "columns": {
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "learned_at": {
+          "name": "learned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "conditions.release_content": {
+      "name": "release_content",
+      "schema": "conditions",
+      "columns": {
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "release_content_digest_check": {
+          "name": "release_content_digest_check",
+          "value": "\"conditions\".\"release_content\".\"digest\" = encode(sha256(\"conditions\".\"release_content\".\"data\"), 'hex')"
+        },
+        "release_content_size_check": {
+          "name": "release_content_size_check",
+          "value": "octet_length(\"conditions\".\"release_content\".\"data\") BETWEEN 1 AND 67108864"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "conditions.archive_erasure": {
       "name": "archive_erasure",
       "schema": "conditions",
@@ -9738,6 +10460,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "blocked": {
+          "name": "blocked",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -9752,6 +10480,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "source_approval_blocked_check": {
+          "name": "source_approval_blocked_check",
+          "value": "\"blocked\" IN ('paused', 'withdrawn')"
+        },
         "source_approval_epoch_check": {
           "name": "source_approval_epoch_check",
           "value": "epoch >= 0"

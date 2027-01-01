@@ -40,10 +40,16 @@ it.each([
       graphReady,
     });
     vi.mocked(deriveSegmentProfiles).mockResolvedValue({ upserted: 0 });
-    const stop = startScheduler({} as never, {} as never, new FeedStatusStore(), testPlan([]), {
-      authority: stubAuthority(),
-      secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
-    });
+    const scheduler = startScheduler(
+      {} as never,
+      {} as never,
+      new FeedStatusStore(),
+      testPlan([]),
+      {
+        authority: stubAuthority(),
+        secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
+      },
+    );
     try {
       await vi.advanceTimersByTimeAsync(6000);
       expect(runSegmentRebuild).toHaveBeenCalledOnce();
@@ -51,7 +57,7 @@ it.each([
       if (profiles)
         expect(runSegmentRebuild).toHaveBeenCalledBefore(vi.mocked(deriveSegmentProfiles));
     } finally {
-      stop();
+      scheduler.stop();
     }
   },
 );

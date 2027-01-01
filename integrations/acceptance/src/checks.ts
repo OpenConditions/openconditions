@@ -15,7 +15,7 @@ import {
   ROAD_EVENTS,
   SITE_DOMAINS,
 } from "./boxes.js";
-import { reviewedEntry } from "./reviews.js";
+import { reviewedConfiguration } from "./reviews.js";
 
 export type Phase = "install" | "reinstall" | "removed";
 
@@ -104,11 +104,13 @@ const outcomeOf = (problems: string[]): Outcome =>
   problems.length === 0 ? pass : fail(problems.join("; "));
 
 /**
- * The `key=value` lines of the extension settings a run needs beyond the
- * required ones. An approval belongs to one instance, so they are made for the
- * `instanceId` the extension is installed with.
+ * The configuration an instance needs for the checks: the feeds they read,
+ * each approved by the review this release holds. An approval belongs to one
+ * instance, so it is made for the `instanceId` the extension is installed with;
+ * undefined where none is named. The `instance` command of the ingest service
+ * previews and applies it: no setting of the extension approves a feed.
  */
-export function installSettings(explicitId?: string, hostSettings = ""): string[] {
+export function installConfiguration(explicitId?: string, hostSettings = "") {
   // OpenMapX reads one line and keeps the first value of each key. Never
   // echo the other pairs: they may hold credentials. Its restore rehearsal
   // passes no settings and needs no publisher access.
@@ -120,8 +122,7 @@ export function installSettings(explicitId?: string, hostSettings = ""): string[
       .find((pair) => pair.startsWith("instanceId="))
       ?.slice("instanceId=".length)
       .trim();
-  if (!instanceId) return [];
-  return [`ingestFeeds=${ACCEPTANCE_FEEDS.map((id) => reviewedEntry(instanceId, id)).join(",")}`];
+  return instanceId ? reviewedConfiguration(instanceId, ACCEPTANCE_FEEDS) : undefined;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

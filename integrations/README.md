@@ -8,7 +8,7 @@ This directory is a separate pnpm workspace for the OpenMapX integrations that O
 
 - [`openconditions`](openconditions/) connects OpenMapX to the OpenConditions API and implements the providers. It uses AGPL-3.0-or-later.
 - [`crowd-reports`](crowd-reports/) handles reporting from the map and confirmation during navigation. It uses AGPL-3.0-or-later.
-- [`acceptance`](acceptance/) checks an OpenMapX installation. Use `--settings --instance-id <id>` with the ID you install under to get the required extension settings, including the reviewed feed selection, and `--phase install`, `--phase reinstall` or `--phase removed` to select the checks.
+- [`acceptance`](acceptance/) checks an OpenMapX installation. Use `--configuration --instance-id <id>` with the ID you install under to get the feeds it needs with their reviews. Before the first check, apply that file in the ingest container with [`instance preview --file`](../docs/feeds.md#keep-the-selection-in-a-file) and the `instance apply` command it prints. Use `--phase install`, `--phase reinstall` or `--phase removed` to select the checks. `--settings` prints the extension settings it needs beyond the required ones, currently none.
 
 ## Diagnosing an empty border search in check 4
 

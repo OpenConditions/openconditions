@@ -403,7 +403,7 @@ export async function checkFeeds(opts: FeedsCheckOptions): Promise<FeedCheck[]> 
   if (stray.length > 0) {
     throw new Error(`not a region file of ${opts.feedsDir}: ${stray.join(", ")}`);
   }
-  const catalog = await loadCatalog(INGEST_DOMAINS, { baked: opts.feedsDir });
+  const catalog = loadCatalog(INGEST_DOMAINS, opts.feedsDir);
   const wanted = files ? new Set(files.map((f) => path.resolve(f))) : undefined;
   const feeds = [...catalog.feeds, ...catalog.disabled].filter(
     (feed) => !wanted || wanted.has(path.resolve(feed.file)),

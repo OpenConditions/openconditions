@@ -3,7 +3,8 @@ import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { loadIngestCatalog } from "../domains.js";
+import { loadCatalog } from "@openconditions/ingest-framework";
+import { INGEST_DOMAINS, loadCheckoutCatalog } from "../domains.js";
 import { indexFeed, inspectFeed, MAX_INSPECT_BYTES } from "./feed-inspect.js";
 
 const USAGE =
@@ -71,14 +72,14 @@ export async function runFeedInspectCommand(
       error(USAGE);
       return 2;
     }
-    // Deliberately do not inherit process.env: remote catalogue acquisition and
-    // production credentials are irrelevant to a local payload inspection.
+    // The checkout's catalogue or the one named, never an instance's: its settings and
+    // credentials are irrelevant to a local payload inspection.
     if (values["feeds-dir"] !== undefined && !(await stat(values["feeds-dir"])).isDirectory()) {
       throw new Error("--feeds-dir must name an existing local catalogue directory");
     }
-    const catalog = await loadIngestCatalog(
-      values["feeds-dir"] ? { OPENCONDITIONS_FEEDS_DIR: values["feeds-dir"] } : {},
-    );
+    const catalog = values["feeds-dir"]
+      ? loadCatalog(INGEST_DOMAINS, values["feeds-dir"])
+      : loadCheckoutCatalog();
     const feed = [...catalog.feeds, ...catalog.discovered, ...catalog.disabled].find(
       (f) => f.id === positionals[0],
     );

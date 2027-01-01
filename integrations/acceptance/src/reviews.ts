@@ -10,12 +10,19 @@ import reviewed from "./reviewed-feeds.json" with { type: "json" };
  */
 const REVIEWED: Readonly<Record<string, string>> = reviewed.feeds;
 
-/** The `ingestFeeds` entry that approves an acceptance feed on a new instance. */
-export function reviewedEntry(instanceId: string, feedId: string): string {
+/** The review that approves an acceptance feed on a new instance. */
+function reviewFor(instanceId: string, feedId: string): string {
   const digest = REVIEWED[feedId];
   if (digest === undefined) throw new Error(`${feedId} has no review in reviewed-feeds.json`);
   const bound = createHash("sha256")
     .update([reviewed.version, instanceId, feedId, digest].join("\n"))
     .digest("hex");
-  return `${feedId}@${reviewed.version}.0.${bound.slice(0, 20)}`;
+  return `${reviewed.version}.0.${bound.slice(0, 20)}`;
 }
+
+/** The configuration that selects the feeds and approves what was reviewed of them. */
+export const reviewedConfiguration = (instanceId: string, feedIds: readonly string[]) => ({
+  format: "openconditions-configuration/1",
+  instance: instanceId,
+  feeds: Object.fromEntries(feedIds.map((id) => [id, { review: reviewFor(instanceId, id) }])),
+});

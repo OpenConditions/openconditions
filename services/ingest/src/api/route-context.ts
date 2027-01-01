@@ -31,6 +31,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import type { z } from "zod";
 import type { WorkAuthority } from "../authority/lease.js";
+import type { ImporterRunner } from "../importers/runner.js";
 import {
   type OnDemandCoverage,
   type ReadThroughQuery,
@@ -176,6 +177,8 @@ interface OnDemandReads {
   authority: WorkAuthority;
   /** Where credentials are read; defaults to `process.env`. */
   env?: Env;
+  /** What decodes the answers; defaults to the process's own runner. */
+  importers?: ImporterRunner;
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
@@ -328,6 +331,7 @@ export function createApiContext(sql: postgres.Sql, deps: ApiRoutesDeps): ApiCon
           registry: deps.registry,
           instanceId: reads.instanceId,
           ...(reads.env ? { env: reads.env } : {}),
+          ...(reads.importers ? { importers: reads.importers } : {}),
           ...(reads.lookup ? { lookup: reads.lookup } : {}),
           ...(reads.impersonation ? { impersonation: reads.impersonation } : {}),
           ...(reads.inFlight ? { inFlight: reads.inFlight } : {}),

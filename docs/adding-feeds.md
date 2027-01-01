@@ -118,7 +118,7 @@ To suspend a feed in the catalogue, keep its complete definition and add a reaso
 "disabled": { "reason": "Publisher withdrew the open endpoint", "since": "2026-09-30" },
 ```
 
-A disabled feed still needs a supported format and must pass validation. For a private override, copy the full feed into a higher-priority [catalogue layer](configuration.md#catalogue-overrides) under the same ID. Restart all processes with matching catalogues and check `state` and `disabledReason` in `/feeds/status`. Disabling a feed stops its requests and keeps stored records under the rights the catalogue states now. Enabling it later needs a new review. Review existing copies and downstream obligations separately if the publisher withdrew permission.
+A disabled feed still needs a supported format and must pass validation. On your own instance, [replace the definition](configuration.md#catalogue-overrides) under the same ID or [deselect the feed](feeds.md#change-or-stop-a-feed). Check `state` and `disabledReason` in `/feeds/status`. Disabling a feed stops its requests and keeps stored records under the rights the catalogue states now. Enabling it later needs a new review. Review existing copies and downstream obligations separately if the publisher withdrew permission.
 
 ## When a parser is missing
 

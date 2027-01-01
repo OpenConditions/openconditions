@@ -374,8 +374,8 @@ describe("service manifests on OpenMapX's config model", () => {
         ...(m.requests?.database?.roles.map((r) => r.connectionKey ?? "DATABASE_URL") ?? []),
       ]);
       const read = variablesRead(sourceRoots(dir));
-      // An operator's mounted catalogue: OpenMapX mounts no such directory.
-      read.delete("OPENCONDITIONS_FEEDS_DIR");
+      // A trust root of the deployment's own is a file, and OpenMapX mounts none.
+      read.delete("OPENCONDITIONS_IMPORTER_TRUST_ROOT");
       // The shared egress guard reads the `platform-service:overpass` grant's
       // variables. OpenMapX sets them on the ingest services only, and sets the
       // marker itself, so elsewhere they stay unset.
@@ -413,9 +413,8 @@ describe("service manifests on OpenMapX's config model", () => {
       OPENCONDITIONS_ARCHIVE_DIR: "/data/archive",
       OPENCONDITIONS_STATE_DIR: "/data",
     });
-    // OpenMapX mounts no directory of the operator's: a custom catalogue comes
-    // through the remote feed bundle.
-    expect(properties(m)).not.toHaveProperty("OPENCONDITIONS_FEEDS_DIR");
+    // Which feeds run, and where, is decided in the instance: no setting competes with it.
+    expect(Object.keys(properties(m)).filter((name) => /_FEEDS(_|$)/.test(name))).toEqual([]);
   });
 
   test("ingest-heavy: the same image polling only its feeds, with the ingest service's fields", () => {
@@ -435,9 +434,6 @@ describe("service manifests on OpenMapX's config model", () => {
     expect(m.volumes?.map((v) => v.mountAt)).toEqual(["/data"]);
     expect(m.container.memory).toBe("6g");
     expect(properties(m)).toEqual(properties(ingest));
-    expect(
-      defaults(m, ["OPENCONDITIONS_INGEST_FEEDS", "OPENCONDITIONS_INGEST_WORKER_FEEDS"]),
-    ).toEqual({ OPENCONDITIONS_INGEST_FEEDS: "", OPENCONDITIONS_INGEST_WORKER_FEEDS: "" });
   });
 
   test("ingest: every setting is a config field with the default it had as a passthrough", () => {
@@ -643,12 +639,7 @@ describe("OpenMapX's community manifest rules", () => {
   // exactly what the service refuses to start without.
   const required: Record<string, string[]> = {
     ingest: ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
-    "ingest-heavy": [
-      "OPENCONDITIONS_SECRETS_KEY",
-      "OPENCONDITIONS_INSTANCE_ID",
-      "OPENCONDITIONS_INGEST_FEEDS",
-      "OPENCONDITIONS_INGEST_WORKER_FEEDS",
-    ],
+    "ingest-heavy": ["OPENCONDITIONS_SECRETS_KEY", "OPENCONDITIONS_INSTANCE_ID"],
     "contributions-api": [
       "OPENCONDITIONS_SECRETS_KEY",
       "OPENCONDITIONS_GRANT_SECRET",
@@ -735,7 +726,7 @@ describe("ingest and federation database connection budgets", () => {
     const opsCliFiles = [
       "services/federation/src/ops/admin.ts",
       "services/ingest/src/ops/bootstrap.ts",
-      "services/ingest/src/ops/feed-deny.ts",
+      "services/ingest/src/ops/instance.ts",
       "services/ingest/src/ops/raw.ts",
       "services/ingest/src/ops/road-conditions-readiness.ts",
     ];
@@ -760,8 +751,7 @@ describe("ingest and federation database connection budgets", () => {
       "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/command-work.ts": 1,
       "services/ingest/src/ops/feed-auth.ts": 1,
-      "services/ingest/src/ops/feed-deny.ts": 1,
-      "services/ingest/src/ops/feed-review.ts": 1,
+      "services/ingest/src/ops/instance.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,
     });

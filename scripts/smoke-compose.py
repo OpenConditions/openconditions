@@ -60,9 +60,6 @@ class Deployment:
         self.settings = {
             "OPENCONDITIONS_INSTANCE_ID": INSTANCE_ID,
             "OPENCONDITIONS_SECRETS_KEY": secrets.token_hex(32),
-            # No feed is approved, so no publisher is asked.
-            "OPENCONDITIONS_INGEST_FEEDS": "",
-            "OPENCONDITIONS_INGEST_WORKER_FEEDS": "",
             "OPENCONDITIONS_INGEST_DATABASE_URL": (
                 f"postgres://openconditions_ingest:{secrets.token_hex(16)}@{host}:5432/openconditions"
             ),
@@ -74,7 +71,6 @@ class Deployment:
             self.settings["POSTGRES_PASSWORD"] = password
         for name in ("compose.yaml", "compose.bundled.yaml"):
             (directory / name).write_bytes((COMPOSE / name).read_bytes())
-        (directory / "ingest.env").write_text("OPENCONDITIONS_FEEDS_REMOTE_ENABLED=false\n")
         override = """networks:
   default:
     internal: true
@@ -121,13 +117,6 @@ services:
             or any(s.get("ports") or set(s["networks"]) != {"default"} for s in services.values())
         ):
             sys.exit("unexpected services, network or published ports in smoke configuration")
-        env = services["ingest"]["environment"]
-        if (
-            env["OPENCONDITIONS_INGEST_FEEDS"] != ""
-            or env["OPENCONDITIONS_INGEST_WORKER_FEEDS"] != ""
-            or env["OPENCONDITIONS_FEEDS_REMOTE_ENABLED"] != "false"
-        ):
-            sys.exit("the smoke fixture must select no feed and disable remote feeds")
         return services
 
     def up(self, *options):
@@ -222,15 +211,20 @@ def approves_a_feed(deployment, database):
 
     if approved() != "0":
         sys.exit("the first start approved a feed nobody reviewed")
-    review = deployment.compose(
-        *("exec", "-T", "ingest", "node", "dist/feed-review.js", "--json", REVIEWED_FEED)
-    )
-    deployment.settings["OPENCONDITIONS_INGEST_FEEDS"] = json.loads(review.stdout)["value"]
+    change = ("--approve", REVIEWED_FEED)
+    instance = ("exec", "-T", "ingest", "node", "dist/instance.js")
+    preview = json.loads(deployment.compose(*instance, "preview", "--json", *change).stdout)
+    if approved() != "0":
+        sys.exit("a preview approved the feed it only had to show")
+    decision = ("--preview", preview["token"], "--reason", "Compose smoke test")
+    deployment.compose(*instance, "apply", *change, *decision)
     # Twice: an unchanged restart keeps the approval.
     for _ in range(2):
-        deployment.up("--force-recreate", "--no-deps", "ingest")
         if approved() != "1":
             sys.exit("the reviewed feed was not approved")
+        deployment.up("--force-recreate", "--no-deps", "ingest")
+    if approved() != "1":
+        sys.exit("a restart lost the approval")
 
 
 def bundled(directory, image):

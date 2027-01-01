@@ -26,7 +26,7 @@ describe("the standalone Compose files", () => {
     for (const [path, bytes] of Object.entries(render())) expect(read(path)).toBe(bytes);
   });
 
-  it("starts neither ingest process with an image that lacks feed approval", () => {
+  it("starts neither ingest process with an image that decides no feed in the database", () => {
     const { services } = parse(read(COMPOSE_FILE));
     for (const name of ["ingest", "ingest-heavy"]) {
       const cwd = testDirectory("oc-compose-command-");
@@ -37,8 +37,8 @@ describe("the standalone Compose files", () => {
       const refused = run();
       expect(refused.status).toBe(1);
       expect(refused.stdout).toBe("");
-      expect(refused.stderr).toMatch(/feed approval/);
-      writeFileSync(join(cwd, "dist/feed-review.js"), "");
+      expect(refused.stderr).toMatch(/with the instance command/);
+      writeFileSync(join(cwd, "dist/instance.js"), "");
       expect(run()).toMatchObject({ status: 0, stdout: "started\n" });
     }
   });

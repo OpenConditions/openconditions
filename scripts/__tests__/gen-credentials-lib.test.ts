@@ -122,12 +122,14 @@ describe("gen-credentials-lib", () => {
     expect(props).not.toHaveProperty("DATABASE_URL");
   });
 
-  it("emits the remote feed-delivery settings, and no mounted catalogue OpenMapX cannot mount", () => {
+  it("emits where importer releases come from, and no setting that selects a feed", () => {
     const props = configSchemaPropertiesFor(ofFeeds([]));
-    for (const key of ["OPENCONDITIONS_FEEDS_REMOTE_URL", "OPENCONDITIONS_FEEDS_REMOTE_ENABLED"]) {
-      expect(props[key]).toMatchObject({ type: "string", "x-openmapx-secret": false });
-    }
-    expect(props).not.toHaveProperty("OPENCONDITIONS_FEEDS_DIR");
+    expect(props["OPENCONDITIONS_IMPORTER_ORIGIN"]).toMatchObject({
+      type: "string",
+      default: "",
+      "x-openmapx-secret": false,
+    });
+    expect(Object.keys(props).filter((name) => /FEEDS/.test(name))).toEqual([]);
   });
 
   it("emits the instance id and the archive, tripwire and retention tunables, empty by default", () => {

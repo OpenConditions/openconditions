@@ -11,6 +11,7 @@ import {
   sourceDescendants,
 } from "@openconditions/storage";
 import type postgres from "postgres";
+import { type Actor, recordDecision } from "../instance/decisions.js";
 import { type Approval, NEVER_APPROVED, readState, writeApprovals } from "./stored.js";
 
 /** Nothing was denied: the request names what this instance does not hold, or another instance. */
@@ -36,7 +37,7 @@ export interface Denial {
 export async function denySources(
   sql: postgres.Sql,
   instanceId: string,
-  request: { ids: readonly string[]; uses: readonly DataUse[] },
+  request: { ids: readonly string[]; uses: readonly DataUse[] } & Actor,
 ): Promise<Denial> {
   return sql.begin(async (tx) => {
     await tx`SET LOCAL lock_timeout = '10s'`;
@@ -73,6 +74,7 @@ export async function denySources(
           epoch: (prior?.epoch ?? 0) + 1,
           review: null,
           delegated: false,
+          blocked: null,
         },
       ]);
     }
@@ -82,10 +84,17 @@ export async function denySources(
     if (denied.length === 0) return { revision, denied, unchanged };
     await applySourcePolicies(tx, policies);
     await writeApprovals(tx, approvals);
-    return {
-      revision: await advanceInstanceRevision(tx, { restricts: true }),
-      denied,
-      unchanged,
-    };
+    const advanced = await advanceInstanceRevision(tx, { restricts: true });
+    await recordDecision(tx, {
+      actor: request.actor,
+      reason: request.reason,
+      action: "deny",
+      baseRevision: revision,
+      revision: advanced,
+      outcome: "restricted",
+      review: { ids: request.ids, uses: request.uses },
+      result: { denied },
+    });
+    return { revision: advanced, denied, unchanged };
   }) as Promise<Denial>;
 }

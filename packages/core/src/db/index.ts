@@ -10,6 +10,15 @@ export {
   type WorkRole,
 } from "./authority-schema.js";
 export { bindingQueue, recordBinding, recordSegment } from "./binding-schema.js";
+export {
+  DECISION_OUTCOMES,
+  type DecisionOutcome,
+  feedSetting,
+  instanceDecision,
+  localFeed,
+  releasePreflight,
+  releasePreflightAnswer,
+} from "./configuration-schema.js";
 export { erasureKeptUntil, recordErasure } from "./erasures.js";
 export { MIGRATION_POOL_MAX, POSTGIS_MISSING, runMigrations } from "./migrate.js";
 export {
@@ -48,6 +57,15 @@ export {
 } from "./records.js";
 export { assertStoredCodesRegistered, storedRegistryCodes } from "./registry-coverage.js";
 export {
+  importerRelease,
+  importerReleaseContent,
+  importerTrust,
+  importerWithdrawal,
+  releaseContent,
+  TRUST_METADATA,
+  type TrustMetadata,
+} from "./release-schema.js";
+export {
   osmRoad,
   roadSegment,
   segmentObservation,
@@ -68,4 +86,10 @@ export {
   type WaitForSchemaVersionOptions,
   waitForSchemaVersion,
 } from "./schema-version.js";
-export { oauthGrant, source, sourceApproval } from "./source-schema.js";
+export {
+  FEED_BLOCKS,
+  type FeedBlock,
+  oauthGrant,
+  source,
+  sourceApproval,
+} from "./source-schema.js";

@@ -1,0 +1,125 @@
+import type { IngestRole } from "@openconditions/core/server";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import type { InstanceRevision } from "@openconditions/storage";
+import { executionDigest, scheduleKey } from "../acquisition/execution.js";
+import { type AcquisitionPlan, planAcquisition } from "../acquisition/plan.js";
+import { type Approval, policiesOf } from "../acquisition/stored.js";
+import type { RoleReport } from "../authority/lease.js";
+import { slotOf } from "../domains.js";
+import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
+import type { ImporterRunner } from "../importers/runner.js";
+import {
+  type InstanceContext,
+  readBasis,
+  selectUnder,
+  type VouchedRelease,
+  viewOf,
+} from "./basis.js";
+import { tryRelease } from "./preflight.js";
+
+/** What one process works by: the instance as it is committed, as far as this one can take it up. */
+export interface RoleView {
+  revision: InstanceRevision;
+  release: VouchedRelease;
+  plan: AcquisitionPlan;
+  /** The process's runner with the release's readers. */
+  importers: ImporterRunner;
+  report: RoleReport;
+}
+
+/** Readers this process has started before, by digest: each is tried once. */
+const tried = new Map<string, string | undefined>();
+
+const familyOf = (feed: CatalogFeed) => `${feed.domain}/${slotOf(feed).family}`;
+
+/** What is wrong with a family's reader here; undefined when it runs. */
+async function problemOf(
+  ctx: InstanceContext,
+  release: VouchedRelease,
+  family: string,
+): Promise<string | undefined> {
+  let digest: string;
+  try {
+    digest = artifactFor(release.manifest.artifacts, family).digest;
+  } catch (err) {
+    return (err as Error).message;
+  }
+  if (tried.has(digest)) return tried.get(digest);
+  // The image's own were started when it was built; a native one is still asked what contains it here.
+  const own = ctx.image.manifest.artifacts.find((a) => a.digest === digest);
+  const problem =
+    own?.target === "node" ? undefined : await tryRelease(ctx.importers, release, [family]);
+  // One that failed is tried again: what it lacked may have been put right.
+  if (problem === undefined) tried.set(digest, undefined);
+  return problem;
+}
+
+/**
+ * Reads what is committed and takes up what of it this process can work by. A
+ * feed is left out, and reported, when its reader does not run here or when this
+ * version of the service reads it otherwise than it was approved; the rest goes
+ * on. Without a release that it can read the process works for no feed.
+ */
+export async function readRoleView(ctx: InstanceContext, role: IngestRole): Promise<RoleView> {
+  const basis = await readBasis(ctx);
+  const { stored, configuration, installed, revision } = basis;
+  const view =
+    installed ??
+    (await viewOf({ ...ctx.image, voucher: { origin: "image" } }, { local: new Map() }));
+  const { release } = view;
+  const selection = selectUnder(ctx, role, view, configuration, basis);
+  const none = (approval: Approval): Approval => ({ ...approval, review: null, delegated: false });
+  const approvals = new Map(
+    [...stored.approvals].map(([id, approval]) => [
+      id,
+      installed === undefined || (role === "heavy" && !approval.delegated)
+        ? none(approval)
+        : approval,
+    ]),
+  );
+  const plan = planAcquisition(
+    { ...selection, workerFeeds: delegatedOf(stored.approvals) },
+    approvals,
+    policiesOf(stored),
+  );
+
+  const problems: Record<string, string> = {};
+  const families = new Map<string, string | undefined>();
+  const runnable = async (feeds: AcquisitionPlan["bulk"]) => {
+    const kept: AcquisitionPlan["bulk"] = [];
+    for (const feed of feeds) {
+      const approval = stored.approvals.get(feed.id);
+      const family = familyOf(feed);
+      if (!families.has(family)) families.set(family, await problemOf(ctx, release, family));
+      const problem =
+        approval?.execution !== executionDigest(feed) || approval.schedule !== scheduleKey(feed)
+          ? "this version of the service reads it otherwise than it is committed"
+          : families.get(family);
+      if (problem === undefined) kept.push(feed);
+      else problems[feed.id] = problem;
+    }
+    return kept;
+  };
+  const working: AcquisitionPlan = {
+    ...plan,
+    bulk: await runnable(plan.bulk),
+    onDemand: await runnable(plan.onDemand),
+  };
+  const halted =
+    installed === undefined
+      ? (basis.unreadable ?? "no importer release is installed yet")
+      : undefined;
+  return {
+    revision,
+    release,
+    plan: working,
+    importers: ctx.importers.with(releaseArtifacts(release)),
+    report: {
+      ...(Object.keys(problems).length > 0 ? { problems } : {}),
+      ...(halted === undefined ? {} : { halted }),
+    },
+  };
+}
+
+const delegatedOf = (approvals: ReadonlyMap<string, Approval>): Set<string> =>
+  new Set([...approvals].flatMap(([id, { delegated }]) => (delegated ? [id] : [])));

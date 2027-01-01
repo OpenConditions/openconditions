@@ -113,8 +113,8 @@ describe("the record jobs", () => {
 });
 
 describe("the scheduler", () => {
-  const start = (primary: boolean) => () =>
-    startScheduler(
+  const start = (primary: boolean) => () => {
+    const scheduler = startScheduler(
       sql,
       maintenanceSql,
       new FeedStatusStore(),
@@ -124,6 +124,8 @@ describe("the scheduler", () => {
         secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),
       },
     );
+    return () => scheduler.stop();
+  };
 
   it("runs the segment refresh, poll-history pruning and boot rebind on the primary", async () => {
     await anHourOf(start(true));

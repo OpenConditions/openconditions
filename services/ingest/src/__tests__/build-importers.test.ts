@@ -3,26 +3,23 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  type ArtifactIndex,
-  artifactIndexSchema,
-  type ImporterArtifact,
-} from "@openconditions/importer-contract";
+import type { ImporterArtifact } from "@openconditions/importer-contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  type BuiltImporters,
   buildImporters,
   checkExecutable,
   entryOf,
   writeArtifact,
 } from "../../tools/build-importers.js";
-import { ARTIFACT_INDEX, HOST_PLATFORM } from "../importers/artifacts.js";
+import { HOST_PLATFORM } from "../importers/artifacts.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 let directory: string;
-let index: ArtifactIndex;
+let index: BuiltImporters;
 let native: Extract<ImporterArtifact, { target: "native" }>[];
 beforeAll(async () => {
   directory = mkdtempSync(join(tmpdir(), "build-importers-"));
@@ -32,18 +29,21 @@ beforeAll(async () => {
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 describe("the importer build", { timeout: 60_000 }, () => {
-  it("writes one file for each family, named with its bytes in the index", () => {
-    const written = JSON.parse(readFileSync(join(directory, ARTIFACT_INDEX), "utf8"));
-    expect(artifactIndexSchema.parse(written)).toEqual(index);
-    // What is linked into a native reader comes with its licences.
-    const notices = native.length > 0 ? ["native-notices.txt"] : [];
-    expect(readdirSync(directory).sort()).toEqual(
-      [ARTIFACT_INDEX, ...notices, ...index.artifacts.map(({ file }) => file)].sort(),
-    );
+  it("writes one file for each family, named with its bytes", () => {
+    expect(readdirSync(directory).sort()).toEqual(index.artifacts.map(({ file }) => file).sort());
     for (const { file, digest, bytes } of index.artifacts) {
       const data = readFileSync(join(directory, file));
       expect([file, data.length, sha256(data)]).toEqual([file, bytes, digest]);
     }
+  });
+
+  it("brings the licence of every dependency its files carry", () => {
+    const text = index.notices.get("importers.txt")!.toString("utf8");
+    for (const name of ["zod", "saxes", "fast-xml-parser"]) {
+      expect(text).toMatch(new RegExp(`^${name} \\d+\\.\\d+\\.\\d+ \\(.+\\)$`, "m"));
+    }
+    // What is linked into a native reader comes with its licences as well.
+    expect(index.notices.has("native-notices.txt")).toBe(native.length > 0);
   });
 
   it("puts every slot that decodes anything, and every auxiliary operation, in exactly one of them", () => {

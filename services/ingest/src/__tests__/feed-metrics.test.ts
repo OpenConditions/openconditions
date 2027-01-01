@@ -1,6 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { scheduleFeed } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
+import { runFeedOnce } from "../feed-poll.js";
 import { FeedStatusStore } from "../feed-status.js";
 import {
   createMetricsServer,
@@ -9,7 +11,6 @@ import {
 } from "../metrics-server.js";
 import type { RunResult } from "../pipeline/run.js";
 import type { SourceOperationalStatus } from "../pipeline/source-status.js";
-import { runFeedOnce, scheduleFeed } from "../scheduler.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 

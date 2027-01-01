@@ -31,4 +31,5 @@ export * from "./provider-policy.js";
 export * from "./public-license.js";
 export { PUN_BUDGET } from "./pun.js";
 export * from "./redact.js";
+export * from "./request-definition.js";
 export * from "./version.js";
