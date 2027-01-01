@@ -348,7 +348,7 @@ describe("the digitraffic format's edges", () => {
   test("a body that is no feature collection fails the parse", () => {
     expect(() => parse(["<html>busy</html>"])).toThrow(/not JSON/);
     expect(() => parse([JSON.stringify({ status: 400, error: "Bad Request" })])).toThrow(
-      /carries no features/,
+      /no list at features/,
     );
   });
 

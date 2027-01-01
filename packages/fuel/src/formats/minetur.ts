@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -365,6 +366,7 @@ export function parseMinetur(
         `MINETUR: no station list (ResultadoConsulta ${String(file.ResultadoConsulta)})`,
       );
     }
+    accountFor(payload);
     const at = publicationTime(file.Fecha);
     for (const station of file.ListaEESSPrecio as Station[]) {
       const stationId = isObject(station) ? text(station["IDEESS"]) : undefined;

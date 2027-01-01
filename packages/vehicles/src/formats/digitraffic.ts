@@ -4,14 +4,15 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readList,
   recordSkipped,
+  setAside,
 } from "@openconditions/ingest-framework/importer";
 import type { VEHICLE_ACTIVITIES } from "@openconditions/model-vehicles";
 import type { VehiclesReaderFeed } from "../feed-schema.js";
 import {
   epochOf,
   isRecord,
-  jsonOf,
   lonLat,
   pointLocation,
   provenance,
@@ -220,18 +221,14 @@ const idOf = (value: unknown): string | undefined =>
 function routesOf(feed: VehiclesReaderFeed, bodies: readonly Buffer[]) {
   const routes = new Map<string, Route>();
   for (const body of bodies) {
-    let doc: unknown;
+    let trackings: unknown[];
     try {
-      doc = jsonOf(body, "the maintenance routes document");
+      trackings = readList(body, "the maintenance routes document", "features");
     } catch {
-      recordSkipped(feed.id, "malformed");
+      setAside(feed.id, body);
       continue;
     }
-    if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-      recordSkipped(feed.id, "malformed");
-      continue;
-    }
-    for (const feature of doc["features"]) {
+    for (const feature of trackings) {
       const props = isRecord(feature) ? feature["properties"] : undefined;
       const id = isRecord(props) ? idOf(props["id"]) : undefined;
       const endAt = isRecord(props) ? epochOf(props["endTime"]) : undefined;
@@ -365,11 +362,7 @@ export function parseDigitrafficMaintenance(
   const fetched = Date.parse(ctx.fetchedAt);
   const routes = routesOf(feed, payloads["routes"] ?? []);
   for (const body of payloads["main"] ?? []) {
-    const doc = jsonOf(body, "the maintenance tracking document");
-    if (!isRecord(doc) || !Array.isArray(doc["features"])) {
-      throw new Error("the maintenance tracking document carries no features");
-    }
-    for (const feature of doc["features"]) {
+    for (const feature of readList(body, "the maintenance tracking document", "features")) {
       const props = isRecord(feature) ? feature["properties"] : undefined;
       const trackingId = isRecord(props) ? idOf(props["id"]) : undefined;
       const time = isRecord(props) ? epochOf(props["time"]) : undefined;

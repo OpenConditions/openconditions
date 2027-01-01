@@ -75,6 +75,7 @@ describe("border formats over mutated fixtures", () => {
             ...(doc as string[][]).map((cells) =>
               cells.map((c) => String(c).replace(/[\r\n;]/g, " ")).join(";;"),
             ),
+            "",
           ].join("\n");
           parsed(cbsaFeed(), body, "2026-10-14T23:38:07Z", applied);
         }),

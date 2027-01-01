@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { PAYMENT_METHODS } from "@openconditions/model";
@@ -132,9 +133,7 @@ export function parseEcontrol(
   const out = emptyParseOutput();
   const stations = new Map<string, { station: Station; prices: Map<FuelGrade, string> }>();
   for (const payload of payloads["main"] ?? []) {
-    const answer = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as unknown;
-    if (!Array.isArray(answer)) throw new Error("econtrol: the answer is not a list of stations");
-    for (const station of answer as Station[]) {
+    for (const station of readList(payload, "the econtrol answer") as Station[]) {
       const id =
         isObject(station) && (typeof station.id === "number" || typeof station.id === "string")
           ? String(station.id)

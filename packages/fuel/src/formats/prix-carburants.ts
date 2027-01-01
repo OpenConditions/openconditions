@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { zonedWallClockToInstant } from "@openconditions/model";
@@ -228,9 +229,7 @@ export function parsePrixCarburants(
 ): ParseOutput {
   const out = emptyParseOutput();
   for (const payload of payloads["main"] ?? []) {
-    const stations = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as unknown;
-    if (!Array.isArray(stations)) throw new Error("prix-carburants: the export is not a list");
-    for (const station of stations as Station[]) {
+    for (const station of readList(payload, "the prix-carburants export") as Station[]) {
       const stationId =
         isObject(station) &&
         (typeof station["id"] === "number" || typeof station["id"] === "string")

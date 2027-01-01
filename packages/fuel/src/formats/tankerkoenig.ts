@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -65,6 +66,7 @@ export function parseTankerkoenig(
     if (!Array.isArray(answer.stations)) {
       throw new Error("tankerkoenig: the answer has no stations");
     }
+    accountFor(payload);
     for (const station of answer.stations as Station[]) {
       const stationId = isObject(station) ? text(station["id"]) : undefined;
       if (stationId === undefined) {

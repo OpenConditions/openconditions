@@ -1,4 +1,5 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -40,8 +41,10 @@ export function parseIowaAvl(
     if (!isRecord(doc) || doc["error"] !== undefined || !Array.isArray(doc["features"]))
       throw new Error("Iowa AVL: invalid feature set");
     const sr = doc["spatialReference"];
-    if (doc["features"].length === 0 && sr === undefined) continue;
-    if (!isWgs84(sr)) throw new Error("Iowa AVL: expected WGS84");
+    // An answer without a vehicle may name no reference system.
+    if ((sr !== undefined || doc["features"].length > 0) && !isWgs84(sr))
+      throw new Error("Iowa AVL: expected WGS84");
+    accountFor(body);
     for (const feature of doc["features"]) {
       if (!isRecord(feature) || !isRecord(feature["attributes"]) || !isRecord(feature["geometry"]))
         throw new Error("Iowa AVL: malformed row");

@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import { type BorderCrossing, crossingOfCbpPort } from "../crossings.js";
@@ -221,9 +222,7 @@ export function parseCbp(feed: BorderFeed, payloads: FeedPayloads, ctx: ParseCon
   const fetched = Date.parse(ctx.fetchedAt);
   const located: Located[] = [];
   for (const payload of payloads["main"] ?? []) {
-    const answer = JSON.parse(payload.toString("utf8").replace(/^﻿/, "")) as unknown;
-    if (!Array.isArray(answer)) throw new Error("cbp: the answer is not a list of ports");
-    for (const port of answer as CbpPort[]) {
+    for (const port of readList(payload, "the cbp answer") as CbpPort[]) {
       // A list entry that is no object (a `null`) is a malformed port, not a failed poll.
       const portNumber =
         typeof port === "object" && port !== null && !Array.isArray(port)

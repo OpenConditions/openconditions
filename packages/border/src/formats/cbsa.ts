@@ -1,4 +1,5 @@
 import {
+  accountForTable,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -122,18 +123,17 @@ export function parseCbsa(
   const out = emptyParseOutput();
   const fetched = Date.parse(ctx.fetchedAt);
   for (const payload of payloads["main"] ?? []) {
-    const [header, ...rows] = payload
-      .toString("utf8")
-      .replace(/^﻿/, "")
+    const text = payload.toString("utf8").replace(/^﻿/, "");
+    const [columns = [], ...rows] = text
       .split(/\r?\n/)
-      .filter((line) => line.trim() !== "");
-    const columns = (header ?? "").split(";;").map((c) => c.trim());
+      .filter((line) => line.trim() !== "")
+      .map((line) => line.split(";;").map((c) => c.trim()));
     const column = (name: string) => columns.indexOf(name);
     if (column(OFFICE) < 0 || column(UPDATED) < 0 || FLOWS.every(([name]) => column(name) < 0)) {
       throw new Error("cbsa: the CSV lacks the office, update or Canada-bound flow columns");
     }
-    for (const row of rows) {
-      const cells = row.split(";;").map((c) => c.trim());
+    accountForTable(payload, text, columns.length, rows);
+    for (const cells of rows) {
       const cell = (name: string) => (column(name) < 0 ? undefined : cells[column(name)]);
       const office = cell(OFFICE);
       if (!office) {
