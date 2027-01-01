@@ -118,10 +118,11 @@ function namesOf(record: Rec): unknown[] {
  * The records the operator erased here, as one transaction finds them. It is
  * the one decision on whether a record may be stored, kept or published: an
  * erasure stands until it is lifted, whatever brings the record back and
- * whatever became of its content since. A record is told by its id, by being
- * about an erased record or derived from one, and a situation by saying the same
- * as it did ({@link statementDigest}). One its publisher gives another id and
- * other words cannot be told from a new one.
+ * whatever became of its content since. A record is told by its id and by being
+ * about an erased record or derived from one ({@link concern}), and a situation
+ * under an id not seen before by saying exactly what the erased one said
+ * ({@link cover}). One its publisher gives another id and other words cannot be
+ * told from a new one, nor can a site or an offer under another id.
  */
 export class Erasures {
   readonly #digests: ReadonlySet<string>;
@@ -155,7 +156,11 @@ export class Erasures {
     return !this.none && namesOf(record).some((id) => this.names(id));
   }
 
-  /** {@link concern}, or whether it says again what an erased record of its source said. */
+  /**
+   * {@link concern}, or whether it says again what an erased record of its source
+   * said: asked of a record that is new here. One that stood beside the erased one
+   * is another to its publisher, whatever it says.
+   */
   cover(record: Rec): boolean {
     if (this.concern(record)) return true;
     const { sourceId } = (record["provenance"] ?? {}) as { sourceId?: string };

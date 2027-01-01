@@ -475,7 +475,7 @@ async function writeClass(
       if (expiryOf(draft) !== (prev.expires_at?.getTime() ?? null)) expiryMoved.push(draft);
       continue;
     }
-    if (erasures.cover(draft)) {
+    if (prev === undefined ? erasures.cover(draft) : erasures.concern(draft)) {
       summary.erased++;
       continue;
     }

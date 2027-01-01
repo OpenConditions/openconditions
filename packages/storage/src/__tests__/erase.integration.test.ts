@@ -98,17 +98,18 @@ describe("an erased record", () => {
   });
 
   it("is told when its publisher says the same under another id, and not when it says something else", async () => {
-    const again = situationDraft("e1-renamed");
-    await poll(EVENTS, { situations: [draft, again, other] }, T0);
+    const beside = situationDraft("e0");
+    await poll(EVENTS, { situations: [draft, beside, other] }, T0);
     await erase();
-    // What said the same went with it.
-    expect(await idsOf("situation")).toEqual([other["id"]]);
     const renamed = situationDraft("e1-renamed-again");
     const reworded = situationDraft("e2", {
       headline: [{ lang: "nl", text: "Ongeval, rijstrook dicht" }],
     });
-    expect((await poll(EVENTS, { situations: [renamed, reworded, other] }, LATER)).erased).toBe(1);
-    expect(await idsOf("situation")).toEqual([reworded["id"], other["id"]]);
+    expect(
+      (await poll(EVENTS, { situations: [beside, renamed, reworded, other] }, LATER)).erased,
+    ).toBe(1);
+    // One that stood beside it is another report to its publisher, and stays.
+    expect(await idsOf("situation")).toEqual([beside["id"], reworded["id"], other["id"]]);
   });
 
   it("is nowhere but in what tells of its erasure", async () => {

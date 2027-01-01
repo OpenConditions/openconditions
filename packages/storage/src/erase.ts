@@ -98,23 +98,11 @@ function bySource<T extends { source_id: string }>(rows: readonly T[]): [string,
   return [...grouped];
 }
 
-/** What the situation `id` says, by its digest, and the live ones of its source that say exactly that under other ids. */
-async function restatementsOf(
-  tx: Tx,
-  id: string,
-): Promise<{ ids: string[]; statement: string | null }> {
+/** What the record `id` says, by its digest; null where it is not held, or is not told by that. */
+async function statementOf(tx: Tx, id: string): Promise<string | null> {
   const [row] = await tx<{ record: Rec }[]>`
     SELECT record FROM conditions.situation WHERE id = ${id}`;
-  const statement = row === undefined ? undefined : statementDigest(row.record);
-  if (statement === undefined) return { ids: [], statement: null };
-  const alike = await tx<{ id: string; record: Rec }[]>`
-    SELECT t.id, t.record FROM conditions.situation r
-      JOIN conditions.situation t ON t.source_id = r.source_id AND t.kind = r.kind
-       AND t.geom && r.geom AND ST_OrderingEquals(t.geom, r.geom)
-       AND t.id <> r.id AND t.tombstoned_at IS NULL
-     WHERE r.id = ${id}`;
-  const ids = alike.filter((r) => statementDigest(r.record) === statement).map((r) => r.id);
-  return { ids, statement };
+  return (row && statementDigest(row.record)) ?? null;
 }
 
 /** Everything of the records `ids` that no source publishes and nothing else removes with them. */
@@ -272,9 +260,8 @@ async function publishingAll<T>(
  * stored, whatever brings it ({@link Erasures}), until {@link liftRecord}. What
  * is held of it goes at once: the record is tombstoned `rights_revoked` without
  * its content, its history and earlier events, and an event of its end is left
- * for whoever was given it. So do situations that say the same under another id,
- * the readings and offers about it with their history, what was derived from any
- * of them, and the references to it. Speeds and profiles its readings went
+ * for whoever was given it. So do the readings and offers about it with their
+ * history, what was derived from it, and the references to it. Speeds and profiles its readings went
  * into go with them, and are made anew without it.
  *
  * Files are ingest's to write: the archive's listing is withdrawn here, and the
@@ -294,11 +281,8 @@ export async function eraseRecord(
     const held = holding.records.length + holding.series.length + holding.referring.length > 0;
     if (stood && !held) return "already erased";
     const removal = await stopDerivations(tx);
-    const { ids: alike, statement } = await restatementsOf(tx, ref.id);
-    const ids = [ref.id, ...alike];
-    for (const id of ids) await recordErasure(tx, id, ctx.now, "", statement);
-    const all = alike.length === 0 ? holding : await holdingOf(tx, ids);
-    await removeHolding(publication, removal, ids, all, ctx);
+    await recordErasure(tx, ref.id, ctx.now, "", await statementOf(tx, ref.id));
+    await removeHolding(publication, removal, [ref.id], holding, ctx);
     await tx`DELETE FROM conditions.archive_file`;
     await advanceInstanceRevision(tx, { restricts: true });
     return held ? "erased" : "kept out";

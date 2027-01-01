@@ -141,9 +141,9 @@ function namedIn(
 
 /**
  * The ids among `sent` erased by this instance or by the peer they come from,
- * and those of records about one this instance's operator erased, or that say the
- * same. Asked under {@link lockReceived} only: what was looked up before the lock
- * may be erased by the time it is held.
+ * and those of records about one this instance's operator erased. Asked under
+ * {@link lockReceived} only: what was looked up before the lock may be erased by
+ * the time it is held.
  */
 export async function erasedAmong(
   tx: Tx,
@@ -159,7 +159,7 @@ export async function erasedAmong(
   );
   const standing = await standingErasures(tx);
   for (const { id, record } of standing.none ? [] : sent) {
-    if (record !== undefined && standing.cover(record)) erased.add(id);
+    if (record !== undefined && standing.concern(record)) erased.add(id);
   }
   return erased;
 }

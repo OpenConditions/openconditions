@@ -126,7 +126,7 @@ export async function writeRecordIn(
       revision: existing.revision,
     };
   }
-  if (erasures.cover(record)) return reject(cls, id, ERASED);
+  if (existing === undefined && erasures.cover(record)) return reject(cls, id, ERASED);
   const result = sealRecord(ctx.registry, record, {
     instanceId: ctx.instanceId,
     revision: (existing?.revision ?? 0) + 1,
