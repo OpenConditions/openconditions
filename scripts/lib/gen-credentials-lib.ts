@@ -389,7 +389,7 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_EVENT_CLASSES: {
     title: "Record classes with events",
     description:
-      "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. None for no class at all: none. An unknown class fails boot. Empty: situation.",
+      "Comma-separated record classes whose every change is kept as an ordered event for federation: situation, feature, offer. Add a source ID, as in feature:de-parking, to keep the events of that source only. None for no class at all: none. An unknown class fails boot. Empty: situation.",
     default: "",
   },
   OPENCONDITIONS_ON_DEMAND_DEADLINE_MS: {

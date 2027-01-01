@@ -182,7 +182,11 @@ A source has one origin at a time, either your own collection or one named peer.
 2. Run `node dist/admin.js origin <sourceId> <instanceId>`, or `local` in place of the instance ID to go back to your own collection. Add `--alias <otherId>` for each other ID the source has here.
 3. Restart federation to apply the changed peer record.
 
-What the previous origin sent disappears with the command. The new peer's records appear after its first complete read, so expect a gap. **The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.
+The origin also decides who fetches the source and who passes it on. With the command, your instance stops or resumes polling the publisher, including requests already under way, and an approved feed shows as `received` while a peer supplies it. Peers that had the source from you lose it when you hand it over.
+
+What is shown changes later. Records of the previous origin stay until the new one has been read completely, but nothing extends them any more, so they can run out first. If you move from one peer to another, removing the source from the old peer's `receive` hides its records when the service restarts. Expect a gap until the new peer has been read.
+
+**The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.
 
 One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`, because they share a product and operator or because the peer says so. What a peer calls its source never changes an origin here. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers. Neither `crowd` nor your fused records can be an alias.
 
@@ -210,7 +214,7 @@ The [read API](api.md) includes received records beside your own. In SQL, use th
 ## When a peer falls behind
 
 - **The peer doesn't answer.** The service waits 10 seconds and doubles the wait up to ten minutes. It goes on from the page it had reached. Other peers aren't affected.
-- **Records disappear.** A received record lasts only while the publisher's polls of its source carry it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last accepted poll. Contact with the peer alone doesn't extend anything.
+- **Records disappear.** A received record lasts only while the publisher's polls of its source carry it. Once the publisher stops reaching its source, a situation, feature or offer without an earlier end of its own lapses after an hour, or two of the source's slowest polling intervals if that is longer. Readings lapse after 30 minutes or two intervals. The publisher's own readers stop showing them at the same time. A poll extends only the kind of record it read. `source polled` in `received` shows the last accepted poll. Contact with the peer alone doesn't extend anything.
 - **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). Missing events don't affect what is shown now.
 - **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them. Records `too large for it to send` exceed 900,000 bytes, and only the publisher can change that. `received` counts both as `not taken`.
 - **The peer doesn't know what it gave out.** It lost the key or the state its page tokens depend on. The service reads the source whole again, and waits longer each time it happens in a row. Tell the peer's operator.
@@ -248,9 +252,9 @@ Follow the [backup and restore procedure](backup-restore-upgrade.md). A [restore
 
 - **Registry.** Preserve `/data/registry` separately. OpenMapX excludes this volume from managed backups. Restore the latest trusted cache. If it's gone, verify the current root and metadata versions out of band before starting with a fresh cache. See [registry recovery](federation-registry.md#if-verification-fails).
 - **Journal.** Cursors belong to a database history, called an epoch. A restore to a different database, transaction IDs going backwards or a timeline change normally starts a new epoch. Detection depends on the database role's permissions. After an in-place physical rollback, or if you can't rely on detection, run `DELETE FROM conditions.federation_journal;` in the restored database before starting federation. Keep `conditions.federation_outbox` intact.
-- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, keeps delete entries and starts a new history for every source. Your peers get new grants and read each source again from the start.
+- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, empties the journal and starts a new history for every source. Your peers delete what they received of the former one, get new grants and read each source again from the start.
 
-A subscriber needs no command after its publisher was restored. It hides what it held, reads each source again and records a `restore` gap in its events. After a restored setup, the publisher gives a source again only once it has read it completely. After restoring a **subscriber**, it continues from the position in its backup, and the publisher sends what changed since. Check `received` on both sides once traffic resumes.
+A subscriber needs no command after its publisher was restored. It deletes what it held, its events included, because the publisher can no longer say what was erased of it. Then it reads each source again. After a restored setup, the publisher gives a source again only once it has read it completely. After restoring a **subscriber**, it continues from the position in its backup, and the publisher sends what changed since. Check `received` on both sides once traffic resumes.
 
 ## Journal lag
 
