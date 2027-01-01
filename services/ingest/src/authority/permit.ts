@@ -65,7 +65,7 @@ interface PublisherLimits {
 export type Refusal =
   | {
       /** The process does not hold its role; the instance is held after restore; the feed is not approved, or not for this role; its definition or timing is not the committed one; other work of the scope runs. */
-      reason: "not_owner" | "recovery" | "not_approved" | "outdated" | "busy";
+      reason: "not_owner" | "recovery" | "not_approved" | "outdated" | "busy" | "not_due";
     }
   | {
       /**
@@ -142,9 +142,10 @@ export function admitWorkIn(
   tx: postgres.TransactionSql,
   owner: RoleOwner,
   { feed, purpose, scope = SOURCE_SCOPE, at }: WorkRequest,
-  options: { build?: string } = {},
+  options: { build?: string; ready?: () => Promise<boolean> } = {},
 ): Promise<Admission> {
   return open(tx, owner, {
+    ready: options.ready,
     sourceId: feed.id,
     scope,
     purpose,
@@ -261,6 +262,8 @@ interface OpenWork {
   schedule: ReturnType<typeof scheduleOf> | null;
   build: string | null;
   dependencies?: string[] | undefined;
+  /** Recheck a scheduled poll once no earlier attempt can reserve another request. */
+  ready?: (() => Promise<boolean>) | undefined;
   /** Whom it will ask, as far as that is known before. */
   hosts: readonly string[];
   publisher: PublisherLimits;
@@ -316,6 +319,7 @@ async function open(
     tx,
     running.map((a) => Number(a.id)),
   );
+  if (work.ready && !(await work.ready())) return { refused: { reason: "not_due" } };
   // What was reserved before the clock was set back counts from now on, for as long as it was.
   await tx`
     UPDATE conditions.dispatch_reservation d SET

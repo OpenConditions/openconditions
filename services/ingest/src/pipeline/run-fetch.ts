@@ -20,6 +20,7 @@ import { interpretWith } from "../importers/auxiliary.js";
 import { listGeneration } from "../importers/generation.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { plannedRole } from "./planned-role.js";
+import { scheduledRequests } from "./poll-schedule.js";
 import {
   type AttemptStatusState,
   acceptedAnswer,
@@ -257,6 +258,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     }
   };
 
+  function leftOut(role: string, reason: string) {
+    const spec = slot.roles[role];
+    // A missing price file has no bearing on availability. Some roles supply both.
+    if (!spec?.offers || spec.status) statesComplete = false;
+    // What a role of states or offers lacks is known; any other may have placed or named a record.
+    if (!spec?.offers && !spec?.status) doubt(role, `${reason} (left out)`);
+    else warnings.push(`${role}: ${reason} (left out)`);
+  }
+
   // The roles whose fetch failed: a role of changes failing past its
   // window has missed some, and its snapshot falls due again.
   const failed = new Map<string, unknown>();
@@ -264,6 +274,21 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   const renewed = new Set<string>();
 
   try {
+    if (deps.scheduled) {
+      // A new worker may have only the publisher's intervals. Never send
+      // dependent requests or publish an empty base to fill a cache miss.
+      for (const role of dataRoles(src)) {
+        if (due.includes(role) || holdsPayload(role)) continue;
+        const reason = "no retained answer available until the next permitted poll";
+        if (
+          slot.roles[role]?.required !== false ||
+          due.some((name) => src.endpoints[name]?.each?.role === role)
+        ) {
+          return { status: "done", result: await failFetch(new Error(`${role}: ${reason}`)) };
+        }
+        leftOut(role, reason);
+      }
+    }
     for (const role of fetchOrder(src, due)) {
       let result: Awaited<ReturnType<typeof fetchEndpoint>>;
       try {
@@ -284,8 +309,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
               : deps.roles?.urls[eachRole];
         const kept = deps.roles?.items[role];
         const since = changesSince(role);
+        const scheduled = scheduledRequests(deps, src, [role]);
         const transport = guardedFeedFetch(
-          deps,
+          scheduled,
           src.endpoints[role]?.timeoutSec,
           src.endpoints[role]?.maxResponseBytes,
         );
@@ -316,7 +342,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
             ...(eachSourceUrls ? { eachSourceUrls } : {}),
             ...(kept ? { kept } : {}),
             ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
-            ...(deps.egress ? { dispatch: deps.egress.gate } : {}),
+            ...(scheduled.egress ? { dispatch: scheduled.egress.gate } : {}),
           },
         );
       } catch (err) {
@@ -342,15 +368,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           fallBack(role, reason);
           continue;
         }
-        // An optional role that never answered: the poll goes on without it,
-        // and the role stays due.
-        const spec = slot.roles[role];
-        if (spec?.required !== false) throw err;
-        // A missing price file has no bearing on availability. Some roles supply both.
-        if (!spec.offers || spec.status) statesComplete = false;
-        // What a role of states or offers lacks is known; any other may have placed or named a record.
-        if (!spec.offers && !spec.status) doubt(role, `${reason} (left out)`);
-        else warnings.push(`${role}: ${reason} (left out)`);
+        // An optional role that never answered: the poll goes on without it.
+        if (slot.roles[role]?.required !== false) throw err;
+        leftOut(role, reason);
         coreLog.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
           feed: src.id,
           role,

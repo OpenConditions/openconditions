@@ -126,6 +126,8 @@ export interface RunDeps {
   authority: WorkAuthority;
   /** Aborts when the feed was withdrawn or changed; the poll under way ends without effect. */
   retired?: AbortSignal;
+  /** Regular and catch-up polls share the publisher intervals across all workers. */
+  scheduled?: true;
   /** Set for admitted work by the poll itself. */
   egress?: WorkEgress;
   fetchState?: FetchState;
@@ -185,6 +187,8 @@ export interface RunDeps {
 export interface RoleState {
   /** Epoch ms of each role's last fetch. */
   lastFetchedAt: Record<string, number>;
+  /** Dispatches this copy of the state has seen, including failed refreshes. */
+  requestedAt?: Record<string, number>;
   /**
    * Each role's latest payloads, kept only for a feed with more than one data
    * role, whose roles fall due apart: a single-role poll holds them all. A
@@ -516,6 +520,7 @@ export function rolesDue(
   roles: RoleState | undefined,
   now: number,
   pacing?: CachePacing,
+  requested: Readonly<Record<string, number>> = {},
 ): string[] {
   if (!roles) return dataRoles(src);
   // Fetched by a clock that was ahead: the interval counts from now on.
@@ -523,7 +528,13 @@ export function rolesDue(
     if (at > now) roles.lastFetchedAt[role] = now;
   }
   const early = Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
-  const due = dueRoles(src, roles.lastFetchedAt, now + early);
+  // A reserved request may never have answered. It delays another request
+  // but says nothing about the age of an answer or what can be published.
+  const last = { ...roles.lastFetchedAt };
+  for (const [role, at] of Object.entries(requested)) {
+    last[role] = Math.max(last[role] ?? at, at);
+  }
+  const due = dueRoles(src, last, now + early);
   const ready = due.filter(
     (role) => pacing?.ready(src.endpoints[role]?.urls ?? [], Date.now()) !== false,
   );

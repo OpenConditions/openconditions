@@ -40,7 +40,7 @@ async function reserve(
   sql: postgres.Sql,
   permit: WorkPermit,
   { host, timeoutMs }: DispatchRequest,
-  { check, cellDay }: Reservation = {},
+  { check, cellDay, reservedFor }: Reservation = {},
 ): Promise<number> {
   const { accounts } = permit.publisher;
   // A crash leaves no settlement. Protect both the latest possible start's
@@ -60,6 +60,7 @@ async function reserve(
       started = performance.now();
       wall = Date.now();
       await chargeDaily(tx, permit, SEND_MARGIN_MS, cellDay);
+      await reservedFor?.(tx);
       const [row] = await tx<{ id: string }[]>`
         INSERT INTO conditions.dispatch_reservation
           (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)
@@ -109,6 +110,8 @@ export type DispatchCheck = (tx: postgres.TransactionSql) => Promise<void>;
 
 interface Reservation {
   check?: DispatchCheck | undefined;
+  /** Record an endpoint interval in the same commit as its first request. */
+  reservedFor?: DispatchCheck | undefined;
   /** UTC day of this request's existing source debit, if it was prepaid. */
   cellDay?: string | null | undefined;
 }

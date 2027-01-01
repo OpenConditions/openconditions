@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { estimateCapacity } from "../capacity/estimate.js";
 import { laneLayout } from "../importers/lanes.js";
 import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
+import { discardReplaced } from "../pipeline/poll-schedule.js";
 import { createRoleState, dataRoles, pollTickSec } from "../pipeline/run.js";
 import {
   acceptedAnswer,
@@ -141,4 +142,53 @@ it("every feed has a role that says how things stand", () => {
       true,
     ]);
   }
+});
+
+describe("polls after losing the process's answers", () => {
+  it("discards a parked base replaced on another worker but keeps the local stand-in after a failed request", () => {
+    const roles = createRoleState();
+    roles.payloads = { main: [], tariffs: [] };
+    roles.lastFetchedAt = { main: T0, tariffs: T0 };
+    roles.requestedAt = { main: T0, tariffs: T0 + 1 };
+    roles.statusIndexWhole = true;
+    discardReplaced(roles, { main: T0 + 1, tariffs: T0 + 1 });
+    expect(roles.payloads).toEqual({ tariffs: [] });
+    expect(roles.lastFetchedAt).toEqual({ tariffs: T0 });
+    expect(roles.statusIndexWhole).toBeUndefined();
+  });
+
+  it.each([
+    ["ca-bc-drivebc-cameras", 3600, []],
+    ["fr-irve-charging", 600, ["status"]],
+    ["eu-meteoalarm-alerts", 120, ["alerts"]],
+  ] as const)(
+    "keeps the publisher intervals of %s without claiming that it answered",
+    (id, tick, live) => {
+      const feed = bulk.find((f) => f.id === id)!;
+      const asked = Object.fromEntries(dataRoles(feed).map((role) => [role, T0]));
+      const roles = createRoleState();
+      expect(rolesDue(feed, roles, T0 + tick * 1000, undefined, asked)).toEqual(live);
+      const longest = Math.max(...dataRoles(feed).map((role) => feed.endpoints[role]!.cadenceSec));
+      expect(rolesDue(feed, roles, T0 + longest * 1000, undefined, asked)).toEqual(dataRoles(feed));
+      expect(roles.lastFetchedAt).toEqual({});
+    },
+  );
+
+  it("uses the current intervals for compatible requests and waits for every role where retention is forbidden", () => {
+    const feed = bulk.find((f) => f.id === "fr-irve-charging")!;
+    const asked = { main: T0, status: T0, tariffs: T0 };
+    const after = withSettings(feed, { ...DEFAULTS, cadence: { main: 2 * 86400 } });
+    const roles = createRoleState();
+    roles.lastFetchedAt["status"] = T0 + 86400_000;
+    expect(rolesDue(after, roles, T0 + 86400_000, undefined, asked)).toEqual(["tariffs"]);
+    expect(
+      rolesDue(
+        { ...after, rawRetention: "none" },
+        createRoleState(),
+        T0 + 86400_000,
+        undefined,
+        asked,
+      ),
+    ).toEqual([]);
+  });
 });
