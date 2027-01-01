@@ -120,16 +120,9 @@ export function createHazardsProvider(
     return { records, partArea: cursor !== null };
   }
 
-  /**
-   * Whether a record may be served under the live source list: a feed record
-   * whose source is listed. Records of other origins (crowd reports,
-   * federated and derived records) are not feeds and are not in the list.
-   */
+  /** Whether a record may be served under the live source list, `crowd` being the source of reports. */
   const listed = (record: Rec): boolean => {
-    const provenance = rec(record["provenance"]);
-    const origin = provenance["origin"];
-    if (origin !== undefined && origin !== "feed") return true;
-    const sourceId = str(provenance["sourceId"]);
+    const sourceId = str(rec(record["provenance"])["sourceId"]);
     return sourceId !== undefined && sources.has(sourceId);
   };
 
@@ -141,7 +134,7 @@ export function createHazardsProvider(
   const gapIn = (records: readonly Rec[], partArea: boolean, excluded?: readonly string[]) =>
     partialOf(
       partArea,
-      records.some((record) => !listed(record) && unlistedOfPeer(record, sources, excluded)),
+      records.some((record) => unlistedOfPeer(record, sources, excluded)),
     );
 
   const unavailable = <T extends object>(empty: T): T & { partial: DataSourcePartialReason } => ({

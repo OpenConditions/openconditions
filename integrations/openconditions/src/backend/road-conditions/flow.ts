@@ -90,6 +90,16 @@ function listedFlow(p: Rec, fields: FieldContributors | undefined, sources: Live
 }
 
 /**
+ * What a stretch of a segment is known by. A segment has a row for each stretch
+ * that was measured on its own, and a host takes two of one id for the same.
+ */
+function stretchId(p: Rec): string | undefined {
+  const id = str(p["segment_id"]);
+  const [from, to] = [num(p["from_fraction"]), num(p["to_fraction"])];
+  return id === undefined || from === undefined || to === undefined ? id : `${id}@${from}-${to}`;
+}
+
+/**
  * Maps one OpenConditions `/segments.geojson` feature to a `RoadFlowSegment`.
  * A base segment with no fused speed yet arrives with no speed properties at
  * all (the publisher omits null fields rather than sending them as `null`) —
@@ -104,7 +114,7 @@ function featureToRoadFlowSegment(
 ): RoadFlowSegment | null {
   const geometry = optionalRec(feature["geometry"]);
   const p = rec(feature["properties"]);
-  const id = str(p["segment_id"]);
+  const id = stretchId(p);
   if (geometry?.["type"] !== "LineString" || !Array.isArray(geometry["coordinates"]) || !id) {
     return null;
   }

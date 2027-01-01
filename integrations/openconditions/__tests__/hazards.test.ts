@@ -350,7 +350,7 @@ describe("alerts", () => {
     expect(other.description).toContain("Gewittern");
   });
 
-  test("a record of another origin passes without being a listed feed; a feed record of an unlisted source does not", async () => {
+  test("a report passes while the instance credits reports; a record of an unlisted source does not", async () => {
     const template = found((alertsAnswer.records as unknown as Rec[])[0]);
     const provenance = template.provenance as Rec;
     const crowd = {
@@ -363,9 +363,12 @@ describe("alerts", () => {
       id: "stray",
       provenance: { ...provenance, sourceId: "x-unlisted" },
     };
-    const { provider } = providerWith(() => ({ records: [crowd, stray], next: null }));
-    const result = await provider.getAlerts(BBOX);
-    expect(result.alerts.map((a) => a.id)).toEqual(["crowd-1"]);
+    const sources = liveSources();
+    const { provider } = providerWith(() => ({ records: [crowd, stray], next: null }), sources);
+    const ids = async () => (await provider.getAlerts(BBOX)).alerts.map((a) => a.id);
+    expect(await ids()).toEqual([]);
+    sources.updateCrowd({ sourceId: "crowd", name: "Reports" });
+    expect(await ids()).toEqual(["crowd-1"]);
   });
 
   test("a malformed page fails the read", async () => {

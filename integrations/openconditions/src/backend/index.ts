@@ -123,7 +123,9 @@ export async function setup(ctx: IntegrationContext): Promise<void> {
 
   // The coverage report asks the place providers together; they share one read.
   const evidence = createSiteEvidenceReader(client, scopes);
-  ctx.registerRoadConditionsProvider(createRoadConditionsProvider(client, sources));
+  ctx.registerRoadConditionsProvider(
+    createRoadConditionsProvider(client, sources, { log: ctx.log }),
+  );
   ctx.registerFuelStationProvider(createFuelStationProvider(client, sources, { evidence }));
   ctx.registerParkingSiteProvider(createParkingSiteProvider(client, sources, { evidence }));
   ctx.registerChargingSiteProvider(createChargingSiteProvider(client, sources, { evidence }));
