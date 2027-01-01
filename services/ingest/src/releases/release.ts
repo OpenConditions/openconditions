@@ -17,7 +17,7 @@ import {
 import { MODEL_VERSION } from "@openconditions/model";
 import pins from "../../importer-pins.json" with { type: "json" };
 import type { InstalledArtifact } from "../importers/artifacts.js";
-import { HOST_PAIR } from "./host.js";
+import { HOST_PAIR, readPins } from "./host.js";
 
 /** Pins are a decision of the image that retested them, never of an incoming release. */
 export function hostSupport(
@@ -36,7 +36,8 @@ export function hostSupport(
   };
 }
 
-export const HOST_SUPPORT = hostSupport(HOST_PAIR, pins);
+export const SUPPORTED_PINS = readPins(pins);
+export const HOST_SUPPORT = hostSupport(HOST_PAIR, SUPPORTED_PINS);
 
 /** The manifest's name in a directory that holds a release. */
 export const RELEASE_MANIFEST = "release.json";

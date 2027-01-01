@@ -28,6 +28,7 @@ import { INGEST_DOMAINS, loadCheckoutCatalog } from "../src/domains.js";
 import { ordinaryDeclarations } from "../src/importers/ordinary.js";
 import { AUXILIARY, SLOTS } from "../src/importers/registry.js";
 import { feedIdsOf } from "../src/releases/catalog.js";
+import { assertMatrix } from "../src/releases/host.js";
 import { HOST_SUPPORT, RELEASE_MANIFEST } from "../src/releases/release.js";
 import { buildImporters } from "./build-importers.js";
 
@@ -139,6 +140,7 @@ export async function buildRelease(
   };
   const bytes = Buffer.from(`${JSON.stringify(manifest, null, 1)}\n`);
   const read = parseRelease(bytes, HOST_SUPPORT);
+  assertMatrix(read);
   await writeFile(join(directory, RELEASE_MANIFEST), bytes);
   return { digest: sha256(bytes), manifest: read };
 }

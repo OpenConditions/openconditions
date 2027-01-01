@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { slotFacts } from "@openconditions/importer-contract";
 import {
+  type Catalog,
   type CatalogFeed,
   type DecodedRecords,
   digestPayload,
@@ -33,19 +34,21 @@ export function bodyOf(body: Body): Buffer {
   return readFileSync(path);
 }
 
-const FEEDS = new Map(
-  [...REPO_CATALOG.feeds, ...REPO_CATALOG.disabled, ...REPO_CATALOG.discovered].map((feed) => [
-    feed.id,
-    feed,
-  ]),
-);
+export function ledgerFeeds(catalog: Catalog) {
+  return new Map(
+    [...catalog.feeds, ...catalog.disabled, ...catalog.discovered].map((feed) => [feed.id, feed]),
+  );
+}
+const FEEDS = ledgerFeeds(REPO_CATALOG);
 
 /** The feed a call names, or one of its own whose endpoints are the slot's roles. */
-export function feedOf(key: string, feed: Call["feed"]): CatalogFeed {
+export function feedOf(key: string, feed: Call["feed"], feeds = FEEDS): CatalogFeed {
   const [domain, format] = key.split("/") as [string, string];
   if (typeof feed === "string") {
-    const known = FEEDS.get(feed);
+    const known = feeds.get(feed);
     if (known === undefined) throw new Error(`the catalogue has no feed ${feed}`);
+    if (known.domain !== domain || known.format !== format)
+      throw new Error(`${feed} no longer exercises ${key}`);
     return known;
   }
   const slot = SLOTS.get(key);
@@ -130,9 +133,10 @@ export async function ledgerRun(
   runner: ImporterRunner,
   key: string,
   entry: SlotEntry & { full: Call },
+  feeds = FEEDS,
 ): Promise<LedgerRun> {
   const { at, tables: documents = {} } = entry.full;
-  const { snapshot, ...rest } = feedOf(key, entry.full.feed);
+  const { snapshot, ...rest } = feedOf(key, entry.full.feed, feeds);
   const feed: CatalogFeed = snapshot && !entry.full.excerpt ? { ...rest, snapshot } : rest;
   const tables: LedgerRun["tables"] = {};
   for (const [role, table] of Object.entries(documents)) {
@@ -171,9 +175,10 @@ export async function plannedRun(
   runner: ImporterRunner,
   key: string,
   call: PlannedCall,
+  feeds = FEEDS,
 ): Promise<{ asked: Record<string, number>; result: DecodeResult }> {
   const slot = SLOTS.get(key);
-  const feed = feedOf(key, call.feed);
+  const feed = feedOf(key, call.feed, feeds);
   const facts = {
     fetchedAt: call.at,
     cadenceSec: feed.cadenceSec,
