@@ -122,4 +122,4 @@ export function urlOf(
 const STREAM_PROTOCOLS = ["http:", "https:", "rtsp:", "rtsps:"];
 export const streamUrlOf = (value: string | undefined) => urlOf(value, STREAM_PROTOCOLS);
 
-export { clean, entryOf, freshness, jsonOf } from "@openconditions/ingest-framework/importer";
+export { clean, entryOf, freshness } from "@openconditions/ingest-framework/importer";
