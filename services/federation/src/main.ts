@@ -224,9 +224,10 @@ async function boot() {
     };
     // An inbox that asked to retry later is left alone that long.
     const backoff = new Map<string, number>();
-    // Single-flight via ManagedScheduler: skip a tick while the previous cycle
-    // is still running, so a slow cycle can never overlap itself and regress a
-    // subscription's cursor or failure counter.
+    // Cycles may overlap, so an inbox that does not answer delays no other peer;
+    // no peer is ever in two of them, so none can regress its own cursor or
+    // failure counter.
+    const busy = new Set<string>();
     const runCycle = async () => {
       try {
         const signingKey = await loadSigningKey(sql, settings.secretsKey, new Date().toISOString());
@@ -237,6 +238,7 @@ async function boot() {
           partOf,
           floorFor,
           backoff,
+          busy,
         });
         warnWithheld(pushed.withheld);
         for (const { subscriptionId, peerId, httpStatus } of pushed.disabled) {
@@ -250,7 +252,7 @@ async function boot() {
         coreLog.error("[federation-api] webhook cycle failed:", err);
       }
     };
-    scheduler.every("webhook", WEBHOOK_CYCLE_MS, runCycle);
+    scheduler.every("webhook", WEBHOOK_CYCLE_MS, runCycle, { singleFlight: false });
   }
 
   // How far the transaction ids got, noted at boot and daily, so the next boot
