@@ -11,11 +11,10 @@ import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { entryOf, writeArtifact } from "../../tools/build-importers.js";
 import {
-  ARTIFACT_INDEX,
   type ArtifactSource,
   HOST_PLATFORM,
   type InstalledArtifact,
-  installedArtifacts,
+  releaseArtifacts,
 } from "../importers/artifacts.js";
 import { ImporterError } from "../importers/child-process.js";
 import { decode, factsFor } from "../importers/decode.js";
@@ -627,16 +626,13 @@ describe("a reader with a plan and a state", { timeout: 60_000 }, () => {
 });
 
 describe("installed artifacts", { timeout: 60_000 }, () => {
-  /** A directory holding two families, as a build leaves it. */
-  const install = (into: string, ...artifacts: InstalledArtifact[]) => {
-    writeFileSync(
-      join(into, ARTIFACT_INDEX),
-      JSON.stringify({
-        protocol: 1,
-        artifacts: artifacts.map(({ path: _, ...artifact }) => artifact),
-      }),
-    );
+  /** The readers of a release whose files lie in a directory. */
+  const install = (into: string, ...artifacts: InstalledArtifact[]): ArtifactSource => {
     for (const { path, file } of artifacts) writeFileSync(join(into, file), readFileSync(path));
+    return releaseArtifacts({
+      manifest: { artifacts: artifacts.map(({ path: _, ...artifact }) => artifact) },
+      locate: async (artifact) => ({ ...artifact, path: join(into, artifact.file) }),
+    });
   };
   const border: ServedSlot[] = [
     { slot: "border/cbsa-bwt", modes: ["full"], decoders: [], plan: false },
@@ -664,9 +660,9 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
       }),
     });
 
-  it("are picked up when replaced, and only the replaced one's child goes", async () => {
-    install(into, probe, other);
-    const runner = runnerOf(installedArtifacts(into));
+  it("of another release share the children, and only a replaced one's goes", async () => {
+    const shared = runnerOf(install(into, probe, other));
+    const runner = shared;
     const before = await order(runner, { do: "nothing" });
     await crossing(runner);
     const pids = () => Object.fromEntries(runner.children().small.map((c) => [c.family, c.pid]));
@@ -679,22 +675,23 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
       slots: SLOTS_OF_PROBE,
     });
     expect(replaced.digest).not.toBe(probe.digest);
-    install(into, replaced, other);
-    const after = await order(runner, { do: "nothing" });
+    const next = shared.with(install(into, replaced, other));
+    const after = await order(next, { do: "nothing" });
     expect(after.pid).not.toBe(before.pid);
     expect(after.served).toBe(1);
     expect(pids()).toEqual({ "border/waits": untouched, "fuel/registers": after.pid });
+    await crossing(next);
+    expect(pids()["border/waits"]).toBe(untouched);
   });
 
   it.each([
     ["changed", (path: string) => writeFileSync(path, `${readFileSync(path, "utf8")} `)],
     ["missing", (path: string) => rmSync(path)],
   ])("are refused when their file is %s, with nothing in its place", async (_how, damage) => {
-    install(into, probe, other);
+    const runner = runnerOf(install(into, probe, other));
     damage(join(into, probe.file));
-    const runner = runnerOf(installedArtifacts(into));
     await expect(order(runner, { do: "nothing" })).rejects.toThrow(
-      /fuel\/registers (is not the bytes its index names|has no file)/,
+      /fuel\/registers (is not the bytes its release names|has no file)/,
     );
     expect(runner.children().small).toEqual([]);
     expect((await crossing(runner)).output.features.length).toBeGreaterThan(0);
@@ -706,14 +703,18 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     await expect(order(runner, { do: "nothing" })).rejects.toThrow(/not the bytes/);
   });
 
-  it("must be listed once, and be there at all", async () => {
-    install(into, probe, { ...probe });
-    await expect(installedArtifacts(into).current("fuel/registers")).rejects.toThrow(/twice/);
-    install(into, other);
-    await expect(installedArtifacts(into).current("fuel/registers")).rejects.toThrow(
+  it("are the ones the release lists, and looked for again once they could not be had", async () => {
+    await expect(install(into, other).current("fuel/registers")).rejects.toThrow(
       "no importer is installed for fuel/registers",
     );
-    await expect(installedArtifacts(join(into, "nowhere")).current("a/b")).rejects.toThrow();
+    const locate = vi.fn(async () => probe);
+    locate.mockRejectedValueOnce(new Error("no space left"));
+    const { path: _, ...listed } = probe;
+    const source = releaseArtifacts({ manifest: { artifacts: [listed] }, locate });
+    await expect(source.current("fuel/registers")).rejects.toThrow("no space left");
+    expect(await source.current("fuel/registers")).toBe(probe);
+    expect(await source.current("fuel/registers")).toBe(probe);
+    expect(locate).toHaveBeenCalledTimes(2);
   });
 
   it("run only on the platform they were built for", async () => {
@@ -721,8 +722,7 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     const built = elsewhere.map(
       (platform): InstalledArtifact => ({ ...probe, target: "native", platform }),
     );
-    install(into, ...built);
-    const runner = runnerOf(installedArtifacts(into));
+    const runner = runnerOf(install(into, ...built));
     // Asked before anything is fetched, and answered without starting anything.
     await expect(runner.artifact("fuel/registers")).rejects.toThrow(
       HOST_PLATFORM === undefined
@@ -731,8 +731,13 @@ describe("installed artifacts", { timeout: 60_000 }, () => {
     );
     await expect(order(runner, { do: "nothing" })).rejects.toThrow(/is native/);
     expect(runner.children().small).toEqual([]);
-    install(into, probe, ...built);
-    await expect(installedArtifacts(into).current("fuel/registers")).rejects.toThrow(/twice/);
+  });
+
+  it("say what they serve when they are tried, and leave no child behind", async () => {
+    const runner = runnerOf(install(into, probe));
+    expect(await runner.probe(probe)).toEqual({ served: SLOTS_OF_PROBE, auxiliary: [] });
+    expect(runner.children().small).toEqual([]);
+    await expect(runner.probe({ ...rogue, digest: probe.digest })).rejects.toThrow();
   });
 });
 
@@ -784,6 +789,8 @@ describe("what a reader is asked and answers", { timeout: 60_000 }, () => {
         })),
       }),
       run,
+      with: () => runner,
+      probe: run,
       children: () => ({ small: [], large: [], stream: [] }),
       close: async () => {},
     };

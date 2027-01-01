@@ -1691,12 +1691,18 @@ importers:
       impit:
         specifier: ^0.14.10
         version: 0.14.12
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
       postgres:
         specifier: ^4.3.0
         version: 4.3.0
       saxes:
         specifier: ^6.0.0
         version: 6.0.0
+      tuf-js:
+        specifier: 6.0.3
+        version: 6.0.3
       undici:
         specifier: ^8.14.1
         version: 8.14.1
@@ -1710,6 +1716,12 @@ importers:
       '@openconditions/test-database':
         specifier: workspace:*
         version: link:../../packages/test-database
+      '@tufjs/canonical-json':
+        specifier: 2.0.0
+        version: 2.0.0
+      '@tufjs/models':
+        specifier: 5.0.3
+        version: 5.0.3
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12

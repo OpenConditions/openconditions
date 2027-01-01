@@ -51,6 +51,14 @@ export interface ImporterRunner {
   run(artifact: InstalledArtifact, request: RunRequest): Promise<ChildAnswer>;
   /** The processes running now, for each lane. */
   children(): Readonly<Record<Lane, readonly { family: string; pid: number | undefined }[]>>;
+  /**
+   * This runner with the artifacts of another source: the same lanes and
+   * children, so releases that overlap share one memory budget, and what runs
+   * for the one goes on beside the other.
+   */
+  with(artifacts: ArtifactSource): ImporterRunner;
+  /** Starts an artifact once and returns what it serves; throws where it cannot run here. */
+  probe(artifact: InstalledArtifact): Promise<Pick<ImporterChild, "served" | "auxiliary">>;
   /** Ends every child; what is under way or still to come fails. */
   close(): Promise<void>;
 }
@@ -239,21 +247,28 @@ export function createImporterRunner(opts: {
   const log = (family: string) => (line: string) => coreLog.warn(`[importer] ${family}: ${line}`);
   /** The native artifacts that ran contained here, by digest. */
   const contained = new Set<string>();
-  /** Starts a native artifact once, to learn whether this kernel contains it. */
-  const activate = async (artifact: InstalledArtifact) => {
-    if (artifact.target !== "native" || contained.has(artifact.digest)) return;
+  const probe = async (artifact: InstalledArtifact) => {
     await verifyArtifact(artifact);
     const heapMb = layout.small.heapMb;
     const child = await ImporterChild.start(artifact, { heapMb, log: log(artifact.family) });
     await child.kill();
+    return { served: child.served, auxiliary: child.auxiliary };
+  };
+  /** Starts a native artifact once, to learn whether this kernel contains it. */
+  const activate = async (artifact: InstalledArtifact) => {
+    if (artifact.target !== "native" || contained.has(artifact.digest)) return;
+    await probe(artifact);
     contained.add(artifact.digest);
   };
-  return {
-    artifact: async (family) => {
-      const artifact = await opts.artifacts.current(family);
-      await activate(artifact);
-      return artifact;
-    },
+  const artifactOf = (artifacts: ArtifactSource) => async (family: string) => {
+    const artifact = await artifacts.current(family);
+    await activate(artifact);
+    return artifact;
+  };
+  const runner: ImporterRunner = {
+    artifact: artifactOf(opts.artifacts),
+    with: (artifacts) => ({ ...runner, artifact: artifactOf(artifacts) }),
+    probe,
     run: (artifact, { invoke, bodies, classes, signal, interactive, ...job }) => {
       const lane = laneOf(job.lane, job.bytes, layout);
       return lanes[lane].run(artifact, interactive === true, signal, (child) => {
@@ -285,4 +300,5 @@ export function createImporterRunner(opts: {
       await Promise.all([lanes.small.close(), lanes.large.close(), lanes.stream.close()]);
     },
   };
+  return runner;
 }
