@@ -219,7 +219,7 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   OPENCONDITIONS_SECRETS_KEY: {
     title: "Secrets key",
     description:
-      "Required. The key the OAuth grant tokens and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means logging in to every OAuth grant again and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
+      "Required. The key that provider credentials entered here, OAuth logins and the instance's private keys are encrypted with in the OpenConditions tables: 64 hexadecimal characters. Under OpenMapX the extension generates and sets this same value on every OpenConditions service; standalone, generate it once with openssl rand -hex 32 and set the same value on every OpenConditions service of this instance (the heavy-feeds ingest, contributions API and federation); each refuses to start with another key. It is not recoverable from the OpenConditions tables: keep a copy in your recovery set. Under OpenMapX this vault stores it encrypted with OpenMapX's own secrets key, so a database backup protects it only while that key stays out of the backup, and both keys belong in the recovery set. Losing it means entering every provider credential and logging in to every account again, and making new issuer and federation keys, which changes the federation identity. The service refuses to start without it, or with a key that cannot decrypt what is stored.",
     secret: true,
   },
   OPENCONDITIONS_OPERATOR_TOKEN: {
@@ -338,6 +338,24 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
     title: "Metrics token",
     description:
       "Bearer token Prometheus presents to read /metrics, and nothing else; at least 32 characters, or the service fails boot. Required unless the metrics listen on a loopback address.",
+    secret: true,
+  },
+  OPENCONDITIONS_ADMIN_PORT: {
+    title: "Administration port",
+    description:
+      "Port of the administration API on primary ingest, which installs importers, approves feeds and enters credentials. Must differ from the API's and the metrics port. Never publish it. Empty: the administration API is off, and the instance command does the same.",
+    default: "",
+  },
+  OPENCONDITIONS_ADMIN_HOST: {
+    title: "Administration address",
+    description:
+      "Address the administration port listens on. Empty: 127.0.0.1, which only the container itself reaches; set 0.0.0.0 for a server in another container of a private network.",
+    default: "",
+  },
+  OPENCONDITIONS_ADMIN_TOKEN: {
+    title: "Administration token",
+    description:
+      "Bearer token of the administration API, and of nothing else: at least 32 characters, and another value than the operator token, the metrics token and the secrets key, or the service fails boot. Required with an administration port. Give it only to the server that administers this instance, never to a browser, an integration or a reader of its data.",
     secret: true,
   },
   TRUST_PROXY_CIDRS: {
@@ -554,21 +572,24 @@ export function credentialsDocFor(catalog: CredentialCatalog, serviceId: string)
   const header = [
     "---",
     "title: Feed credentials",
-    "description: Look up a feed ID, its credential variables, licence and registration page.",
+    "description: Look up a feed's provider account, its credential variables, licence and registration page.",
     "---",
     "",
     "# Feed credentials",
     "",
     "Find your [feed ID](feeds.md) in this table. A disabled feed stays off even after you supply its credentials. Check the provider's registration terms and the [rules for using the data](licensing.md).",
     "",
-    "For standalone ingest, set each variable or point `<VARIABLE>_FILE` at a protected file. With [Docker Compose](compose.md), mount the secrets only in the process that contacts the provider. On-demand feeds need them on primary ingest.",
+    "Each credential belongs to a provider account, such as `mobilithek`, which can serve several feeds. There are two ways to supply one. Choose one per account. An account supplied both ways serves no feed until you remove one.",
+    "",
+    "- **Enter it in the instance** with `instance credentials set <account>`. It takes effect in both ingest processes without a restart and works for feeds that arrive with a later importer release. See [Supply credentials](credentials.md).",
+    "- **Provision it with the deployment.** Set each variable or point `<VARIABLE>_FILE` at a protected file, then restart ingest. With [Docker Compose](compose.md), mount the secrets only in the process that contacts the provider. On-demand feeds need them on primary ingest.",
     "",
     `With [OpenMapX](openmapx.md), look up the host variable under **Admin → System → Services → \`${serviceId}\` → Credentials**. Set it in the private host file and update the service. [Service settings](configuration.md#configuration-under-openmapx) use a different prefix from standalone variables.`,
     "",
     "> Generated by `pnpm gen:credentials`. Do not edit by hand.",
     "",
-    "| Feed | ID | Variable | Licence | Registration |",
-    "|---|---|---|---|---|",
+    "| Feed | ID | Account and fields | Variable | Licence | Registration |",
+    "|---|---|---|---|---|---|",
   ];
   const rows: string[] = [];
   const settings = new Map<string, { v: CredentialVar; readers: string[] }>();
@@ -581,10 +602,17 @@ export function credentialsDocFor(catalog: CredentialCatalog, serviceId: string)
     }
     if (credentials.length === 0) continue;
     const names = credentials.map((v) => `\`${v.env}\``).join(", ");
+    const fields = Map.groupBy(credentials, ({ name }) => name.slice(0, name.lastIndexOf(".")));
+    const accounts = [...fields].map(
+      ([account, of]) =>
+        `\`${account}\`: ${of.map(({ name }) => `\`${name.slice(account.length + 1)}\``).join(", ")}`,
+    );
     const setup = credentials.find((v) => v.field?.setup)?.field?.setup;
     const how = setup?.url ? `[${setup.urlLabel ?? "portal"}](${setup.url})` : (setup?.notes ?? "");
     const name = feed.disabled ? `${feed.name} (disabled)` : feed.name;
-    rows.push(`| ${name} | \`${ownerId(feed)}\` | ${names} | ${feed.license} | ${how} |`);
+    rows.push(
+      `| ${name} | \`${ownerId(feed)}\` | ${accounts.join("; ")} | ${names} | ${feed.license} | ${how} |`,
+    );
   }
   const settingRows =
     settings.size === 0
@@ -593,7 +621,7 @@ export function credentialsDocFor(catalog: CredentialCatalog, serviceId: string)
           "",
           "## Settings",
           "",
-          "These settings have defaults. See [OAuth logins](ingest.md#oauth2-logins) for feeds that need an account.",
+          "These settings have defaults. See [logging in to an account](credentials.md#log-in-to-an-account) for feeds that need a login.",
           "",
           "| Env var | Under OpenMapX | Default | Read by | What |",
           "|---|---|---|---|---|",

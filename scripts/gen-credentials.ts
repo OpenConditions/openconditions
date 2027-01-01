@@ -76,9 +76,10 @@ const DEFAULT_ENV_PREAMBLE = `# OpenConditions ingest configuration
 DATABASE_URL=postgres://openconditions_ingest:replace-me@localhost:5432/openconditions
 
 # Secrets key (REQUIRED): 64 hex characters, from \`openssl rand -hex 32\`, made
-# once. The OAuth2 grants' tokens are encrypted with it; every other
-# OpenConditions service of the instance gets a copy of this same key. Keep it in
-# your recovery set and out of database backups.
+# once. Provider credentials entered in the instance, OAuth2 logins and private
+# keys are encrypted with it; every other OpenConditions service of the instance
+# gets a copy of this same key. Keep it in your recovery set and out of database
+# backups.
 # OPENCONDITIONS_SECRETS_KEY_FILE may name a file holding it instead.
 OPENCONDITIONS_SECRETS_KEY=
 
@@ -113,6 +114,13 @@ OPENCONDITIONS_ON_DEMAND_DEADLINE_MS=
 OPENCONDITIONS_METRICS_PORT=
 OPENCONDITIONS_METRICS_HOST=
 OPENCONDITIONS_METRICS_TOKEN=
+
+# Administration API (optional). Unset port = off; the instance command does the
+# same. It listens on 127.0.0.1 and always needs its own token (at least 32
+# characters, unlike any other token or key here). See docs/administration-api.md.
+OPENCONDITIONS_ADMIN_PORT=
+OPENCONDITIONS_ADMIN_HOST=
+OPENCONDITIONS_ADMIN_TOKEN=
 
 # Immediate reverse-proxy address ranges to trust for client IPs (optional).
 # By default, trust one hop on local and container networks.
