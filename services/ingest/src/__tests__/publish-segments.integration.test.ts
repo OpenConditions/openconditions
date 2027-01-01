@@ -439,6 +439,7 @@ it("clips public geometry and routes partial links without promoting point count
   await sql`INSERT INTO conditions.segment_speed
     (segment_id,from_fraction,to_fraction,current_kph,los,confidence,is_estimated,permission_licenses)
     VALUES ('600:f',0,1,25,'queuing','estimated',true,ARRAY['CC0-1.0'])`;
+  await speedsOfNow(sql);
   await withApp(TOKEN, async (app) => {
     const scoped = await app.inject({ url: "/segments/speed.csv" });
     expect(scoped.body.split("\n")).toEqual(

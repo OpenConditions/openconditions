@@ -210,7 +210,7 @@ export interface SegmentSpeedCsvRow {
   speedSites?: string[] | null;
   speedSource?: string | null;
   refreshedAt?: Date;
-  /** Earliest expiry of the travel times behind this row. Empty for direct links. */
+  /** Earliest deadline of this interval and its publication. */
   validUntil?: Date | null;
   shape: [number, number][] | null;
   wayId: string | number;

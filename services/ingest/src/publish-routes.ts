@@ -712,7 +712,7 @@ export function registerPublishRoutes(
               COALESCE(sp.field_lineage_complete, jsonb_build_object('geometry',true,'speed',sp.current_kph IS NULL,'freeFlow',sp.free_flow_kph IS NULL,'ratio',sp.speed_ratio IS NULL,'los',sp.los IS NULL,'confidence',sp.confidence IS NULL)) AS "fieldLineageComplete"
        FROM conditions.road_segment s
        LEFT JOIN conditions.segment_speed sp
-         ON sp.segment_id = s.segment_id AND (SELECT conditions.segment_speeds_current())
+         ON sp.segment_id = s.segment_id AND sp.expires_at > statement_timestamp() AND (SELECT conditions.segment_speeds_current())
          AND ${speedScopeClause(scopeOf(req))}
        CROSS JOIN LATERAL (
          SELECT CASE WHEN sp.segment_id IS NULL THEN s.geom
@@ -775,7 +775,8 @@ export function registerPublishRoutes(
               sp.from_fraction AS "fromFraction", sp.to_fraction AS "toFraction",
               ${
                 includeSites
-                  ? `sp.speed_sites::text[] AS "speedSites", (SELECT published_at FROM conditions.segment_speed_publication) AS "refreshedAt", NULL::timestamptz AS "validUntil",
+                  ? `sp.speed_sites::text[] AS "speedSites", p.published_at AS "refreshedAt",
+                 LEAST(sp.expires_at, p.published_at + interval '15 minutes') AS "validUntil",
                  sp.native_field_sources #>> '{speed,0}' AS "speedSource",`
                   : ""
               }
@@ -784,8 +785,9 @@ export function registerPublishRoutes(
               END AS shape
        FROM conditions.segment_speed sp
        JOIN conditions.road_segment rs USING (segment_id)
+       CROSS JOIN conditions.segment_speed_publication p
        WHERE sp.current_kph IS NOT NULL AND NOT sp.is_estimated
-         AND sp.from_fraction < sp.to_fraction AND (SELECT conditions.segment_speeds_current())
+         AND sp.from_fraction < sp.to_fraction AND sp.expires_at > statement_timestamp() AND (SELECT conditions.segment_speeds_current())
          AND ${speedScopeClause(scope)}
        ${travelTimes ? `UNION ALL ${travelTimeRowsSql(scope, includeSites)}` : ""}`,
     );

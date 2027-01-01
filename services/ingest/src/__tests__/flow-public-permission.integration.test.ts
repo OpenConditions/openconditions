@@ -19,7 +19,7 @@ import { speedsOfNow } from "./helpers/speeds-of-now.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
-const NOW = "2026-01-01T00:00:00Z";
+const NOW = new Date(Date.now() - 60_000).toISOString();
 const TOKEN = "operator-token-for-flow-permission-tests-0123456789";
 beforeAll(async () => {
   db = await createTestDatabase();

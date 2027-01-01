@@ -90,10 +90,15 @@ describe("refreshSegmentSpeed", () => {
       VALUES ('job-peer-src', 'job-peer-src', 'peer.example.org', ${NOW}, 'test')`;
     const measured = () =>
       sql`SELECT 1 FROM conditions.segment_speed WHERE segment_id = '950:f' AND NOT is_estimated`;
+    // A choice takes effect only after the new origin has been read whole.
+    await refreshSegmentSpeed(sql, () => NOW);
+    expect(await measured()).toHaveLength(1);
+    await sql`UPDATE conditions.source_authority SET shown_origin = origin, shown_generation = generation`;
     await refreshSegmentSpeed(sql, () => NOW);
     expect(await measured()).toHaveLength(0);
 
-    await sql`UPDATE conditions.source_authority SET origin = NULL`;
+    await sql`UPDATE conditions.source_authority SET origin = NULL, shown_origin = NULL,
+      generation = generation + 1, shown_generation = generation + 1`;
     await refreshSegmentSpeed(sql, () => NOW);
     expect(await measured()).toHaveLength(1);
   }, 30_000);

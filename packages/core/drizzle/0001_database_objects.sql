@@ -460,8 +460,12 @@ REVOKE EXECUTE ON FUNCTION "conditions".after_restore(text, timestamptz) FROM PU
 -- reads them here asks no service, so a held instance shows none by this.
 CREATE FUNCTION conditions.segment_speeds_current()
 RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
-  SELECT EXISTS (SELECT 1 FROM conditions.segment_speed_publication
-                  WHERE published_at > now() - interval '15 minutes')
+  SELECT EXISTS (
+    SELECT 1 FROM conditions.segment_speed_publication p
+      JOIN conditions.road_graph_state g ON g.singleton AND g.status = 'ready'
+        AND g.generation = p.graph_generation
+     WHERE p.published_at <= statement_timestamp()
+       AND p.published_at > statement_timestamp() - interval '15 minutes')
      AND NOT conditions.instance_is_held();
 $$;
 --> statement-breakpoint
@@ -485,6 +489,7 @@ BEGIN
       ST_AsMVTGeom(ST_Transform(CASE WHEN sp.segment_id IS NULL THEN s.geom ELSE ST_LineSubstring(s.geom, sp.from_fraction, sp.to_fraction) END, 3857), bounds, 4096, 64, true) AS geom
     FROM conditions.road_segment s
     LEFT JOIN conditions.segment_speed sp ON speeds_current AND sp.segment_id = s.segment_id
+      AND sp.expires_at > statement_timestamp()
       AND conditions.flow_public_licenses(sp.permission_licenses)
       AND NOT EXISTS (SELECT 1 FROM conditions.source scope_source
         WHERE scope_source.id = ANY(sp.contributing) AND scope_source.withheld @> '{share_derived}')
@@ -698,6 +703,7 @@ BEGIN
   -- it.
   IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'openmapx_tiles_owner') THEN
     GRANT USAGE ON SCHEMA "conditions" TO openmapx_tiles_owner;
+    GRANT SELECT (singleton, status, generation) ON "conditions"."road_graph_state" TO openmapx_tiles_owner;
     GRANT SELECT ON "conditions"."road_segment", "conditions"."segment_speed",
       "conditions"."segment_speed_publication", "conditions"."source",
       "conditions"."public_license_policy", "conditions"."instance_identity",

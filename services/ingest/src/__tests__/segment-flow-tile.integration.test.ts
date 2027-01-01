@@ -125,6 +125,7 @@ it("clips the actual tile to the measured part of a long way", async () => {
   await sql`INSERT INTO conditions.segment_speed
     (segment_id,current_kph,los,confidence,from_fraction,to_fraction,permission_licenses)
     VALUES ('88:f',15,'queuing','measured',0.8,1,ARRAY['CC0-1.0'])`;
+  await speedsOfNow(sql);
   const at = async (lon: number) => {
     const [row] = await sql`SELECT conditions.segment_flow(12,
        floor((${lon}::float8+180)/360*4096)::int,

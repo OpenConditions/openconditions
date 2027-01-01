@@ -23,6 +23,9 @@ import { speedsOfNow } from "./helpers/speeds-of-now.js";
  */
 
 const TILE_GRANTS = [
+  "column road_graph_state.generation SELECT",
+  "column road_graph_state.singleton SELECT",
+  "column road_graph_state.status SELECT",
   "function flow_osm_credit() EXECUTE",
   "function flow_public_licenses(licenses text[]) EXECUTE",
   "function instance_is_held() EXECUTE",
