@@ -215,3 +215,12 @@ it("refuses a page that crosses grant expiry during admission", async () => {
   expect(await exchange.land(held, request, answer.value)).toEqual({ status: "stale" });
   expect(await b.sql`SELECT 1 FROM conditions.peer_member`).toHaveLength(0);
 });
+
+it("retires outgoing grants when the operator blocks the subscriber between requests", async () => {
+  await exchange.ask([history]);
+  await blockPeer(a.sql, { peerId: B, createdBy: "test", now: start });
+  await unblockPeer(a.sql, B);
+  expect(
+    await a.sql`SELECT closed_at,closed_reason FROM conditions.federation_grant WHERE audience=${B}`,
+  ).toMatchObject([{ closed_at: new Date(start), closed_reason: "denied" }]);
+});

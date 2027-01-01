@@ -64,6 +64,8 @@ export async function blockPeer(sql: Sql, input: BlockPeerInput): Promise<void> 
           created_at = ${input.now}`;
     await tx`UPDATE conditions.peer_grant SET state='closed', reason='blocked', closed_at=${input.now}, walk=NULL
               WHERE origin=${input.peerId} AND state<>'closed'`;
+    await tx`UPDATE conditions.federation_grant SET closed_at=${input.now}, closed_reason='denied'
+              WHERE audience=${input.peerId} AND closed_at IS NULL`;
     await advanceInstanceRevision(tx, { restricts: true });
   });
 }
