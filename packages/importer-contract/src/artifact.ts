@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { sha256Schema } from "./facts.js";
 import { CAPABILITIES, servedAuxiliarySchema, servedSlotSchema } from "./messages.js";
-import { PROTOCOL_VERSION } from "./protocol.js";
 
 /** The domain and the reader package: `roads/datex2`. */
 export const familyKeySchema = z.string().regex(/^[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/);
@@ -16,7 +15,7 @@ export type NativePlatform = (typeof NATIVE_PLATFORMS)[number];
 
 const artifactBase = {
   family: familyKeySchema,
-  /** Relative to the index, without a directory. */
+  /** Its name among the release's importers, without a directory. */
   file: z.string().regex(/^[a-z0-9][a-z0-9.-]*$/),
   digest: sha256Schema,
   bytes: z.int().positive(),
@@ -43,14 +42,3 @@ export const importerArtifactSchema = z.discriminatedUnion("target", [
 ]);
 
 export type ImporterArtifact = z.infer<typeof importerArtifactSchema>;
-
-/**
- * The built artifacts of one directory: what a host may run from it, and
- * nothing else. A family is listed once, a native one once for each platform.
- */
-export const artifactIndexSchema = z.strictObject({
-  protocol: z.literal(PROTOCOL_VERSION),
-  artifacts: z.array(importerArtifactSchema),
-});
-
-export type ArtifactIndex = z.infer<typeof artifactIndexSchema>;

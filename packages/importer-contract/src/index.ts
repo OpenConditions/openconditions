@@ -1,4 +1,4 @@
-export * from "./artifact-index.js";
+export * from "./artifact.js";
 export * from "./exchange.js";
 export * from "./facts.js";
 export * from "./frames.js";
@@ -6,4 +6,5 @@ export * from "./json.js";
 export * from "./messages.js";
 export * from "./output.js";
 export * from "./protocol.js";
+export * from "./release.js";
 export * from "./slots.js";

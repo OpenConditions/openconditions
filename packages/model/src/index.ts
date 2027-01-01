@@ -45,3 +45,4 @@ export * from "./registry/versions.js";
 export * from "./schedule/in-effect.js";
 export * from "./schedule/schedule.js";
 export * from "./schedule/wall-clock.js";
+export * from "./version.js";
