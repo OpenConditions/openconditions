@@ -20,7 +20,6 @@ import {
   type HeldGrant,
   newWalk,
   type ReceiverContext,
-  readWhole,
   stillHeld,
   takeEvidence,
   voidBaseline,
@@ -331,6 +330,14 @@ export async function landCurrentPage(
       erasing,
     );
     const missing: Record<string, number[]> = structuredClone(held.missing);
+    const gone = [
+      ...(held.walk.gone?.version === page.version ? held.walk.gone.places : []),
+      ...(page.gone ?? []),
+      ...named.flatMap(({ cls, items }) =>
+        items.filter((item) => erased.has(item)).map(({ at }) => ({ class: cls, at })),
+      ),
+    ];
+    const absentAtCut = new Set(gone.map((place) => `${place.class} ${place.at}`));
     const counts = { written: 0, ended: 0 };
     const ended = new Map<RecordClass, number[]>();
     const left = (cls: RecordClass, items: readonly number[]) => {
@@ -397,8 +404,13 @@ export async function landCurrentPage(
       // What this instance cannot take, or erased, does not stand as it was either.
       const untaken = interval.items.map((item) => item.at).filter((at) => !stated.includes(at));
       left(cls, await leaveAt(tx, held, cls, page.version, [...(interval.ends ?? []), ...untaken]));
+      const settled = new Set([...stated, ...untaken, ...(interval.ends ?? [])]);
+      found(cls, (at) => settled.has(at));
       const absent = await renew(tx, held, cls, interval.renewals ?? [], page.version);
-      if (absent.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...absent])];
+      // A named absence is exact. A coarse renewal at the same cut cannot
+      // request that position again, even on a later page of the walk.
+      const wanted = absent.filter((at) => !absentAtCut.has(`${cls} ${at}`));
+      if (wanted.length > 0) missing[cls] = [...new Set([...(missing[cls] ?? []), ...wanted])];
       if (walk.baseVersion !== null && held.received_version > walk.baseVersion) {
         const renewed = (interval.renewals ?? []).flatMap((group) => group.at);
         left(
@@ -432,15 +444,35 @@ export async function landCurrentPage(
     // Re-read under lock: a check may have shortened this walk while the page was in flight.
     const evidence = cappedEvidence(held.walk.evidence, page.evidence);
     const last = page.intervals.at(-1);
-    if (page.done === undefined) {
+    const lost = Object.values(missing).reduce((sum, at) => sum + at.length, 0);
+    if (lost > MAX_MISSING || gone.length > MAX_MISSING) {
+      // Bound the retry list during the walk too. A full read needs no named answers.
+      await tx`
+        UPDATE conditions.peer_grant
+           SET walk = ${tx.json(newWalk(null) as never)}, missing = '{}',
+               received_version = ${received}, answered_at = ${receivedAt}
+         WHERE ref = ${held.ref}`;
+      await takeEvidence(tx, held.ref, evidence, false);
+    } else if (page.done === undefined) {
+      const classes = classesOf(held.selection);
+      const current = last?.class ?? held.walk.class;
+      const through = last?.through ?? held.walk.through;
+      const ahead = gone.filter(
+        (p) =>
+          current === null ||
+          (p.class === current
+            ? p.at > through
+            : classes.indexOf(p.class) > classes.indexOf(current as RecordClass)),
+      );
       const next: WalkState = {
         ...held.walk,
+        gone: { version: page.version, places: ahead },
         page: held.walk.page + 1,
         next: page.next ?? null,
         startVersion: page.startVersion,
         evidence,
-        class: last?.class ?? held.walk.class,
-        through: last?.through ?? held.walk.through,
+        class: current,
+        through,
         deadline,
       };
       await tx`
@@ -492,17 +524,15 @@ async function finishWalk(
     deadline: string | null;
   },
 ): Promise<void> {
-  const lost = Object.values(state.missing).reduce((sum, at) => sum + at.length, 0);
-  if (lost > 0) {
+  if (Object.keys(state.missing).length > 0) {
     // Ask for the missing bodies from the last proven base. Until they arrive,
     // a shorter deadline applies but nothing renews the whole source.
     await tx`
       UPDATE conditions.peer_grant
-         SET walk = NULL, missing = ${tx.json(lost > MAX_MISSING ? {} : state.missing)},
+         SET walk = NULL, missing = ${tx.json(state.missing)},
              received_version = ${state.received}, answered_at = ${state.receivedAt}
        WHERE ref = ${held.ref}`;
     await takeEvidence(tx, held.ref, state.evidence, false);
-    if (lost > MAX_MISSING) await readWhole(tx, held.ref);
     return;
   }
   await tx`
