@@ -7,7 +7,7 @@
  */
 import { type EgressRecord, publicRecords } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
-import type { SelectionFacts } from "@openconditions/storage";
+import type { PriorSelectionFacts } from "@openconditions/storage";
 import type { Geometry } from "geojson";
 import { intersectsBbox } from "./bbox.js";
 import { DEFAULT_MIN_EVIDENCE_TIER, EVIDENCE_TIERS } from "./contract/selection.js";
@@ -110,7 +110,7 @@ function statedAt(record: FederatedRecord): number {
 
 /** Identifying ends use the last visible side, even once its body has aged out of the journal. */
 export function matchedBefore(
-  before: SelectionFacts | null,
+  before: PriorSelectionFacts | null,
   cls: RecordClass,
   filter: RecordFilter | undefined,
   now: string,

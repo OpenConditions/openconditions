@@ -48,7 +48,7 @@ import { createHash } from "node:crypto";
 import { recordWithheld, type SourceExit } from "@openconditions/core";
 import { federatedSnapshot, isPublicLicense } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
-import type { SelectionFacts } from "@openconditions/storage";
+import type { PriorSelectionFacts } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   applyRecordFilter,
@@ -240,7 +240,7 @@ interface JournalRow {
   canonical_id: string | null;
   kind: string | null;
   domain: string | null;
-  before: SelectionFacts | null;
+  before: PriorSelectionFacts | null;
   license: string | null;
   access_mode: string | null;
   after: { bbox: [number, number, number, number] | null } | null;

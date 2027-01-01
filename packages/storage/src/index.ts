@@ -38,7 +38,7 @@ export {
   moveDeadlines,
   storeEvidence,
 } from "./published-rows.js";
-export type { SelectionFacts } from "./record-events.js";
+export type { PriorSelectionFacts, SelectionFacts } from "./record-events.js";
 export * from "./record-rows.js";
 export * from "./revision-retention.js";
 export * from "./shrink.js";
