@@ -18,6 +18,7 @@ import {
   HISTORY_KEY,
   historyRowKey,
   instantKey,
+  type Latest,
   type ObservationCounts,
   type ObservationWriteContext,
   type PendingSeries,
@@ -37,6 +38,7 @@ import { pause, RECORDS_PER_TURN } from "./pause.js";
 import type { SourcePublication } from "./publication.js";
 import { moveDeadlines, updateSeries, upsertSeries } from "./published-rows.js";
 import { expiryOf } from "./record-rows.js";
+import { carriedUntil, earlierDeadline, isBulk } from "./unconfirmed.js";
 import type { Rejection } from "./write-records.js";
 
 /**
@@ -122,6 +124,7 @@ export async function writeSeries(
   lap("readings/lookup");
   const bySeries = new Map<string, Rec[]>();
   const expiryMoved = new Map<number, string | null>();
+  const unconfirmed: Latest[] = [];
   let handled = 0;
   for (const [k, { drafts: series }] of looked) {
     const held = latest.get(k);
@@ -145,6 +148,9 @@ export async function writeSeries(
     let inEffectAt = renewed ? -Infinity : (held?.effective_from.getTime() ?? -Infinity);
     let inEffectProvenance = renewed ? null : (held?.credit_provenance ?? null);
     let inEffectBaseline = renewed ? null : (held?.baseline ?? null);
+    // Whether any draft of the series could be read, and whether one could not.
+    let confirmed = false;
+    let refused = false;
     for (const draft of series) {
       if (++handled % RECORDS_PER_TURN === 0) await pause();
       let hash: string;
@@ -156,6 +162,7 @@ export async function writeSeries(
           id: typeof draft["id"] === "string" ? draft["id"] : undefined,
           issues: [{ path: [], code: "custom", message: (error as Error).message }],
         });
+        refused = true;
         continue;
       }
       // A peer's record that states a validity ends its series there: a change.
@@ -177,6 +184,7 @@ export async function writeSeries(
         superseded
       ) {
         counts.unchanged++;
+        confirmed ||= !superseded;
         // A reading fetched again keeps its row; only the expiry its source now states moves.
         if (
           held !== undefined &&
@@ -194,8 +202,10 @@ export async function writeSeries(
       const sealed = prepared.get(draft) ?? seal(draft, hash);
       if (!sealed.ok) {
         rejected.push({ class: "observation", id: draft["id"] as string, issues: sealed.issues });
+        refused = true;
         continue;
       }
+      confirmed = true;
       // An older quantity reading belongs in history but cannot replace the
       // state in effect. Equal instants are corrections, in incoming order.
       if (startOf(draft) >= inEffectAt) {
@@ -209,8 +219,15 @@ export async function writeSeries(
       records.push(sealed.value);
       bySeries.set(k, records);
     }
+    if (refused && !confirmed && held !== undefined && isBulk(first)) unconfirmed.push(held);
   }
   lap("readings/compare");
+
+  const until =
+    unconfirmed.length > 0 ? await carriedUntil(tx, sourceId, "observation") : undefined;
+  if (until !== undefined)
+    for (const held of unconfirmed)
+      expiryMoved.set(held.series_id, earlierDeadline(held.expires_at, until));
 
   await moveDeadlines(
     publication,

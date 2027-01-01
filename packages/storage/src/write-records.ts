@@ -29,6 +29,7 @@ import { ERASURE_REASON, type RecordChange } from "./record-events.js";
 import { foreignDraft } from "./record-ownership.js";
 import { componentRows, effectRows, expiryOf, relationRows, rowOf } from "./record-rows.js";
 import { stepTimer } from "./steps.js";
+import { carriedUntil, earlierDeadline, isBulk } from "./unconfirmed.js";
 import {
   endUnrestatedTransient,
   endUnstatedSeries,
@@ -272,7 +273,8 @@ export async function writeSnapshot(
  * reports failures only for drafts it would write. A new or changed draft
  * is sealed and stored with a revision
  * naming what changed; a draft that fails validation is rejected and the
- * poll goes on. When the snapshot is complete, a stored record it no longer
+ * poll goes on, and the record it was to replace is left to lapse
+ * (`carriedUntil`). When the snapshot is complete, a stored record it no longer
  * holds is tombstoned `withdrawn`; one that comes back is restored with a
  * new revision. A poll holding more records of one class than a source may
  * publish is refused as a whole. The features that changed are relinked and
@@ -484,6 +486,13 @@ async function writeClass(
   const erasures = await publication.erasures();
   const sealed: { record: Rec; prev: Stored | undefined }[] = [];
   const expiryMoved: Rec[] = [];
+  const unconfirmed: string[] = [];
+  const reject = (draft: Rec, id: string | undefined, issues: readonly ValidationIssue[]) => {
+    summary.rejected.push({ class: cls, id, issues });
+    const prev = id === undefined ? undefined : existing.get(id);
+    if (id !== undefined && prev !== undefined && !prev.tombstoned && isBulk(draft))
+      unconfirmed.push(id);
+  };
   let handled = 0;
   for (const stated of byId.values()) {
     if (++handled % RECORDS_PER_TURN === 0) await pause();
@@ -491,22 +500,14 @@ async function writeClass(
     const id = typeof draft["id"] === "string" ? draft["id"] : undefined;
     const foreign = foreignDraft(draft, cls, sourceId, ctx.instanceId);
     if (foreign !== undefined) {
-      summary.rejected.push({
-        class: cls,
-        id,
-        issues: [{ path: [], code: "custom", message: foreign }],
-      });
+      reject(draft, id, [{ path: [], code: "custom", message: foreign }]);
       continue;
     }
     let hash: string;
     try {
       hash = contentHash(draft);
     } catch (err) {
-      summary.rejected.push({
-        class: cls,
-        id,
-        issues: [{ path: [], code: "custom", message: (err as Error).message }],
-      });
+      reject(draft, id, [{ path: [], code: "custom", message: (err as Error).message }]);
       continue;
     }
     const prev = id === undefined ? undefined : existing.get(id);
@@ -532,13 +533,22 @@ async function writeClass(
       recordedAt: ctx.now,
     });
     if (!result.ok) {
-      summary.rejected.push({ class: cls, id, issues: result.issues });
+      reject(draft, id, result.issues);
       continue;
     }
     sealed.push({ record: result.value, prev });
   }
 
-  await moveDeadlines(publication, sourceId, cls, expiryMoved.map(deadlineOf));
+  const until = unconfirmed.length > 0 ? await carriedUntil(tx, sourceId, cls) : undefined;
+  await moveDeadlines(publication, sourceId, cls, [
+    ...expiryMoved.map(deadlineOf),
+    ...(until === undefined
+      ? []
+      : unconfirmed.map((id) => ({
+          key: id,
+          expiresAt: earlierDeadline(existing.get(id)?.expires_at, until),
+        }))),
+  ]);
   const changedIds = sealed.filter((s) => s.prev && !s.prev.tombstoned).map((s) => s.record["id"]);
   const previous = await loadRecords(tx, sourceId, cls, changedIds as string[]);
   const revisions: Rec[] = [];
