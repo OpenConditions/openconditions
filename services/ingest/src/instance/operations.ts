@@ -439,6 +439,13 @@ export class InstanceOperations {
     return findRequest(this.ctx.sql, request);
   }
 
+  /** The name stays reserved even if the original listener never recorded a decision. */
+  async requestClaimed(request: string): Promise<boolean> {
+    const [claim] = await this.ctx.sql`
+      SELECT 1 FROM conditions.instance_request WHERE name = ${request}`;
+    return !!claim;
+  }
+
   /**
    * Takes uses from sources and ends their approval, at once and against no
    * revision: no catalogue is read, no reader started and no process asked.

@@ -327,9 +327,9 @@ export const decisionSchema = describes<ShownDecision>()(
 export const attemptSchema = z
   .object({
     state: z
-      .enum(["decided", "running", "none"])
+      .enum(["decided", "running", "claimed", "none"])
       .describe(
-        "decided: the recorded decision. running: local work or an unsettled activation. Any restriction shown is in force. If the owner stopped, settle the activation on the host. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive.",
+        "decided: the recorded decision. running: local work or an unsettled activation. Any restriction shown is in force. If the owner stopped, settle the activation on the host. claimed: the name is reserved without a visible decision. Another listener may still be working. Do not retry. Check the original process, decisions and effects. none: no decision, claim or local work is visible for this key. A delayed request can still arrive.",
       ),
     decision: decisionSchema.optional(),
   })

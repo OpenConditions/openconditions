@@ -122,6 +122,7 @@ it("says of an attempt whether it runs, what it came to, or that there is none",
     requestFingerprint: sha256Hex,
     claimRequest: async () => recorded,
     requested: async () => recorded,
+    requestClaimed: async () => false,
     repair: () => {
       asked += 1;
       return new Promise((done) => {

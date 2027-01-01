@@ -207,7 +207,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     path: "/attempts/{key}",
     operationId: "getAttempt",
     summary:
-      "Look up a lost reply. Ask again while running. Even if none is visible, retry only the same request under the same name.",
+      "Look up a lost reply. Wait while running. Check unresolved claims before taking any further action. Only retry a missing request under the same name.",
     params: attemptParams,
     response: attemptSchema,
     run: async (operations, { params: { key } }, attempts) => {
@@ -215,6 +215,9 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       const running = attempts.isRunning(key);
       const found =
         key.length === 64 ? await operations.decision(key) : await operations.requested(key);
+      if (!running && !found && key.length !== 64 && (await operations.requestClaimed(key))) {
+        return { state: "claimed" as const };
+      }
       return {
         state:
           running || (found && pendingActivation(found))

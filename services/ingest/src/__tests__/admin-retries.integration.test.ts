@@ -176,6 +176,13 @@ it("cannot start the same check in a second listener or after an unconfirmed out
   const other = listener();
   try {
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    expect((await lookup()).json()).toEqual({ state: "running" });
+    const remote = await other.inject({
+      method: "GET",
+      headers,
+      url: `/admin/v1/attempts/${request}`,
+    });
+    expect(remote.json()).toEqual({ state: "claimed" });
     await conflict(
       other.inject({
         method: "POST",
@@ -191,7 +198,7 @@ it("cannot start the same check in a second listener or after an unconfirmed out
   }
   expect((await started).statusCode).toBe(500);
   await restart();
-  expect((await lookup()).json()).toEqual({ state: "none" });
+  expect((await lookup()).json()).toEqual({ state: "claimed" });
   await conflict(post("check", { request }));
   expect(download).toHaveBeenCalledOnce();
 });
