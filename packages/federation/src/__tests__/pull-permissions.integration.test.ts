@@ -147,32 +147,40 @@ it("keeps a permitted reading while an alias forbids deriving a grid or sharing 
   );
 });
 
-it("checks retention for event history separately from current display", async () => {
-  await publishCatalogue(b);
-  await setPermissions(b.sql, FLOW, { retain: "no" });
-  await exchange.ask([{ selection: history, aliases: [FLOW] }]);
-  await exchange.walk(EVENTS);
-  expect((await exchange.check()).due.some((work) => work.events)).toBe(false);
-  const grant = await exchange.grant(EVENTS);
-  const request = {
-    type: "EventsRequest",
-    protocol: PROTOCOL_VERSION,
-    origin: A,
-    audience: B,
-    grant: grant.grant_id,
-    epoch: grant.epoch,
-    generation: grant.generation,
-  } as const;
-  const page = await readEvents(exchange.publisher, B, request);
-  if (!page.ok) throw new Error("no events");
-  expect(await landEventsPage(exchange.receiver, grant, request, page.value)).toEqual({
-    status: "stale",
-  });
-  expect((await visible()).size).toBe(1);
-  expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
-  expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
-  expect((await exchange.grant(EVENTS)).event_version).toBeNull();
-});
+it.each([false, true])(
+  "checks retention separately from current display, denied during request=%s",
+  async (during) => {
+    await publishCatalogue(b);
+    if (!during) await setPermissions(b.sql, FLOW, { retain: "no" });
+    await exchange.ask([{ selection: history, aliases: [FLOW] }]);
+    await exchange.walk(EVENTS);
+    expect((await exchange.check()).due.some((work) => work.events)).toBe(during);
+    const grant = await exchange.grant(EVENTS);
+    const request = {
+      type: "EventsRequest",
+      protocol: PROTOCOL_VERSION,
+      origin: A,
+      audience: B,
+      grant: grant.grant_id,
+      epoch: grant.epoch,
+      generation: grant.generation,
+    } as const;
+    const page = await readEvents(exchange.publisher, B, request);
+    if (!page.ok) throw new Error("no events");
+    if (during) await setPermissions(b.sql, FLOW, { retain: "no" });
+    expect(await landEventsPage(exchange.receiver, grant, request, page.value)).toEqual({
+      status: "stale",
+    });
+    if (during) {
+      await exchange.ask([{ selection: history, aliases: [FLOW] }]);
+      await exchange.walk(EVENTS);
+    }
+    expect((await visible()).size).toBe(1);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_events(${start})`).toEqual([]);
+    expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+    expect((await exchange.grant(EVENTS)).event_version).toBeNull();
+  },
+);
 
 it.each(["block", "alias policy", "restore", "journal"] as const)(
   "requires a new grant and baseline after %s, even for the same remote epoch",

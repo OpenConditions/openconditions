@@ -190,13 +190,22 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
   app.post(PULL_ROUTES.grants, route("GrantsRequest"), async (req, reply) => {
     const asked = await admit(req, reply, GrantsRequest, "control");
     if (asked === null) return reply;
+    const answer = await requestGrants(
+      ctx.publisher,
+      asked.peer.instanceId,
+      asked.message.selections,
+    );
+    const granted = answer.results.flatMap((r) => ("granted" in r ? [r.granted] : []));
     return sendSigned(
       ctx,
       req,
       reply,
       200,
-      await requestGrants(ctx.publisher, asked.peer.instanceId, asked.message.selections),
-      asked.valid,
+      answer,
+      async () =>
+        (await grantsStand(ctx.publisher, asked.peer.instanceId, granted, {
+          allowPending: true,
+        })) && (await asked.valid()),
     );
   });
 

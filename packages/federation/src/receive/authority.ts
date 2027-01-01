@@ -55,7 +55,8 @@ export async function closeGrants(
            control_version = CASE WHEN NOT ${resetControls} THEN control_version END,
            control_ordinal = CASE WHEN NOT ${resetControls} THEN control_ordinal END
      WHERE ref = ANY(${refs as number[]}::bigint[])
-       AND (state <> 'closed' OR (${purge} AND reason <> ALL(${[...PURGED_REASONS]}::text[])))`;
+       AND (state <> 'closed' OR (${purge} AND reason <> ALL(${[...PURGED_REASONS]}::text[]))
+            OR (${resetControls} AND reason='withdrawn'))`;
 }
 
 export interface Authority {

@@ -432,6 +432,7 @@ export class PeerPull {
           this.#backoff.delete("grants");
         } catch (error) {
           await this.#retryLater(peer, "grants", error);
+          if (error instanceof PeerPaced && !held.length) return error.retryAfterSec * 1000;
         }
         continue;
       }
@@ -958,6 +959,8 @@ export class PeerPull {
     } catch {
       throw new PeerFault("schema", `the answer at ${path} is not ${FEDERATION_JSON}`);
     }
+    if (res.status === 409 && (type === "GrantsAnswer" || type === "ChecksAnswer"))
+      throw new PeerFault("schema", "a batch request cannot be refused as one grant");
     const parsed = (res.status === 409 ? (GrantRefusal as Schema<Enveloped>) : schema).safeParse(
       value,
     );

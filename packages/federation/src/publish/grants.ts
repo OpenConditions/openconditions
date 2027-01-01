@@ -668,9 +668,13 @@ export async function grantsStand(
   ctx: PublisherContext,
   audience: string,
   refs: readonly GrantRef[],
+  { allowPending = false }: { allowPending?: boolean } = {},
 ) {
   if (!refs.length) return true;
-  return (await resolveGrants(ctx.sql, ctx, audience, refs)).every((result) => result.ok);
+  // A grant can be issued during a rebuild. No data may leave under it yet.
+  return (await resolveGrants(ctx.sql, ctx, audience, refs)).every(
+    (result) => result.ok || (allowPending && result.status === "pending"),
+  );
 }
 
 /** {@link resolveGrants} for one. */

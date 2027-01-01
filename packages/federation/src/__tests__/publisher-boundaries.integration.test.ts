@@ -13,7 +13,7 @@ import { PROTOCOL_VERSION } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
-import { readEvents, requestGrants } from "../publish/index.js";
+import { grantsStand, readEvents, requestGrants } from "../publish/index.js";
 import {
   A,
   B,
@@ -444,3 +444,16 @@ it.each(["refusal", "lost refusal", "no request", "released"])(
     ).toHaveLength(1);
   },
 );
+
+it("withholds a prepared renewal if retention was withdrawn while it was signed", async () => {
+  await write();
+  await exchange.ask([history]);
+  const answer = await requestGrants(exchange.publisher, B, [history]);
+  const result = answer.results[0];
+  if (!result || !("granted" in result)) throw new Error("grant refused");
+  const valid = () => grantsStand(exchange.publisher, B, [result.granted], { allowPending: true });
+  expect(await valid()).toBe(true);
+  await transition(true);
+  await transition(false);
+  expect(await valid()).toBe(false);
+});
