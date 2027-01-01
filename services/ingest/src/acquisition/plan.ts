@@ -24,7 +24,7 @@ import {
   shownDescription,
 } from "./review.js";
 import type { Selection } from "./selection.js";
-import { type Approval, NEVER_APPROVED, type StoredState } from "./stored.js";
+import { type Approval, generationAfter, NEVER_APPROVED, type StoredState } from "./stored.js";
 
 /** Ends the review of a held feed: its evidence covers the material already retained. */
 const RETAINED = "+retained";
@@ -205,21 +205,19 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
     if (step) policies.set(id, restores ? step.restored() : step);
     const before = prior ?? NEVER_APPROVED;
     if (review !== null && candidate) {
-      const blocked = selection.blocked.get(id) ?? null;
-      const execution = executionDigest(candidate.feed);
+      const work = {
+        delegated: selection.workerFeeds.has(id),
+        execution: executionDigest(candidate.feed),
+        blocked: selection.blocked.get(id) ?? null,
+        accounts: feedAccounts(candidate.feed),
+      };
       approvals.set(id, {
         epoch,
         review,
         reviewed: shownDescription(candidate.description),
-        delegated: selection.workerFeeds.has(id),
-        execution,
-        // Work from before a block is over for good, also once the block is lifted.
-        generation:
-          before.generation +
-          (before.execution === execution && !(blocked && !before.blocked) ? 0 : 1),
+        ...work,
+        generation: generationAfter(before, work),
         schedule: scheduleKey(candidate.feed),
-        blocked,
-        accounts: feedAccounts(candidate.feed),
       });
     } else if (prior || epoch > 0) {
       approvals.set(id, { ...before, epoch, review: null, delegated: false, blocked: null });

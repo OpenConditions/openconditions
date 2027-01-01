@@ -8,7 +8,12 @@ import {
 } from "@openconditions/storage";
 import type postgres from "postgres";
 import type { NextState } from "../acquisition/plan.js";
-import { type Approval, type StoredState, writeApprovals } from "../acquisition/stored.js";
+import {
+  type Approval,
+  generationAfter,
+  type StoredState,
+  writeApprovals,
+} from "../acquisition/stored.js";
 import { storeRelease } from "../releases/store.js";
 import { catalogueSources } from "../sources.js";
 import { type Basis, type InstanceContext, readKeptStates } from "./basis.js";
@@ -87,7 +92,8 @@ export async function commitRestrictions(
     if (before.feeds.has(id) && !configuration.feeds.has(id)) ended.add(id);
     else if (!approval.blocked && after?.review != null && after.blocked) {
       if (!blocksAtOnce(basis, target, after.blocked)) continue;
-      blocked.set(id, { ...approval, blocked: after.blocked, generation: approval.generation + 1 });
+      const stopped = { ...approval, blocked: after.blocked };
+      blocked.set(id, { ...stopped, generation: generationAfter(approval, stopped) });
     }
   }
   if (ended.size + blocked.size === 0) return undefined;
