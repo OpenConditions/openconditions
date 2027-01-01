@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Sql } from "./bulk.js";
 
 /** What shrank: a source's polled change-only series, or its record count. */
@@ -33,13 +34,24 @@ export async function noteShrink(
   db: Sql,
   sourceId: string,
   scope: ShrinkScope,
-  poll: { stated: number; held: number; now: string },
+  poll: {
+    stated: number;
+    held: number;
+    now: string;
+    /** Agreed baseline and reason, with stable identities in deterministic order. */
+    evidence: readonly (string | number | null | readonly string[])[];
+  },
 ): Promise<ShrinkState> {
+  const evidence = createHash("sha256")
+    .update(JSON.stringify([poll.held, poll.stated, ...poll.evidence]))
+    .digest("hex");
   const [row] = await db<{ polls: number; since: Date }[]>`
-    INSERT INTO conditions.source_shrink (source_id, scope, since, polls, stated, held)
-    VALUES (${sourceId}, ${scope}, ${poll.now}, 1, ${poll.stated}, ${poll.held})
+    INSERT INTO conditions.source_shrink AS pending (source_id, scope, since, polls, stated, held, evidence)
+    VALUES (${sourceId}, ${scope}, ${poll.now}, 1, ${poll.stated}, ${poll.held}, ${evidence})
     ON CONFLICT (source_id, scope) DO UPDATE SET
-      polls = conditions.source_shrink.polls + 1,
+      polls = CASE WHEN pending.evidence = excluded.evidence THEN pending.polls + 1 ELSE 1 END,
+      since = CASE WHEN pending.evidence = excluded.evidence THEN pending.since ELSE excluded.since END,
+      evidence = excluded.evidence,
       stated = excluded.stated, held = excluded.held
     RETURNING polls, since`;
   if (row === undefined) {

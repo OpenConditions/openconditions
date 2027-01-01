@@ -9957,6 +9957,12 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {},

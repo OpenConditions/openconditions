@@ -387,11 +387,14 @@ export async function pruneSourcePollAttempts(
   return { deleted: rows.length };
 }
 
-export async function getLastRowCount(sql: Sql, sourceId: string): Promise<number | null> {
-  const rows = await sql<{ last_row_count: number | null }[]>`
-    SELECT last_row_count FROM conditions.source_status WHERE source = ${sourceId}
+/** The accepted record baseline. Failed and withheld attempts do not advance it. */
+export async function lastPublication(sql: Sql, sourceId: string) {
+  const [row] = await sql<
+    { last_row_count: number | null; publication_revision: string | number }[]
+  >`
+    SELECT last_row_count, publication_revision FROM conditions.source_status WHERE source = ${sourceId}
   `;
-  return rows[0]?.last_row_count ?? null;
+  return { count: row?.last_row_count ?? null, revision: row?.publication_revision ?? null };
 }
 
 export async function readSourceOperationalStatus(

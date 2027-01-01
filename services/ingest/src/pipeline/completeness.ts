@@ -8,7 +8,7 @@ import {
 import type { CatalogFeed, RecordDraft } from "@openconditions/ingest-framework";
 import { noteShrink } from "@openconditions/storage";
 import type { PollContext } from "./run-types.js";
-import { getLastRowCount } from "./source-status.js";
+import { lastPublication } from "./source-status.js";
 
 /**
  * What a poll may conclude from what its answer lacks, decided here alone. A
@@ -187,23 +187,34 @@ export async function heldBack(
   const { src, deps } = poll;
   const fresh = drafts.length;
   const ratio = shrinkTripwireRatioFromEnv();
-  const previous = await getLastRowCount(deps.sql, src.id);
-  let change: { stated: number; held: number; text: string } | undefined;
+  const { count: previous, revision } = await lastPublication(deps.sql, src.id);
+  const stable = keepsIds(slot, src);
+  let change:
+    | { reason: "count" | "turnover"; stated: number; held: number; text: string }
+    | undefined;
   if (counted && previous != null && previous > 0 && fresh <= previous * ratio) {
     const text = `${what} feed shrank from ${previous} to ${fresh} ${cls}s (tripwire ratio ${ratio}`;
-    change = { stated: fresh, held: previous, text };
-  } else if (keepsIds(slot, src)) {
+    change = { reason: "count", stated: fresh, held: previous, text };
+  } else if (stable) {
     const { held, stated, begun } = await turnoverOf(poll, cls, drafts);
     const replaced = Math.min(held - stated, begun);
     if (replaced >= LEAST_REPLACED[cls] && 2 * replaced > held) {
       const text = `${what} feed states ${stated} of the ${held} stored ${cls}s and ${begun} others (turnover of ids`;
-      change = { stated, held, text };
+      change = { reason: "turnover", stated, held, text };
     }
   }
   if (change === undefined) return undefined;
-  const { stated, held, text } = change;
+  const { reason, stated, held, text } = change;
+  const { approvalEpoch, generation } = poll.attempt.permit;
+  // A renewed ID is not a stable signal. These feeds confirm only the count.
+  const ids = stable ? [...new Set(drafts.map((draft) => String(draft["id"])))].sort() : null;
   const shrink = await poll.attempt.commit((tx) =>
-    noteShrink(tx, src.id, "records", { stated, held, now: deps.now() }),
+    noteShrink(tx, src.id, "records", {
+      stated,
+      held,
+      now: deps.now(),
+      evidence: [cls, reason, revision, approvalEpoch, generation, ids],
+    }),
   );
   if (!shrink.confirmed) {
     return (

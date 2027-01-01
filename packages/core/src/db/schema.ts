@@ -161,6 +161,8 @@ export const sourceShrink = conditionsSchema.table(
     /** What the latest of them stated, of what was in effect. */
     stated: integer("stated").notNull(),
     held: integer("held").notNull(),
+    /** Digest of the baseline and the proposed change this run is confirming. */
+    evidence: text("evidence").notNull(),
   },
   (t) => [
     primaryKey({ name: "source_shrink_pkey", columns: [t.sourceId, t.scope] }),

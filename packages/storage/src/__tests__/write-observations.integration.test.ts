@@ -760,6 +760,16 @@ describe("observation writes", () => {
         expect(shrinkRow?.["n"]).toBe(0);
       });
 
+      it("does not end a different set of unstated series on every poll", async () => {
+        await pollAt(all, 0);
+        await pollAt(all.slice(1, 2), 1);
+        await pollAt(all.slice(2), 6);
+        expect((await pollAt(one, 11)).observations.ended).toBe(0);
+        expect(await validity()).toEqual({ s1: null, s2: null, s3: null });
+        await pollAt(one, 16);
+        expect((await pollAt(one, 21)).observations.ended).toBe(2);
+      });
+
       it("starts over when a complete poll states the series again", async () => {
         await pollAt(all, 0);
         await pollAt(one, 1);

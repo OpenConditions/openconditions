@@ -1355,6 +1355,7 @@ CREATE TABLE "conditions"."source_shrink" (
 	"polls" integer NOT NULL,
 	"stated" integer NOT NULL,
 	"held" integer NOT NULL,
+	"evidence" text NOT NULL,
 	CONSTRAINT "source_shrink_pkey" PRIMARY KEY("source_id","scope"),
 	CONSTRAINT "source_shrink_scope_check" CHECK ("conditions"."source_shrink"."scope" IN ('series','records'))
 );
