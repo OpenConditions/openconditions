@@ -227,6 +227,37 @@ def approves_a_feed(deployment, database):
         sys.exit("a restart lost the approval")
 
 
+def survives_emergencies(deployment, database):
+    """Run what docs/feeds.md and docs/identity.md have an operator do while ingest is stopped."""
+
+    def one_off(*command, check=True):
+        instance = ("run", "--rm", "--no-deps", "-T", "ingest", "node", "dist/instance.js")
+        return deployment.compose(*instance, *command, check=check)
+
+    def polls():
+        statement = (
+            "SELECT count(*) FROM conditions.source_approval"
+            f" WHERE source_id = '{REVIEWED_FEED}' AND review IS NOT NULL AND blocked IS NULL"
+        )
+        command = ("psql", "-U", "postgres", "-d", "openconditions", "-Atqc", statement)
+        return docker("exec", database(), *command).stdout.strip()
+
+    rekey = ("setup", "rekey", "--discard-sealed", "--reason", "Compose smoke test")
+    if one_off(*rekey, check=False).returncode == 0:
+        sys.exit("the secrets key was replaced under a running service")
+    deployment.compose("stop")
+    deployment.compose("up", "--detach", "--wait", "--pull", "never", "postgis")
+    denied = one_off("deny", REVIEWED_FEED, "--reason", "Compose smoke test").stdout
+    if not denied.startswith("Denied") or REVIEWED_FEED not in denied or polls() != "0":
+        sys.exit(f"a feed could not be denied while ingest was stopped:\n{denied}")
+    deployment.settings["OPENCONDITIONS_SECRETS_KEY"] = secrets.token_hex(32)
+    one_off(*rekey)
+    deployment.up()
+    status = json.loads(one_off("status", "--json").stdout)
+    if "unreadable" in status or polls() != "0":
+        sys.exit("the instance did not go on as it was under a new secrets key")
+
+
 def bundled(directory, image):
     deployment = Deployment(directory, image, "postgis", secrets.token_hex(16))
     services = deployment.config()
@@ -248,6 +279,7 @@ def bundled(directory, image):
         # The published pins can predate the review command.
         if image:
             approves_a_feed(deployment, lambda: deployment.container("postgis"))
+            survives_emergencies(deployment, lambda: deployment.container("postgis"))
     finally:
         deployment.down()
 
