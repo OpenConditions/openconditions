@@ -144,6 +144,26 @@ One peer can have up to 500 entries under `receive`, 400,000 bytes together. The
 
 To limit what a peer can read from you, add `"offer": {"sources": ["nl-ndw-flow"]}` to its record. Without `offer` it can ask for every source whose terms allow redistribution. Restricted sources are never offered.
 
+To offer only part of a source, put it under `offer.selections` instead of `offer.sources`. This example lets the peer display current traffic speeds within the stated box.
+
+```json
+{
+  "offer": {
+    "selections": [
+      {
+        "source": "nl-ndw-flow",
+        "coverage": { "observation": "current" },
+        "properties": ["traffic.speed"],
+        "area": [4, 51, 5, 53],
+        "uses": ["display"]
+      }
+    ]
+  }
+}
+```
+
+Each request must fit one selection in full. A peer can ask for a smaller area or fewer properties. It cannot combine the area of one selection with the uses of another. If you omit `uses`, the peer can only display the data. A selection can allow `alerts` too. A peer can ask for current records when you offer events. Check the peer's grants after applying the settings. If a request exceeds the offer, narrow it on the receiving side. Use signed pull for these selections. Whole sources listed under `offer.sources` can also travel through the journal and webhooks. The offer controls peer delivery. Public downloads remain public.
+
 ### Know what is guaranteed
 
 - **`current`** gives you what holds now. You may never see a value that came and went between two reads.

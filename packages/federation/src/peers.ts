@@ -59,7 +59,7 @@ export interface PeerRecord {
   receive?: WantedSource[];
   /**
    * What the peer may have of this instance: every public source when absent,
-   * else those named. Never served in the public peers document.
+   * else the sources and narrower selections named. Never in the public peers document.
    */
   offer?: PeerOffer;
 }
@@ -217,13 +217,26 @@ export function loadPeers(source: string | unknown): PeerRecord[] {
       }
     }
     if (record["offer"] !== undefined) {
-      const { sources, ...extra } = (record["offer"] ?? {}) as Record<string, unknown>;
+      const { sources, selections, ...extra } = (record["offer"] ?? {}) as Record<string, unknown>;
       if (Object.keys(extra).length > 0) {
         fail(index, `offer.${Object.keys(extra)[0]} is not a field`);
       }
-      const parsed = SourceId.array().safeParse(sources);
+      if (sources === undefined && selections === undefined) {
+        fail(index, "offer must name sources or selections");
+      }
+      const parsed = SourceId.array().safeParse(sources === undefined ? [] : sources);
       if (!parsed.success) fail(index, "offer.sources must be an array of source ids");
-      result.offer = { sources: parsed.data as string[] };
+      const limits = Selection.array()
+        .max(MAX_SELECTIONS)
+        .safeParse(selections === undefined ? [] : selections);
+      if (!limits.success) fail(index, "offer.selections must be an array of valid selections");
+      if (limits.data.some((s) => parsed.data.includes(s.source))) {
+        fail(index, "offer cannot name a whole source and a selection of it");
+      }
+      result.offer = {
+        ...(sources !== undefined && { sources: parsed.data }),
+        ...(selections !== undefined && { selections: limits.data }),
+      };
     }
     return result;
   });

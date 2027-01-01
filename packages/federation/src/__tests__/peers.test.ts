@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Selection } from "../contract/selection.js";
 import {
   type ActorConfig,
   buildActorDocument,
@@ -8,6 +9,7 @@ import {
   type PeerRecord,
   verifyActorAgainstPin,
 } from "../index.js";
+import { withinOffer } from "../publish/grants.js";
 
 const NOW = "2026-01-01T00:00:00.000Z";
 const ACTOR_URL = "https://conditions.example.org/.well-known/openconditions/actor.json";
@@ -223,11 +225,18 @@ describe("loadPeers", () => {
     ]);
   });
 
-  it("parses what a peer may be granted, refusing anything but source ids", async () => {
+  it("parses whole sources and bounded offers without mixing both for one product", async () => {
     const valid = peer([(await generateInstanceKey(NOW)).publicKeyMultibase]);
     expect(loadPeers([{ ...valid, offer: { sources: ["nl-ndw-flow"] } }])[0]!.offer).toEqual({
       sources: ["nl-ndw-flow"],
     });
+    const product = {
+      source: "nl-ndw-flow",
+      coverage: { observation: "current" },
+      properties: ["traffic.speed"],
+    };
+    const limits = { selections: [product] };
+    expect(loadPeers([{ ...valid, offer: limits }])[0]!.offer).toEqual(limits);
     expect(loadPeers([valid])[0]!.offer).toBeUndefined();
     for (const offer of [
       null,
@@ -235,6 +244,9 @@ describe("loadPeers", () => {
       { sources: "all" },
       { sources: [""] },
       { sources: [], all: true },
+      { sources: ["nl-ndw-flow"], ...limits },
+      { selections: [{ ...product, properties: [] }] },
+      { selections: [{ ...product, unexpected: 1 }] },
     ]) {
       expect(() => loadPeers([{ ...valid, offer }]), JSON.stringify(offer)).toThrow(TypeError);
     }
@@ -298,5 +310,36 @@ describe("verifyActorAgainstPin", () => {
     const result = verifyActorAgainstPin(actor, peer([]));
     expect(result.ok).toBe(false);
     expect(result.reason).toMatch(/pins no keys/);
+  });
+});
+
+describe("selection within one publishing offer", () => {
+  const product = {
+    source: "xx-speed",
+    coverage: { observation: "current" },
+    properties: ["traffic.speed", "traffic.count"],
+    area: [170, -30, -170, 35],
+  } satisfies Selection;
+
+  it("checks each side of the antimeridian and every requested property", () => {
+    const narrower = { ...product, properties: ["traffic.speed"] };
+    expect(withinOffer(narrower, product)).toBe(true);
+    expect(withinOffer({ ...narrower, area: [-178, 0, -175, 20] }, product)).toBe(true);
+    expect(withinOffer({ ...narrower, area: [178, 0, -165, 20] }, product)).toBe(false);
+    expect(withinOffer({ ...narrower, area: [-178, 0, 178, 20] }, product)).toBe(false);
+    expect(
+      withinOffer({ ...narrower, properties: ["traffic.speed", "traffic.queue"] }, product),
+    ).toBe(false);
+  });
+
+  it("allows a stronger evidence requirement and current access in place of events", () => {
+    const reports = { source: "crowd", coverage: { situation: "events" } } as const;
+    expect(withinOffer({ ...reports, minEvidenceTier: "self_reported" }, reports)).toBe(false);
+    expect(
+      withinOffer(
+        { ...reports, coverage: { situation: "current" }, minEvidenceTier: "externally_resolved" },
+        reports,
+      ),
+    ).toBe(true);
   });
 });

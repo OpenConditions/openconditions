@@ -19,6 +19,8 @@ The job runs at 03:30 in the process time zone (UTC in the image). It reads all 
 
 Check the ingest log for four `[archive] wrote` lines and any failures to remove old nights or erased records. A write failure leaves the scheduler running, so `GET /status` cannot confirm a successful export. Check permissions and free space on the primary volume if the build fails.
 
+When you [change a source’s origin](federation-onboarding.md#choose-or-switch-the-origin-of-a-source), the instance withdraws the archive listing. Ingest removes the old stable links when it next checks the files. Earlier dated files remain available under the usual retention and erasure rules. Wait for a new build and check the four files before pointing a mirror at them. An instance that receives a source from a peer leaves it out of new archives. If you switch back to local collection, the source must finish its first full poll before it can appear again.
+
 Query the latest files as `openconditions_ingest`.
 
 ```sql

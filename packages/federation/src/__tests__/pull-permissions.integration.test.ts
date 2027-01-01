@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
-import { PAGE_BUDGET, requestGrants } from "../publish/index.js";
+import { PAGE_BUDGET, readProducts, requestGrants } from "../publish/index.js";
 import { takeGrants } from "../receive/index.js";
 import {
   A,
@@ -66,6 +66,39 @@ beforeEach(async () => {
   await publishCatalogue(a);
   exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
   await write();
+});
+
+it("grants a subset of one offered product and checks it again at delivery", async () => {
+  const product: Selection = {
+    source: EVENTS,
+    coverage: { situation: "current" },
+    area: [3, 50, 6, 54],
+    kinds: ["closure"],
+  };
+  const requested: Selection = { ...product, area: [4, 51, 5, 53] };
+  const publisher = publisherOf(a, clock, { [B]: { selections: [product] } });
+  const products = await readProducts(publisher, B, undefined);
+  expect(products.products.map((p) => p.source)).toEqual([EVENTS]);
+  expect(products.products[0]?.events).toEqual([]);
+  const outside: Selection[] = [
+    { ...requested, uses: ["alerts"] },
+    { ...requested, coverage: { situation: "events" } },
+    { ...requested, area: [4, 51, 7, 53] },
+    { ...requested, kinds: ["closure", "roadworks"] },
+    { source: EVENTS, coverage: { situation: "current" } },
+  ];
+  for (const selection of outside) {
+    expect((await requestGrants(publisher, B, [selection])).results[0]).toHaveProperty("refused");
+  }
+  const bounded = new Exchange(publisher, receiverOf(b, clock));
+  await bounded.ask([requested]);
+  expect((await bounded.fetchPage(EVENTS)).answer.ok).toBe(true);
+  publisher.offerTo = () => ({ selections: [{ ...product, area: [3, 50, 4, 54] }] });
+  expect((await bounded.fetchPage(EVENTS)).answer).toMatchObject({
+    ok: false,
+    refusal: { status: "ended", reason: "denied" },
+  });
+  expect((await requestGrants(publisher, B, [requested])).results[0]).toHaveProperty("refused");
 });
 
 it("refuses a grant that echoes the hash but adds a use", async () => {

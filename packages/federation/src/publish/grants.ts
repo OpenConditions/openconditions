@@ -13,6 +13,7 @@ import {
   sha256Hex,
 } from "@openconditions/model";
 import type postgres from "postgres";
+import { boxesOf, boxStanding } from "../contract/area.js";
 import {
   ENTRY_MAX_BYTES,
   type EventPosition,
@@ -28,6 +29,7 @@ import {
   type ProductsPage,
 } from "../contract/messages.js";
 import {
+  admittedEvidence,
   classesOf,
   eventClassesOf,
   PROTOCOL_VERSION,
@@ -57,6 +59,8 @@ const DEFAULT_BUDGET: GrantsAnswer["budget"] = { pages: 300, walks: 60 };
 /** What the operator lets one peer have: every public source, or those named. */
 export interface PeerOffer {
   sources?: readonly string[];
+  /** A request must fit one whole selection, never a combination of their terms. */
+  selections?: readonly Selection[];
 }
 
 /** What a peer is offered, with how far back its trust tier lets it read events and how much a minute. */
@@ -254,8 +258,56 @@ function sourceOf(row: SourceRow): PublishedSource {
   };
 }
 
-const offered = (offer: PeerOffer | undefined, source: string): boolean =>
-  offer !== undefined && (offer.sources === undefined || offer.sources.includes(source));
+function offeredIds(offer: PeerOffer | undefined): readonly string[] | undefined {
+  if (!offer) return [];
+  if (!offer.selections) return offer.sources;
+  return [...(offer.sources ?? []), ...offer.selections.map((s) => s.source)];
+}
+
+function offered(offer: PeerOffer | undefined, source: string): boolean {
+  return (
+    offer !== undefined &&
+    ((offer.sources === undefined && offer.selections === undefined) ||
+      offer.sources?.includes(source) === true ||
+      offer.selections?.some((s) => s.source === source) === true)
+  );
+}
+
+/** Subsets include both halves of a selection that crosses the antimeridian. */
+export function withinOffer(request: Selection, bound: Selection): boolean {
+  if (request.source !== bound.source) return false;
+  if (
+    bound.area &&
+    (!request.area ||
+      !boxesOf(request.area).every((part) => boxStanding(part, bound.area) === "within"))
+  )
+    return false;
+  if (!admittedEvidence(request).every((tier) => admittedEvidence(bound).includes(tier)))
+    return false;
+  const uses = bound.uses ?? ["display"];
+  if (!(request.uses ?? ["display"]).every((use) => uses.includes(use))) return false;
+  return classesOf(request).every((cls) => {
+    const coverage = bound.coverage[cls];
+    if (
+      !coverage ||
+      (coverage !== request.coverage[cls] &&
+        !(coverage === "events" && request.coverage[cls] === "current"))
+    )
+      return false;
+    const field = cls === "observation" ? "properties" : "kinds";
+    const allowed = bound[field];
+    return !allowed || request[field]?.every((code) => allowed.includes(code)) === true;
+  });
+}
+
+function allowsSelection(offer: PeerOffer | undefined, request: Selection): boolean {
+  if (!offer) return false;
+  if (!offer.selections) return offered(offer, request.source);
+  return (
+    offer.sources?.includes(request.source) === true ||
+    offer.selections.some((limit) => withinOffer(request, limit))
+  );
+}
 
 /** The source's other names a peer may hear: those of sources it is offered too. */
 const aliasesFor = (offer: PeerOffer | undefined, source: PublishedSource): string[] =>
@@ -384,6 +436,8 @@ function refusalOf(
   if (source === undefined || !offered(offer, selection.source)) {
     return refuse("unknown_source", "no such source is offered to this instance");
   }
+  if (!allowsSelection(offer, selection))
+    return refuse("not_published", "the request exceeds the selection offered to this peer");
   if (!source.open) return refuse("not_published", "the source's terms do not let it be passed on");
   if (!source.own) {
     return refuse("not_published", "this instance reads the source from another one");
@@ -613,7 +667,7 @@ function judge(
   if (source === undefined || !source.open) return end("withdrawn");
   if (source.epoch !== ref.epoch) return { ok: false, status: "stale", reason: "epoch", ...known };
   if (grant.closed_reason !== null) return end(grant.closed_reason);
-  if (!source.own || !offered(ctx.offerTo(audience), grant.source_id)) return end("denied");
+  if (!source.own || !allowsSelection(ctx.offerTo(audience), grant.selection)) return end("denied");
   if (
     eventClassesOf(grant.selection).some(
       (cls) => !source.journalled.includes(cls as RevisionedClass),
@@ -785,7 +839,7 @@ export async function readProducts(
   const offer = ctx.offerTo(audience);
   // Apply the offer before pagination. In particular a sparse offer never
   // needs to load all intervening catalogue entries just to fill one page.
-  const allowed = offer === undefined ? [] : offer.sources;
+  const allowed = offeredIds(offer);
   const rows = await ctx.sql<{ id: string }[]>`
     SELECT p.source_id AS id FROM conditions.source_publication p
       LEFT JOIN conditions.source s ON s.id=p.source_id
@@ -822,7 +876,14 @@ export async function readProducts(
     ...(await envelope(ctx.sql, ctx, audience)),
     products: page
       .map((s) => {
-        const classes = held.filter((h) => h.source_id === s.id).map((h) => h.class);
+        const bounds = offer?.selections?.filter((item) => item.source === s.id) ?? [];
+        const classes = held
+          .filter(
+            (h) =>
+              h.source_id === s.id &&
+              (!bounds.length || bounds.some((item) => item.coverage[h.class])),
+          )
+          .map((h) => h.class);
         return {
           ...describe(offer, s),
           ...(s.name === null ? {} : { name: s.name }),
@@ -830,7 +891,11 @@ export async function readProducts(
           license: s.license,
           cadenceSec: s.cadenceSec,
           classes,
-          events: classes.filter((cls) => s.journalled.includes(cls as RevisionedClass)),
+          events: classes.filter(
+            (cls) =>
+              s.journalled.includes(cls as RevisionedClass) &&
+              (!bounds.length || bounds.some((item) => item.coverage[cls] === "events")),
+          ),
         };
       })
       .filter(fitsEntry),

@@ -20,9 +20,11 @@ export async function publicationPermit(sql: postgres.Sql, peer?: () => PeerReco
   const issued = terms(snapshot);
   const { restrictedRevision } = await readInstanceRevision(sql);
   return {
-    ...(snapshot?.offer?.sources === undefined
+    // The fallback journal cannot express a grant's product limits. Only
+    // whole sources can travel that way, never an archive of all sources.
+    ...(snapshot?.offer === undefined
       ? {}
-      : { offeredSources: [...snapshot.offer.sources] }),
+      : { offeredSources: [...(snapshot.offer.sources ?? [])] }),
     async valid() {
       if (peer !== undefined && (!snapshot || (await isPeerBlocked(sql, snapshot.instanceId))))
         return false;
