@@ -226,6 +226,10 @@ export const peerGrant = conditionsSchema.table(
     eventOrdinal: integer("event_ordinal"),
     controlVersion: bigint("control_version", { mode: "number" }),
     controlOrdinal: integer("control_ordinal"),
+    /** Null until retained history is checked again. True until the final advertised page commits. */
+    controlsPending: boolean("controls_pending").default(false),
+    /** Fences data and older control requests even after the backlog drains. */
+    controlRevision: bigint("control_revision", { mode: "number" }).notNull().default(0),
     /** When the last walk finished and when the publisher last answered for the grant. */
     walkedAt: tstz("walked_at"),
     answeredAt: tstz("answered_at"),

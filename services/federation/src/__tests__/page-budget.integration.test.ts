@@ -302,6 +302,56 @@ it("suspends coverage when the peer paces controls past the quiet limit", async 
   expect(b.log.some((line) => line.includes("control") && line.includes("600"))).toBe(true);
 });
 
+it("keeps retained events hidden through a short controls retry and a restart while a sibling lands", async () => {
+  const history = { selection: { source: EVENTS, coverage: { situation: "events" as const } } };
+  const visible = () =>
+    b.sql`SELECT record_id FROM conditions.peer_events(${clock.now()}) ORDER BY record_id`;
+  await b.settle(A, b.pull(A, [history]));
+  expect(await visible()).toHaveLength(2);
+  await b.settle(A, b.pull(A, []));
+  await erase();
+  const sibling = situationDraft("other");
+  await poll(a, FLOW, clock.now(), {
+    situations: [
+      {
+        ...sibling,
+        id: `oc:situation:${FLOW}:other`,
+        provenance: { ...sibling.provenance, sourceId: FLOW },
+      },
+    ],
+  });
+  const wanted = [
+    history,
+    { selection: { source: FLOW, coverage: { situation: "current" as const } } },
+  ];
+  const blocked = () => {
+    const pull = b.pull(A, wanted);
+    pull.deps.controlFetch = async (input, init) =>
+      String(input).endsWith("/peer/controls")
+        ? new Response(null, { status: 503, headers: { "retry-after": "10" } })
+        : pull.deps.fetchImpl(input, init);
+    return pull;
+  };
+  for (const pull of [blocked(), blocked()]) {
+    const wait = await pull.round(known());
+    expect(wait).toBeGreaterThan(0);
+    expect(wait).toBeLessThanOrEqual(10_000);
+    expect(await visible()).toEqual([]);
+    expect(
+      await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:erased'`,
+    ).toHaveLength(1);
+    expect(await b.sql`SELECT source_id FROM conditions.peer_situations(${clock.now()})`).toEqual([
+      { source_id: FLOW },
+    ]);
+    ahead += 11;
+  }
+  await b.settle(A, b.pull(A, wanted));
+  expect(await visible()).toEqual([{ record_id: situationDraft("stays").id }]);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_event WHERE record_id LIKE '%:erased'`).toEqual(
+    [],
+  );
+});
+
 it("releases on a shorter confirmation alone and counts its retry from the release", async () => {
   const pull = b.pull(A, [{ selection: { source: EVENTS, coverage: { situation: "current" } } }]);
   await pull.round(known());

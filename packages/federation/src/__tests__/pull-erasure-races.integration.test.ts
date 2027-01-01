@@ -2,12 +2,13 @@ import { eraseRecordWithOrigins, readInstanceRevision } from "@openconditions/st
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
-import { readEvents } from "../publish/index.js";
+import { readControls, readEvents } from "../publish/index.js";
 import {
   controlsRequest,
   landControlsPage,
   landEventsPage,
   landPushedPage,
+  nextPageRequest,
   switchAuthority,
 } from "../receive/index.js";
 import {
@@ -141,6 +142,59 @@ const nothingLeft = async () => {
       UNION ALL SELECT 'event' FROM conditions.peer_event WHERE record_id = ${ERASED}`,
   ).toEqual([]);
 };
+
+it("fences in-flight data through the last control page and resumes from the committed cursor", async () => {
+  await exchange.round();
+  const visible = () => b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`;
+  expect(await visible()).toHaveLength(2);
+  const current = await exchange.fetchPage(EVENTS);
+  if (!current.answer.ok) throw new Error("refused");
+  const events = await fetchEvents();
+  for (const local of ["one", "two"]) {
+    await eraseRecordWithOrigins(
+      a.sql,
+      { class: "situation", id: `oc:situation:${EVENTS}:${local}` },
+      { registry, instanceId: A, now: clock.advance(1) },
+    );
+  }
+  expect((await exchange.check()).due).toMatchObject([{ controls: true, walk: true }]);
+  const blocked = async () => {
+    expect(await visible()).toEqual([]);
+    expect(await nextPageRequest(exchange.receiver, await exchange.grant(EVENTS))).toBeUndefined();
+    expect(
+      await landEventsPage(exchange.receiver, events.held, events.request, events.page),
+    ).toEqual({
+      status: "stale",
+    });
+  };
+  await blocked();
+  const grant = await exchange.grant(EVENTS);
+  const request = controlsRequest(exchange.receiver, grant);
+  const first = await readControls(exchange.publisher, B, request, 1);
+  if (!first.ok || !first.value.more) throw new Error("expected two control pages");
+  expect(await landControlsPage(exchange.receiver, grant, request, first.value)).toMatchObject({
+    status: "landed",
+  });
+  expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toHaveLength(1);
+  exchange = new Exchange(publisherOf(a, clock), receiverOf(b, clock));
+  await blocked();
+  expect(controlsRequest(exchange.receiver, await exchange.grant(EVENTS)).after).toEqual(
+    first.value.through,
+  );
+  expect((await exchange.check()).due).toMatchObject([{ controls: true }]);
+  const [last] = await exchange.controls();
+  expect(last?.page.more).toBe(false);
+  expect(last?.page.controls).toHaveLength(1);
+  expect(await exchange.land(current.held, current.request, current.answer.value)).toEqual({
+    status: "stale",
+  });
+  expect(await landEventsPage(exchange.receiver, events.held, events.request, events.page)).toEqual(
+    { status: "stale" },
+  );
+  await exchange.walk(EVENTS);
+  expect(await visible()).toEqual([]);
+  expect(await b.sql`SELECT 1 FROM conditions.peer_event`).toEqual([]);
+});
 
 it("keeps a record out of a page that lands while it is erased here", async () => {
   await exchange.walk(EVENTS);

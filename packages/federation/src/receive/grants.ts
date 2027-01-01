@@ -101,6 +101,8 @@ export interface HeldGrant {
   event_ordinal: number | null;
   control_version: number | null;
   control_ordinal: number | null;
+  controls_pending: boolean | null;
+  control_revision: number;
   walked_at: Date | null;
   answered_at: Date | null;
   closed_at: Date | null;
@@ -120,7 +122,8 @@ const COLUMNS = [
     END AS confirmation_until`,
   "conditions.peer_source_allows(source_id, 'keep') AS keep_events",
   "event_version::float8 AS event_version, event_ordinal",
-  "control_version::float8 AS control_version, control_ordinal, walked_at, answered_at, closed_at",
+  "control_version::float8 AS control_version, control_ordinal, controls_pending",
+  "control_revision::float8 AS control_revision, walked_at, answered_at, closed_at",
 ].join(", ");
 
 /** The grants held of a peer; with `closed`, also those that ended and may still be told of erasures. */
@@ -182,9 +185,12 @@ export const lockSourceGrants = (
  */
 export async function stillHeld(
   tx: Tx,
-  asked: Pick<HeldGrant, "ref" | "source_id" | "grant_id" | "generation" | "epoch" | "baseline">,
+  asked: Pick<
+    HeldGrant,
+    "ref" | "source_id" | "grant_id" | "generation" | "epoch" | "baseline" | "control_revision"
+  >,
   at: () => string,
-  opts: { settles?: boolean } = {},
+  opts: { settles?: boolean; checking?: boolean } = {},
 ): Promise<HeldGrant | undefined> {
   const chosen =
     asked.source_id === CROWD_SOURCE_ID
@@ -198,6 +204,8 @@ export async function stillHeld(
     now.grant_id !== asked.grant_id ||
     now.generation !== asked.generation ||
     now.epoch !== asked.epoch ||
+    (!opts.checking &&
+      (now.controls_pending !== false || now.control_revision !== asked.control_revision)) ||
     now.baseline !== asked.baseline
   ) {
     return undefined;
@@ -641,6 +649,9 @@ async function beginGrant(
     ON CONFLICT (origin, source_id, selection_hash) DO UPDATE
       SET grant_id = excluded.grant_id, generation = excluded.generation, epoch = excluded.epoch,
           terms = excluded.terms, authority_generation = excluded.authority_generation,
+          control_revision = held.control_revision + 1,
+          controls_pending = CASE WHEN held.controls_pending THEN true
+                                  WHEN held.event_version IS NOT NULL THEN NULL ELSE false END,
           expires_at = excluded.expires_at, state = 'pending', closed_at = NULL
     RETURNING ref::text AS ref`;
   const ref = Number(row?.ref);
@@ -886,8 +897,23 @@ export async function takeChecks(
     };
     await ctx.sql.begin(async (tx) => {
       const now = ctx.now();
-      if (result.status !== "unchanged" && result.status !== "changed") {
-        const held = await lockGrant(tx, grant.ref);
+      const { status } = result;
+      const active = status === "unchanged" || status === "changed";
+      const held = active
+        ? await stillHeld(tx, grant, () => ctx.now(), { checking: true })
+        : await lockGrant(tx, grant.ref);
+      // Erasures outlive a baseline and a generation. Fence even a check
+      // crossing a release. Only a final control page can clear a backlog.
+      if (result.controls) {
+        await tx`UPDATE conditions.peer_grant
+          SET controls_pending = true, control_revision = control_revision + 1
+          WHERE ref = ${grant.ref} AND grant_id = ${grant.grant_id} AND epoch = ${grant.epoch}`;
+      } else if (held?.controls_pending) {
+        todo.controls = true;
+      } else if (active && held?.controls_pending === null) {
+        await tx`UPDATE conditions.peer_grant SET controls_pending = false WHERE ref = ${grant.ref}`;
+      }
+      if (!active) {
         todo.events = false;
         if (
           held?.grant_id !== grant.grant_id ||
@@ -896,13 +922,12 @@ export async function takeChecks(
           held.baseline !== grant.baseline
         )
           return;
-        const after = await takeStanding(tx, held, { ...result, status: result.status }, now);
+        const after = await takeStanding(tx, held, { ...result, status }, now);
         todo.grant = after === "ask";
         todo.walk = after === "read";
         todo.invalid = after === "read";
         return;
       }
-      const held = await stillHeld(tx, grant, () => ctx.now());
       if (held === undefined) {
         todo.events = false;
         return;

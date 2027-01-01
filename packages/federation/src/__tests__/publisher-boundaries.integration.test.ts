@@ -16,6 +16,7 @@ import { readOutbox } from "../outbox.js";
 import { blockPeer, unblockPeer } from "../peer-blocklist.js";
 import { grantsStand, readEvents, requestGrants } from "../publish/index.js";
 import { publicationPermit } from "../publish/permit.js";
+import { nextPageRequest } from "../receive/index.js";
 import {
   A,
   B,
@@ -494,6 +495,12 @@ it.each(["refusal", "lost refusal", "no request", "released"])(
       await exchange.ask([]);
       await exchange.ask([history]);
       expect((await exchange.grant(EVENTS)).event_version).toBe(before.event_version);
+      expect(
+        await nextPageRequest(exchange.receiver, await exchange.grant(EVENTS)),
+      ).toBeUndefined();
+      expect((await exchange.check()).answer.results[0]?.controls).toBe(false);
+      await exchange.walk(EVENTS);
+      expect(await b.sql`SELECT 1 FROM conditions.peer_events(${clock.now})`).toHaveLength(1);
       await exchange.ask([]);
     }
     await transition(true);

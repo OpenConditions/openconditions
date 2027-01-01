@@ -698,7 +698,9 @@ export class PeerPull {
 
   /** When something of what is left to do for a grant may be done. */
   #mayWork(todo: Due, grant: HeldGrant | undefined): number {
-    const steps = (["controls", "walk", "events"] as const).filter((step) => todo[step]);
+    if (todo.controls) return this.#controlRetry;
+    if (grant && grant.controls_pending !== false) return Infinity;
+    const steps = (["walk", "events"] as const).filter((step) => todo[step]);
     return Math.min(...steps.map((step) => this.#mayTake(step, grant)));
   }
 
@@ -732,6 +734,8 @@ export class PeerPull {
       for (const [ref, todo] of work) {
         if (!todo[step]) continue;
         const grant = byRef.get(ref);
+        if (step !== "controls" && (todo.controls || (grant && grant.controls_pending !== false)))
+          continue;
         const mayTake = this.#mayTake(step, grant);
         if (
           step === "walk" &&

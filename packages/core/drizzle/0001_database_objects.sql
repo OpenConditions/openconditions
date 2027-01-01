@@ -69,7 +69,7 @@ LANGUAGE sql AS $$
       JOIN "conditions".source_authority s ON s.logical_id = a.logical_id AND s.origin = a.origin
      WHERE a.source_id = src AND a.origin IS NOT NULL
   ), grants AS (
-    SELECT count(*) > 0 AND bool_and(g.ref IS NOT NULL AND g.state = 'current'
+    SELECT count(*) > 0 AND bool_and(g.ref IS NOT NULL AND g.state = 'current' AND g.controls_pending IS FALSE
            AND g.walk IS NULL AND g.missing = '{}' AND g.refused = 0
            AND g.expires_at > GREATEST(at, "conditions".trusted_now())) AS read_whole
       FROM required r LEFT JOIN "conditions".peer_grant g
@@ -456,6 +456,7 @@ CREATE FUNCTION "conditions".reset_received(at timestamptz) RETURNS void LANGUAG
     closed_at = COALESCE(closed_at, at), baseline = baseline + 1,
     walk = NULL, base = NULL, base_version = NULL, base_at = NULL, missing = '{}',
     event_version = NULL, event_ordinal = NULL, control_version = NULL, control_ordinal = NULL,
+    controls_pending = false, control_revision = control_revision + 1,
     polled_at = NULL, readings_until = NULL, records_until = NULL, offers_until = NULL,
     received_version = 0, deadline_at = NULL, boundary_at = NULL
 $$;
@@ -686,7 +687,8 @@ LANGUAGE sql STABLE AS $$
   SELECT g.ref, g.origin, g.source_id, g.epoch, g.baseline, g.expires_at, g.readings_until, g.offers_until,
          g.records_until
     FROM "conditions".peer_grant g
-   WHERE g.state = 'current' AND g.expires_at > GREATEST(at, "conditions".trusted_now())
+   WHERE g.state = 'current' AND g.controls_pending IS FALSE
+     AND g.expires_at > GREATEST(at, "conditions".trusted_now())
      AND NOT "conditions".instance_is_held()
      AND "conditions".peer_source_allows(g.source_id, purpose)
      AND COALESCE(g.terms -> 'uses', '["display"]') ? use

@@ -274,6 +274,7 @@ it.each(["block", "alias policy", "restore", "journal"] as const)(
       walk: null,
     });
     expect((await visible()).size).toBe(0);
+    await exchange.check();
     await exchange.walk(EVENTS);
     expect((await visible()).size).toBe(1);
     if (kind === "restore" || kind === "journal") {

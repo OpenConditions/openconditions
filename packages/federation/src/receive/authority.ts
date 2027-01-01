@@ -52,6 +52,7 @@ export async function closeGrants(
        SET state = 'closed', reason = ${reason}, closed_at = COALESCE(closed_at, ${now}), walk = NULL,
            event_version = CASE WHEN NOT ${purge} THEN event_version END,
            event_ordinal = CASE WHEN NOT ${purge} THEN event_ordinal END,
+           controls_pending = CASE WHEN ${resetControls} THEN false ELSE controls_pending END,
            control_version = CASE WHEN NOT ${resetControls} THEN control_version END,
            control_ordinal = CASE WHEN NOT ${resetControls} THEN control_ordinal END
      WHERE ref = ANY(${refs as number[]}::bigint[])

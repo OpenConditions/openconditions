@@ -151,6 +151,7 @@ export async function landControlsPage(
     if (
       held?.grant_id !== grant.grant_id ||
       held.epoch !== grant.epoch ||
+      held.control_revision !== grant.control_revision ||
       held.control_version !== grant.control_version ||
       held.control_ordinal !== grant.control_ordinal
     ) {
@@ -165,7 +166,8 @@ export async function landControlsPage(
     );
     await tx`
       UPDATE conditions.peer_grant
-         SET control_version = ${page.through.version}, control_ordinal = ${page.through.ordinal}
+         SET control_version = ${page.through.version}, control_ordinal = ${page.through.ordinal},
+             controls_pending = ${page.more}, control_revision = control_revision + 1
        WHERE ref = ${held.ref}`;
     return { status: "landed", erased };
   }) as Promise<ControlsLanded>;
