@@ -99,7 +99,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       roles: {
         alerts: { required: true },
         index: { required: false },
-        areas: { required: false },
+        areas: { required: false, beside: true },
       },
       // Only of Argentina's rolling RSS indexes, whose messages outlive their listing.
       operations: SMN_OPERATIONS,
@@ -115,7 +115,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       products: ["alerts"],
       modes: ["full"],
       // The active alerts, and the shapes of the zones the zone-only ones name.
-      roles: { alerts: { required: true }, zones: { required: false } },
+      roles: { alerts: { required: true }, zones: { required: false, beside: true } },
       // An update of a warning is a warning with an id of its own.
       completeness: { ids: "renewed" },
     },
@@ -129,7 +129,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       modes: ["full"],
       // The countries' warnings, and MeteoAlarm's shapes for the regions they
       // name by EMMA id (other codes reach them through the vendored aliases).
-      roles: { alerts: { required: true }, geocodes: { required: false } },
+      roles: { alerts: { required: true }, geocodes: { required: false, beside: true } },
       // An update of a warning is a warning with an id of its own.
       completeness: { ids: "renewed" },
     },
@@ -204,7 +204,7 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       products: ["events"],
       modes: ["full"],
       // The event list, and the CAP areas of the current episodes.
-      roles: { events: { required: true }, areas: { required: false } },
+      roles: { events: { required: true }, areas: { required: false, beside: true } },
     },
   ],
   lintFeed: (feed) => {

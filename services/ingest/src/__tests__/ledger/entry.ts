@@ -38,7 +38,8 @@ export interface PlannedCall extends Pick<Call, "at" | "gives"> {
  * - `cut-row`: a table cut at the end of a row, which has no end mark. The host
  *   holds back a drop to half of what was published or less.
  * - `beside`: a body beside the list, of which no record depends. It is left out
- *   and counted as malformed.
+ *   and counted as malformed. The descriptor says the same of its role, unless
+ *   the role has live states or stands `among` others as well.
  * - `among`: one of several lists or messages. The others are published, it is
  *   counted as malformed, and nothing ends by being absent from that poll.
  */
@@ -62,6 +63,11 @@ export interface SlotEntry {
   /** The publisher's answers where it has nothing to list, by role where there are several. */
   nothing?: Call["payloads"];
   passes?: Passes;
+  /**
+   * A whole answer with the roles that only describe the lists, where the
+   * `full` call has none of them or no use for them.
+   */
+  described?: Omit<Call, "gives">;
   /** Live states alone, placed through the index of the `full` call. */
   status?: Pick<Call, "payloads" | "gives"> & {
     /** New readings in the status fixture. All others must match the full decode. */

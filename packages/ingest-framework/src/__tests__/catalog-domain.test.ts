@@ -108,6 +108,16 @@ describe("defineDomain", () => {
       /its message window is of operation message/,
     ],
     ["a reach beyond cells it does not read", { cellReach: 5 }, /reaches beyond a cell/],
+    ...[
+      { required: true },
+      { required: false, offers: true },
+      { required: false, live: true as const },
+      { required: false, decoders: ["d"] },
+    ].map((role): [string, Partial<SlotDescriptor>, RegExp] => [
+      `a role beside the lists that is ${Object.keys(role).at(-1)}`,
+      { roles: { main: { required: true }, more: { ...role, beside: true } } },
+      /role more is beside the lists/,
+    ]),
   ])("refuses %s", (_what, over, why) => {
     expect(() => domain("x", slot("a", over))).toThrow(why);
   });

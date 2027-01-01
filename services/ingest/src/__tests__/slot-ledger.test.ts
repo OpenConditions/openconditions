@@ -228,6 +228,16 @@ describe("the ledger", () => {
     }
   });
 
+  it("leaves out a broken body beside the lists only where the descriptor knows the role as such", () => {
+    for (const [key, { passes = {} }] of entries) {
+      const { roles } = slots.get(key)!;
+      for (const [role, of] of Object.entries(passes)) {
+        if (!of.includes("beside") || of.includes("among") || roles[role]?.status) continue;
+        expect(roles[role]?.beside, `${key} ${role}`).toBe(true);
+      }
+    }
+  });
+
   it("has every slot of the registry and no other", () => {
     if (checkout) expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...SLOTS.keys()].sort());
     else expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...slots.keys()].sort());
@@ -395,6 +405,29 @@ describe("a built importer", { timeout: 60_000 }, () => {
       }
     },
   );
+
+  const describing = callable.flatMap(([key, entry]) =>
+    Object.entries(slots.get(key)!.roles).flatMap(([role, { beside }]) =>
+      beside ? [[key, role, entry] as const] : [],
+    ),
+  );
+  it.each(describing)("%s lists the same without its %s", async (key, role, entry) => {
+    const call = { ...(entry.described ?? entry.full), gives: {} };
+    const run = await ledgerRun(runner, key, { ...entry, full: call }, feeds);
+    /** What the lists say: which records there are, and whether these are all. */
+    const listed = ({ output }: DecodeResult) => ({
+      ids: [output.situations, output.features, output.observations, output.offers].map((drafts) =>
+        drafts.map(({ id }) => id).sort(),
+      ),
+      whole: [output.situationsComplete, output.featuresComplete, output.publication],
+    });
+    const { [role]: body, ...others } = call.payloads;
+    expect(body, "the ledger has a body for it").toBeDefined();
+    const whole = await run.full();
+    const without = await run.full(others);
+    expect(listed(without)).toEqual(listed(whole));
+    expect(without.output, "the body is read").not.toEqual(whole.output);
+  });
 
   it.each(Object.entries(OTHER_DECODERS))("%s reads a table", async (name, { feed, document }) => {
     const [key, decoder] = name.split(" ") as [string, string];

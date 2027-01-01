@@ -113,7 +113,7 @@ export const camerasDomain: DomainDescriptor = defineDomain({
       modes: ["full", "status"],
       roles: {
         sites: { required: true },
-        details: { required: false },
+        details: { required: false, beside: true },
         status: { required: false, status: true },
       },
     }),
@@ -122,7 +122,7 @@ export const camerasDomain: DomainDescriptor = defineDomain({
     cameras("tdx", "agencies"),
     // The English list, and the Traditional Chinese one for the names.
     cameras("hk-td", "agencies", {
-      roles: { main: { required: true }, names: { required: false } },
+      roles: { main: { required: true }, names: { required: false, beside: true } },
     }),
     cameras("datex2", "datex2"),
     // Per grid cell, Windy's webcams inside the cell.

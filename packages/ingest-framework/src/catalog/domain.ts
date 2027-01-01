@@ -62,6 +62,10 @@ function slotIssues(slot: SlotDescriptor): string[] {
     if (role.states !== undefined && (!role.status || role.accumulatesSince !== undefined)) {
       issues.push(`role ${name} holds no states or only changes, so it never lists every state`);
     }
+    const states = role.status || role.live || role.offers || role.accumulatesSince !== undefined;
+    if (role.beside && (role.required || role.decoders !== undefined || states)) {
+      issues.push(`role ${name} is beside the lists, so no poll needs it and it states nothing`);
+    }
   }
   const { completeness } = slotFacts(slot);
   if (slot.kind !== "measurements") {

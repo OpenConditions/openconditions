@@ -83,6 +83,13 @@ export interface RoleDescriptor {
    * the components' references to them, instead of being withdrawn.
    */
   offers?: boolean;
+  /**
+   * Set on an optional role that only describes what the other roles list, such
+   * as the shapes, names or details of their records: none of their records or
+   * readings comes or goes by it. What is missing of it is a warning, and the
+   * lists say as much as ever of what has ended.
+   */
+  beside?: true;
 }
 
 /** What an argument's value may be traced to besides the answers of an operation. */

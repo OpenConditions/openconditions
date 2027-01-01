@@ -34,7 +34,7 @@ export const vehiclesDomain: DomainDescriptor = defineDomain({
       transient: "restated",
       modes: ["full"],
       // The latest positions; the routes behind them, for trails, are optional.
-      roles: { main: { required: true }, routes: { required: false } },
+      roles: { main: { required: true }, routes: { required: false, beside: true } },
     },
   ],
 });

@@ -52,6 +52,10 @@ const SWOB_STATION = json({
   links: [],
 });
 
+/** One of TDX's answers, as its API wraps the rows of any. */
+const tdxRows = (name: string, row: Record<string, unknown>) =>
+  json({ UpdateTime: "2026-10-06T12:00:00+08:00", [name]: [row] });
+
 /** JMA's index with two reports of the last hours, which its first poll asks of the long index too. */
 const JMA_INDEX = Buffer.from(
   `<feed xmlns="http://www.w3.org/2005/Atom"><updated>2026-11-09T05:09:00Z</updated>${[
@@ -874,6 +878,14 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "charging/afdc.json" },
       gives: { features: 3 },
     },
+    described: {
+      feed: "us-afdc-charging",
+      at: "2026-10-05T12:00:00Z",
+      payloads: {
+        main: "charging/afdc-more.json",
+        networks: json([{ key: "Tesla", name: "Tesla, Inc." }]),
+      },
+    },
   },
   "charging/nobil": {
     kind: "features",
@@ -983,6 +995,27 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       gives: { features: 4, observations: 15, offers: 2 },
     },
     status: { payloads: { status: "charging/tdx-live.json" }, gives: { observations: 15 } },
+    described: {
+      feed: "tw-tdx-charging",
+      at: "2026-10-06T04:15:00Z",
+      payloads: {
+        sites: "charging/tdx-station.json",
+        status: "charging/tdx-live.json",
+        operators: tdxRows("Operators", {
+          OperatorID: "90807408",
+          OperatorName: { Zh_tw: "測試營運商" },
+        }),
+        points: tdxRows("ChargingPoints", {
+          StationID: "TPE0201U03",
+          ChargingPointID: "90807408-PCP03576",
+          Floor: "B1",
+        }),
+        servicetimes: tdxRows("ServiceTimes", {
+          StationID: "TPE0201U03",
+          OpeningHours: [{ ServiceType: 3, DayType: 2, StartTime: "08:00", EndTime: "20:00" }],
+        }),
+      },
+    },
   },
   "charging/ocm": {
     kind: "features",
@@ -1224,6 +1257,15 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       gives: { situations: 2 },
     },
     passes: { alerts: ["among"] },
+    // A warning that names its area by DWD's warn cell alone.
+    described: {
+      feed: "de-dwd-alerts",
+      at: "2026-10-09T15:00:00Z",
+      payloads: {
+        alerts: "hazards/dwd-coast-strong-wind-mul.xml",
+        areas: ["hazards/dwd-areas-coast.json", "hazards/dwd-areas-lakes.json"],
+      },
+    },
   },
   "hazards/nws": {
     kind: "situations",
@@ -1254,6 +1296,14 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     },
     // The shapes of the regions: without them a warning keeps its codes.
     passes: { alerts: ["among"], geocodes: ["beside"] },
+    described: {
+      feed: "eu-meteoalarm-alerts",
+      at: "2026-10-05T06:00:00Z",
+      payloads: {
+        alerts: "hazards/meteoalarm-austria.json",
+        geocodes: "hazards/meteoalarm-geocodes.json",
+      },
+    },
     nothing: { alerts: json({ warnings: [] }) },
   },
   "hazards/firms": {

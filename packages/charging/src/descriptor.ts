@@ -53,6 +53,8 @@ function sites(
 }
 
 const optional = { required: false } as const;
+/** What the sites, their plugs and prices are named or described by. */
+const beside = { ...optional, beside: true } as const;
 /** What the offers are read from: without it, the stored ones stand while valid. */
 const prices = { required: false, offers: true } as const;
 /** The charge points' live states, polled more often than the rest. */
@@ -123,7 +125,7 @@ const SLOTS: SlotDescriptor[] = [
     { lane: "large", ...TABLE },
   ),
   // The stations, and the electric networks list that names their networks.
-  sites("afdc", "registers", { main: { required: true }, networks: optional }),
+  sites("afdc", "registers", { main: { required: true }, networks: beside }),
   sites("nobil", "registers"),
   // The reader's files: pools are the sites, the other files join to them;
   // `dynamic.json` adds each point's state (and its prices, read in full only).
@@ -131,8 +133,8 @@ const SLOTS: SlotDescriptor[] = [
     pools: { required: true },
     stations: { required: true },
     points: { required: true },
-    operators: optional,
-    dictionary: optional,
+    operators: beside,
+    dictionary: beside,
     status: { ...liveStatus, offers: true },
   }),
   // One row per charge point, prices included and no live state.
@@ -161,9 +163,9 @@ const SLOTS: SlotDescriptor[] = [
     tariffs: prices,
     status: liveStatus,
     connectors: optional,
-    points: optional,
-    operators: optional,
-    servicetimes: optional,
+    points: beside,
+    operators: beside,
+    servicetimes: beside,
   }),
   // Per grid cell, full objects. The cap its URL asks for says when an answer was cut.
   sites("ocm", "cells", MAIN, {
