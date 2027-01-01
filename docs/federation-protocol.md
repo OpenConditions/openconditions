@@ -293,7 +293,7 @@ The publisher examines at most 8192 rows, states at most 2000 records and sends 
 
 Events carry each change of a class granted as `events`, ordered by source version and then `ordinal`. Save `through` and continue after it. Situations have events by default. [Features and offers](configuration.md#storage-and-retention) have them if the publisher enables it.
 
-`create` and `update` carry the public record at that change. `delete` carries its reason. `exit` means the record left the selection and continues elsewhere. What became of it isn't said.
+`create` and `update` carry the public record at that change. `delete` carries its reason. `exit` means the record left the selection and continues elsewhere, because it moved, became another kind or lost the evidence asked for. What became of it isn't said. A record that enters the selection arrives as a `create`, whatever it was before. An [erasure](#erasures-and-denial) is never an event, and the events of the erased record are gone with it.
 
 The publisher names every stretch it can't give in `gaps`.
 
@@ -310,7 +310,9 @@ Keep events as history. They never change what holds now, which comes from the c
 
 ### Erasures and denial
 
-Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days.
+Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days. Controls begin at the source version at which you were first given the selection, so you learn nothing of what was erased before. A grant that lapsed and that you ask for again goes on from where the earlier one began, and you can keep your position.
+
+The publisher judges an erasure by what the record was in each of its events, not only by what it was last. You're told of a record you received as an incident even if it was erased as roadworks.
 
 - `erase` names one record. Delete its content and its events and never take it again.
 - `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant and read the source again.
@@ -349,7 +351,7 @@ A replay misses records created and then lost in a rollback. Use a grant to lear
 
 ### Retention
 
-The reference service removes entries older than 37 days at startup and daily. The [archive](archive.md) supplies snapshots for older gaps.
+The reference service removes entries older than 37 days at startup and daily. An erasure stays for 67 days, as long as anyone who held a grant when it happened can still ask for it. The [archive](archive.md) supplies snapshots for older gaps.
 
 ### Read the outbox
 

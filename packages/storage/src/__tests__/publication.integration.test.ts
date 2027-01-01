@@ -437,8 +437,8 @@ describe("events", () => {
     await writeSnapshot(sql, EVENTS, { situations: [incident("a", at(13.4, 52.5))] }, ctx(T2));
     await writeSnapshot(sql, EVENTS, { situations: [] }, ctx(T2, { complete: true }));
     const events = await eventsOf(EVENTS);
-    const amsterdam = { bbox: [4.9, 52.37, 4.9, 52.37], priority: true };
-    const berlin = { bbox: [13.4, 52.5, 13.4, 52.5], priority: true };
+    const amsterdam = { kind: "incident", bbox: [4.9, 52.37, 4.9, 52.37], priority: true };
+    const berlin = { kind: "incident", bbox: [13.4, 52.5, 13.4, 52.5], priority: true };
     expect(events.map((e) => [e.operation, e.before, e.after])).toEqual([
       ["create", null, amsterdam],
       ["update", amsterdam, berlin],
@@ -493,8 +493,9 @@ describe("events", () => {
     await syncSources(sql, [source(FLOW, { product: "flow" }), source(FIRES)]);
     await sql`
       INSERT INTO conditions.federation_grant
-        (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
-      SELECT 'peer', id, '{}', id, '', gen_random_uuid(), now(), now() + interval '30 days'
+        (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch, issued_at,
+         expires_at)
+      SELECT 'peer', id, '{}', id, 0, '', gen_random_uuid(), now(), now() + interval '30 days'
         FROM conditions.source`;
     for (let i = 0; i < 3; i++) {
       const instant = `2026-10-01T10:0${i}:00.000Z`;

@@ -1,3 +1,4 @@
+import { ERASURE_TOLD_SEC } from "@openconditions/core/server";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -75,6 +76,27 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
     expect(result.floorIso).toBe(new Date(NOW_MS - floorSec * 1000).toISOString());
     expect(result.deleted).toBe(2);
     expect(await survivingRecordIds()).toEqual(["recent-10d", "edge-36d"]);
+  }, 30_000);
+
+  it("keeps an erasure until no grant that stood then is answered any more", async () => {
+    const erase = (recordId: string) => sql`
+      UPDATE conditions.federation_outbox
+         SET operation = 'delete', snapshot = NULL, after = NULL, tombstone_reason = 'rights_revoked'
+       WHERE record_id = ${recordId}`;
+    const kept = ERASURE_TOLD_SEC / DAY_SEC;
+    expect(kept).toBe(67);
+    for (const [name, age] of [
+      ["ended-40d", 40],
+      ["told-40d", 40],
+      ["told-66d", kept - 1],
+      ["over-68d", kept + 1],
+    ] as const) {
+      await seedEntry(name, daysAgo(age));
+      if (name !== "ended-40d") await erase(name);
+    }
+    expect((await pruneOutbox(sql, { now: NOW, batchSize: 1 })).deleted).toBe(2);
+    expect(await survivingRecordIds()).toEqual(["told-40d", "told-66d"]);
+    expect((await pruneOutbox(sql, { now: NOW })).deleted).toBe(0);
   }, 30_000);
 
   it("is idempotent: a second prune deletes nothing", async () => {

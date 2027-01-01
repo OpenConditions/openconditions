@@ -339,6 +339,7 @@ CREATE TABLE "conditions"."federation_grant" (
 	"selection" jsonb NOT NULL,
 	"selection_hash" text NOT NULL,
 	"generation" integer DEFAULT 1 NOT NULL,
+	"since_version" bigint NOT NULL,
 	"rights_digest" text NOT NULL,
 	"epoch" uuid NOT NULL,
 	"issued_at" timestamp with time zone NOT NULL,

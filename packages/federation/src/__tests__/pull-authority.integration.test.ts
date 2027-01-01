@@ -66,6 +66,14 @@ const end = (at: Instance, local: string, reason: string) =>
     }),
   );
 
+/** What makes a closure of the fixtures another kind of situation. */
+const roadworks: Rec = {
+  kind: "roadworks",
+  type: "works",
+  planned: true,
+  details: { kind: "roadworks", v: 1 },
+};
+
 const told = async (instance: Instance) =>
   (
     await instance.sql<
@@ -193,6 +201,27 @@ describe("ordered events", () => {
     ]);
   });
 
+  it("tells a reader of one kind that a record became another, and came back", async () => {
+    const as = (over: Rec = {}) =>
+      poll(a, EVENTS, clock.now, { situations: [closure("one", clock.now, over)] });
+    await as();
+    await exchange.ask([{ ...HISTORY, kinds: ["incident"] }]);
+    await exchange.round();
+    clock.advance(60);
+    await as(roadworks);
+    await exchange.round();
+    expect(await told(b)).toEqual([
+      ["create", "one", 1],
+      ["exit", "one", 2],
+    ]);
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    clock.advance(60);
+    await as();
+    await exchange.round();
+    expect((await told(b)).at(-1)).toEqual(["create", "one", 3]);
+    expect(await count(b, "peer_event_gap")).toBe(0);
+  });
+
   it("says where events are missing, even once all of them have aged out", async () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("old", clock.now)] });
     await exchange.ask([HISTORY]);
@@ -291,6 +320,51 @@ describe("erasure", () => {
     const [second] = await exchange.controls();
     expect(second?.page.controls).toMatchObject([{ kind: "erase", id: id("was") }]);
     expect(await count(b, "peer_event", `record_id = '${id("was")}'`)).toBe(0);
+  });
+
+  it("names a record erased after it had become of a kind its holder does not follow", async () => {
+    await poll(a, EVENTS, clock.now, {
+      situations: [closure("was", clock.now), closure("always", clock.now, roadworks)],
+    });
+    await exchange.ask([{ ...HISTORY, kinds: ["incident"] }]);
+    await exchange.round();
+    clock.advance(60);
+    await poll(a, EVENTS, clock.now, {
+      situations: [closure("was", clock.now, roadworks), closure("always", clock.now, roadworks)],
+    });
+    await exchange.round();
+    await end(a, "was", "rights_revoked");
+    await end(a, "always", "rights_revoked");
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(true);
+    const [read] = await exchange.controls();
+    expect(read?.page.controls).toMatchObject([{ kind: "erase", id: id("was") }]);
+    expect(await count(b, "peer_event", `record_id = '${id("was")}'`)).toBe(0);
+  });
+
+  it("says nothing of what was erased before a grant was first made, and all of it since", async () => {
+    const all = () => ({
+      situations: ["old", "mid", "late"].map((local) => closure(local, clock.now)),
+    });
+    await poll(a, EVENTS, clock.now, all());
+    await end(a, "old", "rights_revoked");
+    await exchange.ask([HISTORY]);
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(false);
+    const [first] = await exchange.controls();
+    expect(first?.page.controls).toEqual([]);
+    await exchange.round();
+
+    // Its holder is away until the grant lapsed, and asks for it again: it is told what it missed.
+    clock.advance(86_400);
+    await end(a, "mid", "rights_revoked");
+    clock.advance(9 * 86_400);
+    await end(a, "late", "rights_revoked");
+    const before = (await exchange.grant(EVENTS)).grant_id;
+    await exchange.ask([HISTORY]);
+    expect((await exchange.grant(EVENTS)).grant_id).not.toBe(before);
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(true);
+    const [again] = await exchange.controls();
+    expect(again?.page.controls).toMatchObject([{ id: id("mid") }, { id: id("late") }]);
+    expect(await count(b, "peer_event")).toBe(0);
   });
 
   it("still reaches a grant that ended", async () => {

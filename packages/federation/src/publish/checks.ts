@@ -7,6 +7,7 @@ import type {
 } from "../contract/messages.js";
 import { classesOf, eventClassesOf, PROTOCOL_VERSION } from "../contract/selection.js";
 import { openToken, sealToken, type WalkBase } from "../contract/token.js";
+import { controlsFrom } from "./controls.js";
 import {
   bindingOf,
   type GrantRow,
@@ -62,11 +63,10 @@ async function readFrontiers(
   );
 }
 
-/** Whether `last` lies after the position read up to; nothing read yet is before everything. */
-const lies = (last: EventPosition | null | undefined, after: EventPosition | undefined): boolean =>
+/** Whether `last` lies after the position read up to. */
+const lies = (last: EventPosition | null | undefined, after: EventPosition): boolean =>
   last != null &&
-  (after === undefined ||
-    last.version > after.version ||
+  (last.version > after.version ||
     (last.version === after.version && last.ordinal > after.ordinal));
 
 /**
@@ -95,7 +95,9 @@ export async function readChecks(
         const held = resolved[i] as Resolved;
         const frontier = frontiers.get(held.grant?.source_id ?? "");
         const waiting = {
-          controls: held.grant !== undefined && lies(frontier?.erased, check.controls),
+          controls:
+            held.grant !== undefined &&
+            lies(frontier?.erased, controlsFrom(held.grant, check.controls)),
           events:
             held.ok &&
             check.events !== undefined &&

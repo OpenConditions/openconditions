@@ -1,5 +1,5 @@
 {
-  "id": "6e214c47-16c2-4584-b57c-1c5564cef871",
+  "id": "5aa664b5-4ec8-4831-8ac4-447a42315aab",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2555,6 +2555,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "since_version": {
+          "name": "since_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
         },
         "rights_digest": {
           "name": "rights_digest",

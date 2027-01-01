@@ -1,6 +1,6 @@
 {
-  "id": "e8904c2f-4b2f-40da-9fe7-e5ebae6cef06",
-  "prevId": "6e214c47-16c2-4584-b57c-1c5564cef871",
+  "id": "3dfe93de-415c-4916-bc36-2c86644bc025",
+  "prevId": "5aa664b5-4ec8-4831-8ac4-447a42315aab",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2555,6 +2555,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "since_version": {
+          "name": "since_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
         },
         "rights_digest": {
           "name": "rights_digest",

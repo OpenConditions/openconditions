@@ -204,7 +204,7 @@ describe("reconcileFederation", () => {
       domain: "roads",
       snapshot: null,
       // Who could see it while its source was public.
-      before: { bbox: [4.9, 52.37, 4.9, 52.37], priority: true },
+      before: { kind: "incident", bbox: [4.9, 52.37, 4.9, 52.37], priority: true },
       after: null,
     });
     const [stored] = await sql<{ canonical_id: string }[]>`

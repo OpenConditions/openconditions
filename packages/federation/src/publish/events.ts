@@ -12,7 +12,7 @@ import {
 } from "../contract/messages.js";
 import { type PublishedRecord, projectRecord } from "../contract/project.js";
 import { eventClassesOf, PROTOCOL_VERSION } from "../contract/selection.js";
-import { coversKind, factsStanding, type RecordFacts } from "./controls.js";
+import { factsStanding, type RecordFacts } from "./controls.js";
 import {
   type Answered,
   answerUnder,
@@ -28,7 +28,8 @@ import {
  * event says of who could see the record, without the record, and only then
  * the records of those that may concern the holder, so a page never reads
  * what it cannot send. What an event carried is judged again by today's
- * rights. Where the holder's history has a hole, the page says so.
+ * rights. Where the holder's history has a hole, the page says so. An erasure
+ * is no event: it is told as a control, to those it concerns only.
  */
 
 /** Events one page examines, and what it may cost otherwise. */
@@ -56,7 +57,6 @@ interface EventRow {
   operation: "create" | "update" | "delete";
   record_class: RecordClass;
   record_id: string;
-  kind: string;
   revision: number;
   tombstone_reason: (typeof TOMBSTONE_REASONS)[number] | null;
   before: RecordFacts | null;
@@ -125,9 +125,8 @@ type Meaning = "nothing" | "state" | "left" | "maybe_left";
 function meaningOf(row: EventRow, grant: GrantRow): Meaning {
   const { selection } = grant;
   if (selection.coverage[row.record_class] !== "events") return "nothing";
-  if (!coversKind(selection, row.record_class, row.kind)) return "nothing";
-  if (factsStanding(row.after, selection) !== "out") return "state";
-  const was = factsStanding(row.before, selection);
+  if (factsStanding(row.record_class, row.after, selection) !== "out") return "state";
+  const was = factsStanding(row.record_class, row.before, selection);
   return was === "in" ? "left" : was === "unclear" ? "maybe_left" : "nothing";
 }
 
@@ -148,9 +147,10 @@ export async function readEvents(
     const gaps = classes.length === 0 ? [] : await knownGaps(tx, source, classes, after, floor);
     const rows = await tx<EventRow[]>`
       SELECT seq::text AS seq, version::text AS version, ordinal, operation, record_class, record_id,
-             kind, revision, tombstone_reason, before, after, created_at
+             revision, tombstone_reason, before, after, created_at
         FROM conditions.federation_outbox
        WHERE source_id = ${source.id} AND created_at >= ${floor}
+         AND tombstone_reason IS DISTINCT FROM 'rights_revoked'
          AND (version, ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
        ORDER BY version, ordinal LIMIT ${budget.examined}`;
     const events: PeerEvent[] = [];
@@ -271,7 +271,7 @@ async function tell(
       : projectRecord(record, grant.selection, { federateExtras: source.extrasFederate });
   if (meaning === "state") {
     const record = shown(await records.of(row));
-    const was = factsStanding(row.before, grant.selection);
+    const was = factsStanding(row.record_class, row.before, grant.selection);
     if (record !== undefined) {
       const operation = row.operation === "create" || was === "out" ? "create" : "update";
       return { ...head, operation, record: record as never };

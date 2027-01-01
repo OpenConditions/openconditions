@@ -37,6 +37,8 @@ export const federationGrant = conditionsSchema.table(
     selection: jsonb("selection").notNull(),
     selectionHash: text("selection_hash").notNull(),
     generation: integer("generation").notNull().default(1),
+    /** The source's version when the audience was first given the selection: it is told of no erasure up to it. */
+    sinceVersion: bigint("since_version", { mode: "number" }).notNull(),
     rightsDigest: text("rights_digest").notNull(),
     epoch: uuid("epoch").notNull(),
     issuedAt: tstz("issued_at").notNull(),

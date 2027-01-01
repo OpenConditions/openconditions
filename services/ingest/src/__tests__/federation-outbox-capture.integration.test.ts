@@ -169,7 +169,7 @@ describe("events through the ingest situation path", () => {
         operation: "create",
         kind: "closure",
         before: null,
-        after: { bbox: expect.any(Array), priority: true },
+        after: { kind: expect.any(String), bbox: expect.any(Array), priority: true },
         revision: 1,
         tombstone_reason: null,
       },
@@ -208,10 +208,11 @@ describe("events through the ingest situation path", () => {
   it("journals no flow measurement, though a peer is granted its property", async () => {
     await sql`
       INSERT INTO conditions.federation_grant
-        (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
+        (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch, issued_at,
+         expires_at)
       VALUES ('peer-speed', ${FLOW_SOURCE},
         ${sql.json({ source: FLOW_SOURCE, coverage: { observation: "current" }, properties: ["traffic.speed"] })},
-        'speed', '', gen_random_uuid(), now(), now() + interval '7 days')`;
+        'speed', 0, '', gen_random_uuid(), now(), now() + interval '7 days')`;
     await flowReading(81, "2026-09-06T10:00:00.000Z");
     await flowReading(64, "2026-09-06T10:01:00.000Z");
     expect(await sql`SELECT 1 FROM conditions.federation_outbox`).toEqual([]);

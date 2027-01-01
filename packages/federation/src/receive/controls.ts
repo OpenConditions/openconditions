@@ -1,4 +1,4 @@
-import { recordErasure } from "@openconditions/core/server";
+import { ENDED_GRANT_TOLD_SEC, recordErasure } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
@@ -152,9 +152,6 @@ export interface Reclaimed {
 /** How long a peer's events are kept here: the window they are served in, and a week to notice. */
 const EVENTS_KEPT_DAYS = 37;
 
-/** How long a closed grant is remembered, to ask for the erasures of what it gave. */
-const CLOSED_KEPT_DAYS = 60;
-
 /**
  * Deletes, at most `batch` rows of a kind at a time, what no reader sees any
  * more: members of closed grants and of earlier baselines, records in no
@@ -216,7 +213,8 @@ export async function reclaimReceived(
          WHERE e.journalled_at < ${eventsBefore} OR (g.state = 'closed' AND g.reason = 'withdrawn')
          LIMIT ${batch}))`,
   );
-  const closedBefore = new Date(Date.parse(opts.now) - CLOSED_KEPT_DAYS * 86_400_000).toISOString();
+  // Remembered as long as its publisher still tells of erasures under it.
+  const closedBefore = new Date(Date.parse(opts.now) - ENDED_GRANT_TOLD_SEC * 1000).toISOString();
   await inBatches(
     "grants",
     (tx) => tx`

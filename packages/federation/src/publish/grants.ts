@@ -1,5 +1,10 @@
 import { polledStateSec, type SourceExit } from "@openconditions/core";
-import type { RevisionedClass, SecretsKey } from "@openconditions/core/server";
+import {
+  ENDED_GRANT_TOLD_SEC,
+  GRANT_TTL_SEC,
+  type RevisionedClass,
+  type SecretsKey,
+} from "@openconditions/core/server";
 import { isPublicLicense } from "@openconditions/ingest-framework";
 import { isFusedSourceId, type RecordClass, sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
@@ -31,12 +36,6 @@ export type Sql = postgres.Sql | postgres.TransactionSql;
 
 /** The source of each instance's crowd reports. */
 export const CROWD_SOURCE_ID = "crowd";
-
-/** How long a grant lasts unless asked for again. */
-export const GRANT_TTL_SEC = 7 * 86_400;
-
-/** How long a closed grant is still told of erasures: past the longest event window, so past what its holder keeps. */
-const CLOSED_GRANT_KEPT_SEC = 60 * 86_400;
 
 /** Grants one instance may hold at once. */
 const MAX_GRANTS_PER_AUDIENCE = 500;
@@ -246,6 +245,8 @@ export interface GrantRow {
   selection: Selection;
   selection_hash: string;
   generation: number;
+  /** The source's version when its holder was first given this selection: what ended by then it never had. */
+  since_version: string;
   rights_digest: string;
   epoch: string;
   issued_at: Date;
@@ -399,8 +400,13 @@ export async function requestGrants(
         row === undefined
           ? await tx<GrantRow[]>`
               INSERT INTO conditions.federation_grant
-                (audience, source_id, selection, selection_hash, rights_digest, epoch, issued_at, expires_at)
+                (audience, source_id, selection, selection_hash, since_version, rights_digest, epoch,
+                 issued_at, expires_at)
               VALUES (${audience}, ${selection.source}, ${tx.json(selection as never)}, ${hash},
+                      -- One that lapsed and is asked for again goes on from where it was.
+                      COALESCE((SELECT min(g.since_version) FROM conditions.federation_grant g
+                                 WHERE g.audience = ${audience} AND g.source_id = ${selection.source}
+                                   AND g.selection_hash = ${hash}), ${source.version}),
                       ${source.rightsDigest}, ${source.epoch}, ${now}, ${expiresAt})
               RETURNING *`
           : row.rights_digest !== source.rightsDigest || row.epoch !== source.epoch
@@ -586,7 +592,7 @@ export async function closeLapsedGrants(ctx: PublisherContext): Promise<number> 
   }
   await ctx.sql`
     DELETE FROM conditions.federation_grant
-     WHERE closed_at < ${new Date(Date.parse(now) - CLOSED_GRANT_KEPT_SEC * 1000)}`;
+     WHERE closed_at < ${new Date(Date.parse(now) - ENDED_GRANT_TOLD_SEC * 1000)}`;
   return closed;
 }
 

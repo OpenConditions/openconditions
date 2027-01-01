@@ -18,10 +18,12 @@ export interface RecordChange {
 }
 
 /**
- * Who could see a record: what a reader's area, urgency and evidence limits
- * are held against, without what the record says.
+ * Who could see a record: what a reader's kinds, area, urgency and evidence
+ * limits are held against, without what the record says.
  */
 export interface SelectionFacts {
+  /** What it was then: a record can become of another kind. */
+  kind: string;
   /** `[west, south, east, north]`; null for a record that is nowhere. */
   bbox: [number, number, number, number] | null;
   /** It closes a road or all its lanes, or is an incident. */
@@ -29,11 +31,11 @@ export interface SelectionFacts {
   /** The evidence state of a crowd report. */
   evidence?: string;
   /**
-   * On an erasure: the record's earlier places and evidence, from the events
-   * the erasure deletes. Without them nobody could tell any more which peers
-   * were given the record.
+   * On an erasure: what the record was earlier, from the events the erasure
+   * deletes. Without them nobody could tell any more which peers were given
+   * the record.
    */
-  past?: Pick<SelectionFacts, "bbox" | "evidence">[];
+  past?: Omit<SelectionFacts, "past">[];
 }
 
 /** An event before its place in the source's order. */
@@ -89,6 +91,7 @@ function selectionOf(
   // A crowd report claims nothing until its evidence is weighed.
   if (origin === "crowd" && evidence === undefined) return null;
   return {
+    kind: record["kind"] as string,
     bbox: bboxOf((record["location"] as { geometry?: unknown } | undefined)?.geometry),
     priority: cls === "situation" && isUrgent(record),
     ...(evidence === undefined ? {} : { evidence }),

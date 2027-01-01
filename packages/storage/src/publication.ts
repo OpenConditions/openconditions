@@ -234,19 +234,17 @@ export class SourcePublication {
     const erased = events.filter((e) => e.tombstone_reason === ERASURE_REASON);
     if (erased.length > 0) {
       const ids = erased.map((e) => e.record_id);
-      const places = await this.tx<{ record_id: string; past: SelectionFacts["past"] }[]>`
-        SELECT o.record_id, jsonb_agg(DISTINCT f.facts - 'priority') AS past
+      const places = await this.tx<{ record_id: string; past: SelectionFacts[] }[]>`
+        SELECT o.record_id, jsonb_agg(DISTINCT f.facts) AS past
           FROM conditions.federation_outbox o
          CROSS JOIN LATERAL (VALUES (o.before), (o.after)) AS f(facts)
          WHERE o.record_class = ${cls} AND o.record_id = ANY(${ids}::text[])
            AND f.facts IS NOT NULL
          GROUP BY o.record_id`;
-      const pastOf = new Map(places.map((row) => [row.record_id, row.past ?? []]));
+      const pastOf = new Map(places.map((row) => [row.record_id, row.past]));
       for (const event of erased) {
-        const past = pastOf.get(event.record_id) ?? [];
-        if (past.length > 0) {
-          event.before = { bbox: null, priority: false, ...event.before, past };
-        }
+        const [last, ...past] = [event.before ?? [], pastOf.get(event.record_id) ?? []].flat();
+        if (last !== undefined) event.before = { ...last, past };
       }
     }
     await this.#append(sourceId, state, cls, events);
