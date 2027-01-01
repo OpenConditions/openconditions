@@ -317,6 +317,31 @@ describe("makeAuthorizedFetch", () => {
     expect(base.calls[0]?.init).not.toHaveProperty("dispatcher");
   });
 
+  it.each([
+    ["a header", { kind: "header-key", header: "X-Api-Key", credential: "key" }],
+    ["the query", { kind: "query-key", param: "key", credential: "key" }],
+    ["the address alone", undefined],
+  ] as const)(
+    "sends no credential in %s over plain HTTP, wherever a link leads",
+    async (_, auth) => {
+      const base = vi.fn(async () => new Response("ok"));
+      const endpoints = { main: { url: "https://api.test/?k=${key}", cadenceSec: 60 } };
+      const feed = catalogFeed({
+        ...(auth ? { auth } : {}),
+        endpoints,
+        credentials: { key: { title: "Key" } },
+      });
+      const send = makeAuthorizedFetch(feed, base as never, { "xx-test-events.key": "s3cret" });
+      await expect(send("http://api.test/next")).rejects.toThrow(/over HTTPS only/);
+      expect(base).not.toHaveBeenCalled();
+      await send("https://api.test/next");
+      expect(base).toHaveBeenCalledOnce();
+      // A feed without one is asked wherever its publisher answers.
+      await makeAuthorizedFetch(catalogFeed(), base as never, {})("http://api.test/");
+      expect(base).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("mtls routes through the egress guard, rejecting a redirect to the metadata IP", async () => {
     undiciFetchMock.mockReset();
     undiciFetchMock.mockResolvedValue(
@@ -331,7 +356,7 @@ describe("makeAuthorizedFetch", () => {
       pemEnv,
     );
     // Public IP literal so the guard's DNS check resolves it locally, no network.
-    await expect(authed("http://93.184.216.34/")).rejects.toThrow(/internal\/private/);
+    await expect(authed("https://93.184.216.34/")).rejects.toThrow(/internal\/private/);
   });
 
   it("throws when a required static secret is missing", () => {

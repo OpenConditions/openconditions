@@ -390,13 +390,43 @@ function urlIssues(feed: FeedDefinition): string[] {
 }
 
 /**
+ * Where a feed would send a credential for anyone on the way to read: every address
+ * it is asked at, in a header or filled in, and those of its login.
+ */
+function confidentialityIssues(
+  feed: FeedDefinition,
+  groups: SharedCredentials["groups"],
+): string[] {
+  const secret = credentialRefs(feed).some(({ ref }) => {
+    const group = sharedGroup(ref);
+    return group === undefined || !isSettingsGroup(groups[group] ?? {});
+  });
+  const { auth } = feed;
+  const login = [
+    ...(auth && "tokenUrl" in auth ? [{ label: "auth tokenUrl", url: auth.tokenUrl }] : []),
+    ...(auth && "authorizeUrl" in auth
+      ? [{ label: "auth authorizeUrl", url: auth.authorizeUrl }]
+      : []),
+  ];
+  const asked = Object.entries(feed.endpoints).flatMap(([role, { url, urls = [] }]) =>
+    (url === undefined ? urls : [url, ...urls]).map((url) => ({
+      label: `endpoint ${role} URL`,
+      url,
+    })),
+  );
+  return [...login, ...(secret ? asked : [])].flatMap(({ label, url }) =>
+    /^http:/i.test(url.trim()) ? [`${label} ${url} would send a credential unencrypted`] : [],
+  );
+}
+
+/**
  * The catalogue as a whole, checked: unique ids across every domain; products,
  * formats, endpoint roles and decoders the domain declares; every credential
  * ref declared and every declared field used, a shared group serving at least
  * two feeds (one when every field has a default: a group of settings), no two
  * declared fields read from one env var (or its `_FILE`);
  * known licences, `NOASSERTION` with terms; no attribution placeholder but
- * `{year}`; public static URLs; no enabled feed asking its publisher in a way
+ * `{year}`; public static URLs; HTTPS wherever a credential is sent; no enabled feed asking its publisher in a way
  * the publisher forbids (`providerMethodIssues`); the domain's
  * `$schema` and its own feed checks (`lintFeed`); no future `disabled.since`; the
  * feeds of one OAuth2 grant agreeing on how it is obtained; and catalogue parents with a usable
@@ -464,6 +494,7 @@ export function lintCatalog(
         ...rightsIssues(feed),
         ...attributionIssues(feed),
         ...urlIssues(feed),
+        ...confidentialityIssues(feed, credentials.groups),
         ...(feed.disabled ? [] : providerMethodIssues(feed, credentials.groups)),
         ...(domain.lintFeed?.(feed) ?? []),
       ];

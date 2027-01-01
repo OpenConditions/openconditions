@@ -619,8 +619,43 @@ describe("lintCatalog", () => {
     });
     expect(messages([file([fires, own])], shared)).toEqual([]);
     expect(
-      messages([file([def({ auth: { ...auth, tokenUrl: "http://10.0.0.1/token" } })])], shared),
-    ).toEqual([expect.stringMatching(/auth tokenUrl http:\/\/10\.0\.0\.1\/token is not public/)]);
+      messages([file([def({ auth: { ...auth, tokenUrl: "https://10.0.0.1/token" } })])], shared),
+    ).toEqual([expect.stringMatching(/auth tokenUrl https:\/\/10\.0\.0\.1\/token is not public/)]);
+    for (const name of ["tokenUrl", "authorizeUrl"]) {
+      const url = "http://login.example/x";
+      expect(messages([file([def({ auth: { ...auth, [name]: url } })])], shared)).toEqual([
+        `auth ${name} ${url} would send a credential unencrypted`,
+      ]);
+    }
+  });
+
+  test("a credential is sent over HTTPS alone, in a header or filled into an address", () => {
+    const credentials = { key: { title: "Key" } };
+    const homepage = "https://op.example";
+    const main = (url: string, over = {}) =>
+      messages([
+        file([
+          def({ homepage, endpoints: { main: { url, cadenceSec: 60, ...over } }, credentials }),
+        ]),
+      ]);
+    const unencrypted = (url: string) => [
+      `endpoint main URL ${url} would send a credential unencrypted`,
+    ];
+    const filled = "http://api.example/${key}/feed";
+    expect(main(filled)).toEqual(unencrypted(filled));
+    expect(main("https://api.example/${key}/feed")).toEqual([]);
+    const auth = { kind: "header-key" as const, header: "X-Key", credential: "key" };
+    const keyed = (url: string) =>
+      messages([
+        file([def({ homepage, endpoints: { main: { url, cadenceSec: 60 } }, credentials, auth })]),
+      ]);
+    expect(keyed("http://api.example/feed")).toEqual(unencrypted("http://api.example/feed"));
+    expect(keyed("https://api.example/feed")).toEqual([]);
+    const open = def({
+      homepage,
+      endpoints: { main: { url: "http://api.example/feed", cadenceSec: 60 } },
+    });
+    expect(messages([file([open])])).toEqual([]);
   });
 
   test("static URLs must be public and $schema must name the domain schema", () => {

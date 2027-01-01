@@ -9,6 +9,7 @@ import {
   oauthGrantKey,
 } from "./catalog/credentials.js";
 import type { CatalogFeed, FeedEndpoint } from "./catalog/types.js";
+import { assertConfidential } from "./confidential.js";
 import { type DispatchGate, guardedFetch, guardOptionsFromEnv } from "./egress.js";
 import { endpointFetch } from "./endpoint-budget.js";
 import { abortable } from "./fetch-transport.js";
@@ -129,6 +130,7 @@ function oauthClientCredentialsFetch(
       client_secret: credentials.need(auth.clientSecret),
     });
     if (auth.scope) body.set("scope", auth.scope);
+    assertConfidential("OAuth client", auth.tokenUrl);
     const res = await baseFetch(auth.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -247,10 +249,15 @@ function oauthGrantFetch(
  * `dispatch` gate its requests pass, which `baseFetch` does not carry for it.
  */
 export function makeAuthorizedFetch(...args: Parameters<typeof authorizedFetch>): typeof fetch {
+  const [feed] = args;
   const send = authorizedFetch(...args);
+  // In a header, or filled into the address itself.
+  const secret = feedCredentialNames(feed).some(({ setting }) => !setting);
   // Before the authorization: a request the publisher forbids asks for no token either.
   return async (input, init) => {
-    assertProviderMethod(input instanceof Request ? input.url : String(input), init);
+    const url = input instanceof Request ? input.url : String(input);
+    assertProviderMethod(url, init);
+    if (secret) assertConfidential(`feed ${feed.id}`, url);
     return send(input, init);
   };
 }

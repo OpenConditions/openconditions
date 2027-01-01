@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { boundedJson } from "./bounded-body.js";
 import type { CatalogFeed } from "./catalog/types.js";
+import { assertConfidential } from "./confidential.js";
 
 /** The auth of a feed that reads an account's OAuth2 grant. */
 export type AuthorizationCodeAuth = Extract<
@@ -84,6 +85,7 @@ async function tokenRequest(
 ): Promise<TokenOutcome> {
   let res: Response;
   try {
+    assertConfidential("OAuth grant", grant.auth.tokenUrl);
     res = await grant.fetch(grant.auth.tokenUrl, {
       method: "POST",
       headers: {
