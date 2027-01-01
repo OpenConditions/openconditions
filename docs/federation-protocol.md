@@ -206,6 +206,7 @@ Every answer, refusals included, carries `history` with the `epoch` of the publi
 - The same epoch changes nothing.
 - A later `startedAt` under another epoch means that the publisher goes on from a new or an older database. Discard everything you received from it, in one transaction with remembering the new history: records, events, bases and positions, under grants that ended too. The publisher can no longer tell you what was erased of it. Then ask for your grants again and read each source from the beginning.
 - An earlier or equal `startedAt` under another epoch comes from an installation that was replaced and still runs under the same name and key. Refuse the answer and change nothing.
+- A `startedAt` more than a minute ahead of your own clock comes from a publisher whose clock was wrong when its history began. Refuse the answer and change nothing, or its successor would look like the earlier one.
 
 Each grant also carries an `epoch`, the one of its source. It names the history its positions and versions belong to. Send it with every request about the grant.
 

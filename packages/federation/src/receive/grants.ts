@@ -275,11 +275,16 @@ export async function hideUntilRead(tx: Tx, refs: readonly number[], reason: str
 /** An answer of an installation that another one of the same instance has replaced. */
 export class ReplacedInstallation extends Error {}
 
+/** How far ahead of this clock a history may have begun: as far as two clocks may differ, and some. */
+const HISTORY_SKEW_MS = 60_000;
+
 /**
  * Takes an answer's history for the peer's, unless one that began later was
  * seen before: a restored instance and the one it was restored from go by one
  * name and sign with one key, and the earlier one's answers would undo the
  * later one's. Every answer is held to it before anything else of it is read.
+ * One that says it begins in the future is refused: taken over, it would shut
+ * out whatever replaces it until then.
  *
  * A later history voids all that was received under the one before, open
  * grants and ended ones, in the transaction that takes it: nobody can tell any
@@ -295,6 +300,11 @@ export async function takeHistory(
   const [seen] = await sql<{ epoch: string }[]>`
     SELECT epoch::text AS epoch FROM conditions.peer_history WHERE peer_instance_id = ${origin}`;
   if (seen?.epoch === epoch) return false;
+  if (Date.parse(startedAt) > Date.parse(now) + HISTORY_SKEW_MS) {
+    throw new Error(
+      `${origin} answers from a history that begins ${startedAt}, which is not yet: its clock was ahead when it began`,
+    );
+  }
   return sql.begin(async (tx) => {
     await lockPeer(tx, origin);
     const [known] = await tx<{ epoch: string; started_at: Date }[]>`

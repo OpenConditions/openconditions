@@ -104,6 +104,8 @@ export interface Instance {
   sql: postgres.Sql;
   /** What the database takes the time to be, for what may be seen at all; null for no time at all. */
   setClock: (at: string | null) => Promise<void>;
+  /** When its history began. */
+  since: string;
 }
 
 export async function startInstance(
@@ -123,7 +125,7 @@ export async function startInstance(
     });
     await ensureJournalEpoch(db.sql, { now: clock.now });
     await db.sql`UPDATE conditions.federation_journal SET started_at = ${clock.now}`;
-    return { id, db, sql: db.sql, setClock: await trustedClock(db.sql) };
+    return { id, db, sql: db.sql, setClock: await trustedClock(db.sql), since: clock.now };
   } catch (error) {
     await db.close();
     throw error;
@@ -170,9 +172,11 @@ const WRITTEN = [
 ];
 
 /** Empties an instance between tests. The tables are small: deleting costs a fraction of truncating. */
-export async function clear({ sql }: Instance): Promise<void> {
+export async function clear({ sql, since }: Instance): Promise<void> {
   await sql.begin(async (tx) => {
     for (const table of WRITTEN) await tx.unsafe(`DELETE FROM conditions.${table}`);
+    // A test that began another history did so later than the next one starts.
+    await tx`UPDATE conditions.federation_journal SET started_at = ${since}`;
   });
 }
 

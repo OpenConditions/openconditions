@@ -1,7 +1,7 @@
 import { sealRecord } from "@openconditions/model";
 import { publishSources, syncSources, tombstoneRecords } from "@openconditions/storage";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Selection } from "../contract/index.js";
+import { ChecksAnswer, type Selection } from "../contract/index.js";
 import { ensureJournalEpoch } from "../journal.js";
 import { readOutbox } from "../outbox.js";
 import { readProducts } from "../publish/index.js";
@@ -11,6 +11,8 @@ import {
   reclaimReceived,
   reconcileGrants,
   switchAuthority,
+  takeChecks,
+  takeHistory,
 } from "../receive/index.js";
 import {
   A,
@@ -253,6 +255,39 @@ describe("a source its publisher hands to another", () => {
 });
 
 describe("what a peer says", () => {
+  it("is not taken of a history that has not begun, which would shut out the next one", async () => {
+    const told = (epoch: string, startedAt: string) =>
+      takeHistory(b.sql, A, { epoch, startedAt }, clock.now);
+    const later = (sec: number) => new Date(Date.parse(clock.now) + sec * 1000).toISOString();
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+    await expect(told(first, later(61))).rejects.toThrow(/its clock was ahead/);
+    expect(await count(b, "peer_history")).toBe(0);
+    await told(first, later(59));
+    clock.advance(120);
+    await told(second, clock.now);
+    expect(
+      await b.sql`SELECT epoch FROM conditions.peer_history WHERE peer_instance_id = ${A}`,
+    ).toEqual([{ epoch: second }]);
+  });
+
+  it("is understood when it gives a reason this build does not know", async () => {
+    await exchange.ask([HISTORY]);
+    await exchange.round();
+    const held = await exchange.grant(EVENTS);
+    const { answer } = await exchange.check();
+    const [result] = answer.results;
+    // The end counts, and is as a denial: hidden, its history kept and asked about further on.
+    const ended = ChecksAnswer.parse({
+      ...answer,
+      results: [{ ...result, status: "ended", reason: "moved_elsewhere" }],
+    });
+    await takeChecks(exchange.receiver, [held], ended);
+    expect(await exchange.grants(true)).toMatchObject([
+      { state: "closed", reason: "moved_elsewhere" },
+    ]);
+    expect(await count(b, "peer_event")).toBe(1);
+  });
+
   it("is refused of a record under another source's id, sealed or not", async () => {
     await exchange.ask([CLOSURES]);
     const { held, request, answer } = await exchange.fetchPage(EVENTS);
