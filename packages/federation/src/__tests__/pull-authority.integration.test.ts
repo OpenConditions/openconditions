@@ -27,6 +27,7 @@ import {
   EVENTS,
   Exchange,
   expected,
+  FIRST_VERSION,
   FLOW,
   type Instance,
   PARKING,
@@ -243,7 +244,7 @@ describe("ordered events", () => {
       {
         reason: "retention",
         after: { version: 0, ordinal: 0 },
-        through: { version: 2, ordinal: 2147483647 },
+        through: { version: FIRST_VERSION + 1, ordinal: 2147483647 },
       },
     ]);
     expect(await count(b, "peer_event_gap", "reason = 'retention'")).toBe(1);
@@ -790,6 +791,7 @@ describe("the choice of origin", () => {
 
   it("passes on nothing it was given", async () => {
     await publishCatalogue(b);
+    await b.sql`DELETE FROM conditions.source_publication`;
     await poll(a, EVENTS, clock.now, { situations: [closure("a1", clock.now)] });
     await exchange.ask([CLOSURES]);
     await exchange.walk(EVENTS);

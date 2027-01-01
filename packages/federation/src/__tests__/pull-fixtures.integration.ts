@@ -163,6 +163,9 @@ const source = (id: string, over: Rec = {}) => ({
   ...over,
 });
 
+/** The version the first poll of a source takes here. */
+export const FIRST_VERSION = 98;
+
 /** Makes an instance's catalogue the sources a test publishes. */
 export async function publishCatalogue(
   { sql }: Instance,
@@ -171,6 +174,11 @@ export async function publishCatalogue(
 ) {
   await syncSources(sql, [EVENTS, FLOW, PARKING].map((id) => source(id, over[id])) as never);
   await syncEventPublication(sql, classes);
+  // A few polls on, the versions of a source go from two digits to three.
+  await sql`
+    INSERT INTO conditions.source_publication (source_id, version, events_since)
+    SELECT s.id, ${FIRST_VERSION - 1}, ${sql.json(Object.fromEntries(classes.map((cls) => [cls, 1])))}
+      FROM conditions.source s ON CONFLICT DO NOTHING`;
 }
 
 /** One accepted poll of a source, committed as the ingest commits it: its records, then its status. */

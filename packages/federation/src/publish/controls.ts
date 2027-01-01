@@ -133,11 +133,11 @@ export async function readControls(
         created_at: Date;
       }[]
     >`
-      SELECT version::text AS version, ordinal, record_class, record_id, before, created_at
-        FROM conditions.federation_outbox
-       WHERE source_id = ${grant.source_id} AND tombstone_reason = 'rights_revoked'
-         AND (version, ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
-       ORDER BY version, ordinal LIMIT ${limit + 1}`;
+      SELECT o.version::text AS version, o.ordinal, o.record_class, o.record_id, o.before, o.created_at
+        FROM conditions.federation_outbox o
+       WHERE o.source_id = ${grant.source_id} AND o.tombstone_reason = 'rights_revoked'
+         AND (o.version, o.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
+       ORDER BY o.version, o.ordinal LIMIT ${limit + 1}`;
     const page = rows.slice(0, limit);
     const controls: Control[] = [];
     for (const row of page) {

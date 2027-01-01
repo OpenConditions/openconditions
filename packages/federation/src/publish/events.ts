@@ -92,10 +92,10 @@ async function knownGaps(
     });
   }
   const [old] = await tx<{ version: string; ordinal: number }[]>`
-    SELECT version::text AS version, ordinal FROM conditions.federation_outbox
-     WHERE source_id = ${source.id} AND version IS NOT NULL AND created_at < ${floor}
-       AND (version, ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
-     ORDER BY version DESC, ordinal DESC LIMIT 1`;
+    SELECT o.version::text AS version, o.ordinal FROM conditions.federation_outbox o
+     WHERE o.source_id = ${source.id} AND o.created_at < ${floor}
+       AND (o.version, o.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
+     ORDER BY o.version DESC, o.ordinal DESC LIMIT 1`;
   if (old !== undefined) {
     gaps.push({
       reason: "window",
@@ -146,13 +146,13 @@ export async function readEvents(
     const classes = eventClassesOf(grant.selection);
     const gaps = classes.length === 0 ? [] : await knownGaps(tx, source, classes, after, floor);
     const rows = await tx<EventRow[]>`
-      SELECT seq::text AS seq, version::text AS version, ordinal, operation, record_class, record_id,
-             revision, tombstone_reason, before, after, created_at
-        FROM conditions.federation_outbox
-       WHERE source_id = ${source.id} AND created_at >= ${floor}
-         AND tombstone_reason IS DISTINCT FROM 'rights_revoked'
-         AND (version, ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
-       ORDER BY version, ordinal LIMIT ${budget.examined}`;
+      SELECT o.seq::text AS seq, o.version::text AS version, o.ordinal, o.operation, o.record_class,
+             o.record_id, o.revision, o.tombstone_reason, o.before, o.after, o.created_at
+        FROM conditions.federation_outbox o
+       WHERE o.source_id = ${source.id} AND o.created_at >= ${floor}
+         AND o.tombstone_reason IS DISTINCT FROM 'rights_revoked'
+         AND (o.version, o.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
+       ORDER BY o.version, o.ordinal LIMIT ${budget.examined}`;
     const events: PeerEvent[] = [];
     let bytes = 0;
     let through: EventPosition =

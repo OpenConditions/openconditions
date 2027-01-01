@@ -229,7 +229,7 @@ export async function pruneRollups(
     const kept = rolledUp(opts.registry, period).map((p) => p.property);
     const series = await sql.unsafe<{ series_id: string }[]>(
       `WITH RECURSIVE s AS (
-         (SELECT series_id FROM conditions.${table} ORDER BY series_id LIMIT 1)
+         (SELECT r.series_id FROM conditions.${table} r ORDER BY r.series_id LIMIT 1)
          UNION ALL
          SELECT (SELECT r.series_id FROM conditions.${table} r
                   WHERE r.series_id > s.series_id ORDER BY r.series_id LIMIT 1)

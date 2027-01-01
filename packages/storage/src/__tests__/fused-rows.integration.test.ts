@@ -211,10 +211,10 @@ describe("a refresh that finds nothing new", () => {
   test("writes no fused row again, however much later it runs", async () => {
     const canonical = await canonicalId();
     const timestamps = () => sql<{ series_id: string; updated_at: Date }[]>`
-      SELECT series_id::text AS series_id, updated_at FROM conditions.observation_latest
-       WHERE source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
-         AND feature_id = ${canonical}
-       ORDER BY series_id`;
+      SELECT l.series_id::text AS series_id, l.updated_at FROM conditions.observation_latest l
+       WHERE l.source_id IN (${FUSED_SOURCE_ID}, ${FUSED_PUBLIC_SOURCE_ID})
+         AND l.feature_id = ${canonical}
+       ORDER BY l.series_id`;
     const before = await timestamps();
     expect(before.length).toBeGreaterThan(0);
     for (const now of [LATER, "2026-09-22T12:10:00.000Z"]) {

@@ -452,12 +452,13 @@ export async function rekeyCrowdSeries(
       retention_days: number | null;
     }[]
   >`
-    SELECT series_id::text AS series_id, feature_id, component_key, since_at, effective_from::text AS effective,
-           conditions.observation_record(template, reading) AS record, retention_days
-      FROM conditions.observation_latest
-     WHERE source_id = 'crowd'
-       AND feature_id = ANY(${[...affected]}::text[])
-     ORDER BY effective_from DESC, series_id`;
+    SELECT l.series_id::text AS series_id, l.feature_id, l.component_key, l.since_at,
+           l.effective_from::text AS effective,
+           conditions.observation_record(l.template, l.reading) AS record, l.retention_days
+      FROM conditions.observation_latest l
+     WHERE l.source_id = 'crowd'
+       AND l.feature_id = ANY(${[...affected]}::text[])
+     ORDER BY l.effective_from DESC, l.series_id`;
   if (series.length === 0) return out;
   type Series = (typeof series)[number];
   const destination = (s: Series) => {
