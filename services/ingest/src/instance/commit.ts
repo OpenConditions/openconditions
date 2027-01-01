@@ -8,6 +8,7 @@ import {
   syncSourcesIn,
 } from "@openconditions/storage";
 import type postgres from "postgres";
+import { changedOnlyPacing, executionDigest } from "../acquisition/execution.js";
 import { movedApprovals, movedPolicies } from "../acquisition/plan.js";
 import {
   type Approval,
@@ -244,12 +245,23 @@ export async function commitPrepared(
       next.policies,
     );
     await writeApprovals(tx, approvals);
-    const previous = new Map(prepared.before?.catalog.feeds.map((feed) => [feed.id, feed.outputs]));
+    const previous = new Map(prepared.before?.catalog.feeds.map((feed) => [feed.id, feed]));
     let removing = false;
     for (const [id, approval] of approvals) {
       const feed = selection.reviewable.get(id)?.feed;
-      if (approval.review === null || !feed?.outputs) continue;
-      const had = stored.approvals.get(id)?.review ? previous.get(id) : undefined;
+      if (approval.review === null || !feed) continue;
+      const prior = previous.get(id);
+      if (!approval.blocked && prior && changedOnlyPacing(prior, feed)) {
+        // Move only the immediately preceding claim, including a spent or expired one.
+        // Neither the attempt nor its original measurement time changes on approval.
+        await tx`UPDATE conditions.storage_qualification
+          SET execution=${approval.execution},generation=${approval.generation}
+          WHERE source_id=${id} AND epoch=${approval.epoch}
+            AND role=${approval.delegated ? "heavy" : "primary"}
+            AND execution=${executionDigest(prior)} AND generation=${approval.generation - 1}`;
+      }
+      if (!feed.outputs) continue;
+      const had = stored.approvals.get(id)?.review ? prior?.outputs : undefined;
       if (had?.every((output) => feed.outputs?.includes(output))) continue;
       if (await queueRemoval(tx, feed)) removing = true;
     }

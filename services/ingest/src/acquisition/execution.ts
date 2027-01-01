@@ -162,6 +162,13 @@ function digestsOf(feed: CatalogFeed): Digests {
 
 export const executionDigest = (feed: CatalogFeed): string => digestsOf(feed).execution;
 
+/** A new dispatch rate fences earlier work without changing the reader or its inputs and outputs. */
+export function changedOnlyPacing(before: CatalogFeed, after: CatalogFeed): boolean {
+  const was = digestsOf(before);
+  const next = digestsOf(after);
+  return was.execution !== next.execution && was.reading === next.reading;
+}
+
 /**
  * What of it says which requests are made, as whom and for what, whoever reads
  * the answers: where it is unchanged, what was fetched before still stands.

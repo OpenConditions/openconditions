@@ -3,6 +3,7 @@ import type { CatalogFeed } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import {
   answerKeys,
+  changedOnlyPacing,
   executionDigest,
   requestDigest,
   scheduleKey,
@@ -343,11 +344,13 @@ export function feedCost(
     !!measured?.qualification;
   const prior = measured?.qualification;
   const approval = ctx.approvals?.get(feed.id);
+  // A rate edit moves the existing claim forward exactly one generation at commit.
+  const paced = prior && now && changedOnlyPacing(now, feed) ? now : undefined;
   const trial =
     prior &&
-    prior.execution === executionDigest(feed) &&
+    prior.execution === executionDigest(paced ?? feed) &&
     (!approval ||
-      (approval.generation === prior.generation &&
+      (approval.generation === prior.generation + (paced ? 1 : 0) &&
         approval.epoch === prior.epoch &&
         prior.role === (approval.delegated ? "heavy" : "primary")))
       ? prior

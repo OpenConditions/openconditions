@@ -56,6 +56,34 @@ const measured = (over: Partial<InstanceMeasured> = {}): InstanceMeasured => ({
 const whole = flowFeed();
 
 describe("what a feed takes to run", () => {
+  it("keeps a spent trial across a pacing edit only for the same reader and owner", () => {
+    const feed = flowFeed();
+    const paced = withSettings(feed, { ...DEFAULT_SETTINGS, options: { perMinute: 10 } });
+    const prior: FeedMeasured = {
+      ...MEASURED,
+      qualification: {
+        execution: executionDigest(feed),
+        schedule: scheduleKey(feed),
+        role: "primary",
+        generation: 1,
+        epoch: 0,
+        state: "failed",
+      },
+    };
+    const decision = { epoch: 0, generation: 2, delegated: false };
+    const preview = (next = paced, approval = decision) =>
+      feedCost(next, feed, prior, ROWS, {
+        ...ctx(),
+        approvals: new Map([[feed.id, approval]]),
+      }).qualification;
+    expect(preview()).toBe("failed");
+    expect(preview(readBy(paced, "replacement"))).toBe("required");
+    expect(preview({ ...paced, outputs: ["speeds"] })).toBe("required");
+    expect(preview(paced, { ...decision, delegated: true })).toBe("required");
+    expect(preview(paced, { ...decision, epoch: 1 })).toBe("required");
+    expect(preview(paced, { ...decision, generation: 3 })).toBe("required");
+  });
+
   it("plans a bounded large trial for the national IRVE files before receiving any bytes", () => {
     const feed = repoFeed("fr-irve-charging");
     const clean = measured({ feeds: new Map() });

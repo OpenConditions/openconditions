@@ -3,45 +3,47 @@ import { gzipSync } from "node:zlib";
 import type { IngestRole } from "@openconditions/core/server";
 import { createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
-import {
-  ensureObservationPartitions,
-  retentionClasses,
-  syncSources,
-} from "@openconditions/storage";
-import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
+import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
+import type { TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { readAs, readBy, scheduleKey } from "../acquisition/execution.js";
 import { type PermittedFeed, permitAcquisition } from "../acquisition/permit.js";
+import { readApprovals } from "../acquisition/stored.js";
 import { readPollCosts } from "../capacity/measured.js";
 import { recurringCosts } from "../capacity/recurring.js";
 import { qualifications } from "../capacity/telemetry.js";
 import { FeedJob, type FeedMemory } from "../feed-job.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
+import { readRoleView } from "../instance/view.js";
 import { type RunResult, runSource } from "../pipeline/run.js";
 import { approveFeed, testAuthority } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { type TestInstance, testInstance, WHO } from "./helpers/instance.js";
 import { testStorage } from "./helpers/storage.js";
 
 const feed = repoFeed("fr-irve-charging");
 const start = Date.now() - 23 * 3600_000;
 const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
 let db: TestDatabase;
+let instance: TestInstance;
 
 beforeEach(async () => {
-  db = await createTestDatabase();
+  instance = await testInstance();
+  db = instance.db;
   const { sql } = db;
-  await syncSources(sql, [feed]);
   await ensureObservationPartitions(sql, {
     now: new Date(start),
     classes: retentionClasses(productionRegistry()),
   });
-  await sql`INSERT INTO conditions.instance_state (revision,capacity) VALUES (1,'{"databaseBytes":100000000000}')
-    ON CONFLICT(id) DO UPDATE SET capacity=excluded.capacity`;
+  await sql`UPDATE conditions.instance_state SET capacity='{"databaseBytes":100000000000}'`;
 });
-afterEach(() => db.close());
+afterEach(() => instance.close());
 
 const qualification = async () => (await qualifications(db.sql, [feed.id])).get(feed.id);
+const installedFeed = async (role: IngestRole) =>
+  (await readRoleView(instance.ctx, role)).plan.bulk.find(({ id }) => id === feed.id)!;
+const pacing = { feeds: { [feed.id]: { approve: false as const, options: { perMinute: 10 } } } };
 
 function answer(role: string, national: boolean, now: string) {
   const part = role === "main" ? "static" : role === "tariffs" ? "tariffs" : "dynamic";
@@ -74,6 +76,7 @@ async function worker(
   options: {
     national?: boolean;
     failTariffs?: boolean;
+    installed?: boolean;
     memory?: FeedMemory;
     fetchState?: ReturnType<typeof createFetchState>;
   } = {},
@@ -84,7 +87,7 @@ async function worker(
   const fetchState = options.fetchState ?? createFetchState();
   let now = at(0);
   let result: RunResult | undefined;
-  await approveFeed(sql, src, role);
+  if (!options.installed) await approveFeed(sql, src, role);
   const job = new FeedJob(
     src,
     {
@@ -177,6 +180,84 @@ it.each([900, 1800])(
   },
   60_000,
 );
+
+it.each(["primary", "heavy"] as const)(
+  "keeps the %s measurement through a rate reduction and the next status and daily 304s",
+  async (role) => {
+    expect(await instance.apply({ feeds: { [feed.id]: { role } } })).toMatchObject({
+      outcome: "committed",
+    });
+    const original = await installedFeed(role);
+    const first = await worker(original, role, { installed: true });
+    expect(await first.tick(0)).toMatchObject({ outcome: "changed" });
+    const prior = (await readApprovals(db.sql)).get(feed.id)!;
+    const cold = (await qualification())!.sample!;
+    const claim = () =>
+      db.sql`SELECT attempt_id,measured_at,sample FROM conditions.storage_qualification
+        WHERE source_id=${feed.id}`;
+    const before = await claim();
+    const expected = await instance.operations.preview(pacing);
+    expect(expected.blockers).toEqual([]);
+    expect(expected.capacity?.feeds).toMatchObject([
+      { id: feed.id, qualification: "qualified", recoveryBytes: { expected: cold.coldBytes } },
+    ]);
+    expect(await instance.operations.apply({ ...WHO, change: pacing, expected })).toMatchObject({
+      outcome: "committed",
+    });
+    const after = (await readApprovals(db.sql)).get(feed.id)!;
+    expect(after).toMatchObject({
+      review: prior.review,
+      epoch: prior.epoch,
+      generation: prior.generation + 1,
+    });
+    expect(after.execution).not.toBe(prior.execution);
+    expect(await claim()).toEqual(before);
+    expect(await qualification()).toMatchObject({
+      execution: after.execution,
+      generation: after.generation,
+      state: "qualified",
+      role,
+    });
+    expect(await first.tick(600)).toMatchObject({ refused: { reason: "outdated" } });
+    const limited = await installedFeed(role);
+    first.job.adopt(limited);
+    expect(await first.tick(600)).toMatchObject({ outcome: "validated_unchanged" });
+    expect(first.calls).toEqual(["main", "status", "tariffs", 'status "status"']);
+    expect(first.states.at(-1)).toBe("qualified");
+
+    const restarted = await worker(await installedFeed(role), role, {
+      installed: true,
+      memory: first.job.retire("restart"),
+      fetchState: first.fetchState,
+    });
+    expect(await restarted.tick(86_400)).toMatchObject({ outcome: "validated_unchanged" });
+    expect(restarted.calls).toEqual(['main "main"', 'status "status"', 'tariffs "tariffs"']);
+    expect(await qualification()).toMatchObject({
+      state: "qualified",
+      sample: { coldBytes: cold.coldBytes, outputs: cold.outputs },
+    });
+  },
+  60_000,
+);
+
+it("keeps an unsuccessful trial spent through a rate reduction and restart", async () => {
+  await instance.approve(feed.id);
+  const first = await worker(await installedFeed("primary"), "primary", {
+    installed: true,
+    failTariffs: true,
+  });
+  expect(await first.tick(0)).toMatchObject({ outcome: "held" });
+  first.job.retire("restart");
+  expect(await qualification()).toMatchObject({ state: "failed" });
+  expect((await instance.operations.preview(pacing)).capacity?.feeds).toMatchObject([
+    { qualification: "failed" },
+  ]);
+  expect(await instance.apply(pacing)).toMatchObject({ outcome: "committed" });
+  const next = await worker(await installedFeed("primary"), "primary", { installed: true });
+  expect(await next.tick(86_400)).toMatchObject({ outcome: "held", held: { qualification: true } });
+  expect(next.calls).toEqual([]);
+  expect(await qualification()).toMatchObject({ state: "failed", generation: 2 });
+}, 60_000);
 
 it("claims a new reader trial and measures a complete re-decode of unchanged held answers", async () => {
   const primary = await worker(feed, "primary");
