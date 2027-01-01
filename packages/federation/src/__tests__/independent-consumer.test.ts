@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type Json, ProtocolError, Subscriber, selectionName } from "./independent-consumer.js";
+import convergence from "./vectors/convergence.json" with { type: "json" };
 
 /**
  * Whether the document and the vectors are enough to build a subscriber: one
@@ -47,10 +48,10 @@ function asks(subscriber: Subscriber, request: Json): Json {
 }
 
 /** Follows the conversation up to a step, and returns the subscriber before its answer. */
-function follow(upTo: number, check = false): Subscriber {
+function follow(upTo: number, check = false, nextWalk?: () => string | undefined): Subscriber {
   let walk = "";
   const { subscriber: self, publisher, selections, steps } = vector;
-  const subscriber = new Subscriber(self, publisher, selections, () => walk);
+  const subscriber = new Subscriber(self, publisher, selections, () => nextWalk?.() ?? walk);
   for (const [i, step] of steps.entries()) {
     walk = step.request?.["walk"] ?? "";
     if (i === upTo) return subscriber;
@@ -68,6 +69,162 @@ function follow(upTo: number, check = false): Subscriber {
 
 it("follows a source through all that happens to it, by the document alone", () => {
   follow(Number.POSITIVE_INFINITY, true);
+});
+
+it("keeps the publisher's gaps and the newer push through erasure, refusal and repair", () => {
+  const start = vector.steps.findIndex((s) => s.name === convergence.after);
+  expect(start).toBeGreaterThan(0);
+  let walk: string | undefined;
+  const subscriber = follow(start + 1, false, () => walk);
+  const grant = subscriber.grants.get(selectionName(vector.selections[0]!))!;
+  for (const step of convergence.steps) {
+    if (step.request) {
+      walk = step.request.walk;
+      expect(asks(subscriber, step.request), step.name).toEqual(step.request);
+      if (step.beforeAnswer) subscriber.pushed(step.beforeAnswer, step.at);
+      subscriber.take(step.request, step.answer, step.at);
+    } else {
+      subscriber.pushed(step.pushed, step.at);
+      subscriber.pushed(step.pushed, step.at);
+      expect(subscriber.askForErasures("nl-ndw-events")["after"]).toBeUndefined();
+    }
+    expect(
+      subscriber
+        .holds(step.at)
+        .map((r) => r.says)
+        .sort(),
+      step.name,
+    ).toEqual(step.headlines);
+    expect(grant.baseVersion, step.name).toBe(step.baseVersion);
+    expect(subscriber.happenings(), step.name).toHaveLength(step.events);
+    expect(subscriber.happenings(step.at), step.name).toHaveLength(
+      step.baseVersion === null ? 0 : step.events,
+    );
+    if (step.pushed)
+      expect(subscriber.happenings().some(([, id]) => id.endsWith(":erased"))).toBe(false);
+    expect(grant.gaps, step.name).toHaveLength(step.gaps);
+    if (step.gaps) {
+      expect(grant.gaps).toEqual(convergence.steps[1]!.answer!.gaps);
+      expect(subscriber.askForEvents("nl-ndw-events")["after"]).toEqual({
+        version: 99,
+        ordinal: 2147483647,
+      });
+    }
+  }
+});
+
+it("discards a walk even when only the last page withheld a record", () => {
+  const index = vector.steps.findIndex((s) => /last page, and shows/.test(s.name));
+  const subscriber = follow(index);
+  const { request, answer, at } = vector.steps[index]!;
+  const last = structuredClone(answer!);
+  const interval = last["intervals"][0];
+  last["withheld"] = [{ class: interval.class, at: interval.items.pop().at }];
+  asks(subscriber, request!);
+  subscriber.take(request!, last, at);
+  expect(subscriber.holds(at)).toEqual([]);
+  const restart = subscriber.page(last["source"]);
+  expect(restart["page"]).toBe(1);
+  expect(restart["base"]).toBeUndefined();
+  expect(restart["next"]).toBeUndefined();
+});
+
+it("keeps the readings and sites when a situations-only subscription resets", () => {
+  const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
+  const subscriber = follow(index);
+  const { at } = vector.steps[index]!;
+  const before = subscriber.holds(at).filter((r) => r.source === "nl-ndw-flow");
+  expect(before).toHaveLength(3);
+  subscriber.pushed(
+    { orderedItems: [], gap: { reason: "restricted", reset: true, classes: ["situation"] } },
+    at,
+  );
+  expect(subscriber.holds(at)).toEqual(before);
+  expect(subscriber.happenings(at)).toEqual([]);
+  expect(subscriber.happenings()).toHaveLength(7);
+});
+
+it("hides only the pending source, cancels its walk and ignores the late answer", () => {
+  const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
+  const subscriber = follow(index);
+  const { request, answer, at } = vector.steps[index]!;
+  const source = answer!["source"];
+  asks(subscriber, request!);
+  const pending = structuredClone(vector.steps[index - 1]!.answer!);
+  pending["results"][0] = {
+    grant: request!["grant"],
+    status: "pending",
+    reason: "rebuilding",
+    controls: false,
+    events: false,
+  };
+  subscriber.take(subscriber.check(), pending, at);
+  subscriber.take(request!, answer!, at);
+  expect(subscriber.holds(at).map((r) => r.source)).toEqual([
+    "nl-ndw-flow",
+    "nl-ndw-flow",
+    "nl-ndw-flow",
+  ]);
+  expect(subscriber.happenings(at)).toEqual([]);
+  expect(subscriber.happenings()).toHaveLength(7);
+  expect(subscriber.page(source)).toMatchObject({ page: 1 });
+  expect(subscriber.page(source)["base"]).toBeUndefined();
+});
+
+it.each(["item", "end", "unstated", "renewal"])(
+  "does not let an older changes page affect a newer pushed body (%s)",
+  (kind) => {
+    const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
+    const subscriber = follow(index);
+    const { request, answer, at } = vector.steps[index]!;
+    const page = structuredClone(answer!);
+    const interval = page["intervals"][0];
+    const item = interval.items.shift();
+    if (kind === "item") interval.items.unshift(item);
+    if (kind === "end") interval.ends.push(item.at);
+    if (kind === "renewal") interval.renewals.push({ expiresAt: at, at: [item.at] });
+    asks(subscriber, request!);
+    subscriber.pushed(
+      {
+        orderedItems: [
+          {
+            operation: "update",
+            sourceId: page["source"],
+            sourceEpoch: page["epoch"],
+            recordClass: interval.class,
+            position: item.at,
+            version: page["version"] + 1,
+            recordId: item.record.id,
+            record: { ...item.record, headline: [{ lang: "en", text: "newer" }] },
+          },
+        ],
+      },
+      at,
+    );
+    const latest = () => subscriber.holds(at).find((row) => row.id === item.record.id)?.says;
+    expect(latest()).toBe("newer");
+    subscriber.take(request!, page, at);
+    expect(latest()).toBe("newer");
+  },
+);
+
+it("does not revive an erased position whose first body arrives after the push", () => {
+  const index = vector.steps.findIndex((s) => /takes a pushed record early/.test(s.name));
+  const subscriber = follow(index);
+  const { pushed, at } = vector.steps[index]!;
+  const incoming = pushed!["orderedItems"][1];
+  const erase = {
+    operation: "erase",
+    version: incoming.version + 1,
+    recordClass: incoming.recordClass,
+    sourceId: incoming.sourceId,
+    sourceEpoch: incoming.sourceEpoch,
+    position: incoming.position,
+  };
+  subscriber.pushed({ orderedItems: [erase] }, at);
+  subscriber.pushed(pushed!, at);
+  expect(subscriber.holds(at).some((r) => r.id === incoming.recordId)).toBe(false);
+  expect(subscriber.page(incoming.sourceId)["base"]).toBeUndefined();
 });
 
 it("retains a shorter limit from a check that crossed a walk", () => {

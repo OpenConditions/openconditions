@@ -22,12 +22,14 @@ interface Vectors {
 const read = async (name: string) =>
   JSON.parse(await readFile(new URL(`./vectors/${name}.json`, import.meta.url), "utf8"));
 const vectors = (await read("pull")) as Vectors;
-const exchange = (await read("exchange")) as {
+interface Conversation {
   protocolVersion: string;
   steps: { name: string; request?: Message; answer?: Message }[];
-};
+}
+const exchange = (await read("exchange")) as Conversation;
+const convergence = (await read("convergence")) as Conversation;
 /** Every message of the connected conversation, which are the accepted ones. */
-const accepted = exchange.steps.flatMap(({ name, request, answer }) =>
+const accepted = [...exchange.steps, ...convergence.steps].flatMap(({ name, request, answer }) =>
   [request, answer].flatMap((message) => (message === undefined ? [] : [{ name, message }])),
 );
 
@@ -45,6 +47,7 @@ describe("the pull contract's vectors", () => {
   it("are of the version this build speaks, and cover every message", () => {
     expect(vectors.protocolVersion).toBe(PROTOCOL_VERSION);
     expect(exchange.protocolVersion).toBe(PROTOCOL_VERSION);
+    expect(convergence.protocolVersion).toBe(PROTOCOL_VERSION);
     const covered = new Set(accepted.map(({ message }) => message.type));
     expect([...covered].sort()).toEqual(Object.keys(CONTRACT_MESSAGES).sort());
   });

@@ -64,6 +64,7 @@ interface Grant {
   evidence?: Limits | null;
   pushed?: number;
   events: { at: At; place: string; operation: string; id: string; record?: Json }[];
+  gaps: Json[];
   eventsTo?: At;
   controlsTo?: At;
 }
@@ -77,6 +78,8 @@ const key = (cls: string, at: number) => `${cls} ${at}`;
 const ms = (instant: string) => Date.parse(instant);
 const later = (a: At, b: At) =>
   a.version > b.version || (a.version === b.version && a.ordinal > b.ordinal);
+const same = (a?: At | null, b?: At | null) =>
+  a?.version === b?.version && a?.ordinal === b?.ordinal;
 
 /** Sorts the keys of every object. */
 const sorted = (value: any): any =>
@@ -118,6 +121,8 @@ export class Subscriber {
   history: { epoch: string; startedAt: string } | undefined;
   /** IDs that were erased, which are never taken again. */
   readonly #erased = new Set<string>();
+  /** Positions stay erased through a full read, even when the ID was unknown. */
+  readonly #erasedPlaces = new Set<string>();
 
   constructor(
     readonly self: string,
@@ -240,7 +245,7 @@ export class Subscriber {
         this.#granted(answer, now);
         return;
       case "ChecksAnswer":
-        this.#checked(answer, now);
+        this.#checked(request, answer, now);
         return;
       case "CurrentPage":
         this.#read(request, answer, now);
@@ -276,6 +281,7 @@ export class Subscriber {
     g.state = "ended";
     g.reason = reason;
     g.events = [];
+    g.gaps = [];
     g.ended.clear();
     delete g.eventsTo;
     if (reason !== "withdrawn") delete g.controlsTo;
@@ -321,6 +327,7 @@ export class Subscriber {
           missing: [],
           ended: new Map(),
           events: [],
+          gaps: [],
         });
         continue;
       }
@@ -355,7 +362,8 @@ export class Subscriber {
   #standing(g: Grant, status: string, reason: string): void {
     if (status === "ended") this.#end(g, reason);
     else if (status === "stale" && reason === "epoch") this.#discard(g, "epoch");
-    else if (status === "stale") this.#void(g);
+    else if (g.state === "ended") return;
+    else if (status === "stale" || status === "pending") this.#void(g);
     else if (status === "invalid") {
       delete g.base;
       delete g.walk;
@@ -363,7 +371,7 @@ export class Subscriber {
     }
   }
 
-  #checked(answer: Json, now: string): void {
+  #checked(request: Json, answer: Json, now: string): void {
     for (const result of answer["results"] as Json[]) {
       const g = this.#byId(result["grant"]);
       if (g === undefined) continue;
@@ -376,9 +384,11 @@ export class Subscriber {
         this.#hear(g, result["evidence"], false);
         continue;
       }
-      if (result["base"] !== undefined) {
+      const asked = request["checks"].find((item: Json) => item["grant"] === g.grant);
+      if (g.baseVersion === null || g.base !== asked.base) continue;
+      if (result["base"] !== undefined && result["version"] > g.baseVersion) {
         g.base = result["base"];
-        g.baseVersion = result["version"] ?? g.baseVersion;
+        g.baseVersion = result["version"];
       }
       this.#hear(g, result["evidence"], true);
     }
@@ -453,7 +463,15 @@ export class Subscriber {
       .map((p: Json) => key(p["class"], p["at"]))
       .filter((place) => asked.has(place));
     must(asked.size === 0 || answered.length > 0, "nothing said of what was asked for");
+    // Not even a final page can certify a stretch with a missing record.
+    if (page["withheld"]?.length) {
+      this.#void(g);
+      return;
+    }
 
+    const leave = (place: string) => {
+      if ((g.records.get(place)?.version ?? 0) <= version) g.records.delete(place);
+    };
     const gone =
       walk.gone !== undefined && walk.gone.version === version
         ? walk.gone.places
@@ -462,9 +480,7 @@ export class Subscriber {
     for (const body of page["bodies"] ?? []) {
       if (asked.has(key(body.class, body.at))) this.#store(g, body.class, body);
     }
-    for (const place of [...(page["gone"] ?? []), ...(page["withheld"] ?? [])]) {
-      g.records.delete(key(place.class, place.at));
-    }
+    for (const place of page["gone"] ?? []) leave(key(place.class, place.at));
     g.missing = g.missing.filter((p) => !answered.includes(key(p.class, p.at)));
 
     for (const interval of intervals) {
@@ -476,27 +492,30 @@ export class Subscriber {
         return of === interval.class && inside(Number(at)) && !stated.has(Number(at));
       });
       if (interval.mode === "whole") {
-        for (const [place, { version: since }] of held) {
-          if (since <= version) g.records.delete(place);
-        }
+        for (const [place] of held) leave(place);
         g.missing = g.missing.filter((p) => p.class !== interval.class || !inside(p.at));
         continue;
       }
-      for (const at of interval.ends ?? []) g.records.delete(key(interval.class, at));
+      for (const at of interval.ends ?? []) {
+        leave(key(interval.class, at));
+        stated.add(at);
+      }
+      g.missing = g.missing.filter((p) => p.class !== interval.class || !stated.has(p.at));
       const renewed = new Set<string>();
       for (const { expiresAt, at: places } of interval.renewals ?? []) {
         for (const at of places) {
           const place = key(interval.class, at);
           const record = g.records.get(place);
           renewed.add(place);
-          if (record) record.deadline = expiresAt === null ? null : ms(expiresAt);
+          if (record && record.version <= version)
+            record.deadline = expiresAt === null ? null : ms(expiresAt);
           else if (!gone.has(place) && !g.missing.some((p) => key(p.class, p.at) === place)) {
             g.missing.push({ class: interval.class, at });
           }
         }
       }
       for (const [place, { version: since }] of held) {
-        if (since > (walk.baseVersion ?? 0) && !renewed.has(place)) g.records.delete(place);
+        if (since > (walk.baseVersion ?? 0) && !renewed.has(place)) leave(place);
       }
     }
     if (done === undefined) {
@@ -526,8 +545,13 @@ export class Subscriber {
   #store(g: Grant, cls: string, item: Json): void {
     const place = key(cls, item["at"]);
     const record = item["record"] as Json;
-    if (this.#erased.has(record["id"]) || (g.ended.get(place) ?? -1) >= item["version"]) return;
     this.#belongs(record["id"], cls, g);
+    if (
+      this.#suppressed(g, place, record["id"], record) ||
+      (g.ended.get(place) ?? -1) >= item["version"] ||
+      (g.records.get(place)?.version ?? -1) > item["version"]
+    )
+      return;
     g.records.set(place, {
       version: item["version"],
       record: kept(record),
@@ -545,8 +569,15 @@ export class Subscriber {
     if (g === undefined || g.state === "ended" || g.until <= ms(now)) return;
     must(page["source"] === g.selection["source"], "another source");
     const after = (request["after"] ?? null) as At | null;
-    must(JSON.stringify(page["after"]) === JSON.stringify(after), "goes on from another event");
+    if (
+      request["generation"] !== g.generation ||
+      request["epoch"] !== g.epoch ||
+      !same(after, g.eventsTo)
+    )
+      return;
+    must(same(page["after"], after), "goes on from another event");
     let last = after ?? { version: 0, ordinal: 0 };
+    must(!later(last, page["through"]), "event cursor went backwards");
     for (const event of page["events"] as Json[]) {
       must(later(event["at"], last) && !later(event["at"], page["through"]), "events in disorder");
       last = event["at"];
@@ -555,14 +586,28 @@ export class Subscriber {
       must(event["record"] === undefined || event["record"].id === event["id"], "another record");
     }
     for (const event of page["events"] as Json[]) {
-      if (this.#erased.has(event["id"])) continue;
+      const place = key(event["class"], event["position"]);
+      if (this.#suppressed(g, place, event["id"], event["record"])) continue;
+      if (g.events.some((held) => same(held.at, event["at"]))) continue;
       g.events.push({
         at: event["at"],
-        place: key(event["class"], event["position"]),
+        place,
         operation: event["operation"],
         id: event["id"],
         ...(event["record"] === undefined ? {} : { record: kept(event["record"]) }),
       });
+    }
+    for (const gap of page["gaps"]) {
+      if (
+        !g.gaps.some(
+          (old) =>
+            old["reason"] === gap.reason &&
+            old["class"] === gap.class &&
+            same(old["after"], gap.after),
+        )
+      ) {
+        g.gaps.push(structuredClone(gap));
+      }
     }
     g.eventsTo = page["through"];
   }
@@ -570,21 +615,73 @@ export class Subscriber {
   #erase(request: Json, page: Json): void {
     const asked = this.#byId(request["grant"]);
     if (asked === undefined) return;
-    for (const control of page["controls"] as Json[]) {
-      const place = key(control["class"], control["position"]);
-      for (const g of this.grants.values()) {
-        if (g.selection["source"] !== asked.selection["source"] || g.epoch !== asked.epoch)
-          continue;
-        const id = g.records.get(place)?.record["id"];
-        if (id !== undefined) this.#erased.add(id);
-        for (const event of g.events) if (event.place === place) this.#erased.add(event.id);
-        g.records.delete(place);
-        g.events = g.events.filter((event) => event.place !== place);
-        g.missing = g.missing.filter((p) => key(p.class, p.at) !== place);
-        g.ended.set(place, control["at"].version);
+    if (asked.epoch !== request["epoch"] || !same(asked.controlsTo, request["after"])) return;
+    for (const control of page["controls"] as Json[])
+      this.#eraseAt(asked, control["class"], control["position"]);
+    asked.controlsTo = page["through"];
+  }
+
+  #position(g: Grant, place: string) {
+    return JSON.stringify([g.selection["source"], g.epoch, place]);
+  }
+
+  #suppressed(g: Grant, place: string, id: string, record?: Json) {
+    if (this.#erasedPlaces.has(this.#position(g, place)) && !this.#erased.has(id)) {
+      this.#erased.add(id);
+      this.#purge();
+    }
+    return this.#mentionsErased(id, record);
+  }
+
+  #mentionsErased(id: string, record?: Json) {
+    const subject = record?.["subject"];
+    const names = [
+      id,
+      subject?.featureId,
+      subject?.situationId,
+      subject?.id,
+      ...(record?.["provenance"]?.derivedFrom?.records ?? []).map((r: Json) => r["id"]),
+      ...(record?.["relations"] ?? []).map((r: Json) => r["ref"]?.id),
+    ];
+    return names.some((name) => this.#erased.has(name));
+  }
+
+  /** Both channels erase the same position. Only a control page advances controlsTo. */
+  #eraseAt(source: Grant, cls: string, at: number) {
+    const place = key(cls, at);
+    const position = this.#position(source, place);
+    if (this.#erasedPlaces.has(position)) return;
+    this.#erasedPlaces.add(position);
+    const affected = [...this.grants.values()].filter((g) => this.#position(g, place) === position);
+    const ids = new Set<string>();
+    for (const g of affected) {
+      const id = g.records.get(place)?.record["id"];
+      if (id !== undefined) ids.add(id);
+      for (const event of g.events) if (event.place === place) ids.add(event.id);
+      g.missing = g.missing.filter((p) => key(p.class, p.at) !== place);
+    }
+    for (const id of ids) this.#erased.add(id);
+    if (!ids.size && cls !== "observation") {
+      for (const g of affected) {
+        if (g.state !== "ended") this.#void(g);
+        const kept = g.events.filter(
+          ({ record }) =>
+            !record?.["subject"] && !record?.["relations"] && !record?.["provenance"]?.derivedFrom,
+        );
+        if (kept.length !== g.events.length) delete g.eventsTo;
+        g.events = kept;
       }
     }
-    asked.controlsTo = page["through"];
+    this.#purge();
+  }
+
+  #purge() {
+    for (const g of this.grants.values()) {
+      for (const [where, { record }] of g.records) {
+        if (this.#mentionsErased(record["id"], record)) g.records.delete(where);
+      }
+      g.events = g.events.filter((e) => !this.#mentionsErased(e.id, e.record));
+    }
   }
 
   /** What a push brings: early word, under a grant held, of nothing that has ended. */
@@ -594,17 +691,25 @@ export class Subscriber {
         const { recordClass: cls, position, version, operation, recordId, record } = entry as any;
         if (g.selection["source"] !== entry["sourceId"] || g.epoch !== entry["sourceEpoch"])
           continue;
-        if (g.state !== "current" || g.until <= ms(now)) continue;
-        if (g.selection["coverage"][cls] === undefined || version <= (g.baseVersion ?? 0)) continue;
+        if (operation === "erase") {
+          this.#eraseAt(g, cls, position);
+          break;
+        }
+        if (g.state === "ended" || g.until <= ms(now)) continue;
+        if (
+          g.selection["coverage"][cls] === undefined ||
+          version <= Math.max(g.baseVersion ?? 0, g.walk?.startVersion ?? 0)
+        )
+          continue;
         const place = key(cls, position);
         const held = g.records.get(place);
-        if (held !== undefined && held.version >= version) continue;
         if (operation === "exit" || operation === "delete" || !this.#covers(g, record)) {
           const through = operation === "exit" ? version - 1 : version;
           if (operation === "exit") g.pushed = Math.max(version, g.pushed ?? 0);
           g.ended.set(place, Math.max(through, g.ended.get(place) ?? 0));
-          g.records.delete(place);
+          if (held && held.version <= through) g.records.delete(place);
         } else {
+          if (g.state !== "current" || (held && held.version >= version)) continue;
           must(record.id === recordId, "another record than it names");
           this.#store(g, cls, { at: position, version, record });
           if (g.records.get(place)?.version === version)
@@ -613,7 +718,11 @@ export class Subscriber {
       }
     }
     if (page["gap"]?.reset === true) {
-      for (const g of this.grants.values()) if (g.state !== "ended") this.#void(g);
+      const classes: string[] = page["gap"].classes ?? ["situation", "feature", "offer"];
+      for (const g of this.grants.values()) {
+        if (g.state !== "ended" && classes.some((cls) => g.selection["coverage"][cls]))
+          this.#void(g);
+      }
     }
   }
 
@@ -663,8 +772,10 @@ export class Subscriber {
     return shown.sort((x, y) => (x.id < y.id ? -1 : 1));
   }
 
-  happenings(): [string, string][] {
+  /** The stored history, or just what is visible at a given instant. */
+  happenings(now?: string): [string, string][] {
     return [...this.grants.values()]
+      .filter((g) => now === undefined || (g.state === "current" && g.until > ms(now)))
       .flatMap((g) => g.events)
       .sort((x, y) => (later(x.at, y.at) ? 1 : -1))
       .map(({ operation, id }) => [operation, id]);
