@@ -555,6 +555,7 @@ describe("who may administer", () => {
     const body = {
       change,
       expected: { revision: preview.revision, digest: preview.digest },
+      uncertainCost: true,
       ...who,
     };
     for (const [method, path, sent] of [
