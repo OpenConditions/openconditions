@@ -5,6 +5,7 @@ import {
   binder,
   hasOnlySourceFilter,
   type RecordFilters,
+  readUse,
   recordFilterClauses,
 } from "./record-filters.js";
 
@@ -67,7 +68,7 @@ async function offerPage(
       ? "o.source_id, o.id"
       : "o.id";
   const rows = await db.execute<{ id: string; record: Rec }[]>(
-    `SELECT o.id, o.record FROM ${received ? receivedRelation.offer("$1") : "conditions.offer"} o
+    `SELECT o.id, o.record FROM ${received ? receivedRelation.offer("$1", readUse(q.scope)) : "conditions.offer"} o
       WHERE ${clauses.join(" AND ")}
       ORDER BY ${order}
       LIMIT ${p(q.limit + 1)}`,

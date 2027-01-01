@@ -15,7 +15,7 @@ import {
 } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { receivedRelation } from "./received.js";
-import { binder, type Scope, scopeClauses } from "./record-filters.js";
+import { binder, readUse, type Scope, scopeClauses } from "./record-filters.js";
 import { withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;
@@ -235,7 +235,7 @@ export async function latestOfFeatures(
   rows.push(
     ...(await db.execute<ReadingRow[]>(
       `SELECT l.feature_id, l.component_key, l.qualifier_key, l.source_id, NULL AS fused_sources, l.record
-         FROM ${receivedRelation.observation("$1")} l
+         FROM ${receivedRelation.observation("$1", readUse(q.scope))} l
         WHERE ${["l.feature_id = ANY($2::text[])", ...scopeClauses("l", q.scope)].join(" AND ")}
         ORDER BY l.property, l.component_key NULLS FIRST, l.qualifier_key, l.source_id, l.feature_id`,
       receivedParams,
@@ -369,7 +369,7 @@ export async function offersOfFeatures(
   );
   rows.push(
     ...(await db.execute<{ subject_id: string; record: Rec }[]>(
-      `SELECT o.subject_id, o.record FROM ${receivedRelation.offer("$1")} o
+      `SELECT o.subject_id, o.record FROM ${receivedRelation.offer("$1", readUse(q.scope))} o
         WHERE ${[
           "o.subject_id = ANY($2::text[])",
           "o.record #>> '{subject,class}' = 'feature'",

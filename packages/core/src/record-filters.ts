@@ -1,4 +1,4 @@
-import { noneWithheld, type RecordExit, recordMayTake, type SourceExit } from "./source-exits.js";
+import { type GrantedUse, grantedUse, noneWithheld, recordMayTake } from "./source-exits.js";
 
 /**
  * Who a read is for: anyone, or the instance's operator alone, whose
@@ -8,11 +8,13 @@ import { noneWithheld, type RecordExit, recordMayTake, type SourceExit } from ".
 export type Scope = "public" | "operator";
 
 /** What a read of a source's own records is to that source. */
-export const readExit = (scope: Scope): RecordExit => (scope === "operator" ? "read" : "share");
+export const readExit = (scope: Scope) => (scope === "operator" ? "read" : "share");
+
+/** What a grant has to be for to have its records read in `scope`. */
+export const readUse = (scope: Scope): GrantedUse => grantedUse(readExit(scope));
 
 /** What a read of a product sources were worked into is to each of them. */
-export const derivedExit = (scope: Scope): SourceExit =>
-  scope === "operator" ? "derive" : "share_derived";
+export const derivedExit = (scope: Scope) => (scope === "operator" ? "derive" : "share_derived");
 
 /** Filters every record collection takes, on a class table's promoted kernel columns. */
 export interface RecordFilters {

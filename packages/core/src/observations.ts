@@ -11,8 +11,8 @@ import { CROWD_SOURCE_ID, currentReadingClauses, readingColumns } from "./live-r
 import { recordFromHistory } from "./observation-codec.js";
 import type { QueryRunner } from "./query-runner.js";
 import { pageOverBoth, receivedRelation } from "./received.js";
-import { binder, inBox, type Scope, scopeClauses } from "./record-filters.js";
-import { noneWithheld } from "./source-exits.js";
+import { binder, derivedExit, inBox, readUse, type Scope, scopeClauses } from "./record-filters.js";
+import { grantedUse, noneWithheld, receivedMayDerive } from "./source-exits.js";
 import { validWhilePolled, withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;
@@ -208,7 +208,7 @@ async function receivedReadingPage(
   if (confident) clauses.push(confident);
   if (q.cursor !== undefined) clauses.push(`l.ref > ${p(q.cursor)}::bigint`);
   const rows = await db.execute<{ ref: string; record: Rec }[]>(
-    `SELECT l.ref::text AS ref, l.record FROM ${receivedRelation.observation("$1")} l
+    `SELECT l.ref::text AS ref, l.record FROM ${receivedRelation.observation("$1", readUse(q.scope))} l
       WHERE ${clauses.join(" AND ")}
       ORDER BY l.ref LIMIT ${p(q.limit + 1)}`,
     params,
@@ -346,15 +346,21 @@ const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
  * The current numeric readings of one property in `bbox`, counted, summed
  * and maximised per cell of `cellDeg` degrees: a world of fire pixels as a
  * few thousand cells instead of hundreds of thousands of readings. A reading
- * falls in the cell of its geometry's point on surface. The scope's sources
- * and `admits` decide what is counted, as they would decide what is served.
+ * falls in the cell of its geometry's point on surface. A cell is a product of
+ * the readings in it: a source that may not be worked into what the scope reads
+ * has none counted, and a reading a peer sent is held to what it states of its
+ * own rights besides. `admits` decides on top, as it would on what is served.
+ * What a peer sent is credited by the provenance it came with.
  */
 export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
   const params: unknown[] = [(q.at ?? new Date()).toISOString()];
   const p = binder(params);
   const cell = `${p(q.cellDeg)}::float8`;
+  const product = derivedExit(q.scope);
+  const derivable = noneWithheld("l.source_id", product);
   const clauses = [
     ...currentReadingClauses("l", "$1", q.scope),
+    derivable,
     `l.source_id <> ALL(${p([...FUSED_SOURCE_IDS])}::text[])`,
     `l.property = ${p(q.property)}`,
     "l.value_num IS NOT NULL",
@@ -366,6 +372,8 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
   if (confident) clauses.push(confident);
   const received = [
     ...scopeClauses("l", q.scope),
+    derivable,
+    receivedMayDerive("(l.template -> 'provenance')", product),
     `l.property = ${p(q.property)}`,
     "l.value_num IS NOT NULL",
     `l.effective_from >= ${p(q.since.toISOString())}::timestamptz`,
@@ -391,15 +399,20 @@ export async function readGrid(db: QueryRunner, q: GridQuery): Promise<Grid> {
               'attribution', l.template #> '{provenance,attribution}',
               'upstream', COALESCE(l.template #> '{provenance,upstream}', '[]'::jsonb)
             ) AS provenance,
-            count(*)::int AS n, sum(l.value_num)::float8 AS sum, max(l.value_num)::float8 AS max
-       FROM (SELECT l.geom, l.source_id, l.contributor_receipt_id, l.template, l.value_num
+            l.received, count(*)::int AS n, sum(l.value_num)::float8 AS sum,
+            max(l.value_num)::float8 AS max
+       FROM (SELECT l.geom, l.source_id, l.contributor_receipt_id, l.template, l.value_num,
+                    false AS received
                FROM conditions.observation_latest l WHERE ${clauses.join(" AND ")}
              UNION ALL
-             SELECT l.geom, l.source_id, NULL, l.template, l.value_num
-               FROM ${receivedRelation.observation("$1")} l WHERE ${received.join(" AND ")}) l
+             SELECT l.geom, l.source_id, NULL, l.template, l.value_num, true
+               FROM ${receivedRelation.observation("$1", grantedUse(product))} l WHERE ${received.join(" AND ")}) l
        CROSS JOIN LATERAL (SELECT ST_PointOnSurface(l.geom) AS g) pt
-      GROUP BY 1, 2, 3, 4, 5)
-      SELECT grouped.*, receipts.contributors FROM grouped
+      GROUP BY 1, 2, 3, 4, 5, 6)
+      SELECT grouped.*, CASE WHEN grouped.received THEN NULLIF(conditions.flow_credit(
+               grouped.source_id, grouped.provenance -> 'attribution', grouped.provenance -> 'upstream'),
+               '[]'::jsonb) ELSE receipts.contributors END AS contributors
+        FROM grouped
         LEFT JOIN conditions.contributor_receipt receipts
           ON receipts.id = grouped.contributor_receipt_id AND receipts.version = ${CONTRIBUTOR_RECEIPT_VERSION}`,
     params,
@@ -543,6 +556,8 @@ export type SeriesRead =
   | { status: "none" }
   | { status: "ambiguous"; sources: string[] }
   | { status: "no_rollup"; property: string }
+  /** The cursor is not one a page of this series at this resolution was given out with. */
+  | { status: "no_such_page" }
   /** A series kept as its reading in effect only (a lane's, or one a peer sends): it has no range to read. */
   | { status: "no_history"; property: string };
 
@@ -587,7 +602,7 @@ export async function readSeries(
   if (candidates.length === 0) {
     // A peer's reading is kept as the one in effect only: it is no history to read here.
     const [received] = await db.execute<{ one: number }[]>(
-      `SELECT 1 AS one FROM ${receivedRelation.observation("$1")} l
+      `SELECT 1 AS one FROM ${receivedRelation.observation("$1", readUse(selector.scope))} l
         WHERE l.subject_key = $2 AND l.property = $3 AND l.qualifier_key = $4
           AND ($5::text IS NULL OR l.source_id = $5)
           AND ${scopeClauses("l", selector.scope).join(" AND ")} LIMIT 1`,
@@ -620,6 +635,9 @@ export async function readSeries(
     ...(q.resolution !== undefined ? { requested: q.resolution } : {}),
   });
   if (resolution === undefined) return { status: "no_rollup", property: entry.code };
+  if (q.cursor !== undefined && !isSeriesCursor(q.cursor, resolution)) {
+    return { status: "no_such_page" };
+  }
   const found: SeriesFound = {
     status: "found",
     series: {
@@ -757,8 +775,22 @@ export async function readSeries(
   return found;
 }
 
+/** An instant as a series page's cursor states it. */
+const isInstant = (value: string | undefined): boolean =>
+  value !== undefined &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+  Number.isFinite(Date.parse(value));
+
+/** Whether `cursor` can be one a page of a series at `resolution` was given out with. */
+function isSeriesCursor(cursor: string, resolution: SeriesResolution): boolean {
+  if (resolution !== "raw") return isInstant(cursor);
+  const [start, issued, ...more] = cursor.split("|");
+  return isInstant(start) && (issued === "-infinity" || isInstant(issued)) && more.length === 0;
+}
+
 /** An issue time as a cursor part: `-infinity` for a reading that is not a forecast. */
 function issuedOf(v: unknown): string {
-  if (v instanceof Date) return Number.isFinite(v.getTime()) ? v.toISOString() : "-infinity";
-  return String(v);
+  // The driver has no date for it: an invalid one, a number or the text, by how it parses.
+  const at = new Date(v as Date | string);
+  return Number.isFinite(at.getTime()) ? at.toISOString() : "-infinity";
 }
