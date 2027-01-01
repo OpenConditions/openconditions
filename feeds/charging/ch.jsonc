@@ -26,7 +26,7 @@
       "endpoints": {
         "main": {
           "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/locations?limit=1000",
-          "pagination": { "mode": "link" },
+          "pagination": { "mode": "link", "idPath": ["country_code", "party_id", "id"] },
           "cadenceSec": 10800,
         },
         "status": {
@@ -54,7 +54,7 @@
         },
         "tariffs": {
           "url": "https://api.emobility-prod.prometheon.bfe.admin.ch/ocpi/tariffs?limit=1000",
-          "pagination": { "mode": "link" },
+          "pagination": { "mode": "link", "idPath": ["country_code", "party_id", "id"] },
           "cadenceSec": 10800,
         },
       },

@@ -12,11 +12,12 @@ import type {
 } from "@openconditions/ingest-framework";
 import { feedWithheld, resolveAttribution, skippedRecords } from "@openconditions/ingest-framework";
 import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
-import { isDbTimeout, noteShrink, type WriteSummary } from "@openconditions/storage";
+import { isDbTimeout, type WriteSummary } from "@openconditions/storage";
 import { WorkSuperseded } from "../authority/permit.js";
 import { slotOf } from "../domains.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
+import { heldBack, isReviewed, wholeOf } from "./completeness.js";
 import { leftOutOf, narrowed } from "./narrow.js";
 import {
   attributionStamp,
@@ -32,75 +33,9 @@ import {
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
 import type { PollContext, RunResult } from "./run-types.js";
-import { getLastRowCount } from "./source-status.js";
 
-/**
- * Ratio (0-1) of an event feed's previous `source_status.last_row_count` that
- * its fresh count must exceed, or the write is skipped as a suspected
- * partial-failure wipe rather than applied, until consecutive complete polls
- * have kept stating the shrink for long enough (see the shrink tripwire below).
- * Default 0: conservative, only guards the unambiguous drop-to-zero case (a
- * fresh count of exactly 0 while the previous cycle had rows) — a feed whose
- * count merely shrinks while staying above zero is written as-is, since a
- * smaller-but-nonempty count is often a legitimate falling event count, not a
- * partial parse. Raise it (e.g. "0.1") via env to also guard partial drops.
- * A `""` value (Compose's `${VAR:-}` unset-injection) is treated as absent,
- * matching the repo's other env-tunable readers (see guardOptionsFromEnv).
- * Read fresh on every call (same per-call env-read path as
- * `guardOptionsFromEnv`), not cached at module load, so the env var takes
- * effect without a process restart.
- */
-function shrinkTripwireRatioFromEnv(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env["OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO"];
-  if (raw == null || raw === "") return 0;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-}
-
-interface Shrunk {
-  previous: number;
-  ratio: number;
-  /** Consecutive complete polls that stated the shrink, this one included. */
-  polls: number;
-}
-
-/**
- * The shrink tripwire: the previous count, the ratio and how many complete
- * polls in a row stated the shrink when a fresh count of a complete snapshot
- * does not exceed that share of the source's last published row count, else
- * undefined. A shrink the source's complete polls keep stating takes effect
- * ({@link noteShrink}): the poll that confirms it publishes.
- */
-async function shrinkTripped(poll: PollContext, fresh: number): Promise<Shrunk | undefined> {
-  const { sql } = poll.deps;
-  const sourceId = poll.src.id;
-  const now = poll.deps.now();
-  const ratio = shrinkTripwireRatioFromEnv();
-  const previous = await getLastRowCount(sql, sourceId);
-  if (previous == null || previous <= 0 || fresh > previous * ratio) return undefined;
-  const shrink = await poll.attempt.commit((tx) =>
-    noteShrink(tx, sourceId, "records", { stated: fresh, held: previous, now }),
-  );
-  if (!shrink.confirmed) return { previous, ratio, polls: shrink.polls };
-  coreLog.warn(
-    `[ingest] ${sourceId}: ${shrink.polls} complete polls since ${shrink.since} state ` +
-      `${fresh} of ${previous} records; publishing the shrink`,
-  );
-  return undefined;
-}
-
-/** Fails a poll the shrink tripwire stopped, keeping the last good publication. */
-function failShrunk(
-  poll: PollContext,
-  what: string,
-  unit: string,
-  fresh: number,
-  { previous, ratio, polls }: Shrunk,
-): Promise<RunResult> {
-  const error =
-    `${what} feed shrank from ${previous} to ${fresh} ${unit} ` +
-    `(tripwire ratio ${ratio}, ${polls} poll(s) in a row) — skipping the write to avoid a ` +
-    "suspected partial-failure wipe";
+/** Fails a poll whose whole snapshot is held back, keeping the last good publication. */
+function failHeldBack(poll: PollContext, error: string): Promise<RunResult> {
   coreLog.warn(`[ingest] ${poll.src.id}: ${error}`);
   return fail(poll, "error", error);
 }
@@ -164,6 +99,14 @@ async function bindChanged(poll: PollContext, summary: WriteSummary): Promise<vo
   }
 }
 
+/** What of its source a poll's decode holds whole, as its format's policy and its answers have it. */
+const wholeIn = (poll: PollContext, slot: SlotDescriptor, parse: DecodedRecords) =>
+  wholeOf(slot, parse, {
+    feed: poll.src,
+    incomplete: poll.incomplete,
+    statesComplete: poll.statesComplete,
+  });
+
 function publicationInput(poll: PollContext, skipped: SkipCounts) {
   return {
     ...skipsOf(skipped),
@@ -203,17 +146,7 @@ export function finishPoll(
     return finishFeaturePoll(poll, slot, parse, options.heldPayload, skipped);
   }
   return slot.kind === "measurements"
-    ? finishFlowPoll(
-        poll,
-        {
-          features: parse.features,
-          observations: parse.observations,
-          situations: parse.situations,
-          ...(parse.featuresComplete === true ? { featuresComplete: true } : {}),
-        },
-        slot,
-        skipped,
-      )
+    ? finishFlowPoll(poll, parse, slot, skipped)
     : finishEventPoll(poll, parse, slot, options.snapshotInspection, skipped);
 }
 
@@ -285,17 +218,16 @@ async function finishEventPoll(
   const polledAt = new Date(poll.attempt.at);
   const situations = resolved.map((draft) => stampAttribution(draft, src, polledAt));
 
-  const whole =
-    slotFacts(slot).completeness.absence !== "kept" && (parse.situationsComplete ?? true);
-  // Shrink tripwire: a complete snapshot withdraws every situation it does not
-  // hold, so a suspiciously shrunk fresh set is as dangerous as a parse error.
-  // An accounted snapshot needs no ratio heuristic: every input record has an
-  // explicit disposition, and the unlocatable check inside the publication
-  // transaction protects a still-published record.
-  const accounted = accounting !== undefined || poll.session?.accounted === true;
-  if (whole && !accounted && !inspection?.completeEmpty) {
-    const shrunk = await shrinkTripped(poll, situations.length);
-    if (shrunk) return failShrunk(poll, "event", "situations", situations.length, shrunk);
+  const whole = wholeIn(poll, slot, parse);
+  // A complete snapshot withdraws every situation it does not hold, so a suspicious
+  // one is as dangerous as a parse error. Checks that held every record against
+  // the publisher's own state leave nothing to suspect, and an accounted snapshot,
+  // whose every input record has an explicit disposition, no count: the unlocatable
+  // check inside the publication transaction protects a still-published record.
+  if (whole.situations && poll.session?.accounted !== true) {
+    const counted = accounting === undefined && inspection?.completeEmpty !== true;
+    const why = await heldBack(poll, slot, "situation", "event", situations, { counted });
+    if (why !== undefined) return failHeldBack(poll, why);
   }
 
   const rejected = dropped + parseRejected;
@@ -305,7 +237,8 @@ async function finishEventPoll(
     published = await publishSituations(deps.sql, src, {
       situations,
       ...(poll.window ? { window: poll.window, bulletin: parse.bulletin } : {}),
-      situationsComplete: whole,
+      whole: whole.situations,
+      ...(poll.warning ? { warning: poll.warning } : {}),
       sourcePublishedAt: parse.situationsPublishedAt,
       atomicCandidate: poll.atomicCandidate,
       clocks: parse.clocks,
@@ -376,7 +309,7 @@ const withoutDerived = (parse: FlowOutput): FlowOutput => ({
  */
 async function finishFlowPoll(
   poll: PollContext,
-  parse: FlowOutput,
+  decoded: DecodedRecords,
   slot: SlotDescriptor,
   skipped: SkipCounts,
 ): Promise<RunResult> {
@@ -385,6 +318,9 @@ async function finishFlowPoll(
   }
   const { completeness, update } = slotFacts(slot);
   const { src, deps } = poll;
+  const { features, observations, situations } = decoded;
+  const parse: FlowOutput = { features, observations, situations };
+  const whole = wholeIn(poll, slot, decoded);
   // Congestion and a level of service worked out from a speed are products of
   // the source's data: one whose data may not be worked into any has none.
   const derives = !feedWithheld(src).includes("derive");
@@ -433,9 +369,9 @@ async function finishFlowPoll(
     coreLog.warn(`[ingest] ${src.id}: ${error}`);
     return fail(poll, "error", error);
   }
-  if (output.featuresComplete) {
-    const shrunk = await shrinkTripped(poll, output.features.length);
-    if (shrunk) return failShrunk(poll, "flow", "features", output.features.length, shrunk);
+  if (whole.features) {
+    const why = await heldBack(poll, slot, "feature", "flow", output.features);
+    if (why !== undefined) return failHeldBack(poll, why);
   }
   const left = leftOutOf(src);
   const kept = narrowed(output, left);
@@ -451,10 +387,13 @@ async function finishFlowPoll(
   try {
     published = await publishFlows(deps.sql, src, {
       output: stamped,
-      situationsComplete: baselinesLoaded,
-      featuresComplete: output.featuresComplete === true,
-      restatesTransient: update.transient === "restated" && poll.statesComplete,
+      // The service derives them itself, from whatever readings the poll has.
+      situationsComplete: baselinesLoaded && poll.incomplete === undefined,
+      featuresComplete: whole.features,
+      restatesTransient:
+        update.transient === "restated" && poll.statesComplete && poll.incomplete === undefined,
       atomic: slot.atomicMeasurements === true,
+      ...(poll.warning ? { warning: poll.warning } : {}),
       ...(left?.history ? { keepsHistory: false } : {}),
       rejected: skippedRecords(skipped),
       ...publicationInput(poll, skipped),
@@ -507,12 +446,14 @@ async function finishFeaturePoll(
   const { src, deps } = poll;
   const { completeness } = slotFacts(slot);
   const byReview = completeness.absence === "qualified";
+  const reviewed = isReviewed(src, parse);
+  const whole = wholeIn(poll, slot, parse);
   // Withdrawing nothing is the operator's choice in the reviewed feed, and the decode's word.
   const nonWithdrawing =
     byReview &&
     parse.featuresComplete === false &&
     Object.values(src.endpoints).some(({ geofa }) => geofa?.nonWithdrawing === true);
-  if (byReview && parse.qualification !== "reviewed" && !nonWithdrawing)
+  if (byReview && !reviewed && !nonWithdrawing)
     return fail(poll, "failed", "publication qualification required");
   if (parse.qualification === "census" && poll.warning !== undefined) {
     return fail(
@@ -525,7 +466,7 @@ async function finishFeaturePoll(
     heldPayload &&
     parse.features.length === 0 &&
     parse.qualification !== "census" &&
-    !(byReview && parse.qualification === "reviewed") &&
+    !(byReview && reviewed) &&
     parse.featuresComplete !== true
   ) {
     // Records read and refused point at a changed field; none refused, at a
@@ -540,18 +481,16 @@ async function finishFeaturePoll(
     if (!poll.statesComplete || poll.warning)
       return fail(poll, "failed", "source-clock snapshot requires successful current roles");
   }
-  const shrunk =
-    parse.featuresComplete === false ||
-    (parse.featuresComplete === true && parse.features.length === 0)
-      ? undefined
-      : await shrinkTripped(poll, parse.features.length);
-  if (shrunk) return failShrunk(poll, "features", "features", parse.features.length, shrunk);
+  // One that says itself that there is nothing leaves nothing to suspect.
+  if (whole.features && !(parse.featuresComplete === true && parse.features.length === 0)) {
+    const why = await heldBack(poll, slot, "feature", "features", parse.features);
+    if (why !== undefined) return failHeldBack(poll, why);
+  }
 
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));
   const stamp = (drafts: readonly RecordDraft[]) => drafts.map((d) => stampOne(d));
   const output = {
     ...(parse.publication ? { publication: parse.publication } : {}),
-    featuresComplete: completeness.absence === "kept" ? false : parse.featuresComplete,
     features: stamp(parse.features),
     observations: stamp(parse.observations),
     offers: stamp(parse.offers),
@@ -566,9 +505,8 @@ async function finishFeaturePoll(
       ...(slot.claims ? { claims: slot.claims } : {}),
       rejected: (parse.rejected ?? 0) + skippedRecords(skipped),
       ...publicationInput(poll, skipped),
-      statesComplete: poll.statesComplete && parse.featuresComplete !== false,
+      whole,
       offersLeftOut: poll.offersLeftOut,
-      featuresComplete: output.featuresComplete,
       atomicCoherence: slot.coherent === true,
       atomicCandidate: poll.atomicCandidate,
       observationRevisions: parse.observationRevisions,

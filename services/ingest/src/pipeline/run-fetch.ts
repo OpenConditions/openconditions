@@ -64,6 +64,8 @@ interface FetchedRoles {
   /** Keeps what the poll fetched as the base of the next one, as read by `decodedBy` (`readerOf`). */
   acceptFetch: (decodedBy: string) => void;
   warning?: string;
+  /** Why the payloads the poll decodes may not hold every record there is. */
+  incomplete?: string;
   /** Whether the poll can end readings that it no longer reports. */
   statesComplete: boolean;
   /** A role the offers are read from holds no payload: the parse cannot state them. */
@@ -119,6 +121,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
   // A due role that failed while its latest payload is held: the poll goes on
   // with that payload, and the role stays due for the next tick.
   const warnings: string[] = [];
+  /** Why this poll's answers may not hold every record there is, by role; its status says so too. */
+  const incomplete: Record<string, string> = {};
+  const doubt = (role: string, why: string) => {
+    incomplete[role] = incomplete[role] === undefined ? why : `${incomplete[role]}; ${why}`;
+    coreLog.warn(
+      `[ingest] ${src.id}: ${role} may lack records, so nothing ends by being absent: ${why}`,
+      { feed: src.id, role },
+    );
+  };
   let statesComplete = true;
   let bulletin: readonly BulletinMessage[] | undefined;
   const polledAt = Date.parse(attemptAt);
@@ -161,7 +172,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
    * warnings each): every URL's latest answer is held, and one that fails is
    * stood in for by its held answer while that is no older than the
    * endpoint allows. Past that the URL contributes nothing, its records
-   * leave, and the others still publish as a complete set. Returns the
+   * leave, and the others still publish as a complete set. Of a URL that never
+   * answered since the service started nobody knows what it lists, so nothing
+   * ends until it does. Returns the
    * role's payloads with the stand-ins, or undefined for any other role.
    */
   const withHeldAnswers = async (
@@ -169,6 +182,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     buffers: readonly Buffer[],
     urls: readonly string[],
     failedUrls: readonly string[],
+    absentUrls: readonly string[] = [],
   ): Promise<{ buffers: Buffer[]; urls: string[] } | undefined> => {
     const endpoint = src.endpoints[role];
     if (
@@ -192,13 +206,15 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     const maxAge = endpoint.maxPayloadAgeSec;
     const out = { buffers: [...buffers], urls: [...urls] };
     let gone = 0;
+    let unheard = 0;
     for (const url of failedUrls) {
       const held = answers[url];
       if (held !== undefined && (maxAge === undefined || polledAt - held.at <= maxAge * 1000)) {
         out.buffers.push(await heldBuffer(held.body));
         out.urls.push(url);
       } else {
-        delete answers[url];
+        // One too old to stand in stays, as the sign that what it held may end.
+        if (held === undefined && !absentUrls.includes(url)) unheard++;
         gone++;
       }
     }
@@ -207,6 +223,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       warnings.push(`${role}: ${note}`);
       coreLog.warn(`[ingest] ${src.id}: ${role}: ${note}`, { feed: src.id, role });
     }
+    if (unheard > 0) doubt(role, `${unheard} of ${asked.size} URLs have not answered yet`);
     return out;
   };
 
@@ -324,7 +341,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         if (spec?.required !== false) throw err;
         // A missing price file has no bearing on availability. Some roles supply both.
         if (!spec.offers || spec.status) statesComplete = false;
-        warnings.push(`${role}: ${reason} (left out)`);
+        // What a role of states or offers lacks is known; any other may have placed or named a record.
+        if (!spec.offers && !spec.status) doubt(role, `${reason} (left out)`);
+        else warnings.push(`${role}: ${reason} (left out)`);
         coreLog.warn(`[ingest] ${src.id}: optional ${role} failed, left out: ${reason}`, {
           feed: src.id,
           role,
@@ -353,6 +372,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
           result.buffers,
           result.urls,
           result.failedUrls ?? [],
+          result.absentUrls,
         );
         if (merged !== undefined && result.status === "partial") {
           result = { ...result, ...merged };
@@ -366,11 +386,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       }
       if (result.status === "partial" && eachPartial) {
         const { failed: failedCount, total } = result.partitions;
-        warnings.push(`${role}: ${failedCount}/${total} items failed (left out)`);
-        coreLog.warn(
-          `[ingest] ${src.id}: ${role}: ${failedCount}/${total} items failed, left out`,
-          { feed: src.id, role },
-        );
+        doubt(role, `${failedCount}/${total} items failed (left out)`);
       }
       if (result.status === "partial" && !eachPartial && !completed && holdsPayload(role)) {
         const { failed: failedCount, total } = result.partitions;
@@ -446,6 +462,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       if (result.status === "fetched" || result.status === "partial") {
         fresh[role] = result.buffers;
         freshUrls[role] = result.urls;
+        if (result.incomplete !== undefined) doubt(role, result.incomplete);
         if (slot.facts?.payloadEvidence) {
           facts.payloadEvidence = { ...facts.payloadEvidence, [role]: evidenceOf(result.payloads) };
         }
@@ -537,11 +554,21 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         deps.roles.lastFetchedAt[role] = polledAt;
         delete deps.roles.failing[role];
       }
+      // What a fetch says of a role stands for its payloads until the next one.
+      for (const role of Object.keys(freshUrls).concat(fetched)) {
+        delete deps.roles.incomplete[role];
+      }
+      for (const [role, why] of Object.entries(incomplete)) {
+        if (fetched.includes(role)) deps.roles.incomplete[role] = why;
+      }
     }
-    if (renewed.size === 0 && warnings.length > 0) {
+    const byRole = (doubts: Record<string, string>) =>
+      Object.entries(doubts).map(([role, why]) => `${role}: ${why}`);
+    const trouble = [...warnings, ...byRole(incomplete)].join("; ");
+    if (renewed.size === 0 && trouble !== "") {
       // Every due role failed and its held payload stood in: nothing was
       // validated against the network, so the source's freshness stays as it was.
-      const error = warnings.join("; ");
+      const error = trouble;
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
         outcome: "failed",
@@ -556,7 +583,9 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       };
     }
 
-    statusState.sourceClockNetworkValidated = renewed.size > 0 && warnings.length === 0;
+    const doubts = byRole({ ...keptRoles?.incomplete, ...incomplete });
+    const warning = [...warnings, ...doubts].join("; ");
+    statusState.sourceClockNetworkValidated = renewed.size > 0 && trouble === "";
     if (fetched.length === 0 && !unread && !slot.sourceClock && !slot.reparseUnchanged) {
       await recordStatus({
         freshnessWindowSec: src.freshnessWindowSec,
@@ -564,7 +593,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
         attemptAt,
         networkValidated: true,
         durationMs: Date.now() - start,
-        ...(warnings.length > 0 ? { error: warnings.join("; ") } : {}),
+        ...(warning !== "" ? { error: warning } : {}),
       });
       return {
         status: "done",
@@ -575,8 +604,7 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
     const acceptFetch = (decodedBy: string) => {
       for (const accept of accepts) accept(decodedBy);
     };
-    if (warnings.length > 0 && slot.coherent)
-      throw new Error(`incomplete acquisition: ${warnings.join("; ")}`);
+    if (warning !== "" && slot.coherent) throw new Error(`incomplete acquisition: ${warning}`);
 
     return {
       status: "fetched",
@@ -584,7 +612,8 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       fresh,
       ...(keptRoles ? { keptRoles } : {}),
       acceptFetch,
-      ...(warnings.length > 0 ? { warning: warnings.join("; ") } : {}),
+      ...(warning !== "" ? { warning } : {}),
+      ...(doubts.length > 0 ? { incomplete: doubts.join("; ") } : {}),
       statesComplete,
       offersLeftOut,
       ...(bulletin !== undefined ? { bulletin } : {}),

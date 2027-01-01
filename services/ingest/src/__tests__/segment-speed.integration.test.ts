@@ -505,6 +505,8 @@ describe("declared LoS fusion (Verkehrslage)", () => {
       );
       const { summary } = await publishFlows(sql, source, {
         output: { features: [], situations: [], observations },
+        situationsComplete: true,
+        featuresComplete: false,
         model: writeModel({ instanceId: "test.local" }),
         now: at,
         durationMs: 1,

@@ -68,6 +68,11 @@ export type SnapshotAccounting = z.infer<typeof snapshotAccountingSchema>;
 export const snapshotInspectionSchema = z.strictObject({
   complete: z.boolean(),
   inputRecords: count.optional(),
+  /**
+   * Records it holds more than once while it counts them all: whether the
+   * publisher counts one twice or gave it in place of another nobody can tell.
+   */
+  repeated: z.int().positive().optional(),
   completeEmpty: z.boolean(),
 });
 
@@ -106,7 +111,10 @@ export const outputFactsSchema = z.strictObject({
       ),
     })
     .optional(),
-  /** Explicit publication authority; omitted fields leave the format's established one. */
+  /**
+   * What the answer holds whole, class by class, for the host to weigh under the
+   * format's absence policy.
+   */
   publication: z
     .strictObject({
       featuresComplete: z.boolean(),
@@ -129,11 +137,11 @@ export const outputFactsSchema = z.strictObject({
         .optional(),
     })
     .optional(),
-  /** Explicit false preserves absent features and display series until provider qualification. */
+  /** Whether the features are all there are; what silence means the absence policy says. */
   featuresComplete: z.boolean().optional(),
   /** Generation of a dated situation snapshot. Older answers may not reverse a withdrawal. */
   situationsPublishedAt: instantSchema.optional(),
-  /** False withholds absence-based withdrawal; omitted, the format's established complete publication. */
+  /** Whether the situations are all there are; what silence means the absence policy says. */
   situationsComplete: z.boolean().optional(),
   /**
    * The offers' role had no payload, and the components' `tariffRefs` are all

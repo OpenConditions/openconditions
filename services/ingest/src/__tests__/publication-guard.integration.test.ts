@@ -120,7 +120,7 @@ async function poll(source: string, minute: number) {
 }
 async function events(minute: number, situations: RecordDraft[]) {
   const [src, input] = await poll(EVENTS, minute);
-  const { summary } = await publishSituations(sql, src, { ...input, situations });
+  const { summary } = await publishSituations(sql, src, { ...input, whole: true, situations });
   expect(summary.rejected).toEqual([]);
 }
 async function flow(
@@ -130,6 +130,8 @@ async function flow(
   const [src, input] = await poll(FLOW, minute);
   const { summary } = await publishFlows(sql, src, {
     ...input,
+    situationsComplete: true,
+    featuresComplete: false,
     output: { situations: [], features: [], ...output },
   });
   expect(summary.rejected).toEqual([]);
@@ -143,6 +145,7 @@ async function sites(
   const [src, input] = await poll(PARKING, minute);
   const { summary } = await publishFeatures(sql, src, {
     ...input,
+    whole: { features: true, offers: true, states: false },
     ...over,
     output: { features: [], offers: [], observations: [], ...output },
   });

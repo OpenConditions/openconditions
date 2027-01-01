@@ -241,13 +241,26 @@ export interface CompletenessFacts {
    * What becomes of a stored record a poll does not hold:
    *
    * - `ends`: it has ended, unless the decode says that its answer is not whole.
-   * - `stated`: it has ended only where the decode says that its answer is whole.
+   * - `stated`: it has ended only where the decode says explicitly, of that very
+   *   class of records, that its answer is whole. Silence says nothing.
    * - `qualified`: as `ends`, but only for the exact publication the operator
    *   reviewed. A poll that is none publishes nothing, or, where the feed allows
    *   it, withdraws nothing.
    * - `kept`: nothing, whatever the decode says: the source never lists all it has.
+   *
+   * None of them holds where the host has a doubt of its own that the answers
+   * came whole: then nothing ends by being absent.
    */
   absence: "ends" | "stated" | "qualified" | "kept";
+  /**
+   * Whether an id stands for the same thing from one answer to the next:
+   *
+   * - `stable`: an answer that puts others in the place of more than half of them
+   *   at once is held back until further polls state the same, as a shrink is.
+   * - `renewed`: the publisher gives the same thing another id as it goes, such as
+   *   a warning with each update, so nothing is told by that.
+   */
+  ids: "stable" | "renewed";
   /**
    * What an answer without any reading is: a failure that keeps the last
    * publication, or a complete one (a fleet with no vehicle out).

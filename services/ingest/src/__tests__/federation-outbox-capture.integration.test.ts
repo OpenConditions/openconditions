@@ -48,6 +48,7 @@ async function journal(): Promise<JournalRow[]> {
 async function poll(situations: Rec[], now: string): Promise<void> {
   const { summary } = await publishSituations(sql, src, {
     situations,
+    whole: true,
     rejected: 0,
     poll: await pollOf(sql, src, now),
     durationMs: 1,

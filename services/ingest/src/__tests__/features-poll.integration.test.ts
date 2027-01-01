@@ -1221,6 +1221,7 @@ describe("status-only polls", () => {
     expect(Object.keys(roles).sort()).toEqual([
       "answers",
       "failing",
+      "incomplete",
       "items",
       "lastFetchedAt",
       "payloads",

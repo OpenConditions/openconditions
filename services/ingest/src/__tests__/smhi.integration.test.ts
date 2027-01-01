@@ -224,6 +224,7 @@ test("real worker/API publication, correction, acquisition rollback, membership 
     await expect(
       publishFeatures(db.sql, feed, {
         output,
+        whole: { features: true, offers: true, states: false },
         atomicCoherence: true,
         rejected: 0,
         poll: await pollOf(db.sql, feed, clock),

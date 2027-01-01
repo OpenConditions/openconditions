@@ -104,6 +104,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       operations: SMN_OPERATIONS,
       acquisition: SMN_ACQUISITION,
       messageWindow: SMN_MESSAGES,
+      // An update of a warning is a warning with an id of its own.
+      completeness: { ids: "renewed" },
     },
     {
       id: "nws",
@@ -113,6 +115,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       modes: ["full"],
       // The active alerts, and the shapes of the zones the zone-only ones name.
       roles: { alerts: { required: true }, zones: { required: false } },
+      // An update of a warning is a warning with an id of its own.
+      completeness: { ids: "renewed" },
     },
     {
       id: "meteoalarm",
@@ -125,6 +129,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       // The countries' warnings, and MeteoAlarm's shapes for the regions they
       // name by EMMA id (other codes reach them through the vendored aliases).
       roles: { alerts: { required: true }, geocodes: { required: false } },
+      // An update of a warning is a warning with an id of its own.
+      completeness: { ids: "renewed" },
     },
     {
       id: "firms",
@@ -167,6 +173,8 @@ export const hazardsDomain: DomainDescriptor = defineDomain({
       products: ["smoke"],
       modes: ["full"],
       roles: { main: { required: true } },
+      // Every analysis of the day numbers its plumes anew.
+      completeness: { ids: "renewed" },
     },
     {
       id: "usgs",

@@ -43,6 +43,12 @@ function xmlPublicationType(value: unknown): string | undefined {
   return raw.slice(raw.lastIndexOf(":") + 1);
 }
 
+/** A record by its own id, or by all it says where it has none at `idPath`. */
+function identityOf(record: unknown, idPath: string | readonly string[] = []): string {
+  const ids = [idPath].flat().map((path) => valueAtPath(record, path));
+  return JSON.stringify(ids.length > 0 && !ids.includes(undefined) ? ids : record);
+}
+
 /**
  * Holds a payload to the snapshot contract its feed declares. It reads the
  * whole document, so it runs in the child, beside the reader.
@@ -139,6 +145,7 @@ export function inspectSnapshotCompleteness(
 
   let inputRecords = 0;
   let declaredTotal: number | undefined;
+  const distinct = new Set<string>();
   for (const buffer of buffers) {
     let document: unknown;
     try {
@@ -154,6 +161,7 @@ export function inspectSnapshotCompleteness(
     }
     inputRecords += records.length;
     if (contract.totalCountPath) {
+      for (const record of records) distinct.add(identityOf(record, contract.idPath));
       const total = valueAtPath(document, contract.totalCountPath);
       if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
         throw new Error(
@@ -170,5 +178,12 @@ export function inspectSnapshotCompleteness(
       `snapshot completeness: source declared ${declaredTotal} records but retrieved ${inputRecords}`,
     );
   }
-  return { complete: true, inputRecords, completeEmpty: inputRecords === 0 };
+  // The total is met by a record that came twice as well as by the one it came in place of.
+  const repeated = declaredTotal === undefined ? 0 : inputRecords - distinct.size;
+  return {
+    complete: true,
+    inputRecords,
+    ...(repeated > 0 ? { repeated } : {}),
+    completeEmpty: inputRecords === 0,
+  };
 }

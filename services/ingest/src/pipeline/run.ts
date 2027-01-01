@@ -129,6 +129,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     deps.roles.payloads = {};
     deps.roles.urls = {};
     deps.roles.items = {};
+    deps.roles.incomplete = {};
     deps.roles.answers = {};
   }
   const due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
@@ -220,6 +221,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
     urls: { ...accepted.urls },
     items: { ...accepted.items },
     failing: { ...accepted.failing },
+    incomplete: { ...accepted.incomplete },
     answers: Object.fromEntries(
       Object.entries(accepted.answers).map(([role, answers]) => [role, { ...answers }]),
     ),
@@ -402,6 +404,7 @@ async function runAttempt(
   const buildPollContext = (opts: {
     acceptFetch?: () => void;
     warning?: string;
+    incomplete?: string;
     statesComplete: boolean;
     offersLeftOut: boolean;
     window?: MessageWindow;
@@ -420,6 +423,7 @@ async function runAttempt(
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),
+    ...(opts.incomplete ? { incomplete: opts.incomplete } : {}),
     statesComplete: opts.statesComplete,
     offersLeftOut: opts.offersLeftOut,
     atomicCandidate: slot.atomicCandidate === true,
@@ -523,6 +527,7 @@ async function runAttempt(
       buildPollContext({
         acceptFetch: () => fetched.acceptFetch(readerOf(src, decodedBy)),
         ...(fetched.warning ? { warning: fetched.warning } : {}),
+        ...(fetched.incomplete ? { incomplete: fetched.incomplete } : {}),
         statesComplete: fetched.statesComplete,
         offersLeftOut: fetched.offersLeftOut,
         ...(window ? { window } : {}),

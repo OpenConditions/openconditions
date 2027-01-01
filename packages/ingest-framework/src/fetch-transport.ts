@@ -5,6 +5,7 @@ import { feedEndpoint, referencesCredential, resolveFeedTemplate } from "./catal
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import { digestPayload, type PayloadDigest } from "./digest.js";
 import { boundedGunzip, maxFeedBytes } from "./egress.js";
+import { statedMore } from "./fetch-stated.js";
 import type { FetchState, ItemsFetch, Pacer } from "./fetch-types.js";
 import { decodedFromGzip, heldBuffer, holdPayload } from "./held.js";
 import { utcInstant } from "./instants.js";
@@ -491,16 +492,27 @@ export async function fetchFanout(
   const out: Buffer[] = [];
   const answered: string[] = [];
   const payloads: PayloadDigest[] = [];
+  const doubts = new Set<string>();
   const failed = new Set<string>();
+  const absent: string[] = [];
   let failures = 0;
   await forEachUrl(
     urls,
     async (url) => {
       try {
-        const { buffer, payload } = await fetchOne(url, fetchFn, init, undefined, false, redact);
+        const { buffer, payload, headers } = await fetchOne(
+          url,
+          fetchFn,
+          init,
+          undefined,
+          false,
+          redact,
+        );
         if (!html && looksLikeHtml(buffer)) {
           throw new Error("returned an HTML page, not feed data");
         }
+        const more = statedMore(url, buffer, headers);
+        if (more !== undefined) doubts.add(more);
         out.push(buffer);
         answered.push(url);
         payloads.push(payload);
@@ -508,6 +520,7 @@ export async function fetchFanout(
         init?.signal?.throwIfAborted();
         failures++;
         failed.add(url);
+        if (err instanceof HttpStatusError && [404, 410].includes(err.status)) absent.push(url);
         coreLog.warn(
           `[ingest] sub-feed fetch failed (${redact(redactUrl(url))}):`,
           redact(fetchErrorText(err)),
@@ -527,7 +540,9 @@ export async function fetchFanout(
     payloads,
     failures,
     total: urls.length,
+    ...(doubts.size > 0 ? { incomplete: [...doubts].join("; ") } : {}),
     ...(failures > 0 ? { failedUrls: urls.filter((url) => failed.has(url)) } : {}),
+    ...(absent.length > 0 ? { absentUrls: absent } : {}),
   };
 }
 
@@ -548,7 +563,7 @@ export async function fetchAllBounded(
   redact: (s: string) => string = (s) => s,
   callerSignal = init?.signal,
   deliverHeld = false,
-): Promise<{ changed: boolean; buffer: Buffer; payload: PayloadDigest }[]> {
+): Promise<FetchAnswer[]> {
   const batch = urls.length > 1 ? new AbortController() : undefined;
   const signal =
     batch && callerSignal

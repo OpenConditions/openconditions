@@ -15,7 +15,12 @@
           "url": "https://api.open511.gov.bc.ca/events?format=json&limit=500",
           // The endpoint's own default page is 50 rows of the ~250 it holds, so an
           // unpaginated fetch silently dropped four fifths of British Columbia.
-          "pagination": { "skipParam": "offset", "pageSize": 500, "recordsPath": "events" },
+          "pagination": {
+            "skipParam": "offset",
+            "pageSize": 500,
+            "recordsPath": "events",
+            "idPath": "id",
+          },
           "cadenceSec": 120,
         },
       },

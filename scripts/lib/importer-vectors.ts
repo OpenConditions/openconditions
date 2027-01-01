@@ -362,7 +362,7 @@ export const CHILD_MESSAGES: readonly object[] = [
       },
       referenceOutdated: ["sites"],
     },
-    inspection: { complete: true, inputRecords: 2, completeEmpty: false },
+    inspection: { complete: true, inputRecords: 2, repeated: 1, completeEmpty: false },
     state: { version: 1, base: "41" },
   },
   planned({

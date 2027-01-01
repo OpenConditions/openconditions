@@ -364,7 +364,7 @@ describe("hazards alerts through the pipeline", () => {
   }
 
   /** The captured Datamart day of 2026-10-08; `today` replaces its day listing. The other days do not exist (404). */
-  function ecccHarness(today: () => string) {
+  function ecccHarness(today: () => string, otherDay = notFound) {
     const root = "https://dd.example.org/20261008/WXO-DD/alerts/cap/20261008/";
     const listing = (name: string) =>
       new Response(fixture(`eccc-datamart/${name}`), { headers: { "content-type": "text/html" } });
@@ -374,7 +374,7 @@ describe("hazards alerts through the pipeline", () => {
       if (url === `${root}CWTO/18/`) return listing("hour-18.txt");
       if (url === `${root}CWTO/19/`) return listing("hour-19.txt");
       const file = url.slice(url.lastIndexOf("/") + 1);
-      return file.endsWith(".cap") ? new Response(fixture(`eccc-datamart/${file}`)) : notFound();
+      return file.endsWith(".cap") ? new Response(fixture(`eccc-datamart/${file}`)) : otherDay();
     });
   }
 
@@ -403,6 +403,19 @@ describe("hazards alerts through the pipeline", () => {
     expect(quiet.outcome).toBe("complete_empty");
     expect(quiet.deleted).toBe(2);
     expect(await eccc.live()).toEqual([]);
+  }, 60_000);
+
+  it("a CAP feed walked through listings: a day that never answered is no empty one", async () => {
+    const eccc = ecccHarness(
+      () => fixtureText("eccc-datamart/day.txt"),
+      () => new Response(null, { status: 503 }),
+    );
+    const first = await eccc.poll("2026-10-08T23:00:00.000Z");
+    expect([first.error, first.outcome]).toEqual([undefined, "changed"]);
+    const [attempt] = await sql<{ error: string }[]>`
+      SELECT error FROM conditions.source_poll_attempt WHERE source = 'ca-eccc-alerts'
+       ORDER BY id DESC LIMIT 1`;
+    expect(attempt!.error).toContain("2 of 3 URLs have not answered yet");
   }, 60_000);
 
   it("a CAP feed walked through listings: a day listing answered by a page without links keeps the last publication", async () => {
@@ -1966,7 +1979,7 @@ it("retains newer instructions against fresh-window source clock rollback throug
     publishSituations(sql, h.feed, {
       situations: output.situations.map((d) => stampAttribution(d, h.feed, new Date(at))),
       clocks: output.clocks,
-      situationsComplete: false,
+      whole: false,
       rejected: 0,
       poll: await pollOf(sql, h.feed, at),
       now: at,

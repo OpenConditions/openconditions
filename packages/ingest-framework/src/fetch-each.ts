@@ -450,13 +450,16 @@ export async function fetchEndpointEach(
   if (refused > 0) {
     coreLog.warn(`[ingest] ${feed.id}: ${role}: ${refused} items refused (not a plain path)`);
   }
+  const incomplete =
+    refused > 0 ? { incomplete: `${refused} items have no id a request can carry` } : {};
   const urls = items.map((item) => resolveEachUrl(feed, role, item, credentials, at));
   if (each.keepSec === undefined || feed.rawRetention === "none") {
-    return fanoutResult(await fetchEach(urls, fetchFn, init, redact, tolerant));
+    const answers = await fetchEach(urls, fetchFn, init, redact, tolerant);
+    return fanoutResult({ ...answers, ...incomplete });
   }
   const keepMs = each.keepSec * 1000;
-  return fanoutResult(
-    await fetchKeeping(
+  return fanoutResult({
+    ...(await fetchKeeping(
       urls.map((url) => ({ url })),
       (_url, _version, prior) => at - prior.at >= keepMs,
       opts.kept,
@@ -466,6 +469,7 @@ export async function fetchEndpointEach(
       redact,
       tolerant,
       false,
-    ),
-  );
+    )),
+    ...incomplete,
+  });
 }

@@ -17,6 +17,7 @@ import { ImporterError } from "../importers/child-process.js";
 import { type DecodeRequest, type DecodeResult, decode, importerOf } from "../importers/decode.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import type { WorkTurn } from "../importers/work-turn.js";
+import { wholeOf } from "./completeness.js";
 import { plainPayloads } from "./facts.js";
 import { type MessageWindow, openWindow } from "./message-window.js";
 import type { PollSteps } from "./poll-steps.js";
@@ -130,12 +131,15 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
     steps.lap("parse");
     const poll = buildPollContext(decoded.importer);
     // A warning is a failed role, or a list with answers missing.
-    const statesComplete =
+    const states =
       lists.length > 0 &&
       listed &&
       keptRoles.statusIndexWhole === true &&
       poll.statesComplete &&
       poll.warning === undefined;
+    const { incomplete } = poll;
+    const acquired = { feed: src, incomplete, statesComplete: states };
+    const statesComplete = wholeOf(slot, decoded.output, acquired).states;
     const { observations, observationRevisions, rejected = 0, unplaced } = decoded.output;
     return finishStatusPoll(
       poll,
@@ -202,6 +206,10 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
   const poll = buildPollContext(decoded.importer, window);
   if (!listed) poll.statesComplete = false;
   const inspection: SnapshotInspection | undefined = decoded.inspection;
+  if (inspection?.repeated !== undefined) {
+    poll.incomplete ??= `${inspection.repeated} of its records came twice, so others may be missing`;
+    poll.warning ??= poll.incomplete;
+  }
   const { statusIndex } = decoded;
   const result = await finishPoll(poll, slot, decoded.output, {
     heldPayload: heldBytes(Object.values(payloads).flat()) > 0,
@@ -212,7 +220,10 @@ async function parseAndFinish(input: ParseRolesInput, turn: WorkTurn): Promise<R
   // what only they place or replace: the next poll decodes in full instead.
   if (keptRoles && live.length > 0 && listed && result.error === undefined && statusIndex) {
     keptRoles.statusIndex = { ...statusIndex, reader: readerOf(src, decoded.importer) };
-    if (lists.length > 0) keptRoles.statusIndexWhole = result.withheld === undefined;
+    // An index of sites that may lack one would end the states of those it lacks.
+    if (lists.length > 0) {
+      keptRoles.statusIndexWhole = result.withheld === undefined && poll.incomplete === undefined;
+    }
   }
   return result;
 }

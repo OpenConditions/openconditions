@@ -202,6 +202,11 @@ export interface RoleState {
   /** The roles whose last fetch failed and fell back to a held payload, so an outage warns once. */
   failing: Record<string, true>;
   /**
+   * Why a role's latest payloads may not hold every record there is, by role;
+   * a role that is not among them came whole. It stands as long as they do.
+   */
+  incomplete: Record<string, string>;
+  /**
    * Each URL's latest answer of a tolerant `urls` role, by role and URL, and
    * when it came: the stand-in for that URL while it fails.
    */
@@ -258,6 +263,11 @@ export interface PollContext {
   acceptFetch?: () => void;
   /** A data role failed and its held payload stood in; shown on the attempt's status. */
   warning?: string;
+  /**
+   * Why the payloads may not hold every record there is: then nothing ends by
+   * being absent from them (`completeness.ts`).
+   */
+  incomplete?: string;
   /** Every data role's states are in the parse: none was left out. */
   statesComplete: boolean;
   /** The role the offers are read from is not in the parse: the stored ones stand while valid. */
@@ -268,7 +278,15 @@ export interface PollContext {
 }
 
 export function createRoleState(): RoleState {
-  return { lastFetchedAt: {}, payloads: {}, urls: {}, items: {}, failing: {}, answers: {} };
+  return {
+    lastFetchedAt: {},
+    payloads: {},
+    urls: {},
+    items: {},
+    failing: {},
+    incomplete: {},
+    answers: {},
+  };
 }
 
 /**

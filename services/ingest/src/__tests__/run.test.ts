@@ -150,6 +150,18 @@ describe("inspectSnapshotCompleteness", () => {
     ).toThrow(/declared 2.*retrieved 1/);
   });
 
+  it("says that records came twice where the declared total counts them", () => {
+    const counted = { ...source.snapshot!, totalCountPath: "total" };
+    const body = (events: unknown[]) => [Buffer.from(JSON.stringify({ total: 3, events }))];
+    const inspect = (snapshot: SnapshotSource["snapshot"], events: unknown[]) =>
+      inspectSnapshotCompleteness({ ...source, snapshot }, body(events)).repeated;
+    const named = [{ id: 1, at: 1 }, { id: 2 }, { id: 1, at: 2 }];
+    expect(inspect({ ...counted, idPath: "id" }, named)).toBe(1);
+    expect(inspect({ ...counted, idPath: ["party", "id"] }, named)).toBeUndefined();
+    expect(inspect(counted, named)).toBeUndefined();
+    expect(inspect(counted, [{ id: 1 }, { id: 1 }, { id: 1 }])).toBe(2);
+  });
+
   const datex = {
     id: "complete-datex",
     snapshot: {

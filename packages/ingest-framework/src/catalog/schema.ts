@@ -3,6 +3,12 @@ import { type ZodRawShape, z } from "zod";
 import { FEED_QUALIFIER, FEED_TOKEN } from "./ids.js";
 import { MAX_UTC_MINUTES_BACK } from "./templates.js";
 
+/**
+ * Where a record states its own id: a dotted path, or several where the id is
+ * unique only together with them, as one of OCPI is with its country and party.
+ */
+const idPathSchema = z.union([z.string().min(1), z.array(z.string().min(1)).nonempty()]);
+
 const RAW_RETENTION_CLASSES = ["situation", "observation", "reference", "none"] as const;
 
 const FIELD_NAME = /^[a-z][a-z0-9_]*$/;
@@ -270,7 +276,7 @@ export const endpointSchema = z
              */
             xmlLists: z.literal(true).optional(),
             /** Where each record states its own id, by which a repeated one is told; else the whole record. */
-            idPath: z.string().min(1).optional(),
+            idPath: idPathSchema.optional(),
             /** Where a page states how many records the whole list holds, which must have arrived. */
             totalPath: z.string().min(1).optional(),
           })
@@ -295,7 +301,7 @@ export const endpointSchema = z
             nextPath: z.string().min(1).optional(),
             totalPath: z.string().min(1).optional(),
             /** As for counted pages: where each record states its own id. */
-            idPath: z.string().min(1).optional(),
+            idPath: idPathSchema.optional(),
           })
           .strict(),
         /**
@@ -555,6 +561,8 @@ export const feedBaseShape = {
       publicationType: z.string().min(1).optional(),
       recordElement: z.string().min(1).optional(),
       totalCountPath: z.string().min(1).optional(),
+      /** Where each record of `recordsPath` states its own id, as for pages; else the whole record. */
+      idPath: idPathSchema.optional(),
     })
     .strict()
     .superRefine((snapshot, ctx) => {
@@ -594,9 +602,21 @@ export const feedBaseShape = {
           message: "totalCountPath requires recordsPath",
         });
       }
+      if (snapshot.idPath && !snapshot.totalCountPath) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["idPath"],
+          message: "idPath requires totalCountPath",
+        });
+      }
     })
     .optional(),
   freshnessWindowSec: z.number().int().positive(),
+  /**
+   * The publisher gives its records other ids as it goes, so that an answer with
+   * none of the stored ones is no sign of another publication.
+   */
+  renewsIds: z.literal(true).optional(),
   accessMode: z.enum(ACCESS_MODES).optional(),
   acquisitionLimits: z
     .object({

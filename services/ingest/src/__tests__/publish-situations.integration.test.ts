@@ -55,6 +55,7 @@ const accident = (effects: Rec[]) =>
 async function publish(situations: Rec[], unlocatable: string[], unlocatableRecords: string[]) {
   return publishSituations(sql, src, {
     situations,
+    whole: true,
     unlocatable,
     unlocatableRecords,
     rejected: 0,

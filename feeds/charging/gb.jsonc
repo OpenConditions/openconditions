@@ -38,13 +38,13 @@
       "endpoints": {
         "main": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/locations",
-          "pagination": { "mode": "link", "idPath": "id" },
+          "pagination": { "mode": "link", "idPath": ["country_code", "party_id", "id"] },
           "cadenceSec": 60,
           "maxPayloadAgeSec": 600,
         },
         "tariffs": {
           "url": "https://plugcharging.co.uk/ocpi/2.2.1/tariffs",
-          "pagination": { "mode": "link", "idPath": "id" },
+          "pagination": { "mode": "link", "idPath": ["country_code", "party_id", "id"] },
           "cadenceSec": 3600,
         },
       },

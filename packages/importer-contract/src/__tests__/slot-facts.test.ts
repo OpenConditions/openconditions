@@ -19,7 +19,7 @@ describe("the facts of a slot", () => {
       footprint: "source",
       detail: ["inventory"],
       outputs: {},
-      completeness: { absence: "ends", empty: "refused" },
+      completeness: { absence: "ends", ids: "stable", empty: "refused" },
       update: { roles: { main: "snapshot" }, transient: "until-expiry" },
       state: [],
       retention: { raw: "by-rights", acquisition: "memory" },

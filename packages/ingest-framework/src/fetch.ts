@@ -10,6 +10,7 @@ import { fetchEndpointEach, walkedRole } from "./fetch-each.js";
 import { fetchEndpointFollow } from "./fetch-follow.js";
 import { fetchEndpointPagination, pagesInSequence } from "./fetch-pagination.js";
 import { createHttpFreshness, fetchEndpointGeofa } from "./fetch-special.js";
+import { statedMore } from "./fetch-stated.js";
 import {
   abortable,
   fetchAllBounded,
@@ -86,6 +87,17 @@ function childUrls(child: ChildFeed, role: string): string[] {
   const endpoint = child.endpoints[role];
   if (!endpoint) return [];
   return endpoint.urls ?? (endpoint.url ? [endpoint.url] : []);
+}
+
+/** What whole answers to requests without paging say of records they do not hold. */
+function incompleteOf(
+  urls: readonly string[],
+  answers: readonly { buffer: Buffer; headers: Headers }[],
+): { incomplete?: string } {
+  const doubts = new Set(
+    answers.flatMap(({ buffer, headers }, i) => statedMore(urls[i] ?? "", buffer, headers) ?? []),
+  );
+  return doubts.size > 0 ? { incomplete: [...doubts].join("; ") } : {};
 }
 
 /** The zip archive entries `unzip` names, as the role's payloads; the archives stay the responses. */
@@ -410,6 +422,7 @@ async function fetchRole(
       buffers: results.map((r) => r.buffer),
       urls,
       payloads: results.map((r) => r.payload),
+      ...incompleteOf(urls, results),
       validatedAtNetwork: true,
       partitions: { succeeded: results.length, failed: 0, total: results.length },
     };
@@ -489,6 +502,7 @@ async function fetchRole(
     buffers: results.map((r) => r.buffer),
     urls,
     payloads: results.map((r) => r.payload),
+    ...incompleteOf(urls, results),
     validatedAtNetwork: true,
     partitions: { succeeded: results.length, failed: 0, total: results.length },
   };

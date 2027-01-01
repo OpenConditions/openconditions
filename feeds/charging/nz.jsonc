@@ -17,6 +17,7 @@
             "skipParam": "resultOffset",
             "pageSize": 2000,
             "recordsPath": "features",
+            "idPath": "id",
           },
           "cadenceSec": 86400,
         },

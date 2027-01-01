@@ -75,6 +75,10 @@ Set `cadenceSec` per [endpoint role](feed-endpoints.md). `freshnessWindowSec` is
 
 **A complete snapshot can withdraw records the publisher leaves out.** Verify how the publisher reports removals, empty results and interrupted pagination. Check that the parser accounts for skipped records, unsupported values and missing locations. A successful response or a matching row count alone cannot show whether a missing record means deletion. Use the format's partial publication support where appropriate and test what happens after a failed poll or restart. The [provider examples](provider-coverage.md) illustrate different expiry and withdrawal rules.
 
+Ingest withdraws absent records only when nothing casts doubt on the answer. A missing page, a failed detail file, an optional role that did not answer or a total that only repeated records reach makes the poll `partial`. It then publishes what arrived, keeps the rest and gives the reason as `lastError` in [`/feeds/status`](monitoring.md). Where the publisher states a total in an unpaged file, set `snapshot.totalCountPath` and point `snapshot.idPath` at each record's own ID.
+
+A complete snapshot that replaces more than half of the stored records with others is held back like one that [drops to zero](storage.md). Ingest publishes it after three complete polls in a row that span at least ten minutes. This concerns two or more places or at least 20 situations. Set `renewsIds` to `true` only for a publisher that gives the same things new IDs as it goes. A format that always does so says it in its descriptor (`completeness.ids`).
+
 Keep only necessary source fields in `extrasAllow`. Leave `extrasFederate` off unless the rights and data justify sharing them. Set `rawRetention` to `none` to exclude raw bodies, or choose `situation`, `observation` or `reference` within the permitted retention policy. Check [raw storage](ingest.md#raw-payloads) separately from the rights to show a record.
 
 ### Terms and reviews
