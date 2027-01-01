@@ -75,18 +75,23 @@ export class NoRoom extends Error {
   }
 }
 
-/** Reads how much room each place has; one that cannot be told is left out. */
-export type RoomReader = () => Promise<Partial<Record<Place, Room>>>;
+/**
+ * Reads how much room each place has: null for one that could not be told just now,
+ * and nothing of one that no limit is declared for.
+ */
+export type RoomReader = () => Promise<Partial<Record<Place, Room | null>>>;
 
 /** The room of the volume `dir` lies on, or will once it is made. */
-async function volumeRoom(dir: string): Promise<Room | undefined> {
+async function volumeRoom(dir: string): Promise<Room | null> {
   for (let path = dir; ; path = dirname(path)) {
     try {
       const { bavail, blocks, bsize } = await statfs(path);
       return { free: bavail * bsize, reserve: Math.min((blocks * bsize) / 10, MOST_RESERVED) };
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT" || path === dirname(path))
-        return undefined;
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT" || path === dirname(path)) {
+        coreLog.warn(`[storage] could not look at the volume of ${dir}:`, err);
+        return null;
+      }
     }
   }
 }
@@ -107,17 +112,24 @@ export function roomReader(
       volumeRoom(dirs.raw),
       dirs.archive === undefined ? undefined : volumeRoom(dirs.archive),
     ]);
-    let database: Room | undefined;
-    if (capacity.databaseBytes !== undefined) {
-      const [row] = await sql<{ bytes: string }[]>`
-        SELECT pg_database_size(current_database()) AS bytes`;
-      const free = capacity.databaseBytes - Number(row?.bytes ?? 0);
-      database = { free, reserve: reserveOf(capacity) };
-    }
+    const { databaseBytes } = capacity;
+    const database =
+      databaseBytes === undefined
+        ? undefined
+        : await sql<{ bytes: string }[]>`SELECT pg_database_size(current_database()) AS bytes`.then(
+            ([row]) => ({
+              free: databaseBytes - Number(row?.bytes ?? Number.POSITIVE_INFINITY),
+              reserve: reserveOf(capacity),
+            }),
+            (err: unknown) => {
+              coreLog.warn("[storage] could not ask for the database's size:", err);
+              return null;
+            },
+          );
     return {
-      ...(database ? { database } : {}),
-      ...(raw ? { raw } : {}),
-      ...(archive ? { archive } : {}),
+      ...(database === undefined ? {} : { database }),
+      raw,
+      ...(archive === undefined ? {} : { archive }),
     };
   };
 }
@@ -125,13 +137,17 @@ export function roomReader(
 /** How often the room is looked at, and how old a look may be that a large job begins on. */
 const CHECK_MS = 30_000;
 const FRESH_MS = 5_000;
+/** What was seen of a place longer ago than this says nothing of it any more. */
+const STALE_MS = 3 * CHECK_MS;
 
 export class StorageGuard {
   readonly #read: RoomReader;
   readonly #now: () => number;
   readonly #rooms = new Map<Place, Room>();
   readonly #pressures = new Map<Place, Pressure>();
-  readonly #eased = new Set<() => void>();
+  /** When the room of each place that is watched was last seen; never yet: minus infinity. */
+  readonly #seen = new Map<Place, number>();
+  readonly #looked = new Set<() => void>();
   #lookedAt = Number.NEGATIVE_INFINITY;
   #looking: Promise<void> | undefined;
 
@@ -148,12 +164,22 @@ export class StorageGuard {
     return () => scheduler.close();
   }
 
-  /** Looks at the room. A look that fails changes nothing: what was known stands. */
+  /**
+   * Looks at the room, and tells whoever waits for some ({@link onLook}). What was
+   * known of a place that could not be looked at stands for a little while.
+   */
   look(): Promise<void> {
     this.#looking ??= this.#read()
       .then((rooms) => {
         this.#lookedAt = this.#now();
+        for (const place of PLACES) {
+          const room = rooms[place];
+          if (room) this.#seen.set(place, this.#lookedAt);
+          else if (room === undefined) this.#seen.delete(place);
+          else if (!this.#seen.has(place)) this.#seen.set(place, Number.NEGATIVE_INFINITY);
+        }
         this.#take(rooms);
+        for (const tell of this.#looked) tell();
       })
       .catch((err: unknown) => coreLog.warn("[storage] could not look at the room left:", err))
       .finally(() => {
@@ -162,15 +188,14 @@ export class StorageGuard {
     return this.#looking;
   }
 
-  #take(rooms: Partial<Record<Place, Room>>): void {
-    let eased = false;
+  #take(rooms: Partial<Record<Place, Room | null>>): void {
     for (const place of PLACES) {
       const room = rooms[place];
-      const before = this.pressure(place);
+      if (room === null) continue;
+      const before = this.#pressures.get(place) ?? "none";
       if (room === undefined) {
         this.#rooms.delete(place);
         this.#pressures.delete(place);
-        eased ||= before !== "none";
         continue;
       }
       this.#rooms.set(place, room);
@@ -178,15 +203,24 @@ export class StorageGuard {
       this.#pressures.set(place, after);
       if (after === before) continue;
       const worse = !atLeast(before, after);
-      eased ||= !worse;
       const left = `${Math.round(room.free / 1e6)} MB before its limit, ${Math.round(room.reserve / 1e6)} MB of them reserved`;
       coreLog[worse ? "error" : "info"](`[storage] ${place}: ${before} -> ${after} (${left})`);
     }
-    if (eased) for (const tell of this.#eased) tell();
   }
 
+  /** Whether a place is watched and nobody could look at it for too long. */
+  #isStale(place: Place): boolean {
+    const seen = this.#seen.get(place);
+    return seen !== undefined && this.#now() - seen > STALE_MS;
+  }
+
+  /**
+   * How little room a place has. One nobody could look at for a while counts as
+   * tight at least: what can wait does, and what people are warned by goes on.
+   */
   pressure(place: Place): Pressure {
-    return this.#pressures.get(place) ?? "none";
+    const known = this.#pressures.get(place) ?? "none";
+    return known === "none" && this.#isStale(place) ? "tight" : known;
   }
 
   /** Every place that is looked at, for the metrics. */
@@ -212,7 +246,10 @@ export class StorageGuard {
   holds(work: Work): string | undefined {
     for (const [place, from] of Object.entries(STOPS[work]) as [Place, Pressure][]) {
       if (atLeast(this.pressure(place), from)) {
-        return `held: the ${place === "database" ? "database" : `${place} volume`} is ${this.pressure(place)} on room`;
+        const what = place === "database" ? "database" : `${place} volume`;
+        return this.#isStale(place)
+          ? `held: nobody could look at the room of the ${what} for a while`
+          : `held: the ${what} is ${this.pressure(place)} on room`;
       }
     }
     return undefined;
@@ -231,6 +268,9 @@ export class StorageGuard {
 
   /** Why `bytes` have no place in `place` now; undefined when they leave its reserve alone. */
   lacks(place: Place, bytes: number): string | undefined {
+    if (bytes > 0 && this.#isStale(place)) {
+      return `held: it takes ${bytes} bytes, and nobody could look at the room of the ${place} for a while`;
+    }
     const room = this.#rooms.get(place);
     return room !== undefined && room.free - bytes < room.reserve
       ? `held: it takes ${bytes} bytes, and the ${place} has not that much room`
@@ -243,9 +283,12 @@ export class StorageGuard {
     if (held !== undefined) throw new NoRoom(held);
   }
 
-  /** Calls `tell` whenever some place has more room than before; returns how to stop that. */
-  onEased(tell: () => void): () => void {
-    this.#eased.add(tell);
-    return () => this.#eased.delete(tell);
+  /**
+   * Calls `tell` after every look, whether or not a pressure changed: who waits for
+   * so many bytes may have them long before that. Returns how to stop it.
+   */
+  onLook(tell: () => void): () => void {
+    this.#looked.add(tell);
+    return () => this.#looked.delete(tell);
   }
 }

@@ -247,6 +247,9 @@ export interface SchedulerOptions {
   now?: () => number;
 }
 
+/** What a large job asks the guard for before it begins. */
+type RoomNeed = Parameters<StorageGuard["admit"]>;
+
 /** What the scheduler works by: the part of a process's plan its jobs read. */
 export type ScheduledPlan = Pick<
   AcquisitionPlan,
@@ -407,26 +410,44 @@ export function startScheduler(
 
   for (const feed of plan.bulk) start(feed);
   catchUp(new Set(feeds.keys()));
-  // A feed of one poll a day would else wait for tomorrow's. Spread as at a start.
-  const stopWaiting = guard?.onEased(() => {
+  /** The jobs about to run since there is room for them, which the next look leaves alone. */
+  const makingUp = new Set<FeedJob>();
+  /** The large jobs of the role that found no room, each with what it needs. */
+  const withoutRoom = new Map<string, { needs: RoomNeed; job: Cron }>();
+  // A feed of one poll a day would else wait for tomorrow's, and a weekly rebuild for
+  // next week's. The feeds are spread as at a start.
+  const stopWaiting = guard?.onLook(() => {
     for (const job of feeds.values()) {
-      if (!job.hasRoomAgain) continue;
+      if (makingUp.has(job) || !job.hasRoomAgain) continue;
       catchUps.get(job.feed.id)?.();
       const timer = setTimeout(() => {
+        makingUp.delete(job);
         if (!job.isStopped() && job.waitsForRoom) void job.trigger();
       }, feedOffsetSec(job.feed.id) * 1000);
       timer.unref();
-      catchUps.set(job.feed.id, () => clearTimeout(timer));
+      makingUp.add(job);
+      catchUps.set(job.feed.id, () => {
+        makingUp.delete(job);
+        clearTimeout(timer);
+      });
+    }
+    for (const [name, { needs, job }] of withoutRoom) {
+      const [work, place = "database", bytes = 0] = needs;
+      if (guard.holds(work) !== undefined || guard.lacks(place, bytes) !== undefined) continue;
+      withoutRoom.delete(name);
+      if (!job.isStopped()) void job.trigger();
     }
   });
-  /** Whether a large job of the role has the room it needs; says so where it has not. */
-  const hasRoom = async (name: string, ...work: Parameters<StorageGuard["admit"]>) => {
+  /** Whether a large job of the role has the room it needs; one that has not runs once there is. */
+  const hasRoom = async (name: string, job: Cron, ...needs: RoomNeed) => {
+    withoutRoom.delete(name);
     try {
-      await guard?.admit(...work);
+      await guard?.admit(...needs);
       return true;
     } catch (err) {
       if (!(err instanceof NoRoom)) throw err;
-      coreLog.error(`[scheduler] ${name}: ${err.message}`);
+      coreLog.error(`[scheduler] ${name}: ${err.message}; it runs once there is room`);
+      withoutRoom.set(name, { needs, job });
       return false;
     }
   };
@@ -558,7 +579,7 @@ export function startScheduler(
 
   const { archiveCron, segmentProfileCron, segmentCron, afterRebuild } = primarySchedules();
   if (archiveCron) {
-    const archiveJob = schedulerJob(archiveCron, "archive build", async () => {
+    const archiveJob: Cron = schedulerJob(archiveCron, "archive build", async () => {
       // A night's files stand for all there is: not while a restored instance still reads its feeds.
       const rebuilding = await stillRebuilding(maintenanceSql);
       if (rebuilding) {
@@ -569,7 +590,7 @@ export function startScheduler(
       // Withdrawn records leave the kept files whether or not a new one is built.
       if (
         rebuilding ||
-        !(await hasRoom("archive build", "export", "archive", await lastArchiveBytes()))
+        !(await hasRoom("archive build", archiveJob, "export", "archive", await lastArchiveBytes()))
       ) {
         await pruneWithdrawnArchives(maintenanceSql, archiveDir(), new Date().toISOString());
         return;
@@ -614,8 +635,8 @@ export function startScheduler(
   }
 
   if (segmentCron) {
-    const segmentJob = schedulerJob(segmentCron, "segment rebuild", async () => {
-      if (!(await hasRoom("segment rebuild", "rebuild"))) return;
+    const segmentJob: Cron = schedulerJob(segmentCron, "segment rebuild", async () => {
+      if (!(await hasRoom("segment rebuild", segmentJob, "rebuild"))) return;
       const counts = await runJob(jobDeps, { name: "@road-graph" }, ({ fetch, gate }) =>
         runSegmentRebuild(maintenanceSql, {
           fetch,
