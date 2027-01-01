@@ -250,59 +250,124 @@ describe("a source is refused", () => {
   const judged = (
     situations: Rec[],
     now: number,
-    { cadence = 120, polled = 0 }: { cadence?: number; polled?: number } = {},
+    { cadence = 120, shown = false }: { cadence?: number; shown?: boolean } = {},
   ) => {
     const timeline = new PublisherTimeline(A, SELECTED);
-    timeline.polled(ROADS, at(polled), cadence, { situations });
+    timeline.polled(ROADS, at(0), cadence, { situations });
+    timeline.shows(ROADS, shown);
     return { timeline, now: ms(now), verdict: timeline.judge(ROADS, ms(now)) };
   };
 
-  it.each<[string, Rec[], number, string]>([
-    ["nothing ends before the next poll", [incident("one")], 0, "held"],
-    ["a renewal is due a minute and more after it", [incident("one", 181)], 0, "held"],
-    ["a renewal is due within a minute of it", [incident("one", 180)], 0, "strained"],
-    ["a renewal is due before it", [incident("one", 100)], 0, "strained"],
-    ["it ends for good before it", [incident("one", 100, { end: 90 })], 0, "held"],
-    ["it lapsed already", [incident("one", 100), incident("two")], 100, "held"],
-    ["one of another kind is due", [incident("one", 100, { kind: "roadworks" })], 0, "held"],
-    ["one of another place is due", [incident("one", 100, { place: [6, 51] })], 0, "held"],
-    ["the poll is overdue with time to spare", [incident("one", 600)], 524, "held"],
-    ["the poll is overdue and time is short", [incident("one", 600)], 525, "strained"],
-    ["nobody has polled for most of an hour", [incident("one")], 3530, "strained"],
-    ["nobody has polled for an hour", [incident("one")], 3600, "lapsed"],
-  ])("when %s", (_what, situations, now, kind) => {
-    expect(judged(situations, now).verdict.kind).toBe(kind);
+  // What is not shown yet needs every renewal in time. What is shown already needs less.
+  it.each<[string, Rec[], number, string, string]>([
+    ["nothing ends before the next poll", [incident("one")], 0, "held", "held"],
+    ["a renewal is due a minute and more after it", [incident("one", 181)], 0, "held", "held"],
+    ["a renewal is due within a minute of it", [incident("one", 180)], 0, "strained", "strained"],
+    ["a renewal is due a second after it", [incident("one", 121)], 0, "strained", "strained"],
+    ["a renewal is due before any poll", [incident("one", 120)], 0, "strained", "held"],
+    ["it ends for good before it", [incident("one", 100, { end: 90 })], 0, "held", "held"],
+    ["it ends for good after it", [incident("one", 170, { end: 170 })], 0, "held", "held"],
+    ["it lapsed already", [incident("one", 100), incident("two")], 100, "held", "held"],
+    [
+      "one of another kind is due",
+      [incident("one", 170, { kind: "roadworks" })],
+      0,
+      "held",
+      "held",
+    ],
+    ["one of another place is due", [incident("one", 170, { place: [6, 51] })], 0, "held", "held"],
+    ["the poll is overdue with time to spare", [incident("one", 600)], 524, "held", "held"],
+    ["the poll is overdue and time is short", [incident("one", 600)], 525, "strained", "held"],
+    ["the poll is overdue and no time is left", [incident("one", 600)], 599, "strained", "held"],
+    ["nobody has polled for most of an hour", [incident("one")], 3524, "held", "held"],
+    ["nothing is confirmed much longer", [incident("one")], 3525, "strained", "strained"],
+    ["nobody has polled for an hour", [incident("one")], 3600, "lapsed", "lapsed"],
+  ])("when %s", (_what, situations, now, before, shown) => {
+    expect(judged(situations, now).verdict.kind).toBe(before);
+    expect(judged(situations, now, { shown: true }).verdict.kind).toBe(shown);
+  });
+
+  it("is no matter of a check every four minutes of a source polled once an hour", () => {
+    // Confirmed for two hours. Overdue after one, and checked at least every 240 s.
+    for (const shown of [true, false]) {
+      expect(judged([incident("one")], 7200 - 286, { cadence: 3600, shown }).verdict.kind).toBe(
+        "held",
+      );
+      expect(judged([incident("one")], 7200 - 285, { cadence: 3600, shown }).verdict.kind).toBe(
+        "strained",
+      );
+    }
   });
 
   it("names the deadline, the record and the poll that comes too late", () => {
-    expect(judged([incident("one", 170), incident("two", 175)], 0).verdict).toEqual({
-      kind: "strained",
-      deadline: ms(170),
-      because: `oc:situation:${ROADS}:one has to be renewed`,
-      next: ms(120),
-    });
+    for (const shown of [true, false])
+      expect(judged([incident("one", 170), incident("two", 175)], 0, { shown }).verdict).toEqual({
+        kind: "strained",
+        deadline: ms(170),
+        because: `oc:situation:${ROADS}:one has to be renewed`,
+        next: ms(120),
+      });
   });
 
-  it("is no excuse that a member it had before was not renewed in time", () => {
-    // Due at 180, renewed at 120 until 420. The subscriber was away, and is back at 146 or at 181.
-    for (const back of [146, 181]) {
-      const timeline = new PublisherTimeline(A, SELECTED);
-      timeline.polled(ROADS, at(0), 120, { situations: [incident("one", 180), incident("two")] });
-      timeline.polled(ROADS, at(120), 120, { situations: [incident("one", 420), incident("two")] });
-      expect(timeline.judge(ROADS, ms(back))).toEqual({ kind: "held" });
-      expect(timeline.refusal(ROADS, ms(back), released)).toMatchObject({
+  it("is no excuse that a record it shows was not renewed, by the source or to it", () => {
+    const unjustified = (timeline: PublisherTimeline, now: number) => {
+      expect(timeline.judge(ROADS, ms(now))).toEqual({ kind: "held" });
+      expect(timeline.refusal(ROADS, ms(now), released)).toMatchObject({
         refused: true,
         wrong: [expect.stringMatching(/to be shown, and refused \(released\)/)],
       });
-      expect(timeline.refusal(ROADS, ms(back), held)).toEqual({ refused: false, wrong: [] });
+      expect(timeline.refusal(ROADS, ms(now), held)).toEqual({ refused: false, wrong: [] });
+    };
+    // The source is late. The first is due at 300, and nobody has renewed it at 299 or at 301.
+    const late = judged([incident("one", 300), incident("two")], 0, { shown: true }).timeline;
+    unjustified(late, 299);
+    unjustified(late, 301);
+    // All it may lose then is that one, at its own deadline and not before.
+    const there = [published(incident("two"))];
+    const here = [shown(there[0]!, 3600)];
+    const compare = (seconds: number) =>
+      late.compare(
+        ROADS,
+        "situation",
+        { at: ms(seconds), now: ms(seconds), refused: false },
+        there,
+        here,
+      );
+    expect(compare(300)).toEqual([]);
+    expect(compare(299).join()).toMatch(/one at .+ does not show it/);
+    here.pop();
+    expect(compare(301).join()).toMatch(/two at .+: not shown/);
+    // Due at 181, renewed at 120 until 420. The subscriber was away, and is back at 146 or at 200.
+    for (const back of [146, 200]) {
+      const { timeline } = judged([incident("one", 181), incident("two")], 0, { shown: true });
+      timeline.polled(ROADS, at(120), 120, { situations: [incident("one", 420), incident("two")] });
+      unjustified(timeline, back);
     }
-    // Nor that one it still has lapsed, or was erased.
-    const gone = judged([incident("one", 180), incident("two")], 181);
-    expect(gone.timeline.refusal(ROADS, gone.now, released).wrong).toHaveLength(1);
-    const erased = judged([incident("one", 180), incident("two")], 0);
-    expect(erased.timeline.judge(ROADS, erased.now).kind).toBe("strained");
-    erased.timeline.erased(ROADS, `oc:situation:${ROADS}:one`);
-    expect(erased.timeline.judge(ROADS, erased.now).kind).toBe("held");
+  });
+
+  it("may begin anew only after something that makes it", () => {
+    const due = [incident("one", 600)];
+    const kind = (act: (timeline: PublisherTimeline) => void) => {
+      const { timeline, now } = judged(due, 530, { shown: true });
+      act(timeline);
+      return timeline.judge(ROADS, now).kind;
+    };
+    expect(kind(() => undefined)).toBe("held");
+    expect(kind((t) => t.acted(ms(530)))).toBe("held");
+    expect(kind((t) => t.acted(ms(3550)))).toBe("strained");
+    expect(kind((t) => t.readAnew(PARKING))).toBe("held");
+    expect(kind((t) => t.readAnew())).toBe("strained");
+    // It had the first, and cannot tell what went with one it never had.
+    expect(kind((t) => t.erased(ROADS, `oc:situation:${ROADS}:unknown`))).toBe("strained");
+    expect(
+      kind((t) => {
+        t.denied(ROADS, "restricted");
+        t.denied(ROADS, undefined);
+      }),
+    ).toBe("strained");
+    const { timeline } = judged([...due, incident("two")], 0, { shown: true });
+    timeline.erased(ROADS, `oc:situation:${ROADS}:two`);
+    expect(timeline.judge(ROADS, ms(530)).kind).toBe("held");
   });
 
   it("is justified for as long as the reason lasts, and has to be told", () => {
@@ -313,6 +378,11 @@ describe("a source is refused", () => {
       timeline.refusal(ROADS, now, { ...released, ...standing }).wrong.join("\n");
     expect(wrong({ log: [] })).toMatch(/without telling the operator/);
     expect(wrong({ log: [`warn: ${PARKING} of ${A} was released because`] })).toMatch(
+      /without telling the operator/,
+    );
+    // Nothing is held of it any more, and the log still says why. Without that, nobody knows.
+    expect(wrong({ state: undefined, reason: undefined })).toBe("");
+    expect(wrong({ state: undefined, reason: undefined, log: [] })).toMatch(
       /without telling the operator/,
     );
     expect(wrong({ reason: "paced" })).toMatch(/for another reason \(paced\)/);

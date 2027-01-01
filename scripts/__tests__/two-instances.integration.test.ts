@@ -87,19 +87,27 @@ async function counted(api: Api, source: string): Promise<unknown[]> {
     .sort();
 }
 
-/** What was compared of each source while the receiver had to show it, and how often it refused one. */
+/** What was compared of each source, how often the receiver had to show it, and why it did not. */
 interface Tally {
   records: Record<SourceName, number>;
   held: Record<SourceName, number>;
+  /** Given up by the receiver, for what it may give up a source for. */
   refused: number;
+  /** Withheld by the publisher. */
+  denied: number;
   recovered: number;
 }
 const noTally = (): Tally => ({
   records: { [EVENTS]: 0, [FLOW]: 0, [PARKING]: 0 },
   held: { [EVENTS]: 0, [FLOW]: 0, [PARKING]: 0 },
   refused: 0,
+  denied: 0,
   recovered: 0,
 });
+
+const allRight = (wrong: readonly string[]) => {
+  if (wrong.length > 0) throw new Error(wrong.join("\n"));
+};
 
 /** Asks both all there is to ask at the instant they settled and later, and fails where one is wrong. */
 async function inspect(
@@ -117,6 +125,7 @@ async function inspect(
   try {
     for (const source of SOURCES) {
       if (two.collects(source)) {
+        two.timeline.shows(source, false);
         for (const seconds of LATER) {
           at.now = new Date(now + seconds * 1000);
           for (const [cls, question] of RECORDS[source]) {
@@ -134,6 +143,7 @@ async function inspect(
             expect(shown, asked).toHaveLength(
               two.timeline.expected(source, cls, at.now.getTime()).length,
             );
+            tally.records[source] += published?.length ?? 0;
             for (const record of shown ?? [])
               expect((record["provenance"] as Rec)["originChain"] ?? [], asked).toEqual([]);
           }
@@ -143,14 +153,20 @@ async function inspect(
       const verdict = two.timeline.judge(source, now);
       asked = `${source} is ${tell(verdict)}`;
       const { refused, wrong } = two.timeline.refusal(source, now, await two.standing(source));
-      expect(wrong, asked).toEqual([]);
+      allRight(wrong);
       if (verdict.kind === "held") {
         tally.held[source] += 1;
         if (refusedBefore.delete(source)) tally.recovered += 1;
-      } else if (refused) {
+      } else if (verdict.kind === "denied") tally.denied += 1;
+      else if (refused) {
         tally.refused += 1;
         refusedBefore.add(source);
       }
+      // What it shows now it may give up later only for the narrower reasons.
+      two.timeline.shows(
+        source,
+        verdict.kind !== "denied" && verdict.kind !== "lapsed" && !refused,
+      );
       const instants = [
         ...LATER.map((seconds) => now + seconds * 1000),
         ...two.timeline.turns(source, now),
@@ -167,10 +183,9 @@ async function inspect(
             expect(shown, asked).toEqual([]);
             continue;
           }
-          expect(
+          allRight(
             two.timeline.compare(source, cls, { at: instant, now, refused }, published, shown),
-            asked,
-          ).toEqual([]);
+          );
           if (!refused) tally.records[source] += published.length;
         }
         const grid = GRIDS[source];
@@ -264,6 +279,21 @@ it.each([146, 200])(
   120_000,
 );
 
+it("lets a record that is not renewed end by itself, and keeps the rest", async () => {
+  // Polled every 120 s, and the source stops. The first ends at 300.
+  await twoIncidents(300);
+  await two.settle();
+  await inspect(two);
+  for (const seconds of [290, 11, 200]) {
+    two.elapse(seconds);
+    expect(two.timeline.judge(EVENTS, two.nowMs())).toEqual({ kind: "held" });
+    await two.settle();
+    await inspect(two);
+    expect(await two.standing(EVENTS)).toMatchObject({ state: "current" });
+  }
+  expect(two.timeline.expected(EVENTS, "situation", two.nowMs())).toHaveLength(1);
+}, 120_000);
+
 it("refuses a source only while a renewal cannot come in time, says so, and shows it again", async () => {
   const renew = await twoIncidents(181);
   await two.settle();
@@ -281,8 +311,11 @@ it("refuses a source only while a renewal cannot come in time, says so, and show
   await two.settle();
   await inspect(two);
   // The other sources have no part in it.
-  for (const source of [FLOW, PARKING] as const)
-    expect(await two.standing(source)).toMatchObject({ state: "current", log: [] });
+  for (const source of [FLOW, PARKING] as const) {
+    const { state, log } = await two.standing(source);
+    expect(state, source).toBe("current");
+    expect(log.filter((line) => line.includes("released"))).toEqual([]);
+  }
   two.elapse(120);
   renew(undefined);
   await two.report(EVENTS);
