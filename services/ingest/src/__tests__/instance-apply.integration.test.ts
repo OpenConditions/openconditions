@@ -189,7 +189,7 @@ describe("what a change takes away", () => {
       revision: 3,
       result: { restricted: [{ id: MINETUR }] },
     });
-    expect(blockersOf(meanwhile!)[0]?.message).toContain("was not decided");
+    expect(blockersOf(meanwhile!)).toMatchObject([{ code: "undecided" }]);
     expect(repeated).toEqual(meanwhile);
     // One decision, one record.
     expect(

@@ -91,7 +91,7 @@ export class StalePreview extends Error {}
 
 /** Stands in the record of what was taken away while the rest of its change is being tried. */
 const UNDECIDED: Blocker = {
-  code: "preflight",
+  code: "undecided",
   message: "the rest of it was not decided: it was being tried, or whoever asked for it stopped",
   remedy: "look again in a minute, then preview the change again",
 };

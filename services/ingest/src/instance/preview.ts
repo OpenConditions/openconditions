@@ -108,7 +108,9 @@ export interface Blocker {
     | "requalify"
     | "code_approval"
     | "over_capacity"
-    | "preflight";
+    | "preflight"
+    /** The rest of a change that took something away is still being tried, or never was. */
+    | "undecided";
   feed?: string;
   message: string;
   remedy: string;

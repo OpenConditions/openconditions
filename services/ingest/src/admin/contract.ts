@@ -158,6 +158,7 @@ const blockerSchema = z.object({
     "code_approval",
     "over_capacity",
     "preflight",
+    "undecided",
   ]),
   feed: z.string().optional(),
   message: z.string(),
