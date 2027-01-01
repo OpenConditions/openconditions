@@ -604,8 +604,15 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     full: {
       feed: "nl-rdw-parking",
       at: "2026-10-05T03:12:00Z",
-      payloads: { specs: "parking/rdw-nl-specs.json", areas: "parking/rdw-nl-carpool.json" },
-      gives: { features: 1 },
+      payloads: {
+        specs: "parking/rdw-nl-specs.json",
+        areas: [
+          "parking/rdw-nl-garage.json",
+          "parking/rdw-nl-pnr.json",
+          "parking/rdw-nl-carpool.json",
+        ],
+      },
+      gives: { features: 3 },
     },
   },
   "parking/sbb": {
