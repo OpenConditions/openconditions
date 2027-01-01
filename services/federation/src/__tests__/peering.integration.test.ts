@@ -39,8 +39,12 @@ const C = "c.example.org";
 const CALTRANS = caltrans.provenance.sourceId;
 
 const net = new Network();
-/** Moves the services' clocks ahead of the real one, which signs and stamps. */
-let ahead = 0;
+/**
+ * Moves the services' clocks ahead of the real one, which signs and stamps. They
+ * begin with a UTC day: a day and some hours later the first readings must not
+ * yet wait for a rollup, whenever this runs.
+ */
+let ahead = 86_400 - (Math.floor(Date.now() / 1000) % 86_400);
 const clock = { now: () => new Date(Date.now() + ahead * 1000).toISOString() };
 let a: Service;
 let b: Service;
