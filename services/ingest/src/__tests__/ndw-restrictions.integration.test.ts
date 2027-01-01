@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import type { LookupFn } from "@openconditions/ingest-framework";
 import type { SpineSubgraph } from "@openconditions/road-network";
+import { sweepRecords } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
@@ -326,20 +327,34 @@ describe("ndw record lifecycle against a real database", () => {
     // Every read's freshness deadline is NDW's own 300 seconds past its last
     // successful check; the orphan sweep still keeps the situations until the
     // source's 3600-second threshold, then ends them as expired.
-    const [status] = await sql<{ last_network_success_at: Date; freshness_deadline: Date }[]>`
-      SELECT last_network_success_at, freshness_deadline FROM conditions.source_status
+    const [status] = await sql<
+      {
+        last_network_success_at: Date;
+        freshness_deadline: Date;
+        poll_started_at: Date;
+        polled_at: Date;
+      }[]
+    >`
+      SELECT last_network_success_at, freshness_deadline, poll_started_at, polled_at
+        FROM conditions.source_status JOIN conditions.source_evidence USING (source)
        WHERE source = ${SOURCE}`;
+    expect(status!.poll_started_at).toEqual(new Date("2026-09-12T07:20:00.000Z"));
     expect(status!.freshness_deadline.getTime() - status!.last_network_success_at.getTime()).toBe(
       300_000,
     );
-    await sql`UPDATE conditions.source_status
-      SET last_success_at = now() - interval '301 seconds' WHERE source = ${SOURCE}`;
-    await sweepSituations(sql);
+    // Sweep relative to PostgreSQL's acceptance of the 304. The fallback for
+    // a source without an accepted schedule would keep its rows for a day.
+    const sweepAfter = (seconds: number) =>
+      sweepRecords(sql, {
+        ...MODEL,
+        now: new Date(status!.polled_at.getTime() + seconds * 1000).toISOString(),
+        maxAgeSec: 86_400,
+        historyDays: 7,
+      });
+    await sweepAfter(301);
     expect(await ids()).toHaveLength(4);
 
-    await sql`UPDATE conditions.source_status
-      SET last_success_at = now() - interval '3601 seconds' WHERE source = ${SOURCE}`;
-    await sweepSituations(sql);
+    await sweepAfter(3601);
     expect(await ids()).toEqual([]);
     expect((await stored(ROADWORKS_ID))?.tombstone_reason).toBe("expired");
   }, 240_000);

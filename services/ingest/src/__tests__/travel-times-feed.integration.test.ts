@@ -96,7 +96,9 @@ async function route(id: string) {
 afterEach(() => vi.useRealTimers());
 beforeEach(async () => {
   clearReferenceCaches();
-  await sql`TRUNCATE conditions.observation_latest, conditions.feature, conditions.source_status CASCADE`;
+  // A fresh inventory starts with its own rolling series counts.
+  await sql`TRUNCATE conditions.observation_latest, conditions.observation_turnover,
+    conditions.feature, conditions.source_status CASCADE`;
 });
 
 describe("the NDW travel time feed", () => {
@@ -132,7 +134,7 @@ describe("the NDW travel time feed", () => {
   });
 
   it("replaces a time with unknown as soon as the publisher has none", async () => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const readings = edit(READINGS, FAST, (s) =>
       s.replace("<roa:duration>23.347067", "<roa:duration>-1.0"),
     );
@@ -145,12 +147,12 @@ describe("the NDW travel time feed", () => {
     });
     expect(await latest(CITY)).toMatchObject({ value_num: 25.521532 });
     // The next good reading is taken up again.
-    await poll(10);
+    expect((await poll(10)).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, result: "quantity" });
   });
 
   it("withdraws a time of a revision it cannot place until the table catches up", async () => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const revised = (xml: string) =>
       edit(xml, FAST, (s) => s.replace('version="61"', 'version="62"'));
     const readings = revised(READINGS);
@@ -158,7 +160,7 @@ describe("the NDW travel time feed", () => {
     expect(await latest(FAST)).toMatchObject({ result: "unknown", revision: "61" });
 
     clearReferenceCaches();
-    await poll(10, { readings, routes: revised(ROUTES) });
+    expect((await poll(10, { readings, routes: revised(ROUTES) })).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, revision: "62" });
     expect(await route(FAST)).toMatchObject({ revision: 2 });
   });
@@ -168,16 +170,16 @@ describe("the NDW travel time feed", () => {
     const revised = (xml: string) =>
       edit(xml, FAST, (s) => s.replace('version="61"', 'version="62"'));
     const later = { routes: revised(ROUTES), readings: revised(READINGS) };
-    await poll(0);
-    await poll(5, later);
+    expect((await poll(0)).error).toBeUndefined();
+    expect((await poll(5, later)).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ result: "unknown" });
     vi.setSystemTime(new Date("2026-12-29T19:44:00Z"));
-    await poll(15, later);
+    expect((await poll(15, later)).error).toBeUndefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, revision: "62" });
   });
 
   it("withdraws a route the table no longer defines", async () => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const without = (xml: string) =>
       xml
         .split("\n")
@@ -202,7 +204,7 @@ describe("the NDW travel time feed", () => {
       READINGS.replace(/<com:publicationTime>.*?<\/com:publicationTime>/, ""),
     ],
   ])("keeps the last publication when a document %s", async (_what, readings) => {
-    await poll(0);
+    expect((await poll(0)).error).toBeUndefined();
     const result = await poll(5, { readings });
     expect(result.error).toBeDefined();
     expect(await latest(FAST)).toMatchObject({ value_num: 23.347067, result: "quantity" });
