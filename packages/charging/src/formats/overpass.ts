@@ -8,7 +8,13 @@ import {
   recordSkipped,
   osmTag as tag,
 } from "@openconditions/ingest-framework/importer";
-import type { AUDIENCES, AUTHENTICATION_METHODS, PAYMENT_METHODS } from "@openconditions/model";
+import type {
+  AUDIENCES,
+  AUTHENTICATION_METHODS,
+  ExternalId,
+  PAYMENT_METHODS,
+} from "@openconditions/model";
+import { normaliseEmi3 } from "@openconditions/ocpi";
 import type { ChargingReaderFeed } from "../feed-schema.js";
 import { own } from "../records.js";
 import {
@@ -185,12 +191,16 @@ const amount = (value: string | undefined): number | undefined => {
  * powered as the station says where the socket does not, and `frequency=0`
  * is direct current. A socket type not read here, or a count that is no
  * number, is left out and counts as unknown.
+ *
+ * The station's EVSE ids (`ref:EU:EVSE`) name no socket. One beside a single
+ * charge point is that one's; which point any other belongs to is open, so it
+ * is the site's (`siteIds`), and the station counts once as unknown.
  */
-function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[] {
-  const ref = (tag(tags, "ref:EU:EVSE") ?? "")
-    .split(";")
-    .map((r) => emi3Of(r.trim()))
-    .find((r) => r !== undefined);
+function evsesOf(
+  tags: Record<string, string>,
+  unknown: () => void,
+): { evses: EvseInput[]; siteIds: ExternalId[] } {
+  const refs = (tag(tags, "ref:EU:EVSE") ?? "").split(";").flatMap((r) => emi3Of(r.trim()) ?? []);
   const twice = superchargerTwice(tags);
   const types = Object.keys(tags).flatMap((key) => {
     const type = key.match(SOCKET_COUNT)?.[1];
@@ -204,6 +214,7 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
   const wheelchair = own(YES_NO, tag(tags, "wheelchair"));
   const dc = tag(tags, "frequency") === "0";
   const evses: EvseInput[] = [];
+  let points = 0;
   for (const { key, type, value } of types) {
     const socket = own(SOCKETS, type);
     if (socket === undefined) {
@@ -239,6 +250,8 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
           ];
     for (const { count, power, suffix } of groups) {
       if (count === 0) continue;
+      // An uncounted group may be any number of charge points.
+      points += count ?? Number.POSITIVE_INFINITY;
       const connector: ConnectorInput = {
         id: "1",
         standard: socket.standard,
@@ -250,8 +263,6 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
       };
       evses.push({
         key: `${type}${suffix}`,
-        // The EVSE id is the mapper's, so its component id is OSM's claim, not the operator's.
-        ...(evses.length === 0 && ref !== undefined ? { evseId: ref, idAuthority: OSM } : {}),
         ...(count !== undefined && count >= 2 ? { quantity: count } : {}),
         ...(floor === undefined ? {} : { floorLevel: floor }),
         ...(wheelchair === undefined ? {} : { wheelchairAccessible: wheelchair }),
@@ -259,7 +270,19 @@ function evsesOf(tags: Record<string, string>, unknown: () => void): EvseInput[]
       });
     }
   }
-  return evses;
+  const [ref] = refs;
+  const [evse] = evses;
+  if (refs.length === 1 && points === 1 && evse !== undefined) {
+    // The id is the mapper's, so it is OSM's claim, not the operator's.
+    Object.assign(evse, { evseId: ref, idAuthority: OSM });
+    return { evses, siteIds: [] };
+  }
+  if (refs.length > 0) unknown();
+  const ids = new Set(refs.map(normaliseEmi3));
+  return {
+    evses,
+    siteIds: [...ids].map((id) => ({ scheme: "emi3:evse", id, authority: OSM })),
+  };
 }
 
 /**
@@ -350,13 +373,18 @@ export function parseOverpassCharging(
         const id = tag(tags, `ref:${scheme}`);
         return id === undefined || !/^\d+$/.test(id) ? [] : [{ scheme, id, authority: OSM }];
       });
+      const { evses, siteIds } = evsesOf(tags, unknown);
       const input: SiteInput = {
         stationId: `${element.type}/${element.id}`,
         providerId: false,
         point: [element.lon, element.lat],
         ...(element.centre ? { geometryOrigin: "derived" as const } : {}),
         lang: UNDETERMINED,
-        externalIds: [{ scheme: `osm:${element.type}`, id: String(element.id) }, ...crossFeed],
+        externalIds: [
+          { scheme: `osm:${element.type}`, id: String(element.id) },
+          ...crossFeed,
+          ...siteIds,
+        ],
         name: namesOf(tags),
         operator: operator === undefined ? undefined : { name: operator, wikidata },
         owner: owner === undefined ? undefined : { name: owner },
@@ -386,7 +414,7 @@ export function parseOverpassCharging(
                 region: tag(tags, "addr:state"),
               },
             }),
-        evses: evsesOf(tags, unknown),
+        evses,
       };
       out.features.push(siteDraft(feed, input, ctx.fetchedAt));
     }

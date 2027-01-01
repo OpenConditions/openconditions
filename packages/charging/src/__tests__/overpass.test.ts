@@ -118,7 +118,7 @@ describe("overpass", () => {
           lon: 8.4,
           tags: {
             amenity: "charging_station",
-            "socket:type2": "2",
+            "socket:type2": "1",
             "ref:EU:EVSE": "0815;DE*ABC*E123*1",
           },
         },
@@ -136,6 +136,47 @@ describe("overpass", () => {
       details: { evseId: "DE*ABC*E123*1" },
     });
     expect(components(out.features[1])[0]).not.toHaveProperty("externalIds");
+  });
+
+  test("Overpass: an EVSE id is a charge point's only where the station has one of each", () => {
+    drainSkipped("osm-charging");
+    const idsOf = (tags: Record<string, string>) => {
+      const [station] = parse(
+        elements([
+          {
+            type: "node",
+            id: 5,
+            lat: 49.01,
+            lon: 8.4,
+            tags: { amenity: "charging_station", ...tags },
+          },
+        ]),
+      ).features;
+      return {
+        site: ((station?.["externalIds"] ?? []) as { scheme: string; id: string }[])
+          .filter((e) => e.scheme === "emi3:evse")
+          .map((e) => e.id),
+        points: components(station).flatMap((c) => c.details["evseId"] ?? []),
+        skipped: drainSkipped("osm-charging"),
+      };
+    };
+    const one = "DE*ABC*E1";
+    const open = (...site: string[]) => ({ site, points: [], skipped: { unknown_value: 1 } });
+    expect(idsOf({ "socket:type2": "1", "ref:EU:EVSE": one })).toEqual({
+      site: [],
+      points: [one],
+      skipped: {},
+    });
+    // Two ids for two sockets of each type; one for two; one for two types; a number nobody tagged.
+    const two = { "ref:EU:EVSE": `${one};DE*ABC*E2` };
+    expect(idsOf({ "socket:schuko": "2", "socket:type2": "2", ...two })).toEqual(
+      open("DEABCE1", "DEABCE2"),
+    );
+    expect(idsOf({ "socket:type2": "2", "ref:EU:EVSE": one })).toEqual(open("DEABCE1"));
+    expect(idsOf({ "socket:type2": "1", "socket:chademo": "1", "ref:EU:EVSE": one })).toEqual(
+      open("DEABCE1"),
+    );
+    expect(idsOf({ "socket:type2": "yes", "ref:EU:EVSE": one })).toEqual(open("DEABCE1"));
   });
 
   test("Overpass: bicycle chargers of Karlsruhe are skipped, and a car charger that also serves bicycles is kept", () => {
@@ -158,10 +199,13 @@ describe("overpass", () => {
       ["type2", 2, undefined],
       ["type2/1", undefined, 22],
     ]);
-    // The refs of the site go to its first charge point, as its eMI3 id under OSM's authority.
-    expect(components(enbw)[0]!.externalIds).toEqual([
+    // Two EVSE ids beside two sockets of each type: whose is open, so they are the site's, as OSM's claim.
+    expect(enbw?.["externalIds"]).toEqual([
+      { scheme: "osm:node", id: "3194635651" },
       { scheme: "emi3:evse", id: "DEEBWE9048941", authority: "osm" },
+      { scheme: "emi3:evse", id: "DEEBWE9048942", authority: "osm" },
     ]);
+    for (const c of components(enbw)) expect(c).not.toHaveProperty("externalIds");
     expect(enbw).toMatchObject({ details: { brand: "EnBW" } });
 
     // A Tesla Supercharger: its eleven CCS plugs, tagged as the Supercharger's and as CCS.
@@ -224,7 +268,8 @@ describe("skips", () => {
 
   test("the fixture reports what it leaves unread", () => {
     osm();
-    expect(drainSkipped(catalogFeed("osm-charging").id)).toEqual({});
+    // Two stations of EnBW with two EVSE ids each and several sockets.
+    expect(drainSkipped(catalogFeed("osm-charging").id)).toEqual({ unknown_value: 2 });
   });
 
   test("contacts, payment, roof, photo, cross-feed refs, counts per output and NACS by frequency", () => {
