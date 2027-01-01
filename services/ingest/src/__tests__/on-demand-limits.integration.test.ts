@@ -2,9 +2,18 @@ import { ensureObservationPartitions, retentionClasses } from "@openconditions/s
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import type { ImporterRunner } from "../importers/runner.js";
 import { takeCellTokens } from "../on-demand/limits.js";
 import { readThrough } from "./helpers/authority.js";
-import { onDemandFeed, readThroughDeps, registry, START, upstream } from "./helpers/on-demand.js";
+import {
+  onDemandFeed,
+  readThroughDeps,
+  registry,
+  START,
+  testDomain,
+  upstream,
+} from "./helpers/on-demand.js";
+import { stubImporters } from "./helpers/stub-importers.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
   const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
@@ -189,5 +198,39 @@ describe("on-demand request limits", () => {
       sources: [{ id: feed.id, complete: true }],
     });
     expect(up.calls.map((u) => u.searchParams.get("key"))).toEqual(["k-123"]);
+  }, 60_000);
+
+  test("a cell no reader is installed for spends no request and is asked for once there is one", async () => {
+    const feed = onDemandFeed("noreader", { requestLimits: { perDay: 50 } });
+    const up = upstream();
+    const installed = stubImporters(testDomain);
+    let missing = true;
+    const importers: ImporterRunner = {
+      ...installed,
+      artifact: (family) =>
+        missing
+          ? Promise.reject(new Error(`no importer ${family} is installed`))
+          : installed.artifact(family),
+    };
+    const read = () =>
+      readThrough(
+        sql,
+        { feeds: [feed] },
+        { bbox: THREE_CELLS, class: "feature", kinds: ["fuel_station"], scope: "public" },
+        { ...readThroughDeps(up.fetch, 5000), importers },
+      );
+    const expected = { id: feed.id, complete: false, reason: "unavailable" };
+    expect(await read()).toEqual({ partial: true, sources: [expected] });
+    expect(await read()).toEqual({ partial: true, sources: [expected] });
+    const [left] = await sql<{ cells: number; attempts: number; quota: number }[]>`
+      SELECT (SELECT count(*)::int FROM conditions.on_demand_fetch WHERE source_id = ${feed.id}) AS cells,
+             (SELECT count(*)::int FROM conditions.source_poll_attempt WHERE source = ${feed.id}) AS attempts,
+             (SELECT count(*)::int FROM conditions.on_demand_quota WHERE source_id = ${feed.id}) AS quota`;
+    expect(left).toEqual({ cells: 0, attempts: 0, quota: 0 });
+    expect(up.calls).toHaveLength(0);
+
+    missing = false;
+    expect(await read()).toEqual({ partial: false, sources: [{ id: feed.id, complete: true }] });
+    expect(up.calls).toHaveLength(3);
   }, 60_000);
 });

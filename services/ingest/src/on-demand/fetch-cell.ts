@@ -20,7 +20,7 @@ import { admit, carryOut, type Work } from "../authority/work.js";
 import { domainOf, slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
-import { decode } from "../importers/decode.js";
+import { decode, importerOf } from "../importers/decode.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { endpointUrls, plainPayloads } from "../pipeline/facts.js";
@@ -58,7 +58,7 @@ export interface FetchCellDeps {
  * this fetch or another's), or without: the fetch `failed` (or failed recently and
  * backs off), the source's quota left no request (`limited`), or the read's own
  * budget none for this cell (`over_budget`), other work of the cell is under way elsewhere (`busy`), or this
- * process may not ask the publisher at all (`unavailable`).
+ * process may not ask the publisher at all or has no reader for its answer (`unavailable`).
  */
 export type CellOutcome =
   CellAnswer | "failed" | "limited" | "over_budget" | "busy" | "unavailable";
@@ -113,7 +113,7 @@ export interface CellInterest {
  * Wants one cell of an on-demand source brought up to date, sharing the fetch
  * under way for it. A source this instance has not approved is refused before
  * its ledger or quota is read. The fetch waits its turn, a few of a source and of all
- * sources at a time; then one short transaction admits it (`admitWorkIn`), looks
+ * sources at a time; then, if the reader of its answer is installed, one short transaction admits it (`admitWorkIn`), looks
  * at the cell once more and takes its requests from the source's quota: a cell
  * that is refused there, or that no read wants any more by then, leaves no trace.
  * Otherwise every data endpoint is fetched for the cell, holding no database
@@ -184,6 +184,8 @@ async function fetchInTurn(
   const { fetches, claims } = turnsOf(feed.id);
   const outcome = await fetches.run(signal, () =>
     everySource.run(signal, async () => {
+      // Nothing is claimed of a quota, or asked of a publisher, for an answer nothing could decode.
+      if (!(await hasReader(feed, deps.importers ?? sharedImporters()))) return "unavailable";
       const now = deps.now();
       const claimed = await claims.run(signal, () => claimCell(feed, cell, deps.authority, now));
       if (claimed === undefined) return undefined;
@@ -192,6 +194,24 @@ async function fetchInTurn(
     }),
   );
   return outcome ?? "busy";
+}
+
+/** The sources found without a reader: said once, until one is installed. */
+const readerless = new Set<string>();
+
+/** Whether the reader of a feed's format is installed and can run here. */
+async function hasReader(feed: CatalogFeed, importers: ImporterRunner): Promise<boolean> {
+  try {
+    await importerOf(importers, feed);
+    readerless.delete(feed.id);
+    return true;
+  } catch (err) {
+    if (!readerless.has(feed.id)) {
+      coreLog.error(`[on-demand] ${feed.id}: not fetched: ${feedErrorMessage(feed, err)}`);
+    }
+    readerless.add(feed.id);
+    return false;
+  }
 }
 
 /** Rolls a claim back with what it found instead. */
