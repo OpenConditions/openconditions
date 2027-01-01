@@ -11,18 +11,18 @@ When a verified request concerns a situation, feature or offer, use the federati
 ## Before you erase anything
 
 1. Confirm the request and identify the full record ID, class and originating instance. Check provenance and `originChain` for upstream contacts. If a feed still supplies the content, arrange a correction at the source.
-2. Identify other copies, including archives, mirrors, derived outputs and backups. If you hold another instance's record, contact its operator. Erasing your local copy won't erase the original.
+2. Identify other copies, including archives, mirrors, derived outputs and backups. If you hold another instance's record, contact its operator. The command below deletes what peers sent you under that ID and refuses it from then on. It won't erase the original.
 3. For a reporter key, use [reporter deletion](crowd-reporting-limitations.md#retention-and-deletion) separately. The command below doesn't accept observations or remove reporter keys. Investigate readings, logs and other retained data on their own terms.
 
 ## Erase and verify
 
 Run `node dist/admin.js erase <class> <recordId>` with the [federation role and instance ID](federation-onboarding.md#operator-commands). Replace `<class>` with `situation`, `feature` or `offer`. Use the complete ID, including its namespace.
 
-The command returns `erased` or `already erased`. A `not found` response exits nonzero. Check the class, instance, ID and any copies outside the database before closing the request.
+The command returns `erased`, `already erased` or `erased what was received from <instanceId>`. A `not found` response exits nonzero. Check the class, instance, ID and any copies outside the database before closing the request.
 
 - **Current record and revisions.** The operation removes the content and revision history. Until the [history sweep](storage.md) purges it, a lookup by ID can still show a stub with class, kind, identifiers, source, terms and a `rights_revoked` tombstone. An erased feature also leaves the combined feature view.
-- **Journal and peers.** Erasure removes prior create and update entries from the outbox. For records you publish, the journal retains the delete so subscribers can apply it. A peer can retract only a copy it supplied. Signed delivery authenticates the exchange, without establishing what the recipient did afterwards.
-- **Repeat deliveries.** For 30 days, `conditions.federation_tombstone` retains a digest of the full record ID and the erasing peer's identity, if any. A local erasure blocks delivery of that ID from every peer. A peer erasure blocks redelivery from that peer. The sweep removes expired entries.
+- **Journal and peers.** Erasure removes prior create and update entries from the outbox. For records you publish, the journal retains the delete. A peer that was given the record reads the erasure at its next check, normally within five minutes, and before any other data. It deletes the record, its events and every copy under your grants. This also works after its grant ended, for 60 days. A peer can erase only copies it supplied. Signed delivery authenticates the exchange, without establishing what the recipient did afterwards.
+- **Repeat deliveries.** For 400 days, `conditions.federation_tombstone` retains a digest of the full record ID and the erasing peer's identity, if any. A local erasure blocks delivery of that ID from every peer. A peer erasure blocks redelivery from that peer, and lasts longer if the peer keeps sending the record. The sweep removes expired entries.
 - **Published files.** The next successful [archive build](archive.md) rewrites affected dated files. Verify the result and replace any cached copies. With `ARCHIVE_CRON=off`, remove affected files from circulation and correct them yourself. Keep them offline if the rewrite fails.
 
 Notify recipients through the channels agreed with each operator. Record whom you contacted, their replies and any remaining copies. Keep a protected log of decisions separate from the backup. **Repeat erasures after restoring an older database, before serving traffic.** A restore can bring back the record and lose the fact that blocked it. Follow the [restore procedure](backup-restore-upgrade.md).

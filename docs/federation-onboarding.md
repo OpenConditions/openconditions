@@ -1,16 +1,16 @@
 ---
 title: Exchange records with another instance
 sidebar_label: Connect a peer
-description: Set up a federation peer, verify the first subscription and recover from a missed update or database restore.
+description: Set up a federation peer, choose what to read from it, switch where a source comes from and recover after a gap or restore.
 ---
 
 # Exchange records with another instance
 
 Federation is optional and off by default. Two operators can exchange records directly by verifying each other's public keys. You don't need a central account or [federation registry](federation-registry.md). The project ships no production registry root. Its [root creation tools](federation-registry.md#protect-the-trust-root) are for tests only.
 
-Each publisher sends its own eligible situations. It sends features and offers only if its operator [gives them events](configuration.md#storage-and-retention). Changes to readings aren't sent. Read them from the publisher's [API](api.md) or [archive](archive.md). A publisher won't relay a third party's records. Check the [licence and attribution](licensing.md) for what you plan to share.
+You name the sources you want from a peer. Your instance then reads what holds now of situations, features, offers and readings, and keeps it current. For situations it can also keep the ordered history of changes. A publisher won't relay a third party's records. Check the [licence and attribution](licensing.md) for what you plan to share.
 
-**Before opening public routes**, agree with the other operator on what to exchange, who handles requests to remove data and how to report a compromised key. Sign the appropriate [peering agreement](federation-gdpr.md#sample-peering-agreement). Anyone with access to the routes can read the discovery documents, the public outbox window and the published archive. A subscription filter doesn't make records private.
+**Before opening public routes**, agree with the other operator on what to exchange, who handles requests to remove data and how to report a compromised key. Sign the appropriate [peering agreement](federation-gdpr.md#sample-peering-agreement). Anyone with access to the routes can read the discovery documents, the public outbox window and the published archive. Limiting what a peer may read doesn't make records private.
 
 ## Start with no peers
 
@@ -99,12 +99,12 @@ maps.example.org {
 }
 ```
 
-## Pin the peer and subscribe
+## Pin the peer and choose what to read
 
 1. Exchange each operator's instance ID, full actor URL and `publicKeyMultibase` values over an authenticated channel, such as signed email. Record all three together. A hostname can differ from the instance ID.
-2. Check the public actor against this information. Discovery is unsigned. Never accept a changed pin just because it appears there. An older 0.3 actor may omit `instanceId`, in which case confirm it directly with the operator.
+2. Check the public actor against this information. Discovery is unsigned. Never accept a changed pin just because it appears there.
 3. Add a peer record at **both** ends. In `OPENCONDITIONS_FEDERATION_PEERS` use a JSON array like the one below. Replace the example test key with the verified key. Never reuse a pin for two peers or add yourself.
-4. Give the peer the [trust tier](federation-protocol.md#3-trust) you intend to grant it. Your peer decides what tier you get. Only the receiving instance needs `pull` in a one-way exchange.
+4. Give the peer the [trust tier](federation-protocol.md#3-trust) you intend to grant it. Your peer decides what tier you get. Only the instance that reads needs `receive` in a one-way exchange.
 
 ```json
 [
@@ -113,32 +113,80 @@ maps.example.org {
     "actorUrl": "https://de.example.org/.well-known/openconditions/actor.json",
     "pinnedKeys": ["z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"],
     "trustTier": 1,
-    "pull": { "filter": { "classes": ["situation"], "kinds": ["closure", "incident"] } }
+    "receive": [
+      {
+        "source": "de-autobahn-events",
+        "coverage": { "situation": "events" },
+        "kinds": ["closure", "incident"]
+      }
+    ]
   }
 ]
 ```
 
-Apply the settings on both sides. For Compose, put the array on one line in single quotes and run `docker compose up --detach --wait federation`. The example asks for closures and incidents. The service creates a pull subscription at the peer and reads its journal about every 30 seconds.
+Apply the settings on both sides. For Compose, put the array on one line in single quotes and run `docker compose up --detach --wait federation`. The example reads the closures and incidents of one source and keeps their history of changes.
+
+### Select a source
+
+Each entry of `receive` names one source of the peer and what you want of it. Ask the other operator for the source IDs, or look them up in the peer's public [`/sources`](api.md) list.
+
+| Field             | Use                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `source`          | The source ID at the peer                                                                                         |
+| `coverage`        | The record classes, each with `current` or `events`. For example `{"feature":"current","observation":"current"}`. |
+| `properties`      | Required for `observation`. For example `["traffic.speed"]`.                                                      |
+| `kinds`           | Limit situations, features and offers to these kinds                                                              |
+| `area`            | Limit to `[west, south, east, north]` in degrees                                                                  |
+| `minEvidenceTier` | For the source `crowd`, the weakest evidence to accept. Default `corroborated`.                                   |
+| `aliases`         | Other IDs the same source has here. They share its origin.                                                        |
+
+To limit what a peer can read from you, add `"offer": {"sources": ["nl-ndw-flow"]}` to its record. Without `offer` it can ask for every source whose terms allow redistribution. Restricted sources are never offered.
+
+### Know what is guaranteed
+
+- **`current`** gives you what holds now. You may never see a value that came and went between two reads.
+- **`events`** also gives you each change the publisher keeps, in order. Situations have them by default. The publisher can [add features and offers](configuration.md#storage-and-retention). Readings have no events.
+- **Live routing isn't offered.** Received records appear in the [read API](api.md) and in the SQL functions below. They stay out of traffic tiles, segment speeds and road closures for routing.
+
+A publisher refuses what it can't keep, and the log names the reason. Received records stay separate from your own. They don't enter your readings' history, averages, fused values, crowd evidence or archive, and you never pass them on.
 
 ### Check the first exchange
 
-Use your own public URL in these commands.
+Use your own public URL in the first command.
 
 ```sh
 curl -fsS https://nl.example.org/.well-known/openconditions/peers.json
-curl -fsS 'https://nl.example.org/peer/outbox?limit=1'
 docker compose logs federation
+docker compose exec federation node dist/admin.js received
 ```
 
-The peer list includes pins and any configured certificate fingerprints. It omits pull and push filters. The unsigned outbox request checks the public route only. An empty `orderedItems` array is normal when nothing eligible changed within the public window.
+The peer list includes pins and any configured certificate fingerprints. It omits what you receive and offer.
 
-Look for `pull subscription at de.example.org created` on the subscriber, then check for a known eligible record from the publisher in the subscriber's [read API](api.md). If the logs say `capabilities of … not refreshed` or `pull subscription at … not kept`, compare both pins, the public URL and proxy path, clocks, advertised delivery modes and [filter requirements](federation-protocol.md#7-subscriptions). The service retries after a minute, doubling the interval to at most an hour.
+Look for `de-autobahn-events of de.example.org granted` in the log. The last command then prints a line such as this one.
 
-A new or returning subscriber may have to download the publisher's archive before reading live changes. Allow space in `TMPDIR` (`/data` in the supplied containers) for files of up to 32 GiB each. Even a narrow filter can require all four files. The service checks their sizes and hashes against a signed page and allows an hour per file. It imports each snapshot at most once and waits at least a day between imports.
+```text
+de-autobahn-events from de.example.org: current, 412 records, read 2026-09-06T10:02:11.000Z, source polled 2026-09-06T10:01:40.000Z
+```
 
-### Add push or change a filter
+`pending` means the first read hasn't finished. Nothing of the source is shown until it has. Then check for a known record in your [read API](api.md).
 
-Keep a pull for completeness. For quicker delivery, add `subscribe` alongside `pull` in the peer record. This example asks the peer to push matching priority changes to `<baseUrl>/peer/inbox`.
+If the log says `refused` or `not read`, act on the reason it gives. `refused (not_published)` can mean that the source hasn't published anything yet. The service asks again after a minute, and after ten minutes for other refusals. If it says `capabilities of … not refreshed`, compare both pins, the public URL and proxy path, and the clocks.
+
+### Choose or switch the origin of a source
+
+A source has one origin at a time, either your own collection or one named peer. If you don't collect a source and nobody chose otherwise, the peer named in `receive` becomes its origin. If you do collect it, your collection stays the origin until you say otherwise.
+
+1. Name the source under `receive` of the new peer and remove it from any other. The service refuses to start if two peers name the same source.
+2. Run `node dist/admin.js origin <sourceId> <instanceId>`, or `local` in place of the instance ID to go back to your own collection. Add `--alias <otherId>` for each other ID the source has here.
+3. Restart federation to apply the changed peer record.
+
+What the previous origin sent disappears with the command. The new peer's records appear after its first complete read, so expect a gap. **The service never switches by itself.** If the chosen peer fails, withdraws the source or denies it, the source stays empty. Your own stored records and their history stay in the database whichever origin you choose.
+
+One publisher's data can arrive under two different source IDs. `received` and the log name pairs that `may be one source`. Choose one origin for both, with `--alias`, or the same event can appear twice. Crowd reports are each instance's own and need no choice, so you can receive `crowd` from several peers.
+
+### Add push
+
+Push is optional and never replaces `receive`. It brings closures and incidents a little earlier, under a grant you already hold. Add `subscribe` to the peer record to have the peer send matching priority changes to `<baseUrl>/peer/inbox`.
 
 ```json
 {
@@ -149,11 +197,21 @@ Keep a pull for completeness. For quicker delivery, add `subscribe` alongside `p
 }
 ```
 
-A webhook needs a bounded filter. Use `sourceLiveness: true` to learn when a source was last polled, so copies without an expiry stay current. When filtering by `properties`, also name the `kinds` you want. Duplicate pull and push deliveries don't create two copies.
+A webhook needs a bounded filter. Subscriptions last 30 days. Hourly upkeep creates missing subscriptions, repairs disabled pushes and renews leases with 15 days or less left. Removing `subscribe` locally stops upkeep but leaves the remote lease. Arrange termination with the publisher or send a [signed subscription delete](federation-protocol.md#7-subscriptions).
 
-Subscriptions last 30 days. Hourly upkeep creates missing subscriptions, repairs disabled pushes and renews leases with 15 days or less left. Removing `subscribe` locally stops upkeep but leaves the remote lease. Arrange termination with the publisher or send a [signed subscription delete](federation-protocol.md#7-subscriptions).
+## Read what you receive in SQL
 
-Filters apply from the saved cursor. To recover unchanged situations, features and offers after widening a filter, include them in `pull.filter`, wait for a successful pull and request `reconcile`. It can't reconstruct skipped history.
+The [read API](api.md) includes received records beside your own. In SQL, use the functions `conditions.peer_situations(now())`, `peer_features(now())`, `peer_offers(now())` and `peer_readings(now())`. They apply the grant, the chosen origin and the deadline of each record. Don't read the `peer_` tables directly, because they also hold records that no longer apply.
+
+`conditions.peer_event` holds the ordered events and `conditions.peer_event_gap` the stretches the publisher couldn't give. They are history. Use the functions to find out what holds now. Received events are deleted after 37 days.
+
+## When a peer falls behind
+
+- **The peer doesn't answer.** The service waits 10 seconds and doubles the wait up to ten minutes. It goes on from the page it had reached. Other peers aren't affected.
+- **Records disappear.** A received record lasts only while the publisher confirms it. Once the publisher stops reaching its source, a record without an end of its own lapses after two hours, or four polling intervals if that is longer. States such as free parking spaces lapse after 30 minutes or two intervals. `source polled` in `received` shows the last confirmed poll. Contact with the peer alone doesn't extend anything.
+- **Events are missing.** `gaps in its events` counts the stretches the publisher named. The reasons are in [the protocol](federation-protocol.md#events). Missing events don't affect what is shown now.
+- **Records were not taken.** The log names one and the reason, such as a schema this build doesn't have. Update the older instance. Its next complete read includes them.
+- **The source's terms changed.** The publisher issues a new grant and the source is read again from the start. If it withdrew its rights, the received records and events are deleted.
 
 ## Operator commands
 
@@ -165,12 +223,14 @@ docker compose exec federation node dist/admin.js blocked
 
 In a built checkout, use `pnpm --filter @openconditions/federation-api federation-admin blocked`. The command needs the federation role's `DATABASE_URL` or `DATABASE_URL_FILE` and the sealed `OPENCONDITIONS_INSTANCE_ID`. It exits nonzero on invalid arguments or failure.
 
-| Arguments after `node dist/admin.js`   | Effect                                                                                                                                                                                                    |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `block <instanceId> [--reason <text>]` | Stop signed exchange with this peer in both directions. Earlier copies and public access remain. The local block records `federation-admin` as the operator. Include a reference in the reason if needed. |
-| `blocked` or `unblock <instanceId>`    | List blocks or lift one.                                                                                                                                                                                  |
-| `reconcile <instanceId>`               | Schedule a comparison after the next catch-up. Fails if this instance has never pulled the peer.                                                                                                          |
-| `erase <class> <recordId>`             | [Erase a situation, feature or offer](federation-gdpr.md). This removes content and revision history.                                                                                                     |
+| Arguments after `node dist/admin.js`                           | Effect                                                                                                                                                                                                                       |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `received`                                                     | Show each source read from a peer, how far it got, what is missing and pairs that may be one source.                                                                                                                         |
+| `granted`                                                      | Show what peers were granted here.                                                                                                                                                                                           |
+| `origin <sourceId> <instanceId or local> [--alias <sourceId>]` | [Choose where a source comes from](#choose-or-switch-the-origin-of-a-source).                                                                                                                                                |
+| `block <instanceId> [--reason <text>]`                         | Stop signed exchange with this peer in both directions and hide everything received from it. Public access remains. The local block records `federation-admin` as the operator. Include a reference in the reason if needed. |
+| `blocked` or `unblock <instanceId>`                            | List blocks or lift one.                                                                                                                                                                                                     |
+| `erase <class> <recordId>`                                     | [Erase a situation, feature or offer](federation-gdpr.md). This removes content and revision history.                                                                                                                        |
 
 ## Keys and rotation
 
@@ -180,27 +240,25 @@ Keys last six months. Within 30 days of expiry the service publishes an endorsed
 
 ## Restoring or moving the database
 
-Follow the [backup and restore procedure](backup-restore-upgrade.md). Keep services and public routes offline while checking the restored data. Repeat erasures and blocks made after the backup. A subscriber's 30-day erasure record cannot permanently protect against a publisher restoring deleted data.
+Follow the [backup and restore procedure](backup-restore-upgrade.md). Keep services and public routes offline while checking the restored data. Repeat erasures, blocks and [origin choices](#choose-or-switch-the-origin-of-a-source) made after the backup. A subscriber remembers an erasure for 400 days and then can't protect against a publisher that restored the data.
 
 - **Registry.** Preserve `/data/registry` separately. OpenMapX excludes this volume from managed backups. Restore the latest trusted cache. If it's gone, verify the current root and metadata versions out of band before starting with a fresh cache. See [registry recovery](federation-registry.md#if-verification-fails).
 - **Journal.** Cursors belong to a database history, called an epoch. A restore to a different database, transaction IDs going backwards or a timeline change normally starts a new epoch. Detection depends on the database role's permissions. After an in-place physical rollback, or if you can't rely on detection, run `DELETE FROM conditions.federation_journal;` in the restored database before starting federation. Keep `conditions.federation_outbox` intact.
-- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, keeps delete entries and journals the current records again. Subscribers seeing a changed epoch or `cursorAhead` read from the beginning.
+- **Startup.** Look for `journal epoch <epoch> started: <reason>`. Possible reasons include `requested`, `database-replaced`, `transaction-ids-went-back` and `timeline-changed`. A new epoch resets push cursors, keeps delete entries and starts a new history for every source. Your peers get new grants and read each source again from the start.
 
-A replay can't tell a subscriber what disappeared during a rollback. A long absence can also outlast the 37-day journal. After a reset, a page beyond the live window or a first answer in 30 days, a pulling subscriber compares its copies with the [publisher's current state](federation-protocol.md#the-publishers-record-state). The latter two triggers avoid repeating a recent comparison. The check starts at the live tail and needs protocol 0.3 or later.
-
-Look for `reconcile of <peer>` in the subscriber's logs. The service saves its progress after each page. It can replace a copy with a lower revision, apply a missed erasure or withdraw a record the publisher no longer knows. It leaves concurrent local changes and locally rejected or superseded copies alone. Check any refused records and ask push-only peers to arrange a pull and comparison.
+A subscriber needs no command after its publisher was restored. It hides what it held, reads each source again and records a `restore` gap in its events. After restoring a **subscriber**, it continues from the position in its backup, and the publisher sends what changed since. Check `received` on both sides once traffic resumes.
 
 ## Journal lag
 
 Check `GET /status/journal` on the internal listener. `heldSince` is null when no entries are held back. If `lagSec` exceeds `convergenceBound`, look for a long-running write transaction anywhere on the PostgreSQL server. The log names the application when permissions allow. The service checks once a minute. `/status` can stay healthy throughout.
 
-For a dedicated deployment, `OPENCONDITIONS_DB_POOL_MAX` defaults to two connections, plus one separate lock connection. Allow room for the admin command. `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` defaults to 300000 per startup wait. `OPENCONDITIONS_DB_WRITE_BATCH_SIZE` accepts 1 through 1000 and defaults to 1000.
+For a dedicated deployment, `OPENCONDITIONS_DB_POOL_MAX` defaults to four connections, plus one separate lock connection. Allow room for the admin command. `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` defaults to 300000 per startup wait. It makes two fewer pages at a time than it has connections, so small requests always find one.
 
 ## Peers on a private network
 
-The service checks each destination and redirect, including archive and registry hosts. To allow a private peer, add only the required hostnames to `OPENCONDITIONS_EGRESS_ALLOWED_HOSTS` on each calling side, separated by commas. Other private, loopback and link-local addresses are refused. Webhook inboxes normally require public HTTPS. The private HTTP exception only applies to an allowed host matching the subscriber's actor host.
+The service checks each destination and redirect, including registry hosts. To allow a private peer, add only the required hostnames to `OPENCONDITIONS_EGRESS_ALLOWED_HOSTS` on each calling side, separated by commas. Other private, loopback and link-local addresses are refused. Webhook inboxes normally require public HTTPS. The private HTTP exception only applies to an allowed host matching the subscriber's actor host.
 
-`OPENCONDITIONS_FETCH_TIMEOUT_MS` defaults to 60000 for ordinary requests and `OPENCONDITIONS_MAX_REDIRECTS` to five. Archive downloads have their own timeout.
+`OPENCONDITIONS_FETCH_TIMEOUT_MS` defaults to 60000 for ordinary requests and `OPENCONDITIONS_MAX_REDIRECTS` to five.
 
 ## Mutual TLS
 
@@ -238,4 +296,4 @@ When the certificate header is configured, federation refuses to start unless ev
 
 The same proxy list controls `X-Forwarded-For` for anonymous `/peer/outbox` reads. Federation applies the tier 0 budget per client address (per /64 for IPv6). With no list it ignores forwarded addresses, so everyone behind a proxy shares the proxy’s budget. See [running behind reverse proxies](reverse-proxies.md).
 
-For a peer that requires mutual TLS of this instance, set `OPENCONDITIONS_FEDERATION_CLIENT_CERT_FILE` and `OPENCONDITIONS_FEDERATION_CLIENT_KEY_FILE` to the files of a PEM certificate and its key (or give the PEM itself in the variables without `_FILE`). Use each value in only one form. Restart the service to pick up a new certificate. Missing or mismatched pairs prevent startup. The service presents that certificate on every request it sends to a peer: its pulls, the comparison of copies, the webhook pushes, the subscription upkeep, the capability refresh and the archive downloads. The registry is fetched without it. The certificate must be one the peer's proxy trusts, and its SHA-256 fingerprint (`openssl x509 -in client.pem -noout -fingerprint -sha256`) is what the other operator pins in `mtlsFingerprints`.
+For a peer that requires mutual TLS of this instance, set `OPENCONDITIONS_FEDERATION_CLIENT_CERT_FILE` and `OPENCONDITIONS_FEDERATION_CLIENT_KEY_FILE` to the files of a PEM certificate and its key (or give the PEM itself in the variables without `_FILE`). Use each value in only one form. Restart the service to pick up a new certificate. Missing or mismatched pairs prevent startup. The service presents that certificate on every request it sends to a peer: its pulls, the webhook pushes, the subscription upkeep and the capability refresh. The registry is fetched without it. The certificate must be one the peer's proxy trusts, and its SHA-256 fingerprint (`openssl x509 -in client.pem -noout -fingerprint -sha256`) is what the other operator pins in `mtlsFingerprints`.

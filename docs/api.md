@@ -65,6 +65,10 @@ id=$(printf '%s\n' "$page" | jq -r '.records[0].id // empty | @uri')
 if [ -n "$id" ]; then curl -fsS "$base/situations/$id"; fi
 ```
 
+### Records from peers
+
+If this instance [reads sources from a peer](federation-onboarding.md), collections return its own records first and the received ones after them, under the same cursor. `provenance.instanceId` names the instance a record comes from, and `freshness.expiresAt` says until when it holds without another confirmation. `/observations` and `/history` cover only what this instance collected itself.
+
 ## Find facilities and readings
 
 A [feature](model.md#records) represents a site or object. Observations measure something about it and offers describe tariffs. A measured fuel price is a `fuel.price` observation. This request includes components, the latest readings and tariffs for charging sites.

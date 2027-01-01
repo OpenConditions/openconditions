@@ -5,7 +5,7 @@ description: Check the nightly export, serve verified files to mirrors and peers
 
 # Publish a GeoParquet archive
 
-Primary ingest writes four files each night. A mirror can read them without connecting to PostgreSQL, and a [federation peer](federation-onboarding.md) can use them to catch up. They contain a snapshot of eligible records. To recover the instance, you need a [database backup](backup-restore-upgrade.md).
+Primary ingest writes four files each night. A mirror can read them without connecting to PostgreSQL, and [readers of the federation outbox](federation-protocol.md#beyond-the-live-window) can use them for older changes. They contain a snapshot of eligible records. To recover the instance, you need a [database backup](backup-restore-upgrade.md).
 
 ## Nightly build
 
@@ -50,15 +50,15 @@ Serve only the verified Parquet files over HTTPS. Keep temporary files, raw payl
 
 For federation, make the dated files available at `<baseUrl>/archive` or set `OPENCONDITIONS_FEDERATION_ARCHIVE_URL` on the federation service to their public directory URL. Check that the files are reachable from another network. See [federation deployment](federation-onboarding.md#deploying-it) for routing and mounts.
 
-### Beyond-window federation backfill
+### Archive links in the federation outbox
 
-`GET /peer/backfill` normally serves the last 24 hours for tier 0, 30 days for tier 1 and at least 30 days for tier 2. To meet an older build, it can extend the start of that window by up to 36 hours. Investigate missed builds before relying on an older snapshot for catch-up.
+`GET /peer/outbox` normally serves the last 24 hours for tier 0, 30 days for tier 1 and at least 30 days for tier 2. To meet an older build, it can extend the start of that window by up to 36 hours. Investigate missed builds before relying on an older snapshot.
 
-If settled journal entries after the requested cursor predate the served window, the signed page includes `beyondWindow: true`. Once all four classes are indexed, `archive` gives the build time and each file's URL, byte count and SHA-256 digest. The receiving instance uses temporary disk space for up to 32 GiB per file. It checks the size and digest before importing that file. It applies the subscription filter to the publisher's own records, starting with features, then processes the live page.
+If settled journal entries after the requested cursor predate the served window, the signed page includes `beyondWindow: true`. Once all four classes are indexed, `archive` gives the build time and each file's URL, byte count and SHA-256 digest. Check the size and digest before using a file. Another OpenConditions instance doesn't import it. It [reads each source under a grant](federation-onboarding.md#pin-the-peer-and-choose-what-to-read) instead.
 
 ## Erasures
 
-When you [erase a record](federation-gdpr.md), withhold affected copies until you have checked them. The next build checks retained files dated on or before the UTC day of each pending erasure. It looks for locally published situations, features and offers marked `rights_revoked` and local federation erasure entries still in force (30 days). It removes matching record IDs and updates the latest link and index where applicable. A dated file can change after publication.
+When you [erase a record](federation-gdpr.md), withhold affected copies until you have checked them. The next build checks retained files dated on or before the UTC day of each pending erasure. It looks for locally published situations, features and offers marked `rights_revoked` and local federation erasure entries still in force (400 days). It removes matching record IDs and updates the latest link and index where applicable. A dated file can change after publication.
 
 Check for `[archive] failed to remove erased records`. A failed rewrite remains pending for a later build while the erasure is in force. If builds stop or a decision has expired, reconcile the files manually against your protected log. Replace or remove affected files on mirrors and purge cached copies separately.
 

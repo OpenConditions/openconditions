@@ -77,12 +77,12 @@ Compare the result with the last `when` in the build's `dist/drizzle/meta/_journ
 
 After migrations, the schema owner calls `conditions.grant_consumer_roles()` with its own privileges. OpenMapX provisions roles for approved services, including optional ones, and sets `search_path` to `conditions, extensions`.
 
-| Role                           | Access                                                                                                                                                                         |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `openconditions_ingest`        | Both ingest processes own the schema through this login. They migrate, manage partitions and refresh grants.                                                                   |
-| `openconditions_contributions` | Works with reporters, blocks, votes, evidence, issuer keys, tokens and affected records. Publishes them with their version and events. The ingest sweep deletes reporters.     |
-| `openconditions_federation`    | Reads sources and the archive index, stores keys and peer state, admits records and evidence, and maintains the journal. Only the outbox can be truncated for an epoch change. |
-| `openmapx_tiles_owner`         | OpenMapX role without login. Reads traffic tile inputs, licence policy and the functions the tile needs. No access to credentials or crowd reports.                            |
+| Role                           | Access                                                                                                                                                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openconditions_ingest`        | Both ingest processes own the schema through this login. They migrate, manage partitions and refresh grants.                                                                                                           |
+| `openconditions_contributions` | Works with reporters, blocks, votes, evidence, issuer keys, tokens and affected records. Publishes them with their version and events. The ingest sweep deletes reporters.                                             |
+| `openconditions_federation`    | Reads sources, records and the archive index, stores keys, grants and what peers send, and maintains the journal. It changes your own records only to erase one. Only the outbox can be truncated for an epoch change. |
+| `openmapx_tiles_owner`         | OpenMapX role without login. Reads traffic tile inputs, licence policy and the functions the tile needs. No access to credentials or crowd reports.                                                                    |
 
 Contributions and federation also read the migration journal and the [instance ID and key checks](identity.md). For individual permissions, see the [grants checked by bootstrap](https://github.com/OpenConditions/openconditions/blob/main/services/ingest/src/ops/consumer-grants.ts).
 
@@ -99,7 +99,7 @@ OpenMapX limits each extension role to 20 connections. The primary can use 10 an
 
 A poll that hits a database timeout reports `db_timeout:` and retries on its next scheduled run. PostgreSQL lock contention during hourly partition maintenance defers that work until the next run. At startup, ingest retries partition creation up to five times before giving up.
 
-Unused pool connections close after 30 seconds, except the claims connection. Federation has its own role with two connections for requests and scheduled work, one for its process lock and one per administrator command. Contributions uses a separate login.
+Unused pool connections close after 30 seconds, except the claims connection. Federation has its own role with four connections for requests, pulls and scheduled work, one for its process lock and one per administrator command. Contributions uses a separate login.
 
 If PostgreSQL reports `too many connections for role`, check `pg_stat_activity` by user and application name before increasing limits. Standalone deployments can set `OPENCONDITIONS_DB_WRITER_MAX`, `OPENCONDITIONS_DB_API_MAX` and `OPENCONDITIONS_DB_MAINTENANCE_MAX` to positive integers for ingest, and `OPENCONDITIONS_DB_POOL_MAX` for federation's request pool. OpenMapX does not expose these settings.
 

@@ -1,11 +1,11 @@
 ---
 title: Federation wire protocol
-description: Implement discovery, message signatures, subscriptions, journal replay and record reconciliation for OpenConditions protocol 0.3.
+description: Implement discovery, message signatures, grants, current state, ordered events and erasures for OpenConditions protocol 0.4.
 ---
 
 # Federation wire protocol
 
-Use this reference to implement a peer for protocol **0.3**. To connect two existing instances, follow [exchange records with another instance](federation-onboarding.md). The [OpenAPI document](https://github.com/OpenConditions/openconditions/blob/main/services/federation/openapi.json) describes the HTTP routes.
+Use this reference to implement a peer for protocol **0.4**. To connect two existing instances, follow [exchange records with another instance](federation-onboarding.md). The [OpenAPI document](https://github.com/OpenConditions/openconditions/blob/main/services/federation/openapi.json) describes the HTTP routes.
 
 Copyright 2026 Florian Rachmann. The project’s own specification text, examples and [test vector material](#11-test-vectors) are licensed under [Apache-2.0](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/LICENSE). [Third-party terms](https://github.com/OpenConditions/openconditions/blob/main/LICENSING.md#reusing-the-federation-protocol) apply to the RFC examples and other external material.
 
@@ -16,8 +16,8 @@ A publisher sends its own [model records](model.md) to a subscriber. Either side
 Start with these operations for a pull client.
 
 1. [Verify the actor](#2-discovery) against a [trusted pin](#3-trust) and negotiate compatible schemas.
-2. [Sign the request](#4-message-signing) to create a [pull subscription](#7-subscriptions). The subscription selects what the publisher delivers. The journal exists with or without subscribers.
-3. Read [backfill and outbox pages](#6-reading-the-journal). Save the epoch and cursor together after applying each page. Use [record state](#the-publishers-record-state) to recover after a reset or missed window.
+2. [Sign a request](#4-message-signing) for [grants](#grants) of the sources you want. A publisher that can't keep a guarantee refuses it by name.
+3. [Check](#checks) each grant when its source should have something new. Apply [erasures](#erasures-and-denial) first, then read the [current state](#current-state) and any [events](#events).
 
 MUST and MUST NOT have their RFC 2119 and RFC 8174 meanings. Other details describe the reference implementation. The [test vectors](#11-test-vectors) take precedence if an example disagrees. Don't assume compatibility with earlier drafts.
 
@@ -37,7 +37,7 @@ Neither document is signed. A peer trusts an actor document only through the key
 | Field                   | Type             | Meaning                                                                                      |
 | ----------------------- | ---------------- | -------------------------------------------------------------------------------------------- |
 | `id`                    | string           | `<baseUrl>/.well-known/openconditions/actor.json`. Must match the pinned URL.                |
-| `instanceId`            | string           | The instance ID its records carry. Older 0.3 documents can omit it.                          |
+| `instanceId`            | string           | The instance ID its records carry.                                                           |
 | `type`                  | array            | Always `["Service", "MobilityCommonsInstance"]`.                                             |
 | `operator`              | string           | Who runs the instance.                                                                       |
 | `jurisdiction`          | string           | Where the operator is established.                                                           |
@@ -46,7 +46,7 @@ Neither document is signed. A peer trusts an actor document only through the key
 | `outbox`                | string           | `<baseUrl>/peer/outbox`                                                                      |
 | `inbox`                 | string           | `<baseUrl>/peer/inbox`                                                                       |
 | `subscriptions`         | string           | `<baseUrl>/peer/subscriptions`                                                               |
-| `backfill`              | string           | `<baseUrl>/peer/backfill`                                                                    |
+| `pull`                  | string           | `<baseUrl>/peer`, the base of the [pull routes](#5-reading-a-source)                         |
 | `stream`                | string           | `<baseUrl>/peer/stream`                                                                      |
 | `coverage`              | object           | `iso3166` (array of strings) and/or `bbox` (`[west, south, east, north]`).                   |
 | `capabilities`          | object           | See below.                                                                                   |
@@ -69,39 +69,39 @@ The build populates `capabilities` from its protocol implementation and registry
 
 | Field                 | Meaning                                                                          |
 | --------------------- | -------------------------------------------------------------------------------- |
-| `protocolVersion`     | Current protocol version, `"0.3"`                                                |
+| `protocolVersion`     | Current protocol version, `"0.4"`                                                |
 | `protocolVersions`    | Optional list of supported versions                                              |
 | `schemaVersions`      | Registered schemas in the form `<key>@<major>.<minor>`, for example `kernel@2.0` |
 | `wireFormats`         | `["application/json"]`                                                           |
 | `deliveryModes`       | `["pull", "webhook", "sse"]`                                                     |
-| `subscriptionFilters` | [Filter keys](#query-parameters) accepted on reads and subscriptions             |
+| `subscriptionFilters` | [Filter keys](#query-parameters) accepted on outbox reads and subscriptions      |
 | `convergenceBound`    | Journal lag warning threshold in seconds                                         |
 
 Fetch the actor at startup and hourly. After verifying the pin, check each actor's `protocolVersion` and any versions listed in `protocolVersions`. Choose the highest version both advertise. Match version strings exactly and compare numeric segments as numbers. Require a common wire format and the same `kernel` major version. Exchange only schemas both actors advertise at the same major.
 
-Keep the wire formats and delivery modes both peers support. Without a common delivery mode, negotiation can succeed but the peers can't set up a subscription. Use the larger `convergenceBound` for the pair. Each operator sets the local lag warning threshold.
+Keep the wire formats and delivery modes both peers support. Without a common delivery mode, negotiation can succeed but the peers can't set up a [subscription](#7-subscriptions). Use the larger `convergenceBound` for the pair. Each operator sets the local lag warning threshold.
 
-If negotiation fails, the reference receiver doesn't store the new capabilities. Without previously verified schema versions it suspends pulls and returns `503` for pushes. Request only delivery modes in the freshly verified actor. The receiver chooses rate limits and client certificate requirements locally.
+Two peers can read each other's sources whatever delivery modes they share. If negotiation fails, the reference receiver doesn't store the new capabilities. Without previously verified schema versions it suspends pulls and returns `503` for pushes. Request only delivery modes in the freshly verified actor. The receiver chooses rate limits and client certificate requirements locally.
 
 ### The peers document
 
-The `peers` array lists each trusted peer's `instanceId`, `actorUrl`, `trustTier` and `pinnedKeys`, including learned keys. Optional fields are `coverage`, `mtlsRequired` and `mtlsFingerprints`. Subscription and pull settings stay private.
+The `peers` array lists each trusted peer's `instanceId`, `actorUrl`, `trustTier` and `pinnedKeys`, including learned keys. Optional fields are `coverage`, `mtlsRequired` and `mtlsFingerprints`. What an instance receives, offers and subscribes to stays private.
 
 ## 3. Trust
 
-Bind each `instanceId` to an independently authenticated `actorUrl` and at least one `publicKeyMultibase`. Each key can identify only one peer. A receiver MUST reject a mismatched advertised `instanceId` even if both URL and key match. Older actors can omit the ID. Confirm it out of band and never infer it from the hostname.
+Bind each `instanceId` to an independently authenticated `actorUrl` and at least one `publicKeyMultibase`. Each key can identify only one peer. A receiver MUST reject a mismatched advertised `instanceId` even if both URL and key match. Never infer an ID from the hostname.
 
 Operators can also authorize keys through a [verified registry](federation-registry.md). An actor document alone can't add or replace a pin. Attribute a signed message to a peer only after verifying it with a trusted key for that peer.
 
 The receiver sets the tier. Unsigned outbox reads get tier 0. A peer can't raise its own limits.
 
-| Tier | Meaning    | Journal served live                                     | Inbox entries per minute | Journal reads per minute |
-| ---- | ---------- | ------------------------------------------------------- | ------------------------ | ------------------------ |
-| 0    | public     | the last 24 hours                                       | 100                      | 100                      |
-| 1    | peered     | the last 30 days                                        | 1000                     | 300                      |
-| 2    | governance | at least 30 days (the reference service serves 30 days) | 2000                     | 600                      |
+| Tier | Meaning    | Events and journal served                               | Pages read | Walks of everything | Small requests | Entries pushed |
+| ---- | ---------- | ------------------------------------------------------- | ---------- | ------------------- | -------------- | -------------- |
+| 0    | public     | the last 24 hours                                       | 100        | 10                  | 60             | 100            |
+| 1    | peered     | the last 30 days                                        | 300        | 60                  | 120            | 1000           |
+| 2    | governance | at least 30 days (the reference service serves 30 days) | 600        | 120                 | 240            | 2000           |
 
-Count pushed entries against the inbox budget. Count requests to `/peer/outbox`, `/peer/backfill`, `/peer/state` and `/peer/records` together as journal reads. Pulling from another publisher consumes the allowance it grants you. It doesn't consume your inbox budget.
+The last four columns are budgets per minute, each counted on its own. Pages are `/peer/current`, `/peer/events` and `/peer/outbox`. The first page of a walk without a base also counts as a walk. Small requests are `/peer/products`, `/peer/grants`, `/peer/checks` and `/peer/controls`, so a peer that used up its pages still learns of an erasure. A signed request counts even if its message is invalid. Reading from another publisher consumes the allowance it grants you and none of your own.
 
 ## 4. Message signing
 
@@ -151,13 +151,13 @@ Cover an [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530) `Content-Digest` for
 
 ### What is signed
 
-| Message                                                                                                                              | Signed                               |
-| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Requests to `/peer/backfill`, `/peer/state`, `/peer/records`, `/peer/subscriptions[/<id>]`, `/peer/stream`, `/peer/inbox`            | yes, required                        |
-| Requests to `/peer/outbox`                                                                                                           | optional (unsigned reads get tier 0) |
-| `200` and `304` answers of `/peer/outbox`, `200` answers of `/peer/backfill`, `/peer/state` and `/peer/records`                      | yes                                  |
-| Webhook pushes (`POST` to the subscriber's inbox)                                                                                    | yes                                  |
-| The actor and peers documents, subscription answers, inbox answers, the event stream, error answers, `/status` and `/status/journal` | no                                   |
+| Message                                                                                                                         | Signed                               |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Requests to the [pull routes](#5-reading-a-source), `/peer/subscriptions[/<id>]`, `/peer/stream` and `/peer/inbox`              | yes, required                        |
+| Requests to `/peer/outbox`                                                                                                      | optional (unsigned reads get tier 0) |
+| `200` and `409` answers of the pull routes, `200` and `304` answers of `/peer/outbox`                                           | yes                                  |
+| Webhook pushes (`POST` to the subscriber's inbox)                                                                               | yes                                  |
+| The actor and peers documents, subscription answers, inbox answers, the event stream, other error answers and the status routes | no                                   |
 
 ### Failures
 
@@ -175,50 +175,162 @@ An authentication failure returns `401`, a `Federation-Reason` header and a JSON
 | `insufficient-coverage` | the covered components are not enough (above)                               |
 | `replayed`              | the nonce was used before                                                   |
 
-Verify a signed response against the trusted peer key and the original request. The reference puller rejects unverifiable pages and counts them against peer health.
+Verify a signed response against the trusted peer key and the original request. The reference subscriber rejects unverifiable answers and counts them against peer health.
 
 ### Mutual TLS
 
 For peers with `mtlsRequired`, check a verified client certificate after the signature. Where configured it must match one of the pinned `mtlsFingerprints`. Failure returns `403` with `Federation-Reason: mtls-required` or `mtls-fingerprint-mismatch`. See [proxy configuration](federation-onboarding.md#mutual-tls).
 
-## 5. The journal
+## 5. Reading a source
 
-The journal carries situations. A publisher can [add features and offers](configuration.md#storage-and-retention). It carries no observations.
+A subscriber reads one source at a time under a grant. It learns what holds now, and the ordered changes of any class it asked for. Every message is a JSON body in a signed `POST` and gets a signed answer bound to that request.
+
+| Route                 | Request           | Answer         | Purpose                                                |
+| --------------------- | ----------------- | -------------- | ------------------------------------------------------ |
+| `POST /peer/products` | `ProductsRequest` | `ProductsPage` | List the sources the publisher offers this peer        |
+| `POST /peer/grants`   | `GrantsRequest`   | `GrantsAnswer` | State everything the subscriber wants                  |
+| `POST /peer/checks`   | `ChecksRequest`   | `ChecksAnswer` | Ask whether anything changed, for up to 200 grants     |
+| `POST /peer/controls` | `ControlsRequest` | `ControlsPage` | Read erasures, before anything else                    |
+| `POST /peer/current`  | `CurrentRequest`  | `CurrentPage`  | Read one page of what holds now, or what changed in it |
+| `POST /peer/events`   | `EventsRequest`   | `EventsPage`   | Read one page of ordered changes, with every gap named |
+
+Each message carries its `type`, `protocol` (`"0.4"`), the publisher as `origin` and the subscriber as `audience`. Refuse a message between two other instances, even if its signature is valid. The [JSON Schemas](https://github.com/OpenConditions/openconditions/tree/main/packages/federation/schemas) define every field. The [pull vectors](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json) give accepted and refused examples.
+
+### Grants
+
+A selection names one `source` and, under `coverage`, the guarantee wanted for each record class. Optional fields narrow it.
+
+```json
+{
+  "type": "GrantsRequest",
+  "protocol": "0.4",
+  "origin": "de.example.org",
+  "audience": "nl.example.org",
+  "selections": [
+    {
+      "source": "de-autobahn-events",
+      "coverage": { "situation": "events" },
+      "kinds": ["closure", "incident"],
+      "area": [5.8, 50.3, 9.5, 53.9]
+    }
+  ]
+}
+```
+
+| Field             | Meaning                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `coverage`        | `current` for what holds now. `events` adds the ordered changes the publisher keeps. Readings only have `current`.             |
+| `kinds`           | Kinds of situations, features and offers. All of them if absent.                                                               |
+| `properties`      | Required with `observation`, and only then.                                                                                    |
+| `area`            | `[west, south, east, north]`. A record belongs if its geometry meets the box. West greater than east crosses the antimeridian. |
+| `minEvidenceTier` | Weakest crowd evidence. Default `corroborated`.                                                                                |
+| `uses`            | `display`, `alerts` or `routing`                                                                                               |
+
+Name everything wanted in each request. The publisher releases a grant that no selection names again. It answers each selection with a `granted` object or with `refused` and a `detail`.
+
+| Refusal                 | Cause                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `unknown_source`        | The source doesn't exist, or the operator doesn't offer it to this peer                          |
+| `not_published`         | Its terms forbid passing it on, or nothing of it has been published yet                          |
+| `guarantee_unsupported` | `every_value`, or `events` for readings. Values between two reads aren't kept for peers.         |
+| `events_not_journalled` | The publisher keeps no events of that class                                                      |
+| `use_unsupported`       | `routing`. The publisher can't vouch for the measured extent and matched parent of each reading. |
+| `invalid_selection`     | The selection contradicts itself or the source                                                   |
+| `too_many_grants`       | The peer already holds 500                                                                       |
+
+A grant lasts seven days and asking again extends it. It binds the source's rights, its place in the publisher's history (`epoch`) and a `generation`. When the rights or the history change, the generation rises and everything read under the earlier one is void. Nothing received may be used after `expiresAt`.
+
+### Checks
+
+Send the `base` from the last finished read of each grant, plus the last control and event positions. The publisher answers without building a page.
+
+- `unchanged` means the base still describes the present, until the optional `boundary`. The answer carries `evidence`, which is what the publisher's own polls of the source prove.
+- `changed` means a read would say something new.
+- `pending`, `stale`, `ended` and `invalid` mean no data can be given now. `reason` says why.
+- `controls` and `events` say that erasures or events are waiting.
+
+Date received records by `evidence.polledAt` alone. A successful exchange between two instances says nothing about whether the publisher still reaches its source. A record without a deadline of its own stands for `holds.recordSec` after the last accepted poll. A state such as free parking spaces stands for `holds.stateSec` after the poll that confirmed it. When the source falls silent, its records lapse at the subscriber as they do at the publisher.
+
+### Current state
+
+A read of a source is a walk over its records in the order they were first stored. Choose a UUID as `walk`, start at page 1 and repeat the publisher's `next` token until a page carries `done`. Without a `base` the walk states everything. With the `base` of the last finished walk it states what changed.
+
+Each page holds `intervals`, which are stretches of one class from `after` to `through`.
+
+- `whole` states every record of the grant in the stretch. Drop any held record it doesn't list.
+- `changes` lists new and changed records in `items`, the positions that ended in `ends` and the ones whose deadline alone moved in `renewals`. Drop a held record that arrived after the base and isn't stated again.
+
+`at` is the record's position. An end names only a position, so it tells nobody about a record they don't hold. If a renewal names a position you hold no record for, ask for it in `bodies` on the next request.
+
+Apply a page and its progress in one transaction. Before storing anything, compare the grant, generation, epoch, walk and page again and discard an answer that no longer matches. A lost page can be asked for again. Don't show a source until its first walk finishes. Keep `done.base` for the next check.
+
+The publisher examines at most 8192 rows, states at most 2000 records and sends at most 900,000 bytes of records on a page. It ends a page after two seconds. An observed reading that begins more than 60 seconds ahead isn't part of the state yet, and `boundary` says when it will be. If a feed replaces a reading with one that is yet to begin, the earlier one ends.
+
+### Events
+
+Events carry each change of a class granted as `events`, ordered by source version and then `ordinal`. Save `through` and continue after it. Situations have events by default. [Features and offers](configuration.md#storage-and-retention) have them if the publisher enables it.
+
+`create` and `update` carry the public record at that change. `delete` carries its reason. `exit` means the record left the selection and continues elsewhere. What became of it isn't said.
+
+The publisher names every stretch it can't give in `gaps`.
+
+| Gap              | Meaning                                                 |
+| ---------------- | ------------------------------------------------------- |
+| `retention`      | The events were deleted when their retention ended      |
+| `window`         | They are older than the peer's tier allows              |
+| `not_journalled` | The class had no events at that time                    |
+| `unproven`       | Whether the record was in the selection can't be proved |
+| `oversize`       | One event is larger than a page                         |
+| `restore`        | The publisher's history started again                   |
+
+Keep events as history. They never change what holds now, which comes from the current state alone. A delayed creation can't reopen a road whose closure has already ended.
+
+### Erasures and denial
+
+Read controls before any page, also for a grant that ended. The publisher answers for an ended grant for 60 days.
+
+- `erase` names one record. Delete its content and its events and never take it again.
+- `repair` means an erased record may have been in the grant. It doesn't name the record. Delete everything held under the grant and read the source again.
+
+When a grant ends, hide what was received at once. For `withdrawn` also delete it, events included. `denied`, `expired`, `released` and `unknown` only end its use.
+
+A request under a grant that can't be answered gets a signed `409` with a `GrantRefusal`. `503` with `Retry-After` means too many pages are being read.
+
+### When to ask
+
+Check a source a few seconds after its next poll is due and repeat until the poll shows. The reference subscriber never checks one grant more often than every 10 seconds or less often than every five minutes, so a denial or erasure never waits for a slow source. It batches the checks due for a peer, reads one page at a time and lets any due check or control go first. Each peer has its own pace. After a failure the subscriber waits 10 seconds and doubles the wait, up to ten minutes.
+
+## 6. The public journal
+
+The journal is the publisher's one ordered record of situations across all its sources, kept for anyone who wants to follow changes without a grant. [Push](#8-push) uses it too. A publisher can [add features and offers](configuration.md#storage-and-retention). It carries no readings.
+
+### Cursors
 
 A cursor is `"<txid>.<seq>"`. Encode each number in decimal without leading zeros. The PostgreSQL transaction ID ranges from 0 to 2⁶⁴ − 1. The entry sequence number ranges from 0 to 2⁵³ − 1. Start at `"0.0"`. Compare transaction IDs numerically first, then sequence numbers. For example, `"1000.14"` precedes `"1001.11"`. See [cursor examples](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json).
 
 A publisher serves an entry only when no open transaction can insert an earlier one. Even a transaction elsewhere on the database server can delay publication. Check [journal lag](federation-onboarding.md#journal-lag) if the cursor stops advancing.
 
-Save each page's `highWaterMark` and use it as `after` next time. It identifies the last entry scanned, even when the filter excluded that entry. With nothing new settled it usually equals the requested cursor. A page outside the live window can advance it further. Keep one pull cursor per peer. A wider filter won't replay earlier entries.
+Save each page's `highWaterMark` and use it as `after` next time. It identifies the last entry scanned, even when the filter excluded that entry. With nothing new settled it usually equals the requested cursor. A page outside the live window can advance it further. A wider filter won't replay earlier entries.
 
 ### Epochs
 
-Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. It keeps deletes in order with their original `createdAt` and new cursors, then journals its current records again.
+Each page carries the publisher's database history as an opaque `epoch` of 1 to 64 characters. The reference service uses a UUID. On [database replacement or rollback](federation-onboarding.md#restoring-or-moving-the-database), the publisher starts another epoch and resets push cursors to `"0.0"`. It keeps deletes in order with their original `createdAt` and new cursors. Every source gets a new epoch too, so grants are issued again and subscribers read each source from the beginning.
 
-For a cursor beyond the journal, the publisher returns `cursorAhead: true`, no entries and the requested cursor as `highWaterMark`. A subscriber MUST save the epoch with its cursor and follow these rules.
+For a cursor beyond the journal, the publisher returns `cursorAhead: true`, no entries and the requested cursor as `highWaterMark`. A reader MUST save the epoch with its cursor and follow these rules.
 
 1. Record the epoch on the first valid page. Reject missing or malformed epochs.
 2. At `"0.0"`, treat `cursorAhead` as a publisher error. If only the epoch differs, store it and apply the page.
-3. At any other cursor, if the epoch changes or `cursorAhead` is true, discard the page, save the new epoch and restart at `"0.0"`. Already applied entries are stale.
+3. At any other cursor, if the epoch changes or `cursorAhead` is true, discard the page, save the new epoch and restart at `"0.0"`.
 
-After a reset, a stateful subscriber MUST [compare its copies](#the-publishers-record-state) with the publisher. Replay misses records created and then lost in a rollback.
-
-The reference puller allows at most one restart per pull and none within an hour of the last. It rejects further resets, retains its cursor and records a peer health failure. Publishers reset an advanced push cursor themselves. The webhook inbox doesn't act on the epoch. [Stream clients](#the-event-stream) keep their own cursors.
+A replay misses records created and then lost in a rollback. Use a grant to learn what holds.
 
 ### Retention
 
 The reference service removes entries older than 37 days at startup and daily. The [archive](archive.md) supplies snapshots for older gaps.
 
-## 6. Reading the journal
+### Read the outbox
 
-### Routes
-
-| Route                | Authentication                       | Serves                                                                     |
-| -------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
-| `GET /peer/outbox`   | optional (unsigned reads get tier 0) | Changes after the cursor, within the tier window. Supports ETag and `304`. |
-| `GET /peer/backfill` | required                             | Same page and tier window without ETag.                                    |
-
-Use `/peer/backfill` from `"0.0"` and while following `next`. Switch to `/peer/outbox` once caught up. For a public request, the following URL matches the [signing example](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json).
+`GET /peer/outbox` serves the changes after a cursor within the reader's tier window, with ETag and `304` support. A signature is optional. Unsigned reads get tier 0. For a public request, the following URL matches the [signing example](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json).
 
 ```http
 GET /peer/outbox?after=0.0&limit=100 HTTP/1.1
@@ -227,156 +339,71 @@ Host: publisher.example
 
 ### Query parameters
 
-| Parameter                                          | Value                                                                             |
-| -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `after`                                            | Cursor, default `"0.0"`                                                           |
-| `limit`                                            | Entries read per page. Minimum 1, default 100, capped at 500.                     |
-| `bbox`                                             | `west,south,east,north`, four numbers                                             |
-| `classes`                                          | Comma-separated list of `feature`, `situation`, `observation`, `offer`            |
-| `kinds`, `domains`, `properties`, `privacyClasses` | comma-separated values                                                            |
-| `minEvidenceTier`                                  | `self_reported`, `corroborated` or `externally_resolved`. Default `corroborated`. |
-| `maxAgeSec`                                        | Maximum age since last statement in whole seconds (zero allowed)                  |
-| `sourceLiveness`                                   | Include liveness entries (`true` or `false`, default `false`)                     |
+| Parameter                            | Value                                                                             |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `after`                              | Cursor, default `"0.0"`                                                           |
+| `limit`                              | Entries read per page. Minimum 1, default 100, capped at 500.                     |
+| `bbox`                               | `west,south,east,north`, four numbers                                             |
+| `classes`                            | Comma-separated list of `feature`, `situation`, `offer`                           |
+| `kinds`, `domains`, `privacyClasses` | comma-separated values                                                            |
+| `minEvidenceTier`                    | `self_reported`, `corroborated` or `externally_resolved`. Default `corroborated`. |
+| `maxAgeSec`                          | Maximum age since last statement in whole seconds (zero allowed)                  |
 
-Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `subscriptionFilters` in the actor. Deletes always pass the filter. With `kinds` or `properties` set, name the desired kinds and, for observations, properties. No filter can override redistribution restrictions.
+Unknown or malformed parameters return `400` with an `error` naming the parameter. Filter names match `subscriptionFilters` in the actor. Deletes always pass the filter. No filter can override redistribution restrictions.
 
 ### The page
 
 | Field                | Meaning                                                                                                            |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `type`               | `"OrderedCollectionPage"`                                                                                          |
-| `partOf`             | `<baseUrl>/peer/outbox` or `<baseUrl>/peer/backfill`                                                               |
-| `highWaterMark`      | a cursor (§5)                                                                                                      |
-| `epoch`              | the journal's epoch (§5)                                                                                           |
+| `partOf`             | `<baseUrl>/peer/outbox`                                                                                            |
+| `highWaterMark`      | a [cursor](#cursors)                                                                                               |
+| `epoch`              | the journal's [epoch](#epochs)                                                                                     |
 | `orderedItems`       | the entries the filter kept, in cursor order                                                                       |
 | `next`               | `<partOf>?after=<highWaterMark>` with the same filters and limit. Present when count or size limits stop the scan. |
-| `cursorAhead`        | `true` when the requested cursor is ahead of the journal (§5)                                                      |
+| `cursorAhead`        | `true` when the requested cursor is ahead of the journal                                                           |
 | `beyondWindow`       | `true` when entries after the cursor lie before the requester's window                                             |
 | `archive`            | Latest snapshot, if available, on `beyondWindow` pages                                                             |
-| `priorityRestricted` | only on pushed pages (§8)                                                                                          |
+| `priorityRestricted` | only on pushed pages ([push](#8-push))                                                                             |
 
-The [page vector](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json) includes a change, retraction, erasure and liveness event.
+The [page vector](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json) includes a change, a retraction and an erasure.
 
 Entries have a combined budget of 900,000 bytes, measured as UTF-8 JSON. This leaves room for the rest of the page under the receiver's 1 MiB cap. Before an entry would exceed the budget, stop and issue `next` at the preceding cursor. Skip an entry larger than the budget on its own and advance past it. The publisher logs the record ID.
 
-An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, requested cursor, limit, filter, tier, archive `builtAt` and serialized page. A reading can age out even at an unchanged cursor. Matching `If-None-Match` returns a signed `304` covering `etag` and no body.
+An outbox ETag uses `"<highWaterMark>-<hash>"`. The hash includes the epoch, requested cursor, limit, filter, tier, archive `builtAt` and serialized page. A record can age out even at an unchanged cursor. Matching `If-None-Match` returns a signed `304` covering `etag` and no body.
 
 ### Beyond the live window
 
-An optional `archive` contains an ISO 8601 `builtAt` and a `files` object keyed by `feature`, `situation`, `offer` and `observation`. Each file has a `url`, `sha256` (64 lowercase hexadecimal digits) and `bytes`. A receiver MUST check the size and hash against the signed page before applying each file. Apply files in that order, then the page. The publisher can extend the live window back to the snapshot start by up to 36 hours.
+An optional `archive` contains an ISO 8601 `builtAt` and a `files` object keyed by `feature`, `situation`, `offer` and `observation`. Each file has a `url`, `sha256` (64 lowercase hexadecimal digits) and `bytes`. Check the size and hash against the signed page before using a file. The publisher can extend the live window back to the snapshot start by up to 36 hours. An OpenConditions instance never loads a peer's archive into its own records.
 
 On a `beyondWindow` page with `next`, keep the last scanned cursor. Without `next`, advance `highWaterMark` to the newest settled cursor before the window if it's higher. This skips only changes outside the window.
 
-An archive omits deletes. A publisher may also have pruned the entries that would signal `beyondWindow`. A stateful subscriber MUST compare and repair its copies after a `beyondWindow` page, even without an archive, and after the first successful pull response following at least 30 days of silence.
-
 ### Entries
 
-Every entry has `seq` (a number), `txid` (a decimal string), `operation` and `createdAt` (when it was journalled, ISO 8601).
+Every entry has `seq` (a number), `txid` (a decimal string), `operation` and `createdAt` (when it was journalled, ISO 8601). `sourceId`, `sourceEpoch`, `version` and `ordinal` give its place among the changes of its source, as in the [events](#events) of a grant.
 
-| `operation`        | Further fields                                                                                                                                                                                        |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create`, `update` | `recordClass`, `recordId`, `canonicalId` (string or null), `kind`, `domain`, `record` with any reporter removed                                                                                       |
-| `delete`           | Same identifying fields, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled`, `rights_revoked` or `rejected`) and final `revision` (optional for erasures). Omit `record`. |
-| `liveness`         | `sourceId`, `domain`, `polledAt` (ISO 8601), optional `cadenceSec`. A successful poll keeps unchanged records current. Requires `sourceLiveness`.                                                     |
+| `operation`        | Further fields                                                                                                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create`, `update` | `recordClass`, `recordId`, `canonicalId` (string or null), `kind`, `domain`, `record` with any reporter removed                                                               |
+| `delete`           | Same identifying fields, `tombstone: true`, `reason` (`expired`, `withdrawn`, `superseded`, `cancelled`, `rights_revoked` or `rejected`) and final `revision`. Omit `record`. |
 
 A withdrawn crowd report appears as a `delete` with reason `withdrawn` or `expired`.
 
-### Receiving
+### Check what you receive
 
-Reject malformed entries individually. See [accepted and refused entries](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json).
+These rules apply to every record a peer sends, under a grant or pushed. Reject malformed entries individually. See [accepted and refused entries](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json).
 
-- A change MUST carry `record`. A delete MUST NOT.
-- Except for `rights_revoked`, a delete MUST include an integer `revision` of at least 1. Treat unknown reasons as `withdrawn`.
-- Liveness MUST identify the source and a parseable `polledAt`. Ignore `cadenceSec` outside 1 second to 7 days.
-- Require string `txid` and numeric `seq`. For record entries, `recordClass` MUST name a supported class and match `recordId`.
+- A change MUST carry `record`. A delete MUST NOT. Treat unknown reasons as `withdrawn`.
+- An entry MUST name its source, the source's epoch and an integer `version` of at least 1. `recordClass` MUST name a class that has events and match `recordId`.
+- `record` MUST be the record the entry names.
 
-A situation, feature or offer ID MUST fit in 512 UTF-8 bytes including class and namespace. This also applies to references and the last scanned ID even if the filter hides it. Treat IDs as opaque and URL-encode them in paths and queries. The publisher escapes literal percent signs and line breaks once in raw local IDs. For oversized source IDs it uses a stable digest and preserves the original in provenance.
+A situation, feature or offer ID MUST fit in 512 UTF-8 bytes including class and namespace. This also applies to references. Treat IDs as opaque and URL-encode them in paths and queries. The publisher escapes literal percent signs and line breaks once in raw local IDs. For oversized source IDs it uses a stable digest and preserves the original in provenance.
 
-Require `provenance.instanceId` to match the sending peer. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain.
-
-Don't overwrite another instance's record. A duplicate or older change is `stale`. A delete affects only the sender's copy and leaves later revisions alone. An [erasure](federation-gdpr.md) applies across revisions. Refuse redelivery from the erasing peer for 30 days by full record ID, even if the delete arrived first or omitted `canonicalId`. A local erasure blocks every peer for that ID.
-
-### Pull retries
-
-The reference puller validates the page signature, size, requested entry count, epoch and cursor range before advancing. Require `highWaterMark` at least as high as the requested cursor. Each entry must lie strictly after that cursor and at or before `highWaterMark`. On a local failure retry the whole page. Save the new cursor only after success.
-
-Request 500 entries initially. If the page exceeds 1 MiB, retry from the same cursor with a quarter of the limit, minimum 1. Keep the smaller limit for this pull. Count an oversized one-entry page as a health failure. Allow 60 seconds per page by default.
-
-Read while `next` remains, allowing each peer 20 seconds per round. Start another round immediately while work remains, otherwise after 30 seconds. On `429` or `503` with `Retry-After`, pause that peer for the indicated seconds (60 if unreadable) without counting a health failure.
-
-### The publisher's record state
-
-Use these routes to compare current situations, features and offers across the entire history. Observations have no state listing.
-
-Both routes require the same signature, peer, certificate and journal budget checks as `/peer/backfill`, before parameter or body parsing. Successful responses are signed and request-bound. Public licence and source restrictions still apply.
-
-#### List records with GET /peer/state
-
-| Parameter                              | Value                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------- |
-| `class`                                | Required. `feature`, `situation` or `offer`. Other values return `400`. |
-| `after`                                | Optional record ID of 1 to 512 bytes. Resume strictly after this ID.    |
-| `limit`                                | Rows scanned per page. Minimum 1, default and cap 1000.                 |
-| [Filter parameters](#query-parameters) | Same rules as `/peer/outbox`. Invalid parameters return `400`.          |
-
-Order and compare IDs by UTF-8 bytes (PostgreSQL `COLLATE "C"`). Scan live records the outbox may carry, then apply the filter as for `create`. Omit withdrawn crowd reports. This example scanned two situations and kept one.
-
-```json
-{
-  "type": "RecordStatePage",
-  "epoch": "3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93",
-  "class": "situation",
-  "items": [
-    {
-      "id": "oc:situation:nl-ndw-events:NDW04_123456",
-      "revision": 3,
-      "recordedAt": "2026-01-01T00:00:00.000Z"
-    }
-  ],
-  "through": "oc:situation:nl-ndw-events:NDW04_700000",
-  "next": "https://publisher.example/peer/state?class=situation&after=oc%3Asituation%3Anl-ndw-events%3ANDW04_700000&bbox=4%2C51%2C6%2C53&limit=2"
-}
-```
-
-Compare both `revision` and `recordedAt`. Each copy retains the original recording time. A page that scanned `limit` rows includes `through` and `next` even if `items` is empty. The page covers IDs above the requested cursor up to and including `through`. Without those fields it covers the remainder. The next URL preserves the class, filters and limit and sets `after` to the last scanned ID.
-
-#### Fetch records with POST /peer/records
-
-Send only `class` and `ids` as `application/json`. Use the same class choices and 1 to 100 distinct IDs, each 1 to 512 UTF-8 bytes. Invalid requests return `400`, bodies over 1 MiB return `413`.
-
-```json
-{
-  "class": "situation",
-  "ids": [
-    "oc:situation:nl-ndw-events:NDW04_123456",
-    "oc:situation:nl-ndw-events:NDW04_654321",
-    "oc:situation:nl-ndw-events:NDW04_999999"
-  ]
-}
-```
-
-A [RecordsPage](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/records.json) carries `type`, `epoch`, `class`, `orderedItems`, `unknown`, `unanswered` and `withheld`. Require every requested ID exactly once, in an entry or one of the three lists, and no other IDs. This lookup applies publication rules without subscription filters.
-
-- `orderedItems` carries entries in request order. A live, eligible record gets `create` with `txid: "0"`, `seq: 0` and `createdAt` set to the response time. An ended record a peer could hold gets `delete` with its reason and final revision. An erasure always gets a content-free `rights_revoked` delete.
-- `unknown` includes missing IDs, another instance's records, on-demand results, fused rows, ineligible live records and ended records no peer could hold. Treat a live local copy as withdrawn.
-- `unanswered` lists IDs beyond the 900,000-byte entry budget. Request these again.
-- `withheld` lists records that exceed the budget individually. Leave their local copies alone.
-
-A peer could hold a record if the journal contains an entry for it, or if the class has events and either the source is public or the publisher stored the record by the time the source last became restricted.
-
-#### Repair a local copy
-
-The reference subscriber waits for a successful pull to the live tail and negotiated protocol 0.3 or later. A cursor reset restarts comparison. For `beyondWindow` or a 30-day silence it avoids scheduling another if one is due or finished within 24 hours.
-
-1. List features, situations and offers in order with the current pull filter. Verify every page. Stop if the epoch differs from the saved one.
-2. **After** receiving each listing page, read the local copies in its ID range. Request missing or mismatched records and any locally live record omitted from the listing that still matches the filter. Skip locally rejected or superseded records and copies already ended at the listed version.
-3. Apply the publisher's response even at a lower revision, unless the copy changed after the local read. Apply erasures and respect local refusals. Withdraw an `unknown` copy at its held revision. A later delivery at that revision or higher can restore it.
-
-Save progress after each listing page. The reference subscriber works in 20-second slices and observes `Retry-After` as it does on pulls.
+Require `provenance.instanceId` to match the sending peer, so nothing is relayed. Refuse on-demand answers and fused rows. Apply the [schema rules](#10-versioning) and reject invalid records. Strip any reporter and add a receipt to the origin chain. Refuse an [erased](federation-gdpr.md) record under its full ID.
 
 ## 7. Subscriptions
 
-Sign every request. The publisher identifies the subscriber by its signing key. Peers can manage only their own subscriptions. Even a client that only polls needs a `pull` subscription so the publisher captures matching changes.
+A subscription asks the publisher to push journal entries. Reading a source under a [grant](#grants) needs none. Sign every request. The publisher identifies the subscriber by its signing key. Peers can manage only their own subscriptions.
 
 | Route                             | Body                       | Success                                          |
 | --------------------------------- | -------------------------- | ------------------------------------------------ |
@@ -386,25 +413,26 @@ Sign every request. The publisher identifies the subscriber by its signing key. 
 | `PATCH /peer/subscriptions/<id>`  | the fields to change       | `200` with the subscription                      |
 | `DELETE /peer/subscriptions/<id>` |                            | `204`                                            |
 
-For example, send this JSON body to `POST /peer/subscriptions` to request two kinds of situation.
+For example, send this JSON body to `POST /peer/subscriptions` to have two kinds of situation pushed.
 
 ```json
 {
-  "deliveryMode": "pull",
+  "deliveryMode": "webhook",
+  "inboxUrl": "https://subscriber.example/peer/inbox",
   "filter": { "classes": ["situation"], "kinds": ["closure", "incident"] },
   "priorityOnly": false
 }
 ```
 
-The HTTP defaults are `filter: {}`, `deliveryMode: "pull"` and `priorityOnly: true`. A webhook needs `inboxUrl`. The [operator's peer configuration](federation-onboarding.md#add-push-or-change-a-filter) sets `priorityOnly` to false unless specified.
+The HTTP defaults are `filter: {}`, `deliveryMode: "pull"` and `priorityOnly: true`. A webhook needs `inboxUrl`. A `pull` subscription delivers nothing by itself and only holds a filter that a [stream](#the-event-stream) can use. The [operator's peer configuration](federation-onboarding.md#add-push) sets `priorityOnly` to false unless specified.
 
 A subscription includes those fields plus `id`, `peerId`, `cursor` (push position), `pushFailures`, `revision`, `status` (`active` or `push_disabled`), `createdAt`, `updatedAt` and `expiresAt`.
 
 ### Validate a subscription
 
-Use the [journal filter names](#query-parameters) with JSON values. Supply nonempty arrays of nonempty strings for lists. Naming `observation` in `classes` requires `properties`. Use four finite numbers for `bbox` with west < east and south < north, within ±180° longitude and ±90° latitude. Use a positive finite number for `maxAgeSec` and a boolean for `sourceLiveness`. For a configured pull, `pull.filter.maxAgeSec` must also be a safe integer because the subscriber sends it in a query string.
+Use the [journal filter names](#query-parameters) with JSON values. Supply nonempty arrays of nonempty strings for lists. `classes` can name `situation`, `feature` and `offer`. Use four finite numbers for `bbox` with west < east and south < north, within ±180° longitude and ±90° latitude. Use a positive finite number for `maxAgeSec`.
 
-A webhook or stream needs at least one of `bbox`, `kinds`, `domains`, `properties`, `privacyClasses` or `maxAgeSec`. Classes alone don't narrow a push sufficiently.
+A webhook or stream needs at least one of `bbox`, `kinds`, `domains`, `privacyClasses` or `maxAgeSec`. Classes alone don't narrow a push sufficiently.
 
 Validation errors return `422` with `error` and `code`.
 
@@ -420,9 +448,9 @@ Each peer can have one `pull` subscription and one webhook per inbox URL. A dupl
 
 ### Renew a lease
 
-A lease lasts 30 days. Each successful `PATCH`, including an empty patch, renews it for 30 days. The publisher merges the changes, validates the result, resets `pushFailures` to zero and sets `status` to `active`. Delivery resumes at the existing cursor. To pick up unchanged records after widening a filter, [compare current state](#the-publishers-record-state).
+A lease lasts 30 days. Each successful `PATCH`, including an empty patch, renews it for 30 days. The publisher merges the changes, validates the result, resets `pushFailures` to zero and sets `status` to `active`. Delivery resumes at the existing cursor, so a wider filter brings only later changes.
 
-At expiry the subscription disappears from listings and no longer drives delivery or liveness. The journal continues regardless. The reference subscriber checks hourly. It replaces missing subscriptions and patches changed or disabled ones, leases with 15 days left or less, and leases with a missing or unreadable expiry.
+At expiry the subscription disappears from listings and no longer drives delivery. The journal continues regardless. The reference subscriber checks hourly. It replaces missing subscriptions and patches changed or disabled ones, leases with 15 days left or less, and leases with a missing or unreadable expiry.
 
 ## 8. Push
 
@@ -430,7 +458,7 @@ At expiry the subscription disappears from listings and no longer drives deliver
 
 Every five seconds the reference publisher reads up to 100 entries per active webhook, after the saved cursor and within the peer's window. It sends a signed `POST` to `inboxUrl` with a JSON [outbox page](#the-page) and `partOf` set to `<baseUrl>/peer/outbox`. It advances over filtered entries without sending empty pages.
 
-A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and every delete. Pull to receive other changes. The publisher stops pushing to blocked or untrusted peers.
+A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incidents, situations closing a road or all lanes, and every delete. Push is an early word and never the whole of a source. Read the source under a grant to receive everything. The publisher stops pushing to blocked or untrusted peers.
 
 | Inbox answer                       | Publisher                                                                                                                     |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -438,18 +466,18 @@ A `priorityOnly` subscription sets `priorityRestricted: true` and delivers incid
 | `429`, or `503` with `Retry-After` | Retries after the indicated seconds (60 when unreadable) without counting a failure.                                          |
 | anything else, or no answer        | Counts a failure and keeps the cursor. After five in a row, sets `status` to `push_disabled` until the subscriber patches it. |
 
-The receiver requires a signature on `POST /peer/inbox`.
+The receiver requires a signature on `POST /peer/inbox`. It applies a pushed entry only under a current grant it holds of the peer for that source, class and area, and only if the entry is newer than its last finished walk. A push extends no deadline. The next walk states the record again or removes it. An erasure always applies.
 
 | Status | When                                                                                                                       |
 | ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `200`  | Page applied. `{ accepted, stale, tombstoned, liveness, skipped: [{ recordId?, reason }], maxCursor }`                     |
+| `200`  | Page applied. `{ landed, unused, skipped: [{ recordId?, reason }] }`                                                       |
 | `400`  | the body is not JSON, or has no `orderedItems` array                                                                       |
 | `401`  | the signature failed (§4)                                                                                                  |
 | `403`  | the peer is blocked here, or fails mutual TLS                                                                              |
 | `429`  | the peer is over its rate budget (§9)                                                                                      |
 | `503`  | the receiver has not yet verified the peer's actor document (`Federation-Reason: capabilities-unknown`, `Retry-After: 60`) |
 
-The `skipped` list identifies entries refused individually in an otherwise accepted page.
+`unused` counts entries no newer than what is held or outside every grant. The `skipped` list identifies entries refused individually in an otherwise accepted page.
 
 ### The event stream
 
@@ -464,17 +492,17 @@ event: journal
 data: {"epoch":"3f0c2a5e-8b1d-4c7e-9a64-5d2f1b0e7c93","cursor":"7315.42"}
 ```
 
-Compare `epoch` and `cursor` with your saved position. If the requested cursor was ahead, the event adds `"cursorAhead":true`, sets `cursor` to `"0.0"` and starts from the beginning. On an epoch change reconnect from the start. Follow the [epoch and repair rules](#epochs).
+Compare `epoch` and `cursor` with your saved position. If the requested cursor was ahead, the event adds `"cursorAhead":true`, sets `cursor` to `"0.0"` and starts from the beginning. On an epoch change reconnect from the start and follow the [epoch rules](#epochs).
 
 Each subsequent event has its cursor as the event ID. For example, this event retracts a situation.
 
 ```text
 event: record
 id: 7315.43
-data: {"cursor":"7315.43","entry":{"seq":43,"txid":"7315","operation":"delete","recordClass":"situation","recordId":"oc:situation:nl-ndw-events:NDW04_654321","canonicalId":null,"kind":"incident","domain":"roads","createdAt":"2026-01-01T00:20:00.000Z","tombstone":true,"reason":"rights_revoked"}}
+data: {"cursor":"7315.43","entry":{"seq":43,"txid":"7315","sourceId":"nl-ndw-events","sourceEpoch":"8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514","version":15,"ordinal":1,"operation":"delete","recordClass":"situation","recordId":"oc:situation:nl-ndw-events:NDW04_654321","canonicalId":null,"kind":"incident","domain":"roads","createdAt":"2026-01-01T00:20:00.000Z","tombstone":true,"reason":"rights_revoked"}}
 ```
 
-Liveness entries use `event: liveness`. The stream respects filters, `priorityOnly` and the tier window. Every three seconds it reads up to 500 entries and writes `: ping <cursor>` unless the connection is backed up.
+The stream respects filters, `priorityOnly` and the tier window. Every three seconds it reads up to 500 entries and writes `: ping <cursor>` unless the connection is backed up.
 
 Changes including renewals, deletion, expiry, a block or loss of key trust close the stream. Reconnect under the current policy with the last processed event ID.
 
@@ -482,17 +510,21 @@ Changes including renewals, deletion, expiry, a block or loss of key trust close
 
 | Limit                                  | Value                                                     |
 | -------------------------------------- | --------------------------------------------------------- |
-| Page size (`limit`)                    | default 100, at most 500                                  |
-| Entries of one page                    | 900,000 bytes total. Skip individually oversized entries. |
+| Message of a pull route, either way    | 1 MiB                                                     |
+| Selections in one grants request       | 50                                                        |
+| Grants in one check                    | 200                                                       |
+| Grants one peer can hold               | 500                                                       |
+| Grant lifetime                         | 7 days, extended by asking again                          |
+| A page of current state                | 8192 rows, 2000 records, 900,000 bytes, 2 seconds         |
+| Records asked for by position          | 200 in one request                                        |
+| Outbox page size (`limit`)             | default 100, at most 500                                  |
+| Entries of one outbox page             | 900,000 bytes total. Skip individually oversized entries. |
 | Request body (inbox, subscriptions)    | 1 MiB (the server answers `413` above)                    |
-| Page a puller accepts                  | the `limit` asked for (500), 1 MiB, 60 seconds            |
-| Record state listing (`/peer/state`)   | 1000 records scanned per page                             |
-| Records request (`/peer/records`)      | 1 to 100 ids of at most 512 bytes                         |
 | Signature lifetime, skew, nonce memory | 60 s, ±30 s, 90 s                                         |
-| Epoch length                           | 1 to 64 characters                                        |
+| Journal epoch length                   | 1 to 64 characters                                        |
 | Subscription lease, renewal            | 30 days, renewed by the subscriber with 15 days left      |
 
-[Tier budgets](#3-trust) use one-minute windows starting with the first request after the previous window ends. Unsigned outbox reads use tier 0 per IPv4 address or IPv6 /64. IPv4-mapped addresses count as IPv4. Checks run after authentication and before journal reads, so `304` counts. An unused inbox window accepts one page of up to 500 entries even if that exceeds the budget.
+[Tier budgets](#3-trust) use one-minute windows starting with the first request after the previous window ends. Unsigned outbox reads use tier 0 per IPv4 address or IPv6 /64. IPv4-mapped addresses count as IPv4. Budgets apply after authentication and before any read, so `304` counts. An unused inbox window accepts one page of up to 500 entries even if that exceeds the budget.
 
 A `429` includes `Retry-After` in seconds, `Federation-Reason: rate-limited` and JSON fields `error` and `retryAfterSec`. Wait the indicated time. Two refusals in a window count as a violation. Three consecutive such windows, each starting within a minute of the previous end, lower the peer's rate by one tier for five minutes. Each further violation extends the penalty. A clean window or a single refusal resets the count. Accepted data stays in place.
 
@@ -500,9 +532,9 @@ Blocked peers receive `403` with `{"error":"peer is blocked","reason":"blocked"}
 
 ## 10. Versioning
 
-The reference build advertises only `0.3` and refuses conflicting configuration. For example, if a future peer advertises both `0.4` and `0.3`, the peers [negotiate](#capabilities) `0.3`. If it advertises only `0.4`, negotiation fails. Use the negotiated version for [record comparisons](#the-publishers-record-state), available from 0.3.
+The reference build advertises only `0.4` and refuses conflicting configuration. For example, if a future peer advertises both `0.5` and `0.4`, the peers [negotiate](#capabilities) `0.4`. If it advertises only `0.5`, negotiation fails. A pull route refuses a message of any other version with `400`.
 
-Keep additions compatible with older peers where possible. Receivers ignore unknown page and entry fields, so you can add optional metadata there. An unknown query parameter returns `400`, so send a new filter only when the publisher lists it in `subscriptionFilters`.
+Keep additions compatible with older peers where possible. Receivers ignore unknown fields in answers, outbox pages and entries, so you can add optional metadata there. A publisher refuses an unknown field in a pull request, since ignoring it could send more than was asked for. An unknown query parameter returns `400`, so send a new filter only when the publisher lists it in `subscriptionFilters`.
 
 Breaking changes require a new protocol version. Examples include making an optional field mandatory, removing a required field or changing its meaning. [Discuss the change](https://github.com/OpenConditions/openconditions/blob/main/CONTRIBUTING.md#interoperability-and-independent-projects) before implementation. Announce migration steps and any planned end of support before release. Give operators and independent implementers time to upgrade. Support both versions during the transition where practical.
 
@@ -517,14 +549,13 @@ The [reference tests](https://github.com/OpenConditions/openconditions/blob/main
 | File                                                                                                                                            | What to check                                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [actor.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/actor.json)                   | Build `actor` from `config`, the key in `signing.json` and `kernel@1.0`. Accept it with the supplied `pin`. Reject it if `pin.instanceId` is `publisher.example`.                                                    |
-| [negotiation.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/negotiation.json)       | For `local` and `peer`, match `expected` or the refusal `reason`. Sort schema majors. List shared formats and modes once in local order. Versions above `0.3` and the alternative format are hypothetical.           |
+| [negotiation.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/negotiation.json)       | For `local` and `peer`, match `expected` or the refusal `reason`. Sort schema majors. List shared formats and modes once in local order. Versions above `0.4` and the alternative format are hypothetical.           |
 | [signing.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/signing.json)               | Reproduce both `signatureBase` values and signed `headers` using `key` and the exact UTF-8 bytes of `response.body`. Verify at `created + 1`. Reject the response with a different request URL or at `expires + 31`. |
 | [content-digest.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/content-digest.json) | Match `contentDigest` against the UTF-8 bytes of each `body`. An extra space must invalidate the digest.                                                                                                             |
 | [multibase.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/multibase.json)           | Convert `publicKeyRawHex` to `publicKeyMultibase` and back.                                                                                                                                                          |
 | [cursors.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/cursors.json)               | Decode each `valid` string in `wire` to `txid` and `seq`, then encode it again. Reject `invalid` strings. Sort by transaction ID and sequence numerically to reproduce `ascending`.                                  |
 | [page.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/page.json)                     | Read every entry in `page.orderedItems`. Accept changes from `publisherInstanceId` and refuse the same records from another instance.                                                                                |
-| [state.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/state.json)                   | Accept `page` for `request`. Check that `through` names the last ID scanned, even when the filter excluded it. Reject this page for each request in `refused`.                                                       |
-| [records.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/records.json)               | Check that `page` accounts for each requested ID once as live, ended or unknown. Reject that page for each request in `refused` because an ID is extra or missing.                                                   |
+| [pull.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/pull.json)                     | Read each message of the [pull routes](#5-reading-a-source). Accept or refuse it as stated.                                                                                                                          |
 | [entries.json](https://github.com/OpenConditions/openconditions/blob/main/packages/federation/src/__tests__/vectors/entries.json)               | Read each `wire` value. Match `entry` for accepted inputs and `result.reason` for refusals.                                                                                                                          |
 
 ### Download the full set
