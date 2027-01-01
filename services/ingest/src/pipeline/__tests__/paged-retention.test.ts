@@ -3,8 +3,9 @@ import { expect, test } from "vitest";
 import { repoFeed } from "../../__tests__/helpers/catalog.js";
 import { stubAuthority } from "../../__tests__/helpers/stub-authority.js";
 import { slotOf } from "../../domains.js";
+import { discardReplaced } from "../poll-schedule.js";
 import { fetchDataRoles } from "../run-fetch.js";
-import { createRoleState } from "../run-types.js";
+import { createRoleState, dataRoles, rolesDue } from "../run-types.js";
 
 test("a large paged role survives a dropped or cancelled refresh", async () => {
   const src = repoFeed("de-bw-mobidata-charging");
@@ -110,6 +111,11 @@ const reader = "fixture";
 test("keeps the covered snapshot and changes frontier through a delayed, incomplete replacement", async () => {
   const roles = createRoleState();
   const fetchState = createFetchState();
+  for (const role of dataRoles(src)) {
+    if (role === "status" || role === "changes") continue;
+    roles.payloads[role] = [];
+    roles.lastFetchedAt[role] = start;
+  }
   const bounds: string[] = [];
   const run = async (minute: number, due: string[], ids: string[] | undefined) => {
     const attemptAt = new Date(start + minute * 60_000).toISOString();
@@ -119,6 +125,7 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
       now: () => attemptAt,
       roles,
       fetchState,
+      scheduled: true,
       lookup: async () => [{ address: "93.184.216.34", family: 4 as const }],
       fetch: async (url) => {
         const since = new URL(String(url)).searchParams.get("last_updated_since");
@@ -150,6 +157,7 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
   };
   await run(0, ["status"], ["a", "b"]);
   await run(5, ["changes"], ["b"]);
+  roles.acceptedRevision = { status: 1, changes: 2 };
   const snapshot = roles.payloads.status;
   const changes = roles.payloads.changes;
   expect(changes).toHaveLength(1);
@@ -165,10 +173,26 @@ test("keeps the covered snapshot and changes frontier through a delayed, incompl
     result: { outcome: "failed" },
   });
   expect(roles.payloads.changes).toBe(changes);
-  await run(65, ["changes"], ["b"]);
+  const spent = { status: start + 60 * 60_000, changes: start + 60 * 60_000 };
+  const due = rolesDue(src, roles, start + 65 * 60_000, undefined, spent);
+  expect(due).toEqual(["changes"]);
+  discardReplaced(src, roles, { status: 1, changes: 2 }, fetchState);
+  await run(65, due, ["b"]);
   expect(bounds.at(-1)).toBe("2026-12-30T12:04:00Z");
   expect(roles.payloads.changes).toHaveLength(2);
-  await run(70, ["status", "changes"], ["a", "b"]);
-  expect(roles.lastFetchedAt.status).toBe(start + 70 * 60_000);
+  // Another worker really did replace the list. Its changes cannot be
+  // requested from a guessed time, or joined to the previous list.
+  discardReplaced(src, roles, { status: 4 }, fetchState);
+  expect(roles.payloads.changes).toBeUndefined();
+  const count = bounds.length;
+  expect(await run(75, ["changes"], ["b"])).toMatchObject({
+    status: "done",
+    result: { outcome: "failed" },
+  });
+  expect(bounds).toHaveLength(count);
+  // The catalogue can list the changes endpoint before the full list.
+  await run(130, ["changes", "status"], ["a", "b"]);
+  expect(roles.lastFetchedAt.status).toBe(start + 130 * 60_000);
+  expect(bounds.at(-1)).toBe("2026-12-30T14:09:00Z");
   expect(roles.payloads.changes).toHaveLength(1);
 });

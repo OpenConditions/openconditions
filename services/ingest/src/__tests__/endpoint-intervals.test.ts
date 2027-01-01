@@ -1,10 +1,15 @@
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type CatalogFeed, createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { describe, expect, it } from "vitest";
+import { pollKey, readAs, requestDigest } from "../acquisition/execution.js";
 import { estimateCapacity } from "../capacity/estimate.js";
 import { laneLayout } from "../importers/lanes.js";
 import { atOneInterval, type FeedSettings, withSettings } from "../instance/configuration.js";
-import { discardReplaced } from "../pipeline/poll-schedule.js";
+import { loadAcquisitionCache, saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
+import { discardReplaced, lastRequests } from "../pipeline/poll-schedule.js";
 import { createRoleState, dataRoles, pollTickSec } from "../pipeline/run.js";
 import {
   acceptedAnswer,
@@ -145,16 +150,70 @@ it("every feed has a role that says how things stand", () => {
 });
 
 describe("polls after losing the process's answers", () => {
-  it("discards a parked base replaced on another worker but keeps the local stand-in after a failed request", () => {
+  it("restores the accepted revision and validator after a rate and presentation edit", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "acquisition-"));
+    try {
+      const path = join(dir, "answers");
+      const feed = bulk.find((f) => f.id === "fr-irve-charging")!;
+      const roles = createRoleState();
+      roles.payloads.main = [];
+      roles.lastFetchedAt.main = T0;
+      roles.acceptedRevision.main = 7;
+      const state = createFetchState();
+      const url = `${feed.id}#main\0${feed.endpoints["main"]!.url}`;
+      state.conditional.set(url, { etag: '"kept"' });
+      await saveAcquisitionCache(path, requestDigest(feed), acceptedRoles(roles), state);
+      const revised = withSettings(
+        { ...feed, name: "Corrected", terms: { ...feed.terms, reviewedAt: "2027-01-01" } },
+        { ...DEFAULTS, options: { perMinute: 1 } },
+      );
+      const cache = await loadAcquisitionCache(path, requestDigest(revised));
+      if (!cache) throw new Error("expected reusable answers");
+      discardReplaced(revised, cache.roles, { main: 7 }, cache.state);
+      expect(cache.roles.lastFetchedAt.main).toBe(T0);
+      expect(cache.state.conditional.get(url)?.etag).toBe('"kept"');
+      discardReplaced(revised, cache.roles, { main: 8 }, cache.state);
+      expect(cache.roles.lastFetchedAt.main).toBeUndefined();
+      expect(cache.state.conditional.has(url)).toBe(false);
+      const other = readAs(revised, { publisher: 2 });
+      expect(await loadAcquisitionCache(path, requestDigest(other))).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("distinguishes a new reservation from a published answer even at identical start times", async () => {
+    const feed = bulk.find((f) => f.id === "fr-irve-charging")!;
+    const now = new Date(T0 + 1);
+    const { requested, accepted } = await lastRequests(
+      (async () => [
+        { key: pollKey(feed, "main"), opened_at: now, accepted_attempt_id: "8" },
+        { key: pollKey(feed, "tariffs"), opened_at: now, accepted_attempt_id: "7" },
+        { key: pollKey(feed, "status"), opened_at: now, accepted_attempt_id: null },
+      ]) as never,
+      feed,
+      now.toISOString(),
+    );
+    expect(requested).toEqual({ main: T0 + 1, tariffs: T0 + 1, status: T0 + 1 });
+    expect(accepted).toEqual({ main: 8, tariffs: 7 });
     const roles = createRoleState();
     roles.payloads = { main: [], tariffs: [] };
     roles.lastFetchedAt = { main: T0, tariffs: T0 };
-    roles.requestedAt = { main: T0, tariffs: T0 + 1 };
+    roles.acceptedRevision = { main: 7, tariffs: 7 };
     roles.statusIndexWhole = true;
-    discardReplaced(roles, { main: T0 + 1, tariffs: T0 + 1 });
+    const state = createFetchState();
+    for (const role of ["main", "tariffs"])
+      state.conditional.set(`${feed.id}#${role}\0url`, { etag: '"old"' });
+    discardReplaced(feed, roles, accepted, state);
     expect(roles.payloads).toEqual({ tariffs: [] });
     expect(roles.lastFetchedAt).toEqual({ tariffs: T0 });
+    expect(roles.acceptedRevision).toEqual({ main: 8, tariffs: 7 });
+    expect([...state.conditional.keys()]).toEqual([`${feed.id}#tariffs\0url`]);
     expect(roles.statusIndexWhole).toBeUndefined();
+    roles.payloads.main = [];
+    roles.unaccepted.main = { before: undefined, failures: 1, accept: () => {} };
+    discardReplaced(feed, roles, accepted, state);
+    expect(roles.unaccepted.main?.failures).toBe(1);
   });
 
   it.each([

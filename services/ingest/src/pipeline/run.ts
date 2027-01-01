@@ -16,7 +16,7 @@ import {
   redactUrl,
 } from "@openconditions/ingest-framework";
 import { RAW_FORBIDDEN } from "@openconditions/storage";
-import { readerOf } from "../acquisition/execution.js";
+import { pollKey, readerOf } from "../acquisition/execution.js";
 import { assertPermitted } from "../acquisition/permit.js";
 import { admitWorkIn, assertPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
@@ -143,7 +143,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     deps.roles.answers = {};
   }
   let due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing);
-  let requested: Record<string, number> = {};
+  let accepted: Record<string, number> = {};
   if (due.length === 0) return { count: 0, durationMs: 0, notDue: true };
   const admission = await admit(
     deps.authority,
@@ -156,8 +156,9 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
           ...options,
           async ready() {
             if (!deps.scheduled) return true;
-            requested = await lastRequests(tx, src, attemptAt);
-            due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing, requested);
+            const last = await lastRequests(tx, src, attemptAt);
+            accepted = last.accepted;
+            due = rolesDue(src, deps.roles, Date.parse(attemptAt), pacing, last.requested);
             return due.length > 0;
           },
         },
@@ -174,7 +175,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   }
   const started = Date.now();
   const roles = pollRoles(src, deps.roles);
-  if (roles) discardReplaced(roles.candidate, requested);
+  if (roles) discardReplaced(src, roles.candidate, accepted, deps.fetchState);
   let budget: ReturnType<typeof acquisitionBudget> | undefined;
   let space: Awaited<ReturnType<typeof pollSpace>> | undefined;
   try {
@@ -276,7 +277,7 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   const candidate: RoleState = {
     ...accepted,
     lastFetchedAt: { ...accepted.lastFetchedAt },
-    ...(accepted.requestedAt ? { requestedAt: { ...accepted.requestedAt } } : {}),
+    acceptedRevision: { ...accepted.acceptedRevision },
     payloads: { ...accepted.payloads },
     urls: { ...accepted.urls },
     unaccepted: { ...accepted.unaccepted },
@@ -384,6 +385,7 @@ async function runAttempt(
   // every poll fact recorded after it (the raw-payload
   // identity an archived blob will be filed under).
   const statusState: AttemptStatusState = { sourceClockNetworkValidated: false };
+  let replacements: string[] | undefined;
   const slot = slotOf(src);
   const importers = deps.importers ?? sharedImporters();
   const recordStatus = async (update: SourceStatusUpdate) => {
@@ -391,6 +393,9 @@ async function runAttempt(
     deps.egress?.signal.throwIfAborted();
     await recordAttempt(attempt, {
       ...update,
+      ...(update.outcome === "complete_empty" && replacements
+        ? { acceptedPolls: replacements }
+        : {}),
       ...(slot.sourceClock ? { attemptAt } : {}),
       ...(slot.sourceClock
         ? { publicationFresh: false, networkValidated: statusState.sourceClockNetworkValidated }
@@ -497,6 +502,7 @@ async function runAttempt(
       at: attemptAt,
       id: attemptId,
       permit: attempt.permit,
+      ...(replacements ? { replacements } : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
       answered: partsAnswered(src, deps.roles, attemptAt),
     },
@@ -589,6 +595,10 @@ async function runAttempt(
   });
   if (fetched.status === "done") return fetched.result;
   steps.lap("fetch");
+  // Only new bodies replace another worker's copy. Include a previously
+  // unread body now being accepted, but never a stand-in or a bare 304.
+  const newAnswers = deps.scheduled ? Object.keys(fetched.keptRoles?.unaccepted ?? {}) : [];
+  if (newAnswers.length) replacements = newAnswers.map((role) => pollKey(src, role));
 
   return parseAndFinishRoles({
     src,
@@ -606,7 +616,12 @@ async function runAttempt(
     ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     buildPollContext: (decodedBy, window) =>
       buildPollContext({
-        acceptFetch: () => fetched.acceptFetch(readerOf(src, decodedBy)),
+        acceptFetch: () => {
+          fetched.acceptFetch(readerOf(src, decodedBy));
+          if (fetched.keptRoles) {
+            for (const role of newAnswers) fetched.keptRoles.acceptedRevision[role] = attemptId;
+          }
+        },
         ...(fetched.warning ? { warning: fetched.warning } : {}),
         ...(fetched.incomplete ? { incomplete: fetched.incomplete } : {}),
         statesComplete: fetched.statesComplete,

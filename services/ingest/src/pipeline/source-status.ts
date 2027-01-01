@@ -45,6 +45,8 @@ export interface PartsAnswered {
 }
 
 export interface SourceStatusUpdate {
+  /** A complete empty answer can be accepted without a record publication. */
+  acceptedPolls?: readonly string[];
   freshnessWindowSec: number;
   outcome: SourcePollOutcome | "error";
   attemptAt?: string;
@@ -304,6 +306,7 @@ export async function upsertSourceStatus(
   }
   return {
     outcome,
+    ...(update.acceptedPolls ? { acceptedPolls: update.acceptedPolls } : {}),
     networkValidated,
     published: publication != null,
     activeEvents: publication?.activeEvents ?? null,

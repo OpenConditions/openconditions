@@ -157,6 +157,11 @@ export async function fetchDataRoles(input: FetchRolesInput): Promise<FetchRoles
       deps.roles?.lastFetchedAt[role],
       snapshot === undefined ? undefined : deps.roles?.lastFetchedAt[snapshot],
     ].filter((at) => at !== undefined);
+    if (deps.scheduled && snapshot && covered.length === 0 && !renewed.has(snapshot)) {
+      // Another owner may have replaced our snapshot. Until the next
+      // permitted full list there is no safe starting time for this delta.
+      throw new Error(`${role}: no retained ${snapshot} answer for changes`);
+    }
     return (covered.length > 0 ? Math.max(...covered) : polledAt) - CHANGES_OVERLAP_MS;
   };
 

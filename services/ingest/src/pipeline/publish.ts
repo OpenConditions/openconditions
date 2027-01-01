@@ -257,6 +257,8 @@ export function attributionStamp(
 
 /** One poll's identity, as its status and its records name it. */
 export interface PollIdentity {
+  /** Scheduled endpoint keys whose new bodies were decoded in this poll. */
+  replacements?: readonly string[];
   /** When the poll started. */
   at: string;
   /** The poll attempt row, closed by the publication; also the raw payloads' fetch id. */
@@ -322,6 +324,9 @@ async function closePublication(
         (terminal.error === null &&
           (terminal.outcome === "changed" || terminal.outcome === "complete_empty"))),
   );
+  if (summary.observations.withheld === undefined && poll.replacements?.length) {
+    terminal.acceptedPolls = poll.replacements;
+  }
   await guardEffects(tx, poll.permit, terminal);
 }
 

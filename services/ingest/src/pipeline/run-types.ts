@@ -187,8 +187,8 @@ export interface RunDeps {
 export interface RoleState {
   /** Epoch ms of each role's last fetch. */
   lastFetchedAt: Record<string, number>;
-  /** Dispatches this copy of the state has seen, including failed refreshes. */
-  requestedAt?: Record<string, number>;
+  /** Latest accepted attempt seen per role, independent of later reservations and local availability. */
+  acceptedRevision: Record<string, number>;
   /**
    * Each role's latest payloads, kept only for a feed with more than one data
    * role, whose roles fall due apart: a single-role poll holds them all. A
@@ -346,6 +346,7 @@ export interface PollContext {
 export function createRoleState(): RoleState {
   return {
     lastFetchedAt: {},
+    acceptedRevision: {},
     payloads: {},
     unaccepted: {},
     urls: {},
@@ -543,9 +544,9 @@ export function rolesDue(
 }
 
 /**
- * The due roles in fetch order: a role another role reads its ids from
- * (`each`) comes first, so the same poll's payload is the one they use; then
- * the plain roles; the per-item roles last. A per-item sweep can take minutes
+ * Fetch a listing before the role that reads its ids (`each`), and a
+ * snapshot before the changes that depend on it. Fetch the plain roles
+ * before per-item roles. A per-item sweep can take minutes
  * (one request per id under the feed's rate limit), and the poll is read as
  * of its start, so a role fetched after the sweep would carry states newer
  * than the time they are dated to. The order within each group is the feed's
@@ -555,6 +556,11 @@ export function fetchOrder(src: CatalogFeed, due: readonly string[]): string[] {
   const sources = new Set(
     Object.values(src.endpoints).flatMap((endpoint) => (endpoint.each ? [endpoint.each.role] : [])),
   );
+  for (const [index, role] of due.entries()) {
+    if (!src.endpoints[role]?.changesSince) continue;
+    const snapshot = slotOf(src).roles[role]?.accumulatesSince;
+    if (snapshot && due.includes(snapshot, index + 1)) sources.add(snapshot);
+  }
   const perItem = (role: string) => src.endpoints[role]?.each !== undefined;
   return [
     ...due.filter((role) => sources.has(role)),

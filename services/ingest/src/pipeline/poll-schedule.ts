@@ -1,14 +1,17 @@
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { type CatalogFeed, forgetAnswers } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { pollKey } from "../acquisition/execution.js";
+import { slotOf } from "../domains.js";
 import { dataRoles, type RoleState, type RunDeps } from "./run-types.js";
 
-/** Read the last starts under the admission lock, after earlier attempts have been fenced. */
+/** Read the spending clock and accepted revision together under the admission lock. */
 export async function lastRequests(tx: postgres.TransactionSql, feed: CatalogFeed, at: string) {
   const keys = new Map(dataRoles(feed).map((role) => [pollKey(feed, role), role]));
-  const rows = await tx<{ key: string; opened_at: Date }[]>`
-    SELECT key, opened_at FROM conditions.provider_account WHERE key = ANY(${[...keys.keys()]}::text[])`;
+  const rows = await tx<{ key: string; opened_at: Date; accepted_attempt_id: string | null }[]>`
+    SELECT key, opened_at, accepted_attempt_id FROM conditions.provider_account
+     WHERE key = ANY(${[...keys.keys()]}::text[])`;
   const requested: Record<string, number> = {};
+  const accepted: Record<string, number> = {};
   const now = Date.parse(at);
   for (const row of rows) {
     const start = row.opened_at.getTime();
@@ -17,9 +20,11 @@ export async function lastRequests(tx: postgres.TransactionSql, feed: CatalogFee
       await tx`UPDATE conditions.provider_account SET opened_at = ${at} WHERE key = ${row.key}`;
     }
     const role = keys.get(row.key);
-    if (role !== undefined) requested[role] = Math.min(start, now);
+    if (role === undefined) continue;
+    requested[role] = Math.min(start, now);
+    if (row.accepted_attempt_id !== null) accepted[role] = Number(row.accepted_attempt_id);
   }
-  return requested;
+  return { requested, accepted };
 }
 
 /**
@@ -55,10 +60,6 @@ export function scheduledRequests(
         if (started) return work.gate(request);
         const settle = await work.gate(request, { reservedFor });
         started = true;
-        if (deps.roles && first !== undefined) {
-          deps.roles.requestedAt ??= {};
-          for (const role of roles) deps.roles.requestedAt[role] = Date.parse(first);
-        }
         return settle;
       },
     },
@@ -67,14 +68,30 @@ export function scheduledRequests(
 
 /**
  * A worker can return with a parked or disk-backed answer while another
- * worker has since polled that role. Do not join the old answer to new live
- * data. A failed request this worker saw may still use its usual stand-in.
+ * worker has since replaced that role. Only a committed replacement
+ * invalidates a held base. A later reservation alone cannot do so.
  */
-export function discardReplaced(roles: RoleState, requested: Record<string, number>): void {
-  for (const [role, start] of Object.entries(requested)) {
-    if ((roles.requestedAt?.[role] ?? roles.lastFetchedAt[role]) === start) continue;
+export function discardReplaced(
+  feed: CatalogFeed,
+  roles: RoleState,
+  accepted: Record<string, number>,
+  state: RunDeps["fetchState"],
+): void {
+  const discard = (role: string) => {
     discardRole(roles, role);
+    forgetAnswers(feed.id, state, role);
+  };
+  for (const [role, attempt] of Object.entries(accepted)) {
+    if (roles.acceptedRevision[role] === attempt) continue;
+    discard(role);
+    // Accumulated changes cannot stand on another worker's snapshot.
+    for (const [name, spec] of Object.entries(slotOf(feed).roles)) {
+      if (spec.accumulatesSince === role) discard(name);
+    }
   }
+  // A new local answer may still be awaiting decode at the next tick.
+  // Do not discard it again for a replacement we have already seen.
+  Object.assign(roles.acceptedRevision, accepted);
 }
 
 /** Discard an incompatible input and anything the reader derived from it. */
@@ -87,7 +104,7 @@ export function discardRole(roles: RoleState, role: string): void {
   delete roles.unaccepted[role];
   delete roles.failing[role];
   delete roles.lastFetchedAt[role];
-  delete roles.requestedAt?.[role];
+  delete roles.acceptedRevision[role];
   delete roles.statusIndex;
   delete roles.statusIndexWhole;
 }

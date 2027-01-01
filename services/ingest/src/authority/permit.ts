@@ -426,6 +426,8 @@ export async function closeAbandonedAttempts(sql: postgres.Sql): Promise<number>
 
 /** How an attempt ended, as its row records it. */
 export interface AttemptTerminal {
+  /** Scheduled endpoint keys whose held bodies this transaction accepts. */
+  acceptedPolls?: readonly string[];
   outcome: string;
   networkValidated: boolean;
   published: boolean;
@@ -519,6 +521,12 @@ export async function guardEffects(
     ...(spent.slow && !unmeasured ? transfersOf(spent) : {}),
     ...(await spent.storage?.counters()),
   };
+  if (terminal.acceptedPolls?.length) {
+    // Take the account locks after the permit locks. A rollback leaves the
+    // reservation spent but every previous accepted revision intact.
+    await tx`UPDATE conditions.provider_account SET accepted_attempt_id = ${permit.attemptId}
+              WHERE key = ANY(${[...terminal.acceptedPolls]}::text[])`;
+  }
   const closed = await tx`
     UPDATE conditions.source_poll_attempt SET
       finished_at = clock_timestamp(), outcome = ${terminal.outcome},

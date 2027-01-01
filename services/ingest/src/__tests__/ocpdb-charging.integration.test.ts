@@ -8,8 +8,12 @@ import {
 } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createRoleState } from "../pipeline/run.js";
-import { runSource } from "./helpers/authority.js";
+import { pollKey } from "../acquisition/execution.js";
+import { claimRole, LEASE_TIMING, releaseRole } from "../authority/lease.js";
+import { FeedJob, type FeedMemory } from "../feed-job.js";
+import { FeedStatusStore } from "../feed-status.js";
+import { createRoleState, type RunResult, runSource as scheduledPoll } from "../pipeline/run.js";
+import { approveFeed, runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { lastAttempt } from "./helpers/fuel-poll.js";
 
@@ -37,6 +41,7 @@ const START = Date.parse("2026-10-06T03:00:00Z");
 const DAY = 86_400_000;
 
 let db: TestDatabase;
+const jobs: FeedJob[] = [];
 beforeEach(async () => {
   db = await createTestDatabase();
   await ensureObservationPartitions(db.sql, {
@@ -47,11 +52,12 @@ beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
 }, 120_000);
 afterEach(async () => {
+  for (const job of jobs.splice(0)) job.stop();
   vi.restoreAllMocks();
   await db?.close();
 }, 30_000);
 
-function harness(live?: (since: string | null) => Response) {
+function harness(live?: (since: string | null, url: URL) => Response) {
   const answers: Record<string, readonly unknown[]> = {
     locations: fixture("locations"),
     tariffs: fixture("tariffs"),
@@ -61,23 +67,83 @@ function harness(live?: (since: string | null) => Response) {
   };
   const roles = createRoleState();
   const fetchState = createFetchState();
+  const fetch: typeof globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (live && url.pathname.endsWith("/evses"))
+      return live(url.searchParams.get("last_updated_since"), url);
+    const items = answers[url.pathname.split("/").pop()!]!;
+    return Response.json({ items, total_count: items.length });
+  };
   const poll = (at: number) =>
     runSource(feed, {
       sql: db.sql,
       roles,
       fetchState,
-      fetch: async (input) => {
-        const url = new URL(String(input));
-        if (live && url.pathname.endsWith("/evses"))
-          return live(url.searchParams.get("last_updated_since"));
-        const items = answers[url.pathname.split("/").pop()!]!;
-        return Response.json({ items, total_count: items.length });
-      },
+      fetch,
       lookup: async () => [{ address: "93.184.216.34", family: 4 }],
       now: () => new Date(at).toISOString(),
       model: { registry, instanceId: "test.local" },
     });
-  return { answers, poll, roles, fetchState };
+  return { answers, poll, roles, fetchState, fetch };
+}
+
+/** Reclaim the real lease after a handoff, with only this worker's parked answers. */
+async function worker(holder: string, fetch: typeof globalThis.fetch, memory?: FeedMemory) {
+  const { sql } = db;
+  const owner = await claimRole(
+    sql,
+    { role: "primary", holder, compatibility: "test" },
+    {
+      ...LEASE_TIMING,
+      durationMs: 120_000,
+    },
+  );
+  if (!owner) throw new Error("could not take over");
+  let now = START;
+  const poll: { result?: RunResult } = {};
+  const job = new FeedJob(
+    feed,
+    {
+      sql,
+      statusStore: new FeedStatusStore(),
+      deps: {
+        sql,
+        authority: { owner, assured: true, signal: new AbortController().signal, store: sql },
+        fetch,
+        fetchState: createFetchState(),
+        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+        now: () => new Date(now).toISOString(),
+        model: { registry, instanceId: "test.local" },
+      },
+      runSource: async (src, deps) => {
+        poll.result = await scheduledPoll(src, deps);
+        return poll.result;
+      },
+    },
+    memory,
+  );
+  jobs.push(job);
+  return {
+    async tick(minute: number) {
+      now = START + minute * 60_000;
+      delete poll.result;
+      await job.trigger();
+      const result = poll.result as RunResult | undefined;
+      if (!result) throw new Error("no scheduled result");
+      return result;
+    },
+    async park() {
+      const parked = job.retire("handoff");
+      expect(await releaseRole(sql, owner)).toBe(true);
+      // The next simulated tick is at least five minutes after the last send.
+      await sql`UPDATE conditions.dispatch_reservation SET
+        reserved_at = reserved_at - interval '5 minutes',
+        settled_at = settled_at - interval '5 minutes',
+        clear_at = clear_at - interval '5 minutes'
+        WHERE source_id = ${feed.id} AND settled_at IS NOT NULL`;
+      return parked;
+    },
+  };
 }
 
 const count = async (table: "feature" | "offer") =>
@@ -243,3 +309,113 @@ it("retries a counted but withheld hourly list from the accepted delta boundary"
   expect(roles.lastFetchedAt).toMatchObject({ status: at(135), changes: at(135) });
   expect(await live()).toHaveLength(2);
 }, 60_000);
+
+it.each(["withheld list", "failed second page"])(
+  "replays scheduled changes after a %s without spending the hourly interval again",
+  async (failure) => {
+    await approveFeed(db.sql, feed);
+    const at = (minute: number) => START + minute * 60_000;
+    const when = (minute: number) => new Date(at(minute)).toISOString();
+    const listed = [
+      "262347503",
+      "262347502",
+      "262347501",
+      "262347500",
+      "259994189",
+      "259994190",
+    ].map((uid) => ({ uid, status: "AVAILABLE", status_last_updated: when(-5) }));
+    const lostPage = failure === "failed second page";
+    const last = lostPage ? 55 : 5;
+    const missed = {
+      uid: "259994189",
+      status: "CHARGING",
+      status_last_updated: when(lostPage ? 58 : 30),
+    };
+    const hourly: number[] = [];
+    const changes: string[] = [];
+    let minute = 0;
+    let secondPage = false;
+    const { answers, fetch } = harness((since, url) => {
+      if (!since) {
+        hourly.push(minute);
+        const items = minute === 60 && !lostPage ? listed.slice(0, 2) : listed;
+        return Response.json({ items, total_count: items.length });
+      }
+      if (url.searchParams.has("page")) {
+        secondPage = true;
+        return new Response(null, { status: 503 });
+      }
+      changes.push(since);
+      if (minute === 60 && lostPage) {
+        return Response.json({
+          items: [listed[0]],
+          total_count: 2,
+          next_path: `${url.pathname}${url.search}&page=1`,
+        });
+      }
+      const items =
+        minute === 65 && Date.parse(since) <= Date.parse(missed.status_last_updated)
+          ? [missed]
+          : [];
+      return Response.json({ items, total_count: items.length });
+    });
+    for (const location of answers["locations"] as { evses: { status: string }[] }[])
+      for (const evse of location.evses) evse.status = "STATIC";
+    const live = async () => db.sql`
+      SELECT value_text FROM conditions.observation_latest
+       WHERE source_id = ${feed.id} AND NOT (reading ? 'validUntil')`;
+    const starts = async () => db.sql`
+      SELECT opened_at, accepted_attempt_id FROM conditions.provider_account
+       WHERE key IN (${pollKey(feed, "status")}, ${pollKey(feed, "changes")}) ORDER BY key`;
+
+    const first = await worker("first", fetch);
+    for (minute = 0; minute <= last; minute += 5) {
+      expect((await first.tick(minute)).outcome).toBe("changed");
+    }
+    const before = await starts();
+    expect(before).toHaveLength(2);
+    expect(before.every((row) => row.accepted_attempt_id !== null)).toBe(true);
+    minute = 60;
+    const rejected = await first.tick(minute);
+    if (lostPage) {
+      expect(secondPage).toBe(true);
+      expect(rejected.error).toContain("503");
+    } else {
+      expect(rejected.withheld).toBe(4);
+    }
+    expect(await starts()).toEqual(before.map((row) => ({ ...row, opened_at: new Date(at(60)) })));
+    expect(await live()).toHaveLength(6);
+    expect((await first.tick(61)).notDue).toBe(true);
+    let owner = first;
+    if (lostPage) {
+      const parked = await first.park();
+      const cold = await worker("cold", fetch);
+      await cold.tick(65);
+      expect(hourly).toEqual([0, 60]);
+      await cold.park();
+      owner = await worker("first", fetch, parked);
+    }
+    minute = 65;
+    expect((await owner.tick(minute)).outcome).toBe("changed");
+    expect(hourly).toEqual([0, 60]);
+    expect(changes.slice(-2)).toEqual(Array(2).fill(when(last - 1).replace(".000Z", "Z")));
+    expect(await live()).toContainEqual({ value_text: "charging" });
+    const parked = await owner.park();
+    expect(parked.roles.lastFetchedAt).toMatchObject({ status: at(0), changes: at(65) });
+    expect(parked.roles.statusIndex).toBeDefined();
+
+    // A successor that actually publishes a new base invalidates the parked
+    // one. Returning to the original owner cannot rejoin it to later deltas.
+    const next = await worker("second", fetch);
+    minute = 1440;
+    expect((await next.tick(minute)).outcome).toBe("changed");
+    await next.park();
+    const back = await worker("first", fetch, parked);
+    const requests = changes.length;
+    minute += 5;
+    await back.tick(minute);
+    expect(changes).toHaveLength(requests);
+    expect(hourly).toEqual([0, 60, 1440]);
+  },
+  90_000,
+);
