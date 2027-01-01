@@ -89,12 +89,15 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
   if (walk.baseVersion !== null && page.startVersion < walk.baseVersion) {
     return "the walk began before what it continues from";
   }
+  // Every class of the selection, each in stretches that leave nothing out, in one order.
   const classes = classesOf(grant.selection);
-  let index = walk.class === null ? 0 : classes.indexOf(walk.class as RecordClass);
+  let index = walk.class === null ? -1 : classes.indexOf(walk.class as RecordClass);
   let through = walk.through;
   for (const interval of page.intervals) {
     const at = classes.indexOf(interval.class);
+    if (at < 0) return `the grant has no ${interval.class} records`;
     if (at < index) return "the page goes back over a class";
+    if (at > index + 1) return "the page leaves a class out";
     if (at > index) {
       index = at;
       through = 0;
@@ -111,6 +114,9 @@ function mismatch(request: CurrentRequest, walk: WalkState, page: CurrentPage, g
     if (interval.mode === "changes" && walk.baseVersion === null) {
       return "the page states changes since nothing";
     }
+  }
+  if (page.done !== undefined && index < classes.length - 1) {
+    return "the walk ends before every class was read";
   }
   return undefined;
 }

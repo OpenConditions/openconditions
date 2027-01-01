@@ -30,6 +30,7 @@ import {
   shown,
   site,
   source,
+  speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
 
@@ -350,6 +351,39 @@ describe("what a peer says", () => {
         expect.objectContaining({ reason: expect.stringMatching(/is not one of/) }),
       ]),
     });
+  });
+
+  it.each([
+    ["leaves its first class out", (i: Rec[]) => i.slice(1), /leaves a class out/],
+    ["ends before its last class", (i: Rec[]) => i.slice(0, -1), /before every class/],
+    ["takes its classes in another order", (i: Rec[]) => [...i].reverse(), /leaves a class out/],
+    ["skips a stretch", ([f, ...i]: Rec[]) => [{ ...f, after: 1 }, ...i], /leaves a stretch out/],
+    ["repeats a stretch", ([f, ...i]: Rec[]) => [f, f, ...i], /leaves a stretch out/],
+    [
+      "states changes since nothing",
+      (i: Rec[]) => i.map((x) => ({ ...x, mode: "changes" })),
+      /since nothing/,
+    ],
+  ] as const)("is no answer when a page %s", async (_what, altered, reason) => {
+    await poll(a, FLOW, clock.now, {
+      features: [site("s1", clock.now), site("s2", clock.now)],
+      observations: [speed("s1", 80, clock.now)],
+    });
+    await exchange.ask([
+      {
+        source: FLOW,
+        coverage: { feature: "current", observation: "current" },
+        properties: ["traffic.speed"],
+      },
+    ]);
+    const { held, request, answer } = await exchange.fetchPage(FLOW);
+    if (!answer.ok) throw new Error("refused");
+    const intervals = altered(answer.value.intervals as never[] as Rec[]);
+    expect(
+      await exchange.land(held, request, { ...answer.value, intervals: intervals as never }),
+    ).toEqual({ status: "malformed", reason: expect.stringMatching(reason) });
+    expect(await count(b, "peer_record")).toBe(0);
+    expect(await exchange.land(held, request, answer.value)).toMatchObject({ status: "landed" });
   });
 
   it("is asked for once of a selection configured twice", async () => {
