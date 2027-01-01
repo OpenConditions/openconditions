@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { rollupRetentionDaysFromEnv } from "@openconditions/storage";
@@ -424,6 +425,17 @@ export async function pollSpace(
       },
       room: ({ bytes, large }: Weight) => resize(bytes, large),
       release,
+      /**
+       * Leaves a trial that its process was stopped in to the next one. A crash keeps it
+       * spent: nobody is left to tell whether the trial was what brought the process down.
+       */
+      async giveBack() {
+        if (!trial) return;
+        await sql`UPDATE conditions.storage_qualification SET generation=0
+          WHERE source_id=${feed.id} AND attempt_id=${permit.attemptId} AND sample IS NULL`.catch(
+          (err: unknown) => coreLog.warn(`[ingest] ${feed.id}: storage trial not returned:`, err),
+        );
+      },
     };
   } catch (err) {
     await release();

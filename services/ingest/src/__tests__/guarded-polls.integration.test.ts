@@ -96,6 +96,10 @@ async function worker(
     unidentified?: boolean;
     failTariffs?: boolean;
     failStatus?: boolean;
+    /** The publisher never ends its answer for this role. */
+    stalled?: string;
+    /** Aborts as the scheduler's does when the process is stopped. */
+    stopping?: AbortSignal;
     /** Every file is new again: no validator matches. */
     changed?: boolean;
     installed?: boolean;
@@ -120,6 +124,7 @@ async function worker(
         authority: await testAuthority(sql, role),
         storage: await testStorage(sql, role),
         fetchState,
+        ...(options.stopping ? { stopping: options.stopping } : {}),
         now: () => now,
         lookup: async () => [{ address: "93.184.216.34", family: 4 }],
         fetch: (async (input, init) => {
@@ -128,6 +133,12 @@ async function worker(
           const etag = new Headers(init?.headers).get("if-none-match");
           calls.push(etag ? `${name} ${etag}` : name);
           states.push((await qualification())?.state);
+          if (options.stalled === name) {
+            const { signal } = init!;
+            return new Promise<Response>((_, reject) => {
+              signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+            });
+          }
           if (options.failTariffs && name === "tariffs") return new Response(null, { status: 404 });
           if (options.failStatus && name === "status") return new Response(null, { status: 404 });
           if (etag && !options.changed) return new Response(null, { status: 304 });
@@ -701,3 +712,24 @@ it.each(["during the pause", "with the resume"])(
   },
   60_000,
 );
+
+it("leaves a trial its process was stopped in to the next start", async () => {
+  const stop = new AbortController();
+  const first = await worker(feed, "primary", { stalled: "tariffs", stopping: stop.signal });
+  const poll = first.tick(0);
+  await expect.poll(() => first.calls, { timeout: 15_000 }).toContain("tariffs");
+  expect(await qualification()).toMatchObject({ state: "running", generation: 1 });
+  stop.abort(new Error("scheduler shutdown"));
+  expect((await poll)?.error).toContain("scheduler shutdown");
+  first.job.retire("restart");
+  // The publisher may still be answering the request that was cut, as far as anybody knows.
+  await db.sql`UPDATE conditions.dispatch_reservation SET
+    reserved_at=reserved_at-interval '1 hour', clear_at=clear_at-interval '1 hour'`;
+
+  const next = await worker(feed, "primary");
+  // Nothing of it was accepted: it goes on with the next tick, and not with its operator.
+  expect(await next.tick(600)).toMatchObject({ outcome: "changed" });
+  expect(next.calls).toEqual(["main", "status", "tariffs"]);
+  expect(next.states).toEqual(["running", "running", "running"]);
+  expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
+}, 60_000);

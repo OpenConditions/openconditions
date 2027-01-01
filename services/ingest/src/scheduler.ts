@@ -369,6 +369,7 @@ export function startScheduler(
           ...(importers ? { importers } : {}),
           // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
           ...(factsOf(feed).delivery === "generation" ? { signal: shutdown.signal } : {}),
+          stopping: shutdown.signal,
           fetchState,
         },
         keepsAnswers: true,

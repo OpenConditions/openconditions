@@ -172,6 +172,8 @@ export interface RunDeps {
   credentialSource?: CredentialSource;
   /** Cancels an acquisition of hours during scheduler shutdown. */
   signal?: AbortSignal;
+  /** Aborts when the scheduler stops: a storage trial under way ends then, and is not spent. */
+  stopping?: AbortSignal;
   /** Bind grant reservations and completions to an admitted poll. */
   grantSession?: (permit: WorkPermit) => OAuthGrants;
   /** OAuth2 tokens remembered for this poll only. */

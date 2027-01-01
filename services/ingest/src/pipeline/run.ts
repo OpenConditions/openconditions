@@ -216,7 +216,10 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
             space = await pollSpace(deps.storage, deps.sql, src, work.permit, checkInputs);
           else checkInputs(false);
           const limits = space?.limits ?? src.acquisitionLimits;
-          if (limits) budget = acquisitionBudget(limits, deps.fetch, deps.signal, space?.progress);
+          // A process that stops cuts its trial short, and the next one has it instead.
+          const ends = [deps.signal, space?.trial ? deps.stopping : undefined];
+          const signal = AbortSignal.any(ends.filter((s) => s !== undefined));
+          if (limits) budget = acquisitionBudget(limits, deps.fetch, signal, space?.progress);
           return await runAdmitted(
             src,
             {
@@ -280,6 +283,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     throw err;
   } finally {
     budget?.close();
+    if (deps.stopping?.aborted) await space?.giveBack();
     await space?.release();
   }
 }
