@@ -55,7 +55,7 @@ describe.each(["urls", "items"] as const)("%s fan-out error logging", (mode) => 
         },
         {
           state: createFetchState(),
-          env: { FANOUT_REDACTION_TOKEN: secret },
+          credentials: { "fanout-redaction.token": secret },
           ...(mode === "items"
             ? { eachSource: [Buffer.from('{"items":[{"id":"bad"},{"id":"ok"}]}')] }
             : {}),

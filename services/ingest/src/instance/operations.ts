@@ -1,5 +1,6 @@
 import { type DataUse, type LocalFeed, localFeedId } from "@openconditions/ingest-framework";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
+import type { z } from "zod";
 import { type Denial, denySources } from "../acquisition/deny.js";
 import { closeAbandonedAttempts } from "../authority/permit.js";
 import { INGEST_DOMAINS } from "../domains.js";
@@ -7,6 +8,22 @@ import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
 import { listedReleases } from "../releases/trust.js";
+import {
+  type AccountStanding,
+  accountStandings,
+  beginLogin,
+  type CredentialsChange,
+  completeLogin,
+  credentialsChangeSchema,
+  type GrantImport,
+  grantImportSchema,
+  importGrant,
+  type LoginAnswer,
+  type LoginStart,
+  loginAnswerSchema,
+  revokeCredentials,
+  setCredentials,
+} from "./accounts.js";
 import {
   type Basis,
   type InstanceContext,
@@ -24,9 +41,18 @@ import {
   changeTo,
   configurationFileSchema,
   InvalidChange,
+  malformedAt,
+  plainChange,
 } from "./configuration.js";
-import { type Actor, type Decision, findDecision, recordDecision } from "./decisions.js";
+import {
+  type Actor,
+  type Decision,
+  findDecision,
+  readDecisions,
+  recordDecision,
+} from "./decisions.js";
 import { exportOf } from "./export.js";
+import { type FeedDetail, type FeedView, feedDetail, feedViews } from "./feeds.js";
 import { type Intake, takeBundle } from "./intake.js";
 import { preflightRoles, tryRelease } from "./preflight.js";
 import { type Blocker, type Prepared, type Preview, prepare } from "./preview.js";
@@ -282,6 +308,49 @@ export class InstanceOperations {
     return release.digest;
   }
 
+  /** The last decisions, the newest first. */
+  decisions(limit?: number): Promise<Decision[]> {
+    return readDecisions(this.ctx.sql, limit);
+  }
+
+  /** Every feed of the installed release and of the instance's own, and how each stands. */
+  async feeds(): Promise<FeedView[]> {
+    return feedViews(this.ctx, await readBasis(this.ctx));
+  }
+
+  /** One of them with the terms and the scope its review covers; undefined for an unknown one. */
+  async feed(id: string): Promise<FeedDetail | undefined> {
+    return feedDetail(this.ctx, await readBasis(this.ctx), id);
+  }
+
+  /** The provider accounts the installed release needs, with what is held for each and never a value. */
+  async accounts(): Promise<AccountStanding[]> {
+    return accountStandings(this.ctx, await readBasis(this.ctx));
+  }
+
+  /** Replaces the credentials of one account whole; see {@link CredentialsChange}. */
+  async setCredentials({ actor, reason, ...change }: CredentialsChange & Actor): Promise<Decision> {
+    return setCredentials(this.ctx, checked(credentialsChangeSchema, change), { actor, reason });
+  }
+
+  /** Takes an account's credentials and login away at once, like a denial: nothing else has to work for it. */
+  revokeCredentials({ account, ...who }: { account: string } & Actor): Promise<Decision> {
+    return revokeCredentials(this.ctx, account, who);
+  }
+
+  /** Where an operator logs in to an account; nothing is stored or sent by it. */
+  beginLogin(account: string): Promise<LoginStart> {
+    return beginLogin(this.ctx, account);
+  }
+
+  async completeLogin({ actor, reason, ...answer }: LoginAnswer & Actor): Promise<Decision> {
+    return completeLogin(this.ctx, checked(loginAnswerSchema, answer), { actor, reason });
+  }
+
+  async importGrant({ actor, reason, ...given }: GrantImport & Actor): Promise<Decision> {
+    return importGrant(this.ctx, checked(grantImportSchema, given), { actor, reason });
+  }
+
   /** What became of a preview that was applied, for whoever did not get the answer. */
   decision(preview: string): Promise<Decision | undefined> {
     return findDecision(this.ctx.sql, preview);
@@ -338,11 +407,13 @@ export class InstanceOperations {
 }
 
 /** A change as it may come from outside: anything unknown in it refuses it whole. */
-function parsed(change: Change): Change {
-  const read = changeSchema.safeParse(change);
+const parsed = (change: Change): Change => plainChange(checked(changeSchema, change));
+
+/** What came from outside, as its schema has it. The refusal names where it is wrong, and no value of it. */
+function checked<T>(schema: z.ZodType<T>, given: unknown): T {
+  const read = schema.safeParse(given);
   if (read.success) return read.data;
-  const [issue] = read.error.issues;
-  throw new InvalidChange(`the change is malformed at ${issue?.path.join(".")}: ${issue?.message}`);
+  throw new InvalidChange(`the request is malformed: ${malformedAt(read.error)}`);
 }
 
 /** What an audit record calls a change. */

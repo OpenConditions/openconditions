@@ -2,13 +2,13 @@ import { coreLog } from "@openconditions/core/server";
 import type {
   CatalogFeed,
   Cell,
+  CredentialValues,
   DispatchGate,
-  Env,
   ImpersonationOptions,
   LookupFn,
   RecordDraft,
 } from "@openconditions/ingest-framework";
-import { FRAMEWORK_VERSION, fetchEndpoint } from "@openconditions/ingest-framework";
+import { FRAMEWORK_VERSION, fetchEndpoint, NO_CREDENTIALS } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { openSourcePublication, writeSnapshotIn } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -24,6 +24,7 @@ import {
   type WorkPermit,
   WorkSuperseded,
 } from "../authority/permit.js";
+import type { CredentialSource } from "../credentials/source.js";
 import { domainOf, slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { interpretWith } from "../importers/auxiliary.js";
@@ -50,8 +51,8 @@ export interface FetchCellDeps {
   instanceId: string;
   /** The role the cells are fetched under; a process without it fetches none. */
   authority: WorkAuthority;
-  /** Where credentials are read; defaults to `process.env`. */
-  env?: Env;
+  /** Where a cell's fetch reads its source's credentials once it is admitted. */
+  credentialSource?: CredentialSource;
   /** Overrides the DNS resolver of the egress guard; tests only. */
   lookup?: LookupFn;
   /** Replaces the impersonating client of an `impersonate` endpoint; tests only. */
@@ -306,7 +307,7 @@ async function fetchAndWrite(
 ): Promise<CellOutcome> {
   const start = Date.now();
   const at = now.toISOString();
-  const env = deps.env ?? process.env;
+  let credentials: CredentialValues = NO_CREDENTIALS;
   const payloadHashes: string[] = [];
   const work = workGate(sql, deps.authority, permit);
   // A limit reached on the way is no failure of the publisher's: it is told apart below.
@@ -321,6 +322,8 @@ async function fetchAndWrite(
   try {
     const ttlSec = feed.onDemand?.ttlSec;
     if (ttlSec === undefined) throw new Error("not an on-demand feed: no onDemand block");
+    // Read under the permit, so a revocation is seen here or ends the fetch at its next request.
+    credentials = (await deps.credentialSource?.of(feed)) ?? NO_CREDENTIALS;
     const payloads: Record<string, readonly Buffer[]> = {};
     let bodiesAcquired = true;
     for (const role of dataRoles(feed)) {
@@ -333,7 +336,7 @@ async function fetchAndWrite(
           slot: slotOf(feed),
           resolvers: domainOf(feed).resolvers,
           interpret: interpretWith(deps.importers ?? sharedImporters()),
-          env,
+          credentials,
           cell,
           dispatch: gate,
           ...(deps.impersonation ? { impersonation: deps.impersonation } : {}),
@@ -355,7 +358,7 @@ async function fetchAndWrite(
       facts: {
         fetchedAt: at,
         cadenceSec: feed.cadenceSec,
-        endpointUrls: endpointUrls(feed, env),
+        endpointUrls: endpointUrls(feed, credentials),
         cell,
       },
       payloads: plainPayloads(payloads),
@@ -438,7 +441,7 @@ async function fetchAndWrite(
       );
       return unwanted ? "busy" : "unavailable";
     }
-    const error = feedErrorMessage(feed, exhausted ?? err, env);
+    const error = feedErrorMessage(feed, exhausted ?? err, credentials);
     coreLog.warn(`[on-demand] ${feed.id} cell ${cell.id} failed: ${error}`);
     try {
       await sql.begin(async (tx) => {

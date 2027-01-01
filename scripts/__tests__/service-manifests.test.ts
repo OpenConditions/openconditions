@@ -734,10 +734,7 @@ describe("ingest and federation database connection budgets", () => {
       const text = readFileSync(new URL(file, repo), "utf8");
       expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*1\b/);
     }
-    for (const file of [
-      "services/ingest/src/ops/command-work.ts",
-      "services/ingest/src/ops/feed-auth.ts",
-    ]) {
+    for (const file of ["services/ingest/src/ops/command-work.ts"]) {
       const text = readFileSync(new URL(file, repo), "utf8");
       expect(text, file).toMatch(/\bpostgres\([\s\S]*?\bmax:\s*2\b/);
     }
@@ -750,7 +747,6 @@ describe("ingest and federation database connection budgets", () => {
       "services/ingest/src/db.ts": 4,
       "services/ingest/src/ops/bootstrap.ts": 1,
       "services/ingest/src/ops/command-work.ts": 1,
-      "services/ingest/src/ops/feed-auth.ts": 1,
       "services/ingest/src/ops/instance.ts": 1,
       "services/ingest/src/ops/raw.ts": 1,
       "services/ingest/src/ops/road-conditions-readiness.ts": 1,

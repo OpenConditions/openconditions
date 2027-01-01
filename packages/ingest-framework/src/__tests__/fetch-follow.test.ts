@@ -30,12 +30,12 @@ const feedWith = (endpoint: Partial<FeedEndpoint>, extra: Partial<CatalogFeed> =
     ...extra,
   });
 
-const SECRET_ENV = { XX_TEST_EVENTS_KEY: "secret" };
+const CREDENTIALS = { "xx-test-events.key": "secret" };
 
 async function bodies(feed: CatalogFeed, baseFetch: typeof fetch) {
   const res = await fetchEndpoint(feed, "main", baseFetch, {
     state: createFetchState(),
-    env: SECRET_ENV,
+    credentials: CREDENTIALS,
   });
   if (res.status !== "fetched") throw new Error(`unexpected ${res.status}`);
   return res.buffers.map((b) => b.toString("utf8"));

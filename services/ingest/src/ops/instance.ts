@@ -11,26 +11,28 @@ import {
 import { DATA_USES, type DataUse } from "@openconditions/ingest-framework";
 import { parse as parseJsonc } from "jsonc-parser";
 import postgres from "postgres";
-import { DenialRefused, denySources } from "../acquisition/deny.js";
+import { DENIED_BY_DEFAULT, DenialRefused, denySources } from "../acquisition/deny.js";
 import { closeImporters } from "../importers/installed.js";
+import { revokeCredentials } from "../instance/accounts.js";
 import { readBasis } from "../instance/basis.js";
 import type { Change, ConfigurationFile, FeedChange } from "../instance/configuration.js";
 import { openInstance } from "../instance/context.js";
 import type { Actor, Decision } from "../instance/decisions.js";
 import type { Intake } from "../instance/intake.js";
+import { type RetainedMaterial, retainedMaterial } from "../instance/material.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import type { Preview } from "../instance/preview.js";
 import { readPlainFile } from "../releases/release.js";
+import { type Ask, askTerminal, readPipe } from "./ask.js";
 import {
+  accountLines,
   changesNothing,
+  decisionLine,
+  feedDetailLines,
+  feedLine,
   previewLines,
-  type RetainedMaterial,
-  retainedMaterial,
   statusLines,
 } from "./instance-text.js";
-
-/** Denied without `--use`: everything but keeping raw files, whose denial deletes them. */
-const DEFAULT_USES: readonly DataUse[] = DATA_USES.filter((use) => use !== "retain");
 
 const USAGE = `usage: instance status
        instance check
@@ -44,6 +46,13 @@ const USAGE = `usage: instance status
        instance deny [--use <use>]... <feed>... --reason <text>
        instance repair --reason <text>
        instance export
+       instance feeds [<feed>...]
+       instance decisions [--limit <n>]
+       instance credentials [<account>...]
+       instance credentials set <account> [--value <field>=<file>]... [--access same|changed] --reason <text>
+       instance credentials revoke <account> --reason <text>
+       instance login <account> [--access same|changed] --reason <text>
+       instance login import <account> [--access same|changed] --reason <text>
 
 A change is any of:
   --approve <feed>        select a feed and accept the terms the preview shows;
@@ -63,7 +72,14 @@ A change is any of:
 
 A preview contacts nobody and changes nothing. It prints the token that applies
 exactly what it shows, as long as nothing else changed meanwhile.
-A denial works whatever state the service and its importers are in.
+A denial works whatever state the service and its importers are in, and so does
+revoking credentials.
+
+Credentials are entered as one set, which replaces the one before. Each value is
+asked for without showing it, or read from the file --value names; "-" is the
+standard input. Without a value, the deployment's own environment holds new ones.
+--access says whether an account that was entered before is the same one with the
+same access, or changed: then the feeds that read by it are reviewed again.
 
   --json   print the result as JSON
   --actor  who is acting, for the record; by default the user running this`;
@@ -75,6 +91,10 @@ export interface InstanceCommandDeps {
   err: (line: string) => void;
   /** Opens the ingest database; tests pass theirs. */
   connect?: (url: string) => postgres.Sql;
+  /** Asks whoever runs this; a secret answer is not shown. Default the terminal, or the first line of a pipe. */
+  ask?: Ask;
+  /** The transport of a login's requests; tests pass theirs. */
+  fetch?: typeof fetch;
 }
 
 const list = { type: "string", multiple: true } as const;
@@ -99,6 +119,9 @@ const OPTIONS = {
   "code-publisher": one,
   code: list,
   use: list,
+  value: list,
+  access: one,
+  limit: one,
   reason: one,
   actor: one,
   json: flag,
@@ -401,11 +424,13 @@ async function dispatch(call: Invocation): Promise<number> {
   const instanceId = resolveInstanceId(env);
   // Before anything a denial does not need: a release, a reader or a key that may be broken.
   if (command === "deny") return deny(call, instanceId);
+  if (command === "credentials" && rest[0] === "revoke") return revoke(call, instanceId);
 
   if ((await verifyInstanceId(sql, instanceId)) !== "match") {
     throw new Error("the database belongs to no instance yet: start the primary once");
   }
-  const ctx = await openInstance(sql, instanceId, secretsKeyFromEnv(env), env);
+  const opened = await openInstance(sql, instanceId, secretsKeyFromEnv(env), env);
+  const ctx = { ...opened, ...(deps.fetch ? { fetch: deps.fetch } : {}) };
   const operations = new InstanceOperations(ctx);
   const say = (value: unknown, lines: () => string[]) =>
     deps.out(values.json ? JSON.stringify(value, null, 2) : lines().join("\n").trimEnd());
@@ -482,9 +507,128 @@ async function dispatch(call: Invocation): Promise<number> {
     case "export":
       deps.out(JSON.stringify(await operations.export(), null, 2));
       return 0;
+    case "feeds": {
+      if (rest.length === 0) {
+        const feeds = await operations.feeds();
+        say(feeds, () => feeds.map(feedLine));
+        return 0;
+      }
+      const details = await Promise.all(rest.map((id) => operations.feed(id)));
+      const unknown = rest.find((_, i) => details[i] === undefined);
+      if (unknown !== undefined) throw new UsageError(`there is no feed ${unknown}`);
+      const known = details.flatMap((detail) => detail ?? []);
+      say(known, () => known.flatMap((detail) => [...feedDetailLines(detail), ""]));
+      return 0;
+    }
+    case "decisions": {
+      const limit = values.limit === undefined ? 20 : wholeNumber("limit", values.limit);
+      const decisions = await operations.decisions(limit);
+      say(decisions, () => decisions.map(decisionLine));
+      return 0;
+    }
+    case "credentials":
+      return credentials(call, operations, { say, decided });
+    case "login": {
+      const importing = rest[0] === "import" && rest.length === 2;
+      const account = importing ? rest[1] : rest.length === 1 ? rest[0] : undefined;
+      if (account === undefined) throw new UsageError("name one account");
+      const who = actorOf(values);
+      const access = accessFrom(values);
+      const ask = deps.ask ?? askTerminal;
+      if (importing) {
+        const refreshToken = (await ask("Refresh token: ", { secret: true })).trim();
+        return decided(await operations.importGrant({ ...who, account, refreshToken, ...access }));
+      }
+      const { url, login } = await operations.beginLogin(account);
+      deps.err("Open this address, log in, and paste the authorization code it shows:");
+      deps.err(url);
+      const answer = await ask("Authorization code: ", { secret: false });
+      return decided(await operations.completeLogin({ ...who, login, answer, ...access }));
+    }
     default:
       throw new UsageError(`there is no command "${command}"`);
   }
+}
+
+interface Answering {
+  say: (value: unknown, lines: () => string[]) => void;
+  decided: (decision: Decision) => number;
+}
+
+function accessFrom({ access }: Values): { access?: "same" | "changed" } {
+  if (access === undefined) return {};
+  if (access !== "same" && access !== "changed") {
+    throw new UsageError("--access is same or changed");
+  }
+  return { access };
+}
+
+const MAX_SECRET_BYTES = 64 * 1024;
+
+/** The accounts and what is held for them, or a new set of one of them. */
+async function credentials(
+  { rest, values, deps }: Invocation,
+  operations: InstanceOperations,
+  { say, decided }: Answering,
+): Promise<number> {
+  const accounts = await operations.accounts();
+  if (rest[0] !== "set") {
+    const unknown = rest.find((name) => !accounts.some(({ account }) => account === name));
+    if (unknown !== undefined) {
+      throw new UsageError(`no feed of the installed release goes by an account ${unknown}`);
+    }
+    const shown = accounts.filter(({ account }) => rest.length === 0 || rest.includes(account));
+    say(shown, () => accountLines(shown));
+    return 0;
+  }
+  const [, account, ...more] = rest;
+  const known = accounts.find((entry) => entry.account === account);
+  if (account === undefined || more.length > 0) throw new UsageError("name one account");
+  const who = actorOf(values);
+  const ask = deps.ask ?? askTerminal;
+  const given: Record<string, string> = {};
+  for (const assignment of values.value ?? []) {
+    const at = assignment.indexOf("=");
+    if (at <= 0) throw new UsageError("--value takes <field>=<file>");
+    const [field, path] = [assignment.slice(0, at), assignment.slice(at + 1)];
+    given[field] =
+      path === "-"
+        ? await (deps.ask ? deps.ask(`${field}: `, { secret: true }) : readPipe())
+        : (await readPlainFile(path, MAX_SECRET_BYTES)).toString("utf8");
+  }
+  // One that the deployment provisions has nothing to enter: this says that it holds new ones.
+  if (values.value === undefined && known !== undefined && known.authority !== "deployment") {
+    if (deps.ask === undefined && !process.stdin.isTTY && known.fields.length > 1) {
+      throw new UsageError("without a terminal, name the file of each credential with --value");
+    }
+    for (const { field, title, optional } of known.fields) {
+      const value = await ask(`${title}${optional ? " (optional)" : ""}: `, { secret: true });
+      if (value.trim() !== "") given[field] = value;
+    }
+  }
+  return decided(
+    await operations.setCredentials({
+      ...who,
+      account,
+      ...(Object.keys(given).length > 0 ? { values: given } : {}),
+      ...accessFrom(values),
+    }),
+  );
+}
+
+async function revoke({ rest, values, sql, env, deps }: Invocation, instanceId: string) {
+  const [, account, ...more] = rest;
+  if (account === undefined || more.length > 0) throw new UsageError("name one account");
+  const ctx = { sql, instanceId, secretsKey: secretsKeyFromEnv(env), env };
+  const decision = await revokeCredentials(ctx, account, actorOf(values));
+  const { stopped } = decision.result as { stopped: string[] };
+  if (values.json) deps.out(JSON.stringify(decision, null, 2));
+  else {
+    deps.out(`Revoked the credentials of ${account} at revision ${decision.revision}.`);
+    if (stopped.length > 0) deps.out(`Nothing more is asked for ${stopped.join(", ")}.`);
+    deps.out("Take them back at the provider as well: what it accepts is not decided here.");
+  }
+  return 0;
 }
 
 function applyLines({ release }: Preview, token: string, options: readonly string[]): string[] {
@@ -514,7 +658,7 @@ async function deny(
   { rest: ids, values, sql, deps }: Invocation,
   instanceId: string,
 ): Promise<number> {
-  const uses = values.use ?? DEFAULT_USES;
+  const uses = values.use ?? DENIED_BY_DEFAULT;
   const unknown = uses.find((use) => !(DATA_USES as readonly string[]).includes(use));
   if (ids.length === 0) throw new UsageError("name the feeds to deny");
   if (unknown !== undefined) {

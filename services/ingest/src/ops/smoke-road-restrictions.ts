@@ -14,6 +14,7 @@ import {
 } from "@openconditions/ingest-framework";
 import { isVehicleSpecific, situationEffects } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { deploymentValues } from "../credentials/deployment.js";
 import { domainOf, loadCheckoutCatalog, slotOf } from "../domains.js";
 import { interpretWith } from "../importers/auxiliary.js";
 import { importers } from "../importers/installed.js";
@@ -192,11 +193,13 @@ export async function runRestrictionSmoke(
   await mkdir(options.outputDir, { recursive: true });
 
   const requests: RequestRecord[] = [];
-  const secrets = feedSecretValues(feed);
+  const credentials = deploymentValues(process.env, feed);
+  const secrets = feedSecretValues(feed, credentials);
   const safeUrl = (url: string) => redactSecrets(redactUrl(url), secrets);
   const recorded = recordingFetch(deps.fetch, requests, safeUrl);
   const acquired = await fetchEndpoint(feed, "main", recorded, {
     state: createFetchState(),
+    credentials,
     slot: slotOf(feed),
     resolvers: domainOf(feed).resolvers,
     interpret: interpretWith(importers()),

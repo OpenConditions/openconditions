@@ -4,12 +4,12 @@ import {
   type CatalogFeed,
   cellCount,
   cellsCovering,
-  hasCredentials,
 } from "@openconditions/ingest-framework";
 import type { KindClass, Registry } from "@openconditions/model";
 import { readSourceStandings } from "@openconditions/storage";
 import type postgres from "postgres";
 import { isPermitted } from "../acquisition/permit.js";
+import type { CredentialGap } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import type { InFlight } from "../shutdown.js";
 import { SearchBudget } from "./budget.js";
@@ -75,6 +75,8 @@ export interface ReadThroughQuery {
 }
 
 export interface ReadThroughDeps extends FetchCellDeps {
+  /** Why sources, by id, have no credentials to go by now. */
+  readonly unprovided?: ReadonlyMap<string, CredentialGap>;
   /** How long the read waits for its fetches before it answers from storage. */
   deadlineMs: number;
   /** The most requests the whole read may cause; default {@link MAX_REQUESTS_PER_READ}. */
@@ -192,7 +194,6 @@ export async function readThrough(
   const now = deps.now();
   // What a source said in the past is not fetched now.
   if (q.at !== undefined && q.at < now) return undefined;
-  const env = deps.env ?? process.env;
   const candidates = catalog.feeds.flatMap((feed) => {
     if (feed.accessMode !== "on_demand" || feed.onDemand === undefined || feed.disabled) return [];
     if (!isPermitted(feed)) return [];
@@ -223,7 +224,7 @@ export async function readThrough(
     plans = await Promise.all(
       sources.map(async ({ feed, area, onDemand }): Promise<Plan> => {
         const id = feed.id;
-        if (!hasCredentials(feed, env)) return { id, report: "missing_configuration" };
+        if (deps.unprovided?.has(id)) return { id, report: "missing_configuration" };
         if (cellCount(area, onDemand.cellDeg) > onDemand.maxCellsPerRead) {
           return { id, report: "too_many_cells" };
         }

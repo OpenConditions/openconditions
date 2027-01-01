@@ -6,11 +6,11 @@ import {
   fetchOverpass,
   type SharedCredentials,
   settingUrl,
-  sharedCredentialValue,
 } from "@openconditions/ingest-framework";
 import { OSM_WAY_VERSION, type OsmWay } from "@openconditions/road-network";
 import { OSM_OVERPASS_WAYS } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
+import { deploymentSetting } from "../credentials/deployment.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import { importers as sharedImporters } from "../importers/installed.js";
 import type { ImporterRunner } from "../importers/runner.js";
@@ -150,9 +150,8 @@ export function overpassInterpreterUrls(
   shared: SharedCredentials,
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  const bases =
-    sharedCredentialValue(shared.groups, "@overpass.urls", env) ??
-    sharedCredentialValue(shared.groups, "@overpass.url", env);
+  const { urls, url } = shared.groups["overpass"] ?? {};
+  const bases = deploymentSetting(env, "overpass.urls", urls?.default ?? url?.default);
   if (bases === undefined) throw new Error("the feed catalogue declares no @overpass.urls setting");
   return bases
     .split(",")

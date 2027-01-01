@@ -6,6 +6,7 @@ import type postgres from "postgres";
 import { familyImporters, type RequestedFeed, selectionOf } from "../acquisition/selection.js";
 import { readState, type StoredState } from "../acquisition/stored.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
+import { type HeldCredentials, readHeld } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import type { ImporterRunner } from "../importers/runner.js";
 import { releaseCatalog } from "../releases/catalog.js";
@@ -34,6 +35,8 @@ export interface InstanceContext {
   /** Tries readers out before anything depends on them. */
   importers: ImporterRunner;
   env: NodeJS.ProcessEnv;
+  /** The transport beneath the egress guard for a login's requests; default undici's. */
+  fetch?: typeof fetch;
   /** How long a process at work may take to try a release; overridden by tests. */
   preflightMs?: number;
 }
@@ -68,6 +71,8 @@ export interface Basis {
   withdrawals: ReadonlyMap<string, string>;
   trust: readonly VerifiedMetadata[];
   kept: readonly KeptState[];
+  /** What is held for provider accounts, each value still sealed. */
+  credentials: HeldCredentials;
   roles: ReadonlyMap<IngestRole, ProcessHolder>;
 }
 
@@ -112,6 +117,7 @@ export async function readBasis(ctx: InstanceContext): Promise<Basis> {
     withdrawals: await readWithdrawals(tx),
     trust: await storedTrust(tx),
     kept: await readKeptStates(tx),
+    credentials: await readHeld(tx),
     roles: await readProcessHolders(tx),
   }));
   const { release } = facts.configuration;
@@ -160,11 +166,11 @@ export function withdrawnFrom(
 
 /** The selection one release comes to under a configuration. */
 export function selectUnder(
-  ctx: Pick<InstanceContext, "instanceId" | "env">,
+  ctx: Pick<InstanceContext, "instanceId" | "env" | "secretsKey">,
   role: IngestRole,
   view: ReleaseView,
   configuration: Configuration,
-  basis: Pick<Basis, "stored" | "withdrawals">,
+  basis: Pick<Basis, "stored" | "withdrawals" | "credentials">,
   accepted?: ReadonlyMap<string, RequestedFeed>,
 ) {
   return selectionOf({
@@ -176,6 +182,8 @@ export function selectUnder(
     importers: familyImporters(view.release.manifest),
     stored: basis.stored,
     withdrawn: withdrawnFrom(view.release, basis.withdrawals),
+    keeper: ctx,
+    held: basis.credentials,
     ...(accepted ? { accepted } : {}),
   });
 }

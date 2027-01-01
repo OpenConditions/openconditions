@@ -1,4 +1,4 @@
-import { type Env, feedCredentialNames, resolveCredential } from "./catalog/credentials.js";
+import { type CredentialValues, feedCredentialNames } from "./catalog/credentials.js";
 import type { CatalogFeed } from "./catalog/types.js";
 
 /**
@@ -62,24 +62,24 @@ export function redactSecrets(text: string, secretValues: Iterable<string>): str
 }
 
 /**
- * A feed's own secret values: the resolved values of every credential it
- * reads ({@link feedCredentialNames} — its auth and the `${field}`s and
- * `expand` of its endpoints), filtered to non-empty values at least
+ * A feed's own secret values among those its work was given: the value of every
+ * credential it reads ({@link feedCredentialNames}: its auth and the `${field}`s
+ * and `expand` of its endpoints), filtered to non-empty values at least
  * {@link MIN_SECRET_LENGTH} long. Feed this to {@link redactSecrets} to scrub
  * a feed's credentials out of any string (URL, error message, log line) at
  * the source, before it ever reaches a log or the public feed-status route.
  * An `expand` list is also collected item by item, since each request URL
  * carries one item of it, not the whole list.
  */
-export function feedSecretValues(feed: CatalogFeed, env: Env = process.env): string[] {
+export function feedSecretValues(feed: CatalogFeed, credentials: CredentialValues): string[] {
   const expanded = new Set(Object.values(feed.endpoints).map((e) => e.expand));
   const values: string[] = [];
   const add = (value: string) => {
     if (value.trim().length >= MIN_SECRET_LENGTH) values.push(value);
   };
   for (const name of feedCredentialNames(feed)) {
-    const value = resolveCredential(env, name.env);
-    if (value == null) continue;
+    const value = credentials[name.name]?.trim();
+    if (!value) continue;
     add(value);
     if (expanded.has(name.ref) && value.includes(",")) {
       for (const item of value.split(",")) add(item.trim());

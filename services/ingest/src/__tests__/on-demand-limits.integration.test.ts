@@ -1,9 +1,11 @@
+import type { CredentialValues } from "@openconditions/ingest-framework";
 import { ensureObservationPartitions, retentionClasses } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { takeCellTokens } from "../on-demand/limits.js";
 import { readThrough } from "./helpers/authority.js";
+import { heldFor } from "./helpers/credentials.js";
 import { onDemandFeed, readThroughDeps, registry, START, upstream } from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
@@ -152,12 +154,12 @@ describe("on-demand request limits", () => {
       credentials: { api_key: { title: "API key" } },
     });
     const up = upstream();
-    const read = (env: NodeJS.ProcessEnv) =>
+    const read = (values: CredentialValues) =>
       readThrough(
         sql,
         { feeds: [feed] },
         { bbox: [8, 49, 8.1, 49.1], class: "feature", domain: "fuel", scope: "public" },
-        readThroughDeps(up.fetch, 5000, { env }),
+        readThroughDeps(up.fetch, 5000, heldFor([feed], values)),
       );
     // Listed with its reason, yet no gap: waiting or zooming in never helps it.
     expect(await read({})).toEqual({
@@ -174,7 +176,7 @@ describe("on-demand request limits", () => {
         sql,
         { feeds: [feed, limitedFeed] },
         { bbox: THREE_CELLS, class: "feature", domain: "fuel", scope: "public" },
-        readThroughDeps(limitedUp.fetch, 5000, { env: {} }),
+        readThroughDeps(limitedUp.fetch, 5000, heldFor([feed, limitedFeed], {})),
       ),
     ).toEqual({
       partial: true,
@@ -184,7 +186,7 @@ describe("on-demand request limits", () => {
       ],
     });
 
-    expect(await read({ DE_KEYED_FUEL_API_KEY: "k-123" })).toEqual({
+    expect(await read({ "de-keyed-fuel.api_key": "k-123" })).toEqual({
       partial: false,
       sources: [{ id: feed.id, complete: true }],
     });

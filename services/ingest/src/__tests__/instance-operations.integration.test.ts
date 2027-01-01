@@ -618,5 +618,26 @@ describe("the configuration as a file", () => {
     );
     await t.apply({ local: { [id]: null }, feeds: { [id]: null } });
     expect(await approvalOf(id)).toMatchObject({ review: null });
+
+    // One that holds a secret is refused before anything shows, records or stores it.
+    const before = await everything();
+    const keyed = {
+      ...own,
+      definition: {
+        ...definition,
+        endpoints: {
+          main: { url: "https://mirror.example.test/x?key=hunter-51a9", cadenceSec: 1800 },
+        },
+      },
+    };
+    const file = { ...(await t.operations.export()), local: [keyed] };
+    for (const refused of [
+      t.operations.preview({ local: { [id]: keyed } }),
+      t.operations.changeOf(file).then((given) => t.operations.preview(given)),
+    ]) {
+      await expect(refused).rejects.toThrow(/holds a secret at endpoints\.main\.url/);
+      await expect(refused).rejects.not.toThrow(/hunter/);
+    }
+    expect(await everything()).toBe(before);
   });
 });

@@ -1,6 +1,6 @@
 {
-  "id": "d0abec0f-bed5-4a79-9c96-cb8801baab24",
-  "prevId": "a4453591-e962-4c03-bec0-81530634a0c8",
+  "id": "60fb19c9-7454-45b9-b585-0dddffc2d056",
+  "prevId": "17751ea9-26e9-4a06-82e2-99f815d39c05",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1112,6 +1112,144 @@
         "release_preflight_answer_role_check": {
           "name": "release_preflight_answer_role_check",
           "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.provider_credential": {
+      "name": "provider_credential",
+      "schema": "conditions",
+      "columns": {
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "identity": {
+          "name": "identity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_digest": {
+          "name": "revoked_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "provider_credential_version_check": {
+          "name": "provider_credential_version_check",
+          "value": "version > 0 AND identity > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.provider_credential_value": {
+      "name": "provider_credential_value",
+      "schema": "conditions",
+      "columns": {
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "field": {
+          "name": "field",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value_ciphertext": {
+          "name": "value_ciphertext",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value_iv": {
+          "name": "value_iv",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value_tag": {
+          "name": "value_tag",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "provider_credential_value_account_fkey": {
+          "name": "provider_credential_value_account_fkey",
+          "tableFrom": "provider_credential_value",
+          "columnsFrom": [
+            "account"
+          ],
+          "tableTo": "provider_credential",
+          "schemaTo": "conditions",
+          "columnsTo": [
+            "account"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "provider_credential_value_pkey": {
+          "name": "provider_credential_value_pkey",
+          "columns": [
+            "account",
+            "field"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "provider_credential_value_purpose_check": {
+          "name": "provider_credential_value_purpose_check",
+          "value": "\"purpose\" IN ('tls', 'token', 'request')"
+        },
+        "provider_credential_value_value_check": {
+          "name": "provider_credential_value_value_check",
+          "value": "(\"value_ciphertext\" IS NULL) = (\"value_iv\" IS NULL) AND (\"value_iv\" IS NULL) = (\"value_tag\" IS NULL) AND octet_length(\"value_iv\") = 12 AND octet_length(\"value_tag\") = 16"
         }
       },
       "isRLSEnabled": false
@@ -10465,6 +10603,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "accounts": {
+          "name": "accounts",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "updated_at": {
           "name": "updated_at",

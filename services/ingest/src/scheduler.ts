@@ -1,5 +1,5 @@
 import { coreLog, type SecretsKey } from "@openconditions/core/server";
-import { type CatalogFeed, hasCredentials } from "@openconditions/ingest-framework";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { lockInstanceRevision } from "@openconditions/storage";
 import { Cron } from "croner";
 import type postgres from "postgres";
@@ -9,6 +9,7 @@ import type { AcquisitionPlan } from "./acquisition/plan.js";
 import { runJob } from "./authority/auxiliary.js";
 import type { WorkAuthority } from "./authority/lease.js";
 import { closeAbandonedAttempts } from "./authority/permit.js";
+import type { CredentialSource } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
 import { type FeedJob, type FeedMemory, scheduleFeed } from "./feed-job.js";
@@ -235,6 +236,8 @@ export interface SchedulerOptions {
   importers?: ImporterRunner;
   /** The key the OAuth2 grants' tokens are sealed with in the database. */
   secretsKey: SecretsKey;
+  /** Where each admitted poll reads its feed's credentials; absent, every feed is read without. */
+  credentials?: CredentialSource;
   /** Tracks the feed polls and the binding queue's drain, so shutdown waits for them. */
   inFlight?: Pick<InFlight, "track">;
   /** Where the feed polls are measured; absent, they are not. */
@@ -252,7 +255,7 @@ export type ScheduledPlan = Pick<
   AcquisitionPlan,
   "role" | "catalog" | "bulk" | "baseline" | "maxspeedSources"
 > &
-  Partial<Pick<AcquisitionPlan, "blocked">>;
+  Partial<Pick<AcquisitionPlan, "blocked" | "unprovided">>;
 
 export interface Scheduler {
   /**
@@ -347,6 +350,7 @@ export function startScheduler(
           ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
           parseGate,
           grants,
+          ...(opts.credentials ? { credentialSource: opts.credentials } : {}),
           ...(importers ? { importers } : {}),
           // A pass over thousands of files may have hours to go: a shutdown does not wait for it.
           ...(factsOf(feed).delivery === "generation" ? { signal: shutdown.signal } : {}),
@@ -354,11 +358,13 @@ export function startScheduler(
         ...(inFlight ? { inFlight } : {}),
         ...(bindingDrain ? { bindingDrain } : {}),
         ...(opts.metrics ? { metrics: opts.metrics } : {}),
+        ...(plan.unprovided ? { unprovided: plan.unprovided } : {}),
         ...(opts.runSource ? { runSource: opts.runSource } : {}),
       },
       memory,
     );
     if (job) feeds.set(feed.id, job);
+    else if (memory) parked.set(feed.id, memory);
   };
 
   const end = (id: string, why: string, keep = false) => {
@@ -410,6 +416,7 @@ export function startScheduler(
         if (feed === undefined) end(id, "is not polled here any more", next.blocked?.has(id));
         // Another format is another feed in all but name.
         else if (slotOf(feed) !== slotOf(job.feed)) end(id, "changed its format");
+        else if (next.unprovided?.has(id)) end(id, "has no credentials to go by", true);
         else job.adopt(feed, importers);
       }
       for (const id of parked.keys()) {
@@ -489,7 +496,7 @@ export function startScheduler(
 
   const baselineJob = schedulerJob(BASELINE_CRON, "baseline derivation", async () => {
     for (const feed of plan.baseline) {
-      if (feed.format !== "fintraffic-tms" || !hasCredentials(feed)) continue;
+      if (feed.format !== "fintraffic-tms" || plan.unprovided?.has(feed.id)) continue;
       const native = await runJob(jobDeps, { feed }, ({ fetch, commit }) =>
         updateFintrafficNativeBaselines(maintenanceSql, feed, {
           fetch,

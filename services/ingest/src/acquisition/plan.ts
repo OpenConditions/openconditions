@@ -10,6 +10,8 @@ import {
   transitionPolicy,
   withholdsFromPublic,
 } from "@openconditions/ingest-framework";
+import { feedAccounts } from "../credentials/requirements.js";
+import type { CredentialGap } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import { catalogueSources } from "../sources.js";
 import { executionDigest, scheduleKey } from "./execution.js";
@@ -173,6 +175,8 @@ export interface AcquisitionPlan {
   approvals: ReadonlyMap<string, Approval>;
   /** What each source's data may be used for, retired ones included. */
   policies: ReadonlyMap<string, StandingPolicy>;
+  /** Why feeds, by id, have no credentials to go by here: nothing is asked for them. */
+  unprovided: ReadonlyMap<string, CredentialGap>;
 }
 
 /**
@@ -213,6 +217,7 @@ export function nextState(selection: Selection, stored: StoredState): NextState 
           (before.execution === execution && !(blocked && !before.blocked) ? 0 : 1),
         schedule: scheduleKey(candidate.feed),
         blocked,
+        accounts: feedAccounts(candidate.feed),
       });
     } else if (prior || epoch > 0) {
       approvals.set(id, { ...before, epoch, review: null, delegated: false, blocked: null });
@@ -344,5 +349,6 @@ export function planAcquisition(
     decisions,
     approvals,
     policies,
+    unprovided: selection.unprovided,
   };
 }

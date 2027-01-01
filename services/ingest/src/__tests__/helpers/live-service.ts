@@ -61,6 +61,8 @@ interface Asked {
   at: number;
   conditional: boolean;
   status: number;
+  /** The `X-Api-Key` it came with. */
+  key?: string;
 }
 
 /** Answers for publishers: each address has one body, an ETag of it, and can be held up. */
@@ -73,18 +75,31 @@ class ProviderDouble {
   constructor() {
     this.#server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://double").searchParams.get("url") ?? "";
-      const answer = () => this.#answer(url, req.headers["if-none-match"], res);
+      const key = req.headers["x-api-key"];
+      const answer = () =>
+        this.#answer(
+          url,
+          req.headers["if-none-match"],
+          res,
+          typeof key === "string" ? key : undefined,
+        );
       const waiting = [...this.#held].find(([part]) => url.includes(part))?.[1];
       if (waiting) waiting.push(answer);
       else answer();
     });
   }
 
-  #answer(url: string, etag: string | undefined, res: ServerResponse): void {
+  #answer(url: string, etag: string | undefined, res: ServerResponse, key?: string): void {
     const body = [...this.#bodies].find(([part]) => url.includes(part))?.[1];
     const tag = body && `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
     const status = body === undefined ? 404 : etag === tag ? 304 : 200;
-    this.asked.push({ url, at: Date.now(), conditional: etag !== undefined, status });
+    this.asked.push({
+      url,
+      at: Date.now(),
+      conditional: etag !== undefined,
+      status,
+      ...(key === undefined ? {} : { key }),
+    });
     res.writeHead(status, tag ? { etag: tag } : {});
     res.end(status === 200 ? body : undefined);
   }
@@ -108,6 +123,11 @@ class ProviderDouble {
       this.#held.delete(part);
       for (const answer of waiting) answer();
     };
+  }
+
+  /** How many requests to the held addresses wait for an answer now. */
+  waiting(part: string): number {
+    return this.#held.get(part)?.length ?? 0;
   }
 
   to(part: string): Asked[] {

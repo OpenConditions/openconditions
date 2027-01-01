@@ -1,4 +1,3 @@
-import { missingCredentials } from "@openconditions/ingest-framework";
 import { describe, expect, it, vi } from "vitest";
 import { scheduleFeed } from "../feed-job.js";
 import { createBindingDrain, runFeedOnce } from "../feed-poll.js";
@@ -7,6 +6,7 @@ import { saveAcquisitionCache } from "../pipeline/acquisition-cache.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
 import { InFlight } from "../shutdown.js";
 import { repoFeed, testFeed } from "./helpers/catalog.js";
+import { heldFor } from "./helpers/credentials.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
 
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
@@ -80,7 +80,7 @@ describe("scheduleFeed", () => {
     ).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
   });
-  it("a feed without its credential is skipped with the env var named", async () => {
+  it("a feed without its credential is skipped, and its status names it", async () => {
     const ohgo = repoFeed("us-oh-ohgo-flow");
     const fetchSpy = vi.fn();
     const sql = {} as never;
@@ -93,18 +93,17 @@ describe("scheduleFeed", () => {
         fetch: fetchSpy,
         now: () => "2026-10-03T00:00:00.000Z",
       },
-      env: {},
+      unprovided: heldFor([ohgo], {}).unprovided,
     });
 
     expect(job).toBeUndefined();
-    expect(missingCredentials(ohgo, {})).toEqual(["US_OH_OHGO_API_KEY"]);
     expect(recordUnpolled).toHaveBeenCalledWith(
       sql,
       stubAuthority().owner,
       "us-oh-ohgo-flow",
       expect.objectContaining({
         outcome: "missing_configuration",
-        error: "missing required configuration: US_OH_OHGO_API_KEY",
+        error: "missing credentials: us-oh-ohgo.api_key",
       }),
     );
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -139,7 +138,7 @@ describe("scheduleFeed", () => {
         fetch: vi.fn(),
         now: () => "2026-10-03T00:00:00.000Z",
       },
-      env: { US_OH_OHGO_API_KEY: "key" },
+      unprovided: new Map(),
     });
     try {
       expect(job).toBeDefined();
@@ -161,7 +160,7 @@ describe("scheduleFeed", () => {
         fetch: vi.fn(),
         now: () => "2026-10-03T00:00:00.000Z",
       },
-      env: { US_OH_OHGO_API_KEY: "key" },
+      unprovided: new Map(),
       inFlight,
     });
     try {

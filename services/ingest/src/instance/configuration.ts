@@ -3,6 +3,7 @@ import { sha256Schema } from "@openconditions/importer-contract";
 import { type CatalogFeed, type LocalFeed, localFeedId } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { z } from "zod";
+import { literalSecrets } from "../credentials/literal.js";
 import { INGEST_DOMAINS } from "../domains.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -156,6 +157,27 @@ export function changeTo(current: Configuration, file: ConfigurationFile): Chang
 /** A change that cannot be made, whatever anyone approves. */
 export class InvalidChange extends Error {}
 
+/** What is wrong with something malformed, and where; neither a value nor a name that was made up for it. */
+export function malformedAt(error: z.ZodError): string {
+  const [issue] = error.issues;
+  if (issue === undefined) return "it is malformed";
+  const strange = issue.code === "invalid_key" || issue.code === "unrecognized_keys";
+  const path = issue.code === "invalid_key" ? issue.path.slice(0, -1) : issue.path;
+  const at = path.length > 0 ? `${path.join(".")}: ` : "";
+  return `${at}${strange ? "it names something there is not" : issue.message}`;
+}
+
+/** A change without the parts that are there and say nothing, so equal changes are one text. */
+export function plainChange({ release, feeds, local }: Change): Change {
+  const said = <T extends object>(part: T | undefined) =>
+    part !== undefined && Object.keys(part).length > 0 ? part : undefined;
+  return {
+    ...(said(release) ? { release } : {}),
+    ...(said(feeds) ? { feeds } : {}),
+    ...(said(local) ? { local } : {}),
+  };
+}
+
 /** The configuration a change leaves. Throws {@link InvalidChange} where it contradicts itself. */
 export function changed(current: Configuration, change: Change): Configuration {
   const feeds = new Map(current.feeds);
@@ -182,6 +204,12 @@ export function changed(current: Configuration, change: Change): Configuration {
     if (feed === null) {
       local.delete(id);
       continue;
+    }
+    const secrets = literalSecrets(feed.definition);
+    if (secrets.length > 0) {
+      throw new InvalidChange(
+        `the definition given for ${id} holds a secret at ${secrets.join(", ")}: name a credential field there, and enter its value with the feed's credentials`,
+      );
     }
     const derived = localFeedId(feed, INGEST_DOMAINS);
     if (derived !== id) {

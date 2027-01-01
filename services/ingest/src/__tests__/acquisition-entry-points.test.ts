@@ -161,7 +161,6 @@ describe("a search of Paris", () => {
       registry,
       instanceId: INSTANCE,
       deadlineMs: 5000,
-      env: {},
     });
 
   it("asks nobody while only the French register is selected, whoever searches", async () => {

@@ -1,4 +1,4 @@
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import type { CatalogFeed, CredentialValues } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -11,6 +11,7 @@ import { afterAll, beforeAll, expect } from "vitest";
 import { registerApiRoutes } from "../../api/routes.js";
 import { registerScope } from "../../api/scope.js";
 import { approveFeed, testAuthority } from "./authority.js";
+import { heldFor } from "./credentials.js";
 import { fakeLookup } from "./on-demand.js";
 
 type Rec = Record<string, unknown>;
@@ -38,14 +39,14 @@ export function useOnDemandApi({
   feeds,
   stored = [],
   fetch,
-  env,
+  credentials,
 }: {
   now: Date;
   token: string;
   feeds: CatalogFeed[];
   stored?: CatalogFeed[];
   fetch: typeof globalThis.fetch;
-  env: NodeJS.ProcessEnv;
+  credentials: CredentialValues;
 }) {
   let db: TestDatabase;
   const app = Fastify();
@@ -69,7 +70,7 @@ export function useOnDemandApi({
         lookup: fakeLookup,
         deadlineMs: 10_000,
         instanceId: "test.local",
-        env,
+        ...heldFor(feeds, credentials),
       },
     });
     await app.ready();

@@ -1,4 +1,3 @@
-import type { Env } from "./catalog/credentials.js";
 import type { FetchFn } from "./catalog/types.js";
 import { envInt } from "./env-number.js";
 import { fetchGeneration, type ReadIndex } from "./fetch-generation.js";
@@ -37,7 +36,7 @@ const MAX_ELAPSED_MS = 24 * 60 * 60 * 1000;
  * How long one acquisition may take: `OPENCONDITIONS_PUN_TIMEOUT_MS`, at most
  * the feed's daily cadence. Unset or not positive is the four-hour default.
  */
-export function punElapsedMs(env: Env): number {
+export function punElapsedMs(env: NodeJS.ProcessEnv): number {
   const ms = envInt(env, "OPENCONDITIONS_PUN_TIMEOUT_MS", PUN_BUDGET.elapsedMs);
   return ms > 0 ? Math.min(ms, MAX_ELAPSED_MS) : PUN_BUDGET.elapsedMs;
 }

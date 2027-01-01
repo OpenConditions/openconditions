@@ -16,6 +16,22 @@ export const readBy = (feed: CatalogFeed, importer: string): CatalogFeed =>
 const importerOf = (feed: CatalogFeed) =>
   (feed as CatalogFeed & { readonly [IMPORTER]?: string })[IMPORTER];
 
+/** Set on a feed read by another account than the first one entered for it, and kept by a copy. */
+const ACCOUNTS: unique symbol = Symbol.for("openconditions.feed-accounts");
+
+/** How often each provider account of a feed was exchanged for another; only those that were. */
+export type AccountChanges = Readonly<Record<string, number>>;
+
+/**
+ * A feed with whose accounts it is read by: what one account was sent says
+ * nothing of what another is, so neither its validators nor its work carry over.
+ */
+export const readAs = (feed: CatalogFeed, changes: AccountChanges): CatalogFeed =>
+  Object.keys(changes).length === 0 ? feed : Object.assign({ ...feed }, { [ACCOUNTS]: changes });
+
+const accountsOf = (feed: CatalogFeed) =>
+  (feed as CatalogFeed & { readonly [ACCOUNTS]?: AccountChanges })[ACCOUNTS];
+
 /** The timing one poll is admitted with and keeps, whatever the catalogue says by its end. */
 export interface FeedSchedule {
   /** The shortest interval of the feed's data endpoints. */
@@ -66,7 +82,8 @@ const digests = new WeakMap<CatalogFeed, { requests: string; execution: string }
 function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
   const known = digests.get(feed);
   if (known !== undefined) return known;
-  const definition = requestDefinition(feed);
+  const accounts = accountsOf(feed);
+  const definition = { ...requestDefinition(feed), ...(accounts ? { accounts } : {}) };
   const told = slotOf(feed).facts?.cadenceSec === undefined ? undefined : scheduleKey(feed);
   const digest = {
     requests: sha256(definition),
@@ -79,7 +96,7 @@ function digestsOf(feed: CatalogFeed): { requests: string; execution: string } {
 export const executionDigest = (feed: CatalogFeed): string => digestsOf(feed).execution;
 
 /**
- * What of it says which requests are made and for what, whoever reads the
- * answers: where it is unchanged, what was fetched before still stands.
+ * What of it says which requests are made, as whom and for what, whoever reads
+ * the answers: where it is unchanged, what was fetched before still stands.
  */
 export const requestDigest = (feed: CatalogFeed): string => digestsOf(feed).requests;

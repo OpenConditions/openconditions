@@ -216,10 +216,18 @@ export class OAuthGrants {
 
   constructor(
     private readonly store: OAuthGrantStore,
-    opts: { now?: () => number; loginHint?: (key: string) => string } = {},
+    private readonly opts: { now?: () => number; loginHint?: (key: string) => string } = {},
   ) {
     this.now = opts.now ?? Date.now;
-    this.loginHint = opts.loginHint ?? ((key) => `run "feed-auth login ${key}"`);
+    this.loginHint = opts.loginHint ?? ((key) => `log in to ${key} again`);
+  }
+
+  /**
+   * The same grants for one piece of work, which remembers no token of earlier
+   * ones: a login revoked or replaced since is read as it is now.
+   */
+  session(): OAuthGrants {
+    return new OAuthGrants(this.store, this.opts);
   }
 
   private missing(key: string): Error {

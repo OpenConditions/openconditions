@@ -1,5 +1,9 @@
 import { coreLog } from "@openconditions/core/server";
-import { type CatalogFeed, resolveEndpointUrls } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  NO_CREDENTIALS,
+  resolveEndpointUrls,
+} from "@openconditions/ingest-framework";
 import { sourceRecordId } from "@openconditions/model";
 import {
   FINTRAFFIC_FREE_FLOW,
@@ -115,7 +119,7 @@ export async function updateFintrafficNativeBaselines(
   // The station list is the feed's `sites` endpoint; its headers (Digitraffic's
   // user header) go on every request to the same API.
   const sites = feed.endpoints["sites"];
-  const regUrl = sites ? resolveEndpointUrls(feed, "sites")[0] : undefined;
+  const regUrl = sites ? resolveEndpointUrls(feed, "sites", NO_CREDENTIALS)[0] : undefined;
   if (!regUrl) return { updated: 0 };
   const headers = sites?.headers;
   const importers = deps.importers ?? sharedImporters();

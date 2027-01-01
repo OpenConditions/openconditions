@@ -29,7 +29,6 @@ export default defineConfig({
     index: "src/index.ts",
     raw: "src/ops/raw.ts",
     bootstrap: "src/ops/bootstrap.ts",
-    "feed-auth": "src/ops/feed-auth.ts",
     instance: "src/ops/instance.ts",
   },
   format: ["esm"],

@@ -105,6 +105,12 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     bulk: await runnable(plan.bulk),
     onDemand: await runnable(plan.onDemand),
   };
+  const waiting = Object.fromEntries(
+    [...working.bulk, ...working.onDemand].flatMap(({ id }) => {
+      const gap = plan.unprovided.get(id);
+      return gap === undefined ? [] : [[id, gap.message]];
+    }),
+  );
   const halted =
     installed === undefined
       ? (basis.unreadable ?? "no importer release is installed yet")
@@ -116,6 +122,7 @@ export async function readRoleView(ctx: InstanceContext, role: IngestRole): Prom
     importers: ctx.importers.with(releaseArtifacts(release)),
     report: {
       ...(Object.keys(problems).length > 0 ? { problems } : {}),
+      ...(Object.keys(waiting).length > 0 ? { waiting } : {}),
       ...(halted === undefined ? {} : { halted }),
     },
   };

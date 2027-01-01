@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core/server";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { type CatalogFeed, NO_CREDENTIALS } from "@openconditions/ingest-framework";
 import { feedErrorMessage } from "./feed-error.js";
 import type { FeedMetrics } from "./feed-metrics.js";
 import type { FeedStatusStore } from "./feed-status.js";
@@ -92,7 +92,7 @@ export async function runFeedOnce(
       // runSource is fault-tolerant and swallows fetch/timeout/DNS/site-table
       // failures, returning {count:0, error} instead of throwing — record
       // those as errors too, or a down feed would look like a quiet success.
-      const message = feedErrorMessage(src, result.error, deps.env);
+      const message = feedErrorMessage(src, result.error, deps.credentials ?? NO_CREDENTIALS);
       coreLog.error(`[scheduler] ${src.id}: ${message}`);
       statusStore.recordError(src.id, now(), message);
     } else {
@@ -102,7 +102,7 @@ export async function runFeedOnce(
     o.bindingDrain?.request();
     return result;
   } catch (err) {
-    const message = feedErrorMessage(src, err, deps.env);
+    const message = feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS);
     finishPoll?.({ error: message });
     coreLog.error(`[scheduler] ${src.id}: ${message}`);
     statusStore.recordError(src.id, now(), message);

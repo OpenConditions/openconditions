@@ -36,6 +36,8 @@ interface FeedStatus {
   running?: { since: string; role: IngestRole; current: boolean };
   /** Why the process that should work for it does not. */
   problem?: string;
+  /** What credentials it waits for, as the process that should work for it sees them. */
+  waiting?: string;
 }
 
 /** The instance as it is decided, as each process has taken it up, and as it runs. */
@@ -113,6 +115,7 @@ export async function readInstanceStatus(
       const approval = stored.approvals.get(id);
       const work = running.find(({ source }) => source === id);
       const problem = roles.get(role)?.report.problems?.[id];
+      const waiting = roles.get(role)?.report.waiting?.[id];
       return {
         id,
         role,
@@ -128,6 +131,7 @@ export async function readInstanceStatus(
             }
           : {}),
         ...(problem === undefined ? {} : { problem }),
+        ...(waiting === undefined ? {} : { waiting }),
       };
     }),
     decisions: await readDecisions(ctx.sql, 10),

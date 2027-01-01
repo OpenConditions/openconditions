@@ -30,7 +30,7 @@ const feed = testFeed({
     },
   },
 });
-const env = { CREDENTIAL_BOUNDARY_SUBSCRIPTION: secret };
+const credentials = { "credential-boundary.subscription": secret };
 const message = `upstream failed https://example.test/${secret}/feed?token=${otherQueryValue}; credential ${secret}`;
 const failure = (marker = "upstream failed") => {
   const error = new Error(message.replace("upstream failed", marker), {
@@ -43,7 +43,7 @@ const deps = (over: Partial<RunDeps> = {}): RunDeps => ({
   authority: stubAuthority(),
   sql: {} as never,
   now: () => "2026-10-28T00:00:00.000Z",
-  env,
+  credentials,
   lookup: async () => [{ address: "93.184.216.34", family: 4 }],
   fetch: async () => {
     throw failure();

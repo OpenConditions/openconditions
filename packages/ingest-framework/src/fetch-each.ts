@@ -1,5 +1,5 @@
 import { coreLog } from "@openconditions/core";
-import type { Env } from "./catalog/credentials.js";
+import type { CredentialValues } from "./catalog/credentials.js";
 import { eachItemPath, resolveEachUrl } from "./catalog/templates.js";
 import type { CatalogFeed, FeedEndpoint, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
@@ -408,7 +408,7 @@ export async function fetchEndpointEach(
   endpoint: FeedEndpoint,
   each: EachSpec,
   opts: FetchOptions,
-  env: Env,
+  credentials: CredentialValues,
   at: number,
   fetchFn: FetchFn,
   redact: (s: string) => string,
@@ -418,7 +418,7 @@ export async function fetchEndpointEach(
   }
   const tolerant = endpoint.fanout === "tolerant";
   const init = {
-    ...requestInit(feed, role, env, undefined, at),
+    ...requestInit(feed, role, credentials, undefined, at),
     signal: opts.signal,
   };
   if (each.links !== undefined) {
@@ -458,7 +458,7 @@ export async function fetchEndpointEach(
   if (refused > 0) {
     coreLog.warn(`[ingest] ${feed.id}: ${role}: ${refused} items refused (not a plain path)`);
   }
-  const urls = items.map((item) => resolveEachUrl(feed, role, item, env, at));
+  const urls = items.map((item) => resolveEachUrl(feed, role, item, credentials, at));
   if (each.keepSec === undefined || feed.rawRetention === "none") {
     return fanoutResult(await fetchEach(urls, fetchFn, init, redact, tolerant));
   }

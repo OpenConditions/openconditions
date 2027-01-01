@@ -2,7 +2,7 @@ import {
   __resetSkips,
   drainSkipped,
   fetchEndpoint,
-  hasCredentials,
+  missingCredentials,
   type ParseOutput,
 } from "@openconditions/ingest-framework";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -91,9 +91,9 @@ describe("gb-plug-charging", () => {
 
   test("the key goes with every page, and only the next page's link is followed", async () => {
     const feed = catalogFeed(FEED);
-    const env = { GB_PLUG_CHARGING_API_KEY: "test-key" };
-    expect(hasCredentials(feed, {})).toBe(false);
-    expect(hasCredentials(feed, env)).toBe(true);
+    const credentials = { "gb-plug-charging.api_key": "test-key" };
+    expect(missingCredentials(feed, {})).toEqual(["gb-plug-charging.api_key"]);
+    expect(missingCredentials(feed, credentials)).toEqual([]);
 
     const { data, ...envelope } = JSON.parse(
       fixture("gb-plug-locations.json").toString("utf8"),
@@ -115,7 +115,7 @@ describe("gb-plug-charging", () => {
           },
         });
       },
-      { env },
+      { credentials },
     );
     expect(asked).toEqual([
       [url, "Token test-key"],

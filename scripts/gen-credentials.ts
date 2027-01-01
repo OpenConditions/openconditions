@@ -7,6 +7,7 @@ import {
   configSchemaPropertiesFor,
   credentialsDocFor,
   envExampleFor,
+  provisionedFor,
   REQUIRED_SERVICE_FIELDS,
 } from "./lib/gen-credentials-lib.js";
 
@@ -16,6 +17,8 @@ export interface GenPaths {
   /** The feeds-only ingest manifest, whose fields are the ingest service's. */
   feedsServiceJson?: string;
   doc: string;
+  /** The fixed mapping the ingest service reads a deployment's credentials by. */
+  provisioned?: string;
 }
 
 interface ServiceJson {
@@ -191,7 +194,7 @@ export function nextEnvExample(current: string, catalog: CredentialCatalog): str
 }
 
 /**
- * In --write mode, writes the three artifacts. In check mode, compares and
+ * In --write mode, writes the artifacts. In check mode, compares and
  * collects drift. Throws, in either mode, on an environment entry naming an
  * instance setting.
  */
@@ -213,6 +216,7 @@ export function applyOrCheck(
       nextServiceJson(feeds, catalog, REQUIRED_SERVICE_FIELDS),
     ]);
   }
+  if (paths.provisioned) targets.push([paths.provisioned, provisionedFor(catalog)]);
   const drift: string[] = [];
   for (const [file, next] of targets) {
     const before = safeRead(file);
@@ -244,6 +248,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       new URL("../services/ingest-heavy/service.json", import.meta.url),
     ),
     doc: fileURLToPath(new URL("../docs/feed-credentials.md", import.meta.url)),
+    provisioned: fileURLToPath(
+      new URL("../services/ingest/src/credentials/provisioned.ts", import.meta.url),
+    ),
   };
   const write = process.argv.includes("--write");
   const { drift } = applyOrCheck(catalog, paths, write);

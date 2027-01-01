@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
-import type { FeedBlock, IngestRole } from "@openconditions/core/server";
+import type { CredentialEnv, FeedBlock, IngestRole } from "@openconditions/core/server";
 import type { ReleaseManifest } from "@openconditions/importer-contract";
+import { type Catalog, type CatalogFeed, credentialField } from "@openconditions/ingest-framework";
+import { deploymentSetting } from "../credentials/deployment.js";
+import { feedAccounts } from "../credentials/requirements.js";
 import {
-  type Catalog,
-  type CatalogFeed,
-  type Env,
-  resolveSettingValue,
-} from "@openconditions/ingest-framework";
+  type CredentialContext,
+  type CredentialGap,
+  gapOf,
+  type HeldCredentials,
+} from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import { type Configuration, settingIssue, withSettings } from "../instance/configuration.js";
-import { readBy } from "./execution.js";
+import { type AccountChanges, readAs, readBy } from "./execution.js";
 import {
   descriptionDigest,
   fingerprintOf,
@@ -41,18 +44,29 @@ export interface ReviewableFeed {
 }
 
 /** An address setting is fixed by the deployment; an account's credential never enters a review. */
-const withAddresses = (feed: CatalogFeed, env: Env): CatalogFeed =>
+const withAddresses = (feed: CatalogFeed, env: CredentialEnv): CatalogFeed =>
   feed.settingRefs
     ? {
         ...feed,
         resolvedSettings: Object.fromEntries(
-          feed.settingRefs.map((ref) => [
-            ref,
-            resolveSettingValue(ref, env, feed.sharedFields?.[ref]?.default) ?? "",
-          ]),
+          feed.settingRefs.map((ref) => {
+            const { account, field } = credentialField(feed.id, ref);
+            const fallback = feed.sharedFields?.[ref]?.default;
+            return [ref, deploymentSetting(env, `${account}.${field}`, fallback) ?? ""];
+          }),
         ),
       }
     : feed;
+
+/** The accounts of a feed that are not the first one entered here any more, and how often they changed. */
+function accountChanges(feed: CatalogFeed, held: HeldCredentials | undefined): AccountChanges {
+  return Object.fromEntries(
+    feedAccounts(feed).flatMap((account) => {
+      const changes = (held?.sets.get(account)?.identity ?? 1) - 1;
+      return changes > 0 ? [[account, changes]] : [];
+    }),
+  );
+}
 
 /** The importer of each family as one identity, equal on every platform a release runs on. */
 export function familyImporters(
@@ -76,7 +90,9 @@ export interface FeedContext {
   configuration: Pick<Configuration, "feeds">;
   /** {@link familyImporters} of the release; absent, feeds are bound to no importer. */
   importers?: ReadonlyMap<string, string>;
-  env?: Env;
+  env?: CredentialEnv;
+  /** What is held for the accounts the feeds are read by; absent, none was ever entered. */
+  held?: HeldCredentials;
 }
 
 /**
@@ -86,12 +102,13 @@ export interface FeedContext {
  */
 export function reviewableFeeds(
   catalog: Pick<Catalog, "feeds" | "sources">,
-  { instanceId, configuration, importers, env = {} }: FeedContext,
+  { instanceId, configuration, importers, held, env = {} }: FeedContext,
 ): Map<string, ReviewableFeed> {
   return new Map(
     catalog.feeds.map((source) => {
-      const feed = withAddresses(source, env);
-      const description = reviewDescription(feed, catalog);
+      const changes = accountChanges(source, held);
+      const feed = readAs(withAddresses(source, env), changes);
+      const description = reviewDescription(feed, catalog, changes);
       const fingerprint = fingerprintOf(instanceId, feed.id, descriptionDigest(description));
       const settings = configuration.feeds.get(feed.id);
       // Settings a later definition no longer admits are left out, and said to be.
@@ -117,6 +134,8 @@ export interface Selection {
   /** The selected feeds whose work stands still, and why. */
   blocked: ReadonlyMap<string, FeedBlock>;
   reviewable: ReadonlyMap<string, ReviewableFeed>;
+  /** Why feeds of the catalogue, by id, have no credentials to go by in this process. */
+  unprovided: ReadonlyMap<string, CredentialGap>;
   /** Whether the deployment turned on the nightly lookup of speed limits. */
   osmMaxspeed: boolean;
 }
@@ -151,6 +170,8 @@ export interface SelectionSource extends FeedContext {
   /** Whether the publisher took back what a feed is read by. */
   withdrawn?: (feed: CatalogFeed) => boolean;
   env?: NodeJS.ProcessEnv;
+  /** What opens the credentials held, to say which feeds have some to go by; absent, none is checked. */
+  keeper?: CredentialContext;
 }
 
 /**
@@ -173,7 +194,13 @@ export function selectionOf(source: SelectionSource): Selection {
     if (feed && withdrawn?.(feed)) blocked.set(id, "withdrawn");
     else if (settings.paused) blocked.set(id, "paused");
   }
-  const { catalog } = source;
+  const { catalog, keeper, held } = source;
+  const unprovided = new Map(
+    (keeper && held ? [...catalog.feeds, ...catalog.disabled] : []).flatMap((feed) => {
+      const gap = gapOf(keeper as CredentialContext, feed, held as HeldCredentials);
+      return gap === undefined ? [] : [[feed.id, gap] as const];
+    }),
+  );
   return {
     role,
     catalog: {
@@ -184,6 +211,7 @@ export function selectionOf(source: SelectionSource): Selection {
     workerFeeds,
     blocked,
     reviewable,
+    unprovided,
     osmMaxspeed: osmMaxspeedEnabled(env),
   };
 }

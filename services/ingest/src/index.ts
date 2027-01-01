@@ -31,6 +31,7 @@ import {
   handoverTimeoutMs,
   takeRole,
 } from "./authority/takeover.js";
+import { credentialSource } from "./credentials/source.js";
 import { DATABASE_URL, openIngestDatabase } from "./db.js";
 import { FeedMetrics } from "./feed-metrics.js";
 import { FeedStatusStore } from "./feed-status.js";
@@ -72,6 +73,7 @@ async function boot() {
   const controller = new AbortController();
   const { signal } = controller;
   const role = ingestRoleFromEnv();
+  const primary = role === "primary";
   const timeoutMs = handoverTimeoutMs();
   // A malformed operator token fails boot before anything else runs.
   const operatorToken = role === "primary" ? operatorTokenFromEnv() : undefined;
@@ -99,10 +101,10 @@ async function boot() {
     `[ingest] instance id ${instanceId}, role ${role}, ${writeBatchSize} rows per write batch`,
   );
   const model = productionRegistry();
-  const primary = role === "primary";
   const { sql, apiSql, maintenanceSql, leaseSql } = openIngestDatabase();
   // An image whose own release is not whole fails here, before it takes a role.
   const instance = await openInstance(sql, instanceId, secretsKey);
+  const credentials = credentialSource(sql, instance);
   if (timeoutMs) await assertHandoverSchema(leaseSql);
   // Follows the instance once this process is at work; a lease renews before then.
   let follow: ((revision: InstanceRevision) => Promise<void>) | undefined;
@@ -210,6 +212,10 @@ async function boot() {
         get importers() {
           return view.importers;
         },
+        get unprovided() {
+          return view.plan.unprovided;
+        },
+        credentialSource: credentials,
         fetch: undiciFetch as unknown as typeof fetch,
         deadlineMs: onDemandDeadlineMsFromEnv(),
         instanceId,
@@ -235,6 +241,7 @@ async function boot() {
     if (signal.aborted) return;
     const scheduler = startScheduler(sql, maintenanceSql, statusStore, view.plan, {
       secretsKey,
+      credentials,
       inFlight,
       authority: lease,
       importers: view.importers,

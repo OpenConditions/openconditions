@@ -1,40 +1,13 @@
-import type postgres from "postgres";
 import type { HeldUse } from "../acquisition/plan.js";
 import type { ReviewDescription } from "../acquisition/review.js";
+import type { CredentialGap } from "../credentials/source.js";
+import type { AccountStanding } from "../instance/accounts.js";
+import type { FeedDetail, FeedView } from "../instance/feeds.js";
+import type { RetainedMaterial } from "../instance/material.js";
 import type { Blocker, FeedPreview, Preview, ReleasePreview } from "../instance/preview.js";
 import type { InstanceStatus } from "../instance/status.js";
 
 /** What the instance commands say to a terminal. */
-
-/** What this instance keeps of a held feed, and what would show it again. */
-export interface RetainedMaterial {
-  features: number;
-  situations: number;
-  offers: number;
-  readings: number;
-  rawFiles: number;
-  /** Fused readings the source contributes to. */
-  fused: number;
-  /** Peers subscribed to records of this instance. */
-  subscriptions: number;
-}
-
-export async function retainedMaterial(sql: postgres.Sql, id: string): Promise<RetainedMaterial> {
-  const [row] = await sql<RetainedMaterial[]>`
-    SELECT
-      (SELECT count(*)::int FROM conditions.feature WHERE source_id = ${id}) AS features,
-      (SELECT count(*)::int FROM conditions.situation WHERE source_id = ${id}) AS situations,
-      (SELECT count(*)::int FROM conditions.offer WHERE source_id = ${id}) AS offers,
-      (SELECT count(*)::int FROM conditions.observation_latest WHERE source_id = ${id}) AS readings,
-      (SELECT count(*)::int FROM conditions.raw_payload
-        WHERE source_id = ${id} AND evicted_at IS NULL) AS "rawFiles",
-      (SELECT count(*)::int FROM conditions.observation_latest
-        WHERE fused_sources @> ARRAY[${id}]::text[]) AS fused,
-      (SELECT count(*)::int FROM conditions.federation_subscription
-        WHERE expires_at > now()) AS subscriptions`;
-  if (row === undefined) throw new Error(`no counts for ${id}`);
-  return row;
-}
 
 const HOLD_REASONS: Record<HeldUse["reason"], string> = {
   declared: "the definition grants more than was established",
@@ -51,10 +24,7 @@ const line = (label: string, value: string | undefined) =>
   value === undefined || value === "" ? [] : [`  ${label.padEnd(12)} ${value}`];
 
 /** What a review covers: every part of the description, each on its own line. */
-function descriptionLines(
-  description: ReviewDescription,
-  missing: readonly string[] = [],
-): string[] {
+function descriptionLines(description: ReviewDescription, gap?: CredentialGap): string[] {
   const d = description as Record<string, Record<string, unknown> | undefined>;
   const terms = d["terms"] ?? {};
   const access = d["access"] ?? {};
@@ -93,7 +63,7 @@ function descriptionLines(
       "credentials",
       credentials
         .filter((c) => !c.addresses)
-        .map((c) => (missing.includes(c.name) ? `${c.name} (not set here)` : c.name))
+        .map((c) => (gap?.names.includes(c.name) ? `${c.name} (${gap.reason})` : c.name))
         .join(", "),
     ),
     ...credentials.flatMap(({ name, addresses }) =>
@@ -137,10 +107,8 @@ function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
           `version ${state.kept} is kept; the importer reads ${state.reads.join(", ")} and writes ${state.writes}`,
         )
       : []),
-    ...(feed.description ? descriptionLines(feed.description, feed.missingCredentials) : []),
-    ...(feed.missingCredentials && !feed.description
-      ? line("credentials", `${feed.missingCredentials.join(", ")} (not set here)`)
-      : []),
+    ...(feed.description ? descriptionLines(feed.description, feed.credentials) : []),
+    ...line("waits", feed.credentials?.message),
     ...(held ? heldLines(held, material) : []),
   ];
 }
@@ -232,6 +200,65 @@ export function previewLines(
   ];
 }
 
+/** One decision on one line. */
+export const decisionLine = ({
+  at,
+  actor,
+  action,
+  outcome,
+  reason,
+  revision,
+}: InstanceStatus["decisions"][number]): string =>
+  `${at} ${action} by ${actor}: ${outcome}${revision ? ` at ${revision}` : ""}` +
+  (reason ? ` (${reason})` : "");
+
+/** One feed of the list: how it stands, and what it waits for. */
+export const feedLine = ({ id, state, role, credentials, disabled }: FeedView): string =>
+  `${id}: ${state}${state === "approved" ? `, ${role}` : ""}` +
+  (credentials ? `; ${credentials.message}` : "") +
+  (disabled ? `; ${disabled}` : "");
+
+/** One feed in full: how it stands and what its review covers. */
+export const feedDetailLines = (feed: FeedDetail): string[] => [
+  feedLine(feed),
+  ...line("name", feed.name),
+  ...line("review", feed.review),
+  ...(feed.changes ?? []).flatMap(({ field, was, now }) =>
+    line("changed", `${field}: ${text(was)} -> ${text(now)}`),
+  ),
+  ...(feed.description ? descriptionLines(feed.description, feed.credentials) : []),
+  ...(feed.held ? heldLines(feed.held, feed.kept) : []),
+];
+
+const AUTHORITIES: Record<AccountStanding["authority"], string> = {
+  entered: "entered here",
+  deployment: "provisioned by the deployment",
+  both: "entered here and provisioned by the deployment: neither is used",
+  none: "nothing held",
+};
+
+/** The provider accounts, each with what it needs and what is held; never a value. */
+export function accountLines(accounts: readonly AccountStanding[]): string[] {
+  return accounts.flatMap((account) => [
+    `${account.account}: ${account.revokedAt ? `revoked at ${account.revokedAt}` : AUTHORITIES[account.authority]}`,
+    ...account.fields.map(
+      ({ field, title, optional, held, variable }) =>
+        `  ${field.padEnd(12)} ${title}${optional ? " (optional)" : ""}: ${held ? "held" : "not held"}` +
+        (variable ? `; deployment variable ${variable}` : ""),
+    ),
+    ...(account.login
+      ? line(
+          "login",
+          account.login.state +
+            (account.login.refreshedAt ? `, renewed ${account.login.refreshedAt}` : "") +
+            (account.login.error ? `, last error ${account.login.error}` : ""),
+        )
+      : []),
+    ...line("feeds", account.feeds.join(", ")),
+    ...account.waiting.flatMap(({ id, gap }) => line("waits", `${id}: ${gap.message}`)),
+  ]);
+}
+
 /** The instance's status: what is committed, what each process took up, what runs. */
 export function statusLines(status: InstanceStatus): string[] {
   const { release, previous, staged, image, trust } = status;
@@ -259,18 +286,14 @@ export function statusLines(status: InstanceStatus): string[] {
       ...Object.entries(problems).flatMap(([id, problem]) => line("problem", `${id}: ${problem}`)),
     ]),
     "",
-    ...status.feeds.map(({ id, role, approved, blocked, running }) => {
-      const state = blocked ?? (approved ? "approved" : "waits for a review");
+    ...status.feeds.map(({ id, role, approved, blocked, running, waiting }) => {
+      const state = blocked ?? (approved ? (waiting ?? "approved") : "waits for a review");
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";
       return `${id}: ${state}, ${role}${work}`;
     }),
     "",
-    ...status.decisions.map(
-      ({ at, actor, action, outcome, reason, revision }) =>
-        `${at} ${action} by ${actor}: ${outcome}${revision ? ` at ${revision}` : ""}` +
-        (reason ? ` (${reason})` : ""),
-    ),
+    ...status.decisions.map(decisionLine),
   ];
 }

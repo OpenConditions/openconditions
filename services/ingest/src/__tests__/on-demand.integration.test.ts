@@ -1,5 +1,10 @@
 import { REVISIONED_CLASSES } from "@openconditions/core/server";
-import { type CatalogFeed, type Cell, cellsCovering } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  type Cell,
+  type CredentialValues,
+  cellsCovering,
+} from "@openconditions/ingest-framework";
 import {
   ensureObservationPartitions,
   retentionClasses,
@@ -18,6 +23,7 @@ import { registerApiRoutes } from "../api/routes.js";
 import { SearchBudget } from "../on-demand/budget.js";
 import { InFlight, shutdown } from "../shutdown.js";
 import { approveFeed, lazyAuthority, testAuthority } from "./helpers/authority.js";
+import { heldFor } from "./helpers/credentials.js";
 import {
   fakeLookup,
   onDemandFeed,
@@ -70,7 +76,7 @@ function harness(
     pool?: postgres.Sql;
     inFlight?: InFlight;
     fetch?: typeof fetch;
-    env?: Record<string, string>;
+    credentials?: CredentialValues;
   } = {},
 ) {
   const feed = opts.feed ?? onDemandFeed(operator);
@@ -86,7 +92,7 @@ function harness(
       authority,
       catalog: { feeds: [feed] },
       fetch: opts.fetch ?? up.fetch,
-      ...(opts.env ? { env: opts.env } : {}),
+      ...(opts.credentials ? heldFor([feed], opts.credentials) : {}),
       lookup: fakeLookup,
       deadlineMs: opts.deadlineMs ?? 5000,
       instanceId: "test.local",
@@ -134,7 +140,6 @@ describe("on-demand read-through", () => {
         credentials: { token: { title: "Token" } },
         auth: { kind: "header-key", header: "X-Api-Key", credential: "token" },
       });
-      const key = `${feed.id.replaceAll("-", "_").toUpperCase()}_TOKEN`;
       const up = upstream();
       let failing = false;
       let transportCalls = 0;
@@ -149,7 +154,11 @@ describe("on-demand read-through", () => {
         if (failing && stage === "transport") throw error();
         return up.fetch(input, init);
       };
-      const h = harness(`redaction-${stage}`, { feed, fetch: transport, env: { [key]: secret } });
+      const h = harness(`redaction-${stage}`, {
+        feed,
+        fetch: transport,
+        credentials: { [`${feed.id}.token`]: secret },
+      });
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       let parse: ReturnType<typeof vi.spyOn> | undefined;
       try {

@@ -46,7 +46,7 @@ const api = useOnDemandApi({
   token: TOKEN,
   fetch: upstream,
   feeds: [repoFeed("de-tankerkoenig-fuel"), repoFeed("osm-fuel")],
-  env: { DE_TANKERKOENIG_FUEL_API_KEY: "tk-test-key" },
+  credentials: { "de-tankerkoenig-fuel.api_key": "tk-test-key" },
 });
 const read = (operator: boolean) =>
   api.get<Rec & { records: Rec[]; latest: Record<string, Rec[]>; coverage: Rec }>(READ, operator);
