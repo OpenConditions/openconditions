@@ -94,12 +94,17 @@ export async function settleInstance(ctx: InstanceContext): Promise<Decision | u
 }
 
 async function settle(ctx: InstanceContext): Promise<Decision | undefined> {
-  const image: VouchedRelease = { ...ctx.image, voucher: { origin: "image" } };
+  const image: VouchedRelease | undefined = ctx.image && {
+    ...ctx.image,
+    voucher: { origin: "image" },
+  };
   let basis = await readDecisionBasis(ctx);
-  const { sequence } = image.manifest;
   const first = basis.configuration.release === null;
-  const who = { actor: `image:${sequence}`, reason: first ? "first installation" : "start" };
-  if (imageIsDue(basis, image)) {
+  const who = {
+    actor: image ? `image:${image.manifest.sequence}` : "core:start",
+    reason: first ? "first installation" : "start",
+  };
+  if (image && imageIsDue(basis, image)) {
     const settled = await installImage(ctx, basis, image, who);
     if (settled.installed) return settled.decision;
     if (settled.restricted !== undefined) {

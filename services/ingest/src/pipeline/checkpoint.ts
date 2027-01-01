@@ -2,11 +2,17 @@ import type postgres from "postgres";
 import type { HeldState } from "../importers/decode.js";
 
 /** The scope of a state that covers a source whole. */
-const SOURCE_SCOPE = "source";
+export const SOURCE_SCOPE = "source";
 
 /** A source's current state with what the service established of its coverage. */
 export interface Checkpoint extends HeldState {
+  slot: string;
   coverage: Record<string, unknown>;
+}
+
+/** Versions are local to the slot that defined the state. */
+export function wrongSlot(sourceId: string, held: string, target: string): string {
+  return `${sourceId} keeps a state for ${held}, which ${target} cannot use`;
 }
 
 /** The state a source's next poll starts from; undefined before the first. */
@@ -17,13 +23,14 @@ export async function readCheckpoint(
 ): Promise<Checkpoint | undefined> {
   const [row] = await sql<
     {
+      slot: string;
       version: number;
       revision: string;
       as_of: Date;
       coverage: Record<string, unknown>;
       data: Buffer | null;
     }[]
-  >`SELECT c.version, c.revision::text, c.as_of, c.coverage,
+  >`SELECT c.slot, c.version, c.revision::text, c.as_of, c.coverage,
            CASE WHEN p.revision IS NULL THEN c.data END AS data
       FROM conditions.importer_checkpoint c
       LEFT JOIN conditions.checkpoint_purge p USING (source_id, scope, revision)
@@ -50,16 +57,17 @@ export async function assertCurrent(
   sourceId: string,
   base: Checkpoint | undefined,
 ): Promise<void> {
-  const [now] = await tx<{ revision: string }[]>`
-    SELECT revision::text FROM conditions.importer_checkpoint
+  const [now] = await tx<{ slot: string; revision: string }[]>`
+    SELECT slot, revision::text FROM conditions.importer_checkpoint
      WHERE source_id = ${sourceId} AND scope = ${SOURCE_SCOPE}`;
-  if (now?.revision !== base?.revision) {
+  if (now?.revision !== base?.revision || now?.slot !== base?.slot) {
     throw new CheckpointMoved(sourceId, base?.revision, now?.revision);
   }
 }
 
 /** A source's next state, checked and ready to replace the one it was made from. */
 interface NextCheckpoint {
+  slot: string;
   base: Checkpoint | undefined;
   version: number;
   data: Uint8Array;
@@ -78,7 +86,7 @@ interface NextCheckpoint {
 export async function advanceCheckpoint(
   tx: postgres.TransactionSql,
   sourceId: string,
-  { base, version, data, asOf, coverage, importer, documents }: NextCheckpoint,
+  { base, slot, version, data, asOf, coverage, importer, documents }: NextCheckpoint,
 ): Promise<void> {
   const bytes = Buffer.from(data);
   const kept = tx.json(coverage as postgres.JSONValue);
@@ -86,8 +94,8 @@ export async function advanceCheckpoint(
     base === undefined
       ? await tx`
           INSERT INTO conditions.importer_checkpoint
-            (source_id, scope, version, revision, as_of, coverage, importer, data, documents)
-          VALUES (${sourceId}, ${SOURCE_SCOPE}, ${version}, 1, ${asOf}, ${kept}, ${importer}, ${bytes},
+            (source_id, scope, slot, version, revision, as_of, coverage, importer, data, documents)
+          VALUES (${sourceId}, ${SOURCE_SCOPE}, ${slot}, ${version}, 1, ${asOf}, ${kept}, ${importer}, ${bytes},
                   ${documents ?? null})
           ON CONFLICT DO NOTHING`
       : await tx`
@@ -95,7 +103,7 @@ export async function advanceCheckpoint(
             version = ${version}, revision = revision + 1, as_of = ${asOf}, coverage = ${kept},
             importer = ${importer}, data = ${bytes}, documents = ${documents ?? null}
            WHERE source_id = ${sourceId} AND scope = ${SOURCE_SCOPE}
-             AND revision = ${base.revision}::bigint AND as_of <= ${asOf}::timestamptz`;
+             AND slot = ${slot} AND revision = ${base.revision}::bigint AND as_of <= ${asOf}::timestamptz`;
   if (stored.count !== 1) {
     const now = await readCheckpoint(tx, sourceId);
     throw new CheckpointMoved(sourceId, base?.revision, now?.revision);

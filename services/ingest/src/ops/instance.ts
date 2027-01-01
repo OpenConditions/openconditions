@@ -428,7 +428,7 @@ function optionsOf(values: Values): string[] {
 async function releaseNamed(name: string, operations: InstanceOperations): Promise<string> {
   if (/^[0-9a-f]{64}$/.test(name)) return name;
   const { staged, image, previous, release } = await operations.status();
-  if (name === "image") return image.digest;
+  if (name === "image" && image) return image.digest;
   if (name === "staged" && staged) return staged.digest;
   if (name === "previous" && previous) return previous.digest;
   const held = [staged, previous, release, image].find(

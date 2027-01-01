@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { lockInstanceRevision } from "@openconditions/storage";
+import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readApprovals } from "../acquisition/stored.js";
 import { createPreflightResponder } from "../instance/adoption.js";
@@ -22,6 +24,7 @@ import {
   testRelease,
   WHO,
 } from "./helpers/instance.js";
+import { servedBy } from "./helpers/releases.js";
 
 let t: TestInstance;
 afterEach(async () => {
@@ -769,13 +772,70 @@ describe("state its reader keeps", () => {
   beforeEach(readerOwnedCheckpoint);
   const keep = (version: number) => t.sql`
     INSERT INTO conditions.importer_checkpoint
-      (source_id, scope, version, revision, as_of, coverage, importer, data)
-    VALUES (${GEONET}, 'source', ${version}, 7, '2027-01-01T00:00:00Z', '{}', 'test', 'x')
+      (source_id, scope, slot, version, revision, as_of, coverage, importer, data)
+    VALUES (${GEONET}, 'source', 'hazards/geonet', ${version}, 7, '2027-01-01T00:00:00Z', '{}', 'test', 'x')
     ON CONFLICT (source_id, scope) DO UPDATE SET version = excluded.version`;
   const withState = (sequence: number, state: { version: number; reads: number[] }) =>
     testRelease(sequence, {
       readers: readers({ geonet: geonetReader(`geonet ${sequence}`, state) }),
     });
+
+  function reassigned(sequence: number, format: "jma-xml" | "usgs") {
+    const [region, family] = format === "jma-xml" ? ["jp", "jma"] : ["global", "events"];
+    const file = new URL(`../../../../feeds/hazards/${region}.jsonc`, import.meta.url);
+    const { feeds, $schema } = parseJsonc(readFileSync(file, "utf8"), [], {
+      allowTrailingComma: true,
+    }) as {
+      $schema: string;
+      feeds: { format: string }[];
+    };
+    const definition = { ...feeds.find((f) => f.format === format), operator: "geonet" };
+    return testRelease(sequence, {
+      files: { "feeds/hazards/nz.jsonc": JSON.stringify({ $schema, feeds: [definition] }) },
+      readers: readers({
+        replacement: {
+          family: `hazards/${family}`,
+          code: Buffer.from(format),
+          slots: servedBy(`hazards/${format}`),
+        },
+      }),
+    });
+  }
+
+  it("checks a reviewed replacement against the feed's actual former slot and retained state, even across a stateless interval", async () => {
+    t = await testInstance();
+    await t.approve(GEONET);
+    const jma = reassigned(2, "jma-xml");
+    const first = await t.publisher.publish(jma);
+    await t.operations.import(first, WHO);
+    const feeds = { [GEONET]: { paused: false } };
+    const replace = { release: { digest: jma.digest }, feeds };
+    expect((await t.operations.preview(replace)).blockers).toContainEqual(
+      expect.objectContaining({ code: "no_way_back", feed: GEONET }),
+    );
+    await keep(1);
+    const wrongSlot = expect.objectContaining({
+      code: "state_unreadable",
+      feed: GEONET,
+      message: expect.stringMatching(/hazards\/geonet.*hazards\/jma-xml/),
+      remedy: expect.stringContaining("new feed id"),
+    });
+    expect((await t.operations.preview(replace)).blockers).toContainEqual(wrongSlot);
+    await t.operations.pause([GEONET], WHO);
+    expect((await t.apply({ release: replace.release })).outcome).toBe("committed");
+    const stateless = reassigned(3, "usgs");
+    await t.operations.import(await t.publisher.publish(stateless, { previous: first }), WHO);
+    expect((await t.apply({ release: { digest: stateless.digest }, feeds })).outcome).toBe(
+      "committed",
+    );
+    await t.operations.pause([GEONET], WHO);
+    const back = { release: { digest: jma.digest, downgrade: true as const } };
+    expect((await t.apply(back)).outcome).toBe("committed");
+    expect((await t.operations.preview({ feeds })).blockers).toContainEqual(wrongSlot);
+    expect(await t.sql`SELECT slot, version FROM conditions.importer_checkpoint`).toEqual([
+      { slot: "hazards/geonet", version: 1 },
+    ]);
+  });
 
   it("refuses a release that could not go on from it, and says what would", async () => {
     t = await testInstance({ image: withState(3, { version: 2, reads: [1, 2] }) });
@@ -862,8 +922,8 @@ describe("an image", () => {
     await t.approve(GEONET);
     await t.sql`
       INSERT INTO conditions.importer_checkpoint
-        (source_id, scope, version, revision, as_of, coverage, importer, data)
-      VALUES (${GEONET}, 'source', 1, 1, now(), '{}', 'test', 'x')`;
+        (source_id, scope, slot, version, revision, as_of, coverage, importer, data)
+      VALUES (${GEONET}, 'source', 'hazards/geonet', 1, 1, now(), '{}', 'test', 'x')`;
     const next = { ...t.ctx, image: t.placed(state(2, 2)) };
     await settleInstance(next);
     await settleInstance(next);
@@ -1004,8 +1064,8 @@ describe("an image that cannot take over", () => {
     await t.approve(GEONET, IRVE);
     await t.sql`
       INSERT INTO conditions.importer_checkpoint
-        (source_id, scope, version, revision, as_of, coverage, importer, data)
-      VALUES (${GEONET}, 'source', 1, 1, now(), '{}', 'test', 'x')`;
+        (source_id, scope, slot, version, revision, as_of, coverage, importer, data)
+      VALUES (${GEONET}, 'source', 'hazards/geonet', 1, 1, now(), '{}', 'test', 'x')`;
     const terms = CATALOGUE[irveFile]!.replace('"terms": {', '"terms": { "redistribution": false,');
     const next = { ...t.ctx, image: t.placed(state(2, 2, { [irveFile]: terms })) };
     await settleInstance(next);

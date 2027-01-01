@@ -1132,6 +1132,7 @@ CREATE TABLE "conditions"."federation_tombstone" (
 CREATE TABLE "conditions"."importer_checkpoint" (
 	"source_id" text NOT NULL,
 	"scope" text NOT NULL,
+	"slot" text NOT NULL,
 	"version" integer NOT NULL,
 	"revision" bigint NOT NULL,
 	"as_of" timestamp with time zone NOT NULL,

@@ -84,11 +84,15 @@ const STATIC_COLUMNS = [
 /** The plugs the dynamic schema gives a state of, each by its `etat_prise_type_*` column. */
 const PLUG_STATES = ["2", "combo_ccs", "chademo", "ef"] as const;
 
-const STATUS_COLUMNS = [
+const REQUIRED_STATUS_COLUMNS = [
   "id_pdc_itinerance",
   "etat_pdc",
   "occupation_pdc",
   "horodatage",
+] as const;
+
+const STATUS_COLUMNS = [
+  ...REQUIRED_STATUS_COLUMNS,
   ...PLUG_STATES.map((plug) => `etat_prise_type_${plug}`),
   // The aggregator a row comes from, which the consolidation adds on request (`include_origin=1`).
   // Without the column every row reads as one aggregator's, whose newest row alone counts.
@@ -802,7 +806,10 @@ export function parseIrve(
   }
   out.statusIndex = pdcs;
   colocateSites(out);
-  out.observations = parseIrveStatus(feed, payloads, ctx, pdcs).observations;
+  const status = readStatuses(feed, payloads, ctx, pdcs);
+  out.observations = status.output.observations;
+  if (!status.complete)
+    out.publication = { featuresComplete: true, offersComplete: true, statesComplete: false };
   return out;
 }
 
@@ -826,33 +833,39 @@ const CLOCK_SKEW_MS = 5 * 60_000;
  * come is malformed: it cannot say when its status held. A row of a PDC the
  * index does not hold is rejected.
  */
-export function parseIrveStatus(
+function readStatuses(
   feed: ChargingReaderFeed,
   payloads: FeedPayloads,
   ctx: ParseContext,
   index: StatusIndex,
-): StatusOutput {
+): { output: StatusOutput; complete: boolean } {
   const reader = statusReader(feed, ctx);
   const latest = Date.parse(ctx.fetchedAt) + CLOCK_SKEW_MS;
   const reports = new Map<string, PointReport[]>();
-  for (const body of payloads["status"] ?? []) {
-    readDelimited(body, { delimiter: ",", columns: STATUS_COLUMNS }, (row) => {
-      const id = text(row["id_pdc_itinerance"]);
-      const at = statedAt(row["horodatage"]);
-      if (id === undefined || at === undefined || at > latest) {
-        recordSkipped(feed.id, "malformed");
-        return;
-      }
-      if (!index.has(id)) {
-        reader.reject();
-        return;
-      }
-      if (!statusIsLive(utcInstant(new Date(at)), ctx.fetchedAt)) return;
-      const report = { origin: row["origin"] ?? "", at, row };
-      const held = reports.get(id);
-      if (held === undefined) reports.set(id, [report]);
-      else held.push(report);
-    });
+  const bodies = payloads["status"] ?? [];
+  let rows = 0;
+  for (const body of bodies) {
+    rows += readDelimited(
+      body,
+      { delimiter: ",", columns: STATUS_COLUMNS, requiredColumns: REQUIRED_STATUS_COLUMNS },
+      (row) => {
+        const id = text(row["id_pdc_itinerance"]);
+        const at = statedAt(row["horodatage"]);
+        if (id === undefined || at === undefined || at > latest) {
+          recordSkipped(feed.id, "malformed");
+          return;
+        }
+        if (!index.has(id)) {
+          reader.reject();
+          return;
+        }
+        if (!statusIsLive(utcInstant(new Date(at)), ctx.fetchedAt)) return;
+        const report = { origin: row["origin"] ?? "", at, row };
+        const held = reports.get(id);
+        if (held === undefined) reports.set(id, [report]);
+        else held.push(report);
+      },
+    );
   }
   for (const [id, held] of reports) {
     held.sort((a, b) => b.at - a.at);
@@ -885,5 +898,20 @@ export function parseIrveStatus(
         reader.read(subject, stated.status, utcInstant(new Date(stated.at)));
     }
   }
-  return reader.output();
+  // A header alone explicitly lists no points. No file, or records none of
+  // which can be placed and dated, say nothing about the previous readings.
+  const output = reader.output();
+  return { output, complete: bodies.length > 0 && (rows === 0 || output.observations.length > 0) };
+}
+
+/** A status-only poll with nothing usable cannot renew the previous publication. */
+export function parseIrveStatus(
+  feed: ChargingReaderFeed,
+  payloads: FeedPayloads,
+  ctx: ParseContext,
+  index: StatusIndex,
+): StatusOutput {
+  const status = readStatuses(feed, payloads, ctx, index);
+  if (!status.complete) throw new Error("no usable IRVE status export");
+  return status.output;
 }

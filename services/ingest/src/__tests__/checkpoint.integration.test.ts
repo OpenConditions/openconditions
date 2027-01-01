@@ -120,8 +120,17 @@ it("moves with each publication, and is one row however many readers wrote it", 
   await done("one", 1);
   await done("one", 2);
   expect(await state()).toEqual(after(1, 1, 2));
-  const rows = await db.sql`SELECT importer FROM conditions.importer_checkpoint`;
-  expect(rows).toEqual([{ importer: readers["one"]!.digest }]);
+  const rows = await db.sql`SELECT slot, importer FROM conditions.importer_checkpoint`;
+  expect(rows).toEqual([{ slot: "hazards/geonet", importer: readers["one"]!.digest }]);
+});
+
+it("rejects a different slot's state before acquisition even at the same version", async () => {
+  await done("one", 1);
+  await db.sql`UPDATE conditions.importer_checkpoint SET slot = 'hazards/jma-xml'`;
+  const { run, asked } = await poll("one", 2);
+  expect(await errorOf(run)).toMatch(/hazards\/jma-xml.*hazards\/geonet/);
+  expect(asked).toEqual([]);
+  expect(await state()).toEqual(after(1, 1));
 });
 
 it("goes on through an upgrade, a rollback that can read it and a second upgrade", async () => {

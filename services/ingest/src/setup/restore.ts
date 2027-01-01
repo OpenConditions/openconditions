@@ -151,7 +151,7 @@ function verified(deployment: Deployment, opened: OpenedSetup): VerifiedSetup {
         "its credentials and private keys were sealed with another secrets key: give this deployment the instance's own, or restore without them",
     });
   }
-  if (release?.pinned && release.digest !== deployment.image.digest) {
+  if (release?.pinned && release.digest !== deployment.image?.digest) {
     problems.push({
       code: "release",
       message: `it is pinned to release ${release.sequence} (${release.digest.slice(0, 12)}), which this image does not carry: give its bundle as well`,
@@ -428,9 +428,10 @@ async function install(
 ): Promise<{ digest: string; sequence: number }> {
   if (bundle !== undefined) await takeBundle(ctx, bundle, who);
   const wanted =
-    release === undefined || (release.digest !== ctx.image.digest && bundle === undefined)
-      ? ctx.image.digest
+    release === undefined || (release.digest !== ctx.image?.digest && bundle === undefined)
+      ? ctx.image?.digest
       : release.digest;
+  if (!wanted) throw new Error("this image carries no release: import and apply a release");
   const target: VouchedRelease = await resolveRelease(ctx, wanted);
   const change: Change = {
     release: { digest: target.digest, pinned: release?.pinned ?? false },

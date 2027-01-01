@@ -405,7 +405,7 @@ const ADOPTIONS: Record<InstanceStatus["feeds"][number]["adoption"], string> = {
 /** The instance's status: what is committed, what each process took up, what runs. */
 export function statusLines(status: InstanceStatus): string[] {
   const { release, previous, staged, image, trust } = status;
-  const named = (known: InstanceStatus["image"]) =>
+  const named = (known: NonNullable<InstanceStatus["image"]>) =>
     `${known.sequence} (${known.digest.slice(0, 12)}, ${known.publisher ?? "from an image"})`;
   return [
     `${status.instance}, revision ${status.revision}`,
@@ -413,7 +413,7 @@ export function statusLines(status: InstanceStatus): string[] {
     ...line("unreadable", status.unreadable),
     ...line("previous", previous && named(previous)),
     ...line("staged", staged && named(staged)),
-    ...line("this image", named(image)),
+    ...line("this image", image && named(image)),
     ...line(
       "trust",
       trust && `${trust.current ? "current" : "outdated"} (until ${trust.currentUntil})`,

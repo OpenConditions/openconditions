@@ -13,8 +13,13 @@ import {
   type Withdrawal,
 } from "@openconditions/importer-contract";
 import { type Bundle, encodeBundle, readBundleFile } from "../src/releases/bundle.js";
-import { assertMatrix } from "../src/releases/host.js";
-import { assertContent, directoryRelease, type Release } from "../src/releases/release.js";
+import {
+  assertContent,
+  RELEASE_SUPPORT,
+  type Release,
+  readDirectory,
+} from "../src/releases/content.js";
+import { assertMatrix, HOST_PAIR } from "../src/releases/host.js";
 import { decisionExpiry, verifyTrust } from "../src/releases/trust.js";
 import { assertStands, readRecord, recordOf } from "./published-record.js";
 import { checkRetirements, previousIdentities } from "./retirements.js";
@@ -98,7 +103,8 @@ function signingKey(variable: string): KeyObject {
 const publicKey = async (path: string) => createPublicKey(await readFile(path));
 
 /** Throws unless a release's every part is in the directory as its manifest names it. */
-async function whole(release: Release): Promise<Release> {
+async function whole(directory: string): Promise<Release> {
+  const release = await readDirectory(directory, { ...RELEASE_SUPPORT, pair: HOST_PAIR });
   assertMatrix(release.manifest);
   for (const { path } of releaseContents(release.manifest)) await release.read(path);
   return release;
@@ -153,7 +159,7 @@ async function verify(path: string, roots: string, directory: string | undefined
     `withdraws ${decision.withdrawn.length} digest(s)`,
   ];
   if (directory === undefined) return lines;
-  const release = await whole(await directoryRelease(directory));
+  const release = await whole(directory);
   const { sequence } = release.manifest;
   const listed = decision.releases.get(sequence);
   if (listed?.digest !== release.digest) {
@@ -242,13 +248,13 @@ async function run(): Promise<string[]> {
       ];
     }
     case "describe": {
-      const release = await whole(await directoryRelease(need(subject, "the directory")));
+      const release = await whole(need(subject, "the directory"));
       const { previous } = await standing();
       checkRetirements(previousIdentities(previous), release.manifest);
       return describe(release, previous && manifestOf(previous));
     }
     case "sign": {
-      const release = await whole(await directoryRelease(need(subject, "the directory")));
+      const release = await whole(need(subject, "the directory"));
       const { previous, recorded } = await standing();
       return write(
         await publish({

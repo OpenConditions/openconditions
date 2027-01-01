@@ -436,8 +436,8 @@ describe("raw files that may be kept no longer", () => {
     const binary = Buffer.from([0xff, 0x00, 0x22]);
     const put = (source: string, data: Buffer, documents: string | null) => sql`
       INSERT INTO conditions.importer_checkpoint
-        (source_id, scope, version, revision, as_of, coverage, importer, data, documents)
-      VALUES (${source}, 'source', 1, 7, now(), '{}', 'reader', ${data}, ${documents})`;
+        (source_id, scope, slot, version, revision, as_of, coverage, importer, data, documents)
+      VALUES (${source}, 'source', 'hazards/jma-xml', 1, 7, now(), '{}', 'reader', ${data}, ${documents})`;
     await put(FEED, Buffer.from(JSON.stringify(state)), "xml");
     await put(OTHER, Buffer.from(JSON.stringify(state)), "xml");
     await put(`${FEED}-binary`, binary, null);

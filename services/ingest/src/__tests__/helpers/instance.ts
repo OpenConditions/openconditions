@@ -172,7 +172,7 @@ export async function testInstance(
       path: "/nowhere",
     }),
   });
-  const ctx: InstanceContext = {
+  const ctx: InstanceContext & { image: ReturnType<typeof testRelease> } = {
     sql: db.sql,
     instanceId: INSTANCE,
     secretsKey: SecretsKey.parse(TEST_SECRETS_KEY),

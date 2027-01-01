@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
 import { TEST_SECRETS_KEY } from "@openconditions/test-database";
@@ -79,6 +80,73 @@ async function started(...feeds: string[]) {
   expect(code).toBe(0);
   return primary;
 }
+
+it("runs the installed release on cold primary, worker and raw CLI without image readers, then without the manifest", async () => {
+  const ndw = "nl-ndw-events";
+  live.provider.serve(
+    "actueel_beeld.xml.gz",
+    fixture("roads/src/__tests__/fixtures/ndw/actueel_beeld.xml"),
+  );
+  const first = await started();
+  const stop = async (host: ReturnType<typeof live.launch>) => {
+    host.child.kill("SIGTERM");
+    await host.exited;
+  };
+  await stop(first);
+  const change = await live.change("--approve", ndw, "--approve", FUEL, "--role", `${FUEL}=heavy`);
+  expect(change.code).toBe(0);
+  const root = resolve(import.meta.dirname, "../..");
+  const dist = await mkdtemp(join(root, "node_modules/.oc-no-defaults-"));
+  try {
+    await cp(join(root, "dist"), dist, {
+      recursive: true,
+      filter: (path) => basename(path) !== "importers" && !path.endsWith(".map"),
+    });
+    await writeFile(join(dist, "package.json"), '{"type":"module"}');
+    for (const stage of ["manifest", "bare"]) {
+      if (stage === "bare") await rm(join(dist, "release.json"));
+      const prior = await finished(FUEL);
+      const worker = live.launch(
+        "heavy",
+        { OPENCONDITIONS_STATE_DIR: join(live.directory, stage, "heavy") },
+        dist,
+      );
+      await worker.ready();
+      const primary = live.launch(
+        "primary",
+        { OPENCONDITIONS_STATE_DIR: join(live.directory, stage, "primary") },
+        dist,
+      );
+      await primary.ready();
+      await expect.poll(() => finished(FUEL), within(20_000)).toBeGreaterThan(prior);
+      expect((await attempts(FUEL)).at(-1)?.role).toBe("heavy");
+      await expect
+        .poll(
+          async () => (await attempts(ndw)).some((poll) => poll.outcome === "changed"),
+          within(20_000),
+        )
+        .toBe(true);
+      const current = await status();
+      expect(current.release.digest).toBe(quick.digest);
+      expect(current.roles).toHaveLength(2);
+      for (const role of current.roles)
+        expect(role).toMatchObject({ live: true, current: true, problems: {} });
+      await stop(primary);
+      await stop(worker);
+      const replay = await live.raw(dist, "replay", ndw, "--from", "2000-01-01T00:00:00Z");
+      expect(replay.code, replay.err).toBe(0);
+      expect(replay.out).toMatch(/[1-9]\d* same, 0 changed, 0 new, 0 gone/);
+    }
+    const reader = quick.manifest.artifacts.find((a) => a.family === "roads/datex2")!;
+    await live.db
+      .sql`UPDATE conditions.release_content SET data = ${Buffer.from("broken")} WHERE digest = ${reader.digest}`;
+    const refused = await live.raw(dist, "replay", ndw, "--from", "2000-01-01T00:00:00Z");
+    expect(refused.out, refused.err).toContain("unavailable (reader refused");
+    expect(refused.out).not.toContain("same,");
+  } finally {
+    await rm(dist, { recursive: true, force: true });
+  }
+}, 150_000);
 
 it("replaces one importer while it runs: an unrelated poll finishes, and no base is fetched again", async () => {
   const { provider, publisher } = live;

@@ -192,7 +192,17 @@ describe("a built importer", { timeout: 60_000 }, () => {
         const live = await run.status(index);
         expect(given(live.output)).toEqual(status.gives);
         expect(live.output.features).toEqual([]);
-        await expectNothing(run.status(index, refused(status.payloads)));
+        if (key === "charging/irve") {
+          // A successful empty status list can end every live reading after confirmation.
+          for (const body of [
+            SIGN_IN,
+            Buffer.from("Unavailable, try again later"),
+            Buffer.from("station;bogus\nxxx;bbb\n"),
+          ])
+            await expect(run.status(index, { status: body })).rejects.toThrow();
+          const header = Buffer.from("id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage\n");
+          expect((await run.status(index, { status: header })).output.observations).toEqual([]);
+        } else await expectNothing(run.status(index, refused(status.payloads)));
       }
       for (const [role, { decoder }] of Object.entries(full.tables ?? {})) {
         const garbage = readTable(runner, run.feed, full.at, role, { decoder, document: SIGN_IN });

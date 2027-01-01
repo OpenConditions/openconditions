@@ -6,11 +6,11 @@ import type postgres from "postgres";
 import type { RoleOwner } from "../authority/lease.js";
 import { type ProcessHolder, readProcessHolders } from "../authority/lease.js";
 import { shareRole } from "../authority/lock-order.js";
-import { artifactFor, releaseArtifacts } from "../importers/artifacts.js";
+import { artifactFor, type InstalledArtifact, releaseArtifacts } from "../importers/artifacts.js";
 import { auxiliaryMismatch, slotMismatch } from "../importers/registry.js";
 import type { ImporterRunner } from "../importers/runner.js";
+import { wrongSlot } from "../pipeline/checkpoint.js";
 import type { Release } from "../releases/release.js";
-
 import { readKeptStates } from "./basis.js";
 import { type Prepared, roleFeeds } from "./preview.js";
 
@@ -19,6 +19,17 @@ type Sql = postgres.Sql | postgres.TransactionSql;
 /** How long processes at work have to try a release: several renewals and the starts of its readers. */
 const ANSWER_MS = 60_000;
 const POLL_MS = 500;
+
+/** Holds what the reader serves to what the manifest says. */
+export async function probeReader(
+  runner: ImporterRunner,
+  artifact: InstalledArtifact,
+): Promise<void> {
+  const { served, auxiliary } = await runner.probe(artifact);
+  const says = JSON.stringify([served, auxiliary]);
+  if (says !== JSON.stringify([artifact.slots, artifact.auxiliary ?? []]))
+    throw new Error("serves something else than its release says");
+}
 
 /**
  * Starts each family's reader of a release once, and holds what it serves to
@@ -32,12 +43,7 @@ export async function tryRelease(
   const runner = importers.with(releaseArtifacts(release));
   for (const family of families) {
     try {
-      const artifact = await runner.artifact(family);
-      const { served, auxiliary } = await runner.probe(artifact);
-      const says = JSON.stringify([served, auxiliary]);
-      if (says !== JSON.stringify([artifact.slots, artifact.auxiliary ?? []])) {
-        return `${family} serves something else than its release says`;
-      }
+      await probeReader(runner, await runner.artifact(family));
     } catch (err) {
       return `${family}: ${(err as Error).message}`;
     }
@@ -83,6 +89,7 @@ export async function checkRole(
     const artifact = artifactFor(manifest.artifacts, reader.family);
     const state = artifact.slots.find((s) => s.slot === slot)?.state;
     const held = kept.find((s) => s.sourceId === id);
+    if (held && state && held.slot !== slot) return wrongSlot(id, held.slot, slot);
     if (held && state && !state.reads.includes(held.version))
       return `${id} keeps a state of version ${held.version} which this reader cannot use`;
   }

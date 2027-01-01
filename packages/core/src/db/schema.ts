@@ -1280,14 +1280,15 @@ export const observationRevision = conditionsSchema.table(
 /**
  * What the reader of a source remembers between polls: one current state per
  * source and scope, replaced only by the publication it belongs to and never by
- * an older one. The bytes are the reader's own, in the representation `version`
- * names; a reader that does not know that version is refused.
+ * an older one. The bytes are the reader's own, in the representation its slot
+ * and version name. Only a reader of that representation can continue it.
  */
 export const importerCheckpoint = conditionsSchema.table(
   "importer_checkpoint",
   {
     sourceId: text("source_id").notNull(),
     scope: text("scope").notNull(),
+    slot: text("slot").notNull(),
     version: integer("version").notNull(),
     /** Counts the publications that replaced it; a proposal names the one it was made from. */
     revision: bigint("revision", { mode: "number" }).notNull(),

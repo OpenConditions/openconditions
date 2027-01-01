@@ -1,6 +1,6 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { directoryRelease, type Release } from "../releases/release.js";
+import { directoryRelease, RELEASE_MANIFEST, type Release } from "../releases/release.js";
 import { type ArtifactSource, releaseArtifacts } from "./artifacts.js";
 import { createImporterRunner, type ImporterRunner } from "./runner.js";
 
@@ -24,6 +24,22 @@ export function imageRelease(): Promise<Release> {
     return directoryRelease(await checkoutRelease());
   })();
   return image;
+}
+
+/** A packaged host can run an installed release alone. A malformed manifest still fails startup. */
+export async function bundledRelease(): Promise<Release | undefined> {
+  try {
+    return await imageRelease();
+  } catch (error) {
+    const { code, path } = error as NodeJS.ErrnoException;
+    if (
+      !CHECKOUT &&
+      code === "ENOENT" &&
+      path === join(dirname(fileURLToPath(import.meta.url)), RELEASE_MANIFEST)
+    )
+      return undefined;
+    throw error;
+  }
 }
 
 let installed: ArtifactSource | undefined;

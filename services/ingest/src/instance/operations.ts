@@ -460,7 +460,7 @@ export class InstanceOperations {
       const { revision } = await lockInstanceRevision(tx);
       const [state] = await tx<{ release: string | null }[]>`
         SELECT release FROM conditions.instance_state`;
-      const resealed = state?.release === image.digest;
+      const resealed = image !== undefined && state?.release === image.digest;
       if (resealed) await storeRelease(tx, secretsKey, image, { origin: "image" }, false);
       const advanced = await advanceInstanceRevision(tx);
       return recordDecision(tx, {

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { type CatalogFeed, createFetchState } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import {
   ensureObservationPartitions,
@@ -351,3 +351,78 @@ test("a first poll without the tariffs stores no reference to one it has not rea
   await poll("2026-12-28T10:00:00Z", undefined, { src: ocpi, main: locations({ a: ["old"] }) });
   expect(await namedBy()).toEqual({ a: [] });
 });
+
+test("invalid status responses never establish a shrink or renew the IRVE publication", async () => {
+  const src = { ...base, disabled: undefined };
+  const roles = createRoleState();
+  const fetchState = createFetchState();
+  const start = Date.parse("2026-12-28T10:00:00Z");
+  await syncSources(db.sql, [src]);
+  await ensureObservationPartitions(db.sql, {
+    now: new Date(start),
+    classes: retentionClasses(productionRegistry()),
+  });
+  const header = "id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage";
+  const record = "FRBFCEVDIUF1,en_service,libre,2026-12-28T09:00:00Z";
+  const good = [header, record, record.replace("UF1", "UF2")].join("\n");
+  let tick = 0;
+  let staticReads = 0;
+  const run = (status: string) => {
+    const at = new Date(start + tick++ * 600_000).toISOString();
+    return runSource(src, {
+      sql: db.sql,
+      roles,
+      fetchState,
+      now: () => at,
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      fetch: async (input) => {
+        if (String(input) === src.endpoints["main"]!.url) {
+          staticReads++;
+          return new Response(STATIC);
+        }
+        if (String(input) === src.endpoints["status"]!.url)
+          return new Response(status, { headers: { etag: `"${tick}"` } });
+        return new Response(PRICES);
+      },
+    });
+  };
+  const live = async () => db.sql`
+    SELECT value_text FROM conditions.observation_latest
+    WHERE source_id = ${src.id} AND NOT (reading ? 'validUntil')`;
+  const publication = async () => db.sql`
+    SELECT last_success_at, freshness_deadline, last_publication_at, publication_revision,
+           accepted_attempt_id FROM conditions.source_status WHERE source = ${src.id}`;
+  expect((await run(good)).error).toBeUndefined();
+  expect(await live()).toHaveLength(2);
+  expect(roles.statusIndexWhole).toBe(true);
+  const before = await publication();
+  const validators = new Map(fetchState.conditional);
+  expect([...validators.values()].map(({ etag }) => etag)).toContain('"1"');
+  for (const body of [
+    "<!doctype html><html><body>Please sign in</body></html>",
+    "Unavailable, try again later",
+    "station;bogus\nxxx;bbb\n",
+    [header, record.replace("UF1", "UNKNOWN")].join("\n"),
+  ]) {
+    for (let i = 0; i < 3; i++) {
+      expect((await run(body)).error).toBeDefined();
+      expect(
+        await db.sql`SELECT 1 FROM conditions.source_shrink WHERE source_id = ${src.id}`,
+      ).toHaveLength(0);
+      expect(await publication()).toEqual(before);
+      expect(fetchState.conditional).toEqual(validators);
+      expect(await live()).toHaveLength(2);
+    }
+  }
+  expect(
+    (await run(good.replace("libre", "occupe").replace("09:00", "11:00"))).error,
+  ).toBeUndefined();
+  expect(await live()).toContainEqual({ value_text: "occupied" });
+  for (let i = 0; i < 2; i++) {
+    expect((await run(header)).withheld).toBe(2);
+    expect(await live()).toHaveLength(2);
+  }
+  expect((await run(header)).error).toBeUndefined();
+  expect(await live()).toHaveLength(0);
+  expect(staticReads).toBe(1);
+}, 60_000);

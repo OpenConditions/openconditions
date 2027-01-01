@@ -13,6 +13,19 @@ import { verifyTrust } from "../releases/trust.js";
 import { memoryRelease, servedBy } from "./helpers/releases.js";
 
 const SERVICE = fileURLToPath(new URL("../../", import.meta.url));
+// Only the model and the contract are built in a checkout with signing keys.
+// Enforce that boundary even when these tests run after a full workspace build.
+const publicationImports = `data:text/javascript,${encodeURIComponent(`
+  import { registerHooks } from "node:module";
+  registerHooks({
+    resolve(name, context, next) {
+      if (name.startsWith("@openconditions/") &&
+          !["@openconditions/model", "@openconditions/importer-contract"].includes(name))
+        throw new Error("unbuilt workspace in publication: " + name);
+      return next(name, context);
+    }
+  });
+`)}`;
 const pem = (key: KeyObject) =>
   key.export({ type: key.type === "public" ? "spki" : "pkcs8", format: "pem" }).toString();
 
@@ -29,7 +42,7 @@ describe("publishing an importer release", () => {
   const run = (args: string[], env: Record<string, string> = {}) => {
     const { status, stdout, stderr } = spawnSync(
       process.execPath,
-      ["--import", "tsx", "tools/publish-release.ts", ...args],
+      ["--import", "tsx", "--import", publicationImports, "tools/publish-release.ts", ...args],
       { cwd: SERVICE, encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", ...env } },
     );
     return { status, stdout, stderr };
@@ -109,6 +122,8 @@ describe("publishing an importer release", () => {
       IMPORTER_TIMESTAMP_KEY: signing().IMPORTER_TIMESTAMP_KEY,
     });
     expect([...(await decision("renewed")).releases.keys()]).toEqual([1]);
+    ok(["offline", at("renewed"), "--archive", at("one"), "--out", at("transfer"), ...roots()]);
+    expect((await decision("transfer")).releases.get(1)?.digest).toBe(first.digest);
 
     // A new release key signs on from what the one before it signed, if told to.
     ceremony(2, "next-release");

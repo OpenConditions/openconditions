@@ -98,7 +98,7 @@ export function createPreflightResponder(ctx: InstanceContext): (owner: RoleOwne
   let busy = false;
   const respond = async (owner: RoleOwner) => {
     for (const { id, release, ...checks } of await openPreflights(ctx.sql, owner)) {
-      const problem = await resolveRelease(ctx, release)
+      const problem = await resolveRelease(ctx, release, "stored")
         .then(
           async (found) =>
             (await checkRole(ctx.sql, found, checks)) ??

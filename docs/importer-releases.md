@@ -5,7 +5,7 @@ description: Install a newer importer release without replacing the service, car
 
 # Update importers
 
-Importers read what publishers send and turn it into records. Together with the feed catalogue they form an importer release. Every ingest image carries a complete one and installs it on first start, so a server needs no download to work. A newer release can arrive in two ways, with a new image or on its own between two versions of the service.
+Importers read what publishers send and turn it into records. Together with the feed catalogue they form an importer release. Every published ingest image carries a complete one and installs it on first start, so a server needs no download to work. A newer release can arrive in two ways, with a new image or on its own between two versions of the service.
 
 Ingest never looks for releases by itself. It contacts the release address only when you run `instance check`. The commands below use the [`instance` shell function](feeds.md#approve-feeds).
 
@@ -16,6 +16,8 @@ instance status
 ```
 
 `release` names the installed release by its number and the start of its digest, `this image` the one the image carries and `previous` the one you can go back to. Below each process you see whether it runs and took up the current state. To compare individual importer versions, run `instance status --json` and look under `release.packages`. Each family has one digest across all its platforms. An unreadable release has no package list.
+
+A custom build without bundled importers can run an installed release. The primary, worker and raw replay command read its verified importers from storage. If the build also omits the release manifest, status omits `this image` and `--release image` is unavailable. Check that `release` shows the expected digest before starting work.
 
 ## Get a release
 
@@ -66,7 +68,9 @@ Confirm that `instance status` shows the new number and that each process is `up
 instance preview --release previous --downgrade
 ```
 
-Apply the command it prints. An importer can only continue from stored state it understands. If a feed has state the older release cannot read, the preview names the feed and a way out, usually to pause that feed first or to install a release in between. Going back to a published release also needs current information on whether its publisher still offers it. Run `instance check` or import a newer bundle if the preview says that this has expired.
+Apply the command it prints. An importer can only continue from stored state it understands. If a feed has state the older release cannot read, the preview names the feed and a way out, usually to pause that feed first or to install a release in between. State versions belong to one importer format. If the format changes, keep the old format for that feed ID or use a new feed ID. Pausing a feed leaves its state in place.
+
+Going back to a published release also needs current information on whether its publisher still offers it. Run `instance check` or import a newer bundle if the preview says that this has expired.
 
 If you no longer have the release, [import the current decision](#get-a-release) first. Check that `trust.offered` in `instance status --json` still lists the exact number and digest you need. Download `openconditions-importers-<number>.bundle` from the matching `importers-<number>` tag on the [release page](https://github.com/OpenConditions/openconditions/releases). Copy and import that file the same way. Ingest can use the archived contents under the current decision even if the archive's own timestamp has expired. Check the staged digest and run `instance preview --release staged --downgrade`.
 

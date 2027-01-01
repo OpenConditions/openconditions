@@ -1,6 +1,6 @@
 {
-  "id": "8903d8f1-4d6a-488a-8465-9e4db32015df",
-  "prevId": "15eb38fe-1457-4b74-a45e-f0d03b4684bd",
+  "id": "07e60002-7b55-42fc-9979-695bb8a3de2e",
+  "prevId": "47c0095d-2d10-4505-bca4-25090e5829b2",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -8687,6 +8687,12 @@
         },
         "scope": {
           "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slot": {
+          "name": "slot",
           "type": "text",
           "primaryKey": false,
           "notNull": true

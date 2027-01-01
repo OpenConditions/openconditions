@@ -1,10 +1,16 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { switchAuthority } from "@openconditions/federation";
 import { readInstanceRevision } from "@openconditions/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Adoption } from "../authority/lease.js";
 import { SLOTS } from "../importers/registry.js";
 import { createAdoption } from "../instance/adoption.js";
+import { InstanceOperations } from "../instance/operations.js";
+import { settleInstance } from "../instance/settle.js";
 import { type RoleView, readRoleView } from "../instance/view.js";
+import { statusLines } from "../ops/instance-text.js";
+import { ExecutionCache } from "../releases/store.js";
 import {
   GEONET,
   IRVE,
@@ -17,6 +23,7 @@ import {
   tryingRunner,
   WHO,
 } from "./helpers/instance.js";
+import { servedBy } from "./helpers/releases.js";
 
 let t: TestInstance;
 afterEach(async () => {
@@ -153,6 +160,93 @@ describe("a process that follows the instance", () => {
   });
 });
 
+it.each(["same", "shared", "different", "absent"] as const)(
+  "a cold process reads only the installed artifacts with image defaults %s",
+  async (defaults) => {
+    t = await testInstance();
+    const selected =
+      defaults === "same"
+        ? t.ctx.image
+        : testRelease(2, {
+            readers: readers({
+              irve: irveReader("irve 2"),
+              ...(defaults === "different"
+                ? {
+                    minetur: {
+                      family: "fuel/registers",
+                      code: Buffer.from("fuel 2"),
+                      slots: servedBy("fuel/minetur"),
+                    },
+                  }
+                : {}),
+            }),
+          });
+    if (defaults !== "same") await t.operations.import(await t.publisher.publish(selected), WHO);
+    expect(
+      (
+        await t.apply({
+          release: { digest: selected.digest },
+          feeds: { [IRVE]: {}, [MINETUR]: { role: "heavy" } },
+        })
+      ).outcome,
+    ).toBe("committed");
+    const locate = vi.fn(async () => {
+      throw new Error("no image readers");
+    });
+    const image = defaults === "absent" ? undefined : { ...t.ctx.image, locate };
+    for (const [role, id, family] of [
+      ["primary", IRVE, "charging/irve"],
+      ["heavy", MINETUR, "fuel/registers"],
+    ] as const) {
+      const tried: string[] = [];
+      const ctx = {
+        ...t.ctx,
+        image,
+        cache: new ExecutionCache(join(t.directory, role)),
+        importers: tryingRunner(new Map(), async (artifact) => {
+          tried.push(artifact.family);
+        }),
+      };
+      if (role === "primary") await settleInstance(ctx);
+      const status = await new InstanceOperations(ctx).status();
+      expect(status.image?.digest).toBe(image?.digest);
+      expect(statusLines(status).join("\n").includes("this image")).toBe(image !== undefined);
+      expect(status.release?.digest).toBe(selected.digest);
+      const view = await readRoleView(ctx, role);
+      expect(view.report).toEqual({});
+      expect(view.plan.bulk.map((feed) => feed.id)).toEqual([id]);
+      const artifact = await view.importers.artifact(family);
+      expect(await readFile(artifact.path)).toEqual(
+        await selected.read(`importers/${artifact.file}`),
+      );
+      await readRoleView(ctx, role);
+      expect(tried).toEqual([family]);
+    }
+    expect(locate).not.toHaveBeenCalled();
+  },
+);
+
+it("does not substitute an image reader for a damaged installed copy, or stop unrelated families", async () => {
+  t = await testInstance();
+  await t.approve(IRVE, MINETUR);
+  const irve = t.ctx.image.manifest.artifacts.find((a) => a.family === "charging/irve")!;
+  await t.sql`UPDATE conditions.release_content SET data = ${Buffer.from("broken")} WHERE digest = ${irve.digest}`;
+  const view = await readRoleView(
+    { ...t.ctx, cache: new ExecutionCache(join(t.directory, "blank")) },
+    "primary",
+  );
+  expect(view.report.problems?.[IRVE]?.message).toContain("altered");
+  expect(view.plan.bulk.map((feed) => feed.id)).toEqual([MINETUR]);
+  await expect(view.importers.artifact(irve.family)).rejects.toThrow("altered");
+});
+
+it("requires a release before taking up work without defaults", async () => {
+  t = await testInstance({ settled: false });
+  await expect(readRoleView({ ...t.ctx, image: undefined }, "primary")).rejects.toThrow(
+    /no importer release/,
+  );
+});
+
 it.each(["primary", "heavy"] as const)(
   "a %s process that describes a format otherwise than the installed release does leaves its feeds out",
   async (role) => {
@@ -187,10 +281,6 @@ it("a process whose host cannot hold an importer works for no feed, and says wha
   const process = await following();
   const why = "importers need Linux 5.9 or later";
   t.ctx.importers = tryingRunner(new Map([["charging/irve", why]]));
-  // No other reader is tried: where the image's own cannot be held, none can.
-  t.ctx.image = t.placed(
-    testRelease(1, { readers: readers({ irve: irveReader("never tried either") }) }),
-  );
   await t.operations.pause([MINETUR], WHO);
   await process.renewed();
   expect(process.view().plan.bulk).toEqual([]);

@@ -208,8 +208,8 @@ describe("a purge of raw files", () => {
 
   it("retries a locked checkpoint after a lift and leaves a replacement revision intact", async () => {
     await sql`INSERT INTO conditions.importer_checkpoint
-      (source_id, scope, version, revision, as_of, coverage, importer, data, documents)
-      SELECT ${SOURCE}, scope, 1, 7, now(), '{}', 'reader', convert_to('{"doc":"old","ended":true}', 'UTF8'), 'doc'
+      (source_id, scope, slot, version, revision, as_of, coverage, importer, data, documents)
+      SELECT ${SOURCE}, scope, 'hazards/jma-xml', 1, 7, now(), '{}', 'reader', convert_to('{"doc":"old","ended":true}', 'UTF8'), 'doc'
         FROM unnest(ARRAY['locked', 'replaced']) AS scope`;
     await sql.begin(async (held) => {
       await held`SELECT 1 FROM conditions.importer_checkpoint FOR UPDATE`;

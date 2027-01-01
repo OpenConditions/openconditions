@@ -758,6 +758,7 @@ interface StoredJma {
 async function jmaState(id: string): Promise<StoredJma> {
   const held = await readCheckpoint(sql, id);
   if (held === undefined) throw new Error(`${id} keeps no state`);
+  expect(held.slot).toBe("hazards/jma-xml");
   return { ...JSON.parse(Buffer.from(held.data).toString("utf8")), ...held.coverage };
 }
 
