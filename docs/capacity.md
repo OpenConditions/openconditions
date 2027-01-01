@@ -93,6 +93,26 @@ Some costs nobody can tell in advance. The preview lists them under `To accept, 
 
 Start with fewer feeds or outputs and look at the costs after a day. If you accept the risk, add `--accept-uncertain-cost`, which the printed command already contains. If the list changes before you apply, run the preview again and check the new risks. The decision records what you accepted. Other unknown costs stay a warning.
 
+## Choose how much to read from a peer
+
+Every reading carries the time it was measured. In a dense source, such as the speeds of a national road network, almost every reading is therefore new with every poll, and a [federation peer](federation-onboarding.md#select-a-source) receives all of its selection again. Situations, sites and offers that stay the same aren't sent again.
+
+| Readings in the selection | Sent for each poll | Work at the publisher | Work at the subscriber |
+| ------------------------- | ------------------ | --------------------- | ---------------------- |
+| 1,000                     | 1.1 MB             | 0.2 s                 | 0.2 s                  |
+| 8,000                     | 9.2 MB             | 1.0 to 1.2 s          | 2.4 to 2.8 s           |
+| 65,000                    | 74 MB              | 8 to 14 s             | about 20 s, estimated  |
+
+These times come from a laptop that ran both databases. A server with a slow disk takes longer. If nothing changed, looking through 65,000 readings takes the publisher less than a second and sends about 11 kB.
+
+**Select at most 5,000 readings of a source that is polled every minute.** That is about 6 MB a minute and 8 GB a day, for each peer that reads it. At five minutes between polls, 25,000 readings are the same load.
+
+1. Set `properties` to what you use, such as `["traffic.speed"]`, and `area` to the region your users travel in.
+2. After the first read, run `node dist/admin.js received` in the federation container. It shows how many records the selection holds.
+3. If there are more, choose a smaller area. Several selections that share the same region between them cost as much as one.
+
+A whole national speed source that is polled every minute isn't suited to federation. If its terms allow it, collect it yourself. The publisher can protect itself with the [`peer-egress` limit](#declare-limits) or offer [only an area](federation-onboarding.md#select-a-source).
+
 ## Qualify a high-volume feed
 
 Declare a database limit before the first poll. Preview the feed with the outputs you want and check its terms and working space. For example, from a checkout you can preview the following selection without contacting its publisher.
