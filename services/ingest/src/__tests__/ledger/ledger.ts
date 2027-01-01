@@ -486,7 +486,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "fr-prixcarburants-fuel",
-      at: "2026-10-04T01:20:00Z",
+      at: "2026-10-17T12:15:00Z",
       payloads: { main: "fuel/prix-carburants.json" },
       gives: { features: 5, observations: 47 },
     },
@@ -525,7 +525,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "at-5-salzburg-parking",
-      at: "2026-10-05T03:12:00Z",
+      at: "2026-10-05T03:13:00Z",
       payloads: { main: "parking/salzburg.geojson" },
       gives: { features: 5, observations: 6 },
     },
@@ -553,7 +553,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "de-bw-mobidata-parking",
-      at: "2026-10-05T03:12:00Z",
+      at: "2026-10-17T12:12:00Z",
       payloads: {
         main: "parking/parkapi-v3-sites.json",
         sources: "parking/parkapi-v3-sources.json",
@@ -566,7 +566,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "nl-ndw-truck-parking",
-      at: "2026-10-05T03:12:00Z",
+      at: "2026-10-05T03:33:00Z",
       payloads: { sites: "parking/ndw-truck-table.xml", status: "parking/ndw-truck-status.xml" },
       gives: { features: 2, observations: 10, offers: 1 },
     },
@@ -585,7 +585,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     delivery: "cells",
     full: {
       feed: "osm-parking",
-      at: "2026-10-05T03:12:00Z",
+      at: "2026-10-05T03:44:00Z",
       payloads: { main: "parking/overpass-parking.json" },
       gives: { features: 6 },
     },
@@ -684,7 +684,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "au-vic-deeca-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-10-06T02:15:00Z",
       payloads: { main: "charging/au-vic.geojson" },
       gives: { features: 5 },
     },
@@ -755,7 +755,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "pt-mobie-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-12-30T14:56:00Z",
       payloads: { main: "datex2/pt-mobie-table.xml", status: "datex2/pt-mobie-status.xml" },
       gives: { features: 5, observations: 13 },
     },
@@ -765,7 +765,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "fi-digitraffic-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-10-06T00:10:00Z",
       payloads: {
         main: "ocpi/digitraffic-locations.json",
         status: "ocpi/digitraffic-statuses.json",
@@ -779,7 +779,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "ie-tii-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-12-28T10:42:00Z",
       payloads: {
         main: "charging/tii-dxp-static.json",
         status: "charging/tii-dxp-dynamic.json",
@@ -793,7 +793,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "ch-bfe-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-12-29T10:40:00Z",
       payloads: {
         main: "charging/ch-bfe-locations.json",
         status: "charging/ch-bfe-status.json",
@@ -807,18 +807,18 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "gr-myfah-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-12-30T13:21:00Z",
       payloads: { main: "charging/gr-myfah-static.json", status: "charging/gr-myfah-dynamic.json" },
-      gives: { features: 7, observations: 13, offers: 10 },
+      gives: { features: 7, observations: 11, offers: 9 },
     },
-    status: { payloads: { status: "charging/gr-myfah-dynamic.json" }, gives: { observations: 13 } },
+    status: { payloads: { status: "charging/gr-myfah-dynamic.json" }, gives: { observations: 11 } },
   },
   "charging/overpass": {
     kind: "features",
     delivery: "cells",
     full: {
       feed: "osm-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-10-06T02:47:00Z",
       payloads: { main: "charging/overpass-charging.json" },
       gives: { features: 12 },
     },
@@ -837,7 +837,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "dk-geofa-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-11-08T16:00:00Z",
       payloads: { main: "charging/geofa/agreeing-versions.json" },
       gives: { features: 5 },
     },
@@ -846,7 +846,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "fr-irve-charging",
-      at: "2026-10-06T02:45:56Z",
+      at: "2026-10-06T05:40:00Z",
       payloads: {
         main: "charging/irve-static.csv",
         status: "charging/irve-dynamic.csv",
@@ -919,7 +919,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "cy-cynap-charging",
-      at: "2026-10-05T12:00:00Z",
+      at: "2026-10-06T04:08:00Z",
       payloads: { main: "charging/cynap.xml" },
       gives: { features: 6 },
     },
@@ -965,7 +965,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "tw-tdx-charging",
-      at: "2026-10-05T23:06:00Z",
+      at: "2026-10-06T04:15:00Z",
       payloads: {
         sites: "charging/tdx-station.json",
         tariffs: "charging/tdx-rate.json",
@@ -1039,7 +1039,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "features",
     full: {
       feed: "fi-digitraffic-cameras",
-      at: "2026-10-08T07:00:00Z",
+      at: "2026-10-08T07:17:00Z",
       payloads: {
         sites: "cameras/fi-digitraffic-stations.json",
         details: [
@@ -1259,7 +1259,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "measurements",
     full: {
       feed: "eumetsat-slstr-fires",
-      at: "2026-10-09T01:15:00Z",
+      at: "2026-10-16T21:00:00Z",
       payloads: {
         granules: "hazards/slstr-frp-granules.json",
         fires: "hazards/slstr-frp-s3b-night.csv",
@@ -1473,12 +1473,12 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "measurements",
     full: {
       feed: "fi-digitraffic-maintenance",
-      at: "2026-09-19T15:56:01.014Z",
+      at: "2026-10-15T07:04:51Z",
       payloads: {
-        main: "vehicles/fi-digitraffic-maintenance-latest.json",
+        main: "vehicles/fi-digitraffic-maintenance-latest-paired.json",
         routes: "vehicles/fi-digitraffic-maintenance-routes.json",
       },
-      gives: { observations: 11 },
+      gives: { observations: 5 },
     },
     // The trails behind the positions.
     passes: { routes: ["beside"] },
