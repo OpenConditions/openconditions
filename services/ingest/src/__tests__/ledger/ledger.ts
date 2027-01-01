@@ -1499,3 +1499,14 @@ export const AUXILIARY_LEDGER: Readonly<Record<string, AuxiliaryEntry>> = {
     gives: 1,
   },
 };
+
+/** Decoders a slot has beside the one its ledger call reads its table with. */
+export const OTHER_DECODERS: Readonly<Record<string, { feed: string; document: Buffer }>> = {
+  "roads/datex2-measured france-comptage-csv": {
+    feed: "fr-dir-flow",
+    // Lambert 93 metres near Paris; the last five columns hold the line's ends and a code.
+    document: Buffer.from(
+      "code_pme;x_deb;y_deb;x_fin;y_fin;code\nMXX1.a1;652000;6862000;652100;6862100;1\n",
+    ),
+  },
+};

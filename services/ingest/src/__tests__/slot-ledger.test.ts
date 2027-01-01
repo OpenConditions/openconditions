@@ -8,7 +8,7 @@ import { runAuxiliary } from "../importers/auxiliary.js";
 import { confine } from "../importers/confine.js";
 import type { DecodeResult } from "../importers/decode.js";
 import { listGeneration } from "../importers/generation.js";
-import { AUXILIARY, SLOTS, slotMismatch } from "../importers/registry.js";
+import { AUXILIARY, SLOTS } from "../importers/registry.js";
 import { createImporterRunner } from "../importers/runner.js";
 import { tryRelease } from "../instance/preflight.js";
 import { stampAttribution } from "../pipeline/publish.js";
@@ -23,9 +23,13 @@ import {
   plannedRun,
   readTable,
 } from "./helpers/ledger-run.js";
-import { checkCatalogue, qualificationRelease } from "./helpers/qualify.js";
+import {
+  checkCatalogue,
+  qualificationLedger,
+  qualificationRelease,
+  releaseInventory,
+} from "./helpers/qualify.js";
 import type { Call, SlotEntry } from "./ledger/entry.js";
-import { AUXILIARY_LEDGER, SLOT_LEDGER } from "./ledger/ledger.js";
 
 /**
  * Nothing a source answers with is read outside a built importer, and nothing a
@@ -37,7 +41,15 @@ import { AUXILIARY_LEDGER, SLOT_LEDGER } from "./ledger/ledger.js";
 
 const release = await qualificationRelease(process.env);
 const catalog = release ? await checkCatalogue(release) : REPO_CATALOG;
-const feeds = ledgerFeeds(catalog);
+const { SLOT_LEDGER, AUXILIARY_LEDGER, OTHER_DECODERS } = await qualificationLedger(
+  release,
+  process.env,
+);
+const { slots, auxiliary } = release
+  ? releaseInventory(release.manifest, SLOT_LEDGER, AUXILIARY_LEDGER)
+  : { slots: SLOTS, auxiliary: AUXILIARY };
+const checkout = !process.env["OPENCONDITIONS_QUALIFY_FIXTURES"];
+const feeds = ledgerFeeds(catalog, slots);
 const feedOf = (key: string, feed: Call["feed"]) => ledgerFeed(key, feed, feeds);
 const runner = release
   ? createImporterRunner({ artifacts: releaseArtifacts(release) })
@@ -47,11 +59,6 @@ if (release)
   beforeAll(async () => {
     if (!(await confine())) throw new Error("release qualification requires the Linux launcher");
     const { manifest } = release;
-    const slots = new Set(manifest.artifacts.flatMap((a) => a.slots.map((s) => s.slot)));
-    const auxiliary = new Set(manifest.artifacts.flatMap((a) => a.auxiliary ?? []));
-    expect([...slots].sort()).toEqual(Object.keys(SLOT_LEDGER).sort());
-    expect([...auxiliary].sort()).toEqual(Object.keys(AUXILIARY_LEDGER).sort());
-    for (const key of slots) expect(slotMismatch(manifest, key), key).toBeUndefined();
     const families = [...new Set(manifest.artifacts.map((a) => a.family))];
     expect(await tryRelease(runner, release, families)).toBeUndefined();
   }, 180000);
@@ -87,7 +94,8 @@ function expectPublishable(key: string, entry: SlotEntry, output: DecodedRecords
 
 describe("the ledger", () => {
   it("has every slot of the registry and no other", () => {
-    expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...SLOTS.keys()].sort());
+    if (checkout) expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...SLOTS.keys()].sort());
+    else expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...slots.keys()].sort());
   });
 
   it("uses a feed of the named slot for each fixture", () => {
@@ -99,7 +107,7 @@ describe("the ledger", () => {
   });
 
   it("says of each slot what its descriptor says", () => {
-    const declared = [...SLOTS].map(([key, slot]) => [
+    const declared = [...slots].map(([key, slot]) => [
       key,
       {
         kind: slot.kind,
@@ -125,20 +133,20 @@ describe("the ledger", () => {
   it("runs every slot, by a payload or by its reader's plan", () => {
     const idle = entries.filter(([, entry]) => !entry.full && !entry.planned);
     expect(idle.map(([key]) => key)).toEqual([]);
-    const plans = [...SLOTS].filter(([, slot]) => slot.acquisition !== undefined);
+    const plans = [...slots].filter(([, slot]) => slot.acquisition !== undefined);
     const planned = entries.filter(([, entry]) => entry.planned || entry.delivery === "generation");
     expect(planned.map(([key]) => key).sort()).toEqual(plans.map(([key]) => key).sort());
   });
 
-  it("knows the six slots no approved feed uses", () => {
+  it("knows the slots no approved feed uses", () => {
     const used = new Set(catalog.feeds.map(({ domain, format }) => `${domain}/${format}`));
     const unused = entries.filter(([, entry]) => entry.candidate === false).map(([key]) => key);
-    expect(unused.sort()).toEqual([...SLOTS.keys()].filter((key) => !used.has(key)).sort());
-    expect(unused).toHaveLength(6);
+    expect(unused.sort()).toEqual([...slots.keys()].filter((key) => !used.has(key)).sort());
+    if (checkout) expect(unused).toHaveLength(6);
   });
 
   it("has every reference decoder, auxiliary operation and catalogue resolver", () => {
-    const decoders = [...SLOTS].flatMap(([key, slot]) =>
+    const decoders = [...slots].flatMap(([key, slot]) =>
       decodersOf(slot).map((d) => `${key} ${d}`),
     );
     const entered = callable.flatMap(([key, { full }]) => [
@@ -146,8 +154,10 @@ describe("the ledger", () => {
       ...Object.keys(OTHER_DECODERS).filter((name) => name.startsWith(`${key} `)),
     ]);
     expect(entered.sort()).toEqual(decoders.sort());
-    expect(entered).toHaveLength(9);
-    expect(Object.keys(AUXILIARY_LEDGER).sort()).toEqual([...AUXILIARY.values()].sort());
+    if (checkout) expect(entered).toHaveLength(9);
+    expect(Object.keys(AUXILIARY_LEDGER).sort()).toEqual(
+      [...(checkout ? AUXILIARY : auxiliary).values()].sort(),
+    );
     const resolvers = INGEST_DOMAINS.flatMap(({ resolvers = [] }) => resolvers.map(({ id }) => id));
     expect(
       Object.values(AUXILIARY_LEDGER)
@@ -156,17 +166,6 @@ describe("the ledger", () => {
     ).toEqual(resolvers.sort());
   });
 });
-
-/** Decoders a slot has beside the one its ledger call reads its table with. */
-const OTHER_DECODERS: Readonly<Record<string, { feed: string; document: Buffer }>> = {
-  "roads/datex2-measured france-comptage-csv": {
-    feed: "fr-dir-flow",
-    // Lambert 93 metres near Paris; the last five columns hold the line's ends and a code.
-    document: Buffer.from(
-      "code_pme;x_deb;y_deb;x_fin;y_fin;code\nMXX1.a1;652000;6862000;652100;6862100;1\n",
-    ),
-  },
-};
 
 // The first call of a family builds its artifact.
 describe("a built importer", { timeout: 60_000 }, () => {
@@ -212,7 +211,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
     });
     // A native reader's table is in a form of its own, which its own tests read.
     if (
-      SLOTS.get(key)?.target === "native" &&
+      slots.get(key)?.target === "native" &&
       (release || (await measuredNative()) !== undefined)
     ) {
       expect(table.data.length).toBeGreaterThan(0);
@@ -221,7 +220,7 @@ describe("a built importer", { timeout: 60_000 }, () => {
     }
   });
 
-  it.each([...AUXILIARY])("$id is served, and refuses a sign-in page", async (operation, key) => {
+  it.each([...auxiliary])("$id is served, and refuses a sign-in page", async (operation, key) => {
     const { body, arguments: args = {}, gives } = AUXILIARY_LEDGER[key]!;
     const items = await runAuxiliary(runner, operation, { body: bodyOf(body), arguments: args });
     expect(items).toHaveLength(gives);
@@ -242,52 +241,60 @@ describe("a built importer", { timeout: 60_000 }, () => {
     },
   );
 
-  it("lists the files of a generation from its index, and nothing from another", async () => {
-    const { full } = SLOT_LEDGER["charging/pun"]!;
-    const feed = feedOf("charging/pun", full!.feed);
-    const [index, file] = full!.payloads["main"] as Buffer[];
-    const list = (body: Buffer) => listGeneration(runner, feed, body, full!.at);
-    const md5 = createHash("md5").update(file!).digest("hex");
-    expect(await list(index!)).toEqual([
-      {
-        url: "https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
-        size: file!.length,
-        md5,
-        stated: {
-          municipality: "092090",
+  it.runIf(slots.has("charging/pun"))(
+    "lists the files of a generation from its index, and nothing from another",
+    async () => {
+      const { full } = SLOT_LEDGER["charging/pun"]!;
+      const feed = feedOf("charging/pun", full!.feed);
+      const [index, file] = full!.payloads["main"] as Buffer[];
+      const list = (body: Buffer) => listGeneration(runner, feed, body, full!.at);
+      const md5 = createHash("md5").update(file!).digest("hex");
+      expect(await list(index!)).toEqual([
+        {
+          url: "https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
           size: file!.length,
           md5,
-          generation: "2026-11-06T07:08:53.000Z",
+          stated: {
+            municipality: "092090",
+            size: file!.length,
+            md5,
+            generation: "2026-11-06T07:08:53.000Z",
+          },
         },
-      },
-    ]);
-    await expect(list(SIGN_IN)).rejects.toThrow();
-    const listing = JSON.parse(index!.toString()) as {
-      sources: { pun: { files: { key: string; size: number; md5: string }[] } };
-    };
-    const { files } = listing.sources.pun;
-    const [entry] = files;
-    files[0] = { ...entry!, key: "pun/../../secret.json" };
-    await expect(list(Buffer.from(JSON.stringify(listing)))).rejects.toThrow();
-    // More files than one round may ask for.
-    listing.sources.pun.files = Array.from({ length: 2500 }, (_, i) => ({
-      ...entry!,
-      size: 10,
-      key: `pun/${100_000 + i}.json`,
-    }));
-    const many = await list(Buffer.from(JSON.stringify(listing)));
-    expect(new Set(many.map(({ url }) => url)).size).toBe(2500);
-    await expect(
-      listGeneration(runner, feedOf("charging/irve", "fr-irve-charging"), index!, full!.at),
-    ).rejects.toThrow(/lists no files/);
-  });
+      ]);
+      await expect(list(SIGN_IN)).rejects.toThrow();
+      const listing = JSON.parse(index!.toString()) as {
+        sources: { pun: { files: { key: string; size: number; md5: string }[] } };
+      };
+      const { files } = listing.sources.pun;
+      const [entry] = files;
+      files[0] = { ...entry!, key: "pun/../../secret.json" };
+      await expect(list(Buffer.from(JSON.stringify(listing)))).rejects.toThrow();
+      // More files than one round may ask for.
+      listing.sources.pun.files = Array.from({ length: 2500 }, (_, i) => ({
+        ...entry!,
+        size: 10,
+        key: `pun/${100_000 + i}.json`,
+      }));
+      const many = await list(Buffer.from(JSON.stringify(listing)));
+      expect(new Set(many.map(({ url }) => url)).size).toBe(2500);
+      const other = SLOT_LEDGER["charging/irve"]?.full;
+      if (other)
+        await expect(
+          listGeneration(runner, feedOf("charging/irve", other.feed), index!, full!.at),
+        ).rejects.toThrow(/lists no files/);
+    },
+  );
 
-  it("holds the mirror's account to what its slot declares", () => {
-    const { acquisition } = SLOTS.get("charging/pun")!;
-    expect(acquisition).toMatchObject({
-      requests: PUN_BUDGET.requests,
-      totalBytes: PUN_BUDGET.bytes,
-      timeoutSec: PUN_BUDGET.elapsedMs / 1000,
-    });
-  });
+  it.runIf(slots.has("charging/pun"))(
+    "holds the mirror's account to what its slot declares",
+    () => {
+      const { acquisition } = slots.get("charging/pun")!;
+      expect(acquisition).toMatchObject({
+        requests: PUN_BUDGET.requests,
+        totalBytes: PUN_BUDGET.bytes,
+        timeoutSec: PUN_BUDGET.elapsedMs / 1000,
+      });
+    },
+  );
 });

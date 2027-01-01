@@ -11,6 +11,7 @@ import {
   NO_CREDENTIALS,
   toCatalogFeed,
 } from "@openconditions/ingest-framework";
+import { bindOrdinary, slotOf } from "../../domains.js";
 import {
   type Compiled,
   type DecodeRequest,
@@ -24,7 +25,10 @@ import { endpointUrls, plainPayloads } from "../../pipeline/facts.js";
 import type { Body, Call, Gives, PlannedCall, SlotEntry } from "../ledger/entry.js";
 import { REPO_CATALOG } from "./catalog.js";
 
-const PACKAGES = join(import.meta.dirname, "../../../../../packages");
+const PACKAGES = join(
+  process.env["OPENCONDITIONS_QUALIFY_FIXTURES"] ?? join(import.meta.dirname, "../../../../.."),
+  "packages",
+);
 
 export function bodyOf(body: Body): Buffer {
   if (Buffer.isBuffer(body)) return body;
@@ -34,10 +38,11 @@ export function bodyOf(body: Body): Buffer {
   return readFileSync(path);
 }
 
-export function ledgerFeeds(catalog: Catalog) {
-  return new Map(
+export function ledgerFeeds(catalog: Catalog, slots = SLOTS) {
+  const feeds = new Map(
     [...catalog.feeds, ...catalog.disabled, ...catalog.discovered].map((feed) => [feed.id, feed]),
   );
+  return { feeds, slots };
 }
 const FEEDS = ledgerFeeds(REPO_CATALOG);
 
@@ -45,13 +50,13 @@ const FEEDS = ledgerFeeds(REPO_CATALOG);
 export function feedOf(key: string, feed: Call["feed"], feeds = FEEDS): CatalogFeed {
   const [domain, format] = key.split("/") as [string, string];
   if (typeof feed === "string") {
-    const known = feeds.get(feed);
+    const known = feeds.feeds.get(feed);
     if (known === undefined) throw new Error(`the catalogue has no feed ${feed}`);
     if (known.domain !== domain || known.format !== format)
       throw new Error(`${feed} no longer exercises ${key}`);
     return known;
   }
-  const slot = SLOTS.get(key);
+  const slot = feeds.slots.get(key);
   const definition = {
     operator: "ledger",
     product: slot?.products[0],
@@ -71,7 +76,12 @@ export function feedOf(key: string, feed: Call["feed"], feeds = FEEDS): CatalogF
     ...feed,
   } as FeedDefinition;
   const file = `feeds/${domain}/xx.jsonc`;
-  return { ...toCatalogFeed(definition, { domain, region: "xx", file, maintainers: [] }), ...feed };
+  const synthetic = {
+    ...toCatalogFeed(definition, { domain, region: "xx", file, maintainers: [] }),
+    ...feed,
+  };
+  if (slot && !SLOTS.has(key)) bindOrdinary(synthetic, slot);
+  return synthetic;
 }
 
 const EVERYWHERE = { id: "1/0/0", west: -180, south: -90, east: 180, north: 90 };
@@ -143,7 +153,7 @@ export async function ledgerRun(
     const { decoder } = table;
     tables[role] = { decoder, table: await readTable(runner, feed, at, role, table) };
   }
-  const slot = SLOTS.get(key)!;
+  const slot = slotOf(feed);
   const cells = slotFacts(slot).footprint === "cell";
   const run = (request: Omit<DecodeRequest, "reference">) =>
     decode(runner, { ...request, reference: tables });
@@ -177,7 +187,7 @@ export async function plannedRun(
   call: PlannedCall,
   feeds = FEEDS,
 ): Promise<{ asked: Record<string, number>; result: DecodeResult }> {
-  const slot = SLOTS.get(key);
+  const slot = feeds.slots.get(key);
   const feed = feedOf(key, call.feed, feeds);
   const facts = {
     fetchedAt: call.at,
