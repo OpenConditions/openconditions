@@ -69,7 +69,7 @@ if [ -n "$id" ]; then curl -fsS "$base/situations/$id"; fi
 
 ### Reuse an answer
 
-A record can be withdrawn at any moment, so no answer stays valid for a stated time. Public answers carry `Cache-Control: no-cache` and an `ETag`. You can keep the body, but ask again before each use and send the tag as `If-None-Match`. HTTP 304 without a body means that your copy still stands.
+A record can be withdrawn at any moment, so no answer stays valid for a stated time. Public answers carry `Cache-Control: no-cache` and an `ETag`. You can keep the body, but ask again before each use and send the tag as `If-None-Match`. HTTP 304 without a body means that your copy still stands. The time an answer was made, such as `generatedAt` or a feed's `timestamp`, is no change by itself. An answer without an `ETag` cannot be asked about, for example `/feeds/status`, the CoMaps download and the live stream.
 
 ```bash
 curl -fsSG -D headers.txt -o situations.json "$base/situations" -d source=fi-digitraffic-events

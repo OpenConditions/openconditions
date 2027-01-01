@@ -168,10 +168,10 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
       const q = parseSituations(req, reply);
       if (!q) return reply;
       const { at, records, next } = await page(q, "public", reply);
-      mustRevalidate(reply);
+      const info = { ...FEED_INFO, timestamp: now().toISOString() };
+      mustRevalidate(reply, [info.timestamp]);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
-      const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
       return reply.send(serialize(records, info, { at, next }));
     });
   }
@@ -229,14 +229,15 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         ...(q.horizonDays !== undefined ? { horizonDays: q.horizonDays } : {}),
       });
       const records = folded(reply, q, egress(read.records, "public"));
-      const info = { timestamp: at.toISOString() };
+      // CIFS states whole seconds.
+      const info = { timestamp: at.toISOString().replace(/\.\d{3}Z$/, "Z") };
       const body =
         wire === "xml"
           ? situationsToCifsXml(records, at, info)
           : JSON.stringify(situationsToCifsJson(records, at, info));
       if (Buffer.byteLength(body, "utf8") > MAX_COMPLETE_FEED_BYTES)
         throw new CompleteFeedTooLargeError("CIFS");
-      mustRevalidate(reply);
+      mustRevalidate(reply, [info.timestamp]);
       reply.header(
         "Content-Type",
         wire === "xml" ? "application/xml; charset=utf-8" : "application/json; charset=utf-8",
@@ -257,11 +258,11 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
     const q = parseSituations(req, reply);
     if (!q) return reply;
     const { at, records, next } = await page(q, "public", reply);
-    mustRevalidate(reply);
+    const info = { ...FEED_INFO, timestamp: now().toISOString() };
+    mustRevalidate(reply, [info.timestamp]);
     linkNext(reply, req.url, next);
     reply.header("Content-Type", "application/xml; charset=utf-8");
     reply.header("X-Data-License", licensesOf(records));
-    const info = { ...FEED_INFO, timestamp: new Date().toISOString() };
     return reply.send(situationsToDatex(records, at, info));
   });
 

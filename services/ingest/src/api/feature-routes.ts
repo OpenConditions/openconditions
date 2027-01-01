@@ -208,10 +208,10 @@ export function registerFeatureRoutes(app: FastifyInstance, ctx: ApiContext): vo
       const { records, next } = await ctx.snapshot((reader) =>
         featurePage(reader, q, "public", q.at ? new Date(q.at) : now()),
       );
-      mustRevalidate(reply);
+      const info = { ...FEED_INFO, timestamp: now().toISOString() };
+      mustRevalidate(reply, [info.timestamp]);
       reply.header("Content-Type", mediaType);
       reply.header("X-Data-License", licensesOf(records));
-      const info = { ...FEED_INFO, timestamp: now().toISOString() };
       return reply.send(serialize(records, info, { next }));
     });
   }

@@ -72,21 +72,23 @@ export function registerApiRoutes(
   });
 
   app.get("/coverage", async (req, reply) => {
-    mustRevalidate(reply);
     const at = now();
+    const generatedAt = at.toISOString();
+    mustRevalidate(reply, [generatedAt]);
     const coverage = await readCoverage(db, { scope: scopeOf(req), at });
-    return reply.send({ generatedAt: at.toISOString(), coverage });
+    return reply.send({ generatedAt, coverage });
   });
 
   // The list is the same in every scope; `scope` tells a consumer whether
   // the restricted sources it names are served to it.
   app.get("/sources", async (req, reply) => {
     // It states what a consumer may do now.
-    mustRevalidate(reply);
     const at = now();
+    const generatedAt = at.toISOString();
+    mustRevalidate(reply, [generatedAt]);
     const standings = await readSourceStandings(sql);
     return reply.send({
-      generatedAt: at.toISOString(),
+      generatedAt,
       scope: scopeOf(req),
       sources: deps.catalog ? sourcesOf(deps.catalog, at, standings) : [],
       ...(deps.crowd ? { crowd: crowdSourceOf(deps.crowd) } : {}),

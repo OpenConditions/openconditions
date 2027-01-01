@@ -716,6 +716,12 @@ const wireTime = (value: string) => traffTime(Date.parse(value));
 
 /** Checkpoint for readers that require expiry even when the source has no end. */
 export const TRAFF_CHECKPOINT_MS = 3600_000;
+/**
+ * The checkpoints of a snapshot go on in steps of this. One that moved with every
+ * second would make every answer another, and a reader has to take the whole
+ * feed again for it.
+ */
+const SNAPSHOT_STEP_MS = 900_000;
 
 function buildMessage(
   situation: Rec,
@@ -774,7 +780,8 @@ function buildMessage(
  * Projects situations to a TraFF v0.8 `<feed>` document, evaluated at `at`.
  * A situation with no event TraFF can carry, or with a vehicle-specific
  * effect, is left out. Locations whose explicit direction cannot be represented
- * without guessing travel order are withheld too. TraFF carries no feed-level attribution element;
+ * without guessing travel order are withheld too. An open-ended message expires
+ * an hour to an hour and a quarter after `at`. TraFF carries no feed-level attribution element;
  * credit travels via HTTP headers and each source's licence.
  */
 export function situationsToTraff(
@@ -784,7 +791,9 @@ export function situationsToTraff(
   report?: ExportDiagnosticSink,
   options?: TraffOptions,
 ): string {
-  const checkpoint = traffTime(at.getTime() + TRAFF_CHECKPOINT_MS);
+  const checkpoint = traffTime(
+    Math.ceil(at.getTime() / SNAPSHOT_STEP_MS) * SNAPSHOT_STEP_MS + TRAFF_CHECKPOINT_MS,
+  );
   const messages = situations.flatMap((situation) =>
     situationTraffMessages(registry, situation, at, report, options).map(({ xml }) => {
       xml["@_expiration_time"] ??= checkpoint;

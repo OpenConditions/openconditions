@@ -162,7 +162,11 @@ export function registerObservationRoutes(app: FastifyInstance, ctx: ApiContext)
       ...(records ?? []),
       ...(rollups ?? []).flatMap((r) => r.provenance.map((provenance) => ({ provenance }))),
     ];
-    mustRevalidate(reply);
+    // A range left open ends with the request, whatever is in it.
+    mustRevalidate(reply, [
+      ...(q.from ? [] : [from.toISOString()]),
+      ...(q.to ? [] : [to.toISOString()]),
+    ]);
     reply.header(
       "X-Data-License",
       licensesOf(

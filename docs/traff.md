@@ -45,7 +45,7 @@ Expect a complete `<feed>` with the same messages as a new subscription to that 
 
 On `/traff/comaps.xml`, downloads and subscriptions omit single points and messages with no event the [pinned reader](#independent-reader-checks) recognises. A construction site with a closure still qualifies. If the closure ends and only the construction notice remains, the subscriber gets a cancellation. Use `/traff.xml` for readers that understand more event types.
 
-Both download URLs give an open-ended message without a source expiry a one-hour checkpoint. Refresh the file to get later changes. A snapshot contains no cancellations.
+Both download URLs give an open-ended message without a source expiry a checkpoint at least an hour ahead. On `/traff.xml` it moves on every quarter of an hour, so an [unchanged answer](api.md#reuse-an-answer) can be HTTP 304 in between. Refresh the file before the checkpoint passes. A snapshot contains no cancellations.
 
 ## Subscribe to changes
 

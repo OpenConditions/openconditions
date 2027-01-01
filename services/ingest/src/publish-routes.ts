@@ -20,6 +20,7 @@ import {
 import type { GrantState, RoutingRights } from "@openconditions/model";
 import {
   RoutingExportLimit,
+  type SegmentConditionsJson,
   SegmentSpeedCsv,
   type SegmentSpeedCsvRow,
   type SegmentSpeedRow,
@@ -203,6 +204,13 @@ function standingsOf(sql: Sql, rows: readonly SegmentConditionRow[]) {
   const ids = [...new Set(rows.map((r) => r.source_id))];
   return ids.length === 0 ? new Map<string, SourceStanding>() : readSourceStandings(sql, ids);
 }
+
+/** The instants a list of conditions states for having been asked for now; an `at` of the request is none. */
+const madeAt = (list: SegmentConditionsJson, evaluatedAt: Date, at: string | undefined) => [
+  list.generated_at,
+  evaluatedAt.toISOString(),
+  ...(at ? [] : [list.at]),
+];
 
 /** Header selectors come from served captured inputs, never source catalogue labels. */
 function capturedPermissionHeader(
@@ -668,7 +676,7 @@ export function registerPublishRoutes(
       evaluatedAt,
     });
     reply.header("Content-Type", "application/json");
-    mustRevalidate(reply);
+    mustRevalidate(reply, madeAt(projected, evaluatedAt, q.at));
     const licenses = new Set(projected.conditions.map((c) => c.routing_evidence.source_license));
     reply.header("X-Data-License", licenses.size > 0 ? [...licenses].sort().join(", ") : "unknown");
     return reply.send({ ...exclusions, routing_evidence: projected });
@@ -903,13 +911,14 @@ export function registerPublishRoutes(
     });
     const scope = scopeOf(req);
     const served = hydrateSegmentRows(rows, catalog, scope, await standingsOf(sql, rows));
+    const evaluatedAt = new Date();
     const projected = segmentConditionsToJson(served, at, {
       scheduled: q.scheduled === "1",
       resolverVersion: RESOLVER_VERSION,
-      evaluatedAt: new Date(),
+      evaluatedAt,
     });
     reply.header("Content-Type", "application/json");
-    mustRevalidate(reply);
+    mustRevalidate(reply, madeAt(projected, evaluatedAt, q.at));
     const licenses = new Set(
       [...projected.conditions, ...(projected.scheduled_closures ?? [])].map(
         (c) => c.routing_evidence.source_license,

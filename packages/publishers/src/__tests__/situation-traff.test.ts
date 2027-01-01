@@ -922,3 +922,12 @@ it("gives an open snapshot a checkpoint without changing a supplied expiry or en
     'expiration_time="2026-09-06T10:02:00Z"',
   );
 });
+
+it("moves that checkpoint on in steps, never less than an hour ahead", () => {
+  const open = situation({ validity: { status: "active" } });
+  const snapshot = (at: string) => situationsToTraff(registry, [open], new Date(at));
+  const first = snapshot("2026-09-06T10:00:01Z");
+  expect(first).toContain('expiration_time="2026-09-06T11:15:00Z"');
+  expect(snapshot("2026-09-06T10:15:00Z")).toBe(first);
+  expect(snapshot("2026-09-06T10:15:01Z")).toContain('expiration_time="2026-09-06T11:30:00Z"');
+});
