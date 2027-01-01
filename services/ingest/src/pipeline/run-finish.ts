@@ -14,6 +14,7 @@ import { feedWithheld, resolveAttribution, skippedRecords } from "@opencondition
 import { enrichReadings, type FlowOutput } from "@openconditions/road-network";
 import { isDbTimeout, type WriteSummary } from "@openconditions/storage";
 import { WorkSuperseded } from "../authority/permit.js";
+import { NoRoom } from "../capacity/guard.js";
 import { slotOf } from "../domains.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
@@ -73,7 +74,7 @@ async function fail(
  */
 function failPublish(poll: PollContext, err: unknown): Promise<RunResult> {
   // Not a failure of the publication, and nothing this poll may record any more.
-  if (err instanceof WorkSuperseded) throw err;
+  if (err instanceof WorkSuperseded || err instanceof NoRoom) throw err;
   coreLog.error(`[ingest] publish failed for source ${poll.src.id}:`, err);
   const message = err instanceof Error ? err.message : String(err);
   return fail(poll, "failed", isDbTimeout(err) ? `db_timeout: ${message}` : message);

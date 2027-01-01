@@ -288,6 +288,7 @@ async function openPublication(
   const publication = await openSourcePublication(tx, [sourceId]);
   const [row] = await tx<{ lsn: string }[]>`SELECT pg_current_wal_insert_lsn()::text AS lsn`;
   spentBy(poll.permit).walFrom = row?.lsn ?? null;
+  await spentBy(poll.permit).storage?.hold(tx);
   await session?.begin(tx);
   return publication;
 }
@@ -299,6 +300,7 @@ async function closePublication(
   terminal: AttemptTerminal,
 ): Promise<void> {
   await session?.commit(tx);
+  await spentBy(poll.permit).storage?.finish(tx, terminal);
   await guardEffects(tx, poll.permit, terminal);
 }
 

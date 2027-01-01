@@ -431,7 +431,7 @@ const totalsOf = (feeds: readonly FeedCost[], measured: InstanceMeasured) => {
   const peaks = new Map<string, Amount>();
   for (const feed of feeds) {
     const role = measured.feeds.get(feed.id)?.qualification?.role;
-    const key = role && feed.peakMemoryBytes.high !== undefined ? role : "unknown:" + feed.id;
+    const key = role && feed.peakMemoryBytes.high !== undefined ? role : `unknown:${feed.id}`;
     if ((peaks.get(key)?.low ?? -1) < feed.peakMemoryBytes.low)
       peaks.set(key, feed.peakMemoryBytes);
   }

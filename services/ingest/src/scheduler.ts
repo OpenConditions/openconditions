@@ -13,7 +13,7 @@ import { closeAbandonedAttempts } from "./authority/permit.js";
 import { underRole } from "./authority/role-sql.js";
 import { NoRoom, type StorageGuard } from "./capacity/guard.js";
 import { guardedArchive } from "./capacity/guarded-archive.js";
-import { decodeRoom, heldPoll } from "./capacity/held-polls.js";
+import { heldPoll } from "./capacity/held-polls.js";
 import type { CredentialSource } from "./credentials/source.js";
 import { factsOf, slotOf } from "./domains.js";
 import { feedOffsetSec, SPEED_REFRESH_MINUTES } from "./feed-cron.js";
@@ -348,7 +348,7 @@ export function startScheduler(
           now: () => new Date().toISOString(),
           openlrClient,
           ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
-          ...(guard ? { room: decodeRoom(guard, feed) } : {}),
+          ...(guard ? { storage: guard } : {}),
           grantSession: (permit) => createOAuthGrants(sql, opts.secretsKey, Date.now, permit),
           ...(opts.credentials ? { credentialSource: opts.credentials } : {}),
           ...(importers ? { importers } : {}),
@@ -357,7 +357,7 @@ export function startScheduler(
         },
         ...(inFlight ? { inFlight } : {}),
         ...(bindingDrain ? { bindingDrain } : {}),
-        ...(guard ? { held: (bytes) => heldPoll(feed, guard, bytes) } : {}),
+        ...(guard ? { held: (bytes, current) => heldPoll(current, guard, bytes) } : {}),
         ...(opts.metrics ? { metrics: opts.metrics } : {}),
         ...(plan.unprovided ? { unprovided: plan.unprovided } : {}),
         ...(opts.runSource ? { runSource: opts.runSource } : {}),

@@ -1,3 +1,4 @@
+import { coreLog } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { knownCommit } from "../authority/known-commit.js";
 import { type RoleOwner, roleIsHeld } from "../authority/lease.js";
@@ -47,6 +48,7 @@ const volumeOf = (place: Place, room: Room | undefined | null) => room?.volume ?
 /** Local-only readers use the same accounting as the service's shared Postgres ledger. */
 export class Reservations {
   readonly #shared: SharedStorage | undefined;
+  readonly #settling = new Set<string>();
   readonly #local = new Map<string, { volume: string; bytes: number }>();
   #tail = Promise.resolve();
   constructor(shared?: SharedStorage) {
@@ -61,8 +63,17 @@ export class Reservations {
     replacing = false,
   ): Promise<void> {
     const shared = this.#shared;
+    let cleared: string[] = [];
     const run = async (tx?: Tx) => {
-      if (tx) await lockStorage(tx);
+      if (tx) {
+        await lockStorage(tx);
+        const ids = [...this.#settling];
+        if (ids.length) {
+          await tx`DELETE FROM conditions.storage_reservation WHERE id=ANY(${ids}::uuid[])`;
+          // Forget them only once this transaction actually commits.
+          cleared = ids;
+        }
+      }
       const sample = await read(tx);
       const rooms: Rooms = {};
       const held = tx
@@ -102,7 +113,12 @@ export class Reservations {
       }
     };
     const next = this.#tail.then(() => (shared ? knownCommit(shared.sql, run) : run()));
-    this.#tail = next.catch(() => {});
+    this.#tail = next.then(
+      () => {
+        for (const id of cleared) this.#settling.delete(id);
+      },
+      () => {},
+    );
     return next;
   }
 
@@ -119,8 +135,15 @@ export class Reservations {
   }
 
   async release(id: string) {
-    if (this.#shared)
+    if (!this.#shared) {
+      this.#local.delete(id);
+      return;
+    }
+    try {
       await this.#shared.sql`DELETE FROM conditions.storage_reservation WHERE id=${id}`;
-    else this.#local.delete(id);
+    } catch (error) {
+      this.#settling.add(id);
+      coreLog.warn("[storage] release deferred until the next storage check", error);
+    }
   }
 }

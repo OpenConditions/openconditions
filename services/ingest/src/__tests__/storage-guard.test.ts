@@ -11,10 +11,11 @@ import {
   StorageGuard,
 } from "../capacity/guard.js";
 import { guardedArchive } from "../capacity/guarded-archive.js";
-import { decodeRoom, heldPoll } from "../capacity/held-polls.js";
+import { heldPoll } from "../capacity/held-polls.js";
 import { FeedJob } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
+import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
 import type { RunResult } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
 import type { RawArchive } from "../raw/archive.js";
@@ -168,7 +169,8 @@ describe("what stops for want of room", () => {
 
   it("is checked anew before a decode, and a large one has to fit beside the reserve", async () => {
     await database(50);
-    const room = decodeRoom(guard, READINGS);
+    const allocation = await guard.admit("bulk", "database", 1);
+    const room = ({ bytes }: { bytes: number; large: boolean }) => allocation!.resize(bytes);
     await expect(room({ bytes: 16_000_000, large: true })).resolves.toBeUndefined();
     await expect(room({ bytes: 41 * GB, large: true })).rejects.toThrow(NoRoom);
     // It filled up while the payload waited for its turn.
@@ -176,8 +178,28 @@ describe("what stops for want of room", () => {
     clock = 60_000;
     await expect(room({ bytes: 16_000_000, large: true })).rejects.toThrow("full on room");
     await expect(room({ bytes: 1, large: false })).rejects.toThrow("full on room");
-    await expect(decodeRoom(guard, EVENTS)({ bytes: 1, large: false })).resolves.toBeUndefined();
+    await allocation!.release();
+    await expect(guard.admit("events", "database", 1)).resolves.toBeDefined();
   });
+});
+
+it("aborts every request of a fan-out if a streaming storage recheck fails", async () => {
+  const send = vi.fn(async () => new Response("payload"));
+  const budget = acquisitionBudget(
+    { requests: 2, bytes: 100, deadlineSec: 30 },
+    send,
+    undefined,
+    async () => {
+      throw new NoRoom("storage full");
+    },
+  );
+  try {
+    await expect((await budget.fetch("https://example.invalid")).text()).rejects.toThrow(NoRoom);
+    await expect(budget.fetch("https://example.invalid")).rejects.toThrow(NoRoom);
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    budget.close();
+  }
 });
 
 describe("a raw file", () => {
@@ -302,12 +324,12 @@ describe("the room that is read", () => {
   it("is the database's against its declared size, and a volume's own before its folder is made", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oc-room-"));
     try {
-      const sql = (async () => [{ bytes: "150" }]) as never;
+      const sql = (async () => [{ bytes: "150", reserved: "0", lag: null }]) as never;
       const read = (databaseBytes?: number) =>
         roomReader(sql, () => (databaseBytes ? { databaseBytes } : {}), {
           raw: join(dir, "not", "there"),
         })();
-      expect((await read(1000)).database).toEqual({ free: 850, reserve: 100 });
+      expect((await read(1000)).database).toEqual({ free: 800, reserve: 100 });
       const undeclared = await read();
       expect(undeclared.database).toBeUndefined();
       expect(undeclared.raw?.free).toBeGreaterThan(0);

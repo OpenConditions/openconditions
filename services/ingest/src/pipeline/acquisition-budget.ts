@@ -3,6 +3,7 @@ export function acquisitionBudget(
   limits: { requests: number; bytes: number; deadlineSec: number },
   fetch: typeof globalThis.fetch,
   parent?: AbortSignal,
+  progress?: (bytes: number) => Promise<void>,
 ) {
   const controller = new AbortController();
   let requests = 0;
@@ -41,6 +42,12 @@ export function acquisitionBudget(
           }
           bytes += next.value.byteLength;
           if (bytes > limits.bytes) fail("acquisition byte budget exceeded");
+          if (progress)
+            await progress(bytes).catch((error) => {
+              controller.abort(error);
+              throw error;
+            });
+          check();
           target.enqueue(next.value);
         } catch (error) {
           await reader.cancel(error).catch(() => {});

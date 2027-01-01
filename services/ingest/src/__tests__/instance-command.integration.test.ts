@@ -201,6 +201,40 @@ describe("instance", () => {
 });
 
 describe("what a selection keeps and costs", () => {
+  it("applies an acknowledged cold start with the declared headroom and daily budgets", async () => {
+    const shown = await instance(
+      "preview",
+      "--approve",
+      "fi-fintraffic-flow",
+      "--costs",
+      "--limit",
+      "database=200GB",
+      "--limit",
+      "maintenance=4GB",
+      "--limit",
+      "peak-memory=3GB",
+      "--limit",
+      "cpu-ms=7200000",
+      "--limit",
+      "peer-egress=1GB",
+    );
+    expect(shown.code).toBe(0);
+    expect(shown.out).toMatch(/^ {2}qualification +required$/m);
+    expect(shown.out).toContain("4.0 GB maintenance");
+    expect(shown.out).toContain("--accept-uncertain-cost");
+    const result = await instance(...printed(shown.out));
+    expect(result.out + result.err).toContain("Committed");
+    expect(JSON.parse((await instance("export")).out).capacity).toEqual({
+      databaseBytes: 2e11,
+      maintenanceBytes: 4e9,
+      peakMemoryBytes: 3e9,
+      cpuMsPerDay: 7200000,
+      peerEgressPerDay: 1e9,
+    });
+    expect((await instance("costs")).out).toMatch(/^ {2}qualification +required$/m);
+    expect(await db.sql`SELECT 1 FROM conditions.storage_qualification`).toHaveLength(0);
+  }, 60000);
+
   it("is set by name, declared in amounts and shown in ranges", async () => {
     const TMS = "fi-fintraffic-flow";
     const args = [

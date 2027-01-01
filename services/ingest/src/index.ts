@@ -198,6 +198,8 @@ async function boot() {
       raw: rawArchiveOptionsFromEnv().dir,
       ...(primary ? { archive: archiveDir() } : {}),
     }),
+    undefined,
+    { sql, owner: () => authority.owner },
   );
   const catalog = liveCatalog(() => view);
   const livePlan = livePlanOf(() => view);

@@ -5,6 +5,8 @@ import { coreLog, createManagedScheduler } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { type Capacity, reserveOf } from "./limits.js";
 import { type Allocation, NoRoom, Reservations, type SharedStorage } from "./reservations.js";
+import { MAX_FRONTIER_AGE_SEC, maintenanceOf } from "./sizing.js";
+import { databaseLoad } from "./telemetry.js";
 
 /**
  * Keeps the instance from filling its disks. Every place it writes to has a
@@ -26,7 +28,7 @@ const PLACES = ["database", "raw", "archive"] as const;
 export type Place = (typeof PLACES)[number];
 
 /** Work that takes room, the most expendable first. */
-export type Work = "capture" | "export" | "rebuild" | "demand" | "readings" | "events";
+export type Work = "capture" | "export" | "rebuild" | "demand" | "readings" | "events" | "bulk";
 
 /** From which pressure of a place on each work stops. */
 const STOPS: Readonly<Record<Work, Partial<Record<Place, Pressure>>>> = {
@@ -35,6 +37,7 @@ const STOPS: Readonly<Record<Work, Partial<Record<Place, Pressure>>>> = {
   rebuild: { database: "tight" },
   demand: { database: "tight" },
   readings: { database: "full" },
+  bulk: { database: "full" },
   events: { database: "critical" },
 };
 
@@ -53,6 +56,7 @@ const MOST_RESERVED = 5 * 2 ** 30;
 
 export interface Room {
   volume?: string;
+  rollupLagSec?: number;
 
   free: number;
   reserve: number;
@@ -120,12 +124,11 @@ export function roomReader(
     const database =
       databaseBytes === undefined
         ? undefined
-        : await (tx ?? sql)<
-            { bytes: string }[]
-          >`SELECT pg_database_size(current_database()) AS bytes`.then(
-            ([row]) => ({
-              free: databaseBytes - Number(row?.bytes ?? Number.POSITIVE_INFINITY),
+        : await databaseLoad(tx ?? sql).then(
+            (load) => ({
+              free: databaseBytes - load.databaseBytes - maintenanceOf(capacity),
               reserve: reserveOf(capacity),
+              ...(load.rollupLagSec === undefined ? {} : { rollupLagSec: load.rollupLagSec }),
             }),
             (err: unknown) => {
               coreLog.warn("[storage] could not ask for the database's size:", err);
@@ -248,14 +251,27 @@ export class StorageGuard {
   wrote(place: Place, bytes: number): void {
     const room = this.#rooms.get(place);
     if (room === undefined) return;
-    this.#take({
-      ...Object.fromEntries(this.#rooms),
-      [place]: { ...room, free: room.free - bytes },
-    });
+    this.#take(
+      Object.fromEntries(
+        [...this.#rooms].map(([key, other]) => [
+          key,
+          key === place || (room.volume !== undefined && room.volume === other.volume)
+            ? { ...other, free: other.free - bytes }
+            : other,
+        ]),
+      ),
+    );
   }
 
   /** Why work may not go on now; undefined when it may. */
   holds(work: Work): string | undefined {
+    if (work === "bulk") {
+      const database = this.#rooms.get("database");
+      if (!database || this.#isStale("database"))
+        return "held: a high-volume poll needs a database limit and current storage telemetry";
+      if ((database.rollupLagSec ?? 0) > MAX_FRONTIER_AGE_SEC)
+        return "held: hourly rollups are more than a day behind";
+    }
     for (const [place, from] of Object.entries(STOPS[work]) as [Place, Pressure][]) {
       if (atLeast(this.pressure(place), from)) {
         const what = place === "database" ? "database" : `${place} volume`;

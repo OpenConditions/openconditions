@@ -20,6 +20,8 @@ import { assertPermitted } from "../acquisition/permit.js";
 import { admitWorkIn, assertPermit } from "../authority/permit.js";
 import { storedAccounts } from "../authority/provider-account.js";
 import { admit, carryOut } from "../authority/work.js";
+import { NoRoom } from "../capacity/guard.js";
+import { pollSpace, QualificationHeld } from "../capacity/poll.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
 import { ImporterError } from "../importers/child-process.js";
@@ -152,30 +154,54 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
   if ("refused" in admission) return { count: 0, durationMs: 0, refused: admission.refused };
   const started = Date.now();
   const roles = pollRoles(src, deps.roles);
-  const budget = src.acquisitionLimits
-    ? acquisitionBudget(src.acquisitionLimits, deps.fetch, deps.signal)
-    : undefined;
+  let budget: ReturnType<typeof acquisitionBudget> | undefined;
+  let space: Awaited<ReturnType<typeof pollSpace>> | undefined;
   try {
     const end = await carryOut(deps, admission.permit, {
       name: src.id,
       ...(deps.retired ? { ends: [deps.retired] } : {}),
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
-      run: (work) =>
-        runAdmitted(
-          src,
-          {
-            ...deps,
-            egress: work,
-            accounts,
-            ...(pacing ? { pacing } : {}),
-            ...(roles ? { roles: roles.candidate } : {}),
-            ...(budget
-              ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
-              : {}),
-          },
-          Object.assign(work, { id: work.permit.attemptId, at: attemptAt }),
-          due,
-        ),
+      run: async (work) => {
+        try {
+          if (deps.storage) space = await pollSpace(deps.storage, deps.sql, src, work.permit);
+          const limits = space?.limits ?? src.acquisitionLimits;
+          if (limits) budget = acquisitionBudget(limits, deps.fetch, deps.signal, space?.progress);
+          return await runAdmitted(
+            src,
+            {
+              ...deps,
+              egress: work,
+              ...(space ? { room: space.room } : {}),
+              accounts,
+              ...(pacing ? { pacing } : {}),
+              ...(roles ? { roles: roles.candidate } : {}),
+              ...(budget
+                ? { fetch: budget.fetch, signal: budget.signal, acquisitionCheck: budget.check }
+                : {}),
+            },
+            Object.assign(work, { id: work.permit.attemptId, at: attemptAt }),
+            due,
+          );
+        } catch (error) {
+          if (!(error instanceof NoRoom) || work.closed) throw error;
+          await recordAttempt(work, {
+            outcome: "held",
+            attemptAt,
+            freshnessWindowSec: src.freshnessWindowSec,
+            error: error.message,
+          });
+          return {
+            count: 0,
+            durationMs: Date.now() - started,
+            outcome: "held" as const,
+            held: {
+              bytes: error.bytes,
+              ...(error instanceof QualificationHeld ? { qualification: true as const } : {}),
+            },
+            error: error.message,
+          };
+        }
+      },
       failed: (tx, err) =>
         upsertSourceStatus(tx, src.id, {
           freshnessWindowSec: src.freshnessWindowSec,
@@ -196,6 +222,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
     throw err;
   } finally {
     budget?.close();
+    await space?.release();
   }
 }
 

@@ -48,7 +48,7 @@ export interface FeedJobContext {
    * Why the feed may not be polled now, for want of room, `bytes` of it where its last
    * poll did not fit; absent, it always may.
    */
-  held?: (bytes: number) => string | undefined;
+  held?: (bytes: number, feed: PermittedFeed) => string | undefined;
   /** Overridable poll runner for unit tests. */
   runSource?: typeof defaultRunSource;
 }
@@ -90,6 +90,7 @@ export class FeedJob {
   #heldTicks = 0;
   /** The bytes the last poll had no room for; 0 when that was not about its size. */
   #heldBytes = 0;
+  #qualificationHold: string | undefined;
   #ended = new AbortController();
   /** What the next poll goes on from, where the feed is read another way since the last one. */
   #moved: FeedMemory | undefined;
@@ -134,6 +135,7 @@ export class FeedJob {
   adopt(feed: PermittedFeed, importers?: ImporterRunner): void {
     const before = this.#feed;
     this.#feed = feed;
+    this.#qualificationHold = undefined;
     this.#importers = importers ?? this.#importers;
     if (executionDigest(before) !== executionDigest(feed)) {
       forgetReferences(before.id);
@@ -202,7 +204,7 @@ export class FeedJob {
       }).catch((err) => coreLog.error(`[scheduler] ${feed.id}: overlap status failed`, err));
       return;
     }
-    const held = this.#ctx.held?.(this.#heldBytes);
+    const held = this.#qualificationHold ?? this.#ctx.held?.(this.#heldBytes, this.feed);
     if (held !== undefined) return this.#hold(feed, held);
     this.#heldTicks = 0;
     this.#heldBytes = 0;
@@ -232,6 +234,8 @@ export class FeedJob {
       if (result?.held !== undefined && !retired.aborted) {
         this.#heldTicks = 1;
         this.#heldBytes = result.held.bytes;
+        if (result.held.qualification && this.#feed === feed)
+          this.#qualificationHold = result.error;
       }
     } finally {
       // A poll that lost its authority or never came to an end leaves nothing behind, on disk neither.
@@ -249,7 +253,11 @@ export class FeedJob {
 
   /** Whether it waited for room and there is enough now. */
   get hasRoomAgain(): boolean {
-    return this.waitsForRoom && this.#ctx.held?.(this.#heldBytes) === undefined;
+    return (
+      this.waitsForRoom &&
+      !this.#qualificationHold &&
+      this.#ctx.held?.(this.#heldBytes, this.feed) === undefined
+    );
   }
 
   /** Says once that the feed stands still: a row for every tick would take the room that is missing. */
