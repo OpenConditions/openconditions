@@ -12,16 +12,13 @@ import {
   authenticatePeerRequest,
   checkMtls,
   FEDERATION_REASON_HEADER,
-  type FederationFailureReason,
   federationFailureHeaders,
   isEmptyInputFingerprint,
   isPeerBlocked,
   type MtlsContext,
   type NonceStore,
-  type PeerHealthFailure,
   type RateKind,
   type RateLimiter,
-  recordPeerFailure,
 } from "@openconditions/federation";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type postgres from "postgres";
@@ -121,7 +118,7 @@ export async function withinRate(
   const tier = ctx.peers.find(peerId)?.trustTier ?? 0;
   const rate = ctx.rateLimiter.check(peerId, kind, tier, Date.parse(ctx.now()));
   if (rate.ok) return true;
-  await recordPeerFailure(ctx.sql, peerId, "rate", ctx.now());
+  reply.log.warn({ peer: peerId, budget: kind, reason: "rate-limited" }, "refused a request");
   await reply
     .status(429)
     .header("Retry-After", String(rate.retryAfterSec ?? 60))
@@ -138,16 +135,6 @@ export function headerStrings(headers: NodeJS.Dict<string | string[]>): Record<s
   }
   return out;
 }
-
-/**
- * What a failed check says of the health of the peer whose pinned key the
- * message names. Every other check comes before the key is looked up, or says
- * nothing of the peer. A TRANSPORT signal only, never event truth.
- */
-const HEALTH_FAILURES: Partial<Record<FederationFailureReason, PeerHealthFailure>> = {
-  "bad-signature": "signature",
-  replayed: "replay",
-};
 
 /** Authenticates the request; on failure sends the 401 and returns null. The
  *  caller returns immediately when this yields null. */
@@ -170,11 +157,8 @@ export async function requirePeer(
   const peer = auth.ok ? ctx.peers.find(auth.peerId) : undefined;
   if (!auth.ok || !peer?.pinnedKeys.includes(auth.keyId)) {
     const reason = auth.ok ? "unknown-key" : auth.reason;
-    const failure = HEALTH_FAILURES[reason];
-    if (failure !== undefined && !auth.ok && auth.peerId) {
-      // Health accounting is best-effort; never let it fail the request.
-      await recordPeerFailure(ctx.sql, auth.peerId, failure, ctx.now()).catch(() => undefined);
-    }
+    // It names a key of this peer, which says nothing of who sent it.
+    if (!auth.ok && auth.peerId) req.log.warn({ peer: auth.peerId, reason }, "refused a request");
     await reply.status(401).headers(federationFailureHeaders(reason)).send({
       error: "federation request authentication failed",
       reason,

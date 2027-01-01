@@ -135,14 +135,6 @@ export {
   refreshPeerCapabilities,
   storePeerVersions,
 } from "./peer-capabilities.js";
-export type { PeerHealth, PeerHealthFailure, PeerHealthRow } from "./peer-health.js";
-export {
-  computePeerHealth,
-  getPeerHealth,
-  recordAvailability,
-  recordPeerFailure,
-  setEffectiveTierUntil,
-} from "./peer-health.js";
 export {
   chainedActorKeys,
   type KeyAnchors,

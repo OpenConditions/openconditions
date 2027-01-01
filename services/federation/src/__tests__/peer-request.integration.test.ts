@@ -4,7 +4,6 @@ import {
   createInMemoryRateLimiter,
   ensureJournalEpoch,
   generateInstanceKey,
-  getPeerHealth,
   type InstanceKey,
   unblockPeer,
 } from "@openconditions/federation";
@@ -54,12 +53,22 @@ afterAll(async () => {
   await db?.close();
 }, 30_000);
 
+let lines: string[] = [];
+/** Whom the log of the service names as refused, and why. */
+const refusals = () =>
+  lines
+    .map((line) => JSON.parse(line) as { msg: string; peer?: string; reason?: string })
+    .filter(({ msg }) => msg === "refused a request")
+    .map(({ peer, reason }) => ({ peer, reason }));
+
 type App = Awaited<ReturnType<typeof build>>;
 async function serving(
   use: (app: App) => Promise<void>,
   options: Partial<Parameters<typeof build>[0]> = {},
 ) {
-  const app = await build({ sql, env, logger: false, ...options });
+  lines = [];
+  const logger = { level: "warn", stream: { write: (line: string) => void lines.push(line) } };
+  const app = await build({ sql, env, logger, ...options });
   try {
     await use(app);
   } finally {
@@ -78,8 +87,6 @@ it("answers a message that is unsigned, altered or of an unknown key with 401", 
     expect(unsigned.statusCode).toBe(401);
     expect(unsigned.headers["federation-reason"]).toBeDefined();
 
-    const failures = async () => (await getPeerHealth(sql, "peer-a"))?.signatureFailures ?? 0;
-    const before = await failures();
     const message = await signed(peerA, "POST", url, ask("peer-a"));
     const altered = await app.inject({
       method: "POST",
@@ -89,8 +96,8 @@ it("answers a message that is unsigned, altered or of an unknown key with 401", 
     });
     expect(altered.statusCode).toBe(401);
     expect(altered.headers["federation-reason"]).toBe("bad-digest");
-    // Found before any key is looked up, so it is counted against nobody.
-    expect(await failures()).toBe(before);
+    // Found before any key is looked up, so the log names nobody.
+    expect(refusals()).toEqual([]);
 
     const other = await signed(peerA, "POST", url, ask("peer-a"));
     const forged = await app.inject({
@@ -101,13 +108,13 @@ it("answers a message that is unsigned, altered or of an unknown key with 401", 
     });
     expect(forged.statusCode).toBe(401);
     expect(forged.headers["federation-reason"]).toBe("bad-signature");
-    // Counted against the peer whose key it names, and for its transport alone.
-    expect(await failures()).toBe(before + 1);
+    expect(refusals()).toEqual([{ peer: "peer-a", reason: "bad-signature" }]);
 
     const foreign = await signed(stranger, "POST", url, ask("peer-a"));
     const unknown = await app.inject({ method: "POST", url, ...foreign });
     expect(unknown.statusCode).toBe(401);
     expect(unknown.headers["federation-reason"]).toBe("unknown-key");
+    expect(refusals()).toHaveLength(1);
   });
 }, 30_000);
 
@@ -136,10 +143,9 @@ it("refuses a blocked peer, tells nobody of the block, and answers it again once
   });
 }, 30_000);
 
-it("counts what goes over the budget and what is replayed against a peer's health", async () => {
+it("says in the log whose request went over the budget and whose was replayed", async () => {
   await serving(
     async (app) => {
-      const before = await getPeerHealth(sql, "peer-b");
       const first = await signed(peerB, "POST", url, ask("peer-b"));
       expect((await app.inject({ method: "POST", url, ...first })).statusCode).toBe(200);
       const second = await signed(peerB, "POST", url, ask("peer-b"));
@@ -147,9 +153,10 @@ it("counts what goes over the budget and what is replayed against a peer's healt
       const replay = await app.inject({ method: "POST", url, ...first });
       expect(replay.statusCode).toBe(401);
       expect(replay.headers["federation-reason"]).toBe("replayed");
-      const after = await getPeerHealth(sql, "peer-b");
-      expect(after!.rateViolations).toBe((before?.rateViolations ?? 0) + 1);
-      expect(after!.replayFailures).toBe((before?.replayFailures ?? 0) + 1);
+      expect(refusals()).toEqual([
+        { peer: "peer-b", reason: "rate-limited" },
+        { peer: "peer-b", reason: "replayed" },
+      ]);
     },
     {
       rateLimiter: createInMemoryRateLimiter({

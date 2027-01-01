@@ -17,7 +17,7 @@
  * for a cooldown, renewed only by another such window, then restores. A peer
  * that always waits is refused at most once a window and never downgraded.
  *
- * BINDING (ADR §8): PEER HEALTH IS SEPARATE FROM EVENT TRUTH. This limiter and
+ * BINDING (ADR §8): TRANSPORT IS SEPARATE FROM EVENT TRUTH. This limiter and
  * the downgrade it applies affect TRANSPORT ONLY — the rate at which a peer may
  * read. They NEVER reject an already-accepted event, NEVER judge an event's
  * truth, and NEVER feed evidence, confidence, routing, or reputation. A

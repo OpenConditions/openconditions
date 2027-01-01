@@ -60,10 +60,10 @@ const INTEGRATIONS: Boundary = {
 const TRANSPORT: Boundary = {
   id: "transport",
   // `@openconditions/federation/admit` is the package's transport-free entry:
-  // admitting a peer's record reads the registry, never the peer's health.
+  // admitting a peer's record reads the registry, never how the peer behaves.
   pattern:
-    /^@openconditions\/federation(?:\/(?!admit$)|$)|(?:^|\/)(?:peer-health|peer-blocklist|anomaly)(?:\.[cm]?[tj]s)?$|^\.\/rate(?:\.[cm]?[tj]s)?$/,
-  message: "Event truth must remain independent of federation transport health.",
+    /^@openconditions\/federation(?:\/(?!admit$)|$)|(?:^|\/)peer-blocklist(?:\.[cm]?[tj]s)?$|^\.\/rate(?:\.[cm]?[tj]s)?$/,
+  message: "Event truth must remain independent of federation transport.",
 };
 
 const CONFORMANCE_PACKAGE = /^@openconditions\/conformance(?:\/|$)/;
@@ -176,7 +176,7 @@ const IMPORTER_CHILD_ROOT = "services/ingest/src/importers/child/";
 /** Resolvers that expand one feed into many run in the host, before any feed is polled. */
 const HOST_CODE_IN_DOMAINS = ["packages/roads/src/catalog/", "packages/roads/src/resolvers.ts"];
 
-/** Files whose conclusions must not depend on federation transport health. */
+/** Files whose conclusions must not depend on how peers behave. */
 const TRUTH_PATHS = [
   "packages/core/src/evidence.ts",
   "packages/core/src/crossSourceDedupe.ts",

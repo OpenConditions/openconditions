@@ -335,9 +335,9 @@ describe("two services", () => {
     await b.pull(A).round(known as never);
     expect(b.log.at(-1)).toContain("does not carry the peer's signature");
     net.tamper = undefined;
-    const [health] = await b.sql<{ signature_failures: number }[]>`
-      SELECT signature_failures FROM conditions.federation_peer_health WHERE peer_id = ${A}`;
-    expect(health?.signature_failures).toBe(2);
+    expect(
+      b.log.filter((line) => line.includes("does not carry the peer's signature")),
+    ).toHaveLength(2);
     await b.settle(A);
     expect(await situations(b)).toEqual(["forged", "lasting"]);
   });

@@ -171,7 +171,7 @@ An authentication failure returns `401`, a `Federation-Reason` header and a JSON
 | `insufficient-coverage` | the covered components are not enough (above)                               |
 | `replayed`              | the nonce was used before                                                   |
 
-Verify a signed response against the trusted peer key and the original request. The reference subscriber rejects unverifiable answers and counts them against peer health.
+Verify a signed response against the trusted peer key and the original request. The reference subscriber rejects unverifiable answers, says so in its log and asks again later.
 
 ### Mutual TLS
 

@@ -38,15 +38,15 @@ describe("AST architecture boundaries", () => {
   );
 
   it.each([
-    'import { getPeerHealth as readHealth } from "@openconditions/federation";',
-    'import {\n getPeerHealth\n} from "@openconditions/federation";',
-    'export { getPeerHealth } from "@openconditions/federation";',
+    'import { isPeerBlocked as blocked } from "@openconditions/federation";',
+    'import {\n isPeerBlocked\n} from "@openconditions/federation";',
+    'export { isPeerBlocked } from "@openconditions/federation";',
     'export * from "@openconditions/federation";',
     'const transport = await import("@openconditions/federation");',
     'const transport = require("@openconditions/federation");',
-    'export type Health = import("@openconditions/federation").PeerHealthRow;',
+    'export type Blocked = import("@openconditions/federation").BlockedPeer;',
     'import transport = require("@openconditions/federation");',
-    'import { getPeerHealth } from "../../../../packages/federation/src/peer-health.js";',
+    'import { isPeerBlocked } from "../../../../packages/federation/src/peer-blocklist.js";',
   ])("rejects transport dependencies in truth paths: %s", async (source) => {
     expect(await violations(source, landing)).toBe(1);
   });
@@ -130,7 +130,7 @@ describe("AST architecture boundaries", () => {
 
   it("allows explanatory comments and ordinary strings containing forbidden module names", async () => {
     const source = `
-      // import { getPeerHealth } from "@openconditions/federation";
+      // import { isPeerBlocked } from "@openconditions/federation";
       /* export * from "@openconditions/ingest/pipeline/normalize"; */
       export const note = 'import("@openconditions/probe-spike")';
     `;

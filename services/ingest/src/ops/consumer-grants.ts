@@ -115,7 +115,6 @@ export const FEDERATION_GRANTS = [
     "federation_egress",
     "federation_instance_key",
     "federation_peer_capabilities",
-    "federation_peer_health",
     "federation_settings",
     "peer_history",
     "source_authority",

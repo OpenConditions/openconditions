@@ -179,13 +179,8 @@ async function run(pull: PeerPull, sec: number, done: () => Promise<boolean>): P
   return ahead - from;
 }
 
-/** What one instance holds against another: times it was not there, and times it asked too much. */
-async function failures({ sql }: Service, peerId: string): Promise<number[]> {
-  const [row] = await sql<{ away: number; rate: number }[]>`
-    SELECT availability_fail AS away, rate_violations AS rate
-      FROM conditions.federation_peer_health WHERE peer_id = ${peerId}`;
-  return [row?.away ?? 0, row?.rate ?? 0];
-}
+/** What the receiver says of requests that failed. */
+const failures = () => b.log.filter((line) => /^warn: (pull|control check) of/.test(line));
 
 const erase = () =>
   publishSources(a.sql, [EVENTS], (publication) =>
@@ -247,7 +242,7 @@ it.each([
     expect(await holdsErased()).toBe(false);
     expect(asked.some((e) => e.path === "/peer/controls" && e.status === 200)).toBe(true);
     expect(pages()).toEqual([429, 200]);
-    expect(await failures(b, A)).toEqual([0, 0]);
+    expect(failures()).toEqual([]);
 
     await a.sql`UPDATE conditions.federation_egress SET day = day - interval '24 hours'`;
     if (spent === 0)
@@ -286,7 +281,7 @@ it("gives a slow baseline its normal timeout while an urgent change cannot fit",
   await pull.round(known());
   expect(asked.filter((e) => e.path === "/peer/current").map((e) => e.status)).toEqual([429, 200]);
   expect(await walked()).toBe(2);
-  expect(await failures(b, A)).toEqual([0, 0]);
+  expect(failures()).toEqual([]);
 });
 
 it("is never refused, and learns of an erasure while most of its pages still wait", async () => {
@@ -300,7 +295,6 @@ it("is never refused, and learns of an erasure while most of its pages still wai
   expect(await walked()).toBeLessThan(WANTED);
   await run(pull, 300, async () => (await walked()) === WANTED);
   expect(asked.filter((e) => e.status !== 200)).toEqual([]);
-  expect(await failures(a, B)).toEqual([0, 0]);
   expect(b.log.filter((line) => line.startsWith("warn"))).toEqual([]);
 });
 
@@ -321,7 +315,7 @@ it("holds only its pages back when it is refused, for as long as it was asked to
   await run(pull, CHECK_SEC - wait, async () => !(await holdsErased()));
   await run(pull, 300, async () => (await walked()) === WANTED);
   expect(refused()).toHaveLength(1);
-  expect(await failures(b, A)).toEqual([0, 0]);
+  expect(failures()).toEqual([]);
 });
 
 it("leaves a peer alone for an hour at most, whatever it asks for", async () => {
@@ -1310,5 +1304,5 @@ it("interrupts a stalled baseline when a control turn discovers a changed siblin
   expect(
     await b.sql`SELECT id FROM conditions.peer_situations(${clock.now()}) WHERE id LIKE '%:urgent'`,
   ).toHaveLength(1);
-  expect(await failures(b, A)).toEqual([0, 0]);
+  expect(failures()).toEqual([]);
 }, 20_000);

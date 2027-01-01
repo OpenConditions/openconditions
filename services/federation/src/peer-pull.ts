@@ -60,8 +60,6 @@ import {
   QUIET_CHECK_SEC,
   readLeftOut,
   reclaimReceived,
-  recordAvailability,
-  recordPeerFailure,
   selectionHash,
   settleChecked,
   signedPeerRequest,
@@ -143,14 +141,7 @@ class PeerUnavailable extends Error {
 }
 
 /** The peer answered with something no conforming peer sends. */
-class PeerFault extends Error {
-  constructor(
-    readonly failure: "signature" | "schema",
-    message: string,
-  ) {
-    super(message);
-  }
-}
+class PeerFault extends Error {}
 
 /** Reads a body of at most `max` bytes, cancelling the stream past it. */
 async function readCapped(res: Response, max: number): Promise<Uint8Array> {
@@ -158,7 +149,7 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
   let size = 0;
   for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
     size += chunk.byteLength;
-    if (size > max) throw new PeerFault("schema", `the answer is larger than ${max} bytes`);
+    if (size > max) throw new PeerFault(`the answer is larger than ${max} bytes`);
     chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks));
@@ -250,11 +241,11 @@ export class PeerPull {
 
   /**
    * One round with the peer as it is trusted now. Returns how long to wait
-   * for the next, in milliseconds. A failure is counted against the peer's
-   * health and answered with patience, never thrown.
+   * for the next, in milliseconds. A failure is said in the log and answered
+   * with patience, never thrown.
    */
   async round(peer: PeerRecord): Promise<number> {
-    const { sql, now, log } = this.deps;
+    const { sql, log } = this.deps;
     try {
       if (await isPeerBlocked(sql, peer.instanceId)) return QUIET_CHECK_SEC * 1000;
       const peerVersions = await loadPeerVersions(sql, peer.instanceId);
@@ -263,17 +254,11 @@ export class PeerPull {
       if ([...this.#backoff.values()].some((delay) => delay.failures > 0)) return wait;
       if (this.#failures > 0) log.info(`${peer.instanceId} answers again`);
       this.#failures = 0;
-      if (this.#controlFailures === 0) await recordAvailability(sql, peer.instanceId, true, now());
       return wait;
     } catch (err) {
       if (err instanceof DisposalPending) return 1000;
       if (err instanceof PeerPaced) return err.retryAfterSec * 1000;
       this.#failures += 1;
-      if (err instanceof PeerFault) {
-        await recordPeerFailure(sql, peer.instanceId, err.failure, now());
-      } else if (err instanceof PeerUnavailable) {
-        await recordAvailability(sql, peer.instanceId, false, now());
-      }
       log.warn(`pull of ${peer.instanceId}: ${err instanceof Error ? err.message : String(err)}`);
       const asked = err instanceof PeerUnavailable ? err.retryAfterSec : 0;
       return Math.max(asked, backoffSec(this.#failures)) * 1000 * (1 + this.#random() / 4);
@@ -307,10 +292,6 @@ export class PeerPull {
       if (delivery === "delivery-too-large") log.warn(line);
       else log.info(line);
     }
-    if (error instanceof PeerFault)
-      await recordPeerFailure(sql, peer.instanceId, error.failure, now());
-    if (error instanceof PeerUnavailable)
-      await recordAvailability(sql, peer.instanceId, false, now());
     if (!(error instanceof PeerPaced))
       log.warn(
         `pull of ${grant ? `${grant.source_id} of ` : ""}${peer.instanceId}: ${error.message}`,
@@ -384,10 +365,6 @@ export class PeerPull {
       this.#controlFailures++;
       this.#controlRetry =
         this.#clock() + (retry || Math.min(MAX_CHECK_RETRY_SEC, 2 ** this.#controlFailures)) * 1000;
-      if (error instanceof PeerUnavailable)
-        await recordAvailability(sql, peer.instanceId, false, this.deps.now());
-      if (error instanceof PeerFault)
-        await recordPeerFailure(sql, peer.instanceId, error.failure, this.deps.now());
       this.deps.log.warn(`control check of ${peer.instanceId}: ${String(error)}`);
     } finally {
       this.#checking = false;
@@ -509,7 +486,7 @@ export class PeerPull {
         selections: wanted.map((w) => w.selection),
       },
     );
-    if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
+    if (!answer.ok) throw new PeerFault("a request for grants was refused as a grant");
     this.#pages.allow(answer.value.budget.pages);
     this.#wholeWalks.allow(answer.value.budget.walks);
     const outcomes = await takeGrants(ctx, peer.instanceId, wanted, answer.value, this.wanted);
@@ -567,7 +544,7 @@ export class PeerPull {
       ChecksAnswer.refine((answer) => completeChecks(grants, answer), "incomplete checks"),
       checksRequest(ctx, peer.instanceId, grants),
     );
-    if (!answer.ok) throw new PeerFault("schema", "a check was refused as a grant");
+    if (!answer.ok) throw new PeerFault("a check was refused as a grant");
     const results = new Map(answer.value.results.map((r) => [r.grant, r]));
     const todos = await takeChecks(ctx, grants, answer.value);
     for (const todo of todos) {
@@ -624,7 +601,6 @@ export class PeerPull {
     const times = (this.#invalid.get(grant.ref) ?? 0) + 1;
     this.#invalid.set(grant.ref, times);
     if (times === 1) return;
-    await recordPeerFailure(ctx.sql, peer.instanceId, "schema", ctx.now());
     this.deps.log.warn(
       `${peer.instanceId} did not know what it gave out for ${grant.source_id}, ${times} times in a row: ` +
         "the source is read whole each time, and ever later",
@@ -789,7 +765,7 @@ export class PeerPull {
     const landed = await landControlsPage(ctx, grant, request, answer.value, {
       deferDisposal: this.deps.controlSql !== undefined,
     });
-    if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
+    if (landed.status === "malformed") throw new PeerFault(landed.reason);
     if (landed.status === "landed" && landed.erased > 0) {
       this.deps.log.info(
         `${peer.instanceId} erased ${landed.erased} known ids of ${grant.source_id}`,
@@ -819,7 +795,7 @@ export class PeerPull {
     if (answer === undefined) return true;
     if (!answer.ok) return this.#refused(ctx, peer, next.grant, answer.refusal);
     const landed = await landCurrentPage(ctx, next.grant, next.request, answer.value);
-    if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
+    if (landed.status === "malformed") throw new PeerFault(landed.reason);
     if (landed.status === "stale") return false;
     if (landed.released) {
       this.#released(grant);
@@ -862,7 +838,7 @@ export class PeerPull {
     if (answer === undefined) return true;
     if (!answer.ok) return this.#refused(ctx, peer, grant, answer.refusal);
     const landed = await landEventsPage(ctx, grant, request, answer.value);
-    if (landed.status === "malformed") throw new PeerFault("schema", landed.reason);
+    if (landed.status === "malformed") throw new PeerFault(landed.reason);
     if (landed.status === "landed" && landed.gaps > 0) {
       this.deps.log.warn(
         `${grant.source_id} of ${peer.instanceId} has ${landed.gaps} gaps in its events here`,
@@ -879,7 +855,7 @@ export class PeerPull {
     refusal: GrantRefusal,
   ): Promise<false> {
     if (refusal.grant !== grant.grant_id) {
-      throw new PeerFault("schema", "a refusal names another grant");
+      throw new PeerFault("a refusal names another grant");
     }
     const after = await takeRefusal(ctx, grant, refusal);
     this.#disposal = true;
@@ -987,28 +963,27 @@ export class PeerPull {
     }
     const signed = { status: res.status, headers: res.headers, body };
     if (!(await verifyPeerResponse(peer, signed, sent, this.deps.nonceStore))) {
-      throw new PeerFault("signature", `the answer at ${path} does not carry the peer's signature`);
+      throw new PeerFault(`the answer at ${path} does not carry the peer's signature`);
     }
     let value: unknown;
     try {
       value = JSON.parse(Buffer.from(body).toString("utf8"));
     } catch {
-      throw new PeerFault("schema", `the answer at ${path} is not ${FEDERATION_JSON}`);
+      throw new PeerFault(`the answer at ${path} is not ${FEDERATION_JSON}`);
     }
     if (res.status === 409 && (type === "GrantsAnswer" || type === "ChecksAnswer"))
-      throw new PeerFault("schema", "a batch request cannot be refused as one grant");
+      throw new PeerFault("a batch request cannot be refused as one grant");
     const parsed = (res.status === 409 ? (GrantRefusal as Schema<Enveloped>) : schema).safeParse(
       value,
     );
     if (!parsed.success) {
       throw new PeerFault(
-        "schema",
         `the answer at ${path} is malformed: ${parsed.error.message.slice(0, 300)}`,
       );
     }
     const about: Enveloped = parsed.data;
     if (about.origin !== peer.instanceId || about.audience !== this.deps.localInstanceId) {
-      throw new PeerFault("schema", `the answer at ${path} is between two other instances`);
+      throw new PeerFault(`the answer at ${path} is between two other instances`);
     }
     if (await takeHistory(sql, peer.instanceId, about.history, this.deps.now())) {
       this.deps.log.warn(

@@ -1108,7 +1108,7 @@ BEGIN
       conditions.federation_erasure TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE, DELETE ON conditions.federation_journal, conditions.federation_blocklist TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.federation_instance_key,
-      conditions.federation_peer_capabilities, conditions.federation_peer_health,
+      conditions.federation_peer_capabilities,
       conditions.federation_tombstone, conditions.source_authority, conditions.peer_history,
       conditions.federation_settings, conditions.federation_egress TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.federation_peer_key, conditions.federation_nonce
