@@ -52,6 +52,9 @@ beforeAll(async () => {
   vi.stubEnv("OPENCONDITIONS_RAW_DIR", dir);
   vi.stubEnv("OPENCONDITIONS_ARCHIVE_DIR", dir);
   vi.stubEnv("TRAVEL_TIME_ROUTING", "true");
+  // Run the graph transaction without requesting any extracts or Overpass data.
+  vi.stubEnv("SEGMENT_REBUILD_CRON", undefined);
+  vi.stubEnv("SEGMENT_REGIONS", "[]");
 }, 120_000);
 afterAll(async () => {
   vi.unstubAllEnvs();

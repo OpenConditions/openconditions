@@ -5,6 +5,7 @@ import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeAbandonedAttempts } from "../authority/permit.js";
 import { FeedStatusStore } from "../feed-status.js";
+import { drainBindingQueue } from "../pipeline/bind-records.js";
 import { rebindOnBoot } from "../pipeline/rebind.js";
 import { refreshSegmentSpeed } from "../pipeline/segment-speed.js";
 import { pruneSourcePollAttempts } from "../pipeline/source-status.js";
@@ -12,6 +13,7 @@ import { bindTravelTimeRoutes } from "../pipeline/travel-time-match.js";
 import { evictRawPayloads } from "../raw/evict.js";
 import { purgeForbiddenRaw } from "../raw/purge.js";
 import { startRecordJobs } from "../record-jobs.js";
+import { collectReleases } from "../releases/store.js";
 import { startScheduler } from "../scheduler.js";
 import { testPlan } from "./helpers/catalog.js";
 import { stubAuthority } from "./helpers/stub-authority.js";
@@ -19,9 +21,11 @@ import { stubAuthority } from "./helpers/stub-authority.js";
 vi.mock("@openconditions/storage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@openconditions/storage")>()),
   maintainObservationPartitions: vi.fn(async () => ({ created: [], dropped: [] })),
+  analyzeClosedObservationPartitions: vi.fn(async () => []),
   rollupObservations: vi.fn(async () => ({ rows: 0 })),
   pruneRollups: vi.fn(async () => ({ hourly: 0, daily: 0, retired: 0 })),
   pruneRevisions: vi.fn(async () => 0),
+  pruneObservationMetadata: vi.fn(async () => ({})),
   sweepRecords: vi.fn(async () => ({})),
   refreshFlippedFusions: vi.fn(async () => 0),
 }));
@@ -37,22 +41,38 @@ vi.mock("../raw/purge.js", () => ({
   purgeForbiddenRaw: vi.fn(async () => ({ removed: new Map(), pending: [] })),
 }));
 vi.mock("../pipeline/segment-speed.js", () => ({ refreshSegmentSpeed: vi.fn(async () => {}) }));
+vi.mock("../pipeline/bind-records.js", () => ({ drainBindingQueue: vi.fn() }));
 vi.mock("../pipeline/travel-time-match.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/travel-time-match.js")>()),
   bindTravelTimeRoutes: vi.fn(async () => ({ bound: 0, matched: 0, more: false })),
 }));
 vi.mock("../pipeline/rebind.js", () => ({ rebindOnBoot: vi.fn(async () => ({ rebound: 0 })) }));
+vi.mock("../releases/store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../releases/store.js")>()),
+  collectReleases: vi.fn(async () => ({ releases: 0, contents: 0 })),
+}));
 vi.mock("../pipeline/source-status.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pipeline/source-status.js")>()),
   pruneSourcePollAttempts: vi.fn(async () => ({ deleted: 0 })),
 }));
 
-const sql = {} as never;
-const maintenanceSql = {} as never;
+// Release retention opens its transaction in the scheduler itself.
+const transaction = (parts: TemplateStringsArray) => {
+  if (parts[0]?.includes("FROM conditions.ingest_role_lease")) return [{}];
+  if (parts[0]?.includes("pg_current_xact_id_if_assigned")) return [{ xid: null, pid: 1 }];
+  return [];
+};
+const sql = { pool: "writer" } as never;
+const maintenanceSql = {
+  pool: "maintenance",
+  begin: async (_options: string, run: (tx: typeof transaction) => unknown) => run(transaction),
+} as never;
+const maintenancePool = expect.objectContaining({ pool: "maintenance" });
 const HOUR_MS = 3_600_000;
 
 beforeEach(() => {
-  vi.useFakeTimers({ now: new Date("2026-10-15T00:00:30Z") });
+  // Cron runs in local time. Keep this hour clear of the nightly jobs.
+  vi.useFakeTimers({ now: new Date(2026, 9, 15, 0, 0, 30) });
   vi.clearAllMocks();
 });
 
@@ -80,15 +100,17 @@ describe("the record jobs", () => {
       startRecordJobs(sql, maintenanceSql, { ...options, authority: stubAuthority("primary") }),
     );
     expect(storage.maintainObservationPartitions).toHaveBeenCalled();
+    expect(storage.analyzeClosedObservationPartitions).toHaveBeenCalled();
     expect(storage.rollupObservations).toHaveBeenCalled();
     expect(storage.sweepRecords).toHaveBeenCalled();
+    expect(storage.pruneObservationMetadata).toHaveBeenCalled();
     expect(storage.refreshFlippedFusions).toHaveBeenCalled();
     expect(evictRawPayloads).toHaveBeenCalledWith(
-      maintenanceSql,
+      maintenancePool,
       expect.objectContaining({ dir: "/data/raw" }),
     );
     expect(purgeForbiddenRaw).toHaveBeenCalledWith(
-      maintenanceSql,
+      maintenancePool,
       expect.objectContaining({ dir: "/data/raw", role: "primary" }),
     );
   });
@@ -98,15 +120,17 @@ describe("the record jobs", () => {
       startRecordJobs(sql, maintenanceSql, { ...options, authority: stubAuthority("heavy") }),
     );
     expect(storage.maintainObservationPartitions).not.toHaveBeenCalled();
+    expect(storage.analyzeClosedObservationPartitions).not.toHaveBeenCalled();
     expect(storage.rollupObservations).not.toHaveBeenCalled();
     expect(storage.sweepRecords).not.toHaveBeenCalled();
+    expect(storage.pruneObservationMetadata).not.toHaveBeenCalled();
     expect(storage.refreshFlippedFusions).not.toHaveBeenCalled();
     expect(purgeForbiddenRaw).toHaveBeenCalledWith(
-      maintenanceSql,
+      maintenancePool,
       expect.objectContaining({ dir: "/data/raw", role: "heavy" }),
     );
     expect(evictRawPayloads).toHaveBeenCalledWith(
-      maintenanceSql,
+      maintenancePool,
       expect.objectContaining({ dir: "/data/raw" }),
     );
   });
@@ -130,28 +154,34 @@ describe("the scheduler", () => {
   it("runs the segment refresh, poll-history pruning and boot rebind on the primary", async () => {
     await anHourOf(start(true));
     expect(rebindOnBoot).toHaveBeenCalledOnce();
+    expect(drainBindingQueue).toHaveBeenCalled();
+    expect(collectReleases).toHaveBeenCalledOnce();
     expect(refreshSegmentSpeed).toHaveBeenCalled();
     expect(closeAbandonedAttempts).toHaveBeenCalled();
     expect(pruneSourcePollAttempts).toHaveBeenCalled();
   });
 
-  it("neither matches nor routes on travel times unless the operator says so", async () => {
-    for (const value of [undefined, "", "false", "1", "ture"]) {
+  it.each([undefined, "", "false", "1", "ture"])(
+    "neither matches nor routes on travel times with TRAVEL_TIME_ROUTING=%j",
+    async (value) => {
       vi.stubEnv("TRAVEL_TIME_ROUTING", value);
       await anHourOf(start(true));
-    }
-    expect(bindTravelTimeRoutes).not.toHaveBeenCalled();
-    expect(refreshSegmentSpeed).toHaveBeenCalled();
-    for (const [, , options] of vi.mocked(refreshSegmentSpeed).mock.calls)
-      expect(options).toEqual({ travelTimes: false });
-  });
+      expect(bindTravelTimeRoutes).not.toHaveBeenCalled();
+      expect(refreshSegmentSpeed).toHaveBeenCalled();
+      for (const [, , options] of vi.mocked(refreshSegmentSpeed).mock.calls)
+        expect(options).toEqual({ travelTimes: false, beforeBatch: undefined });
+    },
+  );
 
   it("matches travel-time routes apart from the refresh once opted in", async () => {
     vi.stubEnv("TRAVEL_TIME_ROUTING", " True ");
     await anHourOf(start(true));
-    expect(bindTravelTimeRoutes).toHaveBeenCalledWith(maintenanceSql, expect.any(Function));
+    expect(bindTravelTimeRoutes).toHaveBeenCalledWith(maintenancePool, expect.any(Function), {
+      beforeBatch: undefined,
+    });
     expect(refreshSegmentSpeed).toHaveBeenLastCalledWith(sql, expect.any(Function), {
       travelTimes: true,
+      beforeBatch: undefined,
     });
     vi.clearAllMocks();
     await anHourOf(start(false));
@@ -161,7 +191,10 @@ describe("the scheduler", () => {
   it("runs none of them on a heavy process", async () => {
     await anHourOf(start(false));
     expect(rebindOnBoot).not.toHaveBeenCalled();
+    expect(drainBindingQueue).not.toHaveBeenCalled();
+    expect(collectReleases).not.toHaveBeenCalled();
     expect(refreshSegmentSpeed).not.toHaveBeenCalled();
+    expect(closeAbandonedAttempts).not.toHaveBeenCalled();
     expect(pruneSourcePollAttempts).not.toHaveBeenCalled();
   });
 });
