@@ -40,6 +40,7 @@ beforeEach(async () => {
   quick = await derived(live.image, 2, {
     files: {
       "feeds/charging/fr.jsonc": (text) => text.replace('"cadenceSec": 600', '"cadenceSec": 2'),
+      "feeds/roads/nl.jsonc": (text) => text.replace('"cadenceSec": 60', '"cadenceSec": 2'),
       "feeds/fuel/es.jsonc": (text) => text.replace('"cadenceSec": 1800', '"cadenceSec": 2'),
     },
   });
@@ -105,7 +106,10 @@ it("runs the installed release on cold primary, worker and raw CLI without image
     await writeFile(join(dist, "package.json"), '{"type":"module"}');
     for (const stage of ["manifest", "bare"]) {
       if (stage === "bare") await rm(join(dist, "release.json"));
-      const prior = await finished(FUEL);
+      // Each cold start must actually adopt and poll. A listening socket
+      // or a successful attempt from the previous process proves neither.
+      const prior = await attempts(FUEL);
+      const roads = await attempts(ndw);
       const worker = live.launch(
         "heavy",
         { OPENCONDITIONS_STATE_DIR: join(live.directory, stage, "heavy") },
@@ -118,19 +122,25 @@ it("runs the installed release on cold primary, worker and raw CLI without image
         dist,
       );
       await primary.ready();
-      await expect.poll(() => finished(FUEL), within(20_000)).toBeGreaterThan(prior);
-      expect((await attempts(FUEL)).at(-1)?.role).toBe("heavy");
-      await expect
-        .poll(
-          async () => (await attempts(ndw)).some((poll) => poll.outcome === "changed"),
-          within(20_000),
-        )
-        .toBe(true);
-      const current = await status();
-      expect(current.release.digest).toBe(quick.digest);
-      expect(current.roles).toHaveLength(2);
-      for (const role of current.roles)
-        expect(role).toMatchObject({ live: true, current: true, problems: {} });
+      const successful = async (id: string, before: number, role: string) =>
+        (await attempts(id))
+          .slice(before)
+          .some(
+            (poll) =>
+              poll.role === role &&
+              (poll.outcome === "changed" ||
+                (before > 0 && poll.outcome === "validated_unchanged")),
+          );
+      await expect.poll(() => successful(FUEL, prior.length, "heavy"), within(20_000)).toBe(true);
+      await expect.poll(() => successful(ndw, roads.length, "primary"), within(20_000)).toBe(true);
+      // Adoption is published by the lease heartbeat, after listening starts.
+      await expect.poll(status, within(15_000)).toMatchObject({
+        release: { digest: quick.digest },
+        roles: [
+          { live: true, current: true, problems: {} },
+          { live: true, current: true, problems: {} },
+        ],
+      });
       await stop(primary);
       await stop(worker);
       const replay = await live.raw(dist, "replay", ndw, "--from", "2000-01-01T00:00:00Z");
@@ -138,8 +148,16 @@ it("runs the installed release on cold primary, worker and raw CLI without image
       expect(replay.out).toMatch(/[1-9]\d* same, 0 changed, 0 new, 0 gone/);
     }
     const reader = quick.manifest.artifacts.find((a) => a.family === "roads/datex2")!;
+    const damage = () => live.db.sql`UPDATE conditions.release_content
+      SET data = ${Buffer.from("broken")} WHERE digest = ${reader.digest}`;
+    // Ordinary writes cannot store corrupt bytes. Simulate storage damage
+    // in this disposable database to exercise the reader's independent check.
+    await expect(damage()).rejects.toMatchObject({
+      constraint_name: "release_content_digest_check",
+    });
     await live.db
-      .sql`UPDATE conditions.release_content SET data = ${Buffer.from("broken")} WHERE digest = ${reader.digest}`;
+      .sql`ALTER TABLE conditions.release_content DROP CONSTRAINT release_content_digest_check`;
+    expect((await damage()).count).toBe(1);
     const refused = await live.raw(dist, "replay", ndw, "--from", "2000-01-01T00:00:00Z");
     expect(refused.out, refused.err).toContain("unavailable (reader refused");
     expect(refused.out).not.toContain("same,");

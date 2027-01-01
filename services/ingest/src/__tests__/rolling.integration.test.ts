@@ -414,14 +414,16 @@ it("asks no publisher for a cell, and refreshes source rows, only once it is pro
     (await db.sql`SELECT attribution FROM conditions.source WHERE id=${feed}`)[0]?.attribution;
   const next = launch("primary", config);
   expect(await next.ready()).toMatchObject({ work: "standby" });
-  const read = async () => {
+  const read = async (interactive = true) => {
+    const source = "de-tankerkoenig-fuel";
+    const acquisition = interactive ? `&acquisition=interactive&acquireSource=${source}` : "";
     const response = await next.get(
-      "/features?bbox=13.438,52.528,13.443,52.533&kind=fuel_station&source=de-tankerkoenig-fuel",
+      `/features?bbox=13.438,52.528,13.443,52.533&kind=fuel_station&source=${source}${acquisition}`,
       { authorization: `Bearer ${token}` },
     );
     expect(response.status).toBe(200);
-    const { coverage } = (await response.json()) as { coverage: { sources: object[] } };
-    return coverage.sources[0];
+    const { coverage } = (await response.json()) as { coverage?: { sources: object[] } };
+    return coverage?.sources[0];
   };
   const cells = async () =>
     (
@@ -433,6 +435,8 @@ it("asks no publisher for a cell, and refreshes source rows, only once it is pro
   first.child.kill("SIGTERM");
   await expect.poll(async () => (await next.ready()).work, { timeout: 10000 }).toBe("active");
   expect(await credit()).toBe("Fixture");
+  expect(await read(false)).toBeUndefined();
+  expect(await cells()).toEqual([]);
   expect(await read()).toMatchObject({ complete: false, reason: "deadline", action: "retry" });
   expect(await cells()).toEqual(["running"]);
 }, 45000);

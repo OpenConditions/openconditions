@@ -313,6 +313,8 @@ describe("what a change takes away", () => {
   it("leaves the importers of the rest where they are tried from", async () => {
     t = await testInstance();
     await t.approve(IRVE, MINETUR);
+    const files = async () => (await readdir(join(t.directory, "importers"))).sort();
+    const previous = await files();
     const release = testRelease(2, { readers: readers({ irve: irveReader("irve 2") }) });
     await t.operations.import(await t.publisher.publish(release), WHO);
     t.ctx.importers = tryingRunner(new Map(), async (artifact) => {
@@ -324,13 +326,14 @@ describe("what a change takes away", () => {
     expect((await t.apply(change)).outcome).toBe("committed");
 
     // Once no release that is held has it, its file goes.
-    const files = () => readdir(join(t.directory, "importers"));
-    expect(await files()).toHaveLength(1);
+    const reader = release.manifest.artifacts.find((part) => part.family === "charging/irve");
+    if (!reader) throw new Error("expected the new IRVE reader");
+    expect(await files()).toEqual([...previous, `${reader.digest}.mjs`].sort());
     await t.sql`
       UPDATE conditions.instance_state SET release = previous_release, previous_release = NULL`;
     await t.sql`DELETE FROM conditions.importer_release WHERE digest = ${release.digest}`;
     await t.ctx.cache.tidy(t.sql);
-    expect(await files()).toEqual([]);
+    expect(await files()).toEqual(previous);
   });
 
   it("is not believed of a release its publisher took back", async () => {
