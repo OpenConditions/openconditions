@@ -24,6 +24,7 @@ import {
   setPermissions,
   TEST_SECRETS_KEY,
   type TestDatabase,
+  trustedClock,
 } from "@openconditions/test-database";
 import Fastify from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -208,6 +209,7 @@ const events = (local: string) => `oc:situation:${EVENTS}:${local}`;
 beforeAll(async () => {
   [theirs, ours] = await Promise.all([createTestDatabase(), createTestDatabase()]);
   for (const db of [theirs, ours]) {
+    await trustedClock(db.sql);
     await ensureObservationPartitions(db.sql, {
       classes: retentionClasses(registry),
       now: new Date(FETCHED_AT),
@@ -266,7 +268,7 @@ it("lists what a peer sent after this instance's own, a source from one origin o
     id: events("n1"),
     provenance: { instanceId: PEER, originChain: [{ instanceId: PEER, viaPeer: PEER }] },
     // How long it may be shown without another answer of the peer's.
-    freshness: { expiresAt: "2026-09-06T12:00:00.000Z" },
+    freshness: { expiresAt: "2026-09-06T11:00:00.000Z" },
   });
 });
 
@@ -336,14 +338,19 @@ it("withholds from the public what its own catalogue restricts, whoever sent it"
   }
 });
 
-it("shows this instance's own again as soon as the operator says so", async () => {
+it("shows this instance's own again once the operator said so and it was collected", async () => {
   await chooses(EVENTS, null);
+  // What the peer sent stays until the source has been collected here again.
+  expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("n1"), events("n2")]);
+  now = "2026-09-06T10:02:00.000Z";
+  await ours.sql`UPDATE conditions.source_status SET accepted_finished_at = ${now} WHERE source = ${EVENTS}`;
+  await ours.sql`SELECT conditions.settle_authority(${EVENTS}, ${now})`;
   expect(idsOf(await get(`/situations?source=${EVENTS}`))).toEqual([events("mine")]);
   expect(await status(`/situations/${encodeURIComponent(events("n1"))}`)).toBe(404);
 });
 
 it("shows nothing received once the peer has been silent too long", async () => {
-  now = "2026-09-06T12:00:01.000Z";
+  now = "2026-09-06T11:00:01.000Z";
   expect(idsOf(await get("/features?kind=measurement_site"))).toEqual([]);
   expect(idsOf(await get("/observations/latest?property=traffic.speed"))).toEqual([]);
   expect(idsOf(await get("/offers"))).toEqual([]);

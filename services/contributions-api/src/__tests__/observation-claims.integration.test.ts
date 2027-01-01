@@ -1041,6 +1041,16 @@ describe("a crowd reading never takes a restricted source's location", () => {
 });
 
 describe("a deleted reporter's key", () => {
+  /** The feeds count as polling, so the sweep ends none of their records. */
+  const feedsPolled = () => sql`
+    INSERT INTO conditions.source_status
+      (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
+       accepted_slowest_cadence_sec, accepted_freshness_window_sec)
+    VALUES ('de-bw-mobidata-charging', ${clock.now}, ${clock.now}, 300, 300, 900),
+           ('es-minetur-fuel', ${clock.now}, ${clock.now}, 300, 300, 900)
+    ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,
+      accepted_finished_at = EXCLUDED.accepted_finished_at`;
+
   const liveSubject = { featureId: live.feature["id"] as string, componentKey: "262397002" };
   const registerSubject = {
     featureId: register.feature["id"] as string,
@@ -1168,14 +1178,7 @@ describe("a deleted reporter's key", () => {
     await sql`UPDATE conditions.reporter
       SET last_active_at = '2025-09-01T00:00:00Z', entitlement_expires_at = '2025-09-02T00:00:00Z'
       WHERE key_id = ${gone.key.keyId}`;
-    // The feeds count as polling, so the sweep ends none of their records.
-    await sql`INSERT INTO conditions.source_status
-        (source, last_success_at, accepted_finished_at, accepted_cadence_sec,
-         accepted_slowest_cadence_sec, accepted_freshness_window_sec)
-      VALUES ('de-bw-mobidata-charging', ${clock.now}, ${clock.now}, 300, 300, 900),
-             ('es-minetur-fuel', ${clock.now}, ${clock.now}, 300, 300, 900)
-      ON CONFLICT (source) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,
-        accepted_finished_at = EXCLUDED.accepted_finished_at`;
+    await feedsPolled();
 
     await expectStripped(gone.key, kept.key, landed, async () => {
       const counts = await sweepRecords(sql, {
@@ -1211,11 +1214,12 @@ describe("a deleted reporter's key", () => {
         (id, subject_class, subject_id, claim_type, key_id, reason, signature, created_at)
       VALUES ('legacy-flag', 'observation', ${oldId}, 'flag', ${key.keyId}, 'spam', 'sig', ${clock.now})`;
     const sweep = async () => {
+      await feedsPolled();
       const counts = await sweepRecords(sql, {
         registry,
         instanceId: INSTANCE,
         now: clock.now,
-        maxAgeSec: 365 * 86400,
+        maxAgeSec: 3600,
         historyDays: 7,
       });
       expect(counts.busy).toBe(0);

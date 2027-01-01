@@ -35,9 +35,9 @@ async function seedEntry(recordId: string, createdAt: string, source = "events")
     ON CONFLICT (source_id) DO UPDATE SET version = excluded.version`;
   await sql`
     INSERT INTO conditions.federation_outbox
-      (source_id, version, ordinal, operation, record_class, record_id, kind, domain, revision,
+      (source_id, version, ordinal, position, operation, record_class, record_id, kind, domain, revision,
        snapshot, after, created_at)
-    VALUES (${source}, ${version}, 1, 'create', 'situation', ${recordId}, 'incident', 'roads', 1,
+    VALUES (${source}, ${version}, 1, ${version}, 'create', 'situation', ${recordId}, 'incident', 'roads', 1,
             ${sql.json({ id: recordId })}, '{"bbox":null,"priority":true}', ${createdAt}::timestamptz)`;
 }
 
@@ -78,25 +78,23 @@ describe("pruneOutbox — the tier-time-floor retention bound", () => {
     expect(await survivingRecordIds()).toEqual(["recent-10d", "edge-36d"]);
   }, 30_000);
 
-  it("keeps an erasure until no grant that stood then is answered any more", async () => {
-    const erase = (recordId: string) => sql`
-      UPDATE conditions.federation_outbox
-         SET operation = 'delete', snapshot = NULL, after = NULL, tombstone_reason = 'rights_revoked'
-       WHERE record_id = ${recordId}`;
+  it("keeps what peers are told of an erasure until no grant that stood then is answered any more", async () => {
     const kept = ERASURE_TOLD_SEC / DAY_SEC;
     expect(kept).toBe(67);
-    for (const [name, age] of [
-      ["ended-40d", 40],
-      ["told-40d", 40],
-      ["told-66d", kept - 1],
-      ["over-68d", kept + 1],
+    for (const [position, age] of [
+      [1, 40],
+      [2, kept - 1],
+      [3, kept + 1],
     ] as const) {
-      await seedEntry(name, daysAgo(age));
-      if (name !== "ended-40d") await erase(name);
+      await sql`
+        INSERT INTO conditions.federation_erasure
+          (source_id, version, ordinal, record_class, position, erased_at)
+        VALUES ('s', ${position}, 1, 'situation', ${position}, ${daysAgo(age)})`;
     }
-    expect((await pruneOutbox(sql, { now: NOW, batchSize: 1 })).deleted).toBe(2);
-    expect(await survivingRecordIds()).toEqual(["told-40d", "told-66d"]);
-    expect((await pruneOutbox(sql, { now: NOW })).deleted).toBe(0);
+    await pruneOutbox(sql, { now: NOW });
+    const left = await sql<{ position: string }[]>`
+      SELECT position FROM conditions.federation_erasure ORDER BY version`;
+    expect(left.map((row) => Number(row.position))).toEqual([1, 2]);
   }, 30_000);
 
   it("is idempotent: a second prune deletes nothing", async () => {

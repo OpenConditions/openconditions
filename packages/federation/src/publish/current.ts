@@ -8,7 +8,7 @@ import {
   type Place,
   REPAIR_UNIT_ROWS,
 } from "../contract/messages.js";
-import { classesOf, PROTOCOL_VERSION } from "../contract/selection.js";
+import { classesOf } from "../contract/selection.js";
 import {
   type Fence,
   openToken,
@@ -20,12 +20,14 @@ import {
   type Answered,
   answerUnder,
   bindingOf,
+  cappedEvidence,
+  type Envelope,
   type GrantRow,
   type PublishedSource,
   type PublisherContext,
   refusal,
 } from "./grants.js";
-import { loadGiven, provenApart, readFence, type Scan, type ScannedRow, scanRows } from "./rows.js";
+import { loadGiven, provenApart, readFence, type Scan, scanRows } from "./rows.js";
 
 /**
  * What holds now of a source, for one grant, a page at a time. A walk goes
@@ -42,7 +44,7 @@ export interface PageBudget {
   rows: number;
   /** Records stated. */
   items: number;
-  /** Bytes of record bodies. */
+  /** Bytes of all that is said of rows. */
   bytes: number;
   /** Wall-clock milliseconds before the page ends where it is. */
   ms: number;
@@ -57,6 +59,11 @@ export const PAGE_BUDGET: PageBudget = {
 
 /** Records read at once: a page that fills up has read at most this many in vain. */
 const LOAD_ROWS = 64;
+
+/** What a position costs a page, one with its class, and the first of a deadline's: digits, names and commas. */
+const POSITION_BYTES = 17;
+const PLACE_BYTES = 52;
+const GROUP_BYTES = 72;
 
 /** A record too large for any page, withheld by name and to be reported by the caller. */
 export interface OversizeRecord {
@@ -121,11 +128,11 @@ export async function readCurrentPage(
   request: CurrentRequest,
   budget: PageBudget = PAGE_BUDGET,
 ): Promise<Answered<CurrentRead>> {
-  return answerUnder(ctx, audience, request, async (tx, { grant, source }) => {
+  return answerUnder(ctx, audience, request, async (tx, { grant, source, head }) => {
     const at = ctx.now();
     const invalid = () => ({
       ok: false as const,
-      refusal: refusal(ctx, audience, grant.id, { status: "invalid", reason: "token" }),
+      refusal: refusal(head, grant.id, { status: "invalid", reason: "token" }),
     });
     const classes = classesOf(grant.selection);
     let walk: Walk;
@@ -153,13 +160,15 @@ export async function readCurrentPage(
         empty: next.empty,
       };
     }
-    return { ok: true, value: await buildPage(ctx, tx, grant, source, request, walk, at, budget) };
+    const page = await buildPage(ctx, tx, head, grant, source, request, walk, at, budget);
+    return { ok: true, value: page };
   });
 }
 
 async function buildPage(
   ctx: PublisherContext,
   tx: postgres.TransactionSql,
+  head: Envelope,
   grant: GrantRow,
   source: PublishedSource,
   request: CurrentRequest,
@@ -233,9 +242,7 @@ async function buildPage(
   const cls = classes[index];
   const page: CurrentPage = {
     type: "CurrentPage",
-    protocol: PROTOCOL_VERSION,
-    origin: ctx.origin,
-    audience: grant.audience,
+    ...head,
     grant: grant.id,
     generation: grant.generation,
     epoch: grant.epoch,
@@ -247,6 +254,7 @@ async function buildPage(
     version: source.version,
     at,
     intervals,
+    evidence: cappedEvidence(walk.start.evidence, source.evidence),
     ...(asked.length === 0 ? {} : { bodies: named.bodies, gone: named.gone }),
     ...(withheld.length === 0
       ? {}
@@ -262,7 +270,6 @@ async function buildPage(
               empty,
             }),
             boundary,
-            evidence: walk.start.evidence,
           },
         }
       : {
@@ -319,7 +326,8 @@ async function answerNamed(
         gone.push({ class: cls, at });
         continue;
       }
-      const size = bytesOf(row.record);
+      const body = { class: cls, at, version: row.version, record: row.record as never };
+      const size = bytesOf(body) + 1;
       if (size > budget.bytes) {
         withheld.push({ recordClass: cls, at, recordId: row.record.id, bytes: size });
         continue;
@@ -327,7 +335,7 @@ async function answerNamed(
       if (spent.items >= budget.items || spent.bytes + size > budget.bytes) return answered;
       spent.bytes += size;
       spent.items += 1;
-      bodies.push({ class: cls, at, version: row.version, record: row.record as never });
+      bodies.push(body);
     }
   }
   return answered;
@@ -341,9 +349,11 @@ interface Stated {
 }
 
 /**
- * Turns a scan into intervals, reading the records it needs a few at a time
- * until the page is full. An interval then ends just before the first record
- * left out, so nothing between is skipped and nothing is read twice.
+ * Turns a scan into intervals, row by row in its order, each counted as it
+ * will be sent: a page full of positions alone ends where it has to like one
+ * full of records. Records are read a few ahead. An interval ends just before
+ * the first row left out, so nothing between is skipped and nothing is read
+ * twice.
  */
 async function stateRows(
   tx: postgres.TransactionSql,
@@ -372,81 +382,87 @@ async function stateRows(
   deadline: number,
 ): Promise<Stated> {
   const withheld: OversizeRecord[] = [];
-  const items = new Map<number, Interval["items"][number]>();
-  /** Rows the scan took for members whose record, read whole, is not: their positions ended. */
-  const refused = new Set<number>();
-  const wanted = scan.rows.filter((row) => row.say === "body");
-  let through = scan.through;
-  cut: for (let i = 0; i < wanted.length; i += LOAD_ROWS) {
-    const batch = wanted.slice(i, i + LOAD_ROWS);
-    if (i > 0 && performance.now() >= deadline) {
-      through = (batch[0] as ScannedRow).at - 1;
-      break;
-    }
-    const rows = await loadGiven(
-      tx,
-      cls,
-      { selection: grant.selection, source },
-      batch.map((row) => row.at),
-      now,
-    );
-    for (const { at } of batch) {
-      const row = rows.get(at);
-      if (row === undefined) {
-        refused.add(at);
-        continue;
-      }
-      const size = bytesOf(row.record);
-      if (size > budget.bytes) {
-        withheld.push({ recordClass: cls, at, recordId: row.record.id, bytes: size });
-        continue;
-      }
-      if (spent.items >= budget.items || spent.bytes + size > budget.bytes) {
-        through = at - 1;
-        break cut;
-      }
-      spent.items += 1;
-      spent.bytes += size;
-      items.set(at, { at, version: row.version, record: row.record as never });
-    }
-  }
-
   const intervals: Interval[] = [];
-  let after = from;
   const units =
     scan.units.length > 0 ? scan.units : [{ unit: 0, through: scan.through, whole: true }];
   for (const [i, unit] of units.entries()) {
-    if (after >= through) break;
-    const last = i === units.length - 1 ? scan.through : unit.through;
-    const end = Math.min(last, through);
-    const open = intervals.at(-1);
+    const through = i === units.length - 1 ? scan.through : unit.through;
     const mode = unit.whole ? "whole" : "changes";
-    if (open?.mode === mode) open.through = end;
-    else intervals.push({ class: cls, after, through: end, mode, items: [] });
-    after = end;
+    const open = intervals.at(-1);
+    if (open?.mode === mode) open.through = through;
+    else intervals.push({ class: cls, after: open?.through ?? from, through, mode, items: [] });
   }
-  let current = 0;
-  const intervalOf = (at: number): Interval | undefined => {
-    while ((intervals[current]?.through ?? at) < at) current += 1;
-    return intervals[current];
+
+  const wanted = scan.rows.filter((row) => row.say === "body").map((row) => row.at);
+  let bodies: Awaited<ReturnType<typeof loadGiven>> = new Map();
+  let loaded = 0;
+  /** The record at a position, read with those after it; undefined for one not given after all. */
+  const bodyAt = async (at: number) => {
+    if (loaded === 0 || at > (wanted[loaded - 1] as number)) {
+      const batch = wanted.slice(loaded, loaded + LOAD_ROWS);
+      bodies = await loadGiven(tx, cls, { selection: grant.selection, source }, batch, now);
+      loaded += batch.length;
+    }
+    return bodies.get(at);
   };
+
+  let through = scan.through;
+  let current = 0;
   for (const row of scan.rows) {
-    if (row.at > through) break;
-    const interval = intervalOf(row.at);
+    while ((intervals[current]?.through ?? row.at) < row.at) current += 1;
+    const interval = intervals[current];
     if (interval === undefined) break;
-    const item = items.get(row.at);
-    if (item !== undefined) interval.items.push(item);
-    else if (interval.mode === "whole") continue;
-    else if (row.say === "end" || refused.has(row.at)) {
-      if (row.at > held) continue;
+    const unread = row.say === "body" && loaded > 0 && row.at > (wanted[loaded - 1] as number);
+    if (unread && performance.now() >= deadline) {
+      through = row.at - 1;
+      break;
+    }
+    const body = row.say === "body" ? await bodyAt(row.at) : undefined;
+    const item = body && { at: row.at, version: body.version, record: body.record as never };
+    const size = item === undefined ? 0 : bytesOf(item) + 1;
+    const withholds = body !== undefined && size > budget.bytes;
+    // A record the scan took for a member and that is none when read whole has ended for its holder.
+    const ends = row.say === "end" || (row.say === "body" && body === undefined);
+    const group =
+      row.say === "renewal"
+        ? interval.renewals?.find((g) => g.expiresAt === row.expiresAt)
+        : undefined;
+    const cost = withholds
+      ? PLACE_BYTES
+      : item !== undefined
+        ? size
+        : row.say === "renewal" && group === undefined
+          ? GROUP_BYTES
+          : POSITION_BYTES;
+    if (
+      spent.bytes + cost > budget.bytes ||
+      (item !== undefined && !withholds && spent.items >= budget.items)
+    ) {
+      through = row.at - 1;
+      break;
+    }
+    if (body !== undefined && withholds) {
+      withheld.push({ recordClass: cls, at: row.at, recordId: body.record.id, bytes: size });
+    } else if (item !== undefined) {
+      interval.items.push(item);
+      spent.items += 1;
+    } else if (interval.mode === "whole" || (ends && row.at > held)) {
+      continue;
+    } else if (ends) {
       interval.ends ??= [];
       interval.ends.push(row.at);
-    } else if (row.say === "renewal") {
+    } else if (group !== undefined) {
+      group.at.push(row.at);
+    } else {
       interval.renewals ??= [];
-      const group = interval.renewals.find((g) => g.expiresAt === row.expiresAt);
-      if (group === undefined) interval.renewals.push({ expiresAt: row.expiresAt, at: [row.at] });
-      else group.at.push(row.at);
+      interval.renewals.push({ expiresAt: row.expiresAt, at: [row.at] });
     }
+    spent.bytes += cost;
   }
-  return { intervals, through: Math.max(through, from), withheld };
+
+  through = Math.max(through, from);
+  const stated = intervals
+    .filter((interval) => interval.after < through)
+    .map((interval) => ({ ...interval, through: Math.min(interval.through, through) }));
+  return { intervals: stated, through, withheld };
 }

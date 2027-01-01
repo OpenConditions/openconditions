@@ -31,6 +31,7 @@ function closure(license: string, local: string): OutboxEntry {
     sourceEpoch: "8d1f6a2c-04b7-4e5a-b1c3-7f2e9d60a514",
     version: 1,
     ordinal: 0,
+    position: 1001,
     operation: "create",
     recordClass: "situation",
     recordId: record.id,

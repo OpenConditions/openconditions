@@ -168,18 +168,12 @@ it("keeps its events out of a page that lands while its publisher's erasure is p
         txid: "1",
         sourceId: EVENTS,
         sourceEpoch: held.epoch,
-        version: 9,
+        version: 199,
         ordinal: 1,
-        operation: "delete",
+        operation: "erase",
         recordClass: "situation",
-        recordId: ERASED,
-        canonicalId: null,
-        kind: "incident",
-        domain: "roads",
+        position: event?.position,
         createdAt: clock.now,
-        tombstone: true,
-        reason: "rights_revoked",
-        revision: (event?.revision ?? 1) + 1,
       },
     ],
   };
@@ -217,5 +211,6 @@ it("lets a page land and another origin be chosen in turn, neither waiting for t
   );
   expect(landed).toMatchObject({ status: "landed" });
   expect(chosen).toMatchObject({ changed: true });
-  expect((await shown(b, "situation", clock.now)).size).toBe(0);
+  // It was read whole before the choice, so it stays until this instance was read whole itself.
+  expect((await shown(b, "situation", clock.now)).size).toBe(2);
 });

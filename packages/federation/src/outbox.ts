@@ -8,9 +8,11 @@
  * An entry holds the record as the public could see it at that change. It is
  * checked again when it is read, against what the instance may tell now:
  * extras only from a source that federates them, nothing of a source now
- * withheld from copies, only public licences, and only what the subscriber's filter
- * keeps (`applyRecordFilter`). Delete entries carry the reason and the
- * revision the record ended at, and no record.
+ * withheld from copies or read from a peer, only public licences, and only what
+ * the subscriber's filter keeps (`applyRecordFilter`). Delete entries carry the
+ * reason and the revision the record ended at, and no record. An erasure takes
+ * every entry of its record out of the journal and leaves one that names the
+ * place they told of: who read one of them knows which record it was.
  *
  * Who reads it: anyone, the last day of it (`GET /peer/outbox`), and the push
  * to peers. What a peer pulls it pulls under a grant, one source at a time
@@ -55,7 +57,7 @@ import {
 } from "./record-filter.js";
 import { sortedKeys } from "./sorted-keys.js";
 
-export type OutboxOperation = "create" | "update" | "delete";
+export type OutboxOperation = "create" | "update" | "delete" | "erase";
 
 /**
  * The composite journal cursor. `txid` is the row's creating transaction id
@@ -227,12 +229,14 @@ interface JournalRow {
   source_id: string;
   version: string;
   ordinal: number;
+  position: string;
   operation: OutboxOperation;
   record_class: RecordClass;
-  record_id: string;
+  /** Null on an erasure, with everything else that says which record it was. */
+  record_id: string | null;
   canonical_id: string | null;
-  kind: string;
-  domain: string;
+  kind: string | null;
+  domain: string | null;
   after: { bbox: [number, number, number, number] | null } | null;
   tombstone_reason: string | null;
   revision: number | null;
@@ -241,22 +245,27 @@ interface JournalRow {
   extras_federate: boolean | null;
   /** The exits closed to the source now; null for one the catalogue does not hold. */
   withheld: SourceExit[] | null;
+  /** This instance speaks for the source now. */
+  own: boolean;
 }
 
 /** Records read at once. */
 const SNAPSHOTS_AT_ONCE = 32;
 
+/** Whether an entry ends its record for whoever was told of it. */
+const endsRecord = ({ operation }: JournalRow) => operation === "delete" || operation === "erase";
+
 /**
  * Whether an entry may be sent, as far as it says so without its record: a
- * change of a source withheld since is not, while a delete always is, so a
- * subscriber ends its copy.
+ * change of a source withheld since, or read from a peer since, is not, while an
+ * end always is, so a subscriber ends its copy.
  */
 function maySend(row: JournalRow, filter: RecordFilter | undefined): boolean {
-  if (row.operation === "delete") return true;
-  if (row.withheld?.includes("copy")) return false;
+  if (endsRecord(row)) return true;
+  if (!row.own || row.withheld?.includes("copy")) return false;
   if (filter?.classes !== undefined && !filter.classes.includes(row.record_class)) return false;
-  if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind)) return false;
-  if (filter?.domains !== undefined && !filter.domains.includes(row.domain)) return false;
+  if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind ?? "")) return false;
+  if (filter?.domains !== undefined && !filter.domains.includes(row.domain ?? "")) return false;
   if (filter?.bbox === undefined) return true;
   const box = row.after?.bbox ?? null;
   if (box === null) return false;
@@ -269,7 +278,7 @@ function rowToEntry(
   row: JournalRow,
   snapshot: FederatedRecord | undefined,
 ): OutboxEntry | undefined {
-  const base = {
+  const place = {
     seq: Number(row.seq),
     txid: row.txid,
     sourceId: row.source_id,
@@ -277,11 +286,16 @@ function rowToEntry(
     version: Number(row.version),
     ordinal: row.ordinal,
     recordClass: row.record_class,
-    recordId: row.record_id,
-    canonicalId: row.canonical_id,
-    kind: row.kind,
-    domain: row.domain,
+    position: Number(row.position),
     createdAt: row.created_at.toISOString(),
+  };
+  if (row.operation === "erase") return { ...place, operation: "erase" };
+  const base = {
+    ...place,
+    recordId: row.record_id ?? "",
+    canonicalId: row.canonical_id,
+    kind: row.kind ?? "",
+    domain: row.domain ?? "",
   };
   if (row.operation === "delete") {
     return {
@@ -366,7 +380,7 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   // The push-channel restriction, applied AT SQL so the frontier is over the
   // priority subsequence (a delete always stays in the channel).
   const priorityClause = q.priorityOnly
-    ? sql`AND (o.operation = 'delete'
+    ? sql`AND (o.operation IN ('delete', 'erase')
     OR 'true' IN (o.before ->> 'priority', o.after ->> 'priority'))`
     : sql``;
 
@@ -377,9 +391,10 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
   const rows = await sql<JournalRow[]>`
     SELECT o.seq::text AS seq, o.txid::text AS txid, o.source_id, o.version::text AS version,
-           o.ordinal, o.operation, o.record_class, o.record_id, o.canonical_id, o.kind, o.domain,
-           o.after, o.tombstone_reason, o.revision, o.created_at, p.epoch::text AS source_epoch,
-           src.extras_federate, src.withheld
+           o.ordinal, o.position::text AS position, o.operation, o.record_class, o.record_id,
+           o.canonical_id, o.kind, o.domain, o.after, o.tombstone_reason, o.revision, o.created_at,
+           p.epoch::text AS source_epoch, src.extras_federate, src.withheld,
+           conditions.source_is_own(o.source_id) AS own
     FROM conditions.federation_outbox o
     LEFT JOIN conditions.source src ON src.id = o.source_id
     LEFT JOIN conditions.source_publication p ON p.source_id = o.source_id
@@ -392,7 +407,7 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
   // An entry is never rewritten, so its record is read after it and only if it
   // may be sent. An erasure may have deleted it since: its own entry follows.
-  const waiting = rows.filter((row) => row.operation !== "delete" && maySend(row, q.filter));
+  const waiting = rows.filter((row) => !endsRecord(row) && maySend(row, q.filter));
   const snapshots = new Map<string, FederatedRecord>();
   const snapshotOf = async (row: JournalRow): Promise<FederatedRecord | undefined> => {
     const at = waiting.indexOf(row);
@@ -414,14 +429,18 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const withheld: WithheldEntry[] = [];
   for (const row of rows) {
     const stated = maySend(row, q.filter)
-      ? rowToEntry(row, row.operation === "delete" ? undefined : await snapshotOf(row))
+      ? rowToEntry(row, endsRecord(row) ? undefined : await snapshotOf(row))
       : undefined;
     // The filter may turn an entry into another: a withdrawn report into a delete.
     const [entry] = stated === undefined ? [] : applyRecordFilter([stated], q.filter, now);
     if (entry !== undefined) {
       const size = entryBytes(entry);
       if (size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {
-        withheld.push({ recordClass: entry.recordClass, recordId: entry.recordId, bytes: size });
+        withheld.push({
+          recordClass: entry.recordClass,
+          recordId: entry.recordId ?? "",
+          bytes: size,
+        });
       } else if (bytes + size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {
         cut = true;
         break;

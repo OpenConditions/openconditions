@@ -1,6 +1,6 @@
 {
-  "id": "b3b919ef-3ea4-409f-8607-0118d7ccbad5",
-  "prevId": "5ef012ae-922b-4904-bd72-7d2f56c8884b",
+  "id": "b6e8cf19-6d33-45ba-9bd9-58062ac2158a",
+  "prevId": "c0d1a0d1-7915-445c-85b1-345759d6d06c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2600,34 +2600,6 @@
         }
       },
       "indexes": {
-        "federation_grant_audience_source_id_selection_hash_key": {
-          "name": "federation_grant_audience_source_id_selection_hash_key",
-          "columns": [
-            {
-              "expression": "audience",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "selection_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "where": "\"conditions\".\"federation_grant\".\"closed_at\" IS NULL",
-          "concurrently": false
-        },
         "federation_grant_source_id_idx": {
           "name": "federation_grant_source_id_idx",
           "columns": [
@@ -2646,7 +2618,17 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "federation_grant_audience_source_id_selection_hash_key": {
+          "name": "federation_grant_audience_source_id_selection_hash_key",
+          "columns": [
+            "audience",
+            "source_id",
+            "selection_hash"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "federation_grant_closed_check": {
@@ -2725,6 +2707,12 @@
         "ordinal": {
           "name": "ordinal",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },
@@ -3086,12 +3074,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "ahead": {
-          "name": "ahead",
-          "type": "boolean",
+        "received_version": {
+          "name": "received_version",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "default": 0
         },
         "missing": {
           "name": "missing",
@@ -3120,8 +3108,14 @@
           "notNull": true,
           "default": 0
         },
-        "states_until": {
-          "name": "states_until",
+        "readings_until": {
+          "name": "readings_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "offers_until": {
+          "name": "offers_until",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -3189,34 +3183,6 @@
         }
       },
       "indexes": {
-        "peer_grant_origin_source_id_selection_hash_key": {
-          "name": "peer_grant_origin_source_id_selection_hash_key",
-          "columns": [
-            {
-              "expression": "origin",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "selection_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "where": "\"conditions\".\"peer_grant\".\"state\" <> 'closed'",
-          "concurrently": false
-        },
         "peer_grant_source_id_idx": {
           "name": "peer_grant_source_id_idx",
           "columns": [
@@ -3235,7 +3201,17 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "peer_grant_origin_source_id_selection_hash_key": {
+          "name": "peer_grant_origin_source_id_selection_hash_key",
+          "columns": [
+            "origin",
+            "source_id",
+            "selection_hash"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "peer_grant_state_check": {
@@ -3299,6 +3275,72 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "conditions.peer_mark": {
+      "name": "peer_mark",
+      "schema": "conditions",
+      "columns": {
+        "grant_ref": {
+          "name": "grant_ref",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "class": {
+          "name": "class",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "peer_mark_grant_ref_fkey": {
+          "name": "peer_mark_grant_ref_fkey",
+          "tableFrom": "peer_mark",
+          "columnsFrom": [
+            "grant_ref"
+          ],
+          "tableTo": "peer_grant",
+          "schemaTo": "conditions",
+          "columnsTo": [
+            "ref"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "peer_mark_pkey": {
+          "name": "peer_mark_pkey",
+          "columns": [
+            "grant_ref",
+            "class",
+            "position"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "peer_mark_class_check": {
+          "name": "peer_mark_class_check",
+          "value": "\"class\" IN ('feature', 'situation', 'observation', 'offer')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "conditions.peer_member": {
       "name": "peer_member",
       "schema": "conditions",
@@ -3319,7 +3361,7 @@
           "name": "position",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "renewed_version": {
           "name": "renewed_version",
@@ -3928,6 +3970,19 @@
           "notNull": true,
           "default": 1
         },
+        "shown_origin": {
+          "name": "shown_origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "shown_generation": {
+          "name": "shown_generation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "chosen_at": {
           "name": "chosen_at",
           "type": "timestamp with time zone",
@@ -3963,6 +4018,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "source_authority_shown_check": {
+          "name": "source_authority_shown_check",
+          "value": "\"conditions\".\"source_authority\".\"shown_generation\" <= \"conditions\".\"source_authority\".\"generation\"\n        AND (\"conditions\".\"source_authority\".\"shown_generation\" < \"conditions\".\"source_authority\".\"generation\" OR \"conditions\".\"source_authority\".\"shown_origin\" IS NOT DISTINCT FROM \"conditions\".\"source_authority\".\"origin\")"
+        },
         "source_authority_source_id_check": {
           "name": "source_authority_source_id_check",
           "value": "source_id NOT IN ('crowd', '@fused', '@fused-public')"
@@ -3977,18 +4036,97 @@
         "record_class": {
           "name": "record_class",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
+        },
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'*'"
         }
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "event_publication_pkey": {
+          "name": "event_publication_pkey",
+          "columns": [
+            "record_class",
+            "source_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
         "event_publication_record_class_check": {
           "name": "event_publication_record_class_check",
+          "value": "\"record_class\" IN ('situation', 'feature', 'offer')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.federation_erasure": {
+      "name": "federation_erasure",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ordinal": {
+          "name": "ordinal",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "erased_at": {
+          "name": "erased_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "record_class": {
+          "name": "record_class",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "federation_erasure_pkey": {
+          "name": "federation_erasure_pkey",
+          "columns": [
+            "source_id",
+            "version",
+            "ordinal"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "federation_erasure_record_class_check": {
+          "name": "federation_erasure_record_class_check",
           "value": "\"record_class\" IN ('situation', 'feature', 'offer')"
         }
       },
@@ -7129,6 +7267,61 @@
       },
       "isRLSEnabled": false
     },
+    "conditions.federation_nonce": {
+      "name": "federation_nonce",
+      "schema": "conditions",
+      "columns": {
+        "key_id": {
+          "name": "key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "federation_nonce_expires_at_idx": {
+          "name": "federation_nonce_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "federation_nonce_pkey": {
+          "name": "federation_nonce_pkey",
+          "columns": [
+            "key_id",
+            "nonce"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "conditions.federation_outbox": {
       "name": "federation_outbox",
       "schema": "conditions",
@@ -7168,6 +7361,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
         "operation": {
           "name": "operation",
           "type": "text",
@@ -7184,7 +7383,7 @@
           "name": "record_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "canonical_id": {
           "name": "canonical_id",
@@ -7196,19 +7395,19 @@
           "name": "kind",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "domain": {
           "name": "domain",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "revision": {
           "name": "revision",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "snapshot": {
           "name": "snapshot",
@@ -7312,34 +7511,6 @@
           "with": {},
           "method": "btree",
           "concurrently": false
-        },
-        "federation_outbox_erasure_idx": {
-          "name": "federation_outbox_erasure_idx",
-          "columns": [
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "version",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "ordinal",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "where": "\"conditions\".\"federation_outbox\".\"tombstone_reason\" = 'rights_revoked'",
-          "concurrently": false
         }
       },
       "foreignKeys": {},
@@ -7359,15 +7530,15 @@
       "checkConstraints": {
         "federation_outbox_operation_check": {
           "name": "federation_outbox_operation_check",
-          "value": "\"conditions\".\"federation_outbox\".\"operation\" IN ('create','update','delete')"
+          "value": "\"conditions\".\"federation_outbox\".\"operation\" IN ('create','update','delete','erase')"
         },
         "federation_outbox_record_class_check": {
           "name": "federation_outbox_record_class_check",
           "value": "\"record_class\" IN ('situation', 'feature', 'offer')"
         },
-        "federation_outbox_delete_shape_check": {
-          "name": "federation_outbox_delete_shape_check",
-          "value": "(\"conditions\".\"federation_outbox\".\"operation\" = 'delete' AND \"conditions\".\"federation_outbox\".\"snapshot\" IS NULL AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NOT NULL)\n        OR (\"conditions\".\"federation_outbox\".\"operation\" <> 'delete' AND \"conditions\".\"federation_outbox\".\"snapshot\" IS NOT NULL\n            AND jsonb_typeof(\"conditions\".\"federation_outbox\".\"snapshot\") = 'object' AND \"conditions\".\"federation_outbox\".\"tombstone_reason\" IS NULL)"
+        "federation_outbox_shape_check": {
+          "name": "federation_outbox_shape_check",
+          "value": "CASE operation\n          WHEN 'erase' THEN num_nonnulls(record_id, canonical_id, kind, domain, revision, snapshot,\n                                         tombstone_reason, before, after) = 0\n          WHEN 'delete' THEN num_nulls(record_id, kind, domain, revision, tombstone_reason) = 0\n                             AND snapshot IS NULL\n          ELSE num_nulls(record_id, kind, domain, revision) = 0 AND tombstone_reason IS NULL\n               AND snapshot IS NOT NULL AND jsonb_typeof(snapshot) = 'object' END"
         },
         "federation_outbox_selection_check": {
           "name": "federation_outbox_selection_check",
@@ -9795,6 +9966,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "accepted_readings_at": {
+          "name": "accepted_readings_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_offers_at": {
+          "name": "accepted_offers_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_records_at": {
+          "name": "accepted_records_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "accepted_cadence_sec": {
           "name": "accepted_cadence_sec",
           "type": "integer",
@@ -10723,7 +10912,7 @@
       "checkConstraints": {
         "source_approval_blocked_check": {
           "name": "source_approval_blocked_check",
-          "value": "\"blocked\" IN ('paused', 'withdrawn', 'recovering', 'unused')"
+          "value": "\"blocked\" IN ('paused', 'withdrawn', 'recovering', 'unused', 'received')"
         },
         "source_approval_epoch_check": {
           "name": "source_approval_epoch_check",
@@ -10743,7 +10932,53 @@
   },
   "enums": {},
   "schemas": {},
-  "views": {},
+  "views": {
+    "conditions.source_evidence": {
+      "name": "source_evidence",
+      "schema": "conditions",
+      "columns": {
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "polled_at": {
+          "name": "polled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cadence_sec": {
+          "name": "cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "readings_until": {
+          "name": "readings_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "offers_until": {
+          "name": "offers_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "records_until": {
+          "name": "records_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
+      "materialized": false,
+      "isExisting": false
+    }
+  },
   "sequences": {},
   "roles": {},
   "policies": {},

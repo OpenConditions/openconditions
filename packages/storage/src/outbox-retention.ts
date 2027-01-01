@@ -3,11 +3,10 @@
  *
  * Keep at least 37 days, even if the caller requests less. The extra seven days protect readers mid-page and keep the rows that `lastPreFloorEntry` in `services/federation/src/outbox-window.ts` needs to detect a stale cursor. Pruning at the 30-day boundary would hide that gap from a Tier 1 peer and suppress the `beyondWindow` archive redirect.
  *
- * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor, except an erasure, which stays as long as a grant that stood then may still be told of it.
+ * The time floor is `now - max(retentionSec, DEFAULT_OUTBOX_RETENTION_SEC, governanceWindowSec ?? 0)`. Without an archive high-water mark, pruning deletes every row whose `created_at` is strictly before that floor. What peers are told of erasures under their grants is kept longer and by itself: as long as a grant that stood when a record was erased may still be answered.
  */
 import { ERASURE_TOLD_SEC } from "@openconditions/core/server";
 import type postgres from "postgres";
-import { ERASURE_REASON } from "./record-events.js";
 
 /**
  * The Tier-1 (peered) live-serve window in seconds — 30 days. The retention
@@ -129,10 +128,14 @@ export async function pruneOutbox(
       ? Math.max(1, Math.floor(opts.batchSize))
       : DEFAULT_OUTBOX_PRUNE_BATCH_SIZE;
 
-  const told = new Date(nowMs - ERASURE_TOLD_SEC * 1000).toISOString();
-  const due = (db: postgres.Sql | postgres.TransactionSql) => db`
-    created_at < ${cutoffIso}::timestamptz
-      AND (tombstone_reason IS DISTINCT FROM ${ERASURE_REASON} OR created_at < ${told}::timestamptz)`;
+  // In a transaction of its own, as every write of a role is.
+  await sql.begin(
+    (tx) => tx`
+      DELETE FROM conditions.federation_erasure
+       WHERE erased_at < ${new Date(nowMs - ERASURE_TOLD_SEC * 1000)}`,
+  );
+  const due = (db: postgres.Sql | postgres.TransactionSql) =>
+    db`created_at < ${cutoffIso}::timestamptz`;
 
   let deleted = 0;
   const sources = await sql<{ source_id: string }[]>`

@@ -196,9 +196,9 @@ describe("readOutboxWindow — the tier-bounded time floor", () => {
     const after = await frontier();
     const [row] = await sql<{ txid: string }[]>`
       INSERT INTO conditions.federation_outbox
-        (seq, source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+        (seq, source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
          revision, tombstone_reason, created_at)
-      SELECT n, 'bf-digit', 1, n, 'delete', 'situation', 'oc:situation:nl-ndw-events:bf-digit-' || n,
+      SELECT n, 'bf-digit', 1, n, n, 'delete', 'situation', 'oc:situation:nl-ndw-events:bf-digit-' || n,
              'incident', 'roads', 1, 'withdrawn', ${NOW}::timestamptz - interval '40 days'
         FROM generate_series(9, 10) AS n
       RETURNING txid::text`;
@@ -222,9 +222,9 @@ describe("readOutboxWindow — the tier-bounded time floor", () => {
     const offset = Number.MAX_SAFE_INTEGER - 5000;
     await sql`
       INSERT INTO conditions.federation_outbox
-        (seq, source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+        (seq, source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
          revision, tombstone_reason, created_at)
-      SELECT ${offset}::bigint + n, 'bf-old', 1, n, 'delete', 'situation', 'bf-old-' || n,
+      SELECT ${offset}::bigint + n, 'bf-old', 1, n, n, 'delete', 'situation', 'bf-old-' || n,
              'incident', 'roads', 1, 'withdrawn', ${NOW}::timestamptz - interval '25 hours'
         FROM generate_series(1, 5000) AS n`;
     await sql`ANALYZE conditions.federation_outbox`;
@@ -293,7 +293,7 @@ describe("readOutboxWindow — the tier-bounded time floor", () => {
     const last = await frontier();
 
     // Page by page at a limit of one, as a subscriber would read them.
-    const served: string[] = [];
+    const served: (string | undefined)[] = [];
     let cursor = encodeOutboxCursor(base);
     for (let i = 0; i < 10; i++) {
       const page = await readOutboxWindow(sql, { after: cursor, tier: 1, now: NOW, limit: 1 });

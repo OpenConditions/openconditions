@@ -40,6 +40,7 @@ import {
 import { requireCredential } from "@openconditions/ingest-framework";
 import type { Registry } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { reconcileFederation } from "@openconditions/storage";
 import postgres from "postgres";
 
 const USAGE = `usage: federation-admin block <instanceId> [--reason <text>]
@@ -154,10 +155,15 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
     });
     const names = chosen.sources.join(", ");
     const from = origin === "local" ? "this instance's own collection" : origin;
+    if (!chosen.changed) {
+      deps.out(`${names}: already read from ${from}`);
+      return 0;
+    }
+    // What is published of them follows at once: peers and readers of the journal are told.
+    await reconcileFederation(deps.sql);
     deps.out(
-      chosen.changed
-        ? `${names}: read from ${from} from now on; what was received before is hidden`
-        : `${names}: already read from ${from}`,
+      `${names}: read from ${from} from now on; what was there before is shown until ${from} ` +
+        "has been read whole, as long as it stands by itself",
     );
     return 0;
   }

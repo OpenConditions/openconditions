@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONTRACT_MESSAGES } from "./messages.js";
+import { CONTRACT_MESSAGES, MESSAGE_MAX_BYTES } from "./messages.js";
 import { PROTOCOL_VERSION } from "./selection.js";
 
 /** The name of a message of the pull contract, which is its `type`. */
@@ -19,6 +19,7 @@ export function contractSchemas(): Map<ContractMessage, Record<string, unknown>>
         ...(z.toJSONSchema(message, { io: "input" }) as Record<string, unknown>),
         title: name,
         "x-openconditions-protocol": PROTOCOL_VERSION,
+        "x-openconditions-max-bytes": MESSAGE_MAX_BYTES[name as ContractMessage],
       },
     ]),
   );

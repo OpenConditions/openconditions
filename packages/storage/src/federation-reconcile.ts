@@ -3,6 +3,7 @@ import { REVISIONED_CLASSES, type RevisionedClass } from "@openconditions/core/s
 import type postgres from "postgres";
 import { maintenanceBatchSize } from "./maintenance-batch.js";
 import { publishSources, type SourcePublication } from "./publication.js";
+import { ERASURE_REASON } from "./record-events.js";
 
 export interface FederationReconcileOptions {
   /** Records scanned per transaction; default 500. */
@@ -35,7 +36,8 @@ interface JournalPage {
  * inserted. `publish` creates each live record whose latest event is not a
  * change, as its capture would have; `retract` deletes each record a peer may
  * hold (`federation_was_shared`) and has not been told the end of, for the
- * reason it ended here or else `withdrawn`, at the revision it stays at.
+ * reason it ended here or else `withdrawn`, at the revision it stays at. An
+ * erased one was told of by its place when it was erased.
  */
 async function journalPage(
   publication: SourcePublication,
@@ -55,7 +57,7 @@ async function journalPage(
               ORDER BY o.seq DESC LIMIT 1) AS last
        FROM conditions.${cls} r
       WHERE r.source_id = $1 AND r.position > $2
-        ${mode === "publish" ? "AND r.tombstoned_at IS NULL" : ""}
+        AND ${mode === "publish" ? "r.tombstoned_at IS NULL" : `r.tombstone_reason IS DISTINCT FROM '${ERASURE_REASON}'`}
       ORDER BY r.position LIMIT $3`,
     [source, after, size],
   );
@@ -84,7 +86,7 @@ async function journalPage(
 
 /**
  * Brings what is published of each source up to whether it is withheld from
- * copies now. A source is reconciled when that differs from what its
+ * copies now, by its policy or because a peer speaks for it. A source is reconciled when that differs from what its
  * publication reflects (`source_publication.withheld`), because a policy
  * change flipped it or an earlier reconcile did not finish, or when an earlier
  * reconcile journalled part of its records (`pending`): even if a flip back
@@ -112,7 +114,9 @@ export async function reconcileFederation(
   opts: FederationReconcileOptions = {},
 ): Promise<FederationReconcileCounts> {
   const size = maintenanceBatchSize(opts.batchSize);
-  const copyWithheld = sql.unsafe(withheldFrom("s", "copy"));
+  const copyWithheld = sql.unsafe(
+    `((${withheldFrom("s", "copy")}) OR NOT conditions.source_is_own(s.id))`,
+  );
   const flips = await sql<{ id: string; withheld: boolean }[]>`
     SELECT s.id, ${copyWithheld} AS withheld
       FROM conditions.source s

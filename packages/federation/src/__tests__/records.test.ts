@@ -131,6 +131,7 @@ const entry = (record: FederatedRecord, seq: number): OutboxEntry => ({
   sourceEpoch: EPOCH,
   version: seq,
   ordinal: 0,
+  position: 1000 + seq,
   operation: "create",
   recordClass: record.class,
   recordId: record.id,
@@ -305,7 +306,7 @@ describe("receiving a peer's record", () => {
         entry(record, 2),
       ];
       const outcomes = page.map((item) => {
-        const read = readInboundEntry(item);
+        const read = readInboundEntry(receipt.peerInstanceId, item);
         if (!read.ok || !("record" in read.entry)) throw new Error("expected a change entry");
         return admitFederatedRecord(registry, receipt, read.entry.record);
       });
@@ -368,27 +369,34 @@ describe("reading a peer's outbox entry", () => {
     sourceId: "nl-ndw-events",
     sourceEpoch: EPOCH,
     version: 7,
+    position: 1002,
     recordClass: "situation",
     recordId: "oc:situation:nl-ndw-events:SIT-1",
   };
 
   it("reads a change with its record and a retraction with its reason", () => {
     const record = feedClosure();
-    expect(readInboundEntry({ ...head, seq: 7, txid: "812", operation: "update", record })).toEqual(
-      {
-        ok: true,
-        entry: { ...head, operation: "update", record },
-      },
-    );
     expect(
-      readInboundEntry({
+      readInboundEntry(PEER, {
+        ...head,
+        seq: 7,
+        txid: "812",
+        operation: "update",
+        record,
+      }),
+    ).toEqual({
+      ok: true,
+      entry: { ...head, operation: "update", record },
+    });
+    expect(
+      readInboundEntry(PEER, {
         ...head,
         operation: "delete",
         tombstone: true,
         reason: "expired",
       }),
     ).toEqual({ ok: true, entry: { ...head, operation: "delete", reason: "expired" } });
-    expect(readInboundEntry({ ...head, operation: "delete", reason: "erased" })).toEqual({
+    expect(readInboundEntry(PEER, { ...head, operation: "delete", reason: "erased" })).toEqual({
       ok: true,
       entry: { ...head, operation: "delete", reason: "withdrawn" },
     });
@@ -401,16 +409,23 @@ describe("reading a peer's outbox entry", () => {
       { version: 0 },
       { version: 1.5 },
       { version: "7" },
+      { position: undefined },
+      { position: 0 },
     ]) {
       expect(
-        readInboundEntry({ ...head, ...broken, operation: "delete", reason: "withdrawn" }),
+        readInboundEntry(PEER, {
+          ...head,
+          ...broken,
+          operation: "delete",
+          reason: "withdrawn",
+        }),
       ).toEqual({ ok: false, recordId: head.recordId, reason: "malformed entry" });
     }
   });
 
   it("refuses a change that carries another record than it names", () => {
     expect(
-      readInboundEntry({
+      readInboundEntry(PEER, {
         ...head,
         recordId: "oc:situation:nl-ndw-events:SIT-2",
         operation: "update",
@@ -424,17 +439,23 @@ describe("reading a peer's outbox entry", () => {
   });
 
   it("refuses a retraction that carries a record, a change without one, and a malformed entry", () => {
-    expect(readInboundEntry({ ...head, operation: "delete", record: feedClosure() })).toEqual({
+    expect(
+      readInboundEntry(PEER, {
+        ...head,
+        operation: "delete",
+        record: feedClosure(),
+      }),
+    ).toEqual({
       ok: false,
       recordId: head.recordId,
       reason: "a delete carries no record",
     });
-    expect(readInboundEntry({ ...head, operation: "create" })).toMatchObject({
+    expect(readInboundEntry(PEER, { ...head, operation: "create" })).toMatchObject({
       ok: false,
       reason: "a create carries its record",
     });
     expect(
-      readInboundEntry({
+      readInboundEntry(PEER, {
         ...head,
         recordClass: "feature",
         operation: "create",
@@ -443,9 +464,12 @@ describe("reading a peer's outbox entry", () => {
     ).toEqual({
       ok: false,
       recordId: head.recordId,
+      reason: `its id ${head.recordId} is not one of nl-ndw-events`,
+    });
+    expect(readInboundEntry(PEER, "x")).toEqual({
+      ok: false,
       reason: "malformed entry",
     });
-    expect(readInboundEntry("x")).toEqual({ ok: false, reason: "malformed entry" });
   });
 });
 

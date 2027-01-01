@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueryRunner } from "../query-runner.js";
-import { polledStateSec, validWhilePolled, withPolledValidity } from "../validity.js";
+import { validWhilePolled, withPolledValidity } from "../validity.js";
 
 type Rec = Record<string, unknown>;
 
@@ -24,8 +24,6 @@ const reading = (over: Rec = {}, provenance: Rec = {}): Rec => ({
   ...over,
 });
 
-const CADENCE_SEC = 3600;
-
 /** A runner answering the polling query with `untils` (source to valid until), recording the sources each asked for. */
 function runner(untils: Record<string, string>): QueryRunner & { calls: unknown[][] } {
   const calls: unknown[][] = [];
@@ -35,18 +33,10 @@ function runner(untils: Record<string, string>): QueryRunner & { calls: unknown[
       calls.push(params ?? []);
       return ((params?.[0] as string[]) ?? [])
         .filter((s) => untils[s] !== undefined)
-        .map((source) => ({
-          source,
-          polled_at: new Date(Date.parse(untils[source]!) - 2 * CADENCE_SEC * 1000),
-          cadence_sec: CADENCE_SEC,
-        })) as T;
+        .map((source) => ({ source, readings_until: new Date(untils[source]!) })) as T;
     },
   };
 }
-
-it("lets a state stand for two cadences, and never less than half an hour", () => {
-  expect([0, 60, 900, 901, 3600].map(polledStateSec)).toEqual([1800, 1800, 1800, 1802, 7200]);
-});
 
 describe("validWhilePolled", () => {
   it("holds for a bulk feed's reading of a change-only property only", () => {

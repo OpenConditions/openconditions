@@ -1,7 +1,7 @@
 import type { Attribution, Effect, RoutingRights, Validity } from "@openconditions/model";
 import type { LineString } from "geojson";
+import { standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { ownOriginClause } from "./received.js";
 
 /** Effect kinds that constrain where or how a vehicle may drive. */
 export const ROUTING_EFFECT_KINDS = [
@@ -169,15 +169,13 @@ export async function readSegmentConditionRows(
            LEFT JOIN conditions.road_segment rs ON rs.segment_id = r.segment_id
           WHERE r.record_class = 'situation' AND r.record_id = b.record_id
             AND r.effect_id = b.effect_id) seg ON true
-      WHERE s.tombstoned_at IS NULL AND s.domain = 'roads'
+      WHERE ${standingClauses("situation", "s", "now()").join(" AND ")} AND s.domain = 'roads'
         AND (e.kind = ANY($3::text[]) OR e.applicability_kind = 'unknown'
              OR e.normalization <> 'complete')
         AND b.status IN ('exact', 'likely') AND b.resolver_version = $2
         AND COALESCE(e.value #>> '{location,fuzziness}',
                      s.record #>> '{location,fuzziness}', 'exact') = 'exact'
         AND (e.valid_to IS NULL OR e.valid_to > $1::timestamptz)
-        AND (s.expires_at IS NULL OR s.expires_at > now())
-        AND ${ownOriginClause("s")}
         ${q.bbox ? "AND ST_Intersects(e.geom, ST_MakeEnvelope($4, $5, $6, $7, 4326))" : ""}
       ORDER BY e.situation_id, e.effect_id`,
     params,

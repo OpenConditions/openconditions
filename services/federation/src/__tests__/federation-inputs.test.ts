@@ -18,6 +18,8 @@ vi.mock("@openconditions/federation", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@openconditions/federation")>();
   return {
     ...actual,
+    // The stubbed database keeps nothing.
+    databaseNonceStore: () => new actual.InMemoryNonceStore(),
     loadActivePublicKeys: async () => [await actual.generateInstanceKey(new Date().toISOString())],
   };
 });

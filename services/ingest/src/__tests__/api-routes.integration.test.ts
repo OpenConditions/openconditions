@@ -728,7 +728,8 @@ describe("registry and coverage routes", () => {
 
   it("counts live situations per country, kind and access mode with their sources", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("c1", 6.81, 51.2), at("c2", 6.82, 51.2)]);
-    await succeededAt(sql, "de-autobahn-events", NOW);
+    const polledAt = new Date().toISOString();
+    await succeededAt(sql, "de-autobahn-events", polledAt);
     const { body } = await get("/coverage");
     expect(body["coverage"]).toEqual([
       {
@@ -739,7 +740,7 @@ describe("registry and coverage routes", () => {
         accessMode: "bulk",
         records: 2,
         sources: ["de-autobahn-events"],
-        lastSuccessAt: NOW,
+        lastSuccessAt: polledAt,
         freshUntil: null,
       },
     ]);

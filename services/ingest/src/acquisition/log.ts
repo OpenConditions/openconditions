@@ -6,6 +6,7 @@ const STANDING_STILL: Readonly<Record<FeedBlock, string>> = {
   withdrawn: "their importer was withdrawn by its publisher",
   recovering: "the instance was restored and is held until it is resumed",
   unused: "what is selected of them serves nothing they are collected for",
+  received: "a peer speaks for them here",
 };
 
 const names = (ids: readonly string[]) => ids.join(", ");

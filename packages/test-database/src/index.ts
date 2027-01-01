@@ -27,6 +27,7 @@ export {
 } from "./publication-guard.js";
 
 export { type StoredPermissions, setPermissions, storedPolicy } from "./source-policy.js";
+export { trustedClock } from "./trusted-clock.js";
 
 /** The shared server, as the global setup provides it to every suite. */
 export interface SharedPostgis {

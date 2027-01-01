@@ -1,15 +1,15 @@
-import { SecretsKey } from "@openconditions/core/server";
 import { sealRecord } from "@openconditions/model";
 import {
   publishSources,
+  reconcileFederation,
   rollupObservations,
   tombstoneRecords,
   writeSnapshot,
 } from "@openconditions/storage";
-import { setPermissions, TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { setPermissions } from "@openconditions/test-database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { MESSAGE_MAX_BYTES, type Selection } from "../contract/index.js";
-import { ensureJournalEpoch, maintainInstanceKey } from "../index.js";
+import type { Selection } from "../contract/index.js";
+import { ensureJournalEpoch, readOutbox } from "../index.js";
 import { blockPeer } from "../peer-blocklist.js";
 import { requestGrants } from "../publish/index.js";
 import {
@@ -37,6 +37,7 @@ import {
   receiverOf,
   registry,
   shown,
+  site,
   speed,
   startInstance,
 } from "./pull-fixtures.integration.js";
@@ -296,12 +297,12 @@ describe("erasure", () => {
     const stale = await exchange.check();
     expect(stale.answer.results[0]).toMatchObject({ status: "stale", reason: "epoch" });
     expect((await shown(b, "situation", clock.now)).size).toBe(0);
-    await exchange.ask([HISTORY]);
+    expect(await exchange.ask([HISTORY])).toMatchObject([{ status: "replaced" }]);
     await exchange.walk(EVENTS);
     expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("kept")]);
   });
 
-  it("names an erased record only to whom it was given, and has the rest repair or learns nothing", async () => {
+  it("names no record, and reaches whoever holds one however it came to them", async () => {
     const box = { lon: 6.5, lat: 51 };
     await poll(a, EVENTS, clock.now, {
       situations: [
@@ -322,32 +323,67 @@ describe("erasure", () => {
     });
     await exchange.round();
     await end(a, "never", "rights_revoked");
-    const [first] = await exchange.controls();
-    expect(first?.page.controls).toEqual([]);
     // It had moved away, and was erased there: its events here still go.
     await end(a, "was", "rights_revoked");
-    const [second] = await exchange.controls();
-    expect(second?.page.controls).toMatchObject([{ kind: "erase", id: id("was") }]);
-    expect(await count(b, "peer_event", `record_id = '${id("was")}'`)).toBe(0);
+    const pages = (await exchange.controls()).map((read) => read.page);
+    expect(pages.flatMap((page) => page.controls)).toHaveLength(2);
+    expect(JSON.stringify(pages)).not.toMatch(/never|was|oc:/);
+    expect((await told(b)).map(([, local]) => local)).toEqual(["stays"]);
+    // Nobody can have either any more, so a later holder learns of neither.
+    const late = new Exchange(publisherOf(a, clock, { "c.example.org": {} }), receiverOf(c, clock));
+    await late.ask([HISTORY]);
+    expect(JSON.stringify(await late.events(EVENTS))).not.toMatch(/never|was/);
+  });
+
+  it("reaches a holder of a class that has no events, after the record moved away", async () => {
+    const SITES: Selection = {
+      source: FLOW,
+      coverage: { feature: "current" },
+      area: AMSTERDAM,
+    };
+    const sites = (...features: Rec[]) => poll(a, FLOW, clock.now, { features });
+    await sites(site("moves", clock.now), site("stays", clock.now));
+    await exchange.ask([SITES]);
+    await exchange.round();
+    expect((await shown(b, "feature", clock.now)).size).toBe(2);
+    clock.advance(60);
+    await sites(site("moves", clock.now, 6.5, 51), site("stays", clock.now));
+    await publishSources(a.sql, [FLOW], (publication) =>
+      tombstoneRecords(
+        publication,
+        FLOW,
+        "feature",
+        [`oc:feature:${FLOW}:moves`],
+        "rights_revoked",
+        {
+          registry,
+          now: clock.now,
+        },
+      ),
+    );
+    // Before its next walk, which would not have stated it again either.
+    await exchange.check();
+    await exchange.controls();
+    expect([...(await shown(b, "feature", clock.now)).keys()]).toEqual([
+      `oc:feature:${FLOW}:stays`,
+    ]);
+    expect(await count(b, "peer_record", "record::text LIKE '%moves%'")).toBe(0);
+    // And nobody reads of it in the public journal, which never told of a site.
+    const outbox = await readOutbox(a.sql, { now: clock.now });
+    expect(JSON.stringify(outbox)).not.toMatch(/moves|erase/);
   });
 
   it("names a record erased after it had become of a kind its holder does not follow", async () => {
-    await poll(a, EVENTS, clock.now, {
-      situations: [closure("was", clock.now), closure("always", clock.now, roadworks)],
-    });
+    await poll(a, EVENTS, clock.now, { situations: [closure("was", clock.now)] });
     await exchange.ask([{ ...HISTORY, kinds: ["incident"] }]);
     await exchange.round();
     clock.advance(60);
-    await poll(a, EVENTS, clock.now, {
-      situations: [closure("was", clock.now, roadworks), closure("always", clock.now, roadworks)],
-    });
+    await poll(a, EVENTS, clock.now, { situations: [closure("was", clock.now, roadworks)] });
     await exchange.round();
     await end(a, "was", "rights_revoked");
-    await end(a, "always", "rights_revoked");
     expect((await exchange.check()).answer.results[0]?.controls).toBe(true);
-    const [read] = await exchange.controls();
-    expect(read?.page.controls).toMatchObject([{ kind: "erase", id: id("was") }]);
-    expect(await count(b, "peer_event", `record_id = '${id("was")}'`)).toBe(0);
+    await exchange.controls();
+    expect(await count(b, "peer_event")).toBe(0);
   });
 
   it("says nothing of what was erased before a grant was first made, and all of it since", async () => {
@@ -367,61 +403,80 @@ describe("erasure", () => {
     await end(a, "mid", "rights_revoked");
     clock.advance(9 * 86_400);
     await end(a, "late", "rights_revoked");
-    const before = (await exchange.grant(EVENTS)).grant_id;
+    const before = await exchange.grant(EVENTS);
     await exchange.ask([HISTORY]);
-    expect((await exchange.grant(EVENTS)).grant_id).not.toBe(before);
+    const renewed = await exchange.grant(EVENTS);
+    expect(renewed.ref).toBe(before.ref);
+    expect(renewed.generation).toBeGreaterThan(before.generation);
     expect((await exchange.check()).answer.results[0]?.controls).toBe(true);
     const [again] = await exchange.controls();
-    expect(again?.page.controls).toMatchObject([{ id: id("mid") }, { id: id("late") }]);
+    expect(again?.page.controls).toHaveLength(2);
     expect(await count(b, "peer_event")).toBe(0);
   });
 
-  it("has a peer it forgot with a restore repair what was erased again since, and names nothing", async () => {
+  it("over two pages and versions that gain a digit, leaves none out", async () => {
+    const locals = Array.from({ length: 207 }, (_, i) => `r${i}`);
+    await poll(a, EVENTS, clock.now, {
+      situations: locals.map((local) => closure(local, clock.now)),
+    });
+    await exchange.ask([HISTORY]);
+    await exchange.round();
+    expect(await count(b, "peer_event")).toBe(207);
+    // Seven at a version each, then all that are left at one.
+    for (const local of locals.slice(0, 7)) await end(a, local, "rights_revoked");
+    await publishSources(a.sql, [EVENTS], (publication) =>
+      tombstoneRecords(
+        publication,
+        EVENTS,
+        "situation",
+        locals.slice(7).map(id),
+        "rights_revoked",
+        {
+          registry,
+          now: clock.now,
+        },
+      ),
+    );
+    expect((await exchange.controls())[0]?.page.more).toBe(true);
+    expect((await exchange.controls())[0]?.page.more).toBe(false);
+    expect((await exchange.check()).answer.results[0]?.controls).toBe(false);
+    for (const table of ["peer_event", "peer_record", "peer_member"]) {
+      expect(await count(b, table), table).toBe(0);
+    }
+  });
+
+  it("is void with the history it was told in: what was read under that one is deleted and read anew", async () => {
     const both = () => ({
       situations: [closure("erased", clock.now), closure("stays", clock.now)],
     });
-    await a.sql`UPDATE conditions.federation_journal SET started_at = ${clock.now}`;
-    clock.advance(1);
-    const key = SecretsKey.parse(TEST_SECRETS_KEY);
-    await maintainInstanceKey(a.sql, key, clock.now, A);
-    try {
-      await poll(a, EVENTS, clock.now, both());
-      await end(a, "erased", "rights_revoked");
-      // In the history it began with, a first grant is told of nothing before it.
-      await exchange.ask([HISTORY]);
-      expect((await exchange.controls())[0]?.page.controls).toEqual([]);
-      await clear(a);
-      await clear(b);
-      await publishCatalogue(a);
+    await poll(a, EVENTS, clock.now, both());
+    await exchange.ask([HISTORY]);
+    await exchange.round();
+    const page = await exchange.fetchPage(EVENTS);
+    expect(await count(b, "peer_event", `record_id = '${id("erased")}'`)).toBe(1);
+    // The publisher comes back from a copy made before it gave the grant, and erases again what it had.
+    clock.advance(600);
+    await a.sql`DELETE FROM conditions.federation_grant`;
+    const replaced = { databaseOid: "1", systemIdentifier: "1" };
+    expect(await ensureJournalEpoch(a.sql, { now: clock.now, identity: replaced })).toMatchObject({
+      started: true,
+    });
+    await end(a, "erased", "rights_revoked");
 
-      // The grant is made after the copy the publisher later comes back from.
-      await poll(a, EVENTS, clock.now, both());
-      await exchange.ask([HISTORY]);
-      await exchange.round();
-      expect(await count(b, "peer_event", `record_id = '${id("erased")}'`)).toBe(1);
-      clock.advance(3600);
-      await a.sql`DELETE FROM conditions.federation_grant`;
-      const replaced = { databaseOid: "1", systemIdentifier: "1" };
-      expect(await ensureJournalEpoch(a.sql, { now: clock.now, identity: replaced })).toMatchObject(
-        { started: true },
-      );
-      await end(a, "erased", "rights_revoked");
-
-      expect((await exchange.check()).answer.results[0]).toMatchObject({ reason: "unknown" });
-      expect(await exchange.ask([HISTORY])).toMatchObject([{ status: "taken" }]);
-      const waiting = async () =>
-        (await exchange.check()).answer.results.find((r) => r.status !== "ended")?.controls;
-      expect(await waiting()).toBe(true);
-      const told = (await exchange.controls(EVENTS)).map((read) => read.page);
-      expect(told.flatMap((page) => page.controls)).toMatchObject([{ kind: "repair" }]);
-      expect(JSON.stringify(told)).not.toContain("erased");
-      expect(await count(b, "peer_event", `record_id = '${id("erased")}'`)).toBe(0);
-      expect(await waiting()).toBe(false);
-      await exchange.round();
-      expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("stays")]);
-    } finally {
-      await a.sql`DELETE FROM conditions.federation_instance_key`;
+    expect((await exchange.check()).answer.results[0]).toMatchObject({ reason: "unknown" });
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    // A page of the former history that arrives now is nobody's.
+    if (!page.answer.ok) throw new Error("refused");
+    expect(await exchange.land(page.held, page.request, page.answer.value)).toEqual({
+      status: "stale",
+    });
+    await reclaimReceived(b.sql, { now: clock.now });
+    for (const table of ["peer_event", "peer_record", "peer_member"]) {
+      expect(await count(b, table), table).toBe(0);
     }
+    expect(await exchange.ask([HISTORY])).toMatchObject([{ status: "taken" }]);
+    await exchange.round();
+    expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("stays")]);
   });
 
   it("still reaches a grant that ended", async () => {
@@ -475,13 +530,6 @@ describe("the grant", () => {
     const taken = await exchange.ask(selections(500, ["incident", "roadworks"]));
     expect(taken.filter((outcome) => outcome.status === "taken")).toHaveLength(500);
     await expect(exchange.ask(selections(501, ["incident"]))).rejects.toThrow();
-    // What does not fit an answer is refused by name.
-    const wordy = Array.from({ length: 100 }, (_, i) => `a_rather_long_kind_of_situation_${i}`);
-    const answer = await requestGrants(exchange.publisher, B, selections(500, wordy));
-    expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThan(MESSAGE_MAX_BYTES);
-    const refused = answer.results.flatMap((r) => ("refused" in r ? [r.refused] : []));
-    expect(new Set(refused)).toEqual(new Set(["too_many_grants"]));
-    expect(refused.length).toBeLessThan(500);
   });
 
   it("lets nothing stand longer than a grant may last, whatever its peer states", async () => {
@@ -494,8 +542,12 @@ describe("the grant", () => {
     };
     await ask();
     const { held, request, answer } = await exchange.fetchPage(EVENTS);
-    if (!answer.ok || answer.value.done?.evidence == null) throw new Error("not read at once");
-    Object.assign(answer.value.done.evidence, { statesUntil: far, recordsUntil: far });
+    if (!answer.ok || answer.value.evidence === null) throw new Error("not read at once");
+    Object.assign(answer.value.evidence, {
+      readingsUntil: far,
+      offersUntil: far,
+      recordsUntil: far,
+    });
     await exchange.land(held, request, answer.value);
     const standsAfter = async (days: number) => {
       const at = new Date(Date.parse(clock.now) + days * 86_400_000 + 1000).toISOString();
@@ -670,7 +722,7 @@ describe("the choice of origin", () => {
     expect(outcomes[0]).toEqual(outcomes[1]);
   });
 
-  it("switches at once, shows nothing until the new origin was read whole, and never falls back", async () => {
+  it("switches who is asked at once and what is shown once the new origin was read whole, and never falls back", async () => {
     await publishCatalogue(c);
     await poll(a, EVENTS, clock.now, { situations: [closure("from-a", clock.now)] });
     await poll(c, EVENTS, clock.now, { situations: [closure("from-c", clock.now)] });
@@ -687,14 +739,22 @@ describe("the choice of origin", () => {
       by: "test",
       now: clock.now,
     });
-    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    const showing = async (at = clock.now) => [...(await shown(b, "situation", at)).keys()];
+    expect(await showing()).toEqual([id("from-a")]);
     if (!late.answer.ok) throw new Error("refused");
     expect(await exchange.land(late.held, late.request, late.answer.value)).toEqual({
       status: "stale",
     });
+    // Nothing extends it any more: without the new origin it ends with the last poll it had.
+    const hour = new Date(Date.parse(clock.now) + 3_600_000).toISOString();
+    expect(await showing(hour)).toEqual([]);
     await other.ask([CLOSURES]);
+    expect(await showing()).toEqual([id("from-a")]);
     await other.walk(EVENTS);
-    expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("from-c")]);
+    expect(await showing()).toEqual([id("from-c")]);
+    expect((await exchange.grants(true)).map((g) => [g.state, g.reason])).toEqual([
+      ["closed", "displaced"],
+    ]);
     // C ends it. A still offers the source, and nobody asks it.
     await publishCatalogue(c, { [EVENTS]: { restricted: true } });
     await other.round();
@@ -804,7 +864,15 @@ describe("the choice of origin", () => {
     expect(await relayed.ask([CLOSURES])).toMatchObject([
       { status: "refused", reason: "not_published" },
     ]);
+    // Nor does it once it stored some of its own, as long as A speaks for the source here.
+    await poll(b, EVENTS, clock.now, { situations: [closure("b1", clock.now)] });
+    expect(await relayed.ask([CLOSURES])).toMatchObject([
+      { status: "refused", reason: "not_published" },
+    ]);
     // And were B to send A's record under a grant of its own, C would not take it.
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: null, by: "test", now: clock.now });
+    await reconcileFederation(b.sql);
+    clock.advance(60);
     await poll(b, EVENTS, clock.now, { situations: [closure("b1", clock.now)] });
     await relayed.ask([CLOSURES]);
     const { held, request, answer } = await relayed.fetchPage(EVENTS);

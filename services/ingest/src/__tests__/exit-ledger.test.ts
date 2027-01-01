@@ -33,15 +33,15 @@ const FILES: Readonly<Record<string, string>> = {
   "packages/core/src/feature-expand.ts": EXIT,
   "packages/core/src/features.ts": EXIT,
   "packages/core/src/observations.ts": EXIT,
+  "packages/core/src/own-record.ts": "single records, which `servable` checks",
   "packages/core/src/segment-conditions.ts":
     "bound effects for the routing outputs, which `hydrateSegmentRows` checks",
   "packages/core/src/situations.ts": EXIT,
   "packages/federation/src/journal.ts": "positions in the journal, no record",
   "packages/federation/src/outbox.ts": EXIT,
   "packages/federation/src/publish/checks.ts": "whether an id a peer holds still stands, no record",
-  "packages/federation/src/publish/controls.ts":
-    "erasures, which name a record and say nothing of it",
-  "packages/federation/src/publish/events.ts": EXIT,
+  "packages/federation/src/publish/events.ts":
+    "what happened to records, each given only as `given` of `rows.ts` allows",
   "packages/federation/src/publish/grants.ts": EXIT,
   "packages/federation/src/publish/rows.ts": EXIT,
   "packages/federation/src/receive/authority.ts": "this instance's own rows at a change of origin",
@@ -86,6 +86,8 @@ const FILES: Readonly<Record<string, string>> = {
     "the situation a vote names, of which the answer says nothing",
   "services/federation/src/archive.ts":
     "the archive's files, built without what is withheld and withdrawn with a use",
+  "services/federation/src/journal-streams.ts": "positions in the journal, no record",
+  "services/federation/src/main.ts": "which peers anything is held of, no record",
   "services/federation/src/ops/admin.ts":
     "the operator's choice of origins and blocked peers, no record",
   "services/federation/src/outbox-window.ts": "positions in the journal, no record",

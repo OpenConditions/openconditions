@@ -725,14 +725,10 @@ describe("GET /observations/latest", () => {
     ] as Rec[];
     expect(speeds.map((r) => (r["result"] as Rec)["value"]).sort()).toEqual([60, 80]);
     expect(speeds.every((r) => r["validUntil"] === undefined)).toBe(true);
-    // Its source's last success two hours back: the price reads stale.
+    // Its source's last success two hours back: no price of it is current.
     await succeededAt(sql, "es-minetur-fuel", "2026-09-22T09:20:00.000Z");
     try {
-      const stale = await prices();
-      expect(stale.map((r) => r["id"])).toEqual(polled.map((r) => r["id"]));
-      expect(stale.every((r) => Date.parse(r["validUntil"] as string) < Date.parse(READ_AT))).toBe(
-        true,
-      );
+      expect(await prices()).toEqual([]);
     } finally {
       await succeededAt(sql, "es-minetur-fuel", NOW);
     }

@@ -8,9 +8,11 @@ const ATTEMPT_LEASE = `l.role = a.role AND l.incarnation = a.incarnation
 /**
  * The approval it was admitted under, as a condition on approval row `p`. A
  * baseline is the primary's whoever polls the source; any other work belongs to
- * the role the source is assigned to. None goes on for a source that is blocked.
+ * the role the source is assigned to. None goes on for a source that is blocked
+ * or that a peer speaks for.
  */
 const ATTEMPT_APPROVAL = `p.source_id = a.source AND p.review IS NOT NULL AND p.blocked IS NULL
+   AND conditions.source_is_own(a.source)
    AND p.epoch = a.approval_epoch AND p.generation = a.generation
    AND (a.purpose = 'baseline' OR p.delegated = (a.role = 'heavy'))`;
 

@@ -287,7 +287,7 @@
                           },
                           "blocked": {
                             "type": "string",
-                            "enum": ["paused", "withdrawn", "recovering", "unused"]
+                            "enum": ["paused", "withdrawn", "recovering", "unused", "received"]
                           },
                           "running": {
                             "type": "object",
@@ -698,6 +698,7 @@
                           "withdrawn",
                           "recovering",
                           "unused",
+                          "received",
                           "review_required",
                           "not_selected",
                           "disabled",
@@ -714,7 +715,7 @@
                       },
                       "blocked": {
                         "type": "string",
-                        "enum": ["paused", "withdrawn", "recovering", "unused"]
+                        "enum": ["paused", "withdrawn", "recovering", "unused", "received"]
                       },
                       "disabled": {
                         "type": "string"
@@ -932,6 +933,7 @@
                         "withdrawn",
                         "recovering",
                         "unused",
+                        "received",
                         "review_required",
                         "not_selected",
                         "disabled",
@@ -948,7 +950,7 @@
                     },
                     "blocked": {
                       "type": "string",
-                      "enum": ["paused", "withdrawn", "recovering", "unused"]
+                      "enum": ["paused", "withdrawn", "recovering", "unused", "received"]
                     },
                     "disabled": {
                       "type": "string"
@@ -2600,6 +2602,7 @@
                               "withdrawn",
                               "recovering",
                               "unused",
+                              "received",
                               "review_required",
                               "not_selected",
                               "disabled",
@@ -2824,7 +2827,8 @@
                               "paused",
                               "withdrawn",
                               "recovering",
-                              "unused"
+                              "unused",
+                              "received"
                             ]
                           },
                           "what": {

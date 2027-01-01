@@ -47,7 +47,6 @@ describe("baseline schema", () => {
  * PostgreSQL's 63-byte identifier limit is shortened.
  */
 const NAMED_BY_PURPOSE: Record<string, string> = {
-  federation_outbox_erasure_idx: "federation_outbox",
   federation_subscription_target_key: "federation_subscription",
   feature_external_ids_idx: "feature",
   feature_id_bytes_idx: "feature",
@@ -57,7 +56,6 @@ const NAMED_BY_PURPOSE: Record<string, string> = {
   observation_latest_value_money_fuel_price_idx: "observation_latest",
   offer_id_bytes_idx: "offer",
   offer_id_rights_revoked_idx: "offer",
-  peer_grant_origin_source_id_selection_hash_key: "peer_grant",
   peer_series_key: "peer_series",
   report_evidence_merged_idx: "report_evidence",
   situation_evidence_state_crowd_idx: "situation",
@@ -81,7 +79,7 @@ const VOCABULARY_CHECKS: Record<string, { table: string; values: string[] }> = {
   },
   source_approval_blocked_check: {
     table: "source_approval",
-    values: ["paused", "withdrawn", "recovering", "unused"],
+    values: ["paused", "withdrawn", "recovering", "unused", "received"],
   },
   provider_credential_value_purpose_check: {
     table: "provider_credential_value",

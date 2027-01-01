@@ -45,6 +45,7 @@ import {
   feedFetch,
   type PollAttempt,
   type PollContext,
+  partsAnswered,
   pollTurn,
   type RawCaptureTarget,
   type RoleState,
@@ -330,6 +331,7 @@ async function runAttempt(
         ? { publicationFresh: false, networkValidated: statusState.sourceClockNetworkValidated }
         : {}),
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
+      answered: partsAnswered(src, deps.roles, attemptAt),
     });
   };
   const capture = (tier: RawTier | undefined): RawCaptureTarget | undefined =>
@@ -417,6 +419,7 @@ async function runAttempt(
       id: attemptId,
       permit: attempt.permit,
       ...(statusState.payloadHashes ? { payloadHashes: statusState.payloadHashes } : {}),
+      answered: partsAnswered(src, deps.roles, attemptAt),
     },
     ...(opts.acceptFetch ? { acceptFetch: opts.acceptFetch } : {}),
     ...(opts.warning ? { warning: opts.warning } : {}),

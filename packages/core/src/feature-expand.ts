@@ -7,15 +7,11 @@ import {
   type Registry,
 } from "@openconditions/model";
 import { withEvidence } from "./db/records.js";
-import {
-  CROWD_SOURCE_ID,
-  currentReadingClauses,
-  liveOfferClauses,
-  readingColumns,
-} from "./live-rows.js";
+import { currentReadingClauses, liveOfferClauses, readingColumns } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
 import { receivedRelation } from "./received.js";
 import { binder, type Scope, scopeClauses } from "./record-filters.js";
+import { CROWD_SOURCE_ID } from "./record-namespace.js";
 import { withPolledValidity } from "./validity.js";
 
 type Rec = Record<string, unknown>;

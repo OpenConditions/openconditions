@@ -552,6 +552,9 @@ describe("features poll with a slow endpoint", () => {
         historyDays: 90,
       });
     await h.tick(0);
+    // The database dates a poll's acceptance by its own clock; the sweeps here go by the test's.
+    await sql`UPDATE conditions.source_status SET accepted_finished_at = ${at(0)}
+      WHERE source = ${h.feed.id}`;
     // The status endpoint fails for two hours: no poll succeeds.
     h.answer.statusFails = true;
     for (let t = 300_000; t <= 7_200_000; t += 300_000) await h.tick(t);

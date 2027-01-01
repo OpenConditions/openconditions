@@ -100,7 +100,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.observation, conditions.federation_outbox,
-    conditions.source_publication, conditions.source_status,
+    conditions.federation_erasure, conditions.source_publication, conditions.source_status,
     conditions.source, conditions.report_evidence, conditions.feature_canonical,
     conditions.observation_revision CASCADE`;
 });

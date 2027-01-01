@@ -47,7 +47,7 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * the source last polled/succeeded* rather than from any individual row's
  * `fetched_at`. This is what lets a healthy feed sitting behind a 304 keep
  * its last-good records indefinitely instead of being swept as orphaned
- * after `ORPHAN_MAX_AGE_SEC` — a write leaves unchanged records untouched, so
+ * once its polls carry them no longer — a write leaves unchanged records untouched, so
  * a per-record freshness check would otherwise treat an unchanged-but-healthy
  * source as gone stale.
  *
@@ -56,8 +56,13 @@ export const SEGMENT_SPEED_CONFIDENCES = ["measured", "estimated"] as const;
  * admitted with. They move together and only with a success, so neither a
  * failed attempt, another one of the same instant nor an edited schedule changes
  * how long what is stored counts as current; a source with one complete answer
- * has one row, and a partial answer renews nothing. `fresh_since` is when the
- * source last came back after its window had lapsed, null while it never did.
+ * has one row, and a partial answer renews nothing. A source is asked in parts,
+ * and a poll that asked for its live states alone says nothing of its records:
+ * `accepted_readings_at`, `accepted_offers_at` and `accepted_records_at` are when
+ * every part that states readings, offers or anything else last answered, each
+ * null while that is the accepted poll itself. `conditions.source_evidence`
+ * turns them into how long what is stored stands. `fresh_since` is when the source last came back after its window had
+ * lapsed, null while it never did.
  */
 export const sourceStatus = conditionsSchema.table(
   "source_status",
@@ -73,6 +78,9 @@ export const sourceStatus = conditionsSchema.table(
     lastOutcome: text("last_outcome"),
     acceptedAttemptId: bigint("accepted_attempt_id", { mode: "number" }),
     acceptedFinishedAt: timestamp("accepted_finished_at", { withTimezone: true }),
+    acceptedReadingsAt: timestamp("accepted_readings_at", { withTimezone: true }),
+    acceptedOffersAt: timestamp("accepted_offers_at", { withTimezone: true }),
+    acceptedRecordsAt: timestamp("accepted_records_at", { withTimezone: true }),
     acceptedCadenceSec: integer("accepted_cadence_sec"),
     acceptedSlowestCadenceSec: integer("accepted_slowest_cadence_sec"),
     acceptedFreshnessWindowSec: integer("accepted_freshness_window_sec"),
@@ -100,6 +108,36 @@ export const sourceStatus = conditionsSchema.table(
     ),
   ],
 );
+
+/**
+ * How long what is stored of a polled source stands at most, by its last
+ * accepted poll and the intervals that was admitted with: its readings for
+ * half an hour or two of its shortest intervals, its offers and everything
+ * else for an hour or two of its slowest. The one place it is worked out: the
+ * readers and the sweep of this instance go by it, and peers are told it. Each
+ * is dated by when every part of the source that states it last answered, so a
+ * poll of the live states alone carries no catalogue. A crowd report has its
+ * own deadline only. A source without an accepted poll has no row, and nothing
+ * of it lapses for want of one.
+ */
+export const sourceEvidence = conditionsSchema
+  .view("source_evidence", {
+    source: text("source"),
+    polledAt: timestamp("polled_at", { withTimezone: true }),
+    cadenceSec: integer("cadence_sec"),
+    readingsUntil: timestamp("readings_until", { withTimezone: true }),
+    offersUntil: timestamp("offers_until", { withTimezone: true }),
+    recordsUntil: timestamp("records_until", { withTimezone: true }),
+  })
+  .as(sql`
+    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
+           COALESCE(s.accepted_readings_at, s.accepted_finished_at)
+             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,
+           COALESCE(s.accepted_offers_at, s.accepted_finished_at)
+             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,
+           COALESCE(s.accepted_records_at, s.accepted_finished_at)
+             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until
+      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL`);
 
 /**
  * A shrink of a source that its complete polls state and that has not yet
@@ -690,9 +728,11 @@ export const blockList = conditionsSchema.table("block_list", {
  * only of a source that federates them. `before` and `after` say who could
  * see the record around the change (`{ bbox, priority, evidence? }`, null when
  * nobody could), so a reader whose area it left can be told so without what
- * it became. A delete carries its reason and no record. An erasure removes the
- * record's earlier events and keeps the places they told of (`before.past`),
- * by which it is told to those who were given the record and to nobody else.
+ * it became. A delete carries its reason and no record. An erasure removes every
+ * event of the record, its end included, and leaves an `erase` entry that says
+ * where the record stood (`position`) and nothing else: whoever has an entry of
+ * it knows the place from there, and nobody else learns a name. What a peer
+ * holds under a grant is erased through `federation_erasure` instead.
  */
 export const federationOutbox = conditionsSchema.table(
   "federation_outbox",
@@ -703,13 +743,15 @@ export const federationOutbox = conditionsSchema.table(
     sourceId: text("source_id").notNull(),
     version: bigint("version", { mode: "number" }).notNull(),
     ordinal: integer("ordinal").notNull(),
+    /** Where the record stands among its source's rows of the class. */
+    position: bigint("position", { mode: "number" }).notNull(),
     operation: text("operation").notNull(),
     recordClass: text("record_class").notNull(),
-    recordId: text("record_id").notNull(),
+    recordId: text("record_id"),
     canonicalId: text("canonical_id"),
-    kind: text("kind").notNull(),
-    domain: text("domain").notNull(),
-    revision: integer("revision").notNull(),
+    kind: text("kind"),
+    domain: text("domain"),
+    revision: integer("revision"),
     snapshot: jsonb("snapshot"),
     tombstoneReason: text("tombstone_reason"),
     before: jsonb("before"),
@@ -723,21 +765,26 @@ export const federationOutbox = conditionsSchema.table(
     index("federation_outbox_txid_seq_idx").on(t.txid, t.seq),
     // The daily retention prune deletes the oldest entries first.
     index("federation_outbox_created_at_idx").on(t.createdAt),
-    // Erasures are read apart from the events they stand among.
-    index("federation_outbox_erasure_idx")
-      .on(t.sourceId, t.version, t.ordinal)
-      .where(sql`${t.tombstoneReason} = 'rights_revoked'`),
-    check("federation_outbox_operation_check", sql`${t.operation} IN ('create','update','delete')`),
+    check(
+      "federation_outbox_operation_check",
+      sql`${t.operation} IN ('create','update','delete','erase')`,
+    ),
     check(
       "federation_outbox_record_class_check",
       sql.raw(enumCheckSql("record_class", REVISIONED_CLASSES)),
     ),
-    // A change carries its record, a delete its reason and nothing else.
+    // A change carries its record, a delete its reason, and an erasure nothing but the place.
     check(
-      "federation_outbox_delete_shape_check",
-      sql`(${t.operation} = 'delete' AND ${t.snapshot} IS NULL AND ${t.tombstoneReason} IS NOT NULL)
-        OR (${t.operation} <> 'delete' AND ${t.snapshot} IS NOT NULL
-            AND jsonb_typeof(${t.snapshot}) = 'object' AND ${t.tombstoneReason} IS NULL)`,
+      "federation_outbox_shape_check",
+      sql.raw(
+        `CASE operation
+          WHEN 'erase' THEN num_nonnulls(record_id, canonical_id, kind, domain, revision, snapshot,
+                                         tombstone_reason, before, after) = 0
+          WHEN 'delete' THEN num_nulls(record_id, kind, domain, revision, tombstone_reason) = 0
+                             AND snapshot IS NULL
+          ELSE num_nulls(record_id, kind, domain, revision) = 0 AND tombstone_reason IS NULL
+               AND snapshot IS NOT NULL AND jsonb_typeof(snapshot) = 'object' END`,
+      ),
     ),
     // Who could see the record: nobody before a create, somebody after it, nobody after a delete.
     check(
@@ -806,6 +853,24 @@ export const federationTombstone = conditionsSchema.table(
     primaryKey({ name: "federation_tombstone_pkey", columns: [t.recordIdHash, t.peerInstanceId] }),
     index("federation_tombstone_expires_at_idx").on(t.expiresAt),
     check("federation_tombstone_reason_check", sql.raw(enumCheckSql("reason", TOMBSTONE_REASONS))),
+  ],
+);
+
+/**
+ * The signatures of peers' messages taken already, each until the last
+ * instant it could still be accepted at. Kept in the database so that neither a
+ * restart nor a second process takes one twice.
+ */
+export const federationNonce = conditionsSchema.table(
+  "federation_nonce",
+  {
+    keyId: text("key_id").notNull(),
+    nonce: text("nonce").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "federation_nonce_pkey", columns: [t.keyId, t.nonce] }),
+    index("federation_nonce_expires_at_idx").on(t.expiresAt),
   ],
 );
 

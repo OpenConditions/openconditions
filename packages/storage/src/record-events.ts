@@ -30,12 +30,6 @@ export interface SelectionFacts {
   priority: boolean;
   /** The evidence state of a crowd report. */
   evidence?: string;
-  /**
-   * On an erasure: what the record was earlier, from the events the erasure
-   * deletes. Without them nobody could tell any more which peers were given
-   * the record.
-   */
-  past?: Omit<SelectionFacts, "past">[];
 }
 
 /** An event before its place in the source's order. */
@@ -56,6 +50,7 @@ export const EVENT_COLUMNS: ColumnSpec[] = [
   { name: "source_id", type: "text" },
   { name: "version", type: "bigint" },
   { name: "ordinal", type: "integer" },
+  { name: "position", type: "bigint" },
   { name: "operation", type: "text" },
   { name: "record_class", type: "text" },
   { name: "record_id", type: "text" },
@@ -153,19 +148,6 @@ const subjectOf = (record: Rec) => ({
   domain: record["domain"],
   revision: record["revision"],
 });
-
-/**
- * The delete that erases a record, which may have ended before: who could see
- * it is told as if it had not.
- */
-export function erasureOf(
-  cls: RevisionedClass,
-  { before, after }: RecordChange,
-  rights: SourceRights,
-): RecordEvent {
-  const { tombstone: _ended, ...stood } = before ?? {};
-  return endOf(cls, { before: before && stood, after }, rights);
-}
 
 /** The event of one change, or undefined when nobody could see the record before or after it. */
 export function eventOf(

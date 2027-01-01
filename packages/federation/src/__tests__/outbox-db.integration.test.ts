@@ -297,7 +297,7 @@ describe("capture in the writing transaction", () => {
     expect(await journalSize(sql)).toBe(0);
   });
 
-  it("an erasure removes the record's earlier entries and keeps the deletes", async () => {
+  it("an erasure removes every entry of the record, its end included, and says where it stood", async () => {
     const id = situationId("erased");
     await writeOwn(sql, incidentDraft("erased"));
     await writeOwn(sql, incidentDraft("bystander"));
@@ -307,14 +307,23 @@ describe("capture in the writing transaction", () => {
       LATER,
     );
     await tombstone("situation", id, "withdrawn");
+    const before = (await readOutbox(sql, { now: NOW })).orderedItems.find(
+      (e) => e.recordId === id,
+    );
     await tombstone("situation", id, "rights_revoked");
 
-    const entries = await journalFor(id);
-    expect(entries.map((e) => [e.operation, e.tombstone_reason, e.snapshot])).toEqual([
-      ["delete", "withdrawn", null],
-      ["delete", "rights_revoked", null],
-    ]);
-    expect(JSON.stringify(entries)).not.toContain("Jan de Vries");
+    expect(await journalFor(id)).toEqual([]);
+    const page = await readOutbox(sql, { now: NOW });
+    // Who read one of its entries knows the place, and nobody else learns a name.
+    const { seq, txid, version, ordinal, createdAt, ...erasure } = page.orderedItems.at(-1)!;
+    expect(erasure).toEqual({
+      operation: "erase",
+      sourceId: "nl-ndw-events",
+      sourceEpoch: before!.sourceEpoch,
+      recordClass: "situation",
+      position: before!.position,
+    });
+    expect(JSON.stringify(page)).not.toMatch(/Jan de Vries|erased/);
     expect((await journalFor(situationId("bystander"))).map((e) => e.operation)).toEqual([
       "create",
     ]);
@@ -494,12 +503,8 @@ describe("readOutbox maps journal rows to record entries", () => {
       await reconcileFederation(sql);
 
       const page = await readOutbox(sql, { now: NOW });
-      const served = page.orderedItems.filter((e) => e.recordId === id);
-      expect(served.map((e) => [e.operation, e.reason])).toEqual([
-        ["delete", "withdrawn"],
-        ["delete", "rights_revoked"],
-      ]);
-      expect(JSON.stringify(page)).not.toContain("Jan de Vries");
+      expect(page.orderedItems.map((e) => e.operation)).toContain("erase");
+      expect(JSON.stringify(page)).not.toContain("erased-restricted");
       expect(JSON.stringify(await journalFor(id))).not.toContain("Jan de Vries");
     } finally {
       await sync(false);
@@ -538,9 +543,9 @@ describe("readOutbox: the composite (txid, seq) cursor page", () => {
     const offset = Number.MAX_SAFE_INTEGER - 5000;
     await sql`
       INSERT INTO conditions.federation_outbox
-        (seq, source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+        (seq, source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
          revision, tombstone_reason)
-      SELECT ${offset}::bigint + n, 'nl-ndw-events', 1, n, 'delete', 'situation', 'row-' || n,
+      SELECT ${offset}::bigint + n, 'nl-ndw-events', 1, n, n, 'delete', 'situation', 'row-' || n,
              'incident', 'roads', 1, 'withdrawn'
       FROM generate_series(1, 5000) n`;
     await sql`ANALYZE conditions.federation_outbox`;
@@ -878,12 +883,12 @@ describe("readOutbox: the composite cursor closes the interleaving skip", () => 
   it("takes the numeric maximum of both journal cursor components", async () => {
     await sql`
       INSERT INTO conditions.federation_outbox
-        (txid, seq, source_id, version, ordinal, operation, record_class, record_id, kind, domain,
+        (txid, seq, source_id, version, ordinal, position, operation, record_class, record_id, kind, domain,
          tombstone_reason, revision)
       VALUES
-        ('9'::xid8, 8, 's', 1, 1, 'delete', 'situation', 'a', 'incident', 'roads', 'withdrawn', 1),
-        ('10'::xid8, 9, 's', 2, 1, 'delete', 'situation', 'b', 'incident', 'roads', 'withdrawn', 1),
-        ('10'::xid8, 10, 's', 2, 2, 'delete', 'situation', 'c', 'incident', 'roads', 'withdrawn', 1)`;
+        ('9'::xid8, 8, 's', 1, 1, 1, 'delete', 'situation', 'a', 'incident', 'roads', 'withdrawn', 1),
+        ('10'::xid8, 9, 's', 2, 1, 1, 'delete', 'situation', 'b', 'incident', 'roads', 'withdrawn', 1),
+        ('10'::xid8, 10, 's', 2, 2, 1, 'delete', 'situation', 'c', 'incident', 'roads', 'withdrawn', 1)`;
     expect(await journalFrontier(sql)).toEqual({ txid: "10", seq: 10 });
   });
 

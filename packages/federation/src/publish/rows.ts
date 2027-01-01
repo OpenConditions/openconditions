@@ -1,10 +1,10 @@
-import { recordMayTake, recordWithheld } from "@openconditions/core";
+import { CROWD_SOURCE_ID, recordMayTake, recordWithheld } from "@openconditions/core";
 import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import { boxesOf } from "../contract/area.js";
 import { type PublishedRecord, projectRecord } from "../contract/project.js";
 import { admittedEvidence, type Selection } from "../contract/selection.js";
-import { CROWD_SOURCE_ID, type PublishedSource } from "./grants.js";
+import type { PublishedSource } from "./grants.js";
 
 /**
  * How the stored rows of each class are walked: in the order they were

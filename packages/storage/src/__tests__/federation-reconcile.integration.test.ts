@@ -113,6 +113,15 @@ async function journal(recordId?: string): Promise<Entry[]> {
      ORDER BY seq`;
 }
 
+/** How many erasures peers are told of under their grants, and readers of the public journal. */
+async function erasures() {
+  const [row] = await sql<{ granted: number; journalled: number }[]>`
+    SELECT (SELECT count(*)::int FROM conditions.federation_erasure) AS granted,
+           (SELECT count(*)::int FROM conditions.federation_outbox
+             WHERE operation = 'erase') AS journalled`;
+  return row;
+}
+
 const operations = async (recordId: string) =>
   (await journal(recordId)).map((e) => [e.operation, e.tombstone_reason]);
 
@@ -132,7 +141,7 @@ useStorageDatabase(registry, T1, (db) => {
 });
 
 beforeEach(async () => {
-  await sql`TRUNCATE conditions.situation, conditions.feature, conditions.offer,
+  await sql`TRUNCATE conditions.federation_erasure, conditions.situation, conditions.feature, conditions.offer,
     conditions.observation_latest, conditions.federation_outbox, conditions.source,
     conditions.source_publication CASCADE`;
   await sql`DELETE FROM conditions.federation_subscription`;
@@ -160,7 +169,8 @@ describe("reconcileFederation", () => {
     await syncEventPublication(sql, []);
     await write(situationDraft("held", { certainty: "likely" }), T3);
     await tombstone("situation", situationId("held"), "rights_revoked");
-    expect(await operations(situationId("held"))).toEqual([["delete", "rights_revoked"]]);
+    expect(await operations(situationId("held"))).toEqual([]);
+    expect(await erasures()).toEqual({ granted: 1, journalled: 1 });
   });
 
   test("a source turning restricted journals a delete for each live record it had journalled", async () => {
@@ -399,10 +409,11 @@ describe("reconcileFederation", () => {
     await syncRestricted(EVENTS);
 
     await tombstone("situation", situationId("erased"), "rights_revoked");
-    expect(await operations(situationId("erased"))).toEqual([["delete", "rights_revoked"]]);
+    expect(await erasures()).toEqual({ granted: 1, journalled: 1 });
     expect(await reconcile()).toMatchObject({ journalled: 1, settled: [EVENTS] });
     expect(await operations(situationId("kept"))).toEqual([["delete", "withdrawn"]]);
-    expect(await operations(situationId("erased"))).toEqual([["delete", "rights_revoked"]]);
+    // Told by its place when it was erased, and by its name never again.
+    expect(await operations(situationId("erased"))).toEqual([]);
   });
 
   test("on-demand records are never journalled either way", async () => {

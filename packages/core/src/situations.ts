@@ -1,7 +1,8 @@
 import { type SEVERITY_LABELS, UpstreamSource } from "@openconditions/model";
 import { EVIDENCE, withEvidence } from "./db/records.js";
+import { standingClauses } from "./live-rows.js";
 import type { QueryRunner } from "./query-runner.js";
-import { ownOriginClause, pageOverBoth, receivedRelation } from "./received.js";
+import { pageOverBoth, receivedRelation } from "./received.js";
 import {
   binder,
   hasOnlySourceFilter,
@@ -141,13 +142,7 @@ async function situationPage(
   const { bbox, ...filters } = q;
   const clauses = [
     // A received relation holds only what holds at the instant already.
-    ...(received
-      ? []
-      : [
-          "s.tombstoned_at IS NULL",
-          "(s.expires_at IS NULL OR s.expires_at > $1::timestamptz)",
-          ownOriginClause("s"),
-        ]),
+    ...(received ? [] : standingClauses("situation", "s", "$1")),
     ...recordFilterClauses("s", filters, p),
   ];
   if (q.spatialCandidates) {

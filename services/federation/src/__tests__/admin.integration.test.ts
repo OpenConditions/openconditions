@@ -119,18 +119,19 @@ describe("the federation admin command", () => {
     expect(await push("theirs", 2)).toEqual({ landed: 0, unused: 1, skipped: [] });
   });
 
-  it("chooses who a source is read from, hiding what the last origin sent at once", async () => {
+  it("chooses who a source is read from, by every name it has here", async () => {
     await sql`INSERT INTO conditions.source_authority
       (source_id, logical_id, origin, chosen_at, chosen_by)
       VALUES ('nl-rws', 'nl-rws', ${PEER}, now(), 'test') ON CONFLICT DO NOTHING`;
     expect(await run("origin", "nl-rws", "local", "--alias", "rijkswaterstaat")).toEqual({
       code: 0,
       lines: [
-        "nl-rws, rijkswaterstaat: read from this instance's own collection from now on; what was received before is hidden",
+        "nl-rws, rijkswaterstaat: read from this instance's own collection from now on; what was there before is shown until this instance's own collection has been read whole, as long as it stands by itself",
       ],
     });
-    const shown = await sql`SELECT 1 FROM conditions.peer_grants_in_force(now())`;
-    expect(shown).toEqual([]);
+    // Nothing of its own has been collected yet.
+    const shown = await sql`SELECT source_id FROM conditions.peer_grants_in_force(now())`;
+    expect(shown).toEqual([{ source_id: "nl-rws" }]);
     expect(await run("origin", "nl-rws", "local")).toEqual({
       code: 0,
       lines: [expect.stringMatching(/already read from this instance's own collection$/)],

@@ -1,5 +1,7 @@
+import { CROWD_SOURCE_ID } from "@openconditions/core";
 import type { RecordClass, TOMBSTONE_REASONS } from "@openconditions/model";
 import type postgres from "postgres";
+import { boxStanding } from "../contract/area.js";
 import {
   type EventGap,
   type EventPosition,
@@ -10,8 +12,7 @@ import {
   type PeerEvent,
 } from "../contract/messages.js";
 import type { PublishedRecord } from "../contract/project.js";
-import { eventClassesOf, PROTOCOL_VERSION } from "../contract/selection.js";
-import { factsStanding, type RecordFacts } from "./controls.js";
+import { admittedEvidence, eventClassesOf, type Selection } from "../contract/selection.js";
 import {
   type Answered,
   answerUnder,
@@ -29,8 +30,36 @@ import { given } from "./rows.js";
  * the records of those that may concern the holder, so a page never reads
  * what it cannot send. What an event carried is judged again by today's
  * rights. Where the holder's history has a hole, the page says so. An erasure
- * is no event: it is told as a control, to those it concerns only.
+ * is no event, and the events of an erased record are gone with it.
  */
+
+/** Who could see a record at one moment, as its events keep it. */
+interface RecordFacts {
+  kind: string;
+  bbox: [number, number, number, number] | null;
+  evidence?: string;
+}
+
+/**
+ * Whether a record of the class with these facts was in a selection: `in`,
+ * `out`, or `unclear` when only the record itself would tell.
+ */
+export function factsStanding(
+  cls: RecordClass,
+  facts: RecordFacts | null,
+  selection: Selection,
+): "in" | "out" | "unclear" {
+  if (facts === null || selection.coverage[cls] === undefined) return "out";
+  if (selection.kinds !== undefined && !selection.kinds.includes(facts.kind)) return "out";
+  if (
+    selection.source === CROWD_SOURCE_ID &&
+    !(admittedEvidence(selection) as string[]).includes(facts.evidence ?? "")
+  ) {
+    return "out";
+  }
+  const standing = boxStanding(facts.bbox, selection.area);
+  return standing === "within" ? "in" : standing === "apart" ? "out" : "unclear";
+}
 
 /** Events one page examines, and what it may cost otherwise. */
 export interface EventBudget {
@@ -54,6 +83,7 @@ interface EventRow {
   seq: string;
   version: string;
   ordinal: number;
+  position: string;
   operation: "create" | "update" | "delete";
   record_class: RecordClass;
   record_id: string;
@@ -137,7 +167,7 @@ export async function readEvents(
   request: EventsRequest,
   budget: EventBudget = EVENT_BUDGET,
 ): Promise<Answered<EventsPage>> {
-  return answerUnder(ctx, audience, request, async (tx, { grant, source }) => {
+  return answerUnder(ctx, audience, request, async (tx, { grant, source, head }) => {
     const deadline = performance.now() + budget.ms;
     const floor = new Date(
       Date.parse(ctx.now()) - eventWindowOf(ctx, audience) * 1000,
@@ -146,11 +176,12 @@ export async function readEvents(
     const classes = eventClassesOf(grant.selection);
     const gaps = classes.length === 0 ? [] : await knownGaps(tx, source, classes, after, floor);
     const rows = await tx<EventRow[]>`
-      SELECT o.seq::text AS seq, o.version::text AS version, o.ordinal, o.operation, o.record_class,
-             o.record_id, o.revision, o.tombstone_reason, o.before, o.after, o.created_at
+      SELECT o.seq::text AS seq, o.version::text AS version, o.ordinal,
+             o.position::text AS position, o.operation, o.record_class, o.record_id, o.revision,
+             o.tombstone_reason, o.before, o.after, o.created_at
         FROM conditions.federation_outbox o
        WHERE o.source_id = ${source.id} AND o.created_at >= ${floor}
-         AND o.tombstone_reason IS DISTINCT FROM 'rights_revoked'
+         AND o.operation <> 'erase'
          AND (o.version, o.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
        ORDER BY o.version, o.ordinal LIMIT ${budget.examined}`;
     const events: PeerEvent[] = [];
@@ -172,28 +203,25 @@ export async function readEvents(
       }
       const told = await tell(row, meaning, records, grant, source);
       if (told === undefined) continue;
-      if (told === "unproven") {
-        gaps.push({ reason: "unproven", after: before(at), through: at });
-        continue;
-      }
-      const size = Buffer.byteLength(JSON.stringify(told), "utf8");
-      if (size > budget.bytes) {
-        gaps.push({ reason: "oversize", after: before(at), through: at });
-        continue;
-      }
-      if (bytes + size > budget.bytes) {
+      const gap = (reason: EventGap["reason"]): EventGap => ({
+        reason,
+        after: before(at),
+        through: at,
+      });
+      const event = told === "unproven" || sizeOf(told) > budget.bytes ? undefined : told;
+      const said = event ?? gap(told === "unproven" ? "unproven" : "oversize");
+      if (bytes + sizeOf(said) > budget.bytes) {
         through = before(at);
         more = true;
         break;
       }
-      bytes += size;
-      events.push(told);
+      bytes += sizeOf(said);
+      if (event === undefined) gaps.push(said as EventGap);
+      else events.push(event);
     }
     const page: EventsPage = {
       type: "EventsPage",
-      protocol: PROTOCOL_VERSION,
-      origin: ctx.origin,
-      audience,
+      ...head,
       grant: grant.id,
       generation: grant.generation,
       epoch: grant.epoch,
@@ -207,6 +235,10 @@ export async function readEvents(
     return { ok: true, value: page };
   });
 }
+
+/** What an entry adds to a page, with its comma. */
+const sizeOf = (entry: PeerEvent | EventGap) =>
+  Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
 
 const positionOf = (row: EventRow): EventPosition => ({
   version: Number(row.version),
@@ -260,6 +292,7 @@ async function tell(
 ): Promise<PeerEvent | "unproven" | undefined> {
   const head = {
     at: positionOf(row),
+    position: Number(row.position),
     class: row.record_class,
     id: row.record_id,
     revision: row.revision,

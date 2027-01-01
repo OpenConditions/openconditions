@@ -66,10 +66,6 @@ async function states(instance: Instance, at: string): Promise<[string, unknown]
     limit: 1000,
   });
   return records
-    .filter(
-      (r) =>
-        r["validUntil"] === undefined || Date.parse(r["validUntil"] as string) > Date.parse(at),
-    )
     .map((r): [string, unknown] => [r["id"] as string, r["validUntil"]])
     .sort(([x], [y]) => (x < y ? -1 : 1));
 }
@@ -234,9 +230,11 @@ it("shows the same situations at every instant up to the publisher's next word",
     [0, 3],
     [599, 3],
     [601, 2],
-    [5399, 2],
-    [5401, 1],
-    [7199, 1],
+    [3599, 2],
+    // The source fell silent: what states no end of its own is carried no longer, here or there.
+    [3601, 0],
+    [5399, 0],
+    [7201, 0],
   ] as const) {
     const shownThere = await situations(a, later(sec));
     expect(shownThere, `${sec} s later`).toHaveLength(count);

@@ -24,6 +24,7 @@ import {
   tombstoneRecords,
   writeRecord,
 } from "@openconditions/storage";
+import { trustedClock } from "@openconditions/test-database";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type postgres from "postgres";
 import { recomputeEvidence } from "../evidence/recompute.js";
@@ -184,19 +185,22 @@ async function receiveFromPeer(
   const source = provenance.sourceId;
   if (source !== CROWD_SOURCE_ID) {
     await sql`
-      INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
-      VALUES (${source}, ${source}, ${PEER}, ${now}, 'test') ON CONFLICT DO NOTHING`;
+      INSERT INTO conditions.source_authority
+        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+      VALUES (${source}, ${source}, ${PEER}, ${PEER}, 1, ${now}, 'test') ON CONFLICT DO NOTHING`;
   }
+  // The grant is of the test's own time.
+  await trustedClock(sql);
   const geom = sql`ST_SetSRID(ST_GeomFromGeoJSON(${JSON.stringify(record.location.geometry)}), 4326)`;
   await sql`
     WITH grants AS (
       INSERT INTO conditions.peer_grant
         (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
          authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
-         states_until, records_until, expires_at)
+         readings_until, offers_until, records_until, expires_at)
       VALUES (${PEER}, ${source}, '{}', ${record.id}, gen_random_uuid(), 1, gen_random_uuid(), '{}',
               1, 'current', 'base', 1, ${now}, ${now}, 60, ${now}::timestamptz + interval '30 minutes',
-              ${now}::timestamptz + interval '2 hours',
+              ${now}::timestamptz + interval '1 hour', ${now}::timestamptz + interval '1 hour',
               ${now}::timestamptz + interval '7 days')
       RETURNING ref, epoch
     ), records AS (

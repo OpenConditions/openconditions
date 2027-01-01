@@ -100,7 +100,7 @@ async function cursorOfObject(local: string): Promise<string> {
 }
 
 /** The local part of an entry's record id, the name a test wrote it under. */
-const localOf = (entry: OutboxEntry) => entry.recordId.slice(entry.recordId.lastIndexOf(":") + 1);
+const localOf = ({ recordId = "" }: OutboxEntry) => recordId.slice(recordId.lastIndexOf(":") + 1);
 
 /**
  * Writes this instance's own situation: an incident (a priority entry) by

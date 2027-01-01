@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PageLane } from "../pull-routes.js";
+import { PageLane } from "../page-lane.js";
 
 /** Pages that end when they are told to, in the order they were begun. */
 function pages(lane: PageLane) {

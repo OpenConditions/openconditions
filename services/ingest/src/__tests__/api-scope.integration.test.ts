@@ -14,7 +14,13 @@ import { operatorTokenFromEnv, registerScope } from "../api/scope.js";
 import { FeedStatusStore } from "../feed-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { REPO_CATALOG, testFeed } from "./helpers/catalog.js";
-import { facilitiesRegistry, STATION, TWIN, writeFacilities } from "./helpers/facilities.js";
+import {
+  facilitiesRegistry,
+  NOW as READ_AT,
+  STATION,
+  TWIN,
+  writeFacilities,
+} from "./helpers/facilities.js";
 import { bindSituation, situationDraft, writeSituations } from "./helpers/situations.js";
 
 /**
@@ -190,7 +196,8 @@ async function withApp<T>(
 ): Promise<T> {
   const app = Fastify();
   registerScope(app, token);
-  registerApiRoutes(app, sql, { registry: facilitiesRegistry });
+  // While the facilities' sources were last polled: an hour later nothing of theirs is current.
+  registerApiRoutes(app, sql, { registry: facilitiesRegistry, now: () => new Date(READ_AT) });
   registerPublishRoutes(app, sql, new FeedStatusStore(), CATALOG);
   await app.ready();
   try {

@@ -408,20 +408,18 @@ describe("GET /peer/outbox", () => {
     }
   }, 30_000);
 
-  it("serves nothing of an erased record but its rights_revoked delete", async () => {
+  it("serves nothing of an erased record but where it was", async () => {
     await seed("route-erased", { headline: "Reporter's free text" });
     await tombstoneSituation(sql, situationId("route-erased"), "rights_revoked");
     const app = await build({ sql, env: ENABLED_ENV, logger: false, now: () => NOW });
     try {
       const res = await app.inject({ method: "GET", url: "/peer/outbox?limit=500" });
       const page = res.json() as OutboxPage;
-      const entries = page.orderedItems.filter((e) => e.recordId === situationId("route-erased"));
-      expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatchObject({
-        operation: "delete",
-        tombstone: true,
-        reason: "rights_revoked",
-      });
+      const erased = page.orderedItems.filter((e) => e.operation === "erase");
+      expect(erased).toEqual([
+        expect.objectContaining({ recordClass: "situation", position: expect.any(Number) }),
+      ]);
+      expect(res.body).not.toContain("route-erased");
       expect(res.body).not.toContain("Reporter's free text");
     } finally {
       await app.close();

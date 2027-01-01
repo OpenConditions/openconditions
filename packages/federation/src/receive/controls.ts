@@ -3,8 +3,9 @@ import type { RecordClass } from "@openconditions/model";
 import type postgres from "postgres";
 import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
-import { type HeldGrant, lockGrant, type ReceiverContext, voidBaseline } from "./grants.js";
-import { lockErasures, lockReceived } from "./landing.js";
+import { PURGED_REASONS } from "./authority.js";
+import { type HeldGrant, lockGrant, lockSourceGrants, type ReceiverContext } from "./grants.js";
+import { dropOrphans, lockErasures, lockReceived, markEnded } from "./landing.js";
 
 /**
  * Erasures a peer tells of, applied before anything else it sends. They bind
@@ -28,16 +29,62 @@ export function controlsRequest(ctx: ReceiverContext, grant: HeldGrant): Control
   };
 }
 
-/** Deletes a peer's record wherever it was received, and keeps the peer's out from now on. Called under {@link lockErasures}. */
-export async function eraseReceived(
+/** Where a peer erased a record: its place among the publisher's rows, and the version it was erased at. */
+export interface ErasedPlace {
+  class: RecordClass;
+  position: number;
+  version: number;
+}
+
+/**
+ * Deletes what a peer's source held at the places it erased, whichever grant
+ * brought it and whether it is still shown: by the place of a record or of any
+ * event of it, its id is found, and by the id everything of it. The id is then
+ * refused from the peer. A place nothing is held of may still have a record on
+ * its way, so nothing older is taken at it. Called under {@link lockErasures},
+ * taken after {@link lockSourceGrants}. Returns how many rows went.
+ */
+export async function eraseAt(
   tx: Tx,
-  origin: string,
-  cls: RecordClass,
-  id: string,
+  grant: Pick<HeldGrant, "origin" | "source_id" | "epoch">,
+  places: readonly ErasedPlace[],
   now: string,
 ): Promise<number> {
-  await recordErasure(tx, id, now, origin);
-  return deleteReceived(tx, origin, cls, id);
+  if (places.length === 0) return 0;
+  const grants = await tx<{ ref: string; state: string }[]>`
+    SELECT ref::text AS ref, state FROM conditions.peer_grant
+     WHERE origin = ${grant.origin} AND source_id = ${grant.source_id} AND epoch = ${grant.epoch}`;
+  const refs = grants.map((row) => Number(row.ref));
+  const wanted = JSON.stringify(places);
+  const held = await tx<{ class: RecordClass; id: string }[]>`
+    WITH p AS (SELECT * FROM jsonb_to_recordset(${wanted}::text::jsonb) AS p(class text, position bigint))
+    SELECT r.class, r.record_id AS id FROM p
+      JOIN conditions.peer_member m
+        ON m.grant_ref = ANY(${refs}::bigint[]) AND m.class = p.class AND m.position = p.position
+      JOIN conditions.peer_record r ON r.class = m.class AND r.ref = m.item
+    UNION
+    SELECT e.class, e.record_id FROM conditions.peer_event e
+      JOIN p ON p.class = e.class AND p.position = e.position
+     WHERE e.grant_ref = ANY(${refs}::bigint[]) AND e.epoch = ${grant.epoch}`;
+  let gone = 0;
+  for (const { class: cls, id } of held) {
+    await recordErasure(tx, id, now, grant.origin);
+    gone += await deleteReceived(tx, grant.origin, cls, id);
+  }
+  for (const { ref, state } of grants) {
+    if (state === "closed") continue;
+    for (const cls of new Set(places.map((place) => place.class))) {
+      await markEnded(
+        tx,
+        Number(ref),
+        cls,
+        places
+          .filter((place) => place.class === cls)
+          .map(({ position, version }) => ({ at: position, version })),
+      );
+    }
+  }
+  return gone;
 }
 
 /**
@@ -86,63 +133,46 @@ async function deleteReceived(
 }
 
 export type ControlsLanded =
-  | { status: "landed"; erased: number; repaired: boolean }
+  | { status: "landed"; erased: number }
   | { status: "stale" }
   | { status: "malformed"; reason: string };
 
-/** Applies one page of a grant's controls and notes how far they were read, in one commit. */
+/** Applies one page of a grant's erasures and notes how far they were read, in one commit. */
 export async function landControlsPage(
   ctx: ReceiverContext,
   grant: HeldGrant,
   request: ControlsRequest,
   page: ControlsPage,
 ): Promise<ControlsLanded> {
-  if (
-    page.grant !== request.grant ||
-    page.origin !== request.origin ||
-    page.audience !== request.audience
-  ) {
-    return { status: "malformed", reason: "the page answers for another grant" };
+  for (const field of ["grant", "epoch", "origin", "audience"] as const) {
+    if (page[field] !== request[field]) {
+      return { status: "malformed", reason: `the page's ${field} is not the one asked for` };
+    }
   }
   const now = ctx.now();
   return ctx.sql.begin(async (tx): Promise<ControlsLanded> => {
+    await lockSourceGrants(tx, grant);
     const held = await lockGrant(tx, grant.ref);
     if (
       held?.grant_id !== grant.grant_id ||
+      held.epoch !== grant.epoch ||
       held.control_version !== grant.control_version ||
       held.control_ordinal !== grant.control_ordinal
     ) {
       return { status: "stale" };
     }
     await lockErasures(tx);
-    let erased = 0;
-    let repaired = false;
-    for (const control of page.controls) {
-      if (control.kind === "erase") {
-        erased += await eraseReceived(tx, held.origin, control.class, control.id, now);
-      } else {
-        repaired = true;
-      }
-    }
-    if (repaired) {
-      await voidBaseline(tx, held.ref, "repair");
-      // And what is left of ended grants of the source: one its publisher forgot is told of nothing any more.
-      await tx`
-        DELETE FROM conditions.peer_event e USING conditions.peer_grant g
-         WHERE g.ref = e.grant_ref AND (g.ref = ${held.ref}
-           OR (g.origin = ${held.origin} AND g.source_id = ${held.source_id} AND g.state = 'closed'))`;
-      await tx`
-        UPDATE conditions.peer_grant SET event_version = NULL, event_ordinal = NULL
-         WHERE ref = ${held.ref}`;
-    }
-    // Positions of the history the grant was given in: another one is read from its start again.
-    if (page.epoch === held.epoch) {
-      await tx`
-        UPDATE conditions.peer_grant
-           SET control_version = ${page.through.version}, control_ordinal = ${page.through.ordinal}
-         WHERE ref = ${held.ref}`;
-    }
-    return { status: "landed", erased, repaired };
+    const erased = await eraseAt(
+      tx,
+      held,
+      page.controls.map((c) => ({ class: c.class, position: c.position, version: c.at.version })),
+      now,
+    );
+    await tx`
+      UPDATE conditions.peer_grant
+         SET control_version = ${page.through.version}, control_ordinal = ${page.through.ordinal}
+       WHERE ref = ${held.ref}`;
+    return { status: "landed", erased };
   }) as Promise<ControlsLanded>;
 }
 
@@ -173,96 +203,98 @@ const DEADLINE_OF = {
 
 /**
  * Deletes, at most `batch` rows of a kind at a time, what no reader sees any
- * more: members of closed grants and of earlier baselines, those whose
- * records lapsed a day ago, records in no grant, the events of a source whose rights are gone, and events past their
- * keep. It runs beside landings and never waits long for one.
+ * more: what closed grants held and what earlier baselines did, records that
+ * lapsed a day ago, the events of a grant nothing may be kept of or of a
+ * history its publisher replaced, and events past their keep. A record goes
+ * with the last place it is held at, never later. It runs beside landings and
+ * never waits long for one. `origin` keeps it to one peer.
  */
 export async function reclaimReceived(
   sql: postgres.Sql,
-  opts: { now: string; batch?: number },
+  opts: { now: string; batch?: number; origin?: string },
 ): Promise<Reclaimed> {
   const batch = opts.batch ?? 1000;
   const total: Reclaimed = { members: 0, records: 0, events: 0, grants: 0 };
-  const inBatches = async (
-    key: keyof Reclaimed,
-    statement: (tx: Tx) => Promise<{ count: number }>,
-  ) => {
+  const inBatches = async (key: keyof Reclaimed, statement: (tx: Tx) => Promise<number>) => {
     let count: number;
     do {
-      ({ count } = (await sql.begin(statement)) as { count: number });
+      count = (await sql.begin(statement)) as number;
       total[key] += count;
     } while (count === batch);
   };
-  await inBatches(
-    "members",
-    (tx) => tx`
-      DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(
-        SELECT m.ctid FROM conditions.peer_member m
-          LEFT JOIN conditions.peer_grant g
-            ON g.ref = m.grant_ref AND g.state <> 'closed' AND g.baseline = m.baseline
-         WHERE g.ref IS NULL LIMIT ${batch} FOR UPDATE OF m SKIP LOCKED))`,
-  );
   const lapsedBefore = new Date(Date.parse(opts.now) - LAPSED_KEPT_SEC * 1000).toISOString();
   const sources = await sql<{ origin: string; source_id: string }[]>`
-    SELECT DISTINCT origin, source_id FROM conditions.peer_grant`;
+    SELECT DISTINCT origin, source_id FROM conditions.peer_grant
+     WHERE ${opts.origin ?? null}::text IS NULL OR origin = ${opts.origin ?? null}`;
   for (const { origin, source_id: sourceId } of sources) {
-    for (const [table, from] of [
-      ["peer_record", "peer_record t ON t.class = m.class AND t.ref = m.item"],
-      [
-        "peer_reading",
-        `peer_series s ON m.class = 'observation' AND s.ref = m.item
-           JOIN conditions.peer_reading t ON t.series = s.ref`,
-      ],
-    ] as const) {
-      const owner = table === "peer_record" ? "t" : "s";
-      await inBatches("members", async (tx) => {
+    const leave = (members: string, params: unknown[]) =>
+      inBatches("members", async (tx) => {
         await lockReceived(tx, origin, sourceId);
-        return tx.unsafe(
-          `DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(
-             SELECT m.ctid FROM conditions.peer_member m JOIN conditions.${from}
-              WHERE ${owner}.origin = $1 AND ${owner}.source_id = $2
-                AND ${DEADLINE_OF[table]} < $3::timestamptz LIMIT ${batch}))`,
-          [origin, sourceId, lapsedBefore],
+        const rows = await tx.unsafe<{ class: RecordClass; item: string }[]>(
+          `DELETE FROM conditions.peer_member WHERE ctid = ANY(ARRAY(${members} LIMIT ${batch}))
+           RETURNING class, item::text AS item`,
+          [origin, sourceId, ...params] as never[],
         );
+        const left = new Map<RecordClass, number[]>();
+        for (const row of rows) {
+          left.set(row.class, [...(left.get(row.class) ?? []), Number(row.item)]);
+        }
+        total.records += await dropOrphans(tx, left);
+        return rows.length;
       });
-    }
-    for (const [table, classes] of [
-      ["peer_record", "m.class = t.class"],
-      ["peer_series", "m.class = 'observation'"],
-    ] as const) {
-      await inBatches("records", async (tx) => {
-        await lockReceived(tx, origin, sourceId);
-        return tx.unsafe(
-          `DELETE FROM conditions.${table} WHERE ref = ANY(ARRAY(
-             SELECT t.ref FROM conditions.${table} t
-              WHERE t.origin = $1 AND t.source_id = $2
-                AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m
-                                 WHERE ${classes} AND m.item = t.ref) LIMIT ${batch}))`,
-          [origin, sourceId],
-        );
-      });
-    }
+    await leave(
+      `SELECT m.ctid FROM conditions.peer_grant g
+         JOIN conditions.peer_member m ON m.grant_ref = g.ref
+        WHERE g.origin = $1 AND g.source_id = $2
+          AND (g.state = 'closed' OR g.baseline <> m.baseline)`,
+      [],
+    );
+    await leave(
+      `SELECT m.ctid FROM conditions.peer_record t
+         JOIN conditions.peer_member m ON m.class = t.class AND m.item = t.ref
+        WHERE t.origin = $1 AND t.source_id = $2
+          AND ${DEADLINE_OF.peer_record} < $3::timestamptz`,
+      [lapsedBefore],
+    );
+    await leave(
+      `SELECT m.ctid FROM conditions.peer_series s
+         JOIN conditions.peer_reading t ON t.series = s.ref
+         JOIN conditions.peer_member m ON m.class = 'observation' AND m.item = s.ref
+        WHERE s.origin = $1 AND s.source_id = $2
+          AND ${DEADLINE_OF.peer_reading} < $3::timestamptz`,
+      [lapsedBefore],
+    );
   }
   const eventsBefore = new Date(Date.parse(opts.now) - EVENTS_KEPT_DAYS * 86_400_000).toISOString();
   await inBatches(
     "events",
-    (tx) => tx`
-      DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
-        SELECT e.ctid FROM conditions.peer_event e
-          JOIN conditions.peer_grant g ON g.ref = e.grant_ref
-         WHERE e.journalled_at < ${eventsBefore} OR (g.state = 'closed' AND g.reason = 'withdrawn')
-         LIMIT ${batch}))`,
+    async (tx) =>
+      (
+        await tx`
+          DELETE FROM conditions.peer_event WHERE ctid = ANY(ARRAY(
+            SELECT e.ctid FROM conditions.peer_event e
+              JOIN conditions.peer_grant g ON g.ref = e.grant_ref
+             WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
+               AND (e.journalled_at < ${eventsBefore} OR e.epoch <> g.epoch
+                 OR (g.state = 'closed' AND g.reason = ANY(${[...PURGED_REASONS]}::text[])))
+             LIMIT ${batch}))`
+      ).count,
   );
-  // Remembered as long as its publisher still tells of erasures under it.
+  // Remembered as long as anything of it is held and its publisher still tells of erasures under it.
   const closedBefore = new Date(Date.parse(opts.now) - ENDED_GRANT_TOLD_SEC * 1000).toISOString();
   await inBatches(
     "grants",
-    (tx) => tx`
-      DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
-        SELECT ref FROM conditions.peer_grant g
-         WHERE g.closed_at < ${closedBefore}
-           AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
-         LIMIT ${batch}))`,
+    async (tx) =>
+      (
+        await tx`
+          DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
+            SELECT ref FROM conditions.peer_grant g
+             WHERE g.state = 'closed'
+               AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
+               AND (g.closed_at < ${closedBefore}
+                 OR NOT EXISTS (SELECT 1 FROM conditions.peer_event e WHERE e.grant_ref = g.ref))
+             LIMIT ${batch}))`
+      ).count,
   );
   return total;
 }

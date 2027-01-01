@@ -30,11 +30,12 @@ import {
   KEY_PUBLICATION_LEAD_DAYS,
   loadSigningKey,
   maintainInstanceKey,
+  pruneNonces,
   REGISTRY_SYNC_INTERVAL_HOURS,
   readFenceHolder,
   readJournalLag,
   reclaimReceived,
-  releaseUnwanted,
+  reconcileGrants,
   runWebhookDeliveryCycle,
   suspectedOverlaps,
 } from "@openconditions/federation";
@@ -518,9 +519,11 @@ async function boot() {
     });
   }
 
-  // Pull: one loop per peer this instance receives from, each with its own
-  // pace, so a peer that is slow, failing or far behind delays no other. What a
-  // configuration no longer asks for is closed first, which hides it.
+  // Pull: one loop per peer this instance receives from or holds something of,
+  // each with its own pace, so a peer that is slow, failing or far behind delays
+  // no other. What a configuration no longer asks for and what has run out is
+  // closed first and again with every clean-up, which hides it whether or not
+  // any peer answers.
   if (settings.enabled) {
     const egress = peerFetch(settings);
     const now = () => new Date().toISOString();
@@ -528,15 +531,27 @@ async function boot() {
       info: (line: string) => coreLog.info(`[federation-api] ${line}`),
       warn: (line: string) => coreLog.warn(`[federation-api] ${line}`),
     };
-    const receiving = settings.peers.filter((peer) => (peer.receive ?? []).length > 0);
-    const released = await releaseUnwanted(
-      sql,
-      receiving.map((peer) => peer.instanceId),
-      now(),
-    );
-    if (released > 0) log.info(`${released} grants no longer configured were released`);
+    // An answer is signed over the request it answers, so a process remembers enough of them by itself.
     const nonceStore = new InMemoryNonceStore();
-    for (const { instanceId, receive = [] } of receiving) {
+    const wanted = new Map(settings.peers.map((peer) => [peer.instanceId, peer.receive ?? []]));
+    const reconcile = async () => {
+      const closed = await reconcileGrants(sql, wanted, [...wanted.keys()], now());
+      if (closed.released > 0) {
+        log.info(`${closed.released} grants no longer configured were released`);
+      }
+      if (closed.expired > 0) log.warn(`${closed.expired} grants of peers ran out`);
+      if (closed.untrusted > 0) {
+        log.info(`what ${closed.untrusted} grants of former peers brought is deleted`);
+      }
+    };
+    await reconcile();
+    const holding = new Set(
+      (await sql<{ origin: string }[]>`SELECT DISTINCT origin FROM conditions.peer_grant`).map(
+        (row) => row.origin,
+      ),
+    );
+    for (const [instanceId, receive] of wanted) {
+      if (receive.length === 0 && !holding.has(instanceId)) continue;
       const pull = new PeerPull(
         {
           sql,
@@ -580,6 +595,8 @@ async function boot() {
       "reclaim",
       RECLAIM_CYCLE_MS,
       async () => {
+        await reconcile();
+        await pruneNonces(sql, now());
         const gone = await reclaimReceived(sql, { now: now() });
         const total = gone.members + gone.records + gone.events + gone.grants;
         if (total > 0) {

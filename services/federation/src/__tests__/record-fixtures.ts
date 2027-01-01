@@ -23,16 +23,18 @@ const PEER_EPOCH = "6f3d2c1b-5a49-4e38-9d27-1c0b9a8f7e6d";
 export async function holdGrant(sql: postgres.Sql, origin: string, source: string): Promise<void> {
   const selection = { source, coverage: { situation: "current" } };
   await sql`
-    INSERT INTO conditions.source_authority (source_id, logical_id, origin, chosen_at, chosen_by)
-    VALUES (${source}, ${source}, ${origin}, now(), 'test')`;
+    INSERT INTO conditions.source_authority
+      (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+    VALUES (${source}, ${source}, ${origin}, ${origin}, 1, now(), 'test')`;
   await sql`
     INSERT INTO conditions.peer_grant
       (origin, source_id, selection, selection_hash, grant_id, generation, epoch, terms,
        authority_generation, state, base, base_version, base_at, polled_at, cadence_sec,
-       states_until, records_until, expires_at)
+       readings_until, offers_until, records_until, expires_at)
     VALUES (${origin}, ${source}, ${sql.json(selection)}, 'test', gen_random_uuid(), 1, ${PEER_EPOCH},
             ${sql.json({ projection: "test" })}, 1, 'current', 'base', 0, now(), now(), 60,
-            now() + interval '30 minutes', now() + interval '2 hours', now() + interval '7 days')`;
+            now() + interval '30 minutes', now() + interval '1 hour', now() + interval '1 hour',
+            now() + interval '7 days')`;
 }
 
 /** The situations shown of what peers sent, by record id. */
@@ -88,6 +90,15 @@ export function peerSituation(
   return sealed.value as Rec;
 }
 
+/** Where each record stands at the peers, by its id. */
+const positions = new Map<unknown, number>();
+
+const positionOf = ({ id }: Rec): number => {
+  const position = positions.get(id) ?? 998 + positions.size;
+  positions.set(id, position);
+  return position;
+};
+
 /** An outbox page of record changes. */
 export function pageOf(entries: { seq: number; txid: string; record: Rec }[]): Rec {
   return {
@@ -95,6 +106,7 @@ export function pageOf(entries: { seq: number; txid: string; record: Rec }[]): R
     partOf: "https://a.example.net/peer/outbox",
     highWaterMark: "0.0",
     orderedItems: entries.map(({ seq, txid, record }) => ({
+      position: positionOf(record),
       seq,
       txid,
       sourceId: (record["provenance"] as Rec)["sourceId"],

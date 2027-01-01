@@ -35,6 +35,14 @@ async function journal(recordId: string): Promise<JournalRow[]> {
     ORDER BY seq`;
 }
 
+/** How often anyone who may hold the situation is told that what stood in its place is erased. */
+async function erasures(id: string): Promise<number> {
+  const rows = await sql`
+    SELECT 1 FROM conditions.federation_outbox o JOIN conditions.situation s USING (position)
+     WHERE o.operation = 'erase' AND o.record_class = 'situation' AND s.id = ${id}`;
+  return rows.length;
+}
+
 async function history(id: string): Promise<number[]> {
   const rows = await sql<{ revision: number }[]>`
     SELECT revision FROM conditions.situation_revision WHERE situation_id = ${id} ORDER BY revision`;
@@ -72,7 +80,7 @@ afterAll(async () => {
 }, 30_000);
 
 describe("eraseRecord", () => {
-  it("tombstones the record rights_revoked at a new revision and journals only its delete", async () => {
+  it("tombstones the record rights_revoked at a new revision and journals only where it stood", async () => {
     const id = await seedFeedSituation(sql, "E1", {}, T0);
     await seedFeedSituation(
       sql,
@@ -108,11 +116,9 @@ describe("eraseRecord", () => {
     expect(geomRow).toBeDefined();
     expect(geomRow?.["geom"]).toBeNull();
 
-    // The earlier snapshots are gone from the outbox; the delete stays to
-    // carry the erasure to every peer.
-    expect(await journal(id)).toEqual([
-      { operation: "delete", revision: 3, tombstone_reason: "rights_revoked" },
-    ]);
+    // No entry names the record any more; one says that what stood in its place is erased.
+    expect(await journal(id)).toEqual([]);
+    expect(await erasures(id)).toBe(1);
     const [snapshots] = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM conditions.federation_outbox
       WHERE record_id = ${id} AND snapshot IS NOT NULL`;
@@ -139,7 +145,8 @@ describe("eraseRecord", () => {
     const unchanged = await stored(id);
     expect(unchanged.revision).toBe(3);
     expect(unchanged.tombstoned_at?.toISOString()).toBe(ERASED_AT);
-    expect(await journal(id)).toHaveLength(1);
+    expect(await journal(id)).toEqual([]);
+    expect(await erasures(id)).toBe(1);
     const [fact] = await sql<{ tombstoned_at: Date }[]>`
       SELECT tombstoned_at FROM conditions.federation_tombstone
       WHERE record_id_hash = encode(sha256(convert_to(${id},'UTF8')), 'hex')`;
@@ -158,11 +165,8 @@ describe("eraseRecord", () => {
       "erased",
     );
     expect((await stored(id)).tombstone_reason).toBe("rights_revoked");
-    // The withdrawn delete stays (it carries no content); the erasure adds its own.
-    expect(await journal(id)).toEqual([
-      { operation: "delete", revision: 2, tombstone_reason: "withdrawn" },
-      { operation: "delete", revision: 3, tombstone_reason: "rights_revoked" },
-    ]);
+    expect(await journal(id)).toEqual([]);
+    expect(await erasures(id)).toBe(1);
   }, 30_000);
 
   it("answers not found for a record this instance does not hold", async () => {
@@ -192,10 +196,9 @@ describe("eraseRecord", () => {
     );
 
     // Peers were given it while it was journalled: the snapshot must go and
-    // the retraction must reach them.
-    expect(await journal(id)).toEqual([
-      { operation: "delete", revision: 2, tombstone_reason: "rights_revoked" },
-    ]);
+    // the erasure must reach them.
+    expect(await journal(id)).toEqual([]);
+    expect(await erasures(id)).toBe(1);
   }, 30_000);
 
   it("journals no tombstone of a record never journalled while its class has no events", async () => {
@@ -206,6 +209,7 @@ describe("eraseRecord", () => {
       "erased",
     );
     expect(await journal(id)).toEqual([]);
+    expect(await erasures(id)).toBe(0);
   }, 30_000);
 
   it("takes an erased feature out of the canonical feature it was linked into", async () => {

@@ -507,8 +507,8 @@ describe("events", () => {
     expect(await publicationOf(FLOW)).toMatchObject({ version: 3 });
     await expect(
       sql`INSERT INTO conditions.federation_outbox
-        (source_id, version, ordinal, operation, record_class, record_id, kind, domain, revision, snapshot, after)
-        VALUES (${FLOW}, 9, 1, 'create', 'observation', 'r', 'observation', 'roads', 1, '{}', '{}')`,
+        (source_id, version, ordinal, position, operation, record_class, record_id, kind, domain, revision, snapshot, after)
+        VALUES (${FLOW}, 9, 1, 1, 'create', 'observation', 'r', 'observation', 'roads', 1, '{}', '{}')`,
     ).rejects.toMatchObject({ constraint_name: "federation_outbox_record_class_check" });
   });
 
@@ -516,13 +516,16 @@ describe("events", () => {
     ["federation_outbox_operation_check", { operation: "liveness" }],
     ["federation_outbox_selection_check", { after: null }],
     ["federation_outbox_selection_check", { operation: "update" }],
-    ["federation_outbox_delete_shape_check", { snapshot: null }],
-    ["federation_outbox_delete_shape_check", { tombstone_reason: "withdrawn" }],
+    ["federation_outbox_shape_check", { snapshot: null }],
+    ["federation_outbox_shape_check", { tombstone_reason: "withdrawn" }],
+    ["federation_outbox_shape_check", { record_id: null }],
+    ["federation_outbox_shape_check", { operation: "erase", after: null, snapshot: null }],
   ])("are refused by %s with %o", async (constraint_name, over) => {
     const row = {
       source_id: EVENTS,
       version: 1,
       ordinal: 1,
+      position: 1,
       operation: "create",
       record_class: "situation",
       record_id: "r",

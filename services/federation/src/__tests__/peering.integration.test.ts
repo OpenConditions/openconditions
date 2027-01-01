@@ -205,6 +205,7 @@ describe("two services", () => {
       "observation_latest",
       "observation",
       "federation_outbox",
+      "federation_erasure",
       "report_evidence",
     ]) {
       const [row] = await b.sql.unsafe<{ n: number }[]>(
@@ -435,6 +436,14 @@ describe("two services", () => {
 
     await setPermissions(a.sql, EVENTS, { redistribute: "no" });
     ahead += 305;
+    // The other source goes on, and is not affected.
+    await poll(
+      a,
+      FLOW,
+      clock.now(),
+      { observations: [speed("s1", 62, clock.now())] },
+      { complete: false },
+    );
     await b.settle(A, pull);
     expect(await situations(b)).toEqual([]);
     expect(await speeds(b)).toEqual([62]);

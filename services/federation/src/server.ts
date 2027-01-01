@@ -22,9 +22,9 @@ import {
   assertInstanceKeysOpen,
   buildActorDocument,
   createInMemoryRateLimiter,
+  databaseNonceStore,
   FEDERATION_JSON,
   FEDERATION_REASON_HEADER,
-  InMemoryNonceStore,
   type InstanceKey,
   loadActiveKeys,
   loadActivePublicKeys,
@@ -54,11 +54,13 @@ import { loadArchive } from "./archive.js";
 import { type FederationSettings, resolveFederationSettings } from "./config.js";
 import { implausibleGeometry } from "./geometry.js";
 import { registerInboxRoutes } from "./inbox-routes.js";
+import { JournalStreams } from "./journal-streams.js";
 import { OutboxQueryError, parseOutboxQuery } from "./outbox-query.js";
 import { readOutboxWindow } from "./outbox-window.js";
+import { ANONYMOUS, PageLane } from "./page-lane.js";
 import { PeerBook } from "./peer-book.js";
 import { headerStrings, optionalPeer, proxyMtlsContext, respondIfBlocked } from "./peer-request.js";
-import { offerOf, PageLane, PULL_ROUTES, registerPullRoutes } from "./pull-routes.js";
+import { offerOf, PULL_ROUTES, registerPullRoutes } from "./pull-routes.js";
 import { registerSubscriptionRoutes } from "./subscription-routes.js";
 import { warnWithheld } from "./withheld.js";
 
@@ -227,11 +229,12 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   });
 
   // One NonceStore guards replay across every signed peer request (the
-  // optionally-authenticated outbox, the pull, subscriptions, SSE stream, inbox).
+  // optionally-authenticated outbox, the pull, subscriptions, SSE stream, inbox),
+  // before a restart and after it, and in every process of this instance.
   const peerAuth = {
     peers,
     baseUrl: actorConfig.baseUrl,
-    nonceStore: new InMemoryNonceStore(),
+    nonceStore: databaseNonceStore(sql),
     ...(mtlsContextFor !== undefined ? { mtlsContextFor } : {}),
   };
 
@@ -240,6 +243,9 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // surfaces. In-memory = single-instance; a multi-replica deployment would
   // back it with Redis.
   const rateLimiter = options.rateLimiter ?? createInMemoryRateLimiter();
+
+  // One lane for every page anyone reads, whichever route or stream it is for.
+  const lane = new PageLane(options.pagesAtOnce ?? 1);
 
   let warnedUntrustedProxy = false;
   app.get(OUTBOX_PATH, async (req, reply) => {
@@ -321,14 +327,15 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // representation, not a false 304. The page is the tier-bounded live tail;
     // an after-cursor before the floor is pointed to the static archive.
     const archive = await loadArchive(sql, archiveUrl);
-    const read = await readOutboxWindow(sql, {
-      ...parsed,
-      tier,
-      limit,
-      partOf,
-      archive,
-      now: now(),
-    });
+    const read = await lane.run(auth.peerId ?? ANONYMOUS, () =>
+      readOutboxWindow(sql, { ...parsed, tier, limit, partOf, archive, now: now() }),
+    );
+    if (read === undefined) {
+      return reply
+        .status(503)
+        .header("Retry-After", "5")
+        .send({ error: "too many pages are waiting; retry later" });
+    }
     warnWithheld(read.withheld);
     const page = wirePage(read);
     const body = Buffer.from(JSON.stringify(page));
@@ -382,13 +389,13 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   );
 
   const allowedHosts = parseAllowedHosts(env["OPENCONDITIONS_EGRESS_ALLOWED_HOSTS"]);
-  const route = { ...peerAuth, sql, now };
+  const metered = { ...peerAuth, sql, now, rateLimiter };
   registerSubscriptionRoutes(app, {
-    ...route,
+    ...metered,
+    streams: new JournalStreams({ sql, lane, rateLimiter, now }),
     ...(allowedHosts !== undefined ? { allowedHosts } : {}),
   });
 
-  const metered = { ...route, rateLimiter };
   registerInboxRoutes(app, {
     ...metered,
     registry,
@@ -398,7 +405,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   registerPullRoutes(app, {
     ...metered,
     signingKey,
-    lane: new PageLane(options.pagesAtOnce ?? 1),
+    lane,
     publisher: {
       sql,
       key: secretsKey,
