@@ -747,7 +747,10 @@ export async function publishFeatures(
     observationRevisions?: import("@openconditions/ingest-framework").ObservationRevision[];
   },
 ): Promise<Published> {
-  await reservePublication(sql, input.poll.permit, input.output);
+  await reservePublication(sql, input.poll.permit, {
+    ...input.output,
+    observationRevisions: input.observationRevisions,
+  });
   const cache = latestCache.begin(src.id);
   const published = knownCommit<Published>(sql, async (tx) => {
     const publication = await openPublication(tx, src.id, input);

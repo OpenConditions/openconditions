@@ -7,6 +7,7 @@ import {
   writeBatches,
   writeBatchSizeFromEnv,
 } from "../bulk.js";
+import { applyObservationRevisions } from "../observation-revisions.js";
 
 const sizeOf = (raw: string) => writeBatchSizeFromEnv({ OPENCONDITIONS_DB_WRITE_BATCH_SIZE: raw });
 
@@ -83,4 +84,29 @@ it("checks each serialized batch before the database sees it and isolates transa
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it("checks a singleton revision even when it bypasses a bulk insert", async () => {
+  const statements: string[] = [];
+  const tx = (async (query: TemplateStringsArray) => {
+    statements.push(query.join(" "));
+    return [];
+  }) as never;
+  guardWriteBatches(tx, async () => {
+    throw new Error("revoked");
+  });
+  const revision = {
+    featureId: "id",
+    property: "speed",
+    measuredAt: "2026-01-01T00:00:00Z",
+    rank: "1",
+    signature: "x",
+    suppressed: false,
+  };
+  await expect(
+    applyObservationRevisions({ tx } as never, "test", [], {
+      observationRevisions: [revision],
+    } as never),
+  ).rejects.toThrow("revoked");
+  expect(statements.some((stmt) => stmt.includes("INSERT INTO"))).toBe(false);
 });

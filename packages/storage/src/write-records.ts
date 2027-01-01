@@ -8,7 +8,14 @@ import {
   type ValidationIssue,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { type ColumnSpec, insertRows, type Sql, upsertClause, writeBatches } from "./bulk.js";
+import {
+  type ColumnSpec,
+  insertRows,
+  type Sql,
+  serializeBatch,
+  upsertClause,
+  writeBatches,
+} from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { capRows, maxObservationsPerPollFromEnv } from "./caps.js";
 import type { LatestCacheWrite } from "./latest-cache.js";
@@ -646,7 +653,7 @@ async function syncFeatureComponents(tx: Sql, records: readonly Rec[]): Promise<
     for (const gone of writeBatches(missing)) {
       await tx`
         DELETE FROM conditions.feature_component c
-         USING jsonb_to_recordset(${tx.json(gone)})
+         USING jsonb_to_recordset(${await serializeBatch(tx, gone)}::text::jsonb)
                AS gone(feature_id text, key text)
          WHERE c.feature_id = gone.feature_id AND c.key = gone.key`;
     }
@@ -677,7 +684,7 @@ async function enqueueBindings(tx: Sql, refs: readonly { id: string; revision: n
       (record_class, record_id, effect_id, record_revision, attempts, next_attempt_at,
        last_error, updated_at)
     SELECT 'situation', r.id, '', r.revision, 0, now(), NULL, now()
-      FROM jsonb_to_recordset(${JSON.stringify(refs)}::text::jsonb) AS r(id text, revision int)
+      FROM jsonb_to_recordset(${await serializeBatch(tx, refs)}::text::jsonb) AS r(id text, revision int)
      ORDER BY r.id
     ON CONFLICT (record_class, record_id, effect_id) DO UPDATE SET
       record_revision = excluded.record_revision, attempts = 0, next_attempt_at = now(),

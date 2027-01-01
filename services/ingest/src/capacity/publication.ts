@@ -1,5 +1,5 @@
 import { setImmediate } from "node:timers/promises";
-import type { RecordDraft } from "@openconditions/ingest-framework";
+import type { ObservationRevision, RecordDraft } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { permitHolds, type WorkPermit, WorkSuperseded } from "../authority/permit.js";
 import { spentBy } from "../authority/spent.js";
@@ -9,6 +9,7 @@ interface Candidates {
   features?: readonly RecordDraft[];
   offers?: readonly RecordDraft[];
   observations?: readonly RecordDraft[];
+  observationRevisions?: readonly ObservationRevision[];
   situations?: readonly RecordDraft[];
 }
 
@@ -27,6 +28,11 @@ export async function reservePublication(
   let overlap = (previous?.last_row_count ?? 0) * 1024;
   let decoded = 0;
   let seen = 0;
+  for (const revision of output.observationRevisions ?? []) {
+    decoded += Buffer.byteLength(JSON.stringify(revision));
+    overlap += 1024;
+    if (++seen % 1000 === 0) await setImmediate();
+  }
   for (const rows of [output.features, output.offers, output.observations, output.situations]) {
     for (const row of rows ?? []) {
       decoded += Buffer.byteLength(JSON.stringify(row));

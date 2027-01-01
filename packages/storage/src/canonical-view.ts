@@ -20,7 +20,7 @@ import {
   sealRecord,
   survivorRank,
 } from "@openconditions/model";
-import { type Sql, writeBatches } from "./bulk.js";
+import { type Sql, serializeBatch, writeBatches } from "./bulk.js";
 import { clustersHolding, inHeld } from "./canonical-holding.js";
 import { isLockTimeout } from "./db-timeouts.js";
 import { stopDerivations } from "./derivations.js";
@@ -202,7 +202,7 @@ export async function relinkFeatures(
     await tx`
       INSERT INTO conditions.feature_link (a_id, b_id, method, confidence, status, decided_at)
       SELECT a_id, b_id, method, confidence, status, ${opts.now}::timestamptz
-        FROM jsonb_to_recordset(${JSON.stringify(batch)}::text::jsonb)
+        FROM jsonb_to_recordset(${await serializeBatch(tx, batch)}::text::jsonb)
           AS r(a_id text, b_id text, method text, confidence double precision, status text)
       ON CONFLICT (a_id, b_id) DO UPDATE SET
         method = excluded.method, confidence = excluded.confidence, status = excluded.status,
@@ -215,7 +215,10 @@ export async function relinkFeatures(
   for (const batch of writeBatches(stale)) {
     await tx`
       DELETE FROM conditions.feature_link l
-       USING jsonb_to_recordset(${JSON.stringify(batch.map((l) => ({ a: l.a_id, b: l.b_id })))}::text::jsonb)
+       USING jsonb_to_recordset(${await serializeBatch(
+         tx,
+         batch.map((l) => ({ a: l.a_id, b: l.b_id })),
+       )}::text::jsonb)
          AS r(a text, b text)
        WHERE l.a_id = r.a AND l.b_id = r.b`;
   }
@@ -264,7 +267,8 @@ export async function relinkFeatures(
         (canonical_feature_id, survivor_id, member_ids, merged_sources, components, computed_at)
       SELECT canonical_feature_id, survivor_id, member_ids, merged_sources, components,
              ${opts.now}::timestamptz
-        FROM jsonb_to_recordset(${JSON.stringify(
+        FROM jsonb_to_recordset(${await serializeBatch(
+          tx,
           batch.map(({ cluster, components }) => ({
             canonical_feature_id: cluster.canonicalFeatureId,
             survivor_id: cluster.survivorId,
