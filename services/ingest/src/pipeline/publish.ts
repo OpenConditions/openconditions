@@ -26,6 +26,7 @@ import {
   LatestCache,
   type LatestCacheWrite,
   openSourcePublication,
+  RAW_SOURCES,
   RAW_UNARCHIVED,
   type SourcePublication,
   tombstoneRecords,
@@ -495,7 +496,7 @@ export async function publishSituations(
     if (input.poll.replay && summary.rejected.length === 0 && live === new Set(ids).size) {
       await tx`UPDATE conditions.source_poll_attempt SET replay = ${tx.json(input.poll.replay)}
                WHERE id = ${input.poll.id} AND source = ${src.id}
-                 AND NOT EXISTS (SELECT 1 FROM conditions.source s
+                 AND NOT EXISTS (SELECT 1 FROM ${tx.unsafe(RAW_SOURCES)} s
                                   WHERE s.id = ${src.id} AND ${tx.unsafe(RAW_UNARCHIVED)})`;
     }
     const terminal = await upsertSourceStatus(tx, src.id, {

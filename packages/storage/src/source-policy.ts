@@ -1,5 +1,4 @@
 import { type SourceExit, withheldExits, withheldFrom } from "@openconditions/core";
-import { OPERATOR_ERASURE } from "@openconditions/core/server";
 import type { PolicyTransition, StandingPolicy } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
 import { endManualWork } from "./attempt-authority.js";
@@ -136,31 +135,11 @@ export async function applySourcePolicies(
   await requestRawPurges(tx);
 }
 
-/**
- * A restored volume or an earlier poll may name a source that is absent
- * from today's catalogue. Keep its namespace in scope through cleanup.
- */
-export const RAW_SOURCES = `(
-  SELECT id, withheld, raw_retention FROM conditions.source
-  UNION ALL
-  SELECT n.id, '{}'::text[], NULL FROM (
-    SELECT namespace AS id FROM conditions.federation_tombstone e WHERE ${OPERATOR_ERASURE("e")}
-    UNION SELECT source_id FROM conditions.raw_purge WHERE role = 'primary'
-  ) n WHERE NOT EXISTS (SELECT 1 FROM conditions.source s WHERE s.id = n.id))`;
-
-/** A source of whose documents nothing may be kept, by its policy or by its definition. */
-export const RAW_FORBIDDEN = `(${withheldFrom("s", "keep")} OR s.raw_retention IS NOT DISTINCT FROM 'none')`;
-
-/**
- * A source of which no raw file is kept: one that may have none, and one of
- * which a record is erased while that stands. Its publisher's files hold what the
- * record said, and go on doing so as long as it is published.
- */
-export const RAW_UNKEPT = `(${RAW_FORBIDDEN} OR EXISTS (
-  SELECT 1 FROM conditions.federation_tombstone e WHERE ${OPERATOR_ERASURE("e")} AND e.namespace = s.id))`;
-
-/** With archives off, only the working cache can remain, and only while permitted. */
-export const RAW_UNARCHIVED = `(${RAW_UNKEPT} OR s.raw_retention IS NOT DISTINCT FROM 'unarchived')`;
+/** Retention policy shared with the volume worker and operator erasure. */
+export const RAW_FORBIDDEN = "conditions.raw_forbidden(s.withheld, s.raw_retention)";
+export const RAW_SOURCES = "conditions.raw_sources()";
+export const RAW_UNKEPT = "s.unkept";
+export const RAW_UNARCHIVED = "s.unarchived";
 
 /**
  * Record the cutoff in the decision transaction. The primary row names the
@@ -173,87 +152,5 @@ export async function requestRawPurges(
   tx: postgres.TransactionSql,
   erased: readonly string[] = [],
 ): Promise<void> {
-  // Decisions and both roles can discover a new restriction concurrently.
-  // Never serialize the filesystem work or a poll on this lock.
-  await tx`SELECT pg_advisory_xact_lock(hashtext('conditions.raw_purge'))`;
-  await tx`
-    UPDATE conditions.raw_purge p SET active = false FROM ${tx.unsafe(RAW_SOURCES)} s
-     WHERE p.active AND s.id = p.source_id AND NOT ${tx.unsafe(RAW_UNARCHIVED)}`;
-  // Attempt ids come from one sequence. The admission lock on the source's
-  // approval orders its old attempts before this cutoff, independent of poll clocks.
-  const requested = await tx<{ source_id: string; include_cache: boolean }[]>`
-    INSERT INTO conditions.raw_purge AS p
-      (source_id, role, include_cache, cache_generation, through_attempt)
-    SELECT s.id, 'primary', ${tx.unsafe(RAW_UNKEPT)},
-           CASE WHEN ${tx.unsafe(RAW_UNKEPT)} THEN gen_random_uuid() END,
-           coalesce((SELECT max(id) FROM conditions.source_poll_attempt), 0)
-      FROM ${tx.unsafe(RAW_SOURCES)} s
-     WHERE ${tx.unsafe(RAW_UNARCHIVED)}
-       AND ((s.id = ANY(${[...erased]}::text[]) AND EXISTS (SELECT 1 FROM conditions.source WHERE id = s.id))
-         OR EXISTS (SELECT 1 FROM conditions.raw_payload h WHERE h.source_id = s.id)
-         OR EXISTS (SELECT 1 FROM conditions.source_status t WHERE t.source = s.id)
-         OR EXISTS (SELECT 1 FROM conditions.source_poll_attempt a WHERE a.source = s.id)
-         OR EXISTS (SELECT 1 FROM conditions.importer_checkpoint c WHERE c.source_id = s.id)
-         OR EXISTS (SELECT 1 FROM conditions.bulletin_message b WHERE b.source_id = s.id)
-         OR EXISTS (SELECT 1 FROM conditions.jma_download d WHERE d.source_id = s.id)
-         OR EXISTS (SELECT 1 FROM conditions.source_approval a WHERE a.source_id = s.id))
-     ORDER BY s.id
-    ON CONFLICT (source_id, role) DO UPDATE
-       SET generation = excluded.generation, active = true,
-           cache_generation = coalesce(excluded.cache_generation, p.cache_generation),
-           through_attempt = excluded.through_attempt,
-           include_cache = excluded.include_cache, requested_at = clock_timestamp(), completed_at = NULL
-     WHERE NOT p.active OR p.include_cache <> excluded.include_cache
-        OR p.source_id = ANY(${[...erased]}::text[])
-    RETURNING source_id, include_cache`;
-  await tx`
-    INSERT INTO conditions.raw_purge AS h
-      (source_id, role, requested_at, generation, cache_generation, through_attempt, include_cache)
-    SELECT source_id, 'heavy', requested_at, generation, cache_generation, through_attempt, include_cache
-      FROM conditions.raw_purge
-     WHERE role = 'primary' AND active
-       AND EXISTS (SELECT 1 FROM conditions.ingest_role_lease WHERE role = 'heavy')
-     ORDER BY source_id
-    ON CONFLICT (source_id, role) DO UPDATE
-       SET requested_at = excluded.requested_at, generation = excluded.generation,
-           cache_generation = excluded.cache_generation, through_attempt = excluded.through_attempt,
-           include_cache = excluded.include_cache, completed_at = NULL, active = true
-     WHERE h.generation <> excluded.generation`;
-  const cleared = requested.filter((r) => r.include_cache).map((r) => r.source_id);
-  const undocumented = tx`(${tx.unsafe(RAW_FORBIDDEN)} OR s.id = ANY(${cleared}::text[]))`;
-  await tx`
-    DELETE FROM conditions.jma_download d USING ${tx.unsafe(RAW_SOURCES)} s
-     WHERE s.id = d.source_id AND ${undocumented}`;
-  await tx`
-    DELETE FROM conditions.bulletin_message m USING ${tx.unsafe(RAW_SOURCES)} s
-     WHERE s.id = m.source_id AND ${undocumented}`;
-  // Record the visible revision before trying its lock. Neither a skipped
-  // lock nor a lift acknowledges removal. Never scrub a later replacement.
-  const documents = tx`'"' || c.documents || '":"(?:[^"\\\\]|\\\\.)+"'`;
-  await tx`
-    INSERT INTO conditions.checkpoint_purge AS p (source_id, scope, revision)
-    SELECT c.source_id, c.scope, c.revision
-      FROM conditions.importer_checkpoint c JOIN ${tx.unsafe(RAW_SOURCES)} s ON s.id = c.source_id
-     WHERE c.documents IS NOT NULL AND ${undocumented}
-    ON CONFLICT (source_id, scope) DO UPDATE SET revision = excluded.revision
-     WHERE p.revision <> excluded.revision`;
-  await tx`
-    WITH holding AS (
-      SELECT c.source_id, c.scope, ${documents} AS held
-        FROM conditions.importer_checkpoint c JOIN conditions.checkpoint_purge p
-          USING (source_id, scope, revision)
-       WHERE c.documents IS NOT NULL
-         FOR UPDATE OF c SKIP LOCKED)
-    UPDATE conditions.importer_checkpoint c SET
-      data = convert_to(regexp_replace(convert_from(c.data, 'UTF8'), h.held,
-                                       '"' || c.documents || '":""', 'g'), 'UTF8'),
-      revision = c.revision + 1
-     FROM holding h
-    WHERE c.source_id = h.source_id AND c.scope = h.scope
-      AND convert_from(c.data, 'UTF8') ~ h.held`;
-  await tx`
-    DELETE FROM conditions.checkpoint_purge p
-     WHERE NOT EXISTS (SELECT 1 FROM conditions.importer_checkpoint c
-                        WHERE c.source_id = p.source_id AND c.scope = p.scope AND c.revision = p.revision
-                          AND c.documents IS NOT NULL AND convert_from(c.data, 'UTF8') ~ (${documents}))`;
+  await tx`SELECT conditions.request_raw_purges(${[...erased]}::text[])`;
 }

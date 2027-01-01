@@ -12,7 +12,7 @@ import {
 } from "@openconditions/core/server";
 import { ensureJournalEpoch } from "@openconditions/federation";
 import { digestPayload, readRawPayload } from "@openconditions/ingest-framework";
-import { TEST_SECRETS_KEY } from "@openconditions/test-database";
+import { storedPolicy, TEST_SECRETS_KEY } from "@openconditions/test-database";
 import {
   assertPostgisProfile,
   POSTGIS_IMAGES,
@@ -188,6 +188,12 @@ it("restores a populated instance with the guide's commands", async () => {
   const source = connect("source", INGEST);
   await sealInstanceId(source, "test.local");
   await checkIngestSecrets(source, key);
+  // A registered direct feed can have files on a stopped volume.
+  await source`
+    INSERT INTO conditions.source (id, domain, format, product, access_mode, tier, country,
+      operator, license, attribution, cadence_sec, freshness_window_sec, effective_policy)
+    VALUES (${SOURCE}, 'roads', 'autobahn', 'events', 'bulk', 'authoritative', 'DE',
+      'Autobahn GmbH', 'DL-DE-BY-2.0', 'Autobahn GmbH', 60, 300, ${source.json(storedPolicy())})`;
   await writeSituations(source, SOURCE, [
     situationDraft("kept"),
     situationDraft("ended"),
@@ -201,6 +207,15 @@ it("restores a populated instance with the guide's commands", async () => {
   const archive = await buildDailyArchive(source, { now: () => new Date(NOW), outputDir: dir });
   const dated = archive!.situation.path;
   const olderFile = await readFile(dated);
+  // The actual service role requests cleanup without access to the documents.
+  const grants = async (db: postgres.Sql) =>
+    db`SELECT
+      has_function_privilege(${FEDERATION}, 'conditions.request_raw_purges(text[])', 'EXECUTE') AS purge,
+      has_function_privilege('openconditions_contributions', 'conditions.request_raw_purges(text[])', 'EXECUTE') AS unrelated,
+      has_column_privilege(${FEDERATION}, 'conditions.importer_checkpoint', 'data', 'SELECT') AS read,
+      has_column_privilege(${FEDERATION}, 'conditions.importer_checkpoint', 'data', 'UPDATE') AS write`;
+  const expected = [{ purge: true, unrelated: false, read: false, write: false }];
+  expect(await grants(source)).toEqual(expected);
   await erase("source", `oc:situation:${SOURCE}:earlier`);
   expect(await pruneWithdrawnArchives(source, dir)).toBe(1);
   const later = `oc:situation:${SOURCE}:later`;
@@ -285,7 +300,13 @@ it("restores a populated instance with the guide's commands", async () => {
   expect(await federationAdmin("restored", "blocked")).not.toContain("blocked.example");
   await federationAdmin("restored", "block", "blocked.example");
   expect(await federationAdmin("restored", "blocked")).toContain("blocked.example");
+  expect(await grants(restored)).toEqual(expected);
   await erase("restored", later);
+  const cutoff = async () =>
+    restored`SELECT active, include_cache, generation, completed_at FROM conditions.raw_purge
+              WHERE source_id = ${SOURCE} AND role = 'primary'`;
+  const pending = await cutoff();
+  expect(pending).toMatchObject([{ active: true, include_cache: true, completed_at: null }]);
   expect(
     await restored`SELECT tombstone_reason, record->'headline' AS headline
     FROM conditions.situation WHERE id = ${later}`,
@@ -328,6 +349,14 @@ it("restores a populated instance with the guide's commands", async () => {
     "2026-09-06T10:01:00.000Z",
   );
   expect(poll.counts.situation).toMatchObject({ created: 1, unchanged: 1, withdrawn: 1 });
+
+  // Neither lift can acknowledge work that the volume worker has yet to do.
+  expect(await federationAdmin("restored", "lift", later)).toContain("lifted");
+  expect(await cutoff()).toEqual(pending);
+  expect(await federationAdmin("restored", "lift", `oc:situation:${SOURCE}:earlier`)).toContain(
+    "lifted",
+  );
+  expect(await cutoff()).toEqual(pending.map((row) => ({ ...row, active: false })));
 
   // The federation journal notices the new database by itself.
   const next = await ensureJournalEpoch(restored, { now: NOW });

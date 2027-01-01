@@ -770,6 +770,116 @@ VALUES (gen_random_uuid(), now(), pg_snapshot_xmax(pg_current_snapshot()), NULL)
 -- that publishes before it did.
 INSERT INTO "conditions"."event_publication" (record_class) VALUES ('situation');
 --> statement-breakpoint
+-- The same retention decision drives the poller, the volume worker and operator erasure.
+CREATE FUNCTION conditions.raw_forbidden(withheld text[], retention text) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT withheld @> '{keep}'::text[] OR retention IS NOT DISTINCT FROM 'none'
+$$;
+--> statement-breakpoint
+-- Restored volumes can still name sources absent from the catalogue.
+CREATE FUNCTION conditions.raw_sources()
+RETURNS TABLE (id text, forbidden boolean, unkept boolean, unarchived boolean)
+LANGUAGE sql STABLE AS $$
+  WITH sources AS (
+    SELECT s.id, conditions.raw_forbidden(s.withheld, s.raw_retention) AS forbidden,
+           s.raw_retention IS NOT DISTINCT FROM 'unarchived' AS working_only
+      FROM conditions.source s
+    UNION ALL
+    SELECT n.id, false, false FROM (
+      SELECT namespace AS id FROM conditions.federation_tombstone WHERE peer_instance_id = ''
+      UNION SELECT source_id FROM conditions.raw_purge WHERE role = 'primary'
+    ) n WHERE NOT EXISTS (SELECT 1 FROM conditions.source s WHERE s.id = n.id)
+  ), policy AS (
+    SELECT s.*, s.forbidden OR EXISTS (
+      SELECT 1 FROM conditions.federation_tombstone e
+       WHERE e.peer_instance_id = '' AND e.namespace = s.id) AS unkept FROM sources s
+  )
+  SELECT p.id, p.forbidden, p.unkept, p.unkept OR p.working_only FROM policy p
+$$;
+--> statement-breakpoint
+-- Erasure and lift must apply the retention decision in the same transaction.
+-- Federation can request this cleanup without reading or editing importer documents.
+CREATE FUNCTION conditions.request_raw_purges(erased text[]) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  cleared text[];
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('conditions.raw_purge'));
+  UPDATE conditions.raw_purge p SET active = false FROM conditions.raw_sources() s
+   WHERE p.active AND s.id = p.source_id AND NOT s.unarchived;
+  -- Approval locks order previous attempts before the cutoff, even across roles.
+  WITH requested AS (
+    INSERT INTO conditions.raw_purge AS p
+      (source_id, role, include_cache, cache_generation, through_attempt)
+    SELECT s.id, 'primary', s.unkept,
+           CASE WHEN s.unkept THEN gen_random_uuid() END,
+           coalesce((SELECT max(id) FROM conditions.source_poll_attempt), 0)
+      FROM conditions.raw_sources() s
+     WHERE s.unarchived
+       AND ((s.id = ANY(erased) AND EXISTS (SELECT 1 FROM conditions.source WHERE id = s.id))
+         OR EXISTS (SELECT 1 FROM conditions.raw_payload h WHERE h.source_id = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.source_status t WHERE t.source = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.source_poll_attempt a WHERE a.source = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.importer_checkpoint c WHERE c.source_id = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.bulletin_message b WHERE b.source_id = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.jma_download d WHERE d.source_id = s.id)
+         OR EXISTS (SELECT 1 FROM conditions.source_approval a WHERE a.source_id = s.id))
+     ORDER BY s.id
+    ON CONFLICT (source_id, role) DO UPDATE
+       SET generation = excluded.generation, active = true,
+           cache_generation = coalesce(excluded.cache_generation, p.cache_generation),
+           through_attempt = excluded.through_attempt,
+           include_cache = excluded.include_cache, requested_at = clock_timestamp(), completed_at = NULL
+     WHERE NOT p.active OR p.include_cache <> excluded.include_cache
+        OR p.source_id = ANY(erased)
+    RETURNING source_id, include_cache
+  )
+  SELECT coalesce(array_agg(source_id), '{}'::text[]) INTO cleared FROM requested WHERE include_cache;
+  INSERT INTO conditions.raw_purge AS h
+    (source_id, role, requested_at, generation, cache_generation, through_attempt, include_cache)
+  SELECT source_id, 'heavy', requested_at, generation, cache_generation, through_attempt, include_cache
+    FROM conditions.raw_purge
+   WHERE role = 'primary' AND active
+     AND EXISTS (SELECT 1 FROM conditions.ingest_role_lease WHERE role = 'heavy')
+   ORDER BY source_id
+  ON CONFLICT (source_id, role) DO UPDATE
+     SET requested_at = excluded.requested_at, generation = excluded.generation,
+         cache_generation = excluded.cache_generation, through_attempt = excluded.through_attempt,
+         include_cache = excluded.include_cache, completed_at = NULL, active = true
+   WHERE h.generation <> excluded.generation;
+  DELETE FROM conditions.jma_download d USING conditions.raw_sources() s
+   WHERE s.id = d.source_id AND (s.forbidden OR s.id = ANY(cleared));
+  DELETE FROM conditions.bulletin_message m USING conditions.raw_sources() s
+   WHERE s.id = m.source_id AND (s.forbidden OR s.id = ANY(cleared));
+  -- Remember even a locked document. A later replacement has a new revision.
+  INSERT INTO conditions.checkpoint_purge AS p (source_id, scope, revision)
+  SELECT c.source_id, c.scope, c.revision
+    FROM conditions.importer_checkpoint c JOIN conditions.raw_sources() s ON s.id = c.source_id
+   WHERE c.documents IS NOT NULL AND (s.forbidden OR s.id = ANY(cleared))
+  ON CONFLICT (source_id, scope) DO UPDATE SET revision = excluded.revision
+   WHERE p.revision <> excluded.revision;
+  WITH holding AS (
+    SELECT c.source_id, c.scope, '"' || c.documents || '":"(?:[^"\\]|\\.)+"' AS held
+      FROM conditions.importer_checkpoint c JOIN conditions.checkpoint_purge p
+        USING (source_id, scope, revision)
+     WHERE c.documents IS NOT NULL
+       FOR UPDATE OF c SKIP LOCKED)
+  UPDATE conditions.importer_checkpoint c SET
+    data = convert_to(regexp_replace(convert_from(c.data, 'UTF8'), h.held,
+                                     '"' || c.documents || '":""', 'g'), 'UTF8'),
+    revision = c.revision + 1
+   FROM holding h
+  WHERE c.source_id = h.source_id AND c.scope = h.scope
+    AND convert_from(c.data, 'UTF8') ~ h.held;
+  DELETE FROM conditions.checkpoint_purge p
+   WHERE NOT EXISTS (SELECT 1 FROM conditions.importer_checkpoint c
+                      WHERE c.source_id = p.source_id AND c.scope = p.scope AND c.revision = p.revision
+                        AND c.documents IS NOT NULL AND convert_from(c.data, 'UTF8') ~ ('"' || c.documents || '":"(?:[^"\\]|\\.)+"'));
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION conditions.request_raw_purges(text[]) FROM PUBLIC;
+--> statement-breakpoint
 -- Grants the roles of OpenMapX's traffic tile, contributions and federation
 -- exactly what they use, each only if it exists. The ingest service calls it
 -- after every migrate, so a role created later gets its grants at the next
@@ -839,6 +949,11 @@ BEGIN
       conditions.secrets_key_check, conditions.archive_file, conditions.source,
       conditions.source_status, conditions.source_poll_attempt, conditions.observation_rollup_progress,
       conditions.event_publication, conditions.instance_recovery, conditions.source_evidence
+      TO openconditions_federation;
+    -- Lifting a decision preserves the withdrawal against older files.
+    GRANT INSERT (namespace, target) ON conditions.archive_withdrawal TO openconditions_federation;
+    GRANT EXECUTE ON FUNCTION conditions.request_raw_purges(text[]) TO openconditions_federation;
+    GRANT SELECT (source_id, role, active, include_cache) ON conditions.raw_purge
       TO openconditions_federation;
     -- Starting a new epoch empties the journal.
     GRANT SELECT, INSERT, DELETE, TRUNCATE ON conditions.federation_outbox,
