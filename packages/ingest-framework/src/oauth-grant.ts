@@ -16,7 +16,7 @@ export interface StoredGrant {
   refreshIssuedAt: number;
   accessToken: string | null;
   accessExpiresAt: number | null;
-  /** When the provider refused the refresh token: only a new login revives the grant. */
+  /** When the refresh token was refused or its fate became unknown. Only a new login revives it. */
   rejectedAt: number | null;
   lastError: string | null;
   lastErrorAt: number | null;
@@ -24,16 +24,20 @@ export interface StoredGrant {
 }
 
 /**
- * Where grants are kept. `locked` runs `fn` holding the grant's lock, so no
- * other holder (in this process or another) reads or refreshes it meanwhile,
- * and makes what `fn` wrote durable before it resolves: a refresh token the
- * provider rotated is stored before the access token it came with is used.
+ * A refresh must reserve the version it read before spending its token.
+ * The store may restart the callback if that reservation lost a race. Once
+ * reserved, only the matching completion may replace it. The caller never
+ * sees the new access token until the replacement is durable.
  */
 export interface OAuthGrantStore {
   read(key: string): Promise<StoredGrant | undefined>;
   locked<T>(
     key: string,
-    fn: (grant: StoredGrant | undefined, write: (next: StoredGrant) => Promise<void>) => Promise<T>,
+    fn: (
+      grant: StoredGrant | undefined,
+      write: (next: StoredGrant) => Promise<void>,
+      reserve: () => Promise<void>,
+    ) => Promise<T>,
   ): Promise<T>;
 }
 
@@ -60,7 +64,11 @@ interface TokenAnswer {
   refreshToken?: string;
 }
 
-type TokenOutcome = { ok: TokenAnswer } | { rejected: string } | { failed: string };
+/** A refresh may have rotated the token without delivering its replacement. */
+export const REFRESH_UNKNOWN = "refresh outcome unknown";
+
+type TokenOutcome =
+  { ok: TokenAnswer } | { rejected: string } | { failed: string; uncertain?: true };
 
 /** The provider's OAuth error code, when its body is an OAuth error; never more of the body. */
 async function errorCode(res: Response): Promise<string | undefined> {
@@ -77,15 +85,17 @@ async function errorCode(res: Response): Promise<string | undefined> {
 /**
  * One token-endpoint request. A 400 or 401 answer refuses the grant (an
  * expired or revoked refresh token, a spent code): asking again cannot help.
- * Any other failure may pass.
+ * Other HTTP errors may pass. A missing or unreadable success can hide a rotation.
  */
 async function tokenRequest(
   grant: GrantRequest,
   params: Record<string, string>,
+  reserve?: () => Promise<void>,
 ): Promise<TokenOutcome> {
+  assertConfidential("OAuth grant", grant.auth.tokenUrl);
+  await reserve?.();
   let res: Response;
   try {
-    assertConfidential("OAuth grant", grant.auth.tokenUrl);
     res = await grant.fetch(grant.auth.tokenUrl, {
       method: "POST",
       headers: {
@@ -94,8 +104,8 @@ async function tokenRequest(
       },
       body: new URLSearchParams({ ...params, client_id: grant.clientId }),
     });
-  } catch (err) {
-    return { failed: `token request failed: ${err instanceof Error ? err.message : String(err)}` };
+  } catch {
+    return { failed: "token request failed without a response", uncertain: true };
   }
   if (!res.ok) {
     const code = await errorCode(res);
@@ -108,19 +118,21 @@ async function tokenRequest(
   try {
     body = (await boundedJson(res)) as typeof body;
   } catch {
-    return { failed: "token response is not JSON" };
+    return { failed: "token response is not JSON", uncertain: true };
   }
-  if (typeof body.access_token !== "string" || body.access_token === "") {
-    return { failed: "token response has no access_token" };
+  if (!body || typeof body.access_token !== "string" || body.access_token === "") {
+    return { failed: "token response has no access_token", uncertain: true };
+  }
+  const refresh = body.refresh_token;
+  if (refresh !== undefined && (typeof refresh !== "string" || refresh === "")) {
+    return { failed: "token response has an invalid refresh_token", uncertain: true };
   }
   const expires = Number(body.expires_in);
   return {
     ok: {
       accessToken: body.access_token,
       expiresInSec: Number.isFinite(expires) && expires > 0 ? expires : DEFAULT_ACCESS_SEC,
-      ...(typeof body.refresh_token === "string" && body.refresh_token !== ""
-        ? { refreshToken: body.refresh_token }
-        : {}),
+      ...(refresh === undefined ? {} : { refreshToken: refresh }),
     },
   };
 }
@@ -206,7 +218,7 @@ function granted(
 
 /**
  * The OAuth2 grants of one process: hands out each grant's access token,
- * refreshing it under the store's lock when it is about to expire, and keeps
+ * reserving a refresh when it is about to expire, and keeps
  * the token in memory meanwhile so a poll's requests do not read the store.
  * A grant with no stored token, or one whose refresh token the provider
  * refused, fails every request with what the operator has to run, and sends
@@ -238,6 +250,9 @@ export class OAuthGrants {
   }
 
   private refused(key: string, grant: StoredGrant): Error {
+    if (grant.lastError === REFRESH_UNKNOWN) {
+      return new Error(`OAuth2 grant ${key}: ${REFRESH_UNKNOWN}; ${this.loginHint(key)}`);
+    }
     return new Error(
       `OAuth2 grant ${key}: the provider refused its refresh token (${grant.lastError ?? "rejected"}); ${this.loginHint(key)}`,
     );
@@ -253,15 +268,19 @@ export class OAuthGrants {
     if (stored.rejectedAt !== null) throw this.refused(grant.key, stored);
     if (refreshAt(stored, grant.auth) > now) return this.remember(grant, stored);
 
-    const outcome = await this.store.locked(grant.key, async (current, write) => {
+    const outcome = await this.store.locked(grant.key, async (current, write, reserve) => {
       if (current === undefined) return { error: this.missing(grant.key) };
       if (current.rejectedAt !== null) return { error: this.refused(grant.key, current) };
-      // Another holder refreshed it while this one waited for the lock.
+      // Another holder refreshed it while this one waited for the reservation.
       if (refreshAt(current, grant.auth) > this.now()) return { grant: current };
-      const answer = await tokenRequest(grant, {
-        grant_type: "refresh_token",
-        refresh_token: current.refreshToken,
-      });
+      const answer = await tokenRequest(
+        grant,
+        {
+          grant_type: "refresh_token",
+          refresh_token: current.refreshToken,
+        },
+        reserve,
+      );
       const at = this.now();
       if ("ok" in answer) {
         const next = granted(answer.ok, current, at);
@@ -269,16 +288,17 @@ export class OAuthGrants {
         return { grant: next };
       }
       const rejected = "rejected" in answer;
+      const unusable = rejected || answer.uncertain;
       const failed: StoredGrant = {
         ...current,
-        ...(rejected ? { accessToken: null, accessExpiresAt: null, rejectedAt: at } : {}),
-        lastError: rejected ? answer.rejected : answer.failed,
+        ...(unusable ? { accessToken: null, accessExpiresAt: null, rejectedAt: at } : {}),
+        lastError: rejected ? answer.rejected : answer.uncertain ? REFRESH_UNKNOWN : answer.failed,
         lastErrorAt: at,
         updatedAt: at,
       };
       await write(failed);
       return {
-        error: rejected
+        error: unusable
           ? this.refused(grant.key, failed)
           : new Error(`OAuth2 grant ${grant.key}: ${answer.failed}`),
       };

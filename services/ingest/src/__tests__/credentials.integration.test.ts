@@ -1,14 +1,19 @@
 import { SecretsKey } from "@openconditions/core/server";
+import { feedGrantRequest } from "@openconditions/ingest-framework";
 import { StaleRevisionError } from "@openconditions/storage";
 import { dumpHolds, dumpTable } from "@openconditions/test-database";
 import { afterEach, describe, expect, it } from "vitest";
 import { requestDigest } from "../acquisition/execution.js";
 import { reviewableFeeds } from "../acquisition/selection.js";
 import { readApprovals } from "../acquisition/stored.js";
+import { assertPermit, WorkSuperseded } from "../authority/permit.js";
 import { credentialSource } from "../credentials/source.js";
 import { readBasis } from "../instance/basis.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { readRoleView } from "../instance/view.js";
+import { createOAuthGrants, pgOAuthGrantStore } from "../oauth-grants.js";
+import { runSource } from "../pipeline/run.js";
+import { admitWork, testAuthority } from "./helpers/authority.js";
 import { IRVE, type TestInstance, testInstance, testRelease, WHO } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles, LOGGED_IN, LOGIN, TOKEN_URL } from "./helpers/keyed.js";
 
@@ -49,6 +54,18 @@ const held = async (id: string = ALFA, ctx = t.ctx) =>
   credentialSource(t.sql, ctx).of(await feedOf(id));
 const approvalOf = async (id: string) => (await readApprovals(t.sql)).get(id)!;
 const revision = async () => (await t.operations.status()).revision;
+
+async function admitted(id: string, role: "primary" | "heavy") {
+  const feed = (await readRoleView(t.ctx, role)).plan.bulk.find((feed) => feed.id === id)!;
+  const authority = await testAuthority(t.sql, role);
+  const admission = await admitWork(authority, {
+    feed,
+    purpose: "poll",
+    at: new Date().toISOString(),
+  });
+  if ("refused" in admission) throw new Error(admission.refused.reason);
+  return { feed, permit: admission.permit, authority };
+}
 
 describe("revoking", () => {
   it("an account nobody knows here is refused, and says where the names are", async () => {
@@ -250,6 +267,59 @@ describe("the two places credentials may come from", () => {
   };
   const ohio = (env: NodeJS.ProcessEnv) => ({ ...t.ctx, env: { ...t.ctx.env, ...env } });
 
+  it.each(["deployment", "entered"])(
+    "ends both roles' old work on the first explicit change to %s credentials",
+    async (to) => {
+      t = await keyed(files());
+      const account = "us-oh-ohgo";
+      t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-1";
+      await t.apply({ feeds: { [ALFA]: {}, [BETA]: { role: "heavy" }, [IRVE]: {} } });
+      const first = await admitted(ALFA, "primary");
+      const second = await admitted(BETA, "heavy");
+      const before = await approvalOf(ALFA);
+      expect(await held()).toEqual({ "us-oh-ohgo.api_key": "deployed-key-1" });
+      if (to === "entered") delete t.ctx.env["US_OH_OHGO_API_KEY"];
+      else t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-2";
+      const values = to === "entered" ? { api_key: "entered-key" } : undefined;
+      const decision = await set(values, "changed", account);
+      expect(decision).toMatchObject({
+        review: { account, access: "changed" },
+        result: { ended: [ALFA, BETA] },
+      });
+      expect(await standing(account)).toMatchObject({ version: 1, identity: 2, approved: [] });
+      expect(await approvalOf(ALFA)).toMatchObject({ epoch: before.epoch + 1, review: null });
+      expect((await approvalOf(IRVE)).review).toBeTruthy();
+      for (const { permit } of [first, second]) {
+        await expect(assertPermit(t.sql, permit)).rejects.toThrow(WorkSuperseded);
+      }
+      const preview = await t.operations.preview({ feeds: { [ALFA]: {} } });
+      expect(preview.feeds[0]).toMatchObject({
+        actions: ["approve"],
+        changes: [{ field: "credentials.accountChanges.us-oh-ohgo", now: 1 }],
+      });
+      await t.release("primary");
+      await t.release("heavy");
+      expect((await t.approve(ALFA)).outcome).toBe("committed");
+      const next = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === ALFA)!;
+      expect(requestDigest(next)).not.toBe(requestDigest(first.feed));
+      expect((await approvalOf(ALFA)).review).not.toBe(before.review);
+    },
+  );
+
+  it("requires a choice for a deployed account even after its variable is removed and preserves same access", async () => {
+    t = await keyed(files());
+    const account = "us-oh-ohgo";
+    t.ctx.env["US_OH_OHGO_API_KEY"] = "deployed-key-1";
+    await expect(set(undefined, undefined, account)).rejects.toThrow(/say whether/);
+    await t.approve(ALFA);
+    const before = await approvalOf(ALFA);
+    delete t.ctx.env["US_OH_OHGO_API_KEY"];
+    await expect(set({ api_key: "new" }, undefined, account)).rejects.toThrow(/say whether/);
+    await set({ api_key: "new" }, "same", account);
+    expect(await approvalOf(ALFA)).toEqual(before);
+    expect(await standing(account)).toMatchObject({ version: 1, identity: 1 });
+  });
+
   it("are the deployment or what was entered, never one behind the other", async () => {
     t = await testInstance({ image: testRelease(1, { files: files() }) });
     const provisioned = ohio({ US_OH_OHGO_API_KEY: "deployed-key-1" });
@@ -424,6 +494,210 @@ describe("a login", () => {
       refresh_token: TOKENS.refresh,
       expires_in: 3600,
     });
+
+  // A group with a non-defaulted field is an account even when the client has a default.
+  const clients = (account: string, fallback: boolean) => {
+    const files = keyedFiles();
+    const path = "feeds/credentials.jsonc";
+    const declarations = JSON.parse(files[path]!);
+    declarations.credentials[LOGIN] = {
+      client_id: { title: "Client", ...(fallback ? { default: "fallback" } : {}) },
+      extra: { title: "Optional", optional: true },
+    };
+    files[path] = JSON.stringify(declarations);
+    return Object.fromEntries(
+      Object.entries(files).map(([path, text]) => [path, text.replaceAll(LOGIN, account)]),
+    );
+  };
+
+  it.each([false, true])(
+    "uses the managed client for login, exchange and refresh (default %s)",
+    async (fallback) => {
+      t = await keyed(clients(LOGIN, fallback));
+      await set({ client_id: "managed-client" }, undefined, LOGIN);
+      const asked = provider(granted);
+      const { url, login } = await t.operations.beginLogin(LOGIN);
+      expect(new URL(url).searchParams.get("client_id")).toBe("managed-client");
+      await t.operations.completeLogin({
+        ...WHO,
+        account: LOGIN,
+        login,
+        answer: "code",
+        access: "same",
+      });
+      await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+      const request = feedGrantRequest(
+        await feedOf(LOGGED_IN),
+        t.ctx.fetch!,
+        await held(LOGGED_IN),
+      )!;
+      await createOAuthGrants(t.sql, t.ctx.secretsKey).accessToken(request);
+      expect(asked.map((body) => [body.get("grant_type"), body.get("client_id")])).toEqual([
+        ["authorization_code", "managed-client"],
+        ["refresh_token", "managed-client"],
+      ]);
+    },
+  );
+
+  it("refuses a missing, conflicting or revoked client before login and import", async () => {
+    const account = "tw-tdx";
+    t = await keyed(clients(account, false));
+    const asked = provider(granted);
+    const refuses = async (why: RegExp) => {
+      await expect(t.operations.beginLogin(account)).rejects.toThrow(why);
+      await expect(
+        t.operations.importGrant({ ...WHO, account, refreshToken: "test", access: "same" }),
+      ).rejects.toThrow(why);
+      await expect(held(LOGGED_IN)).rejects.toThrow(why);
+      expect(asked).toHaveLength(0);
+    };
+    await refuses(/missing credential/);
+    await set({ client_id: "managed-client" }, undefined, account);
+    t.ctx.env["TW_TDX_CLIENT_ID"] = "deployed-client";
+    await refuses(/entered here and others/);
+    delete t.ctx.env["TW_TDX_CLIENT_ID"];
+    await t.operations.revokeCredentials({ ...WHO, account });
+    await refuses(/revoked/);
+  });
+
+  it("uses a deployment override of a public client consistently", async () => {
+    const files = Object.fromEntries(
+      Object.entries(keyedFiles()).map(([path, text]) => [
+        path,
+        text.replaceAll(LOGIN, "eumetsat"),
+      ]),
+    );
+    t = await keyed(files);
+    t.ctx.env["EUMETSAT_CLIENT_ID"] = "public-override";
+    const asked = provider(granted);
+    const { url, login } = await t.operations.beginLogin("eumetsat");
+    expect(new URL(url).searchParams.get("client_id")).toBe("public-override");
+    await t.operations.completeLogin({ ...WHO, account: "eumetsat", login, answer: "code" });
+    const request = feedGrantRequest(await feedOf(LOGGED_IN), t.ctx.fetch!, await held(LOGGED_IN))!;
+    expect(request.clientId).toBe("public-override");
+    expect(asked[0]?.get("client_id")).toBe(request.clientId);
+    t.ctx.env["EUMETSAT_CLIENT_ID_FILE"] = "/nowhere/client";
+    await expect(t.operations.beginLogin("eumetsat")).rejects.toThrow(/both set/);
+    await expect(held(LOGGED_IN)).rejects.toMatchObject({ gap: { reason: "deployment" } });
+  });
+
+  async function refreshing(role: "primary" | "heavy") {
+    t = await keyed();
+    provider(granted);
+    await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "original" });
+    await t.apply({ feeds: { [LOGGED_IN]: { role }, [IRVE]: {} } });
+    await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+    const { feed, permit } = await admitted(LOGGED_IN, role);
+    let sent!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+    const response = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const fetch = async () => {
+      sent();
+      await response;
+      return Response.json({ access_token: "late", refresh_token: "old-rotation" });
+    };
+    const request = feedGrantRequest(feed, fetch, await held(LOGGED_IN))!;
+    const grants = createOAuthGrants(t.sql, t.ctx.secretsKey, Date.now, permit);
+    const result = grants.accessToken(request).catch((err: unknown) => err);
+    await Promise.race([
+      started,
+      result.then((early) => {
+        throw early;
+      }),
+    ]);
+    return { result, finish };
+  }
+
+  it.each(["primary", "heavy"] as const)(
+    "a slow %s refresh does not block account changes or an unrelated denial",
+    async (role) => {
+      const slow = await refreshing(role);
+      try {
+        // The provider is still waiting. Even the grant row must be available to a decision.
+        await t.sql`SELECT 1 FROM conditions.oauth_grant FOR UPDATE NOWAIT`;
+        const changed = await set(undefined, "changed", LOGIN);
+        expect(changed.result).toMatchObject({ ended: [LOGGED_IN] });
+        expect(
+          (await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] })).denied,
+        ).toEqual([IRVE]);
+      } finally {
+        slow.finish();
+        await slow.result;
+      }
+      expect(await slow.result).toBeInstanceOf(Error);
+      expect(await t.sql`SELECT 1 FROM conditions.oauth_grant`).toHaveLength(0);
+    },
+  );
+
+  it("binds a poll's refresh to its approval until the provider answers", async () => {
+    t = await keyed();
+    provider(granted);
+    await t.operations.importGrant({ ...WHO, account: LOGIN, refreshToken: "original" });
+    await t.approve(LOGGED_IN);
+    await t.sql`UPDATE conditions.oauth_grant SET access_expires_at = now()`;
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find((f) => f.id === LOGGED_IN)!;
+    const sent: string[] = [];
+    const result = await runSource(feed, {
+      sql: t.sql,
+      authority: await testAuthority(t.sql),
+      now: () => new Date().toISOString(),
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      credentialSource: credentialSource(t.sql, t.ctx),
+      grantSession: (permit) => createOAuthGrants(t.sql, t.ctx.secretsKey, Date.now, permit),
+      fetch: async (input) => {
+        sent.push(String(input instanceof Request ? input.url : input));
+        await t.operations.deny({ ...WHO, ids: [LOGGED_IN], uses: ["display"] });
+        return Response.json({ access_token: "late", refresh_token: "old-rotation" });
+      },
+    });
+    expect(sent).toEqual([TOKEN_URL]);
+    expect(result).toMatchObject({ superseded: true });
+    const [row] = await t.sql`SELECT refresh_started_at FROM conditions.oauth_grant`;
+    expect(row?.["refresh_started_at"]).toBeTruthy();
+  });
+
+  it("does not commit a rotation after loss of the poll's lease", async () => {
+    const slow = await refreshing("heavy");
+    await t.release("heavy");
+    slow.finish();
+    expect(await slow.result).toBeInstanceOf(WorkSuperseded);
+    const stored = await t.sql`SELECT * FROM conditions.oauth_grant`;
+    expect(stored[0]?.["refresh_started_at"]).toBeTruthy();
+    await t.sql`UPDATE conditions.oauth_grant SET refresh_started_at = now() - interval '1 day'`;
+    expect((await standing(LOGIN)).login).toMatchObject({
+      state: "refused",
+      error: expect.stringMatching(/refresh/),
+    });
+    await expect(held(LOGGED_IN)).rejects.toThrow(/log in again/);
+  });
+
+  it("keeps a replacement login when the revoked grant's refresh returns late", async () => {
+    const slow = await refreshing("primary");
+    try {
+      await t.sql`SELECT 1 FROM conditions.oauth_grant FOR UPDATE NOWAIT`;
+      await t.operations.revokeCredentials({ ...WHO, account: LOGIN });
+      provider(() => Response.json({ access_token: "current", refresh_token: "replacement" }));
+      await t.operations.importGrant({
+        ...WHO,
+        account: LOGIN,
+        refreshToken: "new",
+        access: "same",
+      });
+    } finally {
+      slow.finish();
+      await slow.result;
+    }
+    expect(await slow.result).toBeInstanceOf(Error);
+    expect(await pgOAuthGrantStore(t.sql, t.ctx.secretsKey).read(LOGIN)).toMatchObject({
+      accessToken: "current",
+      refreshToken: "replacement",
+    });
+  });
 
   it("is begun without a trace, ended by what the provider showed, and told without a token", async () => {
     t = await keyed();

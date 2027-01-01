@@ -1,7 +1,12 @@
 import type { CredentialEnv } from "@openconditions/core/server";
-import type { CatalogFeed, CredentialValues } from "@openconditions/ingest-framework";
+import {
+  type CatalogFeed,
+  type CredentialValues,
+  credentialField,
+  REFRESH_UNKNOWN,
+} from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { deploymentSet } from "./deployment.js";
+import { configuredSetting, deploymentSet } from "./deployment.js";
 import { feedLogin, feedSecrets, type ReadCredential, serves } from "./requirements.js";
 import { type CredentialKeeper, openField, readSets, type StoredSet, setDigest } from "./sets.js";
 
@@ -38,10 +43,14 @@ export interface CredentialGap {
   message: string;
 }
 
+/** An outstanding refresh after this long needs attention. Its token remains reserved. */
+export const OVERDUE_REFRESH_SEC = 60;
+
 /** An account's login as far as anyone but its feeds may know of it. */
 interface GrantStanding {
   refreshIssuedAt: Date;
   accessExpiresAt: Date | null;
+  overdue: boolean;
   rejectedAt: Date | null;
   lastError: string | null;
 }
@@ -62,11 +71,13 @@ export async function readHeld(sql: Sql, accounts?: readonly string[]): Promise<
       grant_key: string;
       refresh_issued_at: Date;
       access_expires_at: Date | null;
+      overdue: boolean;
       rejected_at: Date | null;
       last_error: string | null;
     }[]
   >`
-    SELECT grant_key, refresh_issued_at, access_expires_at, rejected_at, last_error
+    SELECT grant_key, refresh_issued_at, access_expires_at, rejected_at, last_error,
+           COALESCE(refresh_started_at < now() - ${OVERDUE_REFRESH_SEC} * interval '1 second', false) AS overdue
       FROM conditions.oauth_grant
      WHERE ${accounts === undefined} OR grant_key = ANY(${[...(accounts ?? [])]}::text[])`;
   return {
@@ -77,8 +88,9 @@ export async function readHeld(sql: Sql, accounts?: readonly string[]): Promise<
         {
           refreshIssuedAt: row.refresh_issued_at,
           accessExpiresAt: row.access_expires_at,
+          overdue: row.overdue,
           rejectedAt: row.rejected_at,
-          lastError: row.last_error,
+          lastError: row.overdue ? "refresh still outstanding" : row.last_error,
         },
       ]),
     ),
@@ -151,6 +163,33 @@ function accountValues(
 const outlived = ({ refreshIssuedAt }: GrantStanding, ttlSec: number | undefined, now: Date) =>
   ttlSec !== undefined && refreshIssuedAt.getTime() + ttlSec * 1000 <= now.getTime();
 
+/** Resolve the client before there is a login, or all the fields of a poll in one pass. */
+export function fieldsFor(
+  context: CredentialContext,
+  feed: CatalogFeed,
+  held: HeldCredentials,
+  use: "login" | "poll",
+): { values: CredentialValues } | { gap: CredentialGap } {
+  const values: Record<string, string> = {};
+  const client = feed.auth?.kind === "oauth2-authorization-code" ? feed.auth.clientId : undefined;
+  // A public client in a group of settings can have a fixed deployment override.
+  if (client && feed.settingRefs?.includes(client)) {
+    const { account, field } = credentialField(feed.parentSourceId ?? feed.id, client);
+    const name = `${account}.${field}`;
+    const { value, problem } = configuredSetting(context.env, name);
+    if (problem) return { gap: gap("deployment", [name], problem) };
+    if (value !== undefined) values[name] = value;
+  }
+  const secrets = feedSecrets(feed).filter(({ ref }) => use === "poll" || ref === client);
+  for (const account of new Set(secrets.map((secret) => secret.account))) {
+    const asked = secrets.filter((secret) => secret.account === account);
+    const found = accountValues(context, account, asked, held.sets.get(account));
+    if ("gap" in found) return found;
+    Object.assign(values, found.values);
+  }
+  return { values: Object.freeze(values) };
+}
+
 /** What a feed's work would go by now, each account's from one place, or why it has nothing to go by. */
 export function valuesFor(
   context: CredentialContext,
@@ -158,14 +197,8 @@ export function valuesFor(
   held: HeldCredentials,
   now: Date = new Date(),
 ): { values: CredentialValues } | { gap: CredentialGap } {
-  const values: Record<string, string> = {};
-  const secrets = feedSecrets(feed);
-  for (const account of new Set(secrets.map((secret) => secret.account))) {
-    const asked = secrets.filter((secret) => secret.account === account);
-    const found = accountValues(context, account, asked, held.sets.get(account));
-    if ("gap" in found) return found;
-    Object.assign(values, found.values);
-  }
+  const resolved = fieldsFor(context, feed, held, "poll");
+  if ("gap" in resolved) return resolved;
   const login = feedLogin(feed);
   if (login !== undefined) {
     const set = held.sets.get(login);
@@ -176,19 +209,20 @@ export function valuesFor(
     const grant = held.grants.get(login);
     const ttlSec =
       feed.auth?.kind === "oauth2-authorization-code" ? feed.auth.refreshTokenTtlSec : undefined;
-    const why =
-      grant === undefined
-        ? "has no login"
-        : grant.rejectedAt !== null
-          ? `is refused by its provider (${grant.lastError ?? "rejected"})`
-          : outlived(grant, ttlSec, now)
-            ? `has a login that lapsed: it was renewed last at ${grant.refreshIssuedAt.toISOString()}`
-            : undefined;
+    let why: string | undefined;
+    if (grant === undefined) why = "has no login";
+    else if (grant.overdue) why = "has an outstanding refresh";
+    else if (grant.lastError === REFRESH_UNKNOWN) why = "has an unknown refresh outcome";
+    else if (grant.rejectedAt !== null)
+      why = `is refused by its provider (${grant.lastError ?? "rejected"})`;
+    else if (outlived(grant, ttlSec, now)) {
+      why = `has a login that lapsed: it was renewed last at ${grant.refreshIssuedAt.toISOString()}`;
+    }
     if (why !== undefined) {
       return { gap: gap("login", [login], `the account ${login} ${why}: log in again`) };
     }
   }
-  return { values: Object.freeze(values) };
+  return resolved;
 }
 
 /** Why a feed cannot be asked for now; undefined when nothing keeps it. */

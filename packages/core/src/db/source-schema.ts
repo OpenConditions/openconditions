@@ -1,6 +1,6 @@
 import { ACCESS_MODES, enumCheckSql, SOURCE_TIERS } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, text } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, text, uuid } from "drizzle-orm/pg-core";
 import { type SourceExit, withheldExitsSql } from "../source-exits.js";
 import { bytea, conditionsSchema, sealedSecretCheck, tstz } from "./columns.js";
 
@@ -112,9 +112,10 @@ export const source = conditionsSchema.table(
  * its feeds share: the operator's login creates it, and every refresh
  * replaces the refresh token the provider rotated. It is state, not
  * configuration, so it lives here rather than in the environment, and the
- * ingest processes that poll its feeds refresh it under this row's lock.
- * `rejected_at` is set when the provider refused the refresh token; until a
- * new login no request is sent with it. Both tokens are stored sealed with
+ * first process to reserve a version is the only one that may refresh it.
+ * A reservation never expires into permission to reuse a possibly spent token.
+ * `rejected_at` marks a refused or inconclusive exchange. Only a new
+ * login can resume it. Both tokens are stored sealed with
  * the instance's secrets key (AES-256-GCM, bound to the grant key and the
  * token's column), never in clear.
  */
@@ -122,6 +123,8 @@ export const oauthGrant = conditionsSchema.table(
   "oauth_grant",
   {
     grantKey: text("grant_key").primaryKey(),
+    version: uuid("version").notNull().defaultRandom(),
+    refreshStartedAt: tstz("refresh_started_at"),
     refreshTokenCiphertext: bytea("refresh_token_ciphertext").notNull(),
     refreshTokenIv: bytea("refresh_token_iv").notNull(),
     refreshTokenTag: bytea("refresh_token_tag").notNull(),

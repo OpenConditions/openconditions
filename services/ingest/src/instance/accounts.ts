@@ -15,6 +15,7 @@ import {
   advanceInstanceRevision,
   endManualWork,
   lockInstanceRevision,
+  readInstanceRevision,
   StaleRevisionError,
 } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -30,7 +31,12 @@ import {
   setDigest,
   writeSet,
 } from "../credentials/sets.js";
-import { type CredentialContext, type CredentialGap, valuesFor } from "../credentials/source.js";
+import {
+  type CredentialContext,
+  type CredentialGap,
+  fieldsFor,
+  valuesFor,
+} from "../credentials/source.js";
 import { writeGrant } from "../oauth-grants.js";
 import { commandWork } from "../ops/command-work.js";
 import { type Basis, type InstanceContext, readBasis } from "./basis.js";
@@ -86,7 +92,7 @@ export const credentialsChangeSchema = z.strictObject({
   values: z
     .record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), z.string().max(MAX_VALUE))
     .optional(),
-  /** Asked for once the account was entered before. */
+  /** Required when replacing managed or deployment credentials. */
   access: accessSchema.optional(),
   /** The account as it was seen; left out, as it is now. */
   seen: seenSchema.optional(),
@@ -187,7 +193,12 @@ export function accountStandings(ctx: CredentialContext, basis: Basis): AccountS
       ...(login
         ? {
             login: {
-              state: grant === undefined ? "none" : grant.rejectedAt ? "refused" : "valid",
+              state:
+                grant === undefined
+                  ? "none"
+                  : grant.rejectedAt || grant.overdue
+                    ? "refused"
+                    : "valid",
               ...(grant ? { refreshedAt: grant.refreshIssuedAt.toISOString() } : {}),
               ...(grant?.accessExpiresAt
                 ? { accessExpiresAt: grant.accessExpiresAt.toISOString() }
@@ -223,14 +234,20 @@ function requirementOf(basis: Basis, account: string): RequiredAccount {
 }
 
 /** Who an account's new values belong to, which is asked wherever they take the place of others. */
-function accessOf(basis: Basis, account: string, access: Access | undefined): Access {
+function accessOf(
+  basis: Basis,
+  account: string,
+  access: Access | undefined,
+  deployed = false,
+): Access {
+  if (access !== undefined) return access;
   const known = basis.credentials.sets.has(account) || basis.credentials.grants.has(account);
-  if (known && access === undefined) {
+  if (known || deployed) {
     throw new InvalidChange(
-      `${account} was entered before: say whether the new ones are of the same account with the same access ("same") or not ("changed")`,
+      `${account} ${known ? "was entered before" : "may already be in use"}: say whether the new ones are of the same account with the same access ("same") or not ("changed")`,
     );
   }
-  return known ? (access as Access) : "same";
+  return "same";
 }
 
 /**
@@ -283,7 +300,6 @@ export async function setCredentials(
   const { account, values } = change;
   const basis = await readBasis(ctx);
   const required = requirementOf(basis, account);
-  const access = accessOf(basis, account, change.access);
   const provisioned = deploymentSet(ctx.env, account);
   if (provisioned.problems.length > 0) throw new InvalidChange(provisioned.problems.join("; "));
   const given = Object.keys(provisioned.values);
@@ -331,6 +347,18 @@ export async function setCredentials(
   }
   return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockAccount(tx, basis, account, change.seen);
+    // A previous deployment may have supplied a mapped field to either role,
+    // even if the command no longer sees that variable. Check under the decision lock.
+    const mapped = required.fields.some(({ name }) => variableOf(name) !== undefined);
+    const deployed =
+      given.length > 0 ||
+      (change.access === undefined &&
+        mapped &&
+        (
+          await tx`SELECT 1 FROM conditions.source_approval
+                 WHERE accounts @> ARRAY[${account}]::text[] LIMIT 1`
+        ).length > 0);
+    const access = accessOf(basis, account, change.access, deployed);
     const { version } = await writeSet(
       tx,
       ctx,
@@ -354,9 +382,6 @@ export async function setCredentials(
   });
 }
 
-/** How long a revocation waits for a refresh of the same login to be over before it leaves the tokens to it. */
-const GRANT_LOCK_MS = 2_000;
-
 /**
  * Takes an account's credentials and login away at once, whatever else is
  * broken: no catalogue is read and no process asked. Work under way with them can
@@ -373,7 +398,7 @@ export async function revokeCredentials(
   if ((await verifyInstanceId(ctx.sql, ctx.instanceId)) !== "match") {
     throw new InvalidChange("the database belongs to no instance yet: there is nothing to revoke");
   }
-  const decision = await knownCommit(ctx.sql, async (tx) => {
+  return knownCommit(ctx.sql, async (tx) => {
     const { revision } = await lockInstanceRevision(tx);
     const set = (await readSets(tx, [account])).get(account);
     const provisioned = deploymentSet(ctx.env, account);
@@ -394,6 +419,9 @@ export async function revokeCredentials(
        WHERE review IS NOT NULL AND accounts @> ARRAY[${account}]::text[]
       RETURNING source_id`;
     await endManualWork(tx);
+    // Remove precisely the revoked generation under the decision lock. A new
+    // login can only commit after this, and a pending refresh loses its claim.
+    await tx`DELETE FROM conditions.oauth_grant WHERE grant_key = ${account}`;
     const advanced = await advanceInstanceRevision(tx);
     return recordDecision(tx, {
       ...who,
@@ -405,14 +433,6 @@ export async function revokeCredentials(
       result: { version, stopped: stopped.map(({ source_id }) => source_id).sort() },
     });
   });
-  // A refresh may hold the row as long as its request takes; the revocation is in force without this.
-  await ctx.sql
-    .begin(async (tx) => {
-      await tx`SELECT set_config('lock_timeout', ${`${GRANT_LOCK_MS}ms`}, true)`;
-      await tx`DELETE FROM conditions.oauth_grant WHERE grant_key = ${account}`;
-    })
-    .catch(() => {});
-  return decision;
 }
 
 /** The digest of the values an account goes by now; undefined where there are none this process can see. */
@@ -443,7 +463,7 @@ const LOGIN_MS = 30 * 60_000;
 const LOGIN_PLACE = { table: "oauth_grant", column: "login", row: "pending" };
 
 /** What the login's own start remembers until the answer comes, kept by whoever asked and sealed from them. */
-interface PendingLogin {
+interface PendingLogin extends LoginSnapshot {
   instance: string;
   account: string;
   verifier: string;
@@ -461,12 +481,20 @@ export interface LoginStart {
   expiresAt: string;
 }
 
+/** What must still match when the operator answers and when the grant is stored. */
+export interface LoginSnapshot {
+  seen: AccountSeen;
+  declaration: string;
+}
+
+const noRequest: typeof fetch = () => Promise.reject(new Error("nothing is asked yet"));
+
 /** The feed a login's requests are sent for, and how its provider wants them. */
 function loginOf(
   ctx: CredentialContext,
   basis: Basis,
   account: string,
-): { feed: CatalogFeed; request: (fetchFn: typeof fetch) => GrantRequest } {
+): { feed: CatalogFeed; request: GrantRequest; snapshot: LoginSnapshot } {
   requirementOf(basis, account);
   const catalog = basis.installed?.catalog;
   const feeds = [...(catalog?.feeds ?? []), ...(catalog?.disabled ?? [])].filter(
@@ -476,30 +504,44 @@ function loginOf(
   if (feed === undefined) {
     throw new InvalidChange(`${account} is no account one logs in to: enter its credentials`);
   }
-  const provisioned = deploymentSet(ctx.env, account).values;
-  const names = Object.fromEntries(
-    Object.entries(provisioned).map(([field, value]) => [`${account}.${field}`, value]),
+  const resolved = fieldsFor(ctx, feed, basis.credentials, "login");
+  if ("gap" in resolved) throw new InvalidChange(resolved.gap.message);
+  const request = feedGrantRequest(feed, noRequest, resolved.values);
+  if (request === undefined) throw new InvalidChange(`${account} is no account one logs in to`);
+  const declaration = ctx.secretsKey.fingerprint(
+    JSON.stringify([feed.id, request.auth, request.clientId]),
+    "provider login declaration",
   );
   return {
     feed,
-    request: (fetchFn) => {
-      const request = feedGrantRequest(feed, fetchFn, names);
-      if (request === undefined) throw new InvalidChange(`${account} is no account one logs in to`);
-      return request;
-    },
+    request,
+    snapshot: { seen: seenOf(basis.credentials.sets.get(account)), declaration },
   };
 }
 
-const noRequest: typeof fetch = () => Promise.reject(new Error("nothing is asked yet"));
+/** The account and client before the CLI prompts for a refresh token. */
+export async function loginSnapshot(ctx: InstanceContext, account: string): Promise<LoginSnapshot> {
+  return loginOf(ctx, await readBasis(ctx), account).snapshot;
+}
 
 /** Begins the login of an account. It stores and sends nothing. */
 export async function beginLogin(ctx: InstanceContext, account: string): Promise<LoginStart> {
   const basis = await readBasis(ctx);
-  const { auth, clientId } = loginOf(ctx, basis, account).request(noRequest);
+  const {
+    request: { auth, clientId },
+    snapshot,
+  } = loginOf(ctx, basis, account);
   const { verifier, challenge } = pkcePair();
   const state = oauthState();
   const at = Date.now();
-  const pending: PendingLogin = { instance: ctx.instanceId, account, verifier, state, at };
+  const pending: PendingLogin = {
+    ...snapshot,
+    instance: ctx.instanceId,
+    account,
+    verifier,
+    state,
+    at,
+  };
   const { ciphertext, iv, tag } = loginKey(ctx).seal(JSON.stringify(pending), LOGIN_PLACE);
   return {
     account,
@@ -545,7 +587,7 @@ export async function completeLogin(
   if (pasted.state !== undefined && pasted.state !== pending.state) {
     throw new InvalidChange("the answer belongs to another login: begin it again");
   }
-  return takeLogin(ctx, given, who, (grants, request) =>
+  return takeLogin(ctx, given, who, pending, (grants, request) =>
     grants.login(request, pasted.code, pending.verifier),
   );
 }
@@ -555,31 +597,64 @@ export const importGrant = (
   ctx: InstanceContext,
   given: GrantImport,
   who: Actor,
+  pending?: LoginSnapshot,
 ): Promise<Decision> =>
-  takeLogin(ctx, given, who, (grants, request) => grants.import(request, given.refreshToken));
+  takeLogin(ctx, given, who, pending, (grants, request) =>
+    grants.import(request, given.refreshToken),
+  );
 
 /** Has the provider give a grant, as admitted work of a feed, and only then stores it with the decision. */
 async function takeLogin(
   ctx: InstanceContext,
   { account, seen, access: given }: Pick<GrantImport, "account" | "seen" | "access">,
   who: Actor,
+  pending: LoginSnapshot | undefined,
   obtain: (grants: OAuthGrants, request: GrantRequest) => Promise<StoredGrant>,
 ): Promise<Decision> {
   const basis = await readBasis(ctx);
-  const { feed, request } = loginOf(ctx, basis, account);
+  const check = (current: Basis, original?: LoginSnapshot) => {
+    const set = current.credentials.sets.get(account);
+    if (original) assertSeen(account, set, original.seen);
+    if (seen) assertSeen(account, set, seen);
+    const login = loginOf(ctx, current, account);
+    if (original && login.snapshot.declaration !== original.declaration) {
+      throw new StaleRevisionError(`the login of ${account} changed meanwhile: begin it again`);
+    }
+    return login;
+  };
+  const { feed, request, snapshot } = check(basis, pending);
   const access = accessOf(basis, account, given);
-  // Before the provider is asked: what it gives is spent by that.
-  if (seen !== undefined) assertSeen(account, basis.credentials.sets.get(account), seen);
+  // A concurrent decision can leave this login untouched. Check its actual declaration
+  // on a fresh basis outside the write transaction if the revision moved.
+  const currentBasis = async () => {
+    if ((await readInstanceRevision(ctx.sql)).revision === basis.revision.revision) return basis;
+    const current = await readBasis(ctx);
+    check(current, snapshot);
+    return current;
+  };
   // Kept back until the decision commits: a poll never finds another account's login under an approval of this one's.
   const held = new OAuthGrants({
     read: async () => undefined,
-    locked: (_key, fn) => fn(undefined, async () => {}),
+    locked: (_key, fn) =>
+      fn(
+        undefined,
+        async () => {},
+        async () => {},
+      ),
   });
   const work = commandWork(ctx.sql, ctx.instanceId, "login", ctx.fetch);
-  const grant = await work(feed, ({ fetch }) => obtain(held, request(fetch)));
+  const grant = await work(feed, async ({ fetch }) => {
+    await currentBasis();
+    return obtain(held, { ...request, fetch });
+  });
+  const current = await currentBasis();
   return knownCommit(ctx.sql, async (tx) => {
-    const { revision } = await lockAccount(tx, basis, account, seen);
-    await writeGrant(tx, ctx.secretsKey, account, grant);
+    const { revision } = await lockAccount(tx, current, account, snapshot.seen);
+    if (revision !== current.revision.revision) {
+      throw new StaleRevisionError(
+        `the instance changed during the login of ${account}: begin it again`,
+      );
+    }
     const identity = identityOf(basis, account, access);
     await tx`
       INSERT INTO conditions.provider_credential AS c (account, identity)
@@ -587,6 +662,7 @@ async function takeLogin(
       ON CONFLICT (account) DO UPDATE SET version = c.version + 1, identity = excluded.identity,
         revoked_at = NULL, updated_at = now()`;
     const ended = access === "changed" ? await endApprovals(tx, account) : [];
+    await writeGrant(tx, ctx.secretsKey, account, grant);
     const advanced = await advanceInstanceRevision(tx);
     return recordDecision(tx, {
       ...who,

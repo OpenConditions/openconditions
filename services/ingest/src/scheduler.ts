@@ -321,8 +321,6 @@ export function startScheduler(
   const openlrClient = createOpenlrClient();
   const files = createRawArchive(sql, rawArchiveOptionsFromEnv());
   const raw = guard ? guardedArchive(files, guard) : files;
-  // One holder of the OAuth2 grants, so the feeds of one account share its access token.
-  const grants = createOAuthGrants(sql, opts.secretsKey);
   const bindingDrain = primary
     ? createBindingDrain(
         () => defaultDrainBindingQueue(roleSql, { now: () => new Date().toISOString() }),
@@ -351,7 +349,7 @@ export function startScheduler(
           openlrClient,
           ...(factsOf(feed).retention.raw === "never" ? {} : { raw }),
           ...(guard ? { room: decodeRoom(guard, feed) } : {}),
-          grants,
+          grantSession: (permit) => createOAuthGrants(sql, opts.secretsKey, Date.now, permit),
           ...(opts.credentials ? { credentialSource: opts.credentials } : {}),
           ...(importers ? { importers } : {}),
           // A pass over thousands of files may have hours to go: a shutdown does not wait for it.

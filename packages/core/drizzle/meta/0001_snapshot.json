@@ -1,6 +1,6 @@
 {
-  "id": "ec0504d3-15ce-4198-b7e0-1c5175203044",
-  "prevId": "6e7d2ffa-a8c4-4c97-8068-1c8284a3bfa8",
+  "id": "a5c86ff3-6b79-49c8-b31d-44be99fddd7f",
+  "prevId": "ad5e3a72-2f4e-485e-95a7-4db6b714e91f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -10562,6 +10562,19 @@
           "type": "text",
           "primaryKey": true,
           "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "refresh_started_at": {
+          "name": "refresh_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "refresh_token_ciphertext": {
           "name": "refresh_token_ciphertext",
