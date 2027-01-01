@@ -109,7 +109,8 @@ export async function runSegmentRebuild(
     signal.throwIfAborted();
     await beginRoadGraphRebuild(sql);
     invalidated = true;
-    if (regions.length === 0) throw new Error("SEGMENT_REGIONS is empty");
+    // Removing coverage retires the old bindings, with no replacement to import.
+    if (regions.length === 0) return;
     return deps.steps?.importOsmRoads ? deps.steps.importOsmRoads(sql) : importOsmRoads(sql, roads);
   }
   const buildStep =
@@ -123,18 +124,24 @@ export async function runSegmentRebuild(
 
   let imported = 0;
   let importComplete = false;
+  const inactive = { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
   try {
     const result =
       beforeWrite && deps.recheck
         ? await withStagedRoads(input, beforeWrite, deps.recheck, replace)
         : await replace(input);
+    if (result === undefined) {
+      coreLog.warn(
+        "[ingest] segment-rebuild: SEGMENT_REGIONS is empty; graph coverage is not configured",
+      );
+      return inactive;
+    }
     imported = result.imported;
     importComplete = !result.failedRegions || result.failedRegions.length === 0;
   } catch (err) {
     if (err instanceof NoRoom || signal.aborted) throw err;
     coreLog.error("[ingest] segment-rebuild: osm-import failed:", err);
-    if (!invalidated || !regions.length)
-      return { graphReady: false, imported: 0, built: 0, encoded: 0, matched: 0, rebound: 0 };
+    if (!invalidated || !regions.length) return inactive;
   }
 
   await deps.recheck?.();
