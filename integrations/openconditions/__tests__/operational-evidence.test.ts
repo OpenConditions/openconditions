@@ -293,6 +293,33 @@ describe("site coverage evidence from OpenConditions", () => {
     });
   });
 
+  test("says why an approved feed stands still, and does not call it a failure", () => {
+    const { feeds } = operationalEvidenceOf(
+      {
+        collectedAt: "2026-12-30T12:00:00.000Z",
+        feeds: [
+          ...["paused", "withdrawn", "recovering", "unused"].map((acquisition) => ({
+            id: acquisition,
+            domain: "charging",
+            acquisition,
+            lastOutcome: "changed",
+            freshnessDeadline: "2026-12-29T12:00:00.000Z",
+          })),
+          { id: "full", domain: "charging", acquisition: "approved", lastOutcome: "held" },
+        ],
+      },
+      "charging",
+      { graphBound: false },
+    );
+    expect(feeds.map((feed) => [feed.status, feed.action])).toEqual([
+      ["paused", "resume_feed"],
+      ["withdrawn", "update_importers"],
+      ["recovering", "resume_instance"],
+      ["unused", "change_selection"],
+      ["held", "free_storage"],
+    ]);
+  });
+
   test("tells a feed that waits for approval, and a worker's credentials from the primary's", () => {
     const row = (id: string, over: object) => ({ id, domain: "charging", ...over });
     const { feeds } = operationalEvidenceOf(
