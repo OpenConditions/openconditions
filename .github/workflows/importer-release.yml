@@ -129,7 +129,15 @@ jobs:
           name: release-second
           path: ${{ runner.temp }}/second
       - name: Compare the two builds
-        run: diff --recursive "$RUNNER_TEMP/first" "$RUNNER_TEMP/second"
+        run: |
+          cd "$RUNNER_TEMP"
+          {
+            echo 'SHA-256 of both manifests and native targets'
+            echo '```text'
+            sha256sum {first,second}/release.json {first,second}/importers/*.linux-{x64,arm64}-static
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          diff --recursive first second
       - name: Fetch what is published
         id: published
         run: |

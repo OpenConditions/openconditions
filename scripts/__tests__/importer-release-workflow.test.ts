@@ -316,18 +316,31 @@ it("resolves the selected product tag to its immutable ancestor before running a
   expect(readFileSync(join(cwd, "output"), "utf8")).toBe(`commit=${tagged}\n`);
 });
 
-it("stops a review on changed native bytes even with the same manifest", () => {
+it("reports both builds by target and stops on changed native bytes even with the same manifest", () => {
   const cwd = testDirectory("importer-agree-");
-  const env = { PATH: process.env.PATH, RUNNER_TEMP: cwd };
+  const summary = join(cwd, "summary");
+  const env = { PATH: process.env.PATH, RUNNER_TEMP: cwd, GITHUB_STEP_SUMMARY: summary };
   const script = workflow.jobs.review!.steps.find(({ name }) => name === "Compare the two builds")!
     .run!;
   for (const build of ["first", "second"]) {
     mkdirSync(join(cwd, build, "importers"), { recursive: true });
     writeFileSync(join(cwd, build, "release.json"), "same");
+    writeFileSync(join(cwd, build, "importers", "reader.linux-x64-static"), "other target");
     writeFileSync(join(cwd, build, "importers", "reader.linux-arm64-static"), "agreed");
   }
   const run = () => spawnSync("bash", ["-ec", script], { cwd, env });
   expect(run().status).toBe(0);
+  const report = readFileSync(summary, "utf8");
+  for (const name of [
+    "release.json",
+    "importers/reader.linux-arm64-static",
+    "importers/reader.linux-x64-static",
+  ]) {
+    const hashes = report.split("\n").filter((line) => line.endsWith(`/${name}`));
+    expect(hashes).toHaveLength(2);
+    expect(hashes[0]).toContain(`first/${name}`);
+    expect(hashes[1]).toBe(hashes[0]?.replace("first/", "second/"));
+  }
   writeFileSync(join(cwd, "second", "importers", "reader.linux-arm64-static"), "another CPU");
   expect(run().status).not.toBe(0);
 });
