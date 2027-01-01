@@ -24,6 +24,8 @@ export function ordinary(slot: SlotDescriptor): boolean {
     ...(slot.lane === "large" ? { lane: "large" } : {}),
     ...(produces ? { produces } : {}),
     ...(slot.facts ? { facts: { cadenceSec: "required" } } : {}),
+    // A table has no end mark, which only has the host doubt more of its answers.
+    ...(slot.completeness ? { completeness: { end: "unmarked" } } : {}),
     modes: status ? ["full", "status"] : ["full"],
     roles: {
       main: { required: true },
