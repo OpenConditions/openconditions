@@ -338,8 +338,8 @@ interface SelectionStatus {
 /** What the database says of the instance's decisions and processes at a request. */
 interface AcquisitionNow {
   revision: number;
-  /** The feeds whose approval stands. */
-  approved: ReadonlySet<string>;
+  /** Current epochs invalidate even an unspent review after an emergency denial. */
+  approvals: AcquisitionPlan["approvals"];
   roles: readonly ProcessHolder[];
   purges: readonly PendingPurge[];
 }
@@ -351,8 +351,7 @@ async function acquisitionNow(sql: Sql): Promise<AcquisitionNow> {
     readProcessHolders(sql),
     pendingPurges(sql),
   ]);
-  const approved = [...approvals].filter(([, a]) => a.review !== null).map(([id]) => id);
-  return { revision, approved: new Set(approved), roles: [...roles.values()], purges };
+  return { revision, approvals, roles: [...roles.values()], purges };
 }
 
 /** Operator scope: how far each process has followed the instance, and what is still owed. */
@@ -397,11 +396,11 @@ function instanceStatus({ revision, roles, purges }: AcquisitionNow): InstanceSt
   };
 }
 
-function selectionStatus(plan: AcquisitionPlan): SelectionStatus {
+function selectionStatus(plan: AcquisitionPlan, current: (id: string) => boolean): SelectionStatus {
   const requested = [...plan.decisions.values()].filter((d) => d.requested);
   const held = requested.flatMap(({ id, held }) => (held ? [{ id, ...held }] : []));
   const waiting = requested.flatMap(({ id, state, required }) =>
-    state === "review_required" && required ? [{ id, review: required }] : [],
+    state === "review_required" && required && current(id) ? [{ id, review: required }] : [],
   );
   const blocked = [...plan.blocked].map(([id, why]) => ({ id, why }));
   return {
@@ -502,6 +501,9 @@ export function registerFeedStatusRoute(
       }
     }
     const heavy = since?.roles.find(({ role }) => role === "heavy");
+    const current = (id: string) =>
+      since !== undefined &&
+      (since.approvals.get(id)?.epoch ?? 0) === (acquisition?.plan.approvals.get(id)?.epoch ?? 0);
     // A review is long and this answer is polled: the selected feeds' and the ones asked for.
     const named = (req.query as { review?: unknown }).review;
     const asked = new Set(typeof named === "string" ? named.split(",").map((s) => s.trim()) : []);
@@ -511,7 +513,10 @@ export function registerFeedStatusRoute(
       const outcome = durable.get(id)?.lastOutcome;
       const { required, held, description, changes } = decision;
       // An operator can have withdrawn it since this process started.
-      const withdrawn = decision.state === "approved" && since?.approved.has(id) === false;
+      const withdrawn =
+        decision.state === "approved" &&
+        since !== undefined &&
+        since.approvals.get(id)?.review == null;
       const state = withdrawn ? "review_required" : decision.state;
       return {
         acquisition: state,
@@ -533,7 +538,7 @@ export function registerFeedStatusRoute(
         ...(operator && description && (decision.requested || asked.has(id))
           ? {
               review: {
-                ...(required ? { required } : {}),
+                ...(required && current(id) ? { required } : {}),
                 ...(held ? { held } : {}),
                 description,
                 ...(changes ? { changes } : {}),
@@ -604,7 +609,7 @@ export function registerFeedStatusRoute(
       instanceId,
       collectedAt,
       graph,
-      ...(acquisition && operator ? { selection: selectionStatus(acquisition.plan) } : {}),
+      ...(acquisition && operator ? { selection: selectionStatus(acquisition.plan, current) } : {}),
       ...(since && operator ? { instance: instanceStatus(since) } : {}),
       feeds,
     };

@@ -1,8 +1,10 @@
+import { sealInstanceId } from "@openconditions/core/server";
 import type { Catalog } from "@openconditions/ingest-framework";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import Fastify from "fastify";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { denySources } from "../acquisition/deny.js";
 import { readApprovals } from "../acquisition/stored.js";
 import { registerScope } from "../api/scope.js";
 import { closeAbandonedAttempts } from "../authority/permit.js";
@@ -12,6 +14,7 @@ import { recordUnpolled } from "../pipeline/source-status.js";
 import { registerPublishRoutes } from "../publish-routes.js";
 import { testAuthority } from "./helpers/authority.js";
 import { decider, type Selected } from "./helpers/decisions.js";
+import { INSTANCE, WHO } from "./helpers/instance.js";
 
 const TOKEN = "operator-token-of-at-least-32-characters";
 const IRVE = "fr-irve-charging";
@@ -121,6 +124,35 @@ describe("an approval", () => {
 });
 
 describe("the operator's view", () => {
+  it("withholds even a waiting feed's ordinary review while the role catches up to a denial", async () => {
+    await sealInstanceId(sql, INSTANCE);
+    const plan = await select({ [IRVE]: {}, [FLOW]: { approve: false } });
+    const app = Fastify();
+    registerScope(app, TOKEN);
+    registerPublishRoutes(app, sql, new FeedStatusStore(), catalog, plan);
+    try {
+      const read = async () =>
+        (
+          await app.inject({
+            url: "/feeds/status",
+            headers: { authorization: `Bearer ${TOKEN}` },
+          })
+        ).json();
+      const before = await read();
+      expect(before.selection.waiting).toMatchObject([{ id: FLOW, review: expect.any(String) }]);
+      await denySources(sql, INSTANCE, { ...WHO, ids: [IRVE, FLOW], uses: ["display"] });
+      const after = await read();
+      expect(after.selection.waiting).toBeUndefined();
+      for (const id of [IRVE, FLOW]) {
+        expect(
+          after.feeds.find((feed: { id: string }) => feed.id === id).review.required,
+        ).toBeUndefined();
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   const status = async (selected: Selected, from = catalog) => {
     const plan = await select(selected, from);
     const app = Fastify();

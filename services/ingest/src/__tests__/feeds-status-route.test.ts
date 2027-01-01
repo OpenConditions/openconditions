@@ -61,7 +61,7 @@ beforeAll(async () => {
     undefined,
     {
       plan,
-      now: async () => ({ revision: 1, roles: [], approved: new Set(), running: [] }) as never,
+      now: async () => ({ revision: 1, roles: [], approvals: new Map(), purges: [] }),
     },
   );
   await app.ready();
