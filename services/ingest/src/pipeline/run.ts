@@ -1,6 +1,11 @@
-import { deserialize, serialize } from "node:v8";
 import { coreLog, type RawTier } from "@openconditions/core/server";
-import { type Facts, plannedBy, slotFacts, slotKey } from "@openconditions/importer-contract";
+import {
+  type Facts,
+  plannedBy,
+  type SlotDescriptor,
+  slotFacts,
+  slotKey,
+} from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   feedSecretValues,
@@ -205,35 +210,6 @@ interface PollRoles {
 function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles | undefined {
   if (accepted === undefined) return undefined;
   const slot = slotOf(src);
-  const whole =
-    slot.atomicCandidate === true || slot.atomicMeasurements === true || slot.coherent === true;
-  if (whole) {
-    // These change their memory in place.
-    const prior = deserialize(serialize(accepted)) as RoleState;
-    let settled = false;
-    const restore = () => {
-      const { failing } = accepted;
-      for (const key of Object.keys(accepted)) {
-        delete (accepted as unknown as Record<string, unknown>)[key];
-      }
-      Object.assign(accepted, prior);
-      if (slot.atomicMeasurements) accepted.failing = failing;
-    };
-    return {
-      candidate: accepted,
-      settle(result) {
-        if (settled) return;
-        settled = true;
-        const kept =
-          result !== undefined &&
-          !result.superseded &&
-          result.error === undefined &&
-          result.outcome !== "partial" &&
-          !(slot.atomicMeasurements && (result.rejected ?? 0) > 0);
-        if (!kept) restore();
-      },
-    };
-  }
   const candidate: RoleState = {
     ...accepted,
     lastFetchedAt: { ...accepted.lastFetchedAt },
@@ -248,19 +224,35 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   return {
     candidate,
     settle(result) {
-      const succeeded =
-        result !== undefined &&
-        result.error === undefined &&
-        (result.outcome === undefined ||
-          result.outcome === "validated_unchanged" ||
-          result.outcome === "changed" ||
-          result.outcome === "complete_empty");
-      if (slot.transactionalRoles && !succeeded) return;
+      // An outage is warned of once, also where the rest of the poll is dropped.
+      if (slot.atomicMeasurements) accepted.failing = candidate.failing;
+      if (!takesOver(slot, result)) return;
       Object.assign(accepted, candidate);
       if (candidate.statusIndex === undefined) delete accepted.statusIndex;
       if (candidate.statusIndexWhole === undefined) delete accepted.statusIndexWhole;
     },
   };
+}
+
+/** Whether what a poll fetched stands for the next one, by how it ended; undefined: it threw. */
+function takesOver(slot: SlotDescriptor, result: RunResult | undefined): boolean {
+  if (slot.atomicCandidate || slot.atomicMeasurements || slot.coherent) {
+    return (
+      result !== undefined &&
+      result.error === undefined &&
+      result.outcome !== "partial" &&
+      !(slot.atomicMeasurements && (result.rejected ?? 0) > 0)
+    );
+  }
+  if (!slot.transactionalRoles) return true;
+  return (
+    result !== undefined &&
+    result.error === undefined &&
+    (result.outcome === undefined ||
+      result.outcome === "validated_unchanged" ||
+      result.outcome === "changed" ||
+      result.outcome === "complete_empty")
+  );
 }
 
 /** Runs an admitted poll by the acquisition its slot declares. */

@@ -27,7 +27,14 @@ import * as publish from "../pipeline/publish.js";
 import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
 import { admitWork, approveFeed, pollOf, testAuthority } from "./helpers/authority.js";
-import { fakeLookup, LIST_FORMAT, onDemandFeed, registry, START } from "./helpers/on-demand.js";
+import {
+  fakeLookup,
+  LIST_FORMAT,
+  onDemandFeed,
+  registry,
+  START,
+  testDomain,
+} from "./helpers/on-demand.js";
 
 vi.mock("../domains.js", async (importOriginal) => {
   const { mockOnDemandDomain } = await import("./helpers/on-demand.js");
@@ -60,7 +67,10 @@ beforeEach(async () => {
     conditions.source_poll_attempt, conditions.source_status, conditions.dispatch_reservation,
     conditions.federation_outbox, conditions.federation_subscription`;
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 afterAll(async () => {
   await other?.end();
   await db?.close();
@@ -226,6 +236,50 @@ describe("a poll whose authority ends while it runs", () => {
     // Nor is a request made for it any more.
     expect(await p.poll(at(20))).toMatchObject({ refused: { reason: "not_approved" } });
     expect(p.requests).toHaveLength(1);
+  });
+
+  it("counts nothing towards a shrink it may not publish any more", async () => {
+    vi.stubEnv("OPENCONDITIONS_SHRINK_TRIPWIRE_RATIO", "0.9");
+    const feed = polledFeed("race-shrink");
+    await syncSources(sql, [feed]);
+    await approveFeed(sql, feed);
+    const shrunk = () =>
+      sql`SELECT polls FROM conditions.source_shrink WHERE source_id = ${feed.id}`;
+    let denied = false;
+    let stations = ["a", "b", "c"];
+    const p = await poller(feed, async () => {
+      if (denied) await deny(feed);
+      return answer(...stations.map((id) => station(id)));
+    });
+    expect(await p.poll(at(0))).toMatchObject({ outcome: "changed" });
+    stations = ["a"];
+    expect((await p.poll(at(20))).error).toMatch(/shrank/);
+    expect(await shrunk()).toEqual([{ polls: 1 }]);
+    denied = true;
+    expect(await p.poll(at(40))).toMatchObject({ superseded: true });
+    expect(await shrunk()).toEqual([{ polls: 1 }]);
+  });
+
+  it("leaves the memory of a format that accepts a poll whole as it was", async () => {
+    const feed = polledFeed("race-whole");
+    await syncSources(sql, [feed]);
+    await approveFeed(sql, feed);
+    const slot = testDomain.slots[LIST_FORMAT] as { atomicCandidate?: true };
+    slot.atomicCandidate = true;
+    try {
+      let denied = false;
+      const p = await poller(feed, async () => {
+        if (denied) await deny(feed);
+        return answer(station(denied ? "b" : "a"));
+      });
+      expect(await p.poll(at(0))).toMatchObject({ outcome: "changed" });
+      const before = structuredClone(p.roles);
+      denied = true;
+      expect(await p.poll(at(20))).toMatchObject({ superseded: true });
+      expect(p.roles).toEqual(before);
+    } finally {
+      delete slot.atomicCandidate;
+    }
   });
 
   it("rolls back what it wrote when the denial comes during the write, and holds the denial up by nothing", async () => {

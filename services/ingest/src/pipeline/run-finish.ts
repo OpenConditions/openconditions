@@ -30,7 +30,7 @@ import {
 } from "./publish.js";
 import { resolveOpenLr } from "./resolve.js";
 import { tallyRestrictions } from "./restriction-tally.js";
-import type { PollContext, RunResult, Sql } from "./run-types.js";
+import type { PollContext, RunResult } from "./run-types.js";
 import { getLastRowCount } from "./source-status.js";
 
 /**
@@ -70,16 +70,16 @@ interface Shrunk {
  * undefined. A shrink the source's complete polls keep stating takes effect
  * ({@link noteShrink}): the poll that confirms it publishes.
  */
-async function shrinkTripped(
-  sql: Sql,
-  sourceId: string,
-  fresh: number,
-  now: string,
-): Promise<Shrunk | undefined> {
+async function shrinkTripped(poll: PollContext, fresh: number): Promise<Shrunk | undefined> {
+  const { sql } = poll.deps;
+  const sourceId = poll.src.id;
+  const now = poll.deps.now();
   const ratio = shrinkTripwireRatioFromEnv();
   const previous = await getLastRowCount(sql, sourceId);
   if (previous == null || previous <= 0 || fresh > previous * ratio) return undefined;
-  const shrink = await noteShrink(sql, sourceId, "records", { stated: fresh, held: previous, now });
+  const shrink = await poll.attempt.commit((tx) =>
+    noteShrink(tx, sourceId, "records", { stated: fresh, held: previous, now }),
+  );
   if (!shrink.confirmed) return { previous, ratio, polls: shrink.polls };
   coreLog.warn(
     `[ingest] ${sourceId}: ${shrink.polls} complete polls since ${shrink.since} state ` +
@@ -293,7 +293,7 @@ async function finishEventPoll(
   // transaction protects a still-published record.
   const accounted = accounting !== undefined || poll.session?.accounted === true;
   if (whole && !accounted && !inspection?.completeEmpty) {
-    const shrunk = await shrinkTripped(deps.sql, src.id, situations.length, deps.now());
+    const shrunk = await shrinkTripped(poll, situations.length);
     if (shrunk) return failShrunk(poll, "event", "situations", situations.length, shrunk);
   }
 
@@ -432,7 +432,7 @@ async function finishFlowPoll(
     return fail(poll, "error", error);
   }
   if (output.featuresComplete) {
-    const shrunk = await shrinkTripped(deps.sql, src.id, output.features.length, deps.now());
+    const shrunk = await shrinkTripped(poll, output.features.length);
     if (shrunk) return failShrunk(poll, "flow", "features", output.features.length, shrunk);
   }
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));
@@ -539,7 +539,7 @@ async function finishFeaturePoll(
     parse.featuresComplete === false ||
     (parse.featuresComplete === true && parse.features.length === 0)
       ? undefined
-      : await shrinkTripped(deps.sql, src.id, parse.features.length, deps.now());
+      : await shrinkTripped(poll, parse.features.length);
   if (shrunk) return failShrunk(poll, "features", "features", parse.features.length, shrunk);
 
   const stampOne = attributionStamp(src, new Date(poll.attempt.at));
