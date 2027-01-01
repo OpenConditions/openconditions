@@ -25,9 +25,22 @@ test("hazardsDomain registers the cap format over its alerts, index and areas ro
   for (const [code, format] of Object.entries(hazardsDomain.slots)) expect(format.id).toBe(code);
 });
 
-test("JMA's reports have no decode of their own, only the worker's", () => {
-  expect(hazardsDomain.slots["jma-xml"]!.modes).toEqual([]);
-  expect(hazardsReaders["jma-xml"]).toBeUndefined();
+test("the formats that keep a state are planned, never archived with uncleared rights, and end nothing by absence", () => {
+  const stateful = Object.values(hazardsDomain.slots).filter((slot) => slot.state);
+  expect(stateful.map(({ id }) => id)).toEqual(["jma-xml", "geonet"]);
+  for (const slot of stateful) {
+    expect(slot, slot.id).toMatchObject({ completeness: { absence: "kept" }, modes: ["full"] });
+    expect(Object.keys(slot.operations!).length, slot.id).toBeGreaterThan(0);
+  }
+  expect(hazardsDomain.slots["jma-xml"]).toMatchObject({
+    retention: { raw: "never" },
+    acquisition: { sharedBudget: true, answerBytes: 8_000_000, totalBytes: 16_000_000 },
+    state: { maxBytes: 32_000_000 },
+  });
+  expect(hazardsDomain.slots["nsw-rfs"]).toMatchObject({
+    completeness: { absence: "kept" },
+    ordersReports: true,
+  });
 });
 
 test("the feed shape adds the explicit RFS snapshot qualification control", () => {
@@ -72,8 +85,8 @@ test("the domain renders its catalogue JSON Schema", () => {
 test("a format without a payload parses to nothing, and a situations format says so in its accounting", () => {
   const ctx = { fetchedAt: "2026-10-08T22:00:00Z", cadenceSec: 300, reference: {} };
   for (const [id, format] of Object.entries(hazardsReaders)) {
-    if (id === "geonet") {
-      expect(() => format.parse(dwdFeed(), {}, ctx)).toThrow("reconciled acquisition");
+    if (hazardsDomain.slots[id]?.state) {
+      expect(() => format.parse(dwdFeed(), {}, ctx), id).toThrow(/acquisition|answers/);
       continue;
     }
     if (id === "nsw-rfs") {

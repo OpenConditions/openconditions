@@ -2,6 +2,7 @@ import type { SlotDescriptor } from "@openconditions/importer-contract";
 import type { Cell } from "./catalog/cells.js";
 import type { Env } from "./catalog/credentials.js";
 import type { CatalogResolver, InterpretRegistry } from "./catalog/resolvers.js";
+import type { CatalogFeed, FetchFn } from "./catalog/types.js";
 import type { PayloadDigest } from "./digest.js";
 import type { DispatchGate } from "./egress.js";
 import type { ReadIndex } from "./fetch-generation.js";
@@ -83,10 +84,34 @@ export interface KeptItem {
  */
 export type KeptItems = ReadonlyMap<string, KeptItem>;
 
+/** One message of a rolling bulletin as it was retrieved, with what its reader said of it. */
+export interface BulletinMessage {
+  retrieval: PayloadDigest & { headers: Record<string, string>; changed: boolean };
+  body: Buffer;
+  /** The publisher's id of it. */
+  id: string;
+  publishedAt: string;
+  /** The latest instant anything in it stays in force, where it names one. */
+  expiresAt?: string;
+}
+
+/** Acquires a role by its reader's plan, with the fetch and state of the feed it belongs to. */
+export type PlannedRole = (context: {
+  feed: CatalogFeed;
+  role: string;
+  state: FetchState;
+  fetchFn: FetchFn;
+  redact: (s: string) => string;
+  /** Epoch ms of the poll. */
+  at: number;
+  signal?: AbortSignal | undefined;
+  onHeldOver?: ((responses: readonly ReceivedResponse[]) => Promise<void>) | undefined;
+}) => Promise<FetchResult>;
+
 /** What a fetch that answered carries besides its status. */
 interface FetchedPayloads {
-  /** SMN original response provenance, committed only with its variant window. */
-  smnRetrieval?: (PayloadDigest & { headers: Record<string, string>; changed: boolean })[];
+  /** Each of `buffers` as a message of a rolling bulletin, for a role whose messages the host keeps. */
+  messages?: BulletinMessage[];
   /** Transport-derived upper bound for Caltrans publication, never source revision authority. */
   publicationExpiresAt?: string;
   /** Every parsed body (including walk dependencies) was acquired in this call; held/304 copies are not acquisition evidence. */
@@ -147,12 +172,14 @@ export interface ReceivedResponse {
 
 export interface FetchOptions {
   state?: FetchState;
+  /** Acquires a role whose requests its reader plans; without it such a role is refused. */
+  planned?: PlannedRole;
   /** Cancels acquisition, including queue and body waits. */
   signal?: AbortSignal;
   /**
-   * Awaited before the pass over a generation fails, with the responses it received and
-   * keeps for a later poll. That poll reports none of them as its own, so this
-   * is where the poll that received them records and archives them.
+   * Awaited before the pass over a generation or a planned acquisition fails,
+   * with the responses it received. A later poll reports none of them as its
+   * own, so this is where the poll that received them records and archives them.
    */
   onHeldOver?: (responses: readonly ReceivedResponse[]) => Promise<void>;
   /** The slot of the feed's format, whose facts decide how it is fetched. */

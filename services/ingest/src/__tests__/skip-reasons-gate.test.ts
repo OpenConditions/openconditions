@@ -113,9 +113,12 @@ async function parseSample(key: string, sample: SkipSample) {
     ]),
   );
   const { digest } = await importers.artifact(`${feed.domain}/${slot.family}`);
+  const [document] = payloads["main"] ?? [];
+  const mode = (["full", "cell", "stream"] as const).find((m) => slot.modes.includes(m));
+  if (mode === undefined) throw new Error(`${key} has no decode of a sample`);
   const { output, skipped } = await decode(importers, {
     feed,
-    mode: slot.modes.includes("cell") ? "cell" : "full",
+    mode,
     facts: {
       fetchedAt: FETCHED_AT,
       cadenceSec: 300,
@@ -123,7 +126,9 @@ async function parseSample(key: string, sample: SkipSample) {
       endpointUrls: endpointUrls(feed),
       payloadEvidence: {},
     },
-    payloads: plainPayloads(payloads),
+    ...(mode === "stream" && document !== undefined
+      ? { document: { body: document, gzip: false, url: "https://example.test/main" } }
+      : { payloads: plainPayloads(payloads) }),
     reference: Object.fromEntries(
       Object.entries(sample.reference ?? {}).map(([role, table]) => [
         role,

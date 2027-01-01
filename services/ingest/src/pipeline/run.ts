@@ -1,7 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { deserialize, serialize } from "node:v8";
 import { coreLog, type RawTier } from "@openconditions/core/server";
-import type { Facts } from "@openconditions/importer-contract";
+import {
+  type AcquisitionDescriptor,
+  type Facts,
+  plannedBy,
+  slotFacts,
+  slotKey,
+} from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   FRAMEWORK_VERSION,
@@ -9,6 +15,7 @@ import {
   redactSecrets,
   redactUrl,
 } from "@openconditions/ingest-framework";
+import { RAW_FORBIDDEN } from "@openconditions/storage";
 import { assertPermitted } from "../acquisition/permit.js";
 import { workGate } from "../authority/dispatch.js";
 import {
@@ -50,6 +57,7 @@ import {
   type RunDeps,
   type RunResult,
   rolesDue,
+  type Sql,
   type WorkEgress,
 } from "./run-types.js";
 import type { SmnWindow } from "./smn-messages.js";
@@ -332,29 +340,74 @@ function pollRoles(src: CatalogFeed, accepted: RoleState | undefined): PollRoles
   };
 }
 
-/** Runs an admitted poll by the acquisition its format has. */
-function runAdmitted(
+/**
+ * The slots whose reader builds on a state of its own, each with the trusted
+ * transaction that decides what of a proposed state and its records may
+ * stand. A slot with a state and no transaction here is not polled.
+ */
+const CHECKPOINTED: Readonly<
+  Record<
+    string,
+    (
+      src: CatalogFeed,
+      acquisition: AcquisitionDescriptor,
+      deps: RunDeps,
+      attempt: PollAttempt,
+    ) => Promise<RunResult>
+  >
+> = {
+  "hazards/jma-xml": runJma,
+  "hazards/geonet": (src, acquisition, deps, attempt) =>
+    runGeonet(
+      src,
+      acquisition,
+      {
+        sql: deps.sql,
+        fetch: feedFetch(src, deps),
+        model: writeModel(deps.model),
+        ...(deps.egress ? { signal: deps.egress.signal } : {}),
+        ...(deps.raw ? { raw: deps.raw } : {}),
+        ...(deps.importers ? { importers: deps.importers } : {}),
+      },
+      attempt,
+    ),
+};
+
+/** Runs an admitted poll by the acquisition its slot declares. */
+async function runAdmitted(
   src: CatalogFeed,
   deps: RunDeps,
   attempt: PollAttempt,
   due: readonly string[],
 ): Promise<RunResult> {
-  if (src.format === "geonet") {
-    return runGeonet(
-      src,
-      {
-        sql: deps.sql,
-        fetch: feedFetch(src, deps),
-        model: writeModel(deps.model),
-        signal: deps.egress?.signal,
-        raw: deps.raw,
-        ...(deps.importers ? { importers: deps.importers } : {}),
-      },
-      attempt,
+  const slot = slotOf(src);
+  const key = slotKey(src.domain, slot.id);
+  const acquisition = plannedBy(slot, src);
+  if (deps.raw && slotFacts(slot).retention.raw === "never") {
+    throw new Error(
+      `${key}: raw archive capture is unsupported pending upstream-rights qualification`,
     );
   }
-  if (src.format === "jma-xml") return runJma(src, deps, attempt);
-  return runAttempt(src, deps, attempt, due);
+  if (acquisition?.sharedBudget || (acquisition && slot.messageWindow)) {
+    await assertMayKeep(deps.sql, src.id);
+  }
+  if (slot.state === undefined) return runAttempt(src, deps, attempt, due);
+  const run = CHECKPOINTED[key];
+  if (run === undefined || acquisition === undefined) {
+    throw new Error(`${key}: nothing here can commit the state its reader keeps`);
+  }
+  return run(src, acquisition, deps, attempt);
+}
+
+/** Refuses a poll that builds on bodies of earlier ones while its source may keep none. */
+async function assertMayKeep(sql: Sql, sourceId: string): Promise<void> {
+  const [forbidden] = await sql`
+    SELECT 1 FROM conditions.source s WHERE s.id = ${sourceId} AND ${sql.unsafe(RAW_FORBIDDEN)}`;
+  if (forbidden) {
+    throw new Error(
+      `${sourceId}: its documents may be kept no longer, and its polls build on the ones before them`,
+    );
+  }
 }
 
 async function runAttempt(
@@ -546,6 +599,7 @@ async function runAttempt(
     src,
     slot,
     deps,
+    importers,
     env,
     due,
     attemptAt,
@@ -573,7 +627,7 @@ async function runAttempt(
     ...(fetched.keptRoles ? { keptRoles: fetched.keptRoles } : {}),
     reference,
     facts,
-    ...(fetched.smnRetrieval !== undefined ? { smnRetrieval: fetched.smnRetrieval } : {}),
+    ...(fetched.bulletin !== undefined ? { bulletin: fetched.bulletin } : {}),
     buildPollContext: (smnWindow) =>
       buildPollContext({
         captureEvidence: fetched.captureEvidence,

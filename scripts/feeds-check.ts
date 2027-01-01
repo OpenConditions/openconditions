@@ -4,7 +4,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseXmlDocument } from "@openconditions/datex2";
-import type { Facts } from "@openconditions/importer-contract";
+import { type Facts, plannedBy } from "@openconditions/importer-contract";
 import {
   type CatalogFeed,
   cellsCovering,
@@ -26,17 +26,19 @@ import {
   type SkipCounts,
   skippedRecords,
 } from "@openconditions/ingest-framework";
-import { domainOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
+import { domainOf, factsOf, INGEST_DOMAINS, slotOf } from "../services/ingest/src/domains.js";
 import { interpretWith } from "../services/ingest/src/importers/auxiliary.js";
 import { type Compiled, decode } from "../services/ingest/src/importers/decode.js";
 import { importers } from "../services/ingest/src/importers/installed.js";
+import { acquire } from "../services/ingest/src/importers/plan.js";
 import {
   type BodyStreamFactory,
   bodyStreamFrom,
 } from "../services/ingest/src/pipeline/body-stream.js";
 import { endpointUrls, plainPayloads } from "../services/ingest/src/pipeline/facts.js";
-import { acquireGeonet } from "../services/ingest/src/pipeline/geonet.js";
 import { fetchStreamedBody, streamFeed } from "../services/ingest/src/pipeline/measured-data.js";
+import { PlannedHttp } from "../services/ingest/src/pipeline/planned-http.js";
+import { plannedRole } from "../services/ingest/src/pipeline/planned-role.js";
 import { loadReference } from "../services/ingest/src/pipeline/reference.js";
 import { digestOnlyTee } from "../services/ingest/src/raw/stream-tee.js";
 import { FEEDS_DIR } from "./lib/catalog-paths.js";
@@ -163,7 +165,7 @@ async function checkFeed(
 
   if (feed.disabled)
     return { ...result("skipped", `disabled: ${feed.disabled.reason}`), skipReason: "disabled" };
-  if (feed.format === "pun")
+  if (factsOf(feed).delivery === "generation")
     return {
       ...result(
         "skipped",
@@ -197,9 +199,10 @@ async function checkFeed(
   } catch (err) {
     return result("error", errorText(err));
   }
+  const acquisition = plannedBy(slot, feed);
   // A stateless probe cannot share JMA's durable deduplication/quota or reconcile
   // rolling reports. Do not download a second copy or misreport index absence.
-  if (feed.format === "jma-xml")
+  if (acquisition?.sharedBudget)
     return result(
       "warning",
       "JMA requires the durable worker with shared egress accounting; observed-report coverage is incomplete. Use the recorded acquisition/worker/API qualification receipt.",
@@ -208,16 +211,30 @@ async function checkFeed(
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
   const fetchFn = makeAuthorizedFetch(feed, fetchFor(), env);
   const warnings: string[] = [];
-  if (feed.format === "geonet") {
+  if (acquisition !== undefined && slot.state !== undefined) {
+    // The whole plan from a state of none, as the first poll of an installation.
     try {
       const started = performance.now();
-      const acquired = await acquireGeonet(feed, fetchFn, new Date().toISOString(), []);
-      return result("ok", undefined, acquired.drafts.length, {
+      const planned: Facts = { fetchedAt: new Date().toISOString(), retained: [] };
+      const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
+      const port = new PlannedHttp({
+        limits: acquisition,
+        fetch: fetchFn,
+        signal,
+        at: planned.fetchedAt,
+      });
+      const acquired = await acquire(importers(), { feed, facts: planned, port, signal });
+      const { output } = await decode(importers(), {
+        feed,
+        mode: "full",
+        facts: planned,
+        acquired,
+        signal,
+      });
+      return result("ok", undefined, recordCount(output), {
         rejected: 0,
-        terminal: acquired.terminal.length,
-        bytes: Object.values(acquired.payloads)
-          .flat()
-          .reduce((sum, b) => sum + b.length, 0),
+        terminal: output.ended?.length ?? 0,
+        bytes: acquired.answers.reduce((sum, { body }) => sum + (body?.length ?? 0), 0),
         parseMs: Math.round(performance.now() - started),
       });
     } catch (err) {
@@ -282,6 +299,7 @@ async function checkFeed(
         slot: slotOf(feed),
         resolvers: domainOf(feed).resolvers,
         interpret: interpretWith(importers()),
+        planned: plannedRole(importers(), facts),
         env,
         ...(cell ? { cell } : {}),
         ...(eachSource ? { eachSource } : {}),

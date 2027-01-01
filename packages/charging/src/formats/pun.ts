@@ -3,10 +3,12 @@ import {
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
-  type PlanStep,
+  type PlanContext,
+  type PlanDecision,
 } from "@openconditions/ingest-framework/importer";
 import { z } from "zod";
 import type { ChargingReaderFeed } from "../feed-schema.js";
+import { PUN_FILES_PER_ROUND } from "../pun-operations.js";
 import { type Lifecycle, siteDraft } from "../site.js";
 import { checkPunShard, punManifest } from "./pun-manifest.js";
 
@@ -38,18 +40,37 @@ const shardSchema = z.object({
   punti: z.array(rowSchema),
 });
 
-/** Every file the mirror's manifest lists for the PUN, whatever its other products are doing. */
+type PunFile = { municipality: string; size: number; md5: string; generation: string };
+
+/**
+ * Asks for the manifest, then for every file it lists for the PUN, whatever its
+ * other products are doing. The manifest is read once; the files still to be
+ * asked for are carried from round to round.
+ */
 export function planPun(
   _feed: ChargingReaderFeed,
-  [manifest]: readonly AnsweredRequest[],
-): PlanStep {
-  if (manifest?.body === undefined) throw Error("PUN plan needs the manifest");
-  const { last_run: generation, files } = punManifest(manifest.body);
+  answers: readonly AnsweredRequest[],
+  { progress }: PlanContext,
+): PlanDecision {
+  const [manifest] = answers;
+  if (manifest === undefined) return { operations: [{ operation: "index", arguments: {} }] };
+  let left = progress as PunFile[] | undefined;
+  if (manifest.operation === "index") {
+    if (manifest.body === undefined) throw Error("PUN plan needs the manifest");
+    const { last_run: generation, files } = punManifest(manifest.body);
+    left = files.map(({ key, size, md5 }) => ({
+      municipality: key.slice("pun/".length, -".json".length),
+      size,
+      md5,
+      generation,
+    }));
+  }
+  if (left === undefined || left.length === 0) return { finish: true };
   return {
-    operations: files.map(({ key, size, md5 }) => ({
-      operation: "file",
-      arguments: { key, size, md5, generation },
-    })),
+    operations: left
+      .slice(0, PUN_FILES_PER_ROUND)
+      .map((file) => ({ operation: "file", arguments: { ...file } })),
+    progress: left.slice(PUN_FILES_PER_ROUND),
   };
 }
 

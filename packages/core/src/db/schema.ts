@@ -1241,17 +1241,32 @@ export const observationRevision = conditionsSchema.table(
   ],
 );
 
-/** Last wholly accepted GeoNet acquisition; publication shares its transaction. */
-export const geonetCoverage = conditionsSchema.table(
-  "geonet_coverage",
+/**
+ * What the reader of a source remembers between polls: one current state per
+ * source and scope, replaced only by the publication it belongs to and never by
+ * an older one. The bytes are the reader's own, in the representation `version`
+ * names; a reader that does not know that version is refused.
+ */
+export const importerCheckpoint = conditionsSchema.table(
+  "importer_checkpoint",
   {
-    revisions: jsonb("revisions").notNull().default({}),
-    sourceId: text("source_id").primaryKey(),
-    coveredFrom: timestamp("covered_from", { withTimezone: true }).notNull(),
-    coveredUntil: timestamp("covered_until", { withTimezone: true }).notNull(),
+    sourceId: text("source_id").notNull(),
+    scope: text("scope").notNull(),
+    version: integer("version").notNull(),
+    /** Counts the publications that replaced it; a proposal names the one it was made from. */
+    revision: bigint("revision", { mode: "number" }).notNull(),
+    /** When the poll it is of began. */
+    asOf: timestamp("as_of", { withTimezone: true }).notNull(),
+    /** What the service itself established of the source's coverage by then. */
+    coverage: jsonb("coverage").notNull(),
+    /** The digest of the reader that wrote it. */
+    importer: text("importer").notNull(),
+    data: bytea("data").notNull(),
   },
-  // A coverage window ends after it starts.
-  (t) => [check("geonet_coverage_order_check", sql`${t.coveredFrom} < ${t.coveredUntil}`)],
+  (t) => [
+    primaryKey({ name: "importer_checkpoint_pkey", columns: [t.sourceId, t.scope] }),
+    check("importer_checkpoint_positive_check", sql`${t.version} > 0 AND ${t.revision} > 0`),
+  ],
 );
 
 /** Durable CAP message window for SMN's rolling indexes, committed with publication. */

@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { drainSkipped } from "@openconditions/ingest-framework";
 import { describe, expect, it } from "vitest";
 import { parseDatexSituations, parseDatexSnapshot } from "../datex.js";
-import { parseDatexMeasuredData } from "../measuredData.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import type { SourceDescriptor } from "../types.js";
 import {
   DATEX_TEST_SOURCE,
@@ -12,6 +10,8 @@ import {
   parseMeasured,
   parseRecord,
 } from "./helpers/datex-records.js";
+import { parseDatexMeasuredData } from "./oracle/measured-data.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 /**
  * What the DATEX II situation and measured-data parsers leave unread is

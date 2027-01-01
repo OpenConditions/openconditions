@@ -101,7 +101,9 @@ it("acquisition → real pipeline → PostGIS → public API; errors retain last
     corrupted,
   );
   expect(corrupted).toEqual(["pun/092091.json"]);
-  expect(digest.error).toContain("generation: size/digest mismatch: pun/092091.json");
+  expect(digest.error).toContain(
+    "generation: size/digest mismatch: https://cruscotto-italia.dati.gov.it/data/pun/092091.json",
+  );
   expect(await live()).toEqual(before);
   for (const mode of ["error", "mixed", "partial"]) {
     const result = await poll([capture, capture], mode);

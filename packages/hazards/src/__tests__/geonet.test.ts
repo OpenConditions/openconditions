@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { AnsweredRequest } from "@openconditions/ingest-framework/importer";
 import { describe, expect, it } from "vitest";
 import {
   GEONET_ID,
@@ -9,8 +10,8 @@ import {
   geonetRevision,
   geonetSelect,
   geonetSolutions,
-  parseGeonet,
 } from "../formats/geonet.js";
+import { parseGeonet, planGeonet } from "../geonet/reader.js";
 import { catalogFeed } from "./helpers/hazards-feed.js";
 import { sealFailures } from "./helpers/seal.js";
 
@@ -202,15 +203,115 @@ describe("GeoNet exact authority and preferred solutions", () => {
       geonetDraft(feed(), newest(), { ...geonetSolutions(body("event.xml"))[0]!, id: "12345" }, AT),
     ).toThrow();
   });
-  it("fails closed for an unacquired recent list and malformed XML", () => {
-    expect(() =>
-      parseGeonet(
-        feed(),
-        { recent: [body("history.geojson")] },
-        { fetchedAt: AT, cadenceSec: 600, reference: {} },
-      ),
-    ).toThrow();
+  it("fails closed for malformed XML and a detail without its history", () => {
     expect(() => geonetSolutions(Buffer.from("<quakeml>"))).toThrow();
+    const detail = {
+      operation: "detail",
+      arguments: { item: "2026p837394" },
+      status: 200,
+      fetchedAt: AT,
+      body: Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [newest()] })),
+    };
+    expect(() =>
+      parseGeonet(feed(), {}, { fetchedAt: AT, reference: {}, answers: [detail] }),
+    ).toThrow("history incomplete");
+  });
+});
+
+describe("GeoNet's plan", () => {
+  const ctx = { fetchedAt: AT, reference: {}, retained: [] };
+  const answer = (
+    operation: string,
+    status: number,
+    body?: string,
+    item?: string,
+  ): AnsweredRequest => ({
+    operation,
+    arguments: item === undefined ? {} : { item },
+    status,
+    fetchedAt: AT,
+    ...(body === undefined ? {} : { body: Buffer.from(body) }),
+  });
+  const empty = '{"type":"FeatureCollection","features":[]}';
+  const spanOf = (step: ReturnType<typeof planGeonet>) => {
+    if (!("operations" in step)) throw new Error("no window");
+    const { start, end } = step.operations[0]!.arguments;
+    return Date.parse(String(end)) - Date.parse(String(start));
+  };
+
+  it("halves an interval that holds too many, each half first, down to the least one", () => {
+    let step = planGeonet(feed(), [], ctx);
+    step = planGeonet(feed(), [answer("recent", 200, empty)], { ...ctx, progress: step.progress });
+    const spans = [spanOf(step)];
+    expect(() => {
+      for (let i = 0; i < 64; i++) {
+        step = planGeonet(feed(), [answer("window", 413)], { ...ctx, progress: step.progress });
+        spans.push(spanOf(step));
+      }
+    }).toThrow("GeoNet minimum partition still exceeds service cap");
+    expect(spans).toHaveLength(12);
+    expect(spans.at(-1)).toBeLessThanOrEqual(60_000);
+  });
+
+  it("follows no more events than it may, instead of leaving some out", () => {
+    const step = planGeonet(feed(), [], ctx);
+    const many = {
+      type: "FeatureCollection",
+      features: Array.from({ length: 513 }, (_, i) => {
+        const f = newest();
+        props(f)["publicID"] = String(10000 + i);
+        return f;
+      }),
+    };
+    expect(() =>
+      planGeonet(feed(), [answer("recent", 200, JSON.stringify(many))], {
+        ...ctx,
+        progress: step.progress,
+      }),
+    ).toThrow("GeoNet event budget exhausted");
+  });
+
+  it("takes an empty answer for no statement: a followed event it says nothing of stays", () => {
+    const retained = ["2026p837394"];
+    const out = parseGeonet(
+      feed(),
+      {},
+      {
+        ...ctx,
+        retained,
+        answers: [
+          answer("recent", 200, empty),
+          answer("window", 204),
+          answer("detail", 204, undefined, "2026p837394"),
+        ],
+      },
+    );
+    expect(out.ended).toEqual([]);
+    expect(out.situations).toEqual([]);
+    expect(out.situationsComplete).toBe(false);
+  });
+
+  it("keeps an absent source clock absent where the history holds none", () => {
+    const f = newest();
+    delete props(f)["modificationTime"];
+    const body = JSON.stringify({ type: "FeatureCollection", features: [f] });
+    const item = "2026p837394";
+    const out = parseGeonet(
+      feed(),
+      {},
+      {
+        ...ctx,
+        answers: [
+          answer("detail", 200, body, item),
+          answer("history", 200, empty, item),
+          answer("solution", 204, undefined, item),
+        ],
+      },
+    );
+    expect(out.situations).toHaveLength(1);
+    expect(out.ended).toEqual([]);
+    expect(out.situations[0]).not.toHaveProperty("provenance.sourceUpdatedAt");
+    expect(out.situations[0]).not.toHaveProperty("details.magnitude");
   });
 });
 

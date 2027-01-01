@@ -10,11 +10,12 @@ import {
   type LookupFn,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { createRawArchive, type RawArchive } from "../raw/archive.js";
 import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 const FIXTURES = path.resolve(
@@ -58,6 +59,10 @@ beforeEach(async () => {
   return () => rmSync(dir, { recursive: true, force: true });
 });
 
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
+afterAll(() => readers.close());
+
 const poll = (src: CatalogFeed, serve: (url: string) => Buffer, archive = raw) =>
   runSource(src, {
     sql,
@@ -67,6 +72,7 @@ const poll = (src: CatalogFeed, serve: (url: string) => Buffer, archive = raw) =
     }) as typeof fetch,
     now: () => new Date().toISOString(),
     lookup: fakeLookup,
+    importers: readers,
     raw: archive,
   });
 
@@ -145,6 +151,7 @@ describe("raw payload capture", () => {
       }) as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
+      importers: readers,
       raw,
     });
     expect(result.error).toContain("upstream reset the stream");

@@ -1,6 +1,6 @@
 {
-  "id": "4dababb6-36c5-41a7-95d5-f6e05952483d",
-  "prevId": "6149e7af-efc2-41bb-b1f9-dcb361e29b4f",
+  "id": "5fe030c2-b62e-4bab-aa91-6f25bce4c982",
+  "prevId": "0559b844-787c-490d-8b87-a10aa4ff7f23",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1139,29 +1139,10 @@
           "primaryKey": true,
           "notNull": true
         },
-        "value": {
-          "name": "value",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "conditions.jma_state": {
-      "name": "jma_state",
-      "schema": "conditions",
-      "columns": {
-        "source": {
-          "name": "source",
+        "source_id": {
+          "name": "source_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
         "value": {
@@ -5531,45 +5512,76 @@
       },
       "isRLSEnabled": false
     },
-    "conditions.geonet_coverage": {
-      "name": "geonet_coverage",
+    "conditions.importer_checkpoint": {
+      "name": "importer_checkpoint",
       "schema": "conditions",
       "columns": {
-        "revisions": {
-          "name": "revisions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
         "source_id": {
           "name": "source_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
-        "covered_from": {
-          "name": "covered_from",
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "as_of": {
+          "name": "as_of",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "covered_until": {
-          "name": "covered_until",
-          "type": "timestamp with time zone",
+        "coverage": {
+          "name": "coverage",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "importer": {
+          "name": "importer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "bytea",
           "primaryKey": false,
           "notNull": true
         }
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "importer_checkpoint_pkey": {
+          "name": "importer_checkpoint_pkey",
+          "columns": [
+            "source_id",
+            "scope"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "geonet_coverage_order_check": {
-          "name": "geonet_coverage_order_check",
-          "value": "\"conditions\".\"geonet_coverage\".\"covered_from\" < \"conditions\".\"geonet_coverage\".\"covered_until\""
+        "importer_checkpoint_positive_check": {
+          "name": "importer_checkpoint_positive_check",
+          "value": "\"conditions\".\"importer_checkpoint\".\"version\" > 0 AND \"conditions\".\"importer_checkpoint\".\"revision\" > 0"
         }
       },
       "isRLSEnabled": false

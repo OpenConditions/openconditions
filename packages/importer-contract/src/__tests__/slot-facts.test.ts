@@ -60,6 +60,12 @@ describe("the facts of a slot", () => {
     expect(slotFacts(slot({ kind: "situations" })).detail).toEqual(["events"]);
   });
 
+  it("call an acquisition over a state of its own a session, whatever its modes", () => {
+    expect(
+      slotFacts(slot({ kind: "situations", state: { version: 1, reads: [1], maxBytes: 1 } })),
+    ).toMatchObject({ delivery: "session", state: ["checkpoint"] });
+  });
+
   it("take what the descriptor says over what follows", () => {
     expect(
       slotFacts(

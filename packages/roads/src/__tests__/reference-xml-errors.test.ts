@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPredefinedLocationsParser } from "../predefined-locations.js";
-import { createSiteTableParser } from "../siteTable.js";
+import { createSiteTableParser } from "./oracle/site-table.js";
 
 describe.each([
   ["measurementSiteRecord", createSiteTableParser],

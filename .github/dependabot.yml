@@ -148,6 +148,28 @@ updates:
       # regresses the runtime, so update this action by hand, not via Dependabot.
       - dependency-name: "OpenMapX/cla-assistant-action"
 
+  # The crates linked into the native importers.
+  - package-ecosystem: cargo
+    directory: "/importers"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      crates-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+
   - package-ecosystem: pip
     directory: "/services/openlr-resolver"
     schedule:
@@ -222,6 +244,9 @@ updates:
       # base-image major deliberately, not via Dependabot.
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+      # The Rust version is also in importers/rust-toolchain.toml, and with it
+      # the C library whose licence importers/notices.py names: move them together.
+      - dependency-name: "rust"
       - dependency-name: "python"
         # Python 3.15→3.16 is a "minor" bump in semver terms; ignore minor too so
         # the base stays on 3.15 (== the CI test runtime) until bumped on purpose.

@@ -15,10 +15,11 @@ import {
   type DecodeResult,
   decode,
 } from "../../importers/decode.js";
+import { acquire } from "../../importers/plan.js";
 import { SLOTS } from "../../importers/registry.js";
 import type { ImporterRunner } from "../../importers/runner.js";
 import { endpointUrls, plainPayloads } from "../../pipeline/facts.js";
-import type { Body, Call, Gives, SlotEntry } from "../ledger/entry.js";
+import type { Body, Call, Gives, PlannedCall, SlotEntry } from "../ledger/entry.js";
 import { REPO_CATALOG } from "./catalog.js";
 
 const PACKAGES = join(import.meta.dirname, "../../../../../packages");
@@ -137,19 +138,24 @@ export async function ledgerRun(
     const { decoder } = table;
     tables[role] = { decoder, table: await readTable(runner, feed, at, role, table) };
   }
-  const cells = slotFacts(SLOTS.get(key)!).footprint === "cell";
+  const slot = SLOTS.get(key)!;
+  const cells = slotFacts(slot).footprint === "cell";
   const run = (request: Omit<DecodeRequest, "reference">) =>
     decode(runner, { ...request, reference: tables });
+  const stream = (document = entry.full.payloads["main"] as Body) => {
+    const { payloads: _, ...request } = requestOf(feed, at, {});
+    const body = bodyOf(document);
+    return run({ ...request, mode: "stream", document: { body, gzip: false, url: "x" } });
+  };
   return {
     feed,
     tables,
+    stream,
+    // A slot that is only ever streamed has no other way to read a whole answer.
     full: (payloads = entry.full.payloads) =>
-      run({ ...requestOf(feed, at, bodiesOf(payloads)), mode: cells ? "cell" : "full" }),
-    stream: (document = entry.full.payloads["main"] as Body) => {
-      const { payloads: _, ...request } = requestOf(feed, at, {});
-      const body = bodyOf(document);
-      return run({ ...request, mode: "stream", document: { body, gzip: false, url: "x" } });
-    },
+      cells || slot.modes.includes("full")
+        ? run({ ...requestOf(feed, at, bodiesOf(payloads)), mode: cells ? "cell" : "full" })
+        : stream(payloads["main"] as Body),
     status: (statusIndex, payloads = entry.status?.payloads ?? {}) =>
       decode(runner, {
         ...requestOf(feed, at, bodiesOf(payloads)),
@@ -157,6 +163,52 @@ export async function ledgerRun(
         statusIndex,
       }),
   };
+}
+
+/** Runs a planned entry: every request its reader asks for, answered, and the decode of the answers. */
+export async function plannedRun(
+  runner: ImporterRunner,
+  key: string,
+  call: PlannedCall,
+): Promise<{ asked: Record<string, number>; result: DecodeResult }> {
+  const slot = SLOTS.get(key);
+  const feed = feedOf(key, call.feed);
+  const facts = {
+    fetchedAt: call.at,
+    cadenceSec: feed.cadenceSec,
+    ...(call.retained ? { retained: [...call.retained] } : {}),
+  };
+  const asked: Record<string, number> = {};
+  const acquired = await acquire(runner, {
+    feed,
+    facts,
+    port: {
+      async perform({ operation, arguments: args }) {
+        asked[operation] = (asked[operation] ?? 0) + 1;
+        const answer = call.answer(operation, args);
+        return typeof answer === "number"
+          ? { status: answer, fetchedAt: call.at }
+          : { status: 200, body: bodyOf(answer), fetchedAt: call.at };
+      },
+    },
+  });
+  const window = slot?.messageWindow;
+  // A bulletin's messages are payloads of their role; any other plan's answers are read as they came.
+  const result = await decode(runner, {
+    feed,
+    mode: "full",
+    facts,
+    ...(window
+      ? {
+          payloads: plainPayloads({
+            [window.role]: acquired.answers.flatMap(({ request, body }) =>
+              request.operation === window.operation && body ? [body] : [],
+            ),
+          }),
+        }
+      : { acquired }),
+  });
+  return { asked, result };
 }
 
 /** The records a decode gave, by class, none left out. */

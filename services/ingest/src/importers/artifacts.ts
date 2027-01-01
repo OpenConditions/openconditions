@@ -6,6 +6,8 @@ import {
   artifactIndexSchema,
   CAPABILITIES,
   type ImporterArtifact,
+  NATIVE_PLATFORMS,
+  type NativePlatform,
   sha256Schema,
 } from "@openconditions/importer-contract";
 
@@ -13,8 +15,24 @@ import {
 export const ARTIFACT_INDEX = "index.json";
 
 /** An artifact as its index lists it, and where its file is. */
-export interface InstalledArtifact extends ImporterArtifact {
-  path: string;
+export type InstalledArtifact = ImporterArtifact & { path: string };
+
+/**
+ * The platform whose native readers this host can run and contain; undefined
+ * where there is none, as on a development Mac.
+ */
+export const HOST_PLATFORM: NativePlatform | undefined = NATIVE_PLATFORMS.find(
+  (platform) => platform === `${process.platform}-${process.arch}-static`,
+);
+
+/** Why a family whose only reader is native cannot be decoded here. */
+export function nativeUnavailable(family: string): Error {
+  const host = `${process.platform}-${process.arch}`;
+  return new Error(
+    HOST_PLATFORM === undefined
+      ? `the importer ${family} is native and unavailable here: a ${host} host cannot contain it`
+      : `the importer ${family} is native and none is installed for ${HOST_PLATFORM}`,
+  );
 }
 
 /**
@@ -43,7 +61,7 @@ export async function verifyArtifact(artifact: InstalledArtifact): Promise<void>
 /** The artifacts a build put in a directory, read again when their index changes. */
 export function installedArtifacts(directory: string): ArtifactSource {
   const path = join(directory, ARTIFACT_INDEX);
-  let held: { version: string; byFamily: ReadonlyMap<string, InstalledArtifact> } | undefined;
+  let held: { version: string; byFamily: ReadonlyMap<string, InstalledArtifact[]> } | undefined;
 
   const load = async () => {
     const { mtimeNs, size, ino } = await stat(path, { bigint: true });
@@ -52,12 +70,20 @@ export function installedArtifacts(directory: string): ArtifactSource {
     const index: ArtifactIndex = artifactIndexSchema.parse(
       JSON.parse(await readFile(path, "utf8")),
     );
-    const byFamily = new Map<string, InstalledArtifact>();
+    const byFamily = new Map<string, InstalledArtifact[]>();
     for (const artifact of index.artifacts) {
-      if (byFamily.has(artifact.family)) {
-        throw new Error(`the importer index lists ${artifact.family} twice`);
-      }
-      byFamily.set(artifact.family, { ...artifact, path: join(directory, artifact.file) });
+      const known = byFamily.get(artifact.family) ?? [];
+      const rival = known.some(
+        (other) =>
+          other.target === "node" ||
+          artifact.target === "node" ||
+          other.platform === artifact.platform,
+      );
+      if (rival) throw new Error(`the importer index lists ${artifact.family} twice`);
+      byFamily.set(artifact.family, [
+        ...known,
+        { ...artifact, path: join(directory, artifact.file) },
+      ]);
     }
     held = { version, byFamily };
     return byFamily;
@@ -65,8 +91,10 @@ export function installedArtifacts(directory: string): ArtifactSource {
 
   return {
     async current(family) {
-      const artifact = (await load()).get(family);
-      if (artifact === undefined) throw new Error(`no importer is installed for ${family}`);
+      const built = (await load()).get(family);
+      if (built === undefined) throw new Error(`no importer is installed for ${family}`);
+      const artifact = built.find((a) => a.target === "node" || a.platform === HOST_PLATFORM);
+      if (artifact === undefined) throw nativeUnavailable(family);
       const unsupported = artifact.capabilities.find((c) => !CAPABILITIES.includes(c));
       if (unsupported !== undefined) {
         throw new Error(`the importer ${family} needs ${unsupported}, which this host lacks`);

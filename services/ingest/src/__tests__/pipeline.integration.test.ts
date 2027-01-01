@@ -22,6 +22,7 @@ import { createRoleState } from "../pipeline/run.js";
 import { catalogueSources } from "../sources.js";
 import { runSource } from "./helpers/authority.js";
 import { REPO_CATALOG, repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 import { bindSituation, registry, situationDraft, writeSituations } from "./helpers/situations.js";
 
 const NDW_FIXTURE_PATH = path.resolve(
@@ -46,6 +47,10 @@ const NDW_FLOW_SITE_TABLE_FIXTURE_PATH = path.resolve(
 
 const ndwFeed: CatalogFeed = repoFeed("nl-ndw-events");
 const drivebcFeed: CatalogFeed = repoFeed("ca-bc-drivebc-events");
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
+afterAll(() => readers.close());
+
 const ndwFlowFeed: CatalogFeed = repoFeed("nl-ndw-flow");
 
 /** `feed` with its main endpoint replaced, polled on that endpoint's cadence as the loader derives it. */
@@ -311,7 +316,13 @@ const fetchServing =
   };
 const fakeFetch = fetchServing(speedPayload);
 const poll = (fetchFn: typeof fakeFetch, now = () => new Date().toISOString()) =>
-  runSource(ndwFlowFeed, { sql, fetch: fetchFn as typeof fetch, now, lookup: fakeLookup });
+  runSource(ndwFlowFeed, {
+    sql,
+    fetch: fetchFn as typeof fetch,
+    now,
+    lookup: fakeLookup,
+    importers: readers,
+  });
 
 async function seedFlow() {
   clearReferenceCaches();
@@ -599,6 +610,7 @@ describe("flow feed — NDW v3 captured snapshots", () => {
       }) as typeof fetch,
       lookup: fakeLookup,
       now: () => "2026-10-16T09:58:20Z",
+      importers: readers,
     });
     expect(result.error).toBeUndefined();
     expect(await liveFeatures(feed.id)).toBe(2);
@@ -710,6 +722,7 @@ describe("pipeline — streamed fetch errors are redacted", () => {
       fetch: fetchFn as typeof fetch,
       now: () => new Date().toISOString(),
       lookup: fakeLookup,
+      importers: readers,
       env: { DE_TEST_MOBILITHEK_FLOW_SUBSCRIPTION_ID: subscription },
     });
     expect(result.error).toMatch(/HTTP 403 fetching .*subscription\/\*\*\*\/clientPullService/);

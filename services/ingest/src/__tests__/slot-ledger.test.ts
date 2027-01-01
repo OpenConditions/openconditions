@@ -1,15 +1,16 @@
+import { createHash } from "node:crypto";
 import { decodersOf, slotFacts } from "@openconditions/importer-contract";
-import type { DecodedRecords } from "@openconditions/ingest-framework";
+import { type DecodedRecords, PUN_BUDGET } from "@openconditions/ingest-framework";
 import { afterAll, describe, expect, it } from "vitest";
 import { INGEST_DOMAINS } from "../domains.js";
 import { runAuxiliary } from "../importers/auxiliary.js";
 import type { DecodeResult } from "../importers/decode.js";
-import { planGeneration } from "../importers/plan.js";
+import { listGeneration } from "../importers/generation.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
 import { stampAttribution } from "../pipeline/publish.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 import { readCompiled, testImporters } from "./helpers/importers.js";
-import { bodyOf, feedOf, given, ledgerRun, readTable } from "./helpers/ledger-run.js";
+import { bodyOf, feedOf, given, ledgerRun, plannedRun, readTable } from "./helpers/ledger-run.js";
 import type { Call, SlotEntry } from "./ledger/entry.js";
 import { AUXILIARY_LEDGER, SLOT_LEDGER } from "./ledger/ledger.js";
 
@@ -65,6 +66,7 @@ describe("the ledger", () => {
         delivery: slotFacts(slot).delivery,
         modes: slot.modes.filter((mode) => mode !== "cell" && mode !== "full").sort(),
         decoders: decodersOf(slot).length > 0,
+        native: slot.target === "native",
       },
     ]);
     const entered = entries.map(([key, entry]) => [
@@ -74,19 +76,18 @@ describe("the ledger", () => {
         delivery: entry.delivery ?? "roles",
         modes: [...(entry.status ? ["status"] : []), ...(entry.stream ? ["stream"] : [])],
         decoders: entry.full?.tables !== undefined,
+        native: entry.native === true,
       },
     ]);
     expect(Object.fromEntries(entered)).toEqual(Object.fromEntries(declared));
   });
 
-  it("runs every slot but the ones another task still converts", () => {
-    const open = entries.filter(([, entry]) => entry.full === undefined);
-    expect(open.map(([key]) => key).sort()).toEqual([
-      "hazards/geonet",
-      "hazards/jma-xml",
-      "hazards/nsw-rfs",
-    ]);
-    for (const [, entry] of open) expect(entry.pending).toMatch(/^SESSION TASK: /);
+  it("runs every slot, by a payload or by its reader's plan", () => {
+    const idle = entries.filter(([, entry]) => !entry.full && !entry.planned);
+    expect(idle.map(([key]) => key)).toEqual([]);
+    const plans = [...SLOTS].filter(([, slot]) => slot.acquisition !== undefined);
+    const planned = entries.filter(([, entry]) => entry.planned || entry.delivery === "generation");
+    expect(planned.map(([key]) => key).sort()).toEqual(plans.map(([key]) => key).sort());
   });
 
   it("knows the six slots no approved feed uses", () => {
@@ -182,32 +183,63 @@ describe("a built importer", { timeout: 60_000 }, () => {
     expect(none).toEqual([]);
   });
 
-  it("plans the files of a generation from its index, and nothing from another", async () => {
+  it.each(entries.filter(([, entry]) => entry.planned))(
+    "%s plans its requests, and gives nothing once each is a sign-in page",
+    async (key, { planned }) => {
+      const { asked, result } = await plannedRun(runner, key, planned!);
+      expect(asked).toEqual(planned!.asks);
+      expect(given(result.output)).toEqual(planned!.gives);
+      const refusedRun = plannedRun(runner, key, { ...planned!, answer: () => SIGN_IN });
+      await expect(refusedRun).rejects.toThrow();
+    },
+  );
+
+  it("lists the files of a generation from its index, and nothing from another", async () => {
     const { full } = SLOT_LEDGER["charging/pun"]!;
     const feed = feedOf("charging/pun", full!.feed);
     const [index, file] = full!.payloads["main"] as Buffer[];
-    const plan = (body: Buffer) => planGeneration(runner, feed, body, full!.at);
-    expect(await plan(index!)).toEqual({
-      operations: [
-        {
-          operation: "file",
-          arguments: {
-            key: "pun/092090.json",
-            size: file!.length,
-            md5: expect.stringMatching(/^[0-9a-f]{32}$/),
-            generation: "2026-11-06T07:08:53Z",
-          },
+    const list = (body: Buffer) => listGeneration(runner, feed, body, full!.at);
+    const md5 = createHash("md5").update(file!).digest("hex");
+    expect(await list(index!)).toEqual([
+      {
+        url: "https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
+        size: file!.length,
+        md5,
+        stated: {
+          municipality: "092090",
+          size: file!.length,
+          md5,
+          generation: "2026-11-06T07:08:53.000Z",
         },
-      ],
-    });
-    await expect(plan(SIGN_IN)).rejects.toThrow();
+      },
+    ]);
+    await expect(list(SIGN_IN)).rejects.toThrow();
     const listing = JSON.parse(index!.toString()) as {
-      sources: { pun: { files: { key: string }[] } };
+      sources: { pun: { files: { key: string; size: number; md5: string }[] } };
     };
-    listing.sources.pun.files[0]!.key = "pun/../../secret.json";
-    await expect(plan(Buffer.from(JSON.stringify(listing)))).rejects.toThrow();
+    const { files } = listing.sources.pun;
+    const [entry] = files;
+    files[0] = { ...entry!, key: "pun/../../secret.json" };
+    await expect(list(Buffer.from(JSON.stringify(listing)))).rejects.toThrow();
+    // More files than one round may ask for.
+    listing.sources.pun.files = Array.from({ length: 2500 }, (_, i) => ({
+      ...entry!,
+      size: 10,
+      key: `pun/${100_000 + i}.json`,
+    }));
+    const many = await list(Buffer.from(JSON.stringify(listing)));
+    expect(new Set(many.map(({ url }) => url)).size).toBe(2500);
     await expect(
-      planGeneration(runner, feedOf("charging/irve", "fr-irve-charging"), index!, full!.at),
-    ).rejects.toThrow(/plans no requests/);
+      listGeneration(runner, feedOf("charging/irve", "fr-irve-charging"), index!, full!.at),
+    ).rejects.toThrow(/lists no files/);
+  });
+
+  it("holds the mirror's account to what its slot declares", () => {
+    const { acquisition } = SLOTS.get("charging/pun")!;
+    expect(acquisition).toMatchObject({
+      requests: PUN_BUDGET.requests,
+      totalBytes: PUN_BUDGET.bytes,
+      timeoutSec: PUN_BUDGET.elapsedMs / 1000,
+    });
   });
 });

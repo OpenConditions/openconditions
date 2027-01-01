@@ -20,7 +20,9 @@ import {
 } from "@openconditions/ingest-framework";
 import { domainOf, slotOf } from "../domains.js";
 import { assertSlotFormat } from "../source-formats.js";
+import type { InstalledArtifact } from "./artifacts.js";
 import type { InputBody } from "./child-process.js";
+import { type Answered, receiptsOf } from "./operations.js";
 import type { ImporterRunner } from "./runner.js";
 
 /**
@@ -43,6 +45,14 @@ interface StreamedDocument {
   url: string;
 }
 
+/** A slot's state as the host last accepted it. */
+export interface HeldState extends SlotState {
+  /** What a proposal has to name to replace it. */
+  revision: string;
+  /** The poll it is of. */
+  asOf: string;
+}
+
 /** What one decode reads and what the host knows about it. */
 export interface DecodeRequest {
   feed: CatalogFeed;
@@ -59,8 +69,9 @@ export interface DecodeRequest {
   reference?: Readonly<Record<string, { decoder: string; table: Compiled }>>;
   /** The index of the last full decode, for `status`. */
   statusIndex?: Compiled;
-  /** The slot's state and the revision a proposal replaces. */
-  state?: SlotState & { revision: string };
+  /** The answers of the plan that acquired the payloads, for a slot that decodes them itself. */
+  acquired?: { answers: readonly Answered[]; importer: InstalledArtifact };
+  state?: HeldState;
   /** Someone is waiting for the answer. */
   interactive?: boolean;
   signal?: AbortSignal;
@@ -74,7 +85,8 @@ export interface DecodeResult {
   statusIndex?: Compiled;
   /** The table of a `reference` decode. */
   reference?: Compiled;
-  state?: SlotState & { base?: string };
+  /** The state it proposes in place of the one it was given. */
+  state?: SlotState;
 }
 
 export const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -107,6 +119,26 @@ export function limitsOf({ limits }: { limits?: Partial<InvocationLimits> }): In
     artifactBytes: 256 * 1024 * 1024,
     ...limits,
   };
+}
+
+/** How an invocation names the state among its inputs. */
+export const stateInput = (state: HeldState | undefined) =>
+  state === undefined
+    ? {}
+    : { state: { version: state.version, revision: state.revision, asOf: state.asOf } };
+
+/**
+ * Throws when the installed reader does not read the version a slot's state
+ * is in: it would start afresh and forget what the publisher took back.
+ */
+export function assertReads(importer: InstalledArtifact, slot: string, state: HeldState): void {
+  const reads = importer.slots.find((served) => served.slot === slot)?.state?.reads ?? [];
+  if (reads.includes(state.version)) return;
+  throw new Error(
+    `the state of ${slot} is in version ${state.version} (revision ${state.revision}, of ` +
+      `${state.asOf}), and the installed importer ${importer.digest.slice(0, 12)} reads ` +
+      `${reads.length > 0 ? `version ${reads.join(", ")}` : "none"}: install one that reads it`,
+  );
 }
 
 /** How far a compressed input whose decoded size the host does not know may expand. */
@@ -143,7 +175,13 @@ export async function decode(
   if (refusal !== undefined) throw new Error(refusal);
   const facts = factsFor(slot, request.facts, mode);
 
-  const artifact = await runner.artifact(`${domain.id}/${slot.family}`);
+  const { acquired, state } = request;
+  if (slot.state !== undefined && acquired === undefined) {
+    throw new Error(
+      `feed ${feed.id}: ${slot.id} is decoded from the answers of its own plan alone`,
+    );
+  }
+  const artifact = acquired?.importer ?? (await runner.artifact(`${domain.id}/${slot.family}`));
   const served = artifact.slots.find((s) => s.slot === key);
   if (
     !served?.modes.includes(mode) ||
@@ -151,6 +189,7 @@ export async function decode(
   ) {
     throw new Error(`the importer ${artifact.family} does not serve ${key} in ${mode} mode`);
   }
+  if (state !== undefined) assertReads(artifact, key, state);
 
   const inputs: InvocationInput[] = [];
   const bodies: InputBody[] = [];
@@ -167,6 +206,12 @@ export async function decode(
   };
   /** About what the inputs take decoded. */
   let bytes = 0;
+  const receipts =
+    acquired &&
+    receiptsOf(acquired.answers, (body, role) => {
+      bytes += body.length;
+      hold(body, { role, use: "payload", encoding: "identity", decodedBytes: body.length });
+    });
   for (const [role, payloads] of Object.entries(request.payloads ?? {})) {
     for (const payload of payloads) {
       bytes += payload.bytes;
@@ -178,7 +223,7 @@ export async function decode(
       });
     }
   }
-  const { document, table, reference = {}, statusIndex, state } = request;
+  const { document, table, reference = {}, statusIndex } = request;
   if (document !== undefined) {
     const input = {
       role: table?.role ?? "main",
@@ -211,6 +256,7 @@ export async function decode(
     compiled(statusIndex, { role: "main", use: "status-index", encoding: "gzip" });
   }
   if (state !== undefined) {
+    bytes += state.data.length;
     hold(Buffer.from(state.data), { role: "main", use: "state", encoding: "identity" });
   }
 
@@ -222,12 +268,16 @@ export async function decode(
       slot: key,
       operation: "decode",
       mode,
-      roles: document === undefined ? Object.keys(request.payloads ?? {}) : [table?.role ?? "main"],
+      roles:
+        document === undefined
+          ? Object.keys(request.payloads ?? slot.operations ?? {})
+          : [table?.role ?? "main"],
+      ...(receipts ? { receipts } : {}),
       ...(table ? { decoder: table.decoder } : {}),
       feed: { ...readerFeed(feed, domain) },
       facts,
       inputs,
-      ...(state ? { state: { version: state.version, revision: state.revision } } : {}),
+      ...stateInput(state),
       limits: limitsOf(slot),
     },
     bodies,
@@ -250,6 +300,22 @@ export async function decode(
   const index = kept("status-index");
   const compiledTable = kept("reference");
   const proposed = artifacts.get("state");
+  if (done.state !== undefined && proposed !== undefined) {
+    const { version, base } = done.state;
+    if (slot.state === undefined || version !== served.state?.version) {
+      throw new Error(
+        `${key}: its reader proposes a state of version ${version}, which it does not write`,
+      );
+    }
+    if (base !== state?.revision) {
+      throw new Error(
+        `${key}: the proposed state replaces revision ${base}, not ${state?.revision}`,
+      );
+    }
+    if (proposed.data.length > slot.state.maxBytes) {
+      throw new Error(`${key}: the proposed state exceeds ${slot.state.maxBytes} bytes`);
+    }
+  }
   return {
     output: {
       ...done.facts,
@@ -266,6 +332,8 @@ export async function decode(
     ...(done.inspection ? { inspection: done.inspection } : {}),
     ...(index ? { statusIndex: index } : {}),
     ...(compiledTable ? { reference: compiledTable } : {}),
-    ...(done.state && proposed ? { state: { ...done.state, data: proposed.data } } : {}),
+    ...(done.state && proposed
+      ? { state: { version: done.state.version, data: proposed.data } }
+      : {}),
   };
 }

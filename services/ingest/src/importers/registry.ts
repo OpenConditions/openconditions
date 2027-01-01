@@ -48,6 +48,8 @@ export interface FamilyDescriptor {
   domain: string;
   slots: ReadonlyMap<string, SlotDescriptor>;
   auxiliary: ReadonlyMap<string, AuxiliaryDescriptor>;
+  /** Whether it is an executable of the `importers/` workspace. */
+  native: boolean;
 }
 
 /**
@@ -82,6 +84,10 @@ export function families(domains: readonly DomainDescriptor[] = DOMAINS): Family
     }
   }
   return [...found]
-    .map(([family, entry]) => ({ family, ...entry }))
+    .map(([family, entry]) => {
+      const targets = new Set([...entry.slots.values()].map(({ target }) => target));
+      if (targets.size > 1) throw new Error(`the slots of ${family} name different targets`);
+      return { family, ...entry, native: targets.has("native") };
+    })
     .sort((a, b) => a.family.localeCompare(b.family));
 }

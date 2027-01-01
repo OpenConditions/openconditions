@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = ["protocol", "datex2-measured"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+print_stdout = "deny"
+unwrap_used = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[workspace.dependencies]
+flate2 = { version = "=1.2.0", default-features = false, features = ["rust_backend"] }
+landlock = "=0.4.8"
+libc = "=0.2.192"
+memchr = "=2.8.4"
+ryu-js = "=1.0.4"
+seccompiler = { version = "=0.5.0", default-features = false }
+sha2 = "=0.11.3"
+
+# One codegen unit, and build.sh keeps the machine's paths out: the same sources
+# make the same bytes on any build machine of one CPU kind.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = true
+# A wrong length ends the process instead of wrapping into another.
+overflow-checks = true
+debug = false

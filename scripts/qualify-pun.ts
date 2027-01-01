@@ -1,8 +1,8 @@
 import { pathToFileURL } from "node:url";
 import { createFetchState, fetchEndpoint, PUN_BUDGET } from "@openconditions/ingest-framework";
 import { loadIngestCatalog, slotOf } from "../services/ingest/src/domains.js";
+import { listGeneration } from "../services/ingest/src/importers/generation.js";
 import { importers } from "../services/ingest/src/importers/installed.js";
-import { planGeneration } from "../services/ingest/src/importers/plan.js";
 import { withCommandWork } from "../services/ingest/src/ops/command-work.js";
 import { parseMainPayloads } from "../services/ingest/src/pipeline/parse.js";
 
@@ -20,7 +20,7 @@ export async function qualifyPun(argv: readonly string[]): Promise<void> {
     work(feed, ({ fetch, signal, accounts }) =>
       fetchEndpoint(feed, "main", fetch, {
         slot: slotOf(feed),
-        readIndex: (index, at) => planGeneration(importers(), feed, index, at, signal),
+        readIndex: (index, at) => listGeneration(importers(), feed, index, at, signal),
         accounts,
         signal,
         state: createFetchState(),

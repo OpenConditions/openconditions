@@ -41,12 +41,10 @@ export {
 export * from "./open511.js";
 export * from "./predefined-locations.js";
 export * from "./routing.js";
-export * from "./siteTable.js";
 export * from "./situation/index.js";
 export * from "./snapshot.js";
 export * from "./stations-bcn.js";
 export * from "./stations-fintraffic.js";
-export * from "./stations-france.js";
 export * from "./stations-webtris.js";
 export * from "./tmc/index.js";
 export * from "./trafikverket.js";

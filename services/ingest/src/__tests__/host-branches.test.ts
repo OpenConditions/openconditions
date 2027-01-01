@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { SLOTS } from "../importers/registry.js";
 import { REPO_CATALOG } from "./helpers/catalog.js";
 
 /**
@@ -13,14 +14,10 @@ import { REPO_CATALOG } from "./helpers/catalog.js";
 const NAMED_IN_HOST: Readonly<Record<string, string>> = {
   "services/ingest/src/scheduler.ts fintraffic-tms":
     "authorizes the nightly requests for one publisher's sensor constants, which the review lists apart",
-  // Hazard sessions: the task that moves their acquisition to the importer contract removes these.
-  "services/ingest/src/pipeline/run.ts geonet": "SESSION TASK: GeoNet's own acquisition",
-  "services/ingest/src/pipeline/run.ts jma-xml": "SESSION TASK: JMA's own acquisition",
-  "packages/ingest-framework/src/fetch-special.ts cap": "SESSION TASK: SMN's rolling bulletin",
-  // The catalogue's monitor: why it leaves a feed unprobed, which is no fact of the format.
-  "scripts/feeds-check.ts pun": "a probe would spend the mirror's shared daily budget",
-  "scripts/feeds-check.ts jma-xml": "a probe would spend JMA's shared download account",
-  "scripts/feeds-check.ts geonet": "is probed through its session, which has no plain endpoint",
+  "services/ingest/src/pipeline/run.ts hazards/jma-xml":
+    "checks JMA's lifecycle, rights and shared download account before a state is stored",
+  "services/ingest/src/pipeline/run.ts hazards/geonet":
+    "checks GeoNet's coverage, revisions and withdrawals before a state is stored",
   "services/ingest/src/ops/qualify-irve.ts fr-irve-charging":
     "the command is the check of this feed",
   "services/ingest/src/ops/smoke-road-restrictions.ts fi-digitraffic-events":
@@ -46,8 +43,8 @@ function hostFiles(): string[] {
   ];
 }
 
-/** The formats a file compares `.format` with, and the catalogue feeds it names. */
-function namesIn(source: string, path: string, feeds: ReadonlySet<string>): string[] {
+/** The formats a file compares `.format` with, and the slots and catalogue feeds it names. */
+function namesIn(source: string, path: string, names: ReadonlySet<string>): string[] {
   const found = new Set<string>();
   const isFormat = (node: ts.Node) =>
     (ts.isPropertyAccessExpression(node) && node.name.text === "format") ||
@@ -66,7 +63,7 @@ function namesIn(source: string, path: string, feeds: ReadonlySet<string>): stri
       for (const clause of node.caseBlock.clauses) {
         if (ts.isCaseClause(clause)) found.add(text(clause.expression) ?? "computed");
       }
-    } else if (ts.isStringLiteralLike(node) && feeds.has(node.text)) found.add(node.text);
+    } else if (ts.isStringLiteralLike(node) && names.has(node.text)) found.add(node.text);
     ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile(path, source, ts.ScriptTarget.ESNext, true));
@@ -74,9 +71,10 @@ function namesIn(source: string, path: string, feeds: ReadonlySet<string>): stri
 }
 
 it("names a format or a feed only where it is listed, with the reason", () => {
-  const feeds = new Set([...REPO_CATALOG.feeds, ...REPO_CATALOG.disabled].map((feed) => feed.id));
+  const feeds = [...REPO_CATALOG.feeds, ...REPO_CATALOG.disabled].map((feed) => feed.id);
+  const names = new Set([...feeds, ...SLOTS.keys()]);
   const found = hostFiles().flatMap((path) =>
-    namesIn(readFileSync(join(ROOT, path), "utf8"), path, feeds).map((name) => `${path} ${name}`),
+    namesIn(readFileSync(join(ROOT, path), "utf8"), path, names).map((name) => `${path} ${name}`),
   );
   expect(found.sort()).toEqual(Object.keys(NAMED_IN_HOST).sort());
 });

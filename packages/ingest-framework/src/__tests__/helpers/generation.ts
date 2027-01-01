@@ -9,11 +9,6 @@ export const generationSlot: SlotDescriptor = {
   products: ["charging"],
   modes: ["full"],
   delivery: "generation",
-  operations: {
-    file: {
-      arguments: { key: { type: "string" }, size: { type: "integer" }, md5: { type: "string" } },
-    },
-  },
   roles: { main: { required: true } },
 };
 
@@ -22,10 +17,10 @@ export const readIndex: ReadIndex = async (index) => {
     last_run: string;
     files: { key: string; size: number; md5: string }[];
   };
-  return {
-    operations: files.map(({ key, size, md5 }) => ({
-      operation: "file",
-      arguments: { key, size, md5, generation },
-    })),
-  };
+  return files.map(({ key, size, md5 }) => ({
+    url: `https://cruscotto-italia.dati.gov.it/data/${key}`,
+    size,
+    md5,
+    stated: { key, generation },
+  }));
 };

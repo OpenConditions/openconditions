@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMeasuredDataParser, parseDatexMeasuredData } from "../measuredData.js";
-import { createSiteTableParser, parseDatexSiteTable } from "../siteTable.js";
 import { CTX, flowFeed, flows, readings, text } from "./flow-fixtures.js";
+import { createMeasuredDataParser, parseDatexMeasuredData } from "./oracle/measured-data.js";
+import { createSiteTableParser, parseDatexSiteTable } from "./oracle/site-table.js";
 
 const feed = flowFeed("nl-ndw-flow");
 const table = text("ndw-flow-v3/sites.xml");

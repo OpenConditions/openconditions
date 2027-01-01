@@ -92,7 +92,9 @@ describe("PUN acquisition", () => {
           async (input) => new Response(String(input).endsWith("manifest.json") ? manifest() : bad),
         ),
       ),
-    ).rejects.toThrow("generation: size/digest mismatch: pun/092090.json");
+    ).rejects.toThrow(
+      "generation: size/digest mismatch: https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
+    );
   });
   it.each(["missing", "generation", "empty", "path"])(
     "refuses %s without accepting a partial bundle",
@@ -162,7 +164,7 @@ describe("PUN acquisition", () => {
       expect(validators).toEqual([null]);
       corrupt = true;
       await expect(fetchEndpoint(feed, "main", fn, { state, env })).rejects.toThrow(
-        "generation: size/digest mismatch: pun/092090.json",
+        "generation: size/digest mismatch: https://cruscotto-italia.dati.gov.it/data/pun/092090.json",
       );
       expect(validators).toEqual([null, '"v1"']);
     });

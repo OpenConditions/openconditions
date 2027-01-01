@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clearReferenceCaches } from "../pipeline/reference.js";
 import { runSource } from "./helpers/authority.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { testImporters } from "./helpers/importers.js";
 
 /**
  * The hourly rollup of `traffic.speed`, written through the flow poll, gives
@@ -62,6 +63,8 @@ const EXPECTED = {
 };
 
 const feed = repoFeed("nl-ndw-flow");
+/** The readers of the checkout, on any host: the reference stands in for a native one. */
+const readers = testImporters();
 const fakeLookup: LookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
 
 /** An NDW measured-data document holding one reading of the line site. */
@@ -110,11 +113,13 @@ beforeAll(async () => {
       now: () => NOW,
       lookup: fakeLookup,
       model: { registry, instanceId: "test.local" },
+      importers: readers,
     });
   }
 }, 120_000);
 
 afterAll(async () => {
+  await readers.close();
   await db?.close();
 }, 30_000);
 

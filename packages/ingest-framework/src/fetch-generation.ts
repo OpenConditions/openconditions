@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { PlanStep } from "@openconditions/importer-contract";
 import type { FetchFn } from "./catalog/types.js";
 import { digestPayload } from "./digest.js";
 import type { FetchOptions, FetchResult, FetchState, ReceivedResponse } from "./fetch-types.js";
@@ -9,50 +8,36 @@ import { heldBuffer, holdPayload } from "./held.js";
 const MAX_FILES = 10_000;
 const MAX_GENERATION_BYTES = 96 * 1024 * 1024;
 
-/** One file of a generation, as the index lists it. */
-interface ListedFile {
-  key: string;
+/** One file of a generation, as the host built its request from what the index lists. */
+export interface ListedFile {
+  url: string;
   size: number;
   md5: string;
-  url: string;
+  /** Everything the index says of it, by which two readings are told to be the same. */
+  stated: Readonly<Record<string, string | number>>;
 }
 
-/** What the reader makes of an index: the files to fetch. No child is held while they are. */
-export type ReadIndex = (index: Buffer, fetchedAt: string) => Promise<PlanStep>;
+/** Has the reader list the files of an index. No child is held while they are fetched. */
+export type ReadIndex = (index: Buffer, fetchedAt: string) => Promise<readonly ListedFile[]>;
 
-/**
- * The files a reader's plan asks for, held to what the host allows: each once,
- * under the index's own directory, and together within the bounds. `listing` is
- * the plan as text, all of it, by which two readings of the index are told to
- * be the same.
- */
-function listedFiles(step: PlanStep, root: string): { files: ListedFile[]; listing: string } {
-  if (!("operations" in step) || step.operations.length === 0) {
-    throw new Error("generation: the index lists no file");
-  }
-  const files = step.operations.map(({ operation, arguments: args }): ListedFile => {
-    const { key, size, md5 } = args;
-    if (operation !== "file" || typeof key !== "string" || typeof size !== "number") {
-      throw new Error("generation: the plan asks for something other than a file");
-    }
-    const url = new URL(key, root).href;
-    if (url !== root + key)
-      throw new Error("generation: a file lies outside its index's directory");
-    return { key, size, md5: String(md5), url };
-  });
+/** Holds a listing to what the host allows: each file once, below the index's own directory, within the bounds. */
+function checkListing(files: readonly ListedFile[], root: string): void {
+  if (files.length === 0) throw new Error("generation: the index lists no file");
   if (files.length > MAX_FILES) throw new Error("generation: too many files");
-  if (new Set(files.map(({ key }) => key)).size !== files.length) {
+  if (files.some(({ url }) => new URL(url).href !== url || !url.startsWith(root))) {
+    throw new Error("generation: a file lies outside its index's directory");
+  }
+  if (new Set(files.map(({ url }) => url)).size !== files.length) {
     throw new Error("generation: a file is listed twice");
   }
   if (files.reduce((sum, { size }) => sum + size, 0) > MAX_GENERATION_BYTES) {
     throw new Error("generation: exceeds its byte budget");
   }
-  return { files, listing: JSON.stringify(step.operations) };
 }
 
-function checkFile(body: Buffer, { key, size, md5 }: ListedFile): void {
+function checkFile(body: Buffer, { url, size, md5 }: ListedFile): void {
   if (body.length !== size || createHash("md5").update(body).digest("hex") !== md5) {
-    throw new Error(`generation: size/digest mismatch: ${key}`);
+    throw new Error(`generation: size/digest mismatch: ${url}`);
   }
 }
 
@@ -120,14 +105,15 @@ async function wholeGeneration(
     }
     return body;
   };
-  const list = async (index: Buffer) =>
-    listedFiles(
-      await readIndex(index, new Date().toISOString()),
-      indexUrl.slice(0, indexUrl.lastIndexOf("/") + 1),
-    );
+  const list = async (index: Buffer) => {
+    const files = await readIndex(index, new Date().toISOString());
+    checkListing(files, indexUrl.slice(0, indexUrl.lastIndexOf("/") + 1));
+    return files;
+  };
+  const listing = (files: readonly ListedFile[]) => JSON.stringify(files);
 
   const first = await get(indexUrl, false);
-  const { files, listing } = await list(first);
+  const files = await list(first);
   if (state) state.verifiedFiles ??= new Map();
   const verified = state?.verifiedFiles;
   if (verified) {
@@ -172,7 +158,7 @@ async function wholeGeneration(
     urls.push(url);
   }
   const last = await get(indexUrl, false);
-  if ((await list(last)).listing !== listing) {
+  if (listing(await list(last)) !== listing(files)) {
     throw new Error("generation: changed during acquisition");
   }
   buffers.push(last);

@@ -43,7 +43,12 @@ import {
   setAsideOwnershipConflicts,
 } from "./ownership.js";
 import { checkRetainedReadings } from "./retained-readings.js";
-import { checkSmnWindow, type SmnWindow, storeSmnMessages } from "./smn-messages.js";
+import {
+  checkSmnDecision,
+  checkSmnWindow,
+  type SmnWindow,
+  storeSmnMessages,
+} from "./smn-messages.js";
 import { type SourcePollOutcome, upsertSourceStatus } from "./source-status.js";
 import { retainUnstated } from "./unstated-records.js";
 
@@ -365,7 +370,11 @@ export async function publishSituations(
           `(${unlocatable.length} unlocatable in source ${src.id})`,
       );
     }
-    if (input.smnWindow) await checkSmnWindow(tx, src.id, input.smnWindow, input.now);
+    if (input.smnWindow) {
+      if (!input.smnDecision) throw new Error("SMN: missing partial decision");
+      checkSmnDecision(src.id, input.smnWindow, input.smnDecision);
+      await checkSmnWindow(tx, src.id, input.smnWindow, input.now);
+    }
     const context = {
       ...writeContext(input),
       atomicCandidate: input.atomicCandidate === true,
@@ -373,7 +382,6 @@ export async function publishSituations(
         ? false
         : { feature: true, situation: input.situationsComplete ?? true, offer: true },
     };
-    if (input.smnWindow && !input.smnDecision) throw new Error("SMN: missing partial decision");
     const summary = await writeSnapshotIn(publication, src.id, { situations }, context);
     if (input.smnDecision) {
       const held = await tx<

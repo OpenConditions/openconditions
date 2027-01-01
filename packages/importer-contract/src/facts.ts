@@ -44,6 +44,8 @@ export const factsSchema = z.strictObject({
   cell: cellSchema.optional(),
   /** Each payload's request and body, by role, in payload order. */
   payloadEvidence: z.record(roleSchema, z.array(payloadDigestSchema)).optional(),
+  /** The publisher's ids of the records of the source still in force. */
+  retained: z.array(z.string().min(1).max(256)).max(65_536).optional(),
   /** Each role's URL as the catalogue writes it, its placeholders unfilled. */
   endpointUrls: z.record(roleSchema, z.string()).optional(),
 });

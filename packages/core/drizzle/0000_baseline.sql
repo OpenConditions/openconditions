@@ -151,11 +151,7 @@ CREATE TABLE "conditions"."jma_budget" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."jma_download" (
 	"url" text PRIMARY KEY NOT NULL,
-	"value" jsonb NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."jma_state" (
-	"source" text PRIMARY KEY NOT NULL,
+	"source_id" text NOT NULL,
 	"value" jsonb NOT NULL
 );
 --> statement-breakpoint
@@ -713,12 +709,17 @@ CREATE TABLE "conditions"."federation_tombstone" (
 	CONSTRAINT "federation_tombstone_reason_check" CHECK ("reason" IN ('expired', 'withdrawn', 'superseded', 'cancelled', 'rights_revoked', 'rejected'))
 );
 --> statement-breakpoint
-CREATE TABLE "conditions"."geonet_coverage" (
-	"revisions" jsonb DEFAULT '{}'::jsonb NOT NULL,
-	"source_id" text PRIMARY KEY NOT NULL,
-	"covered_from" timestamp with time zone NOT NULL,
-	"covered_until" timestamp with time zone NOT NULL,
-	CONSTRAINT "geonet_coverage_order_check" CHECK ("conditions"."geonet_coverage"."covered_from" < "conditions"."geonet_coverage"."covered_until")
+CREATE TABLE "conditions"."importer_checkpoint" (
+	"source_id" text NOT NULL,
+	"scope" text NOT NULL,
+	"version" integer NOT NULL,
+	"revision" bigint NOT NULL,
+	"as_of" timestamp with time zone NOT NULL,
+	"coverage" jsonb NOT NULL,
+	"importer" text NOT NULL,
+	"data" "bytea" NOT NULL,
+	CONSTRAINT "importer_checkpoint_pkey" PRIMARY KEY("source_id","scope"),
+	CONSTRAINT "importer_checkpoint_positive_check" CHECK ("conditions"."importer_checkpoint"."version" > 0 AND "conditions"."importer_checkpoint"."revision" > 0)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."instance_identity" (

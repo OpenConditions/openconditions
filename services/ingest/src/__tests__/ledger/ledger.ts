@@ -52,6 +52,25 @@ const SWOB_STATION = json({
   links: [],
 });
 
+/** JMA's index with two reports of the last hours, which its first poll asks of the long index too. */
+const JMA_INDEX = Buffer.from(
+  `<feed xmlns="http://www.w3.org/2005/Atom"><updated>2026-11-09T05:09:00Z</updated>${[
+    "20261109045644_0_VXSE52_010000",
+    "20261109050528_0_VXSE53_010000",
+  ]
+    .map((name) => `https://www.data.jma.go.jp/developer/xml/data/${name}.xml`)
+    .map((url) => `<entry><id>${url}</id><link href="${url}"/></entry>`)
+    .join("")}</feed>`,
+);
+
+/** The one earthquake of the GeoNet fixtures, as each of its lists and details gives it. */
+const GEONET_EVENT = json({
+  type: "FeatureCollection",
+  features: JSON.parse(
+    captured("hazards/src/__tests__/fixtures/geonet/history.geojson").toString("utf8"),
+  ).features.slice(0, 1),
+});
+
 export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
   "roads/sevas": {
     kind: "situations",
@@ -235,7 +254,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     },
   },
   "roads/datex2-measured": {
-    pending: "RUST TASK: run the same entry on the native artifact, which gives the same records",
+    native: true,
     kind: "measurements",
     delivery: "stream",
     full: {
@@ -1089,19 +1108,52 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
   "hazards/jma-xml": {
     kind: "situations",
     delivery: "session",
-    pending: "SESSION TASK: enter its index, report, reduce and project operations",
+    planned: {
+      feed: "jp-jma-quakes",
+      at: "2026-11-09T05:10:00Z",
+      answer: (operation, { message }) =>
+        operation === "index" ? JMA_INDEX : `hazards/jma/live-20261109/${message}.xml`,
+      asks: { index: 2, report: 2 },
+      gives: { situations: 2 },
+    },
   },
   "hazards/geonet": {
     kind: "situations",
     delivery: "session",
-    pending: "SESSION TASK: enter its plan, partitions and enrichment",
+    planned: {
+      feed: "nz-geonet-quakes",
+      at: "2026-11-06T20:10:00Z",
+      retained: [],
+      answer: (operation) => {
+        if (operation === "window" || operation === "solution") return "hazards/geonet/event.xml";
+        return operation === "history"
+          ? json({ type: "FeatureCollection", features: [] })
+          : GEONET_EVENT;
+      },
+      asks: { recent: 1, window: 3, detail: 1, history: 1, solution: 1 },
+      gives: { situations: 1 },
+    },
   },
   "hazards/nsw-rfs": {
     kind: "situations",
-    pending: "SESSION TASK: enter an ordered answer and a stale one",
+    full: {
+      feed: "au-nsw-rfs-alerts",
+      at: "2026-11-07T17:13:00Z",
+      payloads: { alerts: "hazards/nsw-rfs-current.xml" },
+      gives: { situations: 17 },
+    },
   },
   "hazards/cap": {
-    pending: "SESSION TASK: enter SMN's rolling bulletin beside the plain messages",
+    planned: {
+      feed: "ar-smn-alerts",
+      at: "2026-11-07T15:48:00Z",
+      answer: (operation, { name }) =>
+        operation === "index"
+          ? "hazards/smn/ar-rss.xml"
+          : `hazards/smn/cap-${String(name).endsWith("0") ? 1 : 2}.xml`,
+      asks: { index: 1, message: 32 },
+      gives: { situations: 1 },
+    },
     kind: "situations",
     full: {
       feed: "ca-eccc-alerts",

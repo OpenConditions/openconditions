@@ -5,6 +5,7 @@ import {
   slotFacts,
 } from "@openconditions/importer-contract";
 import {
+  type BulletinMessage,
   type CatalogFeed,
   type FeedPayloads,
   type HeldPayload,
@@ -47,7 +48,7 @@ export interface ParseRolesInput {
   keptRoles?: RoleState;
   reference: NonNullable<DecodeRequest["reference"]>;
   facts: Facts;
-  smnRetrieval?: Parameters<typeof smnMessages>[5];
+  bulletin?: readonly BulletinMessage[];
   buildPollContext: (smnWindow?: SmnWindow) => PollContext;
   failFetch: (err: unknown) => Promise<RunResult>;
   failParse: (err: unknown) => Promise<RunResult>;
@@ -72,7 +73,7 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     keptRoles,
     reference,
     facts,
-    smnRetrieval,
+    bulletin,
     buildPollContext,
     failFetch,
     failParse,
@@ -160,18 +161,18 @@ export async function parseAndFinishRoles(input: ParseRolesInput): Promise<RunRe
     );
   let smnWindow: SmnWindow | undefined;
   let smnPayloads: FeedPayloads | undefined;
-  if (src.endpoints["alerts"]?.smnRss) {
+  if (bulletin !== undefined && slot.messageWindow !== undefined) {
+    const { role } = slot.messageWindow;
     try {
-      const payloads = await buffersOf(roles);
       smnWindow = await smnMessages(
         deps.sql,
         src,
-        payloads["alerts"] ?? [],
+        slot.messageWindow,
+        bulletin,
         attempt.at,
         attempt.id,
-        smnRetrieval,
       );
-      smnPayloads = { ...payloads, alerts: smnWindow.parseBodies };
+      smnPayloads = { ...(await buffersOf(roles)), [role]: smnWindow.parseBodies };
     } catch (err) {
       return failFetch(err);
     }

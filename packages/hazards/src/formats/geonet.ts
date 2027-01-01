@@ -1,19 +1,11 @@
-import {
-  emptyParseOutput,
-  type FeedPayloads,
-  type ParseContext,
-  type ParseOutput,
-  type RecordDraft,
-} from "@openconditions/ingest-framework/importer";
+import type { RecordDraft } from "@openconditions/ingest-framework/importer";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import { accountSituations } from "../accounting.js";
 import type { HazardsReaderFeed } from "../feed-schema.js";
 import { pointGeometry } from "../geometry.js";
+import { GEONET_COVERAGE_MS, GEONET_EVENT } from "../geonet/operations.js";
 import { freshness, isRecord, pointLocation, provenance, situationId } from "../records.js";
 
-export const GEONET_ID = /^(?:\d{5,7}|\d{4}p\d{6})$/;
-export const GEONET_ACCEPT = "application/vnd.geo+json;version=2";
-export const GEONET_COVERAGE_MS = 72 * 3600_000;
+export const GEONET_ID = new RegExp(`^(?:${GEONET_EVENT})$`);
 type Rec = Record<string, unknown>;
 const obj = (v: unknown): Rec => (isRecord(v) ? v : {});
 const list = (v: unknown): unknown[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -533,39 +525,4 @@ export function geonetDraft(
       ...(mmi !== undefined && mmi >= 0 && mmi <= 12 ? { geonetLocalityMmi: mmi } : {}),
     },
   };
-}
-
-/** Pure parser for acquired detail/history/QuakeML. The capped discovery list alone is never a snapshot. */
-export function parseGeonet(
-  feed: HazardsReaderFeed,
-  payloads: FeedPayloads,
-  ctx: ParseContext,
-): ParseOutput {
-  if (!payloads["detail"])
-    throw new Error("GeoNet requires reconciled acquisition, not recent-list publication");
-  const solutions = new Map<string, GeonetSolution>();
-  const candidates = new Map<string, GeonetSolution[]>();
-  for (const s of (payloads["solutions"] ?? []).flatMap(geonetSolutions))
-    solutions.set(s.id, geonetAddSolution(candidates, s, ctx.fetchedAt));
-  // Internal durable preferred metadata accompanies original XML; it is never a rebuilt XML response.
-  for (const buffer of payloads["selected"] ?? []) {
-    const s = JSON.parse(buffer.toString("utf8")) as GeonetSolution;
-    solutions.set(s.id, geonetAddSolution(candidates, s, ctx.fetchedAt));
-  }
-  const history = (payloads["history"] ?? []).flatMap(geonetFeatures);
-  const out = emptyParseOutput();
-  const details = (payloads["detail"] ?? []).flatMap(geonetFeatures);
-  for (const feature of details) {
-    const f = geonetRevision(feature, history, ctx.fetchedAt);
-    const id = String(obj(f["properties"])["publicID"]);
-    const draft = geonetDraft(feed, f, solutions.get(id), ctx.fetchedAt);
-    if (draft) out.situations.push(draft);
-  }
-  accountSituations(out, {
-    inputCount: details.length,
-    duplicates: 0,
-    rejected: 0,
-    terminal: details.length - out.situations.length,
-  });
-  return out;
 }

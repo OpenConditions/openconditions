@@ -14,7 +14,7 @@ import {
  * - `cells`: one grid cell at a time, when a read asks for it.
  * - `generation`: an index and every file it lists, the index asked again at
  *   the end: one consistent set or nothing.
- * - `session`: an acquisition of its own, over what it accepted before.
+ * - `session`: its reader's plan, over the state of the polls before.
  */
 export type Delivery = "roles" | "stream" | "cells" | "generation" | "session";
 
@@ -39,8 +39,9 @@ export type KeptState =
   | "reference-tables"
   | "status-index"
   | "verified-files"
-  /** Durable: the publisher's clock last accepted, and a checkpoint only the reader understands. */
+  /** Durable: the publisher's clocks last accepted, the messages of a rolling bulletin, and a checkpoint only the reader understands. */
   | "source-clock"
+  | "message-window"
   | "checkpoint";
 
 /**
@@ -66,6 +67,7 @@ export interface SlotFacts {
 
 function deliveryOf(slot: SlotDescriptor): Delivery {
   if (slot.delivery !== undefined) return slot.delivery;
+  if (slot.state !== undefined) return "session";
   if (slot.modes.includes("cell")) return "cells";
   return slot.modes.includes("stream") ? "stream" : "roles";
 }
@@ -100,13 +102,14 @@ function updatesOf(slot: SlotDescriptor): Record<string, RoleUpdate> {
 function stateOf(slot: SlotDescriptor, delivery: Delivery): KeptState[] {
   const dataRoles = Object.values(slot.roles).filter((role) => role.decoders === undefined);
   return [
-    ...(delivery !== "generation" && delivery !== "cells" && dataRoles.length > 1
+    ...((delivery === "roles" || delivery === "stream") && dataRoles.length > 1
       ? (["payloads"] as const)
       : []),
     ...(decodersOf(slot).length > 0 ? (["reference-tables"] as const) : []),
     ...(slot.modes.includes("status") ? (["status-index"] as const) : []),
     ...(delivery === "generation" ? (["verified-files"] as const) : []),
-    ...(slot.sourceClock ? (["source-clock"] as const) : []),
+    ...(slot.sourceClock || slot.ordersReports ? (["source-clock"] as const) : []),
+    ...(slot.messageWindow !== undefined ? (["message-window"] as const) : []),
     ...(slot.state !== undefined ? (["checkpoint"] as const) : []),
   ];
 }

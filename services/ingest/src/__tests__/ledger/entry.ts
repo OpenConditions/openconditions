@@ -20,6 +20,17 @@ export interface Call {
   gives: Gives;
 }
 
+/** A whole acquisition by the reader's plan, and the decode of what it was answered. */
+export interface PlannedCall extends Pick<Call, "at" | "gives"> {
+  feed: string;
+  /** Ids the host still holds, where the slot asks for them. */
+  retained?: readonly string[];
+  /** The publisher: a body, or a status without one. */
+  answer: (operation: string, args: Readonly<Record<string, string | number>>) => Body | number;
+  /** What the plan asks for, by operation. */
+  asks: Readonly<Record<string, number>>;
+}
+
 /**
  * What one slot has to do, written down apart from the descriptor that says
  * so of itself: a slot, a mode or a decoder that goes, comes or changes shows
@@ -29,6 +40,8 @@ export interface SlotEntry {
   kind: "situations" | "features" | "measurements";
   /** Left out for a slot whose roles are polled as they are. */
   delivery?: Exclude<Delivery, "roles">;
+  /** Shipped as an executable alone; elsewhere its reference implementation runs the entry. */
+  native?: true;
   /** No feed of the catalogue is approved for collection in this format. */
   candidate?: false;
   /** The whole answer: of a poll, or of one cell. */
@@ -37,8 +50,8 @@ export interface SlotEntry {
   status?: Pick<Call, "payloads" | "gives">;
   /** The `main` document of the `full` call read as it arrives; it gives the same. */
   stream?: true;
-  /** The task that owns the slot's conversion, and what it still has to enter here. */
-  pending?: string;
+  /** The requests its reader plans, for a slot that has any. */
+  planned?: PlannedCall;
 }
 
 /** An operation beside the slots, with one body it reads. */

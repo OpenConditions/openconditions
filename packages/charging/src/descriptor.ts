@@ -1,5 +1,4 @@
 import {
-  type ArgumentDescriptor,
   type DomainDescriptor,
   defineDomain,
   type FeedDefinition,
@@ -11,6 +10,7 @@ import {
   type ChargingFeedExtension,
   chargingFeedShape,
 } from "./feed-schema.js";
+import { PUN_ACQUISITION, PUN_OPERATIONS } from "./pun-operations.js";
 
 export * from "./auxiliary.js";
 
@@ -61,17 +61,6 @@ const liveStatus = { ...liveChanges, states: "whole" } as const;
 
 /** The records of a format that states no live value and no price. */
 const INVENTORY = { kinds: ["charging_site", "evse", "connector"], properties: [] };
-
-/**
- * One municipality's file as the mirror's manifest lists it. The generation is
- * the run that wrote it, so the files of two runs never pass for one set.
- */
-const PUN_FILE = {
-  key: { type: "string", pattern: "pun/[0-9]{6}\\.json" },
-  size: { type: "integer", min: 1, max: 8 * 1024 * 1024 },
-  md5: { type: "string", pattern: "[0-9a-f]{32}" },
-  generation: { type: "instant" },
-} as const satisfies Readonly<Record<string, ArgumentDescriptor>>;
 
 const SLOTS: SlotDescriptor[] = [
   ...CHARGING_LAYOUT_FORMATS.map((id) => sites(id, "layouts")),
@@ -170,7 +159,8 @@ const SLOTS: SlotDescriptor[] = [
   sites("pun", "pun", MAIN, {
     produces: INVENTORY,
     delivery: "generation",
-    operations: { file: { arguments: PUN_FILE } },
+    operations: PUN_OPERATIONS,
+    acquisition: PUN_ACQUISITION,
   }),
 ];
 

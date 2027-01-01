@@ -11,8 +11,9 @@
 # Runtime is one esbuild bundle and its importers: tsup inlines @openconditions/*
 # + drizzle-orm (see services/ingest/tsup.config.ts), copies the migrations to
 # dist/drizzle and builds the feed readers into dist/importers, each a file the
-# service runs in a child process, so only fastify, postgres, croner and impit (a native binary, loaded on first
-# use) remain as external runtime dependencies.
+# service runs in a child process, so only fastify, postgres, croner and impit
+# (a native binary, loaded on first use) remain as external runtime dependencies.
+# The native importers beside them are built by a stage of their own.
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 # Read the pnpm version from the repo root package.json so lockfile resolution
@@ -24,6 +25,17 @@ RUN npm install --global corepack@0.37.0 \
     && corepack prepare "$(node -e "console.log(require('/tmp/package.json').packageManager)")" --activate \
     && pnpm --version
 ENV HUSKY=0
+
+# The native importers. They link no library of the image they run in and are
+# cross-compiled, so the build machine's own CPU compiles them for either target.
+FROM --platform=$BUILDPLATFORM rust:1.91.1-bookworm@sha256:c1e5f19e773b7878c3f7a805dd00a495e747acbdc76fb2337a4ebf0418896b33 AS native-importers
+WORKDIR /importers
+ARG TARGETARCH
+# The toolchain is the image's; importers/rust-toolchain.toml names the same.
+ENV RUSTUP_TOOLCHAIN=1.91.1
+RUN rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+COPY importers/ ./
+RUN ./build.sh "linux-$(echo "$TARGETARCH" | sed s/amd64/x64/)-static"
 
 FROM base AS manifests
 WORKDIR /app
@@ -105,6 +117,9 @@ COPY packages/model-weather/ packages/model-weather/
 COPY services/ingest/ services/ingest/
 # The feed catalogue, which the ingest build copies into dist/feeds.
 COPY feeds/ feeds/
+# The native importers, which it copies into dist/importers and starts once.
+COPY --from=native-importers /importers/dist/ importers/dist/
+ENV OPENCONDITIONS_NATIVE_IMPORTERS=required
 # `...` builds the ingest's workspace dependencies first (topological), so tsup
 # can inline their freshly built dist into the bundle.
 RUN pnpm --filter @openconditions/ingest... build

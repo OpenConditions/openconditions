@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { parseAutobahn } from "../autobahn.js";
-import { parseDatexMeasuredData } from "../measuredData.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import { DATEX_TEST_SOURCE, measuredDocument } from "./helpers/datex-records.js";
+import { parseDatexMeasuredData } from "./oracle/measured-data.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 it("keeps attribution and its license URL independent per feed event", () => {
   const events = parseAutobahn(

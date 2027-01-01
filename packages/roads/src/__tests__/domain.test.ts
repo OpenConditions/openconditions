@@ -8,10 +8,10 @@ import {
 import { describe, expect, test } from "vitest";
 import { autobahnIndexResolver, wzdxRegistryResolver } from "../catalog/index.js";
 import { ROAD_PRODUCTS, roadsDomain } from "../descriptor.js";
-import { parseDatexSiteTable } from "../siteTable.js";
 import { parseFintrafficStations } from "../stations-fintraffic.js";
 import { roadsReaders } from "./helpers/readers.js";
 import { roadFeed } from "./helpers/road-feed.js";
+import { parseDatexSiteTable } from "./oracle/site-table.js";
 
 const fixture = (path: string) => readFileSync(join(import.meta.dirname, "fixtures", path));
 

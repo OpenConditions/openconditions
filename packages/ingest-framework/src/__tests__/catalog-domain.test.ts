@@ -1,4 +1,4 @@
-import type { SlotDescriptor } from "@openconditions/importer-contract";
+import type { OperationDescriptor, SlotDescriptor } from "@openconditions/importer-contract";
 import { describe, expect, test } from "vitest";
 import { defineDomain, slotRegistry, withResolvers } from "../catalog/domain.js";
 import type { CatalogResolver } from "../catalog/resolvers.js";
@@ -23,7 +23,47 @@ const resolver = (id: string): CatalogResolver => ({
   resolve: async () => [],
 });
 
+const planned = (over: Partial<OperationDescriptor>): Partial<SlotDescriptor> => ({
+  operations: { page: { role: "main", arguments: {}, most: 1, ...over } },
+  acquisition: {
+    name: "X",
+    rounds: 1,
+    requests: 1,
+    answerBytes: 1,
+    totalBytes: 1,
+    timeoutSec: 1,
+  },
+});
+
 describe("defineDomain", () => {
+  test.each<[string, Partial<SlotDescriptor>, RegExp]>([
+    [
+      "operations nothing bounds",
+      { operations: planned({}).operations! },
+      /need an acquisition that bounds them/,
+    ],
+    [
+      "a request of no address",
+      planned({ role: undefined as never }),
+      /a role's endpoint or a URL/,
+    ],
+    ["a request of two", planned({ url: "https://example.org/" }), /a role's endpoint or a URL/],
+    ["a request of a role it lacks", planned({ role: "other" }), /which the slot lacks/],
+    ["a URL with an argument it lacks", planned({ query: { p: "{after}" } }), /no argument after/],
+    [
+      "a string that may come from anywhere",
+      planned({ arguments: { after: { type: "string", pattern: "x" } } }),
+      /where it comes from/,
+    ],
+    [
+      "a string from an operation it lacks",
+      planned({ arguments: { after: { type: "string", pattern: "x", from: ["list"] } } }),
+      /comes from no list/,
+    ],
+  ])("refuses %s", (_what, over, why) => {
+    expect(() => domain("x", slot("a", over))).toThrow(why);
+  });
+
   test("keys the slots by their format", () => {
     const { slots } = domain("x", slot("a"), slot("b"));
     expect(Object.keys(slots)).toEqual(["a", "b"]);
@@ -78,7 +118,7 @@ describe("defineDomain", () => {
     ["restated events", { transient: "restated" }, /only measurements/],
     ["qualified events", { completeness: { absence: "qualified" } }, /only features/],
     ["events that cohere", { coherent: true }, /only features/],
-    ["a generation without its files", { delivery: "generation" }, /operation file/],
+    ["a generation without its files", { delivery: "generation" }, /operations index and file/],
     [
       "a state version it cannot read back",
       { state: { version: 2, reads: [1], maxBytes: 1 } },
