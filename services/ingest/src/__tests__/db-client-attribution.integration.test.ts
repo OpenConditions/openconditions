@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SIZED_JSON } from "../query-runner.js";
 
 /**
  * The federation service's pool options, from its source. A path built at run
@@ -120,6 +121,8 @@ describe("database client attribution", () => {
           lock_timeout: 5_000,
           idle_in_transaction_session_timeout: 60_000,
         },
+        // It notes what each document took, by which an answer is held to its size.
+        types: { json: SIZED_JSON },
       },
       maintenance(2),
       ofRole("authority"),

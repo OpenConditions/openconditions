@@ -21,7 +21,9 @@
       "OPENCONDITIONS_STATE_DIR": "/data"
     },
     "memory": "6g",
-    "capDrop": ["ALL"],
+    "capDrop": [
+      "ALL"
+    ],
     "restart": "unless-stopped",
     "dependsOn": [
       {
