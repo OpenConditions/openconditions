@@ -376,6 +376,9 @@ describe("service manifests on OpenMapX's config model", () => {
       const read = variablesRead(sourceRoots(dir));
       // A trust root of the deployment's own is a file, and OpenMapX mounts none.
       read.delete("OPENCONDITIONS_IMPORTER_TRUST_ROOT");
+      // Only a command that saves or restores the setup is given it: a service that had
+      // it could open its own export, and whoever reads its environment as well.
+      read.delete("OPENCONDITIONS_RECOVERY_KEY");
       // The shared egress guard reads the `platform-service:overpass` grant's
       // variables. OpenMapX sets them on the ingest services only, and sets the
       // marker itself, so elsewhere they stay unset.
