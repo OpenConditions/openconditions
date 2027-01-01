@@ -13,7 +13,7 @@ If ingest won't start, read the first error in its log. Under Compose, run `dock
 - **Unknown bootstrap command.** Check [Compose image compatibility](compose.md). The 0.12.0 image doesn't contain the standalone bootstrap command.
 - **Login, schema or permission failure.** Check the database host from inside the service, then [verify roles and migrations](database-migrations.md). Don't run ingest as the database administrator.
 - **Wrong key or instance ID.** Stop and recover the original [identity and key](identity.md). Keep the database intact. A replacement key can't unlock a backup.
-- **Every request gets HTTP 503 and `/status` says `held`.** The instance was restored from its setup. [Finish the recovery](backup-restore-upgrade.md#restore-the-setup).
+- **Every request gets HTTP 503 and `/status` says `held`.** The instance or its database was restored. `instance setup status` says from what and what it waits for. Finish the recovery [of the setup](backup-restore-upgrade.md#restore-the-setup) or [of the database](backup-restore-upgrade.md#have-the-instance-go-on).
 - **Another process owns the work.** Check for an existing primary or [overlapping feed assignments](ingest.md#a-second-ingest-process) before starting a replacement.
 - **The installed importers cannot be read.** The log names the release and the reason. Check that the secrets key is the original one, then [repair or replace the release](importer-releases.md#if-a-command-is-refused).
 

@@ -6,7 +6,7 @@ import { readBundleFile } from "../releases/bundle.js";
 import { readPlainFile } from "../releases/release.js";
 import { MAX_FILE_BYTES, RECOVERY_KEY, recoveryKeyFromEnv, recoveryKeyOf } from "../setup/file.js";
 import type { RestoredSetup, VerifiedSetup } from "../setup/restore.js";
-import { recoveryLines } from "./instance-text.js";
+import { needLines, recoveryLines } from "./instance-text.js";
 
 /** The `instance setup` commands: writing the setup down, and bringing it back. */
 
@@ -18,6 +18,8 @@ interface SetupOptions {
   "without-sealed"?: boolean;
   "previous-stopped"?: boolean;
   "restrictions-current"?: boolean;
+  backup?: string;
+  "taken-at"?: string;
 }
 
 export interface SetupCall {
@@ -66,12 +68,7 @@ function setupLines({
         ]
       : []),
     `  holds ${held.join(", ")}`,
-    ...needs.logins.map((account) => `  log in again: ${account}`),
-    ...needs.credentials.map((name) => `  the deployment provisioned ${name}: give it again`),
-    ...needs.settings.map(({ name, was }) => `  the deployment had ${name}=${was}`),
-    ...(needs.peers.length > 0
-      ? [`  give the federation service its peers again: ${needs.peers.join(", ")}`]
-      : []),
+    ...needLines(needs),
     ...(problems.length > 0
       ? ["It cannot be restored here:", ...problems.map(({ message }) => `  - ${message}`)]
       : []),
@@ -95,7 +92,7 @@ const restoredLines = (restored: RestoredSetup): string[] => [
   ...HELD,
 ];
 
-const SUBCOMMANDS = "export, verify, restore, erased, resume or status";
+const SUBCOMMANDS = "export, verify, restore, hold, erased, resume or status";
 
 export async function runSetup(call: SetupCall, databaseUrl: string): Promise<number> {
   const { args, options, operations, who, say, decided, misused } = call;
@@ -135,6 +132,22 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
       });
       say(restored, () => restoredLines(restored));
       return restored.installed ? 0 : 1;
+    }
+    case "hold": {
+      const { backup, "taken-at": taken } = options;
+      const takenAt = taken === undefined ? undefined : new Date(taken);
+      if (rest.length > 0) misused("instance setup hold takes no argument");
+      if (takenAt !== undefined && Number.isNaN(takenAt.getTime())) {
+        misused("--taken-at is an instant, as 2026-12-31T04:00:00Z");
+      }
+      const notice = await operations.hold({
+        ...(backup === undefined ? {} : { backup }),
+        ...(takenAt === undefined ? {} : { takenAt }),
+      });
+      say({ notice }, () => [
+        notice ?? "The database belongs to no instance: there is nothing to hold.",
+      ]);
+      return 0;
     }
     case "erased": {
       if (rest.length === 0) misused("name the records by their ids");

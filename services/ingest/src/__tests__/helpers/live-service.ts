@@ -176,15 +176,20 @@ export interface LiveService {
 
 /**
  * An installation of the service. One that `succeeds` another is the same
- * instance, asking the same publishers, on a database and volumes nobody used.
+ * instance, asking the same publishers, on volumes nobody used and a database that
+ * nobody used either, or one restored from a backup of the other's as it is now (`restored`).
  */
 export async function liveService({
   succeeds,
+  restored = false,
 }: {
   succeeds?: LiveService;
+  restored?: boolean;
 } = {}): Promise<LiveService> {
-  const db = await createTestDatabase(succeeds ? { empty: true } : {});
-  if (succeeds) await ensurePostgis(db.url);
+  const db = await createTestDatabase(
+    succeeds === undefined ? {} : restored ? { copyOf: succeeds.db } : { empty: true },
+  );
+  if (succeeds && !restored) await ensurePostgis(db.url);
   const directory = await mkdtemp(join(tmpdir(), "oc-live-"));
   const provider = succeeds?.provider ?? new ProviderDouble();
   if (!succeeds) await provider.listen();

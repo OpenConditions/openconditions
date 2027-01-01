@@ -1,5 +1,5 @@
 {
-  "id": "5ef012ae-922b-4904-bd72-7d2f56c8884b",
+  "id": "30629c02-0ea9-4250-bf12-581551315533",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -905,6 +905,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "request": {
+          "name": "request",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "outcome": {
           "name": "outcome",
           "type": "text",
@@ -955,6 +961,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "instance_decision_request_key": {
+          "name": "instance_decision_request_key",
+          "columns": [
+            {
+              "expression": "request",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"conditions\".\"instance_decision\".\"request\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -980,11 +1002,18 @@
           "notNull": true,
           "default": 1
         },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'setup'"
+        },
         "export_digest": {
           "name": "export_digest",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "exported_at": {
           "name": "exported_at",
@@ -1028,6 +1057,14 @@
         "instance_recovery_id_check": {
           "name": "instance_recovery_id_check",
           "value": "\"conditions\".\"instance_recovery\".\"id\" = 1"
+        },
+        "instance_recovery_origin_check": {
+          "name": "instance_recovery_origin_check",
+          "value": "\"origin\" IN ('setup', 'database')"
+        },
+        "instance_recovery_digest_check": {
+          "name": "instance_recovery_digest_check",
+          "value": "(\"conditions\".\"instance_recovery\".\"origin\" = 'setup') = (\"conditions\".\"instance_recovery\".\"export_digest\" IS NOT NULL)"
         },
         "instance_recovery_order_check": {
           "name": "instance_recovery_order_check",
@@ -7861,6 +7898,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "database_oid": {
+          "name": "database_oid",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "system_identifier": {
+          "name": "system_identifier",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

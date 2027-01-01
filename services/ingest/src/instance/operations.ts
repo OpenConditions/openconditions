@@ -1,4 +1,4 @@
-import type { SecretsKey } from "@openconditions/core/server";
+import { holdRestored, type SecretsKey } from "@openconditions/core/server";
 import type { DataUse, LocalFeed } from "@openconditions/ingest-framework";
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type { z } from "zod";
@@ -463,6 +463,11 @@ export class InstanceOperations {
   /** Restores one into an empty database, which is held from then on until it is resumed. */
   restoreSetup({ actor, reason, ...request }: RestoreRequest & Actor): Promise<RestoredSetup> {
     return restoreSetup(this.ctx, request, { actor, reason });
+  }
+
+  /** Holds an instance whose database was restored from a backup, and says what it waits for. */
+  hold(restored: { backup?: string; takenAt?: Date }): Promise<string | undefined> {
+    return holdRestored(this.ctx.sql, restored);
   }
 
   /** Keeps out records that were erased after the export, by their ids. */

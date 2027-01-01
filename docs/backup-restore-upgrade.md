@@ -179,6 +179,12 @@ diff openconditions.counts restored.counts
 
 ### 3. Reconcile the restored data while stopped
 
+**A restored instance is held.** A backup brings back feeds you denied, credentials you revoked and records you erased after it was taken. Until you [have it go on](#have-the-instance-go-on), the instance contacts no publisher and serves no reader, peer or map tile. OpenMapX holds it as part of its own restore. In any other case ingest notices that the database was restored into another one, or that it went back behind what its state directory remembers. After a physical restore without the old state directories it has no such sign. Hold the instance yourself before you start a service, with the time of the recovery point. With Compose, for example, use the following command.
+
+```bash
+docker compose run --rm --no-deps -T ingest node dist/instance.js setup hold --taken-at 2026-12-31T04:00:00Z
+```
+
 Use the release that wrote the backup. Point each service and one-off command at the restored database. Supply the original instance ID and secrets key to the services that need them. Verify the [sealed ID and key](identity.md) against your configuration. Never delete rows from `instance_identity` or `secrets_key_check` to get past a mismatch.
 
 #### Replay erasures and blocks
@@ -242,11 +248,11 @@ The [nightly build](archive.md#nightly-build) checks only erasures still in forc
 
 If a lease was copied, inspect `cruscotto-italia-client/lease/owner.json` in the state directory (or `lease/owner.json` under `PUN_COORDINATION_DIR` if set). Confirm that every process sharing the directory has stopped and no acquisition owns the lease. Check for a failed budget write and respect the latest provider cooldown. Repair any storage failure first. Only then remove the stale `lease` directory. Keep `budget.json`. If ownership or the cooldown is uncertain, leave those feeds stopped.
 
-For [JMA](jma-ingestion.md#if-updates-stop), restoring `conditions.jma_budget` can undo charges for bytes used or reserved since the snapshot. Before polling, account for every request from that public IP on the current UTC day, including reservations for failed transfers. Keep the same database and `OPENCONDITIONS_JMA_EGRESS_ID` across workers. If the restored totals might be low, **defer both `jp-jma-quakes` and `jp-jma-alerts` until the next UTC day**. Before you start ingest, pause both in a one-off container with `node dist/instance.js pause jp-jma-quakes jp-jma-alerts --reason "JMA budget after restore"`. Let them go on with `resume` the next day.
+Nobody knows what was asked of publishers after the backup. When the instance goes on, each quota therefore counts as spent until it renews. This includes the daily volume of [JMA](jma-ingestion.md#if-updates-stop), as long as `OPENCONDITIONS_JMA_EGRESS_ID` is the one you used before.
 
 #### Check the approved feeds
 
-The dump holds the approvals as they were. Ingest cannot know of a feed you stopped or denied since. Before the first start, run `node dist/instance.js status` in a one-off ingest container with the restored database, for example with `docker compose run --rm --no-deps ingest`. Compare the feeds with your own notes. [Deselect](feeds.md#change-or-stop-a-feed) each one you stopped since the snapshot and repeat each denial. If a publisher withdrew importers since, import its current bundle before you start polling.
+The dump holds the approvals as they were. Run `node dist/instance.js status` in a one-off ingest container with the restored database, for example with `docker compose run --rm --no-deps ingest`. It says from when the backup is. Compare the feeds with your own notes. [Deselect](feeds.md#change-or-stop-a-feed) each one you stopped since then and repeat each denial. Revoke credentials again that you had revoked or replaced, and enter the current ones. If a publisher withdrew importers since, import its current bundle.
 
 #### Reconcile missing raw files
 
@@ -277,7 +283,21 @@ Restore the latest trusted registry cache or [re-establish trust](federation-onb
 
 ### 4. Verify privately before reopening
 
-1. Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). Wait for `GET /status` to report healthy. Ingest runs migrations and refreshes the other roles' grants. Check the provider accounts with `instance credentials`. A provider may have replaced a refresh token since the backup. [Log in again](credentials.md#log-in-to-an-account) where needed.
+#### Have the instance go on
+
+Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It runs migrations and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and hold the instance as shown [above](#3-reconcile-the-restored-data-while-stopped).
+
+Check in `instance status` that every later denial, revocation, erasure and block is in and that no process of the earlier installation runs any more. Nothing else can check this, so the two options of the next command are your word for it.
+
+```bash
+instance setup resume --previous-stopped --restrictions-current --reason "checked against the log"
+```
+
+Polling starts a few minutes later. `instance setup status` shows which feeds were read since the restore.
+
+#### Check the services
+
+1. Check the provider accounts with `instance credentials`. A provider may have replaced a refresh token since the backup. [Log in again](credentials.md#log-in-to-an-account) where needed.
 2. Start the heavy-feeds process and contributions if used, still privately. Check a known record and a successful poll as in [the rehearsal](#rehearsing-a-restore). Check that erased content and reporter data have not returned. A read by ID may still serve a tombstone without the erased content.
 3. Before starting federation, [verify the four indexed files](archive.md#nightly-build) and all erasures in private. If rebuilding, wait for the job and check its logs for failed writes or erasure rewrites. To run without an archive, disable the job, confirm `conditions.archive_file` is empty and keep distribution off. Readers of the public outbox then have no snapshot for older changes.
 4. Once these checks pass, start federation if used. Verify the new journal epoch in the logs before allowing peer traffic. Restore the public routes and archive distribution only for verified data. Check that peers read your sources again as described in the [federation guide](federation-onboarding.md#restoring-or-moving-the-database).
@@ -286,7 +306,7 @@ Restore the latest trusted registry cache or [re-establish trust](federation-onb
 
 Use this when the database is lost and no backup of it can be restored, or when you want the same instance without its old data. Everything that feeds still publish comes back by itself. Past readings, archives, crowd reports and peers' event history do not.
 
-Take the steps in this order. Until you resume the instance, it contacts no publisher, answers no reader or peer and takes no report.
+Take the steps in this order. Until you resume the instance, it contacts no publisher, answers no reader or peer and takes no report. Every step is done on the host. The [administration API](administration-api.md) and OpenMapX's administration page show how far you are, but offer none of it, because the recovery key must never reach a browser and the services may not run yet.
 
 1. **Stop the earlier installation for good**, including automatic restarts and replicas elsewhere. Two installations of one instance would spend the same provider quotas and answer peers with two histories. A peer that has seen the restored one refuses the other.
 2. **Prepare an empty database and empty volumes.** Follow [database preparation](database-migrations.md#preparing-a-standalone-database) and leave ingest stopped. With Compose, [use a separate project](compose.md#restoring-to-a-separate-project) so that nothing of the old one is reused. Give the services the original instance ID and secrets key.
@@ -358,7 +378,7 @@ Follow the restore through private verification. Skip live provider logins and t
 
 1. Check that the restore exits with 0 and the row counts match.
 2. On this copy only, try starting ingest with a different instance ID and then with a different secrets key. Expect `InstanceIdMismatchError` and a wrong-key error respectively. Neither attempt should open the HTTP listener.
-3. Start ingest with the original ID and key and check `GET /status`. Repeat the health check for contributions after starting it.
+3. Start ingest with the original ID and key. Check that `GET /status` says `"recovery": "held"` and that `GET /situations` gets HTTP 503, then [have the instance go on](#have-the-instance-go-on). Repeat the health check for contributions after starting it.
 4. Read a known record with `GET /situations/<id>` or `GET /features/<id>`. Compare its content with the source. Check an erased ID too if available.
 5. Confirm that the fixture feed's next poll succeeds. Check that `last_network_success_at` in `conditions.source_status` for that source is newer than the start of the rehearsal.
 

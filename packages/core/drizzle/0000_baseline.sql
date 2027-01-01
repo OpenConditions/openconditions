@@ -128,6 +128,7 @@ CREATE TABLE "conditions"."instance_decision" (
 	"base_revision" bigint NOT NULL,
 	"revision" bigint,
 	"preview" text,
+	"request" text,
 	"outcome" text NOT NULL,
 	"review" jsonb NOT NULL,
 	"result" jsonb NOT NULL,
@@ -136,13 +137,16 @@ CREATE TABLE "conditions"."instance_decision" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."instance_recovery" (
 	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
-	"export_digest" text NOT NULL,
+	"origin" text DEFAULT 'setup' NOT NULL,
+	"export_digest" text,
 	"exported_at" timestamp with time zone NOT NULL,
 	"exported_revision" bigint NOT NULL,
 	"restored_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"resumed_at" timestamp with time zone,
 	"report" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	CONSTRAINT "instance_recovery_id_check" CHECK ("conditions"."instance_recovery"."id" = 1),
+	CONSTRAINT "instance_recovery_origin_check" CHECK ("origin" IN ('setup', 'database')),
+	CONSTRAINT "instance_recovery_digest_check" CHECK (("conditions"."instance_recovery"."origin" = 'setup') = ("conditions"."instance_recovery"."export_digest" IS NOT NULL)),
 	CONSTRAINT "instance_recovery_order_check" CHECK ("conditions"."instance_recovery"."resumed_at" >= "conditions"."instance_recovery"."restored_at")
 );
 --> statement-breakpoint
@@ -1016,6 +1020,8 @@ CREATE TABLE "conditions"."instance_identity" (
 	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
 	"instance_id" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"database_oid" bigint,
+	"system_identifier" bigint,
 	CONSTRAINT "instance_identity_id_check" CHECK ("conditions"."instance_identity"."id" = 1),
 	CONSTRAINT "instance_identity_instance_id_check" CHECK (length("instance_id") <= 253 AND "instance_id" ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$')
 );
@@ -1500,6 +1506,7 @@ CREATE INDEX "record_binding_status_idx" ON "conditions"."record_binding" USING 
 CREATE INDEX "record_segment_segment_id_idx" ON "conditions"."record_segment" USING btree ("segment_id");--> statement-breakpoint
 CREATE INDEX "instance_decision_at_idx" ON "conditions"."instance_decision" USING btree ("at");--> statement-breakpoint
 CREATE UNIQUE INDEX "instance_decision_committed_key" ON "conditions"."instance_decision" USING btree ("preview") WHERE "conditions"."instance_decision"."outcome" = 'committed';--> statement-breakpoint
+CREATE UNIQUE INDEX "instance_decision_request_key" ON "conditions"."instance_decision" USING btree ("request") WHERE "conditions"."instance_decision"."request" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "report_evidence_record_class_record_id_occurred_at_idx" ON "conditions"."report_evidence" USING btree ("record_class","record_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "report_evidence_actor_key_id_occurred_at_idx" ON "conditions"."report_evidence" USING btree ("actor_key_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "report_evidence_merged_idx" ON "conditions"."report_evidence" USING btree (("details" ->> 'merged')) WHERE "conditions"."report_evidence"."details" ? 'merged';--> statement-breakpoint

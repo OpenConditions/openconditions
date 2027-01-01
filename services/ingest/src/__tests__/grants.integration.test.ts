@@ -25,9 +25,13 @@ import { speedsOfNow } from "./helpers/speeds-of-now.js";
 const TILE_GRANTS = [
   "function flow_osm_credit() EXECUTE",
   "function flow_public_licenses(licenses text[]) EXECUTE",
+  "function instance_is_held() EXECUTE",
   "function segment_flow(z integer, x integer, y integer, query_params json) EXECUTE",
   "function segment_speeds_current() EXECUTE",
+  "function this_database(OUT oid bigint, OUT cluster bigint) EXECUTE",
   "schema conditions USAGE",
+  "table instance_identity SELECT",
+  "table instance_recovery SELECT",
   "table public_license_policy SELECT",
   "table road_segment SELECT",
   "table segment_speed SELECT",

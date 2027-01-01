@@ -50,7 +50,9 @@ export type DecisionOutcome = (typeof DECISION_OUTCOMES)[number];
  * Every decision about the instance's configuration, in order: who took it,
  * why, against which revision, what was reviewed and what came of it. `preview`
  * identifies what was decided on; a request made again finds its decision by
- * it and repeats nothing. It holds no credential.
+ * it and repeats nothing. `request` is the name whoever asked gave their
+ * attempt, by which they find what became of it when its answer was lost. It
+ * holds no credential.
  */
 export const instanceDecision = conditionsSchema.table(
   "instance_decision",
@@ -64,6 +66,7 @@ export const instanceDecision = conditionsSchema.table(
     /** The revision it is in force from; null for one that changed nothing. */
     revision: bigint("revision", { mode: "number" }),
     preview: text("preview"),
+    request: text("request"),
     outcome: text("outcome").notNull(),
     review: jsonb("review").notNull(),
     result: jsonb("result").notNull(),
@@ -73,23 +76,29 @@ export const instanceDecision = conditionsSchema.table(
     uniqueIndex("instance_decision_committed_key")
       .on(t.preview)
       .where(sql`${t.outcome} = 'committed'`),
+    uniqueIndex("instance_decision_request_key").on(t.request).where(sql`${t.request} IS NOT NULL`),
     check("instance_decision_outcome_check", sql.raw(enumCheckSql("outcome", DECISION_OUTCOMES))),
   ],
 );
 
+/** What an installation was restored from: an export of its setup alone, or a backup of its database. */
+export const RECOVERY_ORIGINS = ["setup", "database"] as const;
+export type RecoveryOrigin = (typeof RECOVERY_ORIGINS)[number];
+
 /**
- * One row, for an installation that was restored from a setup export, and none
- * for any other. Until `resumed_at` it is held: nothing is asked of a publisher,
- * nothing served and no peer answered, so that whatever was denied, revoked or
- * erased since the export is applied first. Afterwards it says since when the data is
+ * One row, for an installation that was restored, and none for any other.
+ * Until `resumed_at` it is held: nothing is asked of a publisher, nothing served
+ * and no peer answered, so that whatever was denied, revoked or erased since what
+ * it was restored from is applied first. Afterwards it says since when the data is
  * being collected anew, which tells an empty source from one not read yet.
  */
 export const instanceRecovery = conditionsSchema.table(
   "instance_recovery",
   {
     id: smallint("id").primaryKey().default(1),
-    /** The SHA-256 of the export's file. */
-    exportDigest: text("export_digest").notNull(),
+    origin: text("origin").notNull().default("setup"),
+    /** The SHA-256 of the export's file; null for a backup of the database. */
+    exportDigest: text("export_digest"),
     exportedAt: tstz("exported_at").notNull(),
     exportedRevision: bigint("exported_revision", { mode: "number" }).notNull(),
     restoredAt: tstz("restored_at").notNull().defaultNow(),
@@ -99,6 +108,11 @@ export const instanceRecovery = conditionsSchema.table(
   },
   (t) => [
     check("instance_recovery_id_check", sql`${t.id} = 1`),
+    check("instance_recovery_origin_check", sql.raw(enumCheckSql("origin", RECOVERY_ORIGINS))),
+    check(
+      "instance_recovery_digest_check",
+      sql`(${t.origin} = 'setup') = (${t.exportDigest} IS NOT NULL)`,
+    ),
     check("instance_recovery_order_check", sql`${t.resumedAt} >= ${t.restoredAt}`),
   ],
 );

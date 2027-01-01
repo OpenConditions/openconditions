@@ -17,6 +17,8 @@ export {
   instanceDecision,
   instanceRecovery,
   localFeed,
+  RECOVERY_ORIGINS,
+  type RecoveryOrigin,
   releasePreflight,
   releasePreflightAnswer,
 } from "./configuration-schema.js";

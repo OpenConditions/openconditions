@@ -311,13 +311,98 @@ RETURNS text[] LANGUAGE sql STABLE PARALLEL SAFE AS $$
   LEFT JOIN conditions.contributor_receipt r ON r.id=ids.receipt_id AND r.version=receipt_version;
 $$;
 --> statement-breakpoint
--- Whether the speeds of the road segments are of now. A refresh that stopped
--- leaves its rows as they were, so what it wrote counts only as long as the
--- readings it was made of: a quarter of an hour.
+-- Which database this is: its OID, and the identifier of the cluster where
+-- this role may read it.
+CREATE FUNCTION "conditions".this_database(OUT oid bigint, OUT cluster bigint)
+LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  SELECT d.oid::bigint INTO this_database.oid FROM pg_database d WHERE d.datname = current_database();
+  IF has_function_privilege('pg_control_system()', 'EXECUTE') THEN
+    SELECT s.system_identifier INTO this_database.cluster FROM pg_control_system() s;
+  END IF;
+END;
+$$;
+--> statement-breakpoint
+-- The instance is sealed into the database it is written in. A restore brings the
+-- row back before this trigger, and with it the name of the database it came from.
+CREATE FUNCTION "conditions".instance_identity_place() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  SELECT d.oid, d.cluster INTO NEW.database_oid, NEW.system_identifier
+    FROM conditions.this_database() d;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER instance_identity_place BEFORE INSERT ON "conditions"."instance_identity"
+  FOR EACH ROW EXECUTE FUNCTION "conditions".instance_identity_place();
+--> statement-breakpoint
+-- Whether the instance was restored and its operator did not have it go on yet:
+-- nobody may ask, serve or answer for it. So it is by itself in any database
+-- but the one it was sealed in, as long as nobody noted the restore.
+CREATE FUNCTION "conditions".instance_is_held() RETURNS boolean
+LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  RETURN EXISTS (SELECT FROM conditions.instance_recovery WHERE resumed_at IS NULL)
+    OR EXISTS (SELECT FROM conditions.instance_identity i, conditions.this_database() here
+                WHERE i.database_oid <> here.oid OR i.system_identifier <> here.cluster);
+END;
+$$;
+--> statement-breakpoint
+-- What a host calls in a database it restored from a backup, as its owner and
+-- before any service connects: the instance is held from then on, and what it had
+-- under way is over. OpenMapX calls a function of this name and these arguments
+-- in every schema that has one; its answer is for the operator. `taken_at` is when the
+-- backup was taken; unknown, the last sign of the services in it counts. An
+-- instance that is held already stays so since the earlier of the two.
+CREATE FUNCTION "conditions".after_restore(backup text, taken_at timestamptz) RETURNS text
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  base bigint;
+  since timestamptz;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('openconditions'), hashtext('restore'));
+  IF NOT EXISTS (SELECT FROM conditions.instance_identity) THEN RETURN NULL; END IF;
+  IF NOT EXISTS (SELECT FROM conditions.instance_recovery WHERE resumed_at IS NULL) THEN
+    INSERT INTO conditions.instance_state AS s (id, revision) VALUES (1, 0)
+      ON CONFLICT (id) DO UPDATE SET updated_at = now() RETURNING s.revision INTO base;
+    since := LEAST(now(), COALESCE(taken_at,
+      (SELECT max(COALESCE(released_at, expires_at - interval '1 minute'))
+         FROM conditions.ingest_role_lease),
+      (SELECT max(at) FROM conditions.instance_decision), now()));
+    DELETE FROM conditions.instance_recovery;
+    INSERT INTO conditions.instance_recovery (origin, exported_at, exported_revision, report)
+    VALUES ('database', since, base, jsonb_strip_nulls(jsonb_build_object('backup', backup)));
+    UPDATE conditions.source_approval SET generation = generation + 1, updated_at = now(),
+      blocked = CASE WHEN blocked = 'unused' THEN blocked ELSE 'recovering' END
+     WHERE review IS NOT NULL;
+    UPDATE conditions.instance_state SET revision = base + 1, restricted_revision = base + 1,
+      updated_at = now();
+    INSERT INTO conditions.instance_decision
+      (actor, reason, action, base_revision, revision, outcome, review, result)
+    VALUES ('host:restore', 'the database was restored from a backup', 'restore', base, base + 1,
+            'committed', jsonb_strip_nulls(jsonb_build_object('origin', 'database',
+              'backup', backup, 'takenAt', conditions.iso_instant(since))), '{}');
+  END IF;
+  SELECT exported_at INTO since FROM conditions.instance_recovery;
+  RETURN format('OpenConditions is held: it contacts no publisher and serves nothing. Repeat what '
+    'was denied, revoked, erased or blocked since %s, then run in its ingest container: '
+    'node dist/instance.js setup resume --previous-stopped --restrictions-current --reason "<why>"',
+    conditions.iso_instant(since));
+END;
+$$;
+--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "conditions".after_restore(text, timestamptz) FROM PUBLIC;
+--> statement-breakpoint
+-- Whether the speeds of the road segments are of now, and may be shown. A
+-- refresh that stopped leaves its rows as they were, so what it wrote counts
+-- only as long as the readings it was made of: a quarter of an hour. Whoever
+-- reads them here asks no service, so a held instance shows none by this.
 CREATE FUNCTION conditions.segment_speeds_current()
 RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT EXISTS (SELECT 1 FROM conditions.segment_speed_publication
-                  WHERE published_at > now() - interval '15 minutes');
+                  WHERE published_at > now() - interval '15 minutes')
+     AND NOT conditions.instance_is_held();
 $$;
 --> statement-breakpoint
 -- The traffic-flow vector tile OpenMapX serves through Martin; its signature
@@ -556,9 +641,11 @@ BEGIN
     GRANT USAGE ON SCHEMA "conditions" TO openmapx_tiles_owner;
     GRANT SELECT ON "conditions"."road_segment", "conditions"."segment_speed",
       "conditions"."segment_speed_publication", "conditions"."source",
-      "conditions"."public_license_policy" TO openmapx_tiles_owner;
+      "conditions"."public_license_policy", "conditions"."instance_identity",
+      "conditions"."instance_recovery" TO openmapx_tiles_owner;
     GRANT EXECUTE ON FUNCTION "conditions".segment_flow(integer, integer, integer, json),
-      "conditions".segment_speeds_current(), "conditions".flow_public_licenses(text[]),
+      "conditions".segment_speeds_current(), "conditions".instance_is_held(),
+      "conditions".this_database(), "conditions".flow_public_licenses(text[]),
       "conditions".flow_osm_credit()
       TO openmapx_tiles_owner;
   END IF;

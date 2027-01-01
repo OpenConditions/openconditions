@@ -913,6 +913,9 @@ export const secretsKeyCheck = conditionsSchema.table(
  * One row: the instance id, which the first ingest process to start writes
  * once. Every record id this instance originates, and every crowd signature
  * over one, carries it, so every service refuses to start with another id.
+ * `database_oid` and `system_identifier` name the database it was written in, as
+ * a trigger fills them in: in another one it came from a backup, and
+ * `conditions.instance_is_held()` says so until its operator has it go on.
  */
 export const instanceIdentity = conditionsSchema.table(
   "instance_identity",
@@ -920,6 +923,8 @@ export const instanceIdentity = conditionsSchema.table(
     id: smallint("id").primaryKey().default(1),
     instanceId: text("instance_id").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    databaseOid: bigint("database_oid", { mode: "number" }),
+    systemIdentifier: bigint("system_identifier", { mode: "bigint" }),
   },
   (t) => [
     check("instance_identity_id_check", sql`${t.id} = 1`),

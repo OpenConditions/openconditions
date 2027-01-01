@@ -12,6 +12,7 @@ import type {
   ReleasePreview,
 } from "../instance/preview.js";
 import type { InstanceStatus } from "../instance/status.js";
+import type { SetupNeeds } from "../setup/restore.js";
 import { capacityLines } from "./capacity-text.js";
 
 /** What the instance commands say to a terminal. */
@@ -274,6 +275,29 @@ export const feedDetailLines = (feed: FeedDetail): string[] => [
   ...(feed.held ? heldLines(feed.held, feed.kept) : []),
 ];
 
+const ORIGINS: Record<NonNullable<InstanceStatus["recovery"]>["origin"], string> = {
+  setup: "an export",
+  database: "a backup",
+};
+const HOLDS: Record<NonNullable<InstanceStatus["recovery"]>["holds"][number], string> = {
+  release: "a release this service can run: import and apply one",
+  restrictions_current: "your word that later denials, revocations, erasures and blocks are in",
+  previous_stopped: "your word that nothing of the earlier installation runs any more",
+};
+
+/** What a restored instance has to be given again, since nothing it was restored from holds it. */
+export const needLines = (needs: SetupNeeds | undefined): string[] =>
+  needs === undefined
+    ? []
+    : [
+        ...needs.logins.map((account) => `  log in again: ${account}`),
+        ...needs.credentials.map((name) => `  the deployment provisioned ${name}: give it again`),
+        ...needs.settings.map(({ name, was }) => `  the deployment had ${name}=${was}`),
+        ...(needs.peers.length > 0
+          ? [`  give the federation service its peers again: ${needs.peers.join(", ")}`]
+          : []),
+      ];
+
 /** The last setup export, and how far a restored instance is. */
 export const recoveryLines = ({
   setup,
@@ -287,7 +311,9 @@ export const recoveryLines = ({
   ),
   ...(recovery
     ? [
-        `Restored ${recovery.restoredAt} from an export of ${recovery.exportedAt}: ${recovery.state}`,
+        `Restored ${recovery.restoredAt} from ${ORIGINS[recovery.origin]} of ${recovery.exportedAt}: ${recovery.state}`,
+        ...recovery.holds.flatMap((hold) => line("waits for", HOLDS[hold])),
+        ...needLines(recovery.needs),
         ...recovery.products.flatMap(({ product, state, rebuilding, waiting }) => [
           `  ${product}: ${state}${rebuilding.length > 0 ? ` (${rebuilding.join(", ")})` : ""}`,
           ...waiting.map(({ id, why }) => `    ${id}: ${why}`),

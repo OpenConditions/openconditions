@@ -18,7 +18,6 @@ let lost: LiveService;
 let live: LiveService;
 beforeEach(async () => {
   lost = await liveService();
-  live = await liveService({ succeeds: lost });
 }, 60_000);
 afterEach(async () => {
   await live?.close();
@@ -36,7 +35,46 @@ const stations = async ({ db }: LiveService) =>
     ],
   );
 
+it("is held on a database somebody restored from a backup, which knows nothing of a later denial", async () => {
+  const first = lost.launch("primary");
+  await first.ready();
+  await lost.offer(await keyedFuel(lost));
+  expect((await lost.change("--release", "staged", "--approve", FUEL)).code).toBe(0);
+  expect((await enterKey(lost, KEY)).code).toBe(0);
+  await expect.poll(() => stations(lost), within(25_000)).toBeGreaterThan(0);
+  first.child.kill("SIGKILL");
+  await first.exited;
+  // The backup, and what was decided after it.
+  live = await liveService({ succeeds: lost, restored: true });
+  expect((await lost.instance("deny", FUEL, ...WHY)).code).toBe(0);
+  const asked = lost.provider.asked.length;
+
+  await live.lapse("primary");
+  const held = live.launch("primary");
+  await held.ready();
+  expect(held.log()).toContain("the database went back in time");
+  expect(await (await held.get("/status")).json()).toMatchObject({ recovery: "held" });
+  const refused = await held.get("/feeds/status");
+  expect(refused.status).toBe(503);
+  await aWhile();
+  expect(live.provider.asked).toHaveLength(asked);
+  expect(await recovery()).toMatchObject({ state: "held", origin: "database" });
+
+  expect((await live.instance("deny", FUEL, ...WHY)).code).toBe(0);
+  const confirmed = ["--previous-stopped", "--restrictions-current", ...WHY];
+  expect(await live.instance("setup", "resume", ...confirmed)).toMatchObject({ code: 0 });
+  const served = async () => {
+    const answer = await held.get("/feeds/status");
+    await answer.arrayBuffer();
+    return answer.status;
+  };
+  await expect.poll(served, within(15_000)).toBe(200);
+  await aWhile();
+  expect(live.provider.asked).toHaveLength(asked);
+}, 120_000);
+
 it("comes back held, learns of a denial the export is older than, and reads its feeds anew", async () => {
+  live = await liveService({ succeeds: lost });
   const bundle = await keyedFuel(lost);
   const first = lost.launch("primary");
   await first.ready();

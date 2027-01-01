@@ -46,7 +46,7 @@ async function open(recoveryKey: SecretsKey, file: Uint8Array): Promise<OpenedSe
 }
 
 /** What a restored instance has to be given again, since no export can carry it. */
-interface SetupNeeds {
+export interface SetupNeeds {
   /** Accounts to log in to. */
   logins: string[];
   /** Credentials the lost deployment provisioned, by name, that this one does not. */
@@ -93,6 +93,23 @@ function needsOf({ references, sections }: SetupContents, env: NodeJS.ProcessEnv
     peers: peers.flatMap(({ instanceId }) => instanceId ?? []),
     issuerKeys: references.issuerKeys.length,
   };
+}
+
+/** What of it the restored instance has not been given yet; undefined once nothing is left. */
+export function stillNeeded(
+  needs: SetupNeeds,
+  env: NodeJS.ProcessEnv,
+  loggedIn: (account: string) => boolean,
+): SetupNeeds | undefined {
+  const settings = rememberedSettings(env);
+  const open: SetupNeeds = {
+    ...needs,
+    logins: needs.logins.filter((account) => !loggedIn(account)),
+    credentials: needs.credentials.filter((name) => !provisioned(name, env)),
+    settings: needs.settings.filter(({ name, was }) => settings[name] !== was),
+  };
+  const { issuerKeys: _, ...lists } = open;
+  return Object.values(lists).some((list) => list.length > 0) ? open : undefined;
 }
 
 /** Opens the check value of the export with the key of this deployment. */
