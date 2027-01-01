@@ -68,6 +68,8 @@ The signing job checks that digest again, signs and cannot write to the reposito
 
 Ship a service image from the same commit if the release needs a newer service. A server with an older one refuses it with an explanation.
 
+Raise `sequence` also before a product release if importers or feeds changed since the last published number. A server that installed the published release keeps it when an image brings other contents under the same number.
+
 ## Renew the signatures
 
 The scheduled run signs the timestamp again twice a month. If it fails, servers keep polling, but after 60 days `instance check` refuses the expired bundle. Run the workflow with `refresh` after fixing the cause. The list of releases itself is valid for 400 days and is signed again by every publication or withdrawal.

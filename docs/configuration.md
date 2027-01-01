@@ -63,9 +63,10 @@ Write a file with the domain, the region and the feed as [a catalogue file](addi
 }
 ```
 
-Put the file where ingest can read it, for example with `docker compose cp feed.jsonc ingest:/tmp/feed.jsonc`. Then preview the definition together with its approval and apply it.
+Copy the file to where ingest can read it. Then preview the definition together with its approval and apply it. With Compose, for example, run
 
 ```bash
+docker compose exec -T ingest sh -c 'cat > /tmp/feed.jsonc' < feed.jsonc
 instance preview --define /tmp/feed.jsonc --approve fi-example-events
 ```
 

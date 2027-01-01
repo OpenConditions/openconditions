@@ -74,9 +74,10 @@ If the instance holds back a use of records it already has, for instance after a
 
 ### Keep the selection in a file
 
-`instance export` prints the whole configuration as JSON without credentials. Keep it with your other settings or prepare one by hand. To make an instance what a file says, preview and apply it with `--file`. The file must be readable inside the container, for example after `docker compose cp configuration.json ingest:/tmp/configuration.json`.
+`instance export` prints the whole configuration as JSON without credentials. Keep it with your other settings or prepare one by hand. To make an instance what a file says, preview and apply it with `--file`. Copy the file into the container first. With Compose, for example, run
 
 ```bash
+docker compose exec -T ingest sh -c 'cat > /tmp/configuration.json' < configuration.json
 instance preview --file /tmp/configuration.json
 ```
 

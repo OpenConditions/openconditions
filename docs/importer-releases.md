@@ -25,10 +25,10 @@ With internet access, ask for the newest one.
 instance check
 ```
 
-For a server without internet access, download `openconditions-importers-<number>.bundle` from the [release page](https://github.com/OpenConditions/openconditions/releases) on another machine. Releases of importers are tagged `importers-<number>`. Carry the file over, make it readable inside the ingest container and import it.
+For a server without internet access, download `openconditions-importers-<number>.bundle` from the [release page](https://github.com/OpenConditions/openconditions/releases) on another machine. Releases of importers are tagged `importers-<number>`. Carry the file over, copy it into the ingest container and import it.
 
 ```bash
-docker compose cp openconditions-importers-12.bundle ingest:/tmp/importers.bundle
+docker compose exec -T ingest sh -c 'cat > /tmp/importers.bundle' < openconditions-importers-12.bundle
 instance import /tmp/importers.bundle
 ```
 
@@ -40,7 +40,7 @@ Both commands check the publisher's signatures, the age of the information and e
 instance preview --release staged
 ```
 
-The preview names the importers that would change, the feeds that would be read another way, feeds that would stop and wait for your review and everything that prevents the change. If the release brings code your image does not carry, it lists each new importer with its digest. This code then runs on your server with the access of the ingest service. Accept it only if you trust the publisher the preview names.
+The preview names the importers that would change, the feeds that would be read another way, feeds that would stop and wait for your review and everything that prevents the change. If the release brings code your image does not carry, it lists each new importer with its digest. Ingest runs each importer as a separate process without credentials, network access or other files. These limits contain mistakes. They are no protection against a hostile publisher, and an importer decides which records your instance shows. Accept the code only if you trust the publisher the preview names.
 
 Run the `instance apply` command it prints with your reason. Each running ingest process first tries the new importers. If one of them cannot run them, nothing is installed. Otherwise every process takes up the release within seconds. Polls that are not affected carry on, and a changed feed keeps its stored state.
 
