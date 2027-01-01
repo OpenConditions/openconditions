@@ -25,7 +25,7 @@ import type postgres from "postgres";
 import type { WorkAuthority } from "../authority/lease.js";
 import type { Refusal, WorkPermit } from "../authority/permit.js";
 import type { Work } from "../authority/work.js";
-import { NoRoom } from "../capacity/guard.js";
+import { NoRoom, type StorageGuard } from "../capacity/guard.js";
 import type { CredentialSource } from "../credentials/source.js";
 import { slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
@@ -85,7 +85,7 @@ export interface RunResult {
    * Set when there was no room for what the poll fetched, `bytes` of it if its size was
    * the reason: none of it is kept, and it is fetched again once there is.
    */
-  held?: { bytes: number };
+  held?: { bytes: number; qualification?: true };
   outcome?: SourcePollOutcome;
   activeEvents?: number;
   inserted?: number;
@@ -174,6 +174,7 @@ export interface RunDeps {
   importers?: ImporterRunner;
   /** Throws where the instance has no room for what a decode will write; absent, there always is. */
   room?: WorkTurnOptions["room"];
+  storage?: StorageGuard;
 }
 
 /**

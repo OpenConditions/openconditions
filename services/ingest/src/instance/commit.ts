@@ -209,6 +209,7 @@ export async function commitPrepared(
   record: CommitRecord,
   opened?: Decision,
   owners?: CheckedOwners,
+  recheck?: (tx: postgres.TransactionSql) => Promise<void>,
 ): Promise<Decision | undefined> {
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
@@ -217,6 +218,7 @@ export async function commitPrepared(
   return knownCommit(ctx.sql, async (tx) => {
     await holdBasis(tx, basis, owners);
     await assertStillDecided(tx, basis, prepared);
+    await recheck?.(tx);
     const { release } = target;
     const replaced = before.release !== release.digest;
     if (replaced || basis.held.every(({ digest }) => digest !== release.digest)) {

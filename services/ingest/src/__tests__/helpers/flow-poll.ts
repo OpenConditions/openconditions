@@ -7,6 +7,7 @@ import { emptyParseOutput, recordSkipped } from "@openconditions/ingest-framewor
 import { observationId } from "@openconditions/model";
 import { roadsDomain } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
+import type { StorageGuard } from "../../capacity/guard.js";
 import { createRoleState } from "../../pipeline/run.js";
 import type { RawArchive } from "../../raw/archive.js";
 import { runSource } from "./authority.js";
@@ -34,10 +35,10 @@ const mean = (lanes: Lane[]) => {
 };
 
 /** What a reader makes of a document of sites: the station's values weighted over its lanes. */
-function parsed(sites: readonly Site[], fetchedAt: string) {
+function parsed(sites: readonly Site[], fetchedAt: string, missingGeometry: boolean) {
   const out = emptyParseOutput();
   // A lane without a place is left unread, whatever is kept of the rest.
-  recordSkipped(FLOW, "no_geometry");
+  if (missingGeometry) recordSkipped(FLOW, "no_geometry");
   for (const site of sites) {
     const featureId = `oc:feature:${FLOW}:${site.id}`;
     const point = site.line.length === 1;
@@ -130,7 +131,13 @@ export const flowFeed = (outputs?: readonly string[]) =>
   });
 
 /** One process polling the feed; each poll answers with the sites it is given. */
-export function flowPoller(sql: postgres.Sql, outputs?: readonly string[], raw?: RawArchive) {
+export function flowPoller(
+  sql: postgres.Sql,
+  outputs?: readonly string[],
+  raw?: RawArchive,
+  options: { storage?: StorageGuard; missingGeometry?: boolean } = {},
+) {
+  const { storage, missingGeometry = true } = options;
   const roles = createRoleState();
   const domain = {
     ...roadsDomain,
@@ -140,7 +147,11 @@ export function flowPoller(sql: postgres.Sql, outputs?: readonly string[], raw?:
         products: ["flow"],
         roles: {},
         parse: (_feed, payloads, ctx) =>
-          parsed(JSON.parse(String(payloads["main"]?.[0])) as Site[], ctx.fetchedAt),
+          parsed(
+            JSON.parse(String(payloads["main"]?.[0])) as Site[],
+            ctx.fetchedAt,
+            missingGeometry,
+          ),
       },
     },
   } satisfies StubDomain;
@@ -149,6 +160,7 @@ export function flowPoller(sql: postgres.Sql, outputs?: readonly string[], raw?:
     runSource(flowFeed(kept), {
       sql,
       roles,
+      ...(storage ? { storage } : {}),
       importers,
       ...(raw ? { raw } : {}),
       fetch: (async () =>

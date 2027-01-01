@@ -17,6 +17,9 @@ import { assertPermitted } from "../acquisition/permit.js";
 import type { WorkAuthority } from "../authority/lease.js";
 import { admitWorkIn, NOTHING_PUBLISHED, type WorkPermit } from "../authority/permit.js";
 import { admit, carryOut, type Work } from "../authority/work.js";
+import { NoRoom, type StorageGuard } from "../capacity/guard.js";
+import type { Allocation } from "../capacity/reservations.js";
+import { MIB, workingSet } from "../capacity/sizing.js";
 import type { CredentialSource } from "../credentials/source.js";
 import { domainOf, slotOf } from "../domains.js";
 import { feedErrorMessage } from "../feed-error.js";
@@ -63,6 +66,7 @@ export interface FetchCellDeps {
   databaseTurns?: Gate;
   /** Why no cell may be fetched now, for want of room; absent, one always may. */
   held?: () => string | undefined;
+  storage?: StorageGuard;
 }
 
 /**
@@ -227,11 +231,31 @@ async function fetchInTurn(
     everySource.run(signal, async () => {
       // Nothing is claimed of a quota, or asked of a publisher, for an answer nothing could decode.
       if (!(await hasReader(feed, deps.importers ?? sharedImporters()))) return "unavailable";
-      const now = deps.now();
-      const claimed = await claims.run(signal, () => claimCell(feed, cell, deps.authority, now));
-      if (claimed === undefined) return undefined;
-      if (!("permit" in claimed)) return claimed.outcome;
-      return fetchAndWrite(sql, feed, cell, deps, now, claimed.permit, budget, flight);
+      let claim: Allocation | undefined;
+      try {
+        const input = feed.acquisitionLimits?.bytes ?? MIB * requestsPerCell(feed);
+        claim = await deps.storage?.admit("demand", "database", workingSet(input).total);
+        const now = deps.now();
+        const claimed = await claims.run(signal, () => claimCell(feed, cell, deps.authority, now));
+        if (claimed === undefined) return undefined;
+        if (!("permit" in claimed)) return claimed.outcome;
+        return await fetchAndWrite(
+          sql,
+          feed,
+          cell,
+          deps,
+          now,
+          claimed.permit,
+          budget,
+          flight,
+          claim,
+        );
+      } catch (error) {
+        if (error instanceof NoRoom) return "unavailable";
+        throw error;
+      } finally {
+        await claim?.release();
+      }
     }),
   );
   return outcome ?? "busy";
@@ -354,6 +378,7 @@ async function fetchAndWrite(
   permit: WorkPermit,
   budget: SearchBudget,
   flight: Flight,
+  claim?: Allocation,
 ): Promise<CellOutcome> {
   const start = Date.now();
   /** What its requests go by, once its fetch was admitted; every message is cleared of it. */
@@ -377,9 +402,22 @@ async function fetchAndWrite(
         // Read under the permit, so a revocation is seen here or ends the fetch at its next request.
         credentials = (await deps.credentialSource?.of(feed)) ?? NO_CREDENTIALS;
         const egress = { gate, signal: work.signal, permit, credentials };
-        const turn = new WorkTurn(name, { group: turnGroup(feed) });
+        const turn = new WorkTurn(name, {
+          group: turnGroup(feed),
+          room: async ({ bytes }) => claim?.resize(workingSet(bytes).total),
+        });
         try {
-          const write = await readCell(feed, cell, deps, now, egress, payloadHashes, start, turn);
+          const write = await readCell(
+            feed,
+            cell,
+            deps,
+            now,
+            egress,
+            payloadHashes,
+            start,
+            turn,
+            claim,
+          );
           return await write(work);
         } finally {
           turn.end();
@@ -425,6 +463,7 @@ async function readCell(
   payloadHashes: string[],
   start: number,
   turn: WorkTurn,
+  claim?: Allocation,
 ): Promise<(work: Work) => Promise<CellAnswer>> {
   const at = now.toISOString();
   const { permit, credentials } = egress;
@@ -493,6 +532,7 @@ async function readCell(
   return async (work) => {
     let answer: CellAnswer = "complete";
     await work.close(async (tx) => {
+      await claim?.hold(tx);
       const publication = await openSourcePublication(tx, [feed.id]);
       const summary = await writeSnapshotIn(publication, feed.id, output, {
         registry: deps.registry,

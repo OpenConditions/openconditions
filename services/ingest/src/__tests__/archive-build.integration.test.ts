@@ -76,6 +76,16 @@ const shareAlike = {
 };
 
 describe("nightly static archive", () => {
+  it("discards its temporary files if it loses the reservation while writing", async () => {
+    const outputDir = await archiveDirectory();
+    await writeSituations(sql, "de-autobahn-events", [situationDraft("open")]);
+    const progress = vi.fn(async (bytes: number) => {
+      if (bytes > 0) throw new Error("storage full");
+    });
+    expect(await buildDailyArchive(sql, { outputDir, progress })).toBeNull();
+    expect(progress).toHaveBeenCalled();
+    expect((await readdir(outputDir)).filter((file) => file.includes("parquet"))).toEqual([]);
+  });
   it("writes one GeoParquet file per record class of the published view, and names each latest", async () => {
     await writeSituations(sql, "de-autobahn-events", [
       situationDraft("open"),

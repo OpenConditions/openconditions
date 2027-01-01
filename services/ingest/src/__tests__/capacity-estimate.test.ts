@@ -6,6 +6,7 @@ import {
   feedCost,
   overCapacity,
   totalOf,
+  uncertainCosts,
 } from "../capacity/estimate.js";
 import type { FeedMeasured, InstanceMeasured } from "../capacity/measured.js";
 import { laneLayout } from "../importers/lanes.js";
@@ -56,15 +57,15 @@ describe("what a feed takes to run", () => {
     expect(cost.downloadPerDay).toMatchObject({ expected: 1.44e6, basis: "measured" });
     expect(cost.databaseWritesPerDay).toMatchObject({ low: 7000 * 1440, high: 14_000 * 1440 });
     expect(cost.deviceWritesPerDay).toMatchObject({ low: 21_000 * 1440, basis: "declared" });
-    // A hundred sites for a day of samples and five weeks of hours, over what stands.
+    // A hundred sites for up to 49 hours of samples and five weeks of hours, over what stands.
     const standing = 100 * 5000 + 600 * 2000;
     expect(cost.storedBytes).toEqual({
       low: standing,
-      high: standing + 100 * 1440 * 200 + 100 * 24 * 35 * 400,
+      high: standing + 100 * 2940 * 200 + 100 * 24 * 35 * 400,
       basis: "measured",
     });
     expect(cost.ageSec).toMatchObject({ high: 69, basis: "measured" });
-    expect(cost.recoverySec).toMatchObject({ low: 2, high: 69 });
+    expect(cost.recoverySec).toEqual({ low: 0, basis: "unknown" });
   });
 
   it("says what the catalogue declares before the first poll, and no more", () => {
@@ -131,6 +132,42 @@ describe("what a feed takes to run", () => {
 });
 
 describe("a whole selection", () => {
+  it("detects unmeasured channel and history additions even to an approved unknown feed", () => {
+    const narrow = flowFeed(["speeds"]);
+    const selected = new Map([[whole.id, narrow]]);
+    const costs = (feed: typeof whole) =>
+      estimateCapacity(
+        [feed],
+        selected,
+        measured({ feeds: new Map() }),
+        ctx({ databaseBytes: 5e9 }),
+      );
+    const prior = costs(narrow);
+    for (const output of ["channels", "history"]) {
+      const after = costs(flowFeed(["speeds", output]));
+      expect(uncertainCosts(after, prior, new Set([whole.id]))).toEqual([
+        expect.stringContaining(whole.id),
+      ]);
+      expect(overCapacity(after, prior)).toHaveLength(1);
+      expect(overCapacity(prior, after)).toEqual([]);
+    }
+  });
+
+  it("rejects a peak over the limit with active work and maintenance, allowing a reduction", () => {
+    const budgets = ctx({ databaseBytes: 7e9, reserveBytes: 500e6, maintenanceBytes: 300e6 });
+    const numbers = measured({ reservedBytes: 1.2e9 });
+    const after = estimateCapacity([whole], new Map(), numbers, budgets);
+    const empty = estimateCapacity([], new Map(), numbers, budgets);
+    expect(overCapacity(after, empty)).toHaveLength(1);
+    expect(overCapacity(empty, after)).toEqual([]);
+    expect(after.headroom.requiredBytes).toBeGreaterThan(7e9);
+    expect(after.headroom.walBytes).toBeGreaterThan(0);
+    expect(after.headroom.stageBytes).toBeGreaterThan(0);
+    expect(
+      overCapacity({ ...after, limits: { ...budgets.capacity, databaseBytes: 1e11 } }, empty),
+    ).toEqual([]);
+  });
+
   it("keeps the unknown in every sum", () => {
     expect(
       totalOf([

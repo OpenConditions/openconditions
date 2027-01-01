@@ -1,34 +1,67 @@
+import { maxFeedBytes, type RawPayloadWriter } from "@openconditions/ingest-framework";
 import type { RawArchive } from "../raw/archive.js";
-import type { StorageGuard } from "./guard.js";
+import { NoRoom, type StorageGuard } from "./guard.js";
+import type { Allocation } from "./reservations.js";
 
-/**
- * A raw archive that keeps files only while there is room for what nobody would
- * miss. Filling up in the middle of a stream drops that file, never the poll it
- * came with.
- */
+// Allow for an incompressible frame and the last filesystem block.
+const BLOCK = 4096;
+const diskBytes = (length: number) => BLOCK + 2 * length;
+
+/** Optional capture yields first. A streaming writer is synchronous, so claim its cap up front. */
 export function guardedArchive(archive: RawArchive, guard: StorageGuard): RawArchive {
-  const stopped = new WeakSet<object>();
+  const streams = new WeakMap<RawPayloadWriter, { allocation: Allocation; left: number }>();
+  const claim = async (bytes: number) => {
+    if (guard.holds("capture") !== undefined || bytes > guard.captureRoom()) return;
+    try {
+      return await guard.admit("capture", "raw", bytes);
+    } catch (error) {
+      if (!(error instanceof NoRoom)) throw error;
+      return undefined;
+    }
+  };
   return {
     async capture(meta, body, digest) {
-      if (guard.holds("capture") !== undefined) return;
-      await archive.capture(meta, body, digest);
-      guard.wrote("raw", body.length);
+      const allocation = await claim(diskBytes(body.length));
+      if (!allocation) return;
+      try {
+        await archive.capture(meta, body, digest);
+      } finally {
+        await allocation.release();
+      }
     },
     async writer(meta) {
-      if (guard.holds("capture") !== undefined) return undefined;
-      const writer = await archive.writer(meta);
-      if (writer === undefined) return undefined;
-      const write = writer.write.bind(writer);
-      writer.write = (chunk) => {
-        if (stopped.has(writer)) return;
-        guard.wrote("raw", chunk.length);
-        // What is missing from here on makes the file worthless: it is aborted at its end.
-        if (guard.holds("capture") !== undefined) stopped.add(writer);
-        else write(chunk);
-      };
-      return writer;
+      const cap = Math.min(maxFeedBytes(), Math.floor((guard.captureRoom() - BLOCK) / 2));
+      if (cap <= 0) return;
+      const allocation = await claim(diskBytes(cap));
+      if (!allocation) return;
+      let opened = false;
+      try {
+        const writer = await archive.writer(meta);
+        if (!writer) return undefined;
+        const write = writer.write.bind(writer);
+        const stream = { allocation, left: cap };
+        streams.set(writer, stream);
+        writer.write = (chunk) => {
+          if (stream.left < 0) return;
+          stream.left -= chunk.length;
+          if (guard.holds("capture") !== undefined) stream.left = -1;
+          if (stream.left >= 0) write(chunk);
+        };
+        opened = true;
+        return writer;
+      } finally {
+        if (!opened) await allocation.release();
+      }
     },
-    finish: (meta, writer, digest) =>
-      archive.finish(meta, writer, stopped.has(writer) ? undefined : digest),
+    async finish(meta, writer, digest) {
+      const stream = streams.get(writer);
+      if (!stream) return;
+      streams.delete(writer);
+      try {
+        await archive.finish(meta, writer, stream.left < 0 ? undefined : digest);
+      } finally {
+        await stream.allocation.release();
+      }
+    },
   };
 }

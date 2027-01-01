@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import type { Allocation } from "../capacity/reservations.js";
 import { knownCommit } from "./known-commit.js";
 import type { WorkAuthority } from "./lease.js";
 import { guardEffects, guardRole, type WorkPermit } from "./permit.js";
@@ -20,6 +21,7 @@ export function underRole(
   sql: postgres.Sql,
   authority: Pick<WorkAuthority, "owner" | "assured" | "store">,
   permit?: WorkPermit,
+  allocation?: Allocation,
 ): postgres.Sql {
   type Run = (tx: postgres.TransactionSql) => unknown;
   const begin = async (...args: [Run] | [string, Run]) => {
@@ -31,6 +33,7 @@ export function underRole(
     };
     if (!authority.assured) throw inDoubt();
     const write = async (tx: postgres.TransactionSql) => {
+      await allocation?.hold(tx);
       const result = await run(tx);
       await guardRole(tx, authority.owner, ONE_SNAPSHOT.test(options) ? authority.store : tx);
       if (permit) await guardEffects(tx, permit);

@@ -3,8 +3,14 @@ import { leftOut } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { productionRegistry } from "@openconditions/model-registry";
 import { rollupRetentionDaysFromEnv } from "@openconditions/storage";
+import type postgres from "postgres";
 import type { AcquisitionPlan } from "../acquisition/plan.js";
-import { estimateCapacity, overCapacity, uncertainCosts } from "../capacity/estimate.js";
+import {
+  estimateCapacity,
+  expandsSelection,
+  overCapacity,
+  uncertainCosts,
+} from "../capacity/estimate.js";
 import { type InstanceMeasured, readMeasured } from "../capacity/measured.js";
 import { factsOf } from "../domains.js";
 import { importerMemoryMb, laneLayout } from "../importers/lanes.js";
@@ -38,7 +44,7 @@ function withStored(
  * can tell. It reads what this instance measured of its own work, and contacts nobody.
  */
 export async function withCapacity(
-  { sql, env }: Pick<InstanceContext, "sql" | "env">,
+  { sql, env }: Pick<InstanceContext, "env"> & { sql: postgres.Sql | postgres.TransactionSql },
   { preview, plan, before, configuration }: Prepared,
 ): Promise<Preview> {
   const after = askedOf(plan);
@@ -52,7 +58,19 @@ export async function withCapacity(
     capacity,
     hourlyDays: rollupRetentionDaysFromEnv(env).hourly,
   };
-  const cost = estimateCapacity(after, now, measured, ctx);
+  // Pausing leaves the accepted selection in force. A wider resume is still an addition.
+  const accepted = new Map(
+    before?.catalog.feeds
+      .filter((feed) => before.approvals.get(feed.id)?.review != null)
+      .map((feed) => [feed.id, feed]),
+  );
+  // Editing while paused must not silently turn unpriced additions into the accepted baseline.
+  // Show their prospective cost for that decision only. Ordinary pauses still reduce the load.
+  for (const feed of plan.catalog.feeds) {
+    if (plan.blocked.has(feed.id) && expandsSelection(feed, accepted.get(feed.id)))
+      after.push(feed);
+  }
+  const cost = estimateCapacity(after, accepted, measured, { ...ctx, approvals: plan.approvals });
   const standing = estimateCapacity([...now.values()], now, measured, ctx);
   const feeds = new Map(after.map((feed) => [feed.id, feed]));
   const approved = new Set(

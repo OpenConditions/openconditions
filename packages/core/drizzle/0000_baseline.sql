@@ -76,6 +76,31 @@ CREATE TABLE "conditions"."raw_purge" (
 	CONSTRAINT "raw_purge_role_check" CHECK ("role" IN ('primary', 'heavy'))
 );
 --> statement-breakpoint
+CREATE TABLE "conditions"."storage_qualification" (
+	"source_id" text PRIMARY KEY NOT NULL,
+	"execution" text NOT NULL,
+	"schedule" text NOT NULL,
+	"generation" integer NOT NULL,
+	"epoch" integer NOT NULL,
+	"role" text NOT NULL,
+	"attempt_id" bigint NOT NULL,
+	"measured_at" timestamp with time zone,
+	"sample" jsonb,
+	CONSTRAINT "storage_qualification_role_check" CHECK ("role" IN ('primary', 'heavy')),
+	CONSTRAINT "storage_qualification_sample_check" CHECK (("conditions"."storage_qualification"."measured_at" IS NULL) = ("conditions"."storage_qualification"."sample" IS NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "conditions"."storage_reservation" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"role" text NOT NULL,
+	"incarnation" bigint NOT NULL,
+	"holder" text NOT NULL,
+	"volume" text NOT NULL,
+	"bytes" bigint NOT NULL,
+	CONSTRAINT "storage_reservation_role_check" CHECK ("role" IN ('primary', 'heavy', 'operator')),
+	CONSTRAINT "storage_reservation_positive_check" CHECK ("conditions"."storage_reservation"."bytes" > 0 AND "conditions"."storage_reservation"."incarnation" > 0)
+);
+--> statement-breakpoint
 CREATE TABLE "conditions"."binding_queue" (
 	"record_class" text NOT NULL,
 	"record_id" text NOT NULL,

@@ -1,0 +1,82 @@
+import { plannedBy } from "@openconditions/importer-contract";
+import type { CatalogFeed } from "@openconditions/ingest-framework";
+import { slotOf } from "../domains.js";
+import { LARGE_BYTES } from "../importers/lanes.js";
+import type { Capacity } from "./limits.js";
+
+export const MIB = 2 ** 20;
+/** Leave a separate allocation for vacuum, checkpoint spill and rebuilding indexes. */
+export const maintenanceOf = (capacity: Capacity) =>
+  capacity.maintenanceBytes ?? Math.ceil((capacity.databaseBytes ?? 0) / 20);
+
+/** Do not spend another day's disk while hourly closure is stuck. Normal lateness is six hours. */
+export const MAX_FRONTIER_AGE_SEC = 24 * 3600;
+
+function declaredBytes(feed: CatalogFeed) {
+  return plannedBy(slotOf(feed), feed)?.totalBytes ?? feed.acquisitionLimits?.bytes;
+}
+
+export function largeSource(feed: CatalogFeed, received = 0) {
+  const slot = slotOf(feed);
+  return (
+    feed.accessMode !== "on_demand" &&
+    (slot.kind === "measurements" ||
+      (slot.lane ?? "small") !== "small" ||
+      Math.max(
+        received,
+        declaredBytes(feed) ?? 0,
+        ...Object.values(feed.endpoints).map((e) => e.maxResponseBytes ?? 0),
+      ) >= LARGE_BYTES)
+  );
+}
+
+/** A cold poll gets one finite envelope across all endpoints, including retries. */
+export function trialLimits(feed: CatalogFeed) {
+  const plan = plannedBy(slotOf(feed), feed);
+  return {
+    requests: Math.min(512, plan?.requests ?? 512, feed.acquisitionLimits?.requests ?? 512),
+    bytes: Math.min(
+      512 * MIB,
+      declaredBytes(feed) ?? 512 * MIB,
+      feed.acquisitionLimits?.bytes ?? 512 * MIB,
+    ),
+    deadlineSec: Math.min(feed.acquisitionLimits?.deadlineSec ?? 300, 300),
+  };
+}
+
+/**
+ * Planning allowances, not measured compression ratios. Hold the input, two copies
+ * of expanded rows (staging and spill), WAL and another batch until the next check.
+ * A measured worst publication can only raise these floors.
+ */
+export function workingSet(input: number, wal = 0) {
+  const batch = Math.max(64 * 1024, input);
+  const expanded = 2 * batch;
+  const stageBytes = batch + 2 * expanded;
+  const walBytes = Math.max(expanded, wal);
+  const growthBytes = expanded;
+  return { stageBytes, walBytes, growthBytes, total: stageBytes + walBytes + growthBytes };
+}
+
+export interface TrialSample {
+  coldBytes: number;
+  growthBytes: number;
+  bytes: number;
+  wal: number;
+  outputs: number;
+  peakOutputs: number;
+  cadenceSec: number;
+  durationMs: number;
+  cpuMs?: number;
+  peakMemoryBytes?: number;
+}
+
+export interface Qualification {
+  generation: number;
+  epoch: number;
+  execution: string;
+  schedule: string;
+  role: string;
+  state: "failed" | "running" | "qualified";
+  sample?: TrialSample;
+}

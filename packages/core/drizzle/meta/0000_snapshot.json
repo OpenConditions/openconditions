@@ -1,5 +1,5 @@
 {
-  "id": "0e4ef844-ed6c-460c-9340-7b622e5dba48",
+  "id": "7710b354-18b6-4b4b-b10e-b5b58bca2211",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -536,6 +536,140 @@
         "raw_purge_role_check": {
           "name": "raw_purge_role_check",
           "value": "\"role\" IN ('primary', 'heavy')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.storage_qualification": {
+      "name": "storage_qualification",
+      "schema": "conditions",
+      "columns": {
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "execution": {
+          "name": "execution",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schedule": {
+          "name": "schedule",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measured_at": {
+          "name": "measured_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sample": {
+          "name": "sample",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "storage_qualification_role_check": {
+          "name": "storage_qualification_role_check",
+          "value": "\"role\" IN ('primary', 'heavy')"
+        },
+        "storage_qualification_sample_check": {
+          "name": "storage_qualification_sample_check",
+          "value": "(\"conditions\".\"storage_qualification\".\"measured_at\" IS NULL) = (\"conditions\".\"storage_qualification\".\"sample\" IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "conditions.storage_reservation": {
+      "name": "storage_reservation",
+      "schema": "conditions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "incarnation": {
+          "name": "incarnation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "holder": {
+          "name": "holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "volume": {
+          "name": "volume",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "storage_reservation_role_check": {
+          "name": "storage_reservation_role_check",
+          "value": "\"role\" IN ('primary', 'heavy', 'operator')"
+        },
+        "storage_reservation_positive_check": {
+          "name": "storage_reservation_positive_check",
+          "value": "\"conditions\".\"storage_reservation\".\"bytes\" > 0 AND \"conditions\".\"storage_reservation\".\"incarnation\" > 0"
         }
       },
       "isRLSEnabled": false

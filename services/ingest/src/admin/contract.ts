@@ -391,6 +391,9 @@ const costFields = <S extends z.ZodType>(one: S) => ({
   databaseWritesPerDay: one,
   deviceWritesPerDay: one,
   storedBytes: one,
+  cpuMsPerDay: one,
+  peakMemoryBytes: one,
+  peerEgressPerDay: one,
 });
 const laneSchema = z.enum(["small", "large", "stream"]);
 const capacityPreviewSchema = describes<CapacityPreview>()(
@@ -413,6 +416,11 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
           .boolean()
           .describe("Its answers are large, or each poll writes the readings of a whole network"),
         ageSec: amountSchema,
+        expands: z.boolean(),
+        qualification: z.enum(["required", "running", "failed", "qualified"]).optional(),
+        cpuMs: amountSchema,
+        bytesPerOutput: amountSchema,
+        recoveryBytes: amountSchema,
         recoverySec: amountSchema,
         historyDays: z.number().optional(),
         ...costFields(amountSchema),
@@ -421,6 +429,15 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
     totals: z.object(costFields(totalSchema)),
     memory: z.array(z.object({ lane: laneSchema, feeds: count, bytes: z.number() })),
     databaseBytes: z.number(),
+    headroom: z.object({
+      reservedBytes: z.number(),
+      stageBytes: z.number(),
+      walBytes: z.number(),
+      maintenanceBytes: z.number(),
+      growthBytes: z.number(),
+      requiredBytes: z.number(),
+      rollupLagSec: z.number().optional(),
+    }),
     limits: capacitySchema,
     warnings: z.array(
       z.object({
@@ -430,7 +447,15 @@ const capacityPreviewSchema = describes<CapacityPreview>()(
             "may_exceed: the most it can come to is past `limit`. unknown: part of it is unknown. over_budget: `feed` may ask more than its publisher allows. beyond_area: `feed` is fetched whole, however small the area. no_limit: `limit` is not declared",
           ),
         limit: z
-          .enum(["downloadPerDay", "databaseWritesPerDay", "deviceWritesPerDay", "databaseBytes"])
+          .enum([
+            "downloadPerDay",
+            "databaseWritesPerDay",
+            "deviceWritesPerDay",
+            "databaseBytes",
+            "cpuMsPerDay",
+            "peakMemoryBytes",
+            "peerEgressPerDay",
+          ])
           .optional(),
         feed: z.string().optional(),
         message: z.string(),

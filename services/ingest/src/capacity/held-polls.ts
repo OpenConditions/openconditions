@@ -1,10 +1,10 @@
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { factsOf, slotOf } from "../domains.js";
-import type { Weight } from "../importers/work-turn.js";
 import type { StorageGuard, Work } from "./guard.js";
+import { largeSource } from "./sizing.js";
 
 /** Closures, hazards and other events go on the longest: they are small, and what people are warned by. */
-const workOf = (feed: CatalogFeed): Work =>
+export const workOf = (feed: CatalogFeed): Extract<Work, "events" | "readings"> =>
   slotOf(feed).kind === "situations" ? "events" : "readings";
 
 /**
@@ -17,17 +17,9 @@ export function heldPoll(feed: CatalogFeed, guard: StorageGuard, bytes = 0): str
   if (factsOf(feed).retention.acquisition === "disk" && (raw === "full" || raw === "critical")) {
     return `held: the raw volume is ${raw} on room, and its polls keep their files there`;
   }
-  return guard.holds(workOf(feed)) ?? (bytes > 0 ? guard.lacks("database", bytes) : undefined);
+  return (
+    guard.holds(workOf(feed)) ??
+    (largeSource(feed) ? guard.holds("bulk") : undefined) ??
+    (bytes > 0 ? guard.lacks("database", bytes, workOf(feed)) : undefined)
+  );
 }
-
-/**
- * Lets a feed's poll decode only what the instance has room to write: a payload
- * can have waited long for its turn, and a large one is measured against what
- * is left now. Throws {@link NoRoom}.
- */
-export const decodeRoom =
-  (guard: StorageGuard, feed: CatalogFeed) =>
-  async ({ bytes, large }: Weight): Promise<void> => {
-    if (large) await guard.admit(workOf(feed), "database", bytes);
-    else guard.check(workOf(feed));
-  };

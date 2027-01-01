@@ -93,6 +93,8 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "source_status",
   "speed_coverage",
   "spent_token",
+  "storage_qualification",
+  "storage_reservation",
   "sub_claim",
   "token_quota",
   "travel_time_binding",

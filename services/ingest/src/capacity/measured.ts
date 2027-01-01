@@ -1,5 +1,8 @@
 import type postgres from "postgres";
 
+import type { Qualification } from "./sizing.js";
+import { databaseLoad, qualifications } from "./telemetry.js";
+
 type Sql = postgres.Sql | postgres.TransactionSql;
 
 /** The least, the mean and the most of what was looked at. */
@@ -20,6 +23,8 @@ export interface SeriesCount {
 export interface FeedMeasured {
   /** The polls it rests on. */
   polls: number;
+  qualification?: Qualification;
+  peerGrants?: number;
   /** Per poll. */
   requests?: Spread;
   receivedBytes?: Spread;
@@ -47,6 +52,8 @@ export interface InstanceMeasured {
   feeds: ReadonlyMap<string, FeedMeasured>;
   rows: RowBytes;
   databaseBytes: number;
+  reservedBytes?: number;
+  rollupLagSec?: number;
 }
 
 /** The polls of a source that are looked at: its last ones, and none from longer ago than a week. */
@@ -55,6 +62,16 @@ const WINDOW_DAYS = 7;
 
 /** Outcomes of ticks and work that asked and wrote nothing. */
 const NO_POLL = ["running", "superseded", "skipped_overlap", "missing_configuration", "held"];
+
+/** Use the same window as the preview even before a feed has its first trial record. */
+export async function largestPoll(sql: Sql, id: string) {
+  const [row] = await sql<{ bytes: string | null }[]>`SELECT max(received_bytes) AS bytes FROM (
+    SELECT received_bytes FROM conditions.source_poll_attempt
+      WHERE source=${id} AND purpose='poll' AND outcome<>ALL(${NO_POLL})
+        AND attempted_at>now()-make_interval(days=>${WINDOW_DAYS})
+      ORDER BY attempted_at DESC LIMIT ${POLLS_PER_SOURCE}) p`;
+  return Number(row?.bytes ?? 0);
+}
 
 type SpreadRow = [low: number | null, mean: number | null, high: number | null];
 
@@ -74,6 +91,11 @@ export async function readMeasured(
   area?: readonly [number, number, number, number],
 ): Promise<InstanceMeasured> {
   const list = [...new Set(ids)];
+  const trials = await qualifications(sql, list);
+  const grants = await sql<{ source_id: string; n: number }[]>`SELECT source_id,count(*)::int AS n
+    FROM conditions.federation_grant WHERE source_id=ANY(${list}::text[]) AND closed_at IS NULL
+      AND expires_at>now() GROUP BY source_id`;
+  const peers = new Map(grants.map((row) => [row.source_id, row.n]));
   const spread = (column: string, where = "true") =>
     sql.unsafe(
       `json_build_array(min(a.${column}) FILTER (WHERE ${where}),
@@ -115,7 +137,7 @@ export async function readMeasured(
              WHERE source_id = ANY(${list}::text[]) AND tombstoned_at IS NULL) r
      GROUP BY 1`;
   // A table never analyzed has no row count yet, and so no size of a row.
-  const [sizes] = await sql<(Record<keyof RowBytes, number | null> & { database: string })[]>`
+  const [sizes] = await sql<Record<keyof RowBytes, number | null>[]>`
     WITH RECURSIVE parts AS (
       SELECT 'conditions.observation'::regclass AS oid
       UNION ALL SELECT i.inhrelid FROM pg_inherits i JOIN parts p ON i.inhparent = p.oid
@@ -131,12 +153,12 @@ export async function readMeasured(
     SELECT (SELECT bytes FROM sized WHERE relname = 'observation_latest') AS latest,
            (SELECT (bytes / n)::float8 FROM samples) AS sample,
            (SELECT bytes FROM sized WHERE relname = 'observation_rollup_hourly') AS hour,
-           (SELECT bytes FROM sized WHERE relname = 'feature') AS record,
-           pg_database_size(current_database()) AS database`;
+           (SELECT bytes FROM sized WHERE relname = 'feature') AS record`;
   const stored = new Map(records.map((row) => [row.id, row]));
   const feeds = attempts.map((row): [string, FeedMeasured] => {
     const { id, polls } = row as unknown as { id: string; polls: number };
     const held = stored.get(id);
+    const qualification = trials.get(id);
     const part = (name: string, value: SpreadRow) => {
       const known = spreadOf(value);
       return known === undefined ? {} : { [name]: known };
@@ -145,6 +167,8 @@ export async function readMeasured(
       id,
       {
         polls,
+        peerGrants: peers.get(id) ?? 0,
+        ...(qualification ? { qualification } : {}),
         ...part("requests", row.requests),
         ...part("receivedBytes", row.received),
         ...part("walBytes", row.wal),
@@ -163,5 +187,5 @@ export async function readMeasured(
       sizes?.[kind] == null ? [] : [[kind, Number(sizes[kind])]],
     ),
   );
-  return { feeds: new Map(feeds), rows, databaseBytes: Number(sizes?.database ?? 0) };
+  return { feeds: new Map(feeds), rows, ...(await databaseLoad(sql)) };
 }

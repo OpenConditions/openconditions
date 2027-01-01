@@ -51,6 +51,8 @@ type Sql = postgres.Sql;
 const DEFAULT_ARCHIVE_DIR = "./data/archive";
 
 export interface ArchiveBuildDeps {
+  /** Recheck the space budget between pages and before publishing a completed file. */
+  progress?: (bytes: number) => Promise<void>;
   /** Injectable clock; defaults to the real wall clock (runtime, not pure). */
   now?: () => Date;
   /** Output-dir override; else env `OPENCONDITIONS_ARCHIVE_DIR`, else the default. */
@@ -387,7 +389,7 @@ export async function buildDailyArchive(
   const registry = deps.registry ?? productionRegistry();
   const build = async () => {
     await mkdir(dir, { recursive: true });
-    const { result, built } = await buildCurrent(sql, dir, registry, nowIso);
+    const { result, built } = await buildCurrent(sql, dir, registry, nowIso, deps.progress);
     for (const cls of ARCHIVE_CLASSES) {
       coreLog.info(`[archive] wrote ${result[cls].path} (${result[cls].bytes} bytes)`);
     }
@@ -420,6 +422,7 @@ async function buildCurrent(
   dir: string,
   registry: Registry,
   now: string,
+  progress?: ArchiveBuildDeps["progress"],
 ): Promise<{ result: ArchiveBuildResult; built: Built }> {
   for (let attempt = 1; ; attempt++) {
     const temporary: string[] = [];
@@ -447,14 +450,22 @@ async function buildCurrent(
           const fileName = datedName(cls, now.slice(0, 10));
           const temp = temporaryName(path.join(dir, fileName));
           temporary.push(temp);
-          const pages = pagesOf(tx, cls, registry);
-          await writeRecordArchive(cls, pages, now, fileWriter(temp), {
+          const writer = fileWriter(temp);
+          const completed = files.reduce((sum, file) => sum + file.bytes, 0);
+          async function* pages() {
+            for await (const page of pagesOf(tx, cls, registry)) {
+              await progress?.(completed + writer.offset);
+              yield page;
+            }
+          }
+          await writeRecordArchive(cls, pages(), now, writer, {
             ...opts,
             erased,
             ...(cut && { generation: cut.marker }),
           });
           await settle(temp);
           const { size } = await stat(temp);
+          await progress?.(completed + size);
           const sha256 = await sha256Of(temp);
           files.push({ temp, recordClass: cls, fileName, sha256, bytes: size, builtAt: now });
         }

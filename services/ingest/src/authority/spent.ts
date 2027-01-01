@@ -1,4 +1,5 @@
-import type { WorkPermit } from "./permit.js";
+import type postgres from "postgres";
+import type { AttemptTerminal, WorkPermit } from "./permit.js";
 
 /**
  * What one piece of admitted work took so far, in memory: it is stored by the
@@ -13,6 +14,15 @@ export interface Spent {
   unmeasured: boolean;
   /** Where the write-ahead log stood when its publication began. */
   walFrom: string | null;
+  storage?: {
+    dispatch(): void;
+    hold(tx: postgres.TransactionSql): Promise<void>;
+    finish(
+      tx: postgres.TransactionSql,
+      terminal: AttemptTerminal,
+      complete: boolean,
+    ): Promise<void>;
+  };
 }
 
 const spent = new WeakMap<WorkPermit, Spent>();

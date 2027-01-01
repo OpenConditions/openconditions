@@ -23,8 +23,16 @@ export const capacitySchema = z.strictObject({
     ])
     .refine(([w, s, e, n]) => w < e && s < n, { message: "an area is west,south,east,north" })
     .optional(),
-  /** The size the database may grow to, its write-ahead log and free space apart. */
+  /** Space for the database, overlapping writes, maintenance and the safety reserve. */
   databaseBytes: bytes.optional(),
+  /** Outbound bytes to peers per day. */
+  peerEgressPerDay: bytes.optional(),
+  /** Headroom for vacuum, checkpoint and repair apart from the safety reserve. */
+  maintenanceBytes: bytes.optional(),
+  /** Peak memory of ingest processes, including their children. */
+  peakMemoryBytes: bytes.optional(),
+  /** CPU milliseconds per day for the ingest workload. */
+  cpuMsPerDay: bytes.optional(),
   /** How much of that stays free for control, withdrawals and repair; default a tenth. */
   reserveBytes: bytes.optional(),
   /** What the database may write in a day, as its write-ahead log counts it. */
@@ -43,6 +51,10 @@ const { shape } = capacitySchema;
 export const capacityChangeSchema = z.strictObject({
   area: shape.area.nullable(),
   databaseBytes: shape.databaseBytes.nullable(),
+  peerEgressPerDay: shape.peerEgressPerDay.nullable(),
+  maintenanceBytes: shape.maintenanceBytes.nullable(),
+  peakMemoryBytes: shape.peakMemoryBytes.nullable(),
+  cpuMsPerDay: shape.cpuMsPerDay.nullable(),
   reserveBytes: shape.reserveBytes.nullable(),
   databaseWritesPerDay: shape.databaseWritesPerDay.nullable(),
   deviceWritesPerDay: shape.deviceWritesPerDay.nullable(),

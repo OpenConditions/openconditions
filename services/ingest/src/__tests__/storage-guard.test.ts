@@ -11,10 +11,11 @@ import {
   StorageGuard,
 } from "../capacity/guard.js";
 import { guardedArchive } from "../capacity/guarded-archive.js";
-import { decodeRoom, heldPoll } from "../capacity/held-polls.js";
+import { heldPoll } from "../capacity/held-polls.js";
 import { FeedJob } from "../feed-job.js";
 import { FeedMetrics } from "../feed-metrics.js";
 import { FeedStatusStore } from "../feed-status.js";
+import { acquisitionBudget } from "../pipeline/acquisition-budget.js";
 import type { RunResult } from "../pipeline/run.js";
 import { recordUnpolled } from "../pipeline/source-status.js";
 import type { RawArchive } from "../raw/archive.js";
@@ -68,6 +69,27 @@ describe("the pressure of a place", () => {
 });
 
 describe("what stops for want of room", () => {
+  it("holds the first allocation through refresh and only settles its own once", async () => {
+    const mib = 2 ** 20;
+    rooms = { database: { free: 300 * mib, reserve: 100 * mib } };
+    await guard.look();
+    const results = await Promise.allSettled(
+      [1, 2].map(() => guard.admit("readings", "database", 150 * mib)),
+    );
+    const taken = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    expect(taken).toHaveLength(1);
+    await guard.look();
+    expect(guard.places()[0]?.free).toBe(150 * mib);
+    await expect(taken[0]!.resize(201 * mib)).rejects.toThrow(NoRoom);
+    const control = await guard.admit("events", "database", 60 * mib);
+    await taken[0]!.release();
+    await taken[0]!.release();
+    await guard.look();
+    expect(guard.places()[0]?.free).toBe(240 * mib);
+    await control!.release();
+    await expect(guard.admit("readings", "database", 150 * mib)).resolves.toBeDefined();
+  });
+
   it("is the most expendable first, and what people are warned by last", async () => {
     const held = async (free: number) => {
       await database(free);
@@ -147,7 +169,8 @@ describe("what stops for want of room", () => {
 
   it("is checked anew before a decode, and a large one has to fit beside the reserve", async () => {
     await database(50);
-    const room = decodeRoom(guard, READINGS);
+    const allocation = await guard.admit("bulk", "database", 1);
+    const room = ({ bytes }: { bytes: number; large: boolean }) => allocation!.resize(bytes);
     await expect(room({ bytes: 16_000_000, large: true })).resolves.toBeUndefined();
     await expect(room({ bytes: 41 * GB, large: true })).rejects.toThrow(NoRoom);
     // It filled up while the payload waited for its turn.
@@ -155,13 +178,49 @@ describe("what stops for want of room", () => {
     clock = 60_000;
     await expect(room({ bytes: 16_000_000, large: true })).rejects.toThrow("full on room");
     await expect(room({ bytes: 1, large: false })).rejects.toThrow("full on room");
-    await expect(decodeRoom(guard, EVENTS)({ bytes: 1, large: false })).resolves.toBeUndefined();
+    await allocation!.release();
+    await expect(guard.admit("events", "database", 1)).resolves.toBeDefined();
   });
 });
 
+it("aborts every request of a fan-out if a streaming storage recheck fails", async () => {
+  const send = vi.fn(async () => new Response("payload"));
+  const budget = acquisitionBudget(
+    { requests: 2, bytes: 100, deadlineSec: 30 },
+    send,
+    undefined,
+    async () => {
+      throw new NoRoom("storage full");
+    },
+  );
+  try {
+    await expect((await budget.fetch("https://example.invalid")).text()).rejects.toThrow(NoRoom);
+    await expect(budget.fetch("https://example.invalid")).rejects.toThrow(NoRoom);
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    budget.close();
+  }
+});
+
 describe("a raw file", () => {
+  it("shares the archive volume while capturing and releases even a failed write", async () => {
+    const volume = { free: 300_000, reserve: 100_000, volume: "same-device" };
+    rooms = { raw: volume, archive: volume };
+    await guard.look();
+    const capture = vi.fn(async () => {
+      await expect(guard.admit("export", "archive", 170_000)).rejects.toThrow(NoRoom);
+      throw new Error("failed capture");
+    });
+    const guarded = guardedArchive({ capture } as never, guard);
+    await expect(guarded.capture({} as never, Buffer.alloc(32_000), {} as never)).rejects.toThrow(
+      "failed capture",
+    );
+    expect(capture).toHaveBeenCalledOnce();
+    await guard.look();
+    expect(guard.places().map(({ free }) => free)).toEqual([300_000, 300_000]);
+  });
   it("is dropped in the middle of its stream, and the poll goes on", async () => {
-    rooms = { raw: { free: 2_000_100, reserve: 1_000_000 } };
+    rooms = { raw: { free: 2_004_296, reserve: 1_000_000 } };
     await guard.look();
     const written: number[] = [];
     const finished: unknown[] = [];
@@ -181,6 +240,8 @@ describe("a raw file", () => {
     await guarded.finish({} as never, writer!, { sha256: "x" } as never);
     expect(finished).toEqual([undefined]);
     // While it stays short, none is begun.
+    rooms = { raw: { free: 1_999_999, reserve: 1_000_000 } };
+    await guard.look();
     expect(await guarded.writer({} as never)).toBeUndefined();
     await guarded.capture({} as never, Buffer.alloc(1), {} as never);
     expect(archive.capture).not.toHaveBeenCalled();
@@ -281,12 +342,12 @@ describe("the room that is read", () => {
   it("is the database's against its declared size, and a volume's own before its folder is made", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oc-room-"));
     try {
-      const sql = (async () => [{ bytes: "150" }]) as never;
+      const sql = (async () => [{ bytes: "150", reserved: "0", lag: null }]) as never;
       const read = (databaseBytes?: number) =>
         roomReader(sql, () => (databaseBytes ? { databaseBytes } : {}), {
           raw: join(dir, "not", "there"),
         })();
-      expect((await read(1000)).database).toEqual({ free: 850, reserve: 100 });
+      expect((await read(1000)).database).toEqual({ free: 800, reserve: 100 });
       const undeclared = await read();
       expect(undeclared.database).toBeUndefined();
       expect(undeclared.raw?.free).toBeGreaterThan(0);

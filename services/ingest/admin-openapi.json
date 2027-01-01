@@ -347,6 +347,79 @@
                   "required": ["low", "basis"],
                   "description": "A range"
                 },
+                "expands": {
+                  "type": "boolean"
+                },
+                "qualification": {
+                  "type": "string",
+                  "enum": ["required", "running", "failed", "qualified"]
+                },
+                "cpuMs": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "expected": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "description": "Absent where it is at least `low` and nobody can say more",
+                      "type": "number"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    }
+                  },
+                  "required": ["low", "basis"],
+                  "description": "A range"
+                },
+                "bytesPerOutput": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "expected": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "description": "Absent where it is at least `low` and nobody can say more",
+                      "type": "number"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    }
+                  },
+                  "required": ["low", "basis"],
+                  "description": "A range"
+                },
+                "recoveryBytes": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "expected": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "description": "Absent where it is at least `low` and nobody can say more",
+                      "type": "number"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    }
+                  },
+                  "required": ["low", "basis"],
+                  "description": "A range"
+                },
                 "recoverySec": {
                   "type": "object",
                   "properties": {
@@ -481,6 +554,72 @@
                   },
                   "required": ["low", "basis"],
                   "description": "A range"
+                },
+                "cpuMsPerDay": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "expected": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "description": "Absent where it is at least `low` and nobody can say more",
+                      "type": "number"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    }
+                  },
+                  "required": ["low", "basis"],
+                  "description": "A range"
+                },
+                "peakMemoryBytes": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "expected": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "description": "Absent where it is at least `low` and nobody can say more",
+                      "type": "number"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    }
+                  },
+                  "required": ["low", "basis"],
+                  "description": "A range"
+                },
+                "peerEgressPerDay": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "number"
+                    },
+                    "expected": {
+                      "type": "number"
+                    },
+                    "high": {
+                      "description": "Absent where it is at least `low` and nobody can say more",
+                      "type": "number"
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    }
+                  },
+                  "required": ["low", "basis"],
+                  "description": "A range"
                 }
               },
               "required": [
@@ -490,12 +629,19 @@
                 "lane",
                 "large",
                 "ageSec",
+                "expands",
+                "cpuMs",
+                "bytesPerOutput",
+                "recoveryBytes",
                 "recoverySec",
                 "requestsPerDay",
                 "downloadPerDay",
                 "databaseWritesPerDay",
                 "deviceWritesPerDay",
-                "storedBytes"
+                "storedBytes",
+                "cpuMsPerDay",
+                "peakMemoryBytes",
+                "peerEgressPerDay"
               ]
             }
           },
@@ -631,6 +777,84 @@
                   }
                 },
                 "required": ["low", "parts"]
+              },
+              "cpuMsPerDay": {
+                "type": "object",
+                "properties": {
+                  "low": {
+                    "type": "number"
+                  },
+                  "high": {
+                    "type": "number"
+                  },
+                  "parts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    },
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "description": "How many of the feeds each basis has"
+                  }
+                },
+                "required": ["low", "parts"]
+              },
+              "peakMemoryBytes": {
+                "type": "object",
+                "properties": {
+                  "low": {
+                    "type": "number"
+                  },
+                  "high": {
+                    "type": "number"
+                  },
+                  "parts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    },
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "description": "How many of the feeds each basis has"
+                  }
+                },
+                "required": ["low", "parts"]
+              },
+              "peerEgressPerDay": {
+                "type": "object",
+                "properties": {
+                  "low": {
+                    "type": "number"
+                  },
+                  "high": {
+                    "type": "number"
+                  },
+                  "parts": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "enum": ["declared", "measured", "unknown"],
+                      "description": "declared by the catalogue, measured by this instance, or known to nobody here"
+                    },
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "description": "How many of the feeds each basis has"
+                  }
+                },
+                "required": ["low", "parts"]
               }
             },
             "required": [
@@ -638,7 +862,10 @@
               "downloadPerDay",
               "databaseWritesPerDay",
               "deviceWritesPerDay",
-              "storedBytes"
+              "storedBytes",
+              "cpuMsPerDay",
+              "peakMemoryBytes",
+              "peerEgressPerDay"
             ]
           },
           "memory": {
@@ -664,6 +891,40 @@
           },
           "databaseBytes": {
             "type": "number"
+          },
+          "headroom": {
+            "type": "object",
+            "properties": {
+              "reservedBytes": {
+                "type": "number"
+              },
+              "stageBytes": {
+                "type": "number"
+              },
+              "walBytes": {
+                "type": "number"
+              },
+              "maintenanceBytes": {
+                "type": "number"
+              },
+              "growthBytes": {
+                "type": "number"
+              },
+              "requiredBytes": {
+                "type": "number"
+              },
+              "rollupLagSec": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "reservedBytes",
+              "stageBytes",
+              "walBytes",
+              "maintenanceBytes",
+              "growthBytes",
+              "requiredBytes"
+            ]
           },
           "limits": {
             "type": "object",
@@ -697,6 +958,26 @@
                 "maxItems": 4
               },
               "databaseBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "peerEgressPerDay": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maintenanceBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "peakMemoryBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cpuMsPerDay": {
                 "type": "integer",
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991
@@ -745,7 +1026,10 @@
                     "downloadPerDay",
                     "databaseWritesPerDay",
                     "deviceWritesPerDay",
-                    "databaseBytes"
+                    "databaseBytes",
+                    "cpuMsPerDay",
+                    "peakMemoryBytes",
+                    "peerEgressPerDay"
                   ]
                 },
                 "feed": {
@@ -771,6 +1055,7 @@
           "totals",
           "memory",
           "databaseBytes",
+          "headroom",
           "limits",
           "warnings",
           "uncertain"
@@ -973,6 +1258,54 @@
                     ]
                   },
                   "databaseBytes": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "peerEgressPerDay": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "maintenanceBytes": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "peakMemoryBytes": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cpuMsPerDay": {
                     "anyOf": [
                       {
                         "type": "integer",
@@ -1647,6 +1980,54 @@
                         ]
                       },
                       "databaseBytes": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "peerEgressPerDay": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "maintenanceBytes": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "peakMemoryBytes": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "cpuMsPerDay": {
                         "anyOf": [
                           {
                             "type": "integer",
@@ -4076,6 +4457,54 @@
                                   }
                                 ]
                               },
+                              "peerEgressPerDay": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "maintenanceBytes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "peakMemoryBytes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "cpuMsPerDay": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "reserveBytes": {
                                 "anyOf": [
                                   {
@@ -4319,6 +4748,26 @@
                                 "maxItems": 4
                               },
                               "databaseBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "peerEgressPerDay": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "maintenanceBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "peakMemoryBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cpuMsPerDay": {
                                 "type": "integer",
                                 "exclusiveMinimum": 0,
                                 "maximum": 9007199254740991
@@ -4682,6 +5131,54 @@
                                   }
                                 ]
                               },
+                              "peerEgressPerDay": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "maintenanceBytes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "peakMemoryBytes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "cpuMsPerDay": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "reserveBytes": {
                                 "anyOf": [
                                   {
@@ -4986,6 +5483,26 @@
                                 "maxItems": 4
                               },
                               "databaseBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "peerEgressPerDay": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "maintenanceBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "peakMemoryBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cpuMsPerDay": {
                                 "type": "integer",
                                 "exclusiveMinimum": 0,
                                 "maximum": 9007199254740991
@@ -5598,6 +6115,26 @@
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991
                         },
+                        "peerEgressPerDay": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "maintenanceBytes": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peakMemoryBytes": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "cpuMsPerDay": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "reserveBytes": {
                           "type": "integer",
                           "exclusiveMinimum": 0,
@@ -5917,6 +6454,54 @@
                               ]
                             },
                             "databaseBytes": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "peerEgressPerDay": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "maintenanceBytes": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "peakMemoryBytes": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "cpuMsPerDay": {
                               "anyOf": [
                                 {
                                   "type": "integer",
@@ -7057,6 +7642,26 @@
                           "maxItems": 4
                         },
                         "databaseBytes": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peerEgressPerDay": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "maintenanceBytes": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "peakMemoryBytes": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "cpuMsPerDay": {
                           "type": "integer",
                           "exclusiveMinimum": 0,
                           "maximum": 9007199254740991

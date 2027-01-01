@@ -212,3 +212,43 @@ export const checkpointPurge = conditionsSchema.table(
   },
   (t) => [primaryKey({ name: "checkpoint_purge_pkey", columns: [t.sourceId, t.scope] })],
 );
+
+/** In-flight storage, shared by every ingest process. A writer pins its row until commit. */
+export const storageReservation = conditionsSchema.table(
+  "storage_reservation",
+  {
+    id: uuid("id").primaryKey(),
+    role: text("role").notNull(),
+    incarnation: bigint("incarnation", { mode: "number" }).notNull(),
+    holder: text("holder").notNull(),
+    volume: text("volume").notNull(),
+    bytes: bigint("bytes", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    check("storage_reservation_role_check", sql.raw(enumCheckSql("role", WORK_ROLES))),
+    check("storage_reservation_positive_check", sql`${t.bytes} > 0 AND ${t.incarnation} > 0`),
+  ],
+);
+
+/** One bounded trial per selected execution. A crash leaves the trial spent. */
+export const storageQualification = conditionsSchema.table(
+  "storage_qualification",
+  {
+    sourceId: text("source_id").primaryKey(),
+    execution: text("execution").notNull(),
+    schedule: text("schedule").notNull(),
+    generation: integer("generation").notNull(),
+    epoch: integer("epoch").notNull(),
+    role: text("role").notNull(),
+    attemptId: bigint("attempt_id", { mode: "number" }).notNull(),
+    measuredAt: tstz("measured_at"),
+    sample: jsonb("sample"),
+  },
+  (t) => [
+    check("storage_qualification_role_check", sql.raw(enumCheckSql("role", INGEST_ROLES))),
+    check(
+      "storage_qualification_sample_check",
+      sql`(${t.measuredAt} IS NULL) = (${t.sample} IS NULL)`,
+    ),
+  ],
+);

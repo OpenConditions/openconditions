@@ -124,8 +124,19 @@ describe("the command line, a file and the API", () => {
     JSON.parse(
       JSON.stringify(value, (key, item) => {
         if (["at", "id"].includes(key) && typeof item !== "string") return undefined;
-        // Two databases of the same contents need not take the same room.
-        if (["token", "databaseBytes"].includes(key)) return undefined;
+        // Physical database sizes differ. Compare the extra room required and
+        // every declared limit, including the operator's database size limit.
+        if (
+          typeof item?.databaseBytes === "number" &&
+          typeof item.headroom?.requiredBytes === "number"
+        ) {
+          const { databaseBytes, headroom, ...rest } = item;
+          return {
+            ...rest,
+            headroom: { ...headroom, requiredBytes: headroom.requiredBytes - databaseBytes },
+          };
+        }
+        if (key === "token") return undefined;
         if (key === "actor") return String(item).replace(/^(?:cli|api):/, "");
         return typeof item === "string"
           ? item.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<instant>")

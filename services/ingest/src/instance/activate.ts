@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IngestRole } from "@openconditions/core/server";
 import { lockInstanceRevision, StaleRevisionError } from "@openconditions/storage";
 import { CommitUnknown } from "../authority/known-commit.js";
+import { lockStorage } from "../capacity/reservations.js";
 import { storeRelease } from "../releases/store.js";
 import { withCapacity } from "./admission.js";
 import type { Basis, InstanceContext, ReleaseView } from "./basis.js";
@@ -139,7 +140,23 @@ export async function activate(ctx: InstanceContext, change: Activation): Promis
     const record = { ...change.record, result };
     const decided = basis.inventory ? { ...last.basis, inventory: basis.inventory } : last.basis;
     return {
-      decision: await commitPrepared(ctx, decided, last.prepared, record, restricted, trial.owners),
+      decision: await commitPrepared(
+        ctx,
+        decided,
+        last.prepared,
+        record,
+        restricted,
+        trial.owners,
+        async (tx) => {
+          // Preflight can take minutes. Claims and publications since the preview count, too.
+          if (!capacity?.feeds.length) return;
+          await lockStorage(tx);
+          const current = await withCapacity({ sql: tx, env: ctx.env }, prepared);
+          const over = current.blockers.find(({ code }) => code === "over_capacity");
+          if (over || current.digest !== digest)
+            throw new StaleRevisionError(over?.message ?? "storage costs changed during preflight");
+        },
+      ),
     };
   } catch (err) {
     // It may be in force: nobody is told that it is not.
