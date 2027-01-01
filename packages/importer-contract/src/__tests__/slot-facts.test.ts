@@ -61,10 +61,26 @@ describe("the facts of a slot", () => {
     expect(slotFacts(slot({ kind: "situations" })).detail).toEqual(["events"]);
   });
 
-  it("call an acquisition over a state of its own a session, whatever its modes", () => {
-    expect(
-      slotFacts(slot({ kind: "situations", state: { version: 1, reads: [1], maxBytes: 1 } })),
-    ).toMatchObject({ delivery: "session", state: ["checkpoint"] });
+  it("call a poll that is its reader's plan a session, with a state or without", () => {
+    const acquisition = {
+      name: "X",
+      rounds: 1,
+      requests: 1,
+      answerBytes: 1,
+      totalBytes: 1,
+      timeoutSec: 1,
+    };
+    const state = { version: 1, reads: [1], maxBytes: 1 };
+    expect(slotFacts(slot({ acquisition, state }))).toMatchObject({
+      delivery: "session",
+      state: ["checkpoint"],
+    });
+    expect(slotFacts(slot({ acquisition }))).toMatchObject({ delivery: "session", state: [] });
+    // One only some feeds are planned by, or that fills a bulletin, is no such poll.
+    const byEndpoint = slot({ acquisition: { ...acquisition, byEndpoint: true } });
+    expect(slotFacts(byEndpoint).delivery).toBe("roles");
+    const messageWindow = { role: "main", operation: "message" } as never;
+    expect(slotFacts(slot({ acquisition, messageWindow })).delivery).toBe("roles");
   });
 
   it("take what the descriptor says over what follows", () => {

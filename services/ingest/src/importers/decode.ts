@@ -8,6 +8,7 @@ import {
   type SkipCounts,
   type SlotDescriptor,
   type SnapshotInspection,
+  sessionOf,
   slotKey,
 } from "@openconditions/importer-contract";
 import {
@@ -180,7 +181,7 @@ export async function decode(
   const facts = factsFor(slot, request.facts, mode);
 
   const { acquired, state } = request;
-  if (slot.state !== undefined && acquired === undefined) {
+  if (sessionOf(slot, feed) !== undefined && acquired === undefined) {
     throw new Error(
       `feed ${feed.id}: ${slot.id} is decoded from the answers of its own plan alone`,
     );
@@ -290,6 +291,9 @@ export async function decode(
     ...(request.signal ? { signal: request.signal } : {}),
   });
 
+  if (done.facts?.ended && (acquired === undefined || slot.kind !== "situations")) {
+    throw new Error(`${key}: only a plan's answers can name what ended, and only situations`);
+  }
   const { revisions, items: _, ...output } = records;
   for (const drafts of Object.values(output)) {
     for (const draft of drafts) {

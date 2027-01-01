@@ -35,6 +35,8 @@ const planned = (over: Partial<OperationDescriptor>): Partial<SlotDescriptor> =>
   },
 });
 
+const state = { version: 1, reads: [1], maxBytes: 1 };
+
 describe("defineDomain", () => {
   test.each<[string, Partial<SlotDescriptor>, RegExp]>([
     [
@@ -59,6 +61,50 @@ describe("defineDomain", () => {
       "a string from an operation it lacks",
       planned({ arguments: { after: { type: "string", pattern: "x", from: ["list"] } } }),
       /comes from no list/,
+    ],
+    ["a state without a plan", { state }, /a plan that is the whole poll/],
+    [
+      "a state beside a plan only some of its feeds follow",
+      { ...planned({}), state, acquisition: { ...planned({}).acquisition!, byEndpoint: true } },
+      /a plan that is the whole poll/,
+    ],
+    [
+      "a plan whose live states would be polled apart",
+      {
+        ...planned({}),
+        modes: ["full", "status"],
+        roles: { main: { required: true }, live: { required: false, status: true } },
+      },
+      /for a full decode alone/,
+    ],
+    [
+      "a plan beside reference data",
+      {
+        ...planned({}),
+        roles: { main: { required: true }, sites: { required: true, decoders: ["d"] } },
+      },
+      /no reference data is fetched beside a plan, as for sites/,
+    ],
+    [
+      "a plan that leaves one of its roles unasked",
+      { ...planned({}), roles: { main: { required: true }, more: { required: false } } },
+      /no operation asks for role more/,
+    ],
+    ["a plan that paces its roles", { ...planned({}), sourceClock: true }, /sourceClock speaks of/],
+    [
+      "a plan told of payloads it has not",
+      { ...planned({}), facts: { payloadEvidence: "optional" } },
+      /has no fact payloadEvidence/,
+    ],
+    [
+      "records in force told to a reader without a plan",
+      { facts: { retained: "required" } },
+      /a fact for a plan alone/,
+    ],
+    [
+      "messages of an operation it lacks",
+      { messageWindow: { role: "main", operation: "message" } as never },
+      /its message window is of operation message/,
     ],
     ["a reach beyond cells it does not read", { cellReach: 5 }, /reaches beyond a cell/],
   ])("refuses %s", (_what, over, why) => {

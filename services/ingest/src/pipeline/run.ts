@@ -3,6 +3,7 @@ import {
   type Facts,
   plannedBy,
   type SlotDescriptor,
+  sessionOf,
   slotFacts,
   slotKey,
 } from "@openconditions/importer-contract";
@@ -281,6 +282,7 @@ async function acquire(
   const slot = slotOf(src);
   const key = slotKey(src.domain, slot.id);
   const acquisition = plannedBy(slot, src);
+  const session = sessionOf(slot, src);
   if (deps.raw && slotFacts(slot).retention.raw === "never") {
     throw new Error(
       `${key}: raw archive capture is unsupported pending upstream-rights qualification`,
@@ -289,9 +291,9 @@ async function acquire(
   if (acquisition?.sharedBudget || (acquisition && slot.messageWindow)) {
     await assertMayKeep(deps.sql, src.id);
   }
-  if (slot.state === undefined) return runAttempt(src, deps, attempt, due);
-  if (acquisition === undefined) throw new Error(`${key}: a state needs a plan to build on it`);
-  return runSession(src, acquisition, deps, attempt, TRUSTED_CHECKS[key]);
+  return session === undefined
+    ? runAttempt(src, deps, attempt, due)
+    : runSession(src, session, deps, attempt, TRUSTED_CHECKS[key]);
 }
 
 /** Refuses a poll that builds on bodies of earlier ones while its source may keep none. */

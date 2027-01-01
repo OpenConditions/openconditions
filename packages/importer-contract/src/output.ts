@@ -174,7 +174,8 @@ export const outputFactsSchema = z.strictObject({
   /**
    * The publisher's ids of records it has explicitly ended or taken back. The
    * host ends them only where an answer of this very poll names them: an id the
-   * state has ended was ended when the state was accepted.
+   * state has ended was ended when the state was accepted. Of situations a plan
+   * acquired alone; any other decode says what ended by what it holds whole.
    */
   ended: z.array(z.string().min(1).max(256)).max(65_536).optional(),
   /** Source records the decode could not use (a station with no usable position). */

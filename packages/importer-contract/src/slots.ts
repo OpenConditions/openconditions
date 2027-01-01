@@ -422,6 +422,20 @@ export function plannedBy(
   return acquisition?.byEndpoint && !planned ? undefined : acquisition;
 }
 
+/**
+ * {@link plannedBy} where the plan is the whole poll: it asks for everything,
+ * and the reader decodes the answers themselves, over its state if it keeps one.
+ * The plan of a bulletin fills one role of an ordinary poll, and a generation
+ * follows its index.
+ */
+export const sessionOf = (
+  slot: SlotDescriptor,
+  feed: Parameters<typeof plannedBy>[1],
+): AcquisitionDescriptor | undefined =>
+  slot.messageWindow === undefined && slot.delivery !== "generation"
+    ? plannedBy(slot, feed)
+    : undefined;
+
 /** The decoders of a slot's reference roles. */
 export const decodersOf = (slot: SlotDescriptor): string[] => [
   ...new Set(Object.values(slot.roles).flatMap((role) => role.decoders ?? [])),

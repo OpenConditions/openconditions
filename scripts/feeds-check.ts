@@ -4,7 +4,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseXmlDocument } from "@openconditions/datex2";
-import { type Facts, plannedBy } from "@openconditions/importer-contract";
+import { type Facts, plannedBy, sessionOf } from "@openconditions/importer-contract";
 import {
   AcquisitionPort,
   type CatalogFeed,
@@ -223,11 +223,16 @@ async function checkFeed(
   const redact = (s: string) => redactSecrets(redactUrl(s), secrets);
   const fetchFn = makeAuthorizedFetch(feed, fetchFor(), credentials);
   const warnings: string[] = [];
-  if (acquisition !== undefined && slot.state !== undefined) {
+  if (acquisition !== undefined && sessionOf(slot, feed) !== undefined) {
     // The whole plan from a state of none, as the first poll of an installation.
     try {
       const started = performance.now();
-      const planned: Facts = { fetchedAt: new Date().toISOString(), retained: [] };
+      const planned: Facts = {
+        fetchedAt: new Date().toISOString(),
+        cadenceSec: feed.cadenceSec,
+        endpointUrls: endpointUrls(feed, credentials),
+        retained: [],
+      };
       const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
       const port = new AcquisitionPort({
         limits: acquisition,
