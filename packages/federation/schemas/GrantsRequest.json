@@ -12,13 +12,13 @@
     },
     "origin": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 253
+      "maxLength": 253,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
     },
     "audience": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 253
+      "maxLength": 253,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
     },
     "selections": {
       "maxItems": 500,
@@ -28,8 +28,8 @@
         "properties": {
           "source": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           },
           "coverage": {
             "type": "object",
@@ -137,5 +137,6 @@
   ],
   "additionalProperties": false,
   "title": "GrantsRequest",
-  "x-openconditions-protocol": "0.4"
+  "x-openconditions-protocol": "0.4",
+  "x-openconditions-max-bytes": 2097152
 }

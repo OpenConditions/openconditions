@@ -12,13 +12,13 @@
     },
     "origin": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 253
+      "maxLength": 253,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
     },
     "audience": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 253
+      "maxLength": 253,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
     },
     "checks": {
       "minItems": 1,
@@ -65,7 +65,8 @@
             "required": [
               "version",
               "ordinal"
-            ]
+            ],
+            "additionalProperties": false
           },
           "events": {
             "type": "object",
@@ -84,7 +85,8 @@
             "required": [
               "version",
               "ordinal"
-            ]
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -105,5 +107,6 @@
   ],
   "additionalProperties": false,
   "title": "ChecksRequest",
-  "x-openconditions-protocol": "0.4"
+  "x-openconditions-protocol": "0.4",
+  "x-openconditions-max-bytes": 1048576
 }

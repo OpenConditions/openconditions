@@ -12,13 +12,13 @@
     },
     "origin": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 253
+      "maxLength": 253,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
     },
     "audience": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 253
+      "maxLength": 253,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
     },
     "history": {
       "type": "object",
@@ -84,28 +84,22 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
-                  "origin": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 253
-                  },
-                  "audience": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 253
-                  },
                   "source": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 200,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  },
+                  "selection": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
                   },
                   "aliases": {
-                    "maxItems": 50,
+                    "maxItems": 20,
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
+                      "maxLength": 200,
+                      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                     }
                   },
                   "product": {
@@ -116,109 +110,6 @@
                   "operator": {
                     "type": "string",
                     "maxLength": 500
-                  },
-                  "selection": {
-                    "type": "object",
-                    "properties": {
-                      "source": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 200
-                      },
-                      "coverage": {
-                        "type": "object",
-                        "propertyNames": {
-                          "type": "string",
-                          "enum": [
-                            "feature",
-                            "situation",
-                            "observation",
-                            "offer"
-                          ]
-                        },
-                        "additionalProperties": {
-                          "type": "string",
-                          "enum": [
-                            "current",
-                            "events",
-                            "every_value"
-                          ]
-                        }
-                      },
-                      "kinds": {
-                        "minItems": 1,
-                        "maxItems": 200,
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "maxLength": 100,
-                          "pattern": "^[a-z][a-z0-9_.-]*$"
-                        }
-                      },
-                      "properties": {
-                        "minItems": 1,
-                        "maxItems": 200,
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "maxLength": 100,
-                          "pattern": "^[a-z][a-z0-9_.-]*$"
-                        }
-                      },
-                      "area": {
-                        "type": "array",
-                        "prefixItems": [
-                          {
-                            "type": "number",
-                            "minimum": -180,
-                            "maximum": 180
-                          },
-                          {
-                            "type": "number",
-                            "minimum": -90,
-                            "maximum": 90
-                          },
-                          {
-                            "type": "number",
-                            "minimum": -180,
-                            "maximum": 180
-                          },
-                          {
-                            "type": "number",
-                            "minimum": -90,
-                            "maximum": 90
-                          }
-                        ],
-                        "items": false,
-                        "minItems": 4,
-                        "maxItems": 4
-                      },
-                      "minEvidenceTier": {
-                        "type": "string",
-                        "enum": [
-                          "self_reported",
-                          "corroborated",
-                          "externally_resolved"
-                        ]
-                      },
-                      "uses": {
-                        "minItems": 1,
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "enum": [
-                            "display",
-                            "alerts",
-                            "routing"
-                          ]
-                        }
-                      }
-                    },
-                    "required": [
-                      "source",
-                      "coverage"
-                    ],
-                    "additionalProperties": false
                   },
                   "uses": {
                     "minItems": 1,
@@ -277,13 +168,11 @@
                   "grant",
                   "generation",
                   "epoch",
-                  "origin",
-                  "audience",
                   "source",
+                  "selection",
                   "aliases",
                   "product",
                   "operator",
-                  "selection",
                   "uses",
                   "projection",
                   "eventWindowSec",
@@ -308,14 +197,8 @@
                   "guarantee_unsupported",
                   "events_not_journalled",
                   "use_unsupported",
-                  "invalid_selection",
-                  "too_many_grants"
+                  "invalid_selection"
                 ]
-              },
-              "source": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
               },
               "detail": {
                 "type": "string",
@@ -324,7 +207,6 @@
             },
             "required": [
               "refused",
-              "source",
               "detail"
             ]
           }
@@ -342,5 +224,6 @@
     "results"
   ],
   "title": "GrantsAnswer",
-  "x-openconditions-protocol": "0.4"
+  "x-openconditions-protocol": "0.4",
+  "x-openconditions-max-bytes": 4194304
 }
