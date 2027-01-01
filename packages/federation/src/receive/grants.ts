@@ -339,7 +339,8 @@ function mismatchOf(ctx: ReceiverContext, selection: Selection, grant: Grant): s
 /**
  * Takes over a peer's answer to what this instance wants of it, all of it: a
  * grant no longer wanted, or refused now, is closed, which hides what it
- * holds. A grant under another generation or epoch than the one held voids
+ * holds. One of a source that is to be read from elsewhere ends when that was
+ * read (`conditions.settle_authority`). A grant under another generation or epoch than the one held voids
  * everything read before, and one that ended goes on in its own row. The same
  * grant again changes nothing but what it says of itself: its end, its credit,
  * how the publisher knows the source.
@@ -381,11 +382,13 @@ export async function takeGrants(
         [selection.source, ...aliases.filter((id) => id !== selection.source)],
         now,
       );
+      const row = held.get(named.selectionHash);
       if (!claim.ok) {
+        // One that still stands is what is shown until the origin chosen since was read whole.
+        if (row !== undefined) kept.add(row.ref);
         outcomes.push({ ...named, status: "conflict", reason: claim.reason, by: claim.by });
         continue;
       }
-      const row = held.get(named.selectionHash);
       const same =
         row !== undefined &&
         row.state !== "closed" &&

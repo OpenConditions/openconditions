@@ -793,6 +793,24 @@ describe("the choice of origin", () => {
     ]);
   });
 
+  it("keeps what a peer sent in view until this instance has collected the source itself, though it goes on asking", async () => {
+    await publishCatalogue(b);
+    await poll(a, EVENTS, clock.now, { situations: [closure("theirs", clock.now)] });
+    await exchange.ask([CLOSURES]);
+    await exchange.round();
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: null, by: "test", now: clock.now });
+    expect(await exchange.ask([CLOSURES])).toMatchObject([
+      { status: "conflict", reason: "collected_here" },
+    ]);
+    expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("theirs")]);
+    clock.advance(60);
+    await poll(b, EVENTS, clock.now, { situations: [closure("ours", clock.now)] });
+    expect((await shown(b, "situation", clock.now)).size).toBe(0);
+    expect((await exchange.grants(true)).map((g) => [g.state, g.reason])).toEqual([
+      ["closed", "displaced"],
+    ]);
+  });
+
   it("holds every name of a source together, and shows what may be one source under two", async () => {
     await publishCatalogue(b, {
       [FLOW]: { operator: `operator of ${EVENTS}`, product: "events" },

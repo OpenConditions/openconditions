@@ -53,7 +53,7 @@ LANGUAGE sql AS $$
                SELECT 1 FROM "conditions".source_status p
                 WHERE p.source = src AND p.accepted_finished_at IS NOT NULL
                   AND LEAST(p.accepted_finished_at, p.accepted_readings_at, p.accepted_offers_at,
-                            p.accepted_records_at) > a.chosen_at)
+                            p.accepted_records_at) >= a.chosen_at)
              ELSE t.logical_id = a.logical_id AND t.origin = a.origin
                AND (SELECT read_whole FROM grants) END
     RETURNING t.source_id, t.origin, t.generation)

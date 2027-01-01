@@ -273,5 +273,6 @@ export async function poll(
             accepted_cadence_sec = excluded.accepted_cadence_sec,
             accepted_slowest_cadence_sec = excluded.accepted_slowest_cadence_sec,
             accepted_freshness_window_sec = excluded.accepted_freshness_window_sec`;
+    await publication.tx`SELECT conditions.settle_authority(${sourceId}, ${at})`;
   });
 }
