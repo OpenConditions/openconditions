@@ -42,11 +42,8 @@ export function createMessageSignProvider(
     id: PROVIDER_ID,
     async searchSigns(bbox, q) {
       if (!sources.ready) return { signs: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
-        bbox,
-        excludedBy(sources, q?.excludedSourceIds),
-      );
-      return partArea ? { signs: items, partial: "area" } : { signs: items };
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
+      return { signs: items, ...rest };
     },
     async getSign(id, q) {
       if (!sources.ready) return null;

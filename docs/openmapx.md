@@ -57,6 +57,12 @@ Some tasks are only possible on the host, because they need the recovery key, or
 
 Look for a successful poll and compare a known event in the coverage area with the map. A traffic-flow layer also needs a flow provider and Martin. For routing, [configure road coverage](routing.md) and wait for Data Manager to finish its work.
 
+### Show data from a peer
+
+Records your instance [reads from a peer](federation-onboarding.md) appear on the map under the peer's `display` grant. OpenMapX warns of a received road situation during a trip, or looks for a way around it, only if the peer also granted `alerts`. Planned routes never use it. A received road situation disappears at its deadline, even while OpenMapX can't reach your instance.
+
+OpenMapX credits a record from your instance's `/sources` list. If a feed of a peer isn't in that list, its records stay off the map and OpenMapX reports the area as incomplete.
+
 ## Read another server's data
 
 Choose a trusted HTTPS API base URL without embedded credentials, a query or a fragment. Preserve any path prefix. Check that it serves `/status` and `/sources`. Its operator can see requested areas, filters and record IDs. The local operator token stays on your server.

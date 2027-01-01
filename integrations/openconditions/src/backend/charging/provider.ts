@@ -56,12 +56,13 @@ export function createChargingSiteProvider(
     id: PROVIDER_ID,
     async searchSites(bbox, q) {
       if (!sources.ready) return { sites: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
+      const { items, ...rest } = await reader.search(
         bbox,
-        excludedBy(sources, q?.excludedSourceIds),
+        sources,
+        q?.excludedSourceIds,
         capOf(q?.maxSites),
       );
-      return partArea ? { sites: items, partial: "area" } : { sites: items };
+      return { sites: items, ...rest };
     },
     async getSite(id, q) {
       if (!sources.ready) return null;

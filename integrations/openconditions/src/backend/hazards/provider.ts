@@ -6,7 +6,7 @@ import type {
   HazardsProvider,
 } from "@openmapx/integration-sdk/hazards";
 import type { OpenConditionsClient, OpenConditionsParams } from "../client.js";
-import { createCursorGuard, MAX_AREA_PAGES } from "../features/read.js";
+import { createCursorGuard, MAX_AREA_PAGES, partialOf, unlistedOfPeer } from "../features/read.js";
 import { type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
 import {
@@ -137,6 +137,13 @@ export function createHazardsProvider(
   const admitted = (record: Rec, excluded?: ReadonlySet<string>): boolean =>
     listed(record) && !(excluded?.has(String(rec(record["provenance"])["sourceId"])) ?? false);
 
+  /** Why an answer over `records` misses some, if it does. */
+  const gapIn = (records: readonly Rec[], partArea: boolean, excluded?: readonly string[]) =>
+    partialOf(
+      partArea,
+      records.some((record) => !listed(record) && unlistedOfPeer(record, sources, excluded)),
+    );
+
   const unavailable = <T extends object>(empty: T): T & { partial: DataSourcePartialReason } => ({
     ...empty,
     partial: "unavailable",
@@ -170,7 +177,7 @@ export function createHazardsProvider(
       const alerts = records.flatMap((record) =>
         admitted(record, excluded) ? (situationToAlert(record, sources, q?.lang) ?? []) : [],
       );
-      return partArea ? { alerts, partial: "area" } : { alerts };
+      return { alerts, ...gapIn(records, partArea, q?.excludedSourceIds) };
     },
     async getNaturalHazards(bbox, q) {
       if (!sources.ready) return unavailable({ hazards: [] });
@@ -189,7 +196,7 @@ export function createHazardsProvider(
       const hazards = records.flatMap((record) =>
         admitted(record, excluded) ? (situationToNaturalHazard(record, sources, q.lang) ?? []) : [],
       );
-      return partArea ? { hazards, partial: "area" } : { hazards };
+      return { hazards, ...gapIn(records, partArea, q.excludedSourceIds) };
     },
     async getFirePixels(bbox, q) {
       if (!sources.ready) return unavailable({ pixels: [] });

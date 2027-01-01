@@ -49,11 +49,8 @@ export function createRoadWeatherProvider(
     id: PROVIDER_ID,
     async searchStations(bbox, q) {
       if (!sources.ready) return { stations: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
-        bbox,
-        excludedBy(sources, q?.excludedSourceIds),
-      );
-      return partArea ? { stations: items, partial: "area" } : { stations: items };
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
+      return { stations: items, ...rest };
     },
     async getStation(id, q) {
       if (!sources.ready) return null;

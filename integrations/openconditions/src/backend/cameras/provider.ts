@@ -53,13 +53,10 @@ export function createCameraProvider(
     id: PROVIDER_ID,
     async searchCameras(bbox, q) {
       if (!sources.ready) return { cameras: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
-        bbox,
-        excludedBy(sources, q?.excludedSourceIds),
-      );
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
       const types = q?.types && q.types.length > 0 ? new Set(q.types) : undefined;
       const cameras = types ? items.filter((camera) => types.has(camera.type)) : items;
-      return partArea ? { cameras, partial: "area" } : { cameras };
+      return { cameras, ...rest };
     },
     async getCamera(id, q) {
       if (!sources.ready) return null;

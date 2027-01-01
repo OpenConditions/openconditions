@@ -157,14 +157,14 @@ export function createBorderCrossingProvider(
     async searchCrossings(bbox, q) {
       if (!sources.ready) return { crossings: [], partial: "unavailable" };
       const excluded = excludedBy(sources, q?.excludedSourceIds);
-      const { items, partArea } = await reader.search(bbox, excluded);
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
       // A member stands at most the linking distance from its crossing, so it may lie just
       // outside the view; read the members only when a crossing could take hours from one.
       const hours = items.some(mayBorrowHours)
         ? await hoursIn(grown(bbox, LINKING_NEVER_M))
         : new Map<string, MemberHours>();
       const crossings = items.map((c) => withHours(c, hours, excluded));
-      return partArea ? { crossings, partial: "area" } : { crossings };
+      return { crossings, ...rest };
     },
     async getCrossing(id, q) {
       if (!sources.ready) return null;

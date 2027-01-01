@@ -787,7 +787,7 @@ describe("complete routing reads", () => {
     expect(result).toMatchObject({ complete: true });
     expect(result.events).toHaveLength(6001);
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toEqual({ bbox: "4,51,6,53", limit: 5000 });
+    expect(calls[0]).toEqual({ bbox: "4,51,6,53", limit: 5000, use: "routing" });
   });
 
   it("attaches each effect's evidence to its situation", async () => {

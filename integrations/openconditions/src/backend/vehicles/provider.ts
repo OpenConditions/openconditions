@@ -1,3 +1,4 @@
+import type { DataSourcePartialReason } from "@openmapx/integration-sdk/data-source";
 import type { BBox } from "@openmapx/integration-sdk/geo";
 import type { ServiceVehicle, ServiceVehicleProvider } from "@openmapx/integration-sdk/road";
 import type { OpenConditionsClient } from "../client.js";
@@ -7,6 +8,8 @@ import {
   type Excluded,
   excludedBy,
   partialCoverage,
+  partialOf,
+  unlistedOfPeer,
 } from "../features/read.js";
 import { type Rec, rec, str } from "../features/record.js";
 import type { LiveSources } from "../sources.js";
@@ -100,10 +103,12 @@ export function createServiceVehicleProvider(
 
   async function read(
     bbox: BBox,
-    excluded: Excluded,
+    excludedSourceIds: readonly string[] | undefined,
     matches?: VehicleMatch,
-  ): Promise<{ vehicles: ServiceVehicle[]; partArea: boolean }> {
+  ): Promise<{ vehicles: ServiceVehicle[]; partial?: DataSourcePartialReason }> {
+    const excluded = excludedBy(sources, excludedSourceIds);
     const vehicles: ServiceVehicle[] = [];
+    let unlisted = false;
     const repeated = createCursorGuard();
     let partArea = false;
     let read = 0;
@@ -132,21 +137,21 @@ export function createServiceVehicleProvider(
       const at = now().getTime();
       for (const entry of page.records) {
         const record = rec(entry);
+        unlisted ||= unlistedOfPeer(record, sources, excludedSourceIds);
         if (!admitted(record, excluded, at)) continue;
         const vehicle = readingToServiceVehicle(record, sources, matches);
         if (!vehicle) continue;
         vehicles.push({ ...vehicle, id: placedId(vehicle.id, vehicle.coordinates) });
       }
     } while (cursor !== null && progressed && read < MAX_POSITIONS);
-    return { vehicles, partArea: partArea || cursor !== null };
+    return { vehicles, ...partialOf(partArea || cursor !== null, unlisted) };
   }
 
   return {
     id: PROVIDER_ID,
     async searchVehicles(bbox, q) {
       if (!sources.ready) return { vehicles: [], partial: "unavailable" };
-      const { vehicles, partArea } = await read(bbox, excludedBy(sources, q?.excludedSourceIds));
-      return partArea ? { vehicles, partial: "area" } : { vehicles };
+      return read(bbox, q?.excludedSourceIds);
     },
     async getVehicle(id, q) {
       if (!sources.ready) return null;
@@ -157,7 +162,7 @@ export function createServiceVehicleProvider(
         samePlace(v.coordinates, at) || (v.trail?.some((p) => samePlace(p, at)) ?? false);
       const { vehicles } = await read(
         boxAround(at, FOLLOW_HALF_SIDE_M),
-        excludedBy(sources, q?.excludedSourceIds),
+        q?.excludedSourceIds,
         (v) => v.id === recordId || wasHere(v),
       );
       // Check the placed id after all pages. A later exact match beats an earlier fallback.

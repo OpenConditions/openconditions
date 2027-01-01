@@ -49,11 +49,8 @@ export function createParkingSiteProvider(
     id: PROVIDER_ID,
     async searchSites(bbox, q) {
       if (!sources.ready) return { sites: [], partial: "unavailable" };
-      const { items, partArea } = await reader.search(
-        bbox,
-        excludedBy(sources, q?.excludedSourceIds),
-      );
-      return partArea ? { sites: items, partial: "area" } : { sites: items };
+      const { items, ...rest } = await reader.search(bbox, sources, q?.excludedSourceIds);
+      return { sites: items, ...rest };
     },
     async getSite(id, q) {
       if (!sources.ready) return null;
