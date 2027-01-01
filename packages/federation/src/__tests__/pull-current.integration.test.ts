@@ -455,6 +455,28 @@ describe("a walk", () => {
     expect(await sameAs("situation", EVENTS)).toBe(1);
   });
 
+  it("bounds reclaim of gaps and never cascades through a closed grant's remaining gaps", async () => {
+    await poll(a, EVENTS, clock.now, { situations: [closure("kept", START)] });
+    await exchange.ask([closures()]);
+    await exchange.walk(EVENTS);
+    await b.sql`
+      INSERT INTO conditions.peer_event_gap
+        (grant_ref, epoch, after_version, after_ordinal, through_version, through_ordinal, reason, noted_at)
+      SELECT ref, epoch, n, 0, n, 1, 'unproven', ${clock.now}::timestamptz
+        FROM conditions.peer_grant CROSS JOIN generate_series(1, 2001) n`;
+    await b.sql`UPDATE conditions.peer_grant SET state = 'closed', reason = 'released', closed_at = ${clock.now}`;
+    const reclaim = (origin: string) =>
+      reclaimReceived(b.sql, { origin, now: clock.now, batch: 1000 });
+    expect((await reclaim("other.example.org")).grants).toBe(0);
+    expect(await count(b, "peer_event_gap")).toBe(2001);
+    expect((await reclaim(A)).grants).toBe(0);
+    expect(await count(b, "peer_event_gap")).toBe(1001);
+    expect((await reclaim(A)).grants).toBe(0);
+    expect(await count(b, "peer_event_gap")).toBe(1);
+    expect((await reclaim(A)).grants).toBe(1);
+    expect(await count(b, "peer_event_gap")).toBe(0);
+  });
+
   it("hides a large interval difference without updating its tail and reclaims it in bounded calls", async () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("kept", clock.now)] });
     await exchange.ask([closures()]);

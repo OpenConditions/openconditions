@@ -257,6 +257,17 @@ export async function reclaimReceived(
        WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
          AND (g.state = 'closed' OR m.version <= g.base_version)
        LIMIT ${batch})`;
+  // Gaps follow the retained history. A closed grant without events had
+  // its gaps deleted with the grant. Drain them at the same pace as events.
+  await sql`
+    DELETE FROM conditions.peer_event_gap WHERE ctid IN (
+      SELECT e.ctid FROM conditions.peer_event_gap e JOIN conditions.peer_grant g ON g.ref = e.grant_ref
+       WHERE (${opts.origin ?? null}::text IS NULL OR g.origin = ${opts.origin ?? null})
+         AND (e.noted_at < ${eventsBefore} OR e.epoch <> g.epoch
+           OR (g.state = 'closed' AND (g.reason = ANY(${[...PURGED_REASONS]}::text[])
+             OR g.closed_at < ${closedBefore}
+             OR NOT EXISTS (SELECT 1 FROM conditions.peer_event r WHERE r.grant_ref = g.ref))))
+       LIMIT ${batch})`;
   // Do not turn a bounded grant deletion into an unbounded cascade.
   const grants = await sql`
     DELETE FROM conditions.peer_grant WHERE ref = ANY(ARRAY(
@@ -265,6 +276,7 @@ export async function reclaimReceived(
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_member m WHERE m.grant_ref = g.ref)
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_mark m WHERE m.grant_ref = g.ref)
          AND NOT EXISTS (SELECT 1 FROM conditions.peer_event e WHERE e.grant_ref = g.ref)
+         AND NOT EXISTS (SELECT 1 FROM conditions.peer_event_gap e WHERE e.grant_ref = g.ref)
        LIMIT ${batch}))`;
   total.grants = grants.count;
   return total;
