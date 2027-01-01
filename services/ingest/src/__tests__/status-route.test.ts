@@ -1,6 +1,8 @@
 import Fastify from "fastify";
 import { afterEach, expect, it } from "vitest";
+import { registerScope } from "../api/scope.js";
 import { registerStatusRoute } from "../status-route.js";
+import { createTrustProxy } from "../trust-proxy.js";
 
 const app = { current: Fastify() };
 afterEach(() => app.current.close());
@@ -63,4 +65,35 @@ it("says that no importer works here, while it goes on serving what is stored", 
     200,
     { status: "ok", service, importers: "halted", restricted },
   ]);
+});
+
+it("tells its operator alone which client a request through the proxy counts for", async () => {
+  const token = "t".repeat(40);
+  const proxy = "172.18.0.2";
+  const seenBehind = async (trusted: string | undefined, operator = true) => {
+    await app.current.close();
+    app.current = Fastify({ trustProxy: createTrustProxy(trusted) });
+    registerScope(app.current, token);
+    registerStatusRoute(app.current, {
+      authority: { assured: true },
+      standby: () => false,
+      handover: false,
+      recovering: () => false,
+      halted: () => false,
+      restricted: () => 7,
+    });
+    const res = await app.current.inject({
+      url: "/status",
+      remoteAddress: proxy,
+      headers: {
+        // What the client sent, and what the proxy added.
+        "x-forwarded-for": "192.0.2.1, 203.0.113.1",
+        ...(operator ? { authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    return res.json().client;
+  };
+  expect(await seenBehind(proxy)).toBe("203.0.113.1");
+  expect(await seenBehind(undefined)).toBe(proxy);
+  expect(await seenBehind(proxy, false)).toBeUndefined();
 });

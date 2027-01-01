@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { scopeOf } from "./api/scope.js";
 import type { WorkAuthority } from "./authority/lease.js";
 
 export interface StatusDeps {
@@ -22,10 +23,12 @@ export interface StatusDeps {
  * same, since another start would not help it: it says so without the reason,
  * which is the operator's to read. `restricted` is another number whenever a use
  * was taken away: whoever keeps a copy of an answer, or something derived from one,
- * drops it then.
+ * drops it then. An operator is told as well which address the request counts for,
+ * the one thing that shows whether the proxies in front are named as they are:
+ * the log holds no address.
  */
 export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): void {
-  app.get("/status", async (_req, reply) => {
+  app.get("/status", async (req, reply) => {
     const standby = deps.standby();
     const fit = standby || deps.authority.assured;
     return reply.status(fit ? 200 : 503).send({
@@ -35,6 +38,7 @@ export function registerStatusRoute(app: FastifyInstance, deps: StatusDeps): voi
       ...(deps.recovering() && { recovery: "held" }),
       ...(deps.halted() && { importers: "halted" }),
       restricted: deps.restricted(),
+      ...(scopeOf(req) === "operator" && { client: req.ip }),
     });
   });
 }

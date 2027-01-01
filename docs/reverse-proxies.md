@@ -194,13 +194,16 @@ On a [public stream](public-stream-reconnect.md), a reconnect starts a new snaps
 
 ## Check your setup
 
-Send a request with a forged address through the public name, then read the ingest log.
+Ask for the status through the public name with a forged address and the [operator token](configuration.md#http-access). For the operator, ingest adds the address it counts the request for. Its log holds no addresses.
 
 ```bash
-curl -s -o /dev/null -H 'X-Forwarded-For: 192.0.2.1' 'https://maps.example.org/situations?limit=1'
+printf 'Authorization: Bearer %s\n' "${OPENCONDITIONS_OPERATOR_TOKEN:?Set the operator token}" |
+  curl -fsS -H @- -H 'X-Forwarded-For: 192.0.2.1' https://maps.example.org/status | jq -r .client
 ```
 
-The `remoteAddress` on the `incoming request` line should be your public address. If it is the CDN's or the proxy's, a hop is missing from the settings. If it is `192.0.2.1`, a proxy or a setting trusts too much.
+Expect your own public address. If it is the address of the CDN or the proxy, a hop is missing from the settings. If it is `192.0.2.1`, a proxy or a setting trusts too much. If it is `null`, the answer is the public one: set the operator token for ingest and check that the proxy passes the `Authorization` header on.
+
+Without the token, look for a warning in the ingest log that an `X-Forwarded-For` was ignored. Ingest writes it at most every ten minutes, when the sender is not in `TRUST_PROXY_CIDRS`.
 
 The contributions API also logs a warning, at most every ten minutes, when it ignores the header of an enrollment. That means either a proxy its setting does not name or a client that sent the header itself. The service cannot tell the two apart, so compare the connection with your proxies.
 
