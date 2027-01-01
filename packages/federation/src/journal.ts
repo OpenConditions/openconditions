@@ -24,16 +24,15 @@
  *
  * In each case {@link ensureJournalEpoch} starts a new epoch at boot. Every
  * source's publication gets a new epoch of its own, since its versions belong
- * to the same history: a peer's grants are issued again, its events report
- * the gap, and it walks what holds now from the start. The journal is emptied.
- * Readers discard every copy
- * from the former history before reading the new one.
+ * to the same history: a peer's grants are issued again, its events report the
+ * gap, and it walks what holds now from the start. The journal is emptied.
+ * Readers discard every copy from the former history before reading the new
+ * one.
  *
  * The fence (`txid < pg_snapshot_xmin(pg_current_snapshot())`, see
  * outbox.ts) holds back every committed entry while an older write
  * transaction is open anywhere on the server. {@link readJournalLag} says how
- * long it has been holding entries back, so the service can warn when that
- * exceeds the convergence bound it advertises.
+ * long it has been holding entries back, so the service can warn of it.
  */
 import { advanceInstanceRevision, lockInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -106,19 +105,19 @@ async function readIdentity(sql: postgres.Sql): Promise<JournalIdentity> {
 class EpochLockTimeout extends Error {}
 
 /**
- * Makes sure the journal belongs to the database's current history, starting
- * a new epoch when the row is missing (`requested`), when the database's OID
- * or the cluster's system identifier differs from the stored one
+ * Makes sure the journal belongs to the database's current history, starting a
+ * new epoch when the row is missing (`requested`), when the database's OID or
+ * the cluster's system identifier differs from the stored one
  * (`database-replaced`), when transaction ids went back
  * (`transaction-ids-went-back`) or when the Postgres timeline changed
- * (`timeline-changed`). Otherwise it notes how far the transaction ids got,
- * and the timeline, OID and identifier where they were not yet known. A value
- * that cannot be read now is compared with nothing. `identity` replaces what
- * is read of the database; tests use it to stand for another database.
- * Starting an epoch empties the journal, of erasures too, in one transaction
- * serialized by an advisory lock, so two callers never both start one. Emptying the journal waits for its lock; a wait past the pool's
- * `lock_timeout` is tried again, {@link JOURNAL_EPOCH_ATTEMPTS} times in all,
- * before it throws.
+ * (`timeline-changed`). Otherwise it notes how far the transaction ids got, and
+ * the timeline, OID and identifier where they were not yet known. A value that
+ * cannot be read now is compared with nothing. `identity` replaces what is read
+ * of the database; tests use it to stand for another database. Starting an
+ * epoch empties the journal, of erasures too, in one transaction serialized by
+ * an advisory lock, so two callers never both start one. Emptying the journal
+ * waits for its lock; a wait past the pool's `lock_timeout` is tried again,
+ * {@link JOURNAL_EPOCH_ATTEMPTS} times in all, before it throws.
  */
 export async function ensureJournalEpoch(
   sql: postgres.Sql,

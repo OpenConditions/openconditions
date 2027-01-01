@@ -9,10 +9,7 @@
       "iso3166": ["NL"]
     },
     "license": "CC0-1.0",
-    "trustTier": 1,
-    "capabilities": {
-      "convergenceBound": 300
-    }
+    "trustTier": 1
   },
   "pin": {
     "instanceId": "oc-nl",
@@ -40,7 +37,6 @@
       "iso3166": ["NL"]
     },
     "capabilities": {
-      "convergenceBound": 300,
       "protocolVersion": "0.4",
       "schemaVersions": ["kernel@1.0"],
       "wireFormats": ["application/json"],

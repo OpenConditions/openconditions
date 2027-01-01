@@ -78,8 +78,9 @@ const KEY_CYCLE_MS = 6 * 60 * 60 * 1000;
 const GRANTS_CYCLE_MS = 60_000;
 const RECLAIM_CYCLE_MS = 5 * 60 * 1000;
 
-/** How often the journal's fence lag is checked against the convergence bound. */
+/** How often the journal's fence lag is checked, and how long it may be before it is warned about. */
 const LAG_CYCLE_MS = 60_000;
+const LAG_BOUND_SEC = 300;
 
 async function boot() {
   const url = requireCredential(process.env, "DATABASE_URL");
@@ -211,7 +212,8 @@ async function boot() {
     scheduler.every("key", KEY_CYCLE_MS, maintainKey);
   }
 
-  // One per-peer limiter for what peers ask of this instance. Its own pull is not metered.
+  // One per-peer limiter for what peers ask of this instance. Its own pull is
+  // not metered.
   const rateLimiter = createInMemoryRateLimiter();
   const peers = await PeerBook.load(sql, settings.peers);
   // Pages never take the last two connections: a check, an erasure and a
@@ -236,18 +238,18 @@ async function boot() {
   void noteSeenXid();
   scheduler.every("seen-xid", SEEN_XID_CYCLE_MS, noteSeenXid);
 
-  // Lag check: the journal's fence holds back every committed entry while an
-  // older write transaction is open anywhere on the server. Warns while that
-  // lasts longer than the convergence bound this instance advertises, naming
-  // the session that holds it where this role may see it. Single-flight.
+  // Lag check: the journal's fence holds back every committed entry of the
+  // public outbox while an older write transaction is open anywhere on the
+  // server. What peers read under their grants does not wait for it. Warns
+  // while that lasts, naming the session that holds it where this role may see
+  // it. Single-flight.
   if (settings.enabled) {
-    const boundSec = settings.actor.capabilities.convergenceBound;
     let watch: JournalLagWatch = { warnedAt: null };
     const checkLag = async () => {
       try {
         const nowIso = new Date().toISOString();
         const lag = await readJournalLag(sql, nowIso);
-        const decided = journalLagNotice(watch, lag.lagSec, boundSec, Date.parse(nowIso));
+        const decided = journalLagNotice(watch, lag.lagSec, LAG_BOUND_SEC, Date.parse(nowIso));
         watch = decided.watch;
         if (decided.notice === "warn") {
           const holder = await readFenceHolder(sql);
@@ -261,11 +263,10 @@ async function boot() {
                       (Date.parse(nowIso) - Date.parse(holder.xactStart)) / 1000,
                     )} s`);
           coreLog.warn(
-            `[federation-api] journal entries held back ${lag.lagSec} s, past the ` +
-              `convergence bound of ${boundSec} s${held}`,
+            `[federation-api] entries of the public outbox held back ${lag.lagSec} s${held}`,
           );
         } else if (decided.notice === "recovered") {
-          coreLog.info("[federation-api] journal lag back within the convergence bound");
+          coreLog.info("[federation-api] the public outbox is no longer held back");
         }
       } catch (err) {
         coreLog.error("[federation-api] journal lag check failed:", err);

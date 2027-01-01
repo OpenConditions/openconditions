@@ -30,8 +30,7 @@ export async function refreshPeers(
   opts: { fetchImpl: typeof fetch; now: string },
 ): Promise<PeerUpkeep[]> {
   if (!settings.enabled) return [];
-  const actor = settings.actor;
-  const local = actorCapabilities(actor.capabilities, schemaVersions(productionRegistry()));
+  const local = actorCapabilities(schemaVersions(productionRegistry()));
   const results: PeerUpkeep[] = [];
   for (const peer of peers.forExchange("pinned")) {
     const capabilities = await refreshPeerCapabilities(sql, peer, {

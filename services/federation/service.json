@@ -119,7 +119,7 @@
       "OPENCONDITIONS_FEDERATION_ACTOR": {
         "type": "string",
         "title": "Actor config",
-        "description": "Required when enabled. This instance's actor config as inline JSON or a path to a JSON file: instanceId, baseUrl (the public origin peers reach the service at), operator, jurisdiction, coverage, licence, trust tier and capabilities.",
+        "description": "Required when enabled. This instance's actor config as inline JSON or a path to a JSON file: instanceId, baseUrl (the public origin peers reach the service at), operator, jurisdiction, coverage, licence and trust tier.",
         "default": "",
         "x-openmapx-secret": false
       },

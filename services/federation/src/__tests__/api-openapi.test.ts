@@ -27,9 +27,6 @@ const ACTOR_CONFIG = {
   coverage: { iso3166: ["NL"] },
   license: "ODbL-1.0",
   trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
 };
 
 const ENABLED_ENV: Record<string, string> = {

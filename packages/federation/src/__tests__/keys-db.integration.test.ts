@@ -40,9 +40,6 @@ const ACTOR_CONFIG: ActorConfig = {
   coverage: { iso3166: ["NL"] },
   license: "ODbL-1.0",
   trustTier: 0,
-  capabilities: {
-    convergenceBound: 300,
-  },
 };
 
 beforeAll(async () => {

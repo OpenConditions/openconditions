@@ -10,8 +10,6 @@
  *    majors share nothing and cannot federate.
  *  - wireFormats — the plain set intersection; two peers with no wire format
  *    in common cannot read each other's documents, so they cannot federate.
- *  - convergenceBound — the MAX of the two: the looser bound BOTH can meet (a
- *    peer promising ≤300s convergence and one promising ≤600s jointly meet 600s).
  *
  * A major protocol transition is expected to run a long dual-support window so
  * peers overlap on a common version across the upgrade; that windowing is an
@@ -40,7 +38,6 @@ export interface NegotiableCapabilities {
   protocolVersions?: string[];
   schemaVersions: string[];
   wireFormats: string[];
-  convergenceBound: number;
 }
 
 export interface NegotiatedCapabilities {
@@ -50,8 +47,6 @@ export interface NegotiatedCapabilities {
   schemaVersions: string[];
   /** Intersection of the two wire-format sets (order follows `local`). */
   wireFormats: string[];
-  /** The MAX of the two convergence bounds — the looser bound both can meet. */
-  convergenceBound: number;
 }
 
 /**
@@ -96,9 +91,9 @@ function intersect(local: string[], peer: string[]): string[] {
 /**
  * Intersects two instances' capabilities into the terms both can honour. The
  * negotiated result is what the service stores as the agreed contract for the
- * pair (storage is the caller's; this function is the pure negotiation). Throws {@link CapabilityNegotiationError} when the two share no
- * protocol version, kernel major or wire format — an incompatible pair that
- * must not federate.
+ * pair (storage is the caller's; this function is the pure negotiation). Throws
+ * {@link CapabilityNegotiationError} when the two share no protocol version,
+ * kernel major or wire format — an incompatible pair that must not federate.
  */
 export function negotiateCapabilities(
   local: NegotiableCapabilities,
@@ -127,6 +122,5 @@ export function negotiateCapabilities(
     protocolVersion,
     schemaVersions,
     wireFormats,
-    convergenceBound: Math.max(local.convergenceBound, peer.convergenceBound),
   };
 }

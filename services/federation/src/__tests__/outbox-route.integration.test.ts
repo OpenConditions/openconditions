@@ -1,8 +1,5 @@
 import { SecretsKey } from "@openconditions/core/server";
-import type {
-  OutboxEntry,
-  OutboxPage as WireOutboxPage,
-} from "@openconditions/federation";
+import type { OutboxEntry, OutboxPage as WireOutboxPage } from "@openconditions/federation";
 import {
   createInMemoryRateLimiter,
   encodeOutboxCursor,

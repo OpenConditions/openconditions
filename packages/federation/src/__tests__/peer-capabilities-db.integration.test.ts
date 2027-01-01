@@ -36,11 +36,8 @@ const CONFIG: ActorConfig = {
   coverage: { iso3166: ["BE"] },
   license: "ODbL-1.0",
   trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
 };
-const local = actorCapabilities(CONFIG.capabilities, versions);
+const local = actorCapabilities(versions);
 
 let key: InstanceKey;
 const peer = (): PeerRecord => ({

@@ -10,7 +10,6 @@ function caps(overrides: Partial<NegotiableCapabilities> = {}): NegotiableCapabi
     protocolVersion: "1.0",
     schemaVersions: ["kernel@1.0", "situation/incident@1.0"],
     wireFormats: ["application/json"],
-    convergenceBound: 300,
     ...overrides,
   };
 }
@@ -53,14 +52,6 @@ describe("negotiateCapabilities", () => {
     const negotiated = negotiateCapabilities(local, peer);
     expect(negotiated.schemaVersions).toEqual(["kernel@1", "situation/incident@1"]);
     expect(negotiated.wireFormats).toEqual(["application/cbor"]);
-  });
-
-  it("takes the MAX (looser) convergenceBound both can meet", () => {
-    const negotiated = negotiateCapabilities(
-      caps({ convergenceBound: 120 }),
-      caps({ convergenceBound: 600 }),
-    );
-    expect(negotiated.convergenceBound).toBe(600);
   });
 
   it("throws when there is NO common protocol version (peers cannot federate)", () => {

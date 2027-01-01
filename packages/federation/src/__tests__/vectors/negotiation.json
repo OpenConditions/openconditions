@@ -7,21 +7,18 @@
       "local": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@1.0", "situation/incident@1.0", "situation/closure@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "peer": {
         "protocolVersion": "0.5",
         "protocolVersions": ["0.4"],
         "schemaVersions": ["kernel@1.0", "situation/incident@1.2", "situation/closure@2.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 600
+        "wireFormats": ["application/json"]
       },
       "expected": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@1", "situation/incident@1"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 600
+        "wireFormats": ["application/json"]
       }
     },
     {
@@ -30,21 +27,18 @@
         "protocolVersion": "0.10",
         "protocolVersions": ["0.9"],
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "peer": {
         "protocolVersion": "0.9",
         "protocolVersions": ["0.10"],
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "expected": {
         "protocolVersion": "0.10",
         "schemaVersions": ["kernel@1"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       }
     }
   ],
@@ -54,14 +48,12 @@
       "local": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "peer": {
         "protocolVersion": "0.5",
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "reason": "protocol"
     },
@@ -70,14 +62,12 @@
       "local": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "peer": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@2.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "reason": "kernel"
     },
@@ -86,14 +76,12 @@
       "local": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/json"],
-        "convergenceBound": 300
+        "wireFormats": ["application/json"]
       },
       "peer": {
         "protocolVersion": "0.4",
         "schemaVersions": ["kernel@1.0"],
-        "wireFormats": ["application/cbor"],
-        "convergenceBound": 300
+        "wireFormats": ["application/cbor"]
       },
       "reason": "wireFormat"
     }

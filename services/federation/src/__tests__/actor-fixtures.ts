@@ -3,7 +3,7 @@ import { TEST_SECRETS_KEY } from "@openconditions/test-database";
 
 export const BASE_URL = "https://conditions.example.org";
 
-export const routeActor = (protocolVersion?: string) => ({
+export const routeActor = () => ({
   instanceId: "oc-test",
   baseUrl: BASE_URL,
   operator: "Test Operator",
@@ -11,10 +11,6 @@ export const routeActor = (protocolVersion?: string) => ({
   coverage: { iso3166: ["NL"] },
   license: "ODbL-1.0",
   trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-    ...(protocolVersion ? { protocolVersion } : {}),
-  },
 });
 
 export function routeEnv(peerA: InstanceKey, peerB: InstanceKey) {
@@ -53,6 +49,5 @@ export const peerSettingsEnv = () => ({
     coverage: {},
     license: "ODbL-1.0",
     trustTier: 1,
-    capabilities: { convergenceBound: 300 },
   }),
 });

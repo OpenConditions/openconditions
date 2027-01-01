@@ -4,7 +4,6 @@ export type {
   ActorCoverage,
   ActorDocument,
   ActorPublicKey,
-  ConfiguredCapabilities,
 } from "./actor.js";
 export {
   ACTOR_WELL_KNOWN_PATH,

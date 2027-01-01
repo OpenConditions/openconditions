@@ -22,9 +22,6 @@ const ACTOR_CONFIG: ActorConfig = {
   coverage: { iso3166: ["NL"] },
   license: "ODbL-1.0",
   trustTier: 1,
-  capabilities: {
-    convergenceBound: 300,
-  },
 };
 
 function peer(pinnedKeys: string[], overrides: Partial<PeerRecord> = {}): PeerRecord {

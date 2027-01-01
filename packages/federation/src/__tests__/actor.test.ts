@@ -20,9 +20,6 @@ function config(overrides: Partial<ActorConfig> = {}): ActorConfig {
     coverage: { iso3166: ["NL"], bbox: [3.3, 50.7, 7.2, 53.6] },
     license: "ODbL-1.0",
     trustTier: 1,
-    capabilities: {
-      convergenceBound: 300,
-    },
     ...overrides,
   };
 }
@@ -61,7 +58,6 @@ describe("buildActorDocument", () => {
     const doc = buildActorDocument(config(), [key], VERSIONS);
     expect(doc.capabilities).toEqual({
       protocolVersion: "0.4",
-      convergenceBound: 300,
       schemaVersions: VERSIONS,
       wireFormats: [FEDERATION_JSON],
       outboxFilters: [
@@ -158,16 +154,6 @@ describe("parseActorConfig", () => {
     expect(parseActorConfig(cfg)).toEqual(cfg);
   });
 
-  it("accepts a stated version only when it is the build's", () => {
-    const parse = (extra: object) =>
-      parseActorConfig({ ...config(), capabilities: { convergenceBound: 300, ...extra } });
-    expect(parse({ protocolVersion: "0.4", protocolVersions: ["0.4"] })).toEqual(config());
-    expect(() => parse({ protocolVersion: "1.0" })).toThrow(/protocolVersion/);
-    expect(() => parse({ protocolVersion: "0.4", protocolVersions: ["0.4", "0.5"] })).toThrow(
-      /protocolVersions/,
-    );
-  });
-
   it.each([
     "https://u:p@c.example",
     "https://c.example/?x",
@@ -183,9 +169,6 @@ describe("parseActorConfig", () => {
     expect(() => parseActorConfig(JSON.stringify({ instanceId: "x" }))).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), baseUrl: "ftp://nope" })).toThrow(TypeError);
     expect(() => parseActorConfig({ ...config(), trustTier: 3 })).toThrow(TypeError);
-    expect(() =>
-      parseActorConfig({ ...config(), capabilities: { protocolVersion: "0.4" } }),
-    ).toThrow(TypeError);
   });
 
   it("refuses configured supportedTypes: the registry's schema versions say what is carried", () => {
@@ -195,27 +178,11 @@ describe("parseActorConfig", () => {
     expect(() => parseActorConfig({ ...config(), supportedTypes: [] })).toThrow(/supportedTypes/);
   });
 
-  it("refuses configured schema versions: the registry advertises them", () => {
-    const cfg = config();
-    expect(() =>
-      parseActorConfig({ ...cfg, capabilities: { ...cfg.capabilities, schemaVersions: ["1"] } }),
-    ).toThrow(/capabilities\.schemaVersions/);
-  });
-
-  it("refuses what the build advertises, and the fields that are gone", () => {
-    const cfg = config();
-    const configured = (extra: Record<string, unknown>) =>
-      parseActorConfig({ ...cfg, capabilities: { ...cfg.capabilities, ...extra } });
-    for (const field of ["wireFormats", "outboxFilters"]) {
-      expect(() => configured({ [field]: [] })).toThrow(
-        new RegExp(`capabilities\\.${field} is advertised from the build, not configured`),
+  it("refuses configured capabilities: the build says what it does", () => {
+    for (const capabilities of [{}, { protocolVersion: "0.4" }, { schemaVersions: ["1"] }]) {
+      expect(() => parseActorConfig({ ...config(), capabilities })).toThrow(
+        /capabilities are what the build does, not configured/,
       );
     }
-    expect(() => configured({ maxEventRate: 10 })).toThrow(
-      /capabilities\.maxEventRate is gone: a peer's rate is the budget of the tier/,
-    );
-    expect(() => configured({ mtlsRequired: true })).toThrow(
-      /capabilities\.mtlsRequired is gone: .*per-peer setting/,
-    );
   });
 });
