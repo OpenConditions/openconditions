@@ -156,6 +156,9 @@ export const FEDERATION_GRANTS = [
     "report_evidence",
   ].flatMap((table) => ["SELECT", "INSERT", "DELETE"].map((p) => `table ${table} ${p}`)),
   "table federation_outbox TRUNCATE",
+  ...["federation_outbox", "situation_revision", "feature_revision", "offer_revision"].map(
+    (table) => `column ${table}.snapshot UPDATE`,
+  ),
   "table contributor_receipt SELECT",
   "table contributor_receipt INSERT",
   "column report_evidence.record_id UPDATE",

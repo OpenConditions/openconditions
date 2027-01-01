@@ -1,4 +1,4 @@
-import { recordErasure, standingErasures } from "@openconditions/core/server";
+import { readRecord, recordErasure, standingErasures } from "@openconditions/core/server";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { enforceErasures, eraseRecord, liftRecord } from "../erase.js";
@@ -123,6 +123,39 @@ describe("an erased record", () => {
     expect(events).toEqual([{ operation: "delete", tombstone_reason: "rights_revoked" }]);
     const [kept] = await sql<Rec[]>`SELECT * FROM conditions.federation_tombstone`;
     expect(JSON.stringify(kept)).not.toContain("e1");
+  });
+
+  it("is named by no other record, nor by what one that refers to it was or ended as", async () => {
+    const to = { relations: [{ ref: { class: "situation", id }, relation: "related" }] };
+    const gone = situationDraft("gone", to);
+    const reworded = { ...other, headline: [{ lang: "nl", text: "Weer iets anders" }] };
+    await poll(EVENTS, { situations: [draft, { ...other, ...to }, gone] }, T0);
+    await poll(EVENTS, { situations: [draft, reworded] }, "2026-10-01T10:02:00.000Z");
+    expect(await idsOf("situation")).toEqual([id, other["id"]]);
+    const told = async () =>
+      sql`SELECT record_id, operation FROM conditions.federation_outbox
+           WHERE record_id <> ${id} ORDER BY seq`;
+    const before = await told();
+
+    expect(await erase()).toBe("erased");
+    expect(await readRecord(sql, "situation", id)).toBeUndefined();
+    expect(await readRecord(sql, "situation", gone["id"] as string)).toMatchObject({
+      revision: 2,
+      tombstone: { reason: "withdrawn" },
+    });
+    for (const table of [
+      "situation",
+      "situation_revision",
+      "federation_outbox",
+      "record_relation",
+    ]) {
+      const rows = await sql<Rec[]>`SELECT * FROM ${sql(`conditions.${table}`)}`;
+      const naming = rows.filter((row) => JSON.stringify(row).includes(`${id}"`));
+      // Its own row and its end.
+      expect(naming.length, table).toBe(["situation", "federation_outbox"].includes(table) ? 1 : 0);
+    }
+    // What they were and how they ended is still told.
+    expect(await told()).toEqual(before);
   });
 
   it("cannot be stored by a writer that does not ask", async () => {

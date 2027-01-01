@@ -638,6 +638,8 @@ BEGIN
       TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.source_publication, conditions.binding_queue
       TO openconditions_federation;
+    GRANT UPDATE (snapshot) ON conditions.situation_revision, conditions.feature_revision,
+      conditions.offer_revision, conditions.federation_outbox TO openconditions_federation;
     GRANT SELECT, INSERT, DELETE ON conditions.situation_revision, conditions.feature_revision,
       conditions.offer_revision, conditions.record_relation, conditions.situation_effect,
       conditions.feature_canonical TO openconditions_federation;

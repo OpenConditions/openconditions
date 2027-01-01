@@ -8,6 +8,7 @@ import { observationId } from "@openconditions/model";
 import { roadsDomain } from "@openconditions/roads/descriptor";
 import type postgres from "postgres";
 import { createRoleState } from "../../pipeline/run.js";
+import type { RawArchive } from "../../raw/archive.js";
 import { runSource } from "./authority.js";
 import { testFeed } from "./catalog.js";
 import { type StubDomain, stubImporters } from "./stub-importers.js";
@@ -129,7 +130,7 @@ export const flowFeed = (outputs?: readonly string[]) =>
   });
 
 /** One process polling the feed; each poll answers with the sites it is given. */
-export function flowPoller(sql: postgres.Sql, outputs?: readonly string[]) {
+export function flowPoller(sql: postgres.Sql, outputs?: readonly string[], raw?: RawArchive) {
   const roles = createRoleState();
   const domain = {
     ...roadsDomain,
@@ -149,6 +150,7 @@ export function flowPoller(sql: postgres.Sql, outputs?: readonly string[]) {
       sql,
       roles,
       importers,
+      ...(raw ? { raw } : {}),
       fetch: (async () =>
         new Response(JSON.stringify(sites), {
           headers: { "content-type": "application/json" },

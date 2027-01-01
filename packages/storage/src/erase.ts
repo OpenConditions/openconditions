@@ -1,4 +1,5 @@
 import {
+  type Erasures,
   liftErasure,
   REVISIONED_CLASSES,
   type RevisionedClass,
@@ -15,7 +16,7 @@ import {
   type Registry,
 } from "@openconditions/model";
 import type postgres from "postgres";
-import { insertRows } from "./bulk.js";
+import { insertRows, writeBatches } from "./bulk.js";
 import { updateCanonicalView } from "./canonical-view.js";
 import { type RemovalTx, removeDerived, stopDerivations } from "./derivations.js";
 import { advanceInstanceRevision } from "./instance-state.js";
@@ -47,7 +48,7 @@ interface Holding {
   records: { class: RevisionedClass; id: string; source_id: string }[];
   /** Readings about it. */
   series: { id: string; source_id: string }[];
-  /** Records that only refer to it, which stay without the reference. */
+  /** Records, ended ones too, that only refer to it, which stay without the reference. */
   referring: { class: RevisionedClass; id: string; source_id: string }[];
 }
 
@@ -55,7 +56,7 @@ interface Holding {
 async function holdingOf(tx: Tx, ids: readonly string[]): Promise<Holding> {
   const wanted = ids as string[];
   const refs = wanted.map((id) => ({ provenance: { derivedFrom: { records: [{ id }] } } }));
-  const sources = [...new Set(wanted.map((id) => parseRecordId(id)?.namespace ?? ""))];
+  const sources = namespacesOf(wanted);
   const records = await tx<Holding["records"]>`
     SELECT class, id, source_id FROM (
       SELECT 'situation' AS class, id, source_id, tombstone_reason FROM conditions.situation
@@ -76,18 +77,33 @@ async function holdingOf(tx: Tx, ids: readonly string[]): Promise<Holding> {
     SELECT series_id::text AS id, source_id FROM conditions.observation_latest
      WHERE feature_id = ANY(${wanted}::text[]) AND source_id <> ALL(${[...FUSED_SOURCE_IDS]}::text[])
      ORDER BY series_id`;
-  const referring = await tx<Holding["referring"]>`
-    SELECT DISTINCT r.from_class AS class, r.from_id AS id,
-           COALESCE(s.source_id, f.source_id, o.source_id) AS source_id
-      FROM conditions.record_relation r
-      LEFT JOIN conditions.situation s ON r.from_class = 'situation' AND s.id = r.from_id
-      LEFT JOIN conditions.feature f ON r.from_class = 'feature' AND f.id = r.from_id
-      LEFT JOIN conditions.offer o ON r.from_class = 'offer' AND o.id = r.from_id
-     WHERE r.to_id = ANY(${wanted}::text[]) AND r.from_id <> ALL(${wanted}::text[])
-       AND COALESCE(s.source_id, f.source_id, o.source_id) IS NOT NULL
-     ORDER BY 1, 2`;
+  // The relations of a record that ended are in no table, and a source relates its own records.
+  const referring = await tx.unsafe<Holding["referring"]>(
+    `${REVISIONED_CLASSES.map(
+      (cls) => `
+      SELECT '${cls}' AS class, id, source_id FROM conditions.${cls}
+       WHERE id IN (SELECT from_id FROM conditions.record_relation
+                     WHERE from_class = '${cls}' AND to_id = ANY($1::text[]))
+         AND id <> ALL($1::text[])
+      UNION
+      SELECT '${cls}', id, source_id FROM conditions.${cls}
+       WHERE source_id = ANY($2::text[]) AND tombstoned_at IS NOT NULL
+         AND ${relatesTo("record", "$1")}`,
+    ).join(" UNION ALL ")} ORDER BY 1, 2`,
+    [wanted, sources],
+  );
   return { records, series, referring };
 }
+
+const namespacesOf = (ids: readonly string[]) => [
+  ...new Set(ids.map((id) => parseRecordId(id)?.namespace ?? "")),
+];
+
+/** The SQL condition under which the record in `json` refers to one of the ids in the parameter `ids`. */
+const relatesTo = (json: string, ids: string) =>
+  `${json} -> 'relations' @> ANY(ARRAY(
+     SELECT jsonb_build_array(jsonb_build_object('ref', jsonb_build_object('id', x)))
+       FROM unnest(${ids}::text[]) x))`;
 
 const sourcesOf = ({ records, series, referring }: Holding) =>
   [...records, ...series, ...referring].map((row) => row.source_id);
@@ -122,10 +138,18 @@ async function removeTraces(tx: RemovalTx, ids: readonly string[]): Promise<void
   }
 }
 
+/** The record as it is without its relations to erased ones, under a hash of its own. */
+function unnamed(erasures: Erasures, record: Rec): Rec {
+  const rest = erasures.withoutRelations(record);
+  return rest === record || rest["contentHash"] === undefined
+    ? rest
+    : { ...rest, contentHash: contentHash(rest) };
+}
+
 /**
- * Takes the relations to erased records out of the live ones that have them, at a
- * new revision, and deletes the earlier revisions that named them. Their sources
- * may go on stating the relation: it is left out of what they state as well
+ * Takes the relations to erased records out of those that have them: a live one
+ * gets a new revision, one that ended stays as it ended. Their sources may go on
+ * stating the relation: it is left out of what they state as well
  * ({@link Erasures.withoutRelations}).
  */
 async function dropReferences(
@@ -137,23 +161,17 @@ async function dropReferences(
 ): Promise<void> {
   const { tx } = publication;
   const erasures = await publication.erasures();
-  const named = JSON.stringify(ids.map((id) => [{ ref: { id } }]));
   for (const cls of REVISIONED_CLASSES) {
     const of = rows.filter((row) => row.class === cls).map((row) => row.id);
     const stored = await loadRecords(tx, sourceId, cls, of);
-    const changes = [...stored.values()].flatMap((before): RecordChange[] => {
-      if (before["tombstone"] !== undefined) return [];
-      const { evidence, ...record } = erasures.withoutRelations(before);
-      const after: Rec = {
-        ...record,
-        contentHash: contentHash(record),
-        revision: (record["revision"] as number) + 1,
-        recordedAt: ctx.now,
-      };
-      return [{ before, after: evidence === undefined ? after : { ...after, evidence } }];
+    if (stored.size === 0) continue;
+    const ended = (record: Rec) => record["tombstone"] !== undefined;
+    const restated = [...stored.values()].map((before): RecordChange => {
+      const after = unnamed(erasures, before);
+      const renewed = { revision: (after["revision"] as number) + 1, recordedAt: ctx.now };
+      return { before, after: ended(before) ? after : { ...after, ...renewed } };
     });
-    if (changes.length === 0) continue;
-    const records = changes.map(({ after: { evidence: _evidence, ...record } }) => record);
+    const records = restated.map(({ after: { evidence: _evidence, ...record } }) => record);
     await restateRecords(
       publication,
       sourceId,
@@ -166,12 +184,8 @@ async function dropReferences(
         content_hash: record["contentHash"],
       })),
     );
+    const changes = restated.filter(({ before }) => !ended(before as Rec));
     await publication.journal(sourceId, cls, changes);
-    await tx.unsafe(
-      `DELETE FROM conditions.${cls}_revision WHERE ${cls}_id = ANY($1::text[])
-          AND snapshot -> 'relations' @> ANY(ARRAY(SELECT jsonb_array_elements($2::text::jsonb)))`,
-      [of, named],
-    );
     await insertRows(
       tx,
       `${cls}_revision`,
@@ -186,6 +200,44 @@ async function dropReferences(
   await tx`
     DELETE FROM conditions.record_relation
      WHERE to_id = ANY(${ids as string[]}::text[]) AND from_id = ANY(${rows.map((r) => r.id)}::text[])`;
+}
+
+/**
+ * Takes the relations to the erased `ids` out of every earlier revision and
+ * event of `sources`. An event is not deleted for naming one: what it says of
+ * its own record, its end among it, is told nowhere else.
+ */
+async function dropPastReferences(
+  publication: SourcePublication,
+  sources: readonly string[],
+  ids: readonly string[],
+): Promise<void> {
+  const { tx } = publication;
+  const erasures = await publication.erasures();
+  for (const { table, id, n, source } of [
+    ...REVISIONED_CLASSES.map((cls) => ({
+      table: `${cls}_revision`,
+      id: `${cls}_id`,
+      n: "revision",
+      source: `(SELECT r.source_id FROM conditions.${cls} r WHERE r.id = t.${cls}_id)`,
+    })),
+    { table: "federation_outbox", id: "record_id", n: "seq", source: "t.source_id" },
+  ]) {
+    const past = await tx.unsafe<{ id: string; n: string; snapshot: Rec }[]>(
+      `SELECT t.${id} AS id, t.${n}::text AS n, t.snapshot FROM conditions.${table} t
+        WHERE ${relatesTo("t.snapshot", "$1")} AND ${source} = ANY($2::text[])`,
+      [ids as string[], sources as string[]],
+    );
+    const without = past.map((row) => ({ ...row, snapshot: unnamed(erasures, row.snapshot) }));
+    for (const batch of writeBatches(without)) {
+      await tx.unsafe(
+        `UPDATE conditions.${table} t SET snapshot = r.snapshot
+           FROM jsonb_to_recordset($1::text::jsonb) AS r(id text, n bigint, snapshot jsonb)
+          WHERE t.${id} = r.id AND t.${n} = r.n`,
+        [JSON.stringify(batch)],
+      );
+    }
+  }
 }
 
 /** Ends and removes all of a holding, in the publication of its sources. */
@@ -222,6 +274,8 @@ async function removeHolding(
   for (const [sourceId, rows] of bySource(holding.referring)) {
     await dropReferences(publication, sourceId, rows, erased, ctx);
   }
+  const relating = [...namespacesOf(erased), ...holding.referring.map((row) => row.source_id)];
+  await dropPastReferences(publication, [...new Set(relating)], erased);
 }
 
 /** Another source was found to hold something of the record once the locks were held. */

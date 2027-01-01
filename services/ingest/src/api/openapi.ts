@@ -142,7 +142,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/situations/{id}",
     operationId: "getSituation",
     summary:
-      "One situation, tombstoned or not (one past its `freshness.expiresAt` at `at` answers 404), with its evidence, the graph binding of its place (`binding`) and of each effect with a place or a direction of its own and of each ramp closure (`effectBindings`, by effect id). A binding is `{ status, confidence, directionMode, reason, boundAt }`; routing reads only `exact` and `likely`. `reason` (null when there is none) says why a location was not bound or was kept off routing, e.g. `no_candidates`, `conflicting_direction` (the stated direction contradicts the location; nothing bound) `direction_undecided` (one direction is stated but the geometry cannot tell which carriageway) or `no_slip_road` (a ramp closure whose path has no slip road; nothing bound).",
+      "One situation, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its evidence, the graph binding of its place (`binding`) and of each effect with a place or a direction of its own and of each ramp closure (`effectBindings`, by effect id). A binding is `{ status, confidence, directionMode, reason, boundAt }`; routing reads only `exact` and `likely`. `reason` (null when there is none) says why a location was not bound or was kept off routing, e.g. `no_candidates`, `conflicting_direction` (the stated direction contradicts the location; nothing bound) `direction_undecided` (one direction is stated but the geometry cannot tell which carriageway) or `no_slip_road` (a ramp closure whose path has no slip road; nothing bound).",
     query: AtQuery,
     params: { id: RecordId },
     produces: ["application/json"],
@@ -179,7 +179,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: "/features/{id}",
     operationId: "getFeature",
     summary:
-      "One feature, tombstoned or not (one past its `freshness.expiresAt` at `at` answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
+      "One feature, tombstoned or not (one that was erased, or is past its `freshness.expiresAt` at `at`, answers 404), with its components and the canonical cluster it belongs to; a canonical id serves the cluster's canonical feature. An expired on-demand record the read would serve is first fetched again from its own source's grid cell, within that source's request limits and the read-through deadline; a read for a past `at` fetches nothing. `expand=latest` adds `latest`, its readings in effect (shaped as in `/features`; a fused reading names its contributing sources in `contributors`), and `expand=offers` adds `offers`, its live offers.",
     query: FeatureQuery,
     params: { id: RecordId },
     produces: ["application/json"],
@@ -195,7 +195,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   {
     path: "/offers/{id}",
     operationId: "getOffer",
-    summary: "One offer, tombstoned or not; one past its `freshness.expiresAt` answers 404.",
+    summary:
+      "One offer, tombstoned or not; one that was erased, or is past its `freshness.expiresAt`, answers 404.",
     params: { id: RecordId },
     produces: ["application/json"],
     notFound: true,
