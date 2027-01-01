@@ -23,7 +23,7 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
-import { placeFromText, unplacedReason } from "./raw.js";
+import { placeFromText, positiveInteger, unplacedReason } from "./raw.js";
 
 type Current = "ac" | "dc";
 
@@ -36,6 +36,23 @@ const PLUGS: Readonly<Record<string, { standard: string; current: Current }>> = 
   combotype2: { standard: "IEC_62196_T2_COMBO", current: "dc" },
   chademo: { standard: "CHADEMO", current: "dc" },
 };
+
+/** More plugs on one charge point than this is no count of them. */
+const MAX_PLUGS = 8;
+
+/**
+ * The connector types of a point, one per plug. Where the table lists one type
+ * for several connectors (`numberOfConnectors`), and the point's maximum power
+ * is that of so many plugs, each of them is of that type.
+ */
+function plugTypes(row: unknown, kw: number | undefined): unknown[] {
+  const types = getXmlChild(row, "connectorTypes");
+  const listed = types === undefined ? [] : [types["connectorType"]].flat();
+  const count = positiveInteger(getXmlChildText(row, "numberOfConnectors"));
+  const total = parsePowerKw(getXmlChildText(row, "maximumPower"));
+  if (listed.length !== 1 || count === undefined || count > MAX_PLUGS) return listed;
+  return kw !== undefined && total === count * kw ? Array(count).fill(listed[0]) : listed;
+}
 
 /** The register's status: whether the point is in service, not what it is doing. */
 const LIFECYCLES: Readonly<Record<string, Lifecycle>> = {
@@ -98,7 +115,7 @@ const valueText = (node: unknown, key: string) => getXmlChildText(getXmlChild(no
 /**
  * The Cyprus access point's charging-point table: DATEX II namespaces around
  * a table of its own, one `chargingPoint` per row. A row is one site with one
- * charge point, identified by its name; it lists one connector per plug type.
+ * charge point, identified by its name; it lists the types of its connectors.
  * The connector power is each plug's own, never the point's total, and goes
  * to the plugs of the point's declared power type: a Type 2 socket on a DC
  * point is AC of unstated power. The register's status is the site's
@@ -153,9 +170,7 @@ export function parseCynap(
         recordSkipped(feed.id, "unknown_value");
       }
       const kw = parsePowerKw(getXmlChildText(row, "connectorPower"));
-      const types = getXmlChild(row, "connectorTypes");
-      const listed = types === undefined ? [] : [types["connectorType"]].flat();
-      const connectors: ConnectorInput[] = listed.flatMap((value, i) => {
+      const connectors: ConnectorInput[] = plugTypes(row, kw).flatMap((value, i) => {
         const type = typeof value === "string" ? value.trim().toLowerCase() : "";
         if (type === "") return [];
         const known = own(PLUGS, type);

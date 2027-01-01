@@ -36,12 +36,32 @@ describe("cynap", () => {
     expect(components(hotel).find((c) => c.kind === "charging_bay")?.details).toMatchObject({
       vehicleTypes: ["personal_vehicle", "bus"],
     });
-    expect(plugs(hotel)).toEqual([["CY*EVP*ELCA0003/1", "IEC_62196_T2", "ac", 22]]);
+    expect(plugs(hotel)).toEqual([
+      ["CY*EVP*ELCA0003/1", "IEC_62196_T2", "ac", 22],
+      ["CY*EVP*ELCA0003/2", "IEC_62196_T2", "ac", 22],
+    ]);
     // A point listing Type 2 twice has two Type 2 plugs.
     expect(plugs(site(out, "TEC-NICOSIA-ZINAS-KANTHER"))).toEqual([
       ["TEC-NICOSIA-ZINAS-KANTHER/1", "IEC_62196_T2", "ac", 22],
       ["TEC-NICOSIA-ZINAS-KANTHER/2", "IEC_62196_T2", "ac", 22],
     ]);
+  });
+
+  test("Cyprus: a number of connectors its type and power do not bear out adds no plug", () => {
+    const body = fixture("cynap.xml").toString("utf8");
+    const declaring = (count: string) =>
+      Buffer.from(
+        body.replaceAll(
+          "<numberOfConnectors>2</numberOfConnectors>",
+          `<numberOfConnectors>${count}</numberOfConnectors>`,
+        ),
+      );
+    // 44 kW is two plugs of 22 kW, whatever else the point counts.
+    for (const count of ["3", "1000000000", "-2", "many"]) {
+      expect(plugs(site(parse(declaring(count)), "CY*EVP*ELCA0003"))).toHaveLength(1);
+    }
+    // Two types listed for two connectors are one each.
+    expect(plugs(site(parse(), "Petrolina GSZ Station (150kW)"))).toHaveLength(2);
   });
 
   test("Cyprus: a DC point's Type 2 plug is AC without the DC power; the register status is the lifecycle", () => {
