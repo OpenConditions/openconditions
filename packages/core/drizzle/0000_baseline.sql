@@ -554,8 +554,6 @@ CREATE TABLE "conditions"."peer_mark" (
 	"grant_ref" bigint NOT NULL,
 	"mark_revision" bigint DEFAULT 1 NOT NULL,
 	"position" bigint NOT NULL,
-	"version" bigint NOT NULL,
-	"omitted" boolean DEFAULT false NOT NULL,
 	"class" text NOT NULL,
 	CONSTRAINT "peer_mark_pkey" PRIMARY KEY("grant_ref","mark_revision","class","position"),
 	CONSTRAINT "peer_mark_class_check" CHECK ("class" IN ('feature', 'situation', 'observation', 'offer'))
@@ -574,15 +572,6 @@ CREATE TABLE "conditions"."peer_member" (
 	"class" text NOT NULL,
 	CONSTRAINT "peer_member_pkey" PRIMARY KEY("grant_ref","class","item"),
 	CONSTRAINT "peer_member_class_check" CHECK ("class" IN ('feature', 'situation', 'observation', 'offer'))
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."peer_push_reset" (
-	"origin" text NOT NULL,
-	"scope" text NOT NULL,
-	"epoch" uuid NOT NULL,
-	"txid" "xid8" NOT NULL,
-	"seq" bigint NOT NULL,
-	CONSTRAINT "peer_push_reset_pkey" PRIMARY KEY("origin","scope")
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."peer_reading" (
@@ -1077,12 +1066,6 @@ CREATE TABLE "conditions"."federation_journal" (
 	CONSTRAINT "federation_journal_singleton_check" CHECK ("conditions"."federation_journal"."singleton")
 );
 --> statement-breakpoint
-CREATE TABLE "conditions"."federation_journal_offer" (
-	"audience" text PRIMARY KEY NOT NULL,
-	"sources" text[],
-	"reset_xid" "xid8"
-);
---> statement-breakpoint
 CREATE TABLE "conditions"."federation_nonce" (
 	"key_id" text NOT NULL,
 	"nonce" text NOT NULL,
@@ -1150,24 +1133,6 @@ CREATE TABLE "conditions"."federation_peer_key" (
 	"anchor" text NOT NULL,
 	"learned_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "federation_peer_key_pkey" PRIMARY KEY("peer_instance_id","key_id")
-);
---> statement-breakpoint
-CREATE TABLE "conditions"."federation_subscription" (
-	"id" text PRIMARY KEY NOT NULL,
-	"peer_id" text NOT NULL,
-	"filter" jsonb DEFAULT '{}'::jsonb NOT NULL,
-	"delivery_mode" text DEFAULT 'pull' NOT NULL,
-	"inbox_url" text,
-	"cursor" text DEFAULT '0.0' NOT NULL,
-	"priority_only" boolean DEFAULT true NOT NULL,
-	"push_failures" integer DEFAULT 0 NOT NULL,
-	"revision" integer DEFAULT 0 NOT NULL,
-	"status" text DEFAULT 'active' NOT NULL,
-	"created_at" timestamp with time zone NOT NULL,
-	"updated_at" timestamp with time zone NOT NULL,
-	"expires_at" timestamp with time zone DEFAULT now() + interval '30 days' NOT NULL,
-	CONSTRAINT "federation_subscription_delivery_mode_check" CHECK ("conditions"."federation_subscription"."delivery_mode" IN ('pull','webhook','sse')),
-	CONSTRAINT "federation_subscription_status_check" CHECK ("conditions"."federation_subscription"."status" IN ('active','push_disabled'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."federation_tombstone" (
@@ -1696,7 +1661,6 @@ ALTER TABLE "conditions"."observation_rollup_hourly" ADD CONSTRAINT "observation
 ALTER TABLE "conditions"."peer_event" ADD CONSTRAINT "peer_event_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_event_gap" ADD CONSTRAINT "peer_event_gap_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_mark" ADD CONSTRAINT "peer_mark_grant_ref_fkey" FOREIGN KEY ("grant_ref") REFERENCES "conditions"."peer_grant"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conditions"."peer_push_reset" ADD CONSTRAINT "peer_push_reset_origin_fkey" FOREIGN KEY ("origin") REFERENCES "conditions"."peer_history"("peer_instance_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."peer_reading" ADD CONSTRAINT "peer_reading_series_fkey" FOREIGN KEY ("series") REFERENCES "conditions"."peer_series"("ref") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."feature_component" ADD CONSTRAINT "feature_component_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conditions"."feature_revision" ADD CONSTRAINT "feature_revision_feature_id_fkey" FOREIGN KEY ("feature_id") REFERENCES "conditions"."feature"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -1814,8 +1778,6 @@ CREATE INDEX "federation_outbox_offer_subject_idx" ON "conditions"."federation_o
 CREATE INDEX "federation_outbox_inputs_idx" ON "conditions"."federation_outbox" USING gin (("snapshot" #> '{provenance,derivedFrom,records}') jsonb_path_ops) WHERE snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "federation_outbox_txid_seq_idx" ON "conditions"."federation_outbox" USING btree ("txid","seq");--> statement-breakpoint
 CREATE INDEX "federation_outbox_created_at_idx" ON "conditions"."federation_outbox" USING btree ("created_at");--> statement-breakpoint
-CREATE INDEX "federation_subscription_peer_id_idx" ON "conditions"."federation_subscription" USING btree ("peer_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "federation_subscription_target_key" ON "conditions"."federation_subscription" USING btree ("peer_id","delivery_mode",coalesce("inbox_url", '')) WHERE "conditions"."federation_subscription"."delivery_mode" <> 'sse';--> statement-breakpoint
 CREATE INDEX "federation_tombstone_expires_at_idx" ON "conditions"."federation_tombstone" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "osm_road_geom_idx" ON "conditions"."osm_road" USING gist ("geom");--> statement-breakpoint
 CREATE INDEX "osm_road_highway_idx" ON "conditions"."osm_road" USING btree ("highway");--> statement-breakpoint
