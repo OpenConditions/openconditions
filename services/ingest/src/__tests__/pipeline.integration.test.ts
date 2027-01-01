@@ -373,6 +373,10 @@ describe("flow feed — e2e pipeline (NDW site-table join)", () => {
     await sql`INSERT INTO conditions.sensor_baseline
       (subject_key,source,dow_bucket,tod_bucket,free_flow_kph,method,sample_count,computed_at,contributor_receipt_ids,lineage_complete,permission_licenses,contributing)
       VALUES(${subjectKey},${acquired.source_id},-1,-1,100,'derived',50,now(),ARRAY[${acquired.receipt_id}],true,${acquired.permission_licenses}::text[],ARRAY[${acquired.source_id}])`;
+    await sql`UPDATE conditions.sensor_baseline b SET location_hash=md5((l.template->'location')::text),
+      location_changed_at=l.location_changed_at,valid_until=now()+interval '1 day'
+      FROM conditions.observation_latest l WHERE b.subject_key=${subjectKey} AND b.method='derived'
+      AND l.subject_key=b.subject_key AND l.property='traffic.speed' AND l.component_key IS NULL`;
   }
 
   it("runSource joins the site table and writes measurement sites and their readings", async () => {

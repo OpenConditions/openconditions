@@ -160,7 +160,7 @@ To stop, unset the variable and restart. The rows leave the routing feed at once
 
 A speed of 40 km/h might be normal for a city street and a queue on a motorway. The service compares the current speed with a free-flow speed for the same site. It uses a publisher's reference speed first, then an estimate from the site's own history, then a nearby OpenStreetMap speed limit if [fallback lookups](configuration.md#roads-and-crowd-reports) are enabled.
 
-The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. This gives one baseline per site. The separate weekly segment profiles describe typical speeds by local time.
+The nightly estimate takes the 85th percentile over 28 days of [hourly speed histograms](storage.md#observations). It excludes speeds below 2 km/h from the percentile and sample count. A site needs at least 30 moving samples. When a site moves, the estimate excludes earlier hours and any hour that spans the move. The service stops using the estimate when the site changes location or fewer than 30 training samples remain in the window. The separate weekly segment profiles describe typical speeds by local time.
 
 A publisher's declared traffic level takes precedence. Otherwise the ratio of measured to free-flow speed gives the level.
 

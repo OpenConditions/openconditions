@@ -7,6 +7,7 @@ import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadBaselineMap } from "../pipeline/baseline-store.js";
 import { repoFeed } from "./helpers/catalog.js";
+import { writeSiteReadings } from "./helpers/flow-series.js";
 
 const feed = { ...repoFeed("nl-ndw-flow"), id: "src" } as RoadFeed;
 const key = (site: string) => `feature:oc:feature:src:${site}`;
@@ -47,10 +48,29 @@ async function seedBaseline(
   ff: number,
   method: string,
 ): Promise<void> {
+  if (method === "derived" && dowB === -1) {
+    const at = new Date().toISOString();
+    await writeSiteReadings(
+      sql,
+      "src",
+      [
+        {
+          site: subjectKey.split(":").at(-1)!,
+          at,
+          speed: 30,
+          geometry: { type: "Point", coordinates: [4.9, 52.1] },
+        },
+      ],
+      at,
+    );
+  }
   await sql`
     INSERT INTO conditions.sensor_baseline
       (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
     VALUES (${subjectKey}, 'src', ${dowB}, ${todB}, ${ff}, ${method}, 50, now())`;
+  await sql`UPDATE conditions.sensor_baseline b SET location_hash=md5((l.template->'location')::text),
+    location_changed_at=l.location_changed_at,valid_until=now()+interval '1 day'
+    FROM conditions.observation_latest l WHERE b.subject_key=${subjectKey} AND l.subject_key=b.subject_key`;
   await sql`UPDATE conditions.sensor_baseline SET contributor_receipt_ids=ARRAY['test-baseline-acquisition'],permission_licenses=ARRAY['CC0-1.0'],lineage_complete=true,contributing=ARRAY['src'] WHERE subject_key=${subjectKey}`;
 }
 

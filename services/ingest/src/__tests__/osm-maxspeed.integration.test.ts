@@ -1,6 +1,7 @@
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { loadBaselineMap } from "../pipeline/baseline-store.js";
 import { resolveOsmMaxspeed } from "../pipeline/osm-maxspeed.js";
 import { seedSpeedHour } from "./helpers/flow-series.js";
 
@@ -79,6 +80,23 @@ describe("resolveOsmMaxspeed", () => {
     expect(rows[0]!.free_flow_kph).toBe(100);
   }, 60_000);
 
+  it("never applies an OSM reply for a site that moved in flight", async () => {
+    const key = await seedSample("moving", "src");
+    const result = await resolveOsmMaxspeed(sql, ["src"], {
+      commit,
+      now: () => new Date().toISOString(),
+      batchCap: 1,
+      overpassUrl: OVERPASS,
+      fetch: (async () => {
+        await sql`UPDATE conditions.observation_latest SET location_changed_at=now(),
+          template=jsonb_set(template,'{location,geometry,coordinates}','[[5,52],[5.01,52]]') WHERE subject_key=${key}`;
+        return new Response(overpass);
+      }) as typeof fetch,
+    });
+    expect(result.updated).toBe(0);
+    expect((await loadBaselineMap(sql, "src")).has(key)).toBe(false);
+  });
+
   it("never requests Overpass for a sensor with a derived baseline", async () => {
     const key = await seedSample("1", "src");
     await sql`
@@ -86,6 +104,8 @@ describe("resolveOsmMaxspeed", () => {
         (subject_key, source, dow_bucket, tod_bucket, free_flow_kph, method, sample_count, computed_at)
       VALUES (${key}, 'src', -1, -1, 100, 'derived', 0, now())
       ON CONFLICT DO NOTHING`;
+    await sql`UPDATE conditions.sensor_baseline b SET location_hash=md5((l.template->'location')::text),
+      valid_until=now()+interval '1 day' FROM conditions.observation_latest l WHERE b.subject_key=l.subject_key`;
     let calls = 0;
     const bad = (async () => {
       calls++;

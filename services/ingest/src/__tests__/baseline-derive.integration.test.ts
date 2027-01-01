@@ -1,9 +1,13 @@
-import { SPEED_BIN_WIDTH_KPH } from "@openconditions/storage";
+import { enrichReadings } from "@openconditions/road-network";
+import type { RoadFeed } from "@openconditions/roads";
+import { SPEED_BIN_WIDTH_KPH, syncSources } from "@openconditions/storage";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deriveBaselines } from "../pipeline/baseline-derive.js";
-import { seedSpeedHour } from "./helpers/flow-series.js";
+import { loadBaselineMap } from "../pipeline/baseline-store.js";
+import { repoFeed } from "./helpers/catalog.js";
+import { draft, seedSpeedHour, siteKey, writeSiteReadings } from "./helpers/flow-series.js";
 
 let db: TestDatabase;
 let sql: postgres.Sql;
@@ -23,6 +27,7 @@ async function seed(site: string, speeds: number[], base: Date): Promise<string>
 beforeAll(async () => {
   db = await createTestDatabase({ pool: { max: 3 } });
   sql = db.sql;
+  await syncSources(sql, []);
 });
 
 afterAll(async () => {
@@ -30,6 +35,109 @@ afterAll(async () => {
 }, 30_000);
 
 describe("deriveBaselines", () => {
+  it("discards the mixed hour and keeps an old baseline out of the first poll at a new location", async () => {
+    const hour = inWindowBase(2);
+    const move = new Date(hour.getTime() + 10 * 60_000).toISOString();
+    const before = new Date(hour.getTime() - 3_600_000).toISOString();
+    const site = "move";
+    const key = siteKey("src", site);
+    const old = { type: "Point" as const, coordinates: [5, 52] };
+    const next = { type: "Point" as const, coordinates: [6, 52] };
+    const acquire = (at: string, geometry: typeof old) =>
+      writeSiteReadings(sql, "src", [{ site, at, speed: 15, geometry }], at);
+    await acquire(before, old);
+    await seed(site, Array(30).fill(100), new Date(before));
+    await seed(site, Array(30).fill(90), hour);
+    await deriveBaselines(sql);
+    const map = await loadBaselineMap(sql, "src");
+    expect(map.get(key)?.freeFlowKph).toBe(101);
+    const feed = { ...repoFeed("nl-ndw-flow"), id: "src" } as RoadFeed;
+    const enrich = (geometry: typeof old) =>
+      enrichReadings(
+        {
+          features: [],
+          situations: [],
+          observations: [
+            draft("src", { site, geometry, at: move }, "traffic.speed", {
+              type: "quantity",
+              value: 15,
+              unit: "km/h",
+            }),
+          ],
+        },
+        map,
+        { source: feed, format: feed.format },
+      );
+    expect(enrich(old).situations).toHaveLength(1);
+    expect(enrich(next).situations).toEqual([]);
+    expect(enrich(next).observations[0]).not.toHaveProperty("baseline");
+    await acquire(move, next);
+    expect((await loadBaselineMap(sql, "src")).has(key)).toBe(false);
+    await deriveBaselines(sql);
+    expect(await sql`SELECT 1 FROM conditions.sensor_baseline WHERE subject_key=${key}`).toEqual(
+      [],
+    );
+    await seed(site, Array(30).fill(40), new Date(hour.getTime() + 3_600_000));
+    await deriveBaselines(sql);
+    expect((await loadBaselineMap(sql, "src")).get(key)?.freeFlowKph).toBe(41);
+    await acquire(new Date(hour.getTime() + 2 * 3_600_000).toISOString(), old);
+    await acquire(new Date(hour.getTime() + 3 * 3_600_000).toISOString(), next);
+    expect((await loadBaselineMap(sql, "src")).has(key)).toBe(false);
+  });
+
+  it("expires without a new job when fewer than 30 moving samples would remain", async () => {
+    const older = inWindowBase(8);
+    const needed = inWindowBase(7);
+    const key = await seed("outage", Array(20).fill(100), older);
+    await seed("outage", Array(3).fill(70), needed);
+    await seed("outage", [...Array(29).fill(60), 0, 0], inWindowBase(3));
+    await deriveBaselines(sql);
+    const [row] =
+      await sql`SELECT valid_until FROM conditions.sensor_baseline WHERE subject_key=${key}`;
+    expect(row?.valid_until).toEqual(new Date(needed.getTime() + 28 * 86_400_000));
+    expect((await loadBaselineMap(sql, "src")).has(key)).toBe(true);
+    await sql`UPDATE conditions.sensor_baseline SET valid_until=now() WHERE subject_key=${key}`;
+    expect((await loadBaselineMap(sql, "src")).has(key)).toBe(false);
+  });
+
+  it("retires missing and under-sampled baselines atomically with their batch, including a retry", async () => {
+    const hour = inWindowBase(3);
+    const key = await seed("retire", Array(30).fill(72), hour);
+    await deriveBaselines(sql);
+    const held = async () =>
+      sql`SELECT free_flow_kph FROM conditions.sensor_baseline WHERE subject_key=${key} AND method='derived'`;
+    expect(await held()).toEqual([{ free_flow_kph: 73 }]);
+    await seed("retire", Array(29).fill(72), hour);
+    await sql`ALTER TABLE conditions.sensor_baseline ADD CONSTRAINT refuse_batch CHECK (false) NOT VALID`;
+    try {
+      await seed("same-batch", Array(30).fill(80), hour);
+      await expect(deriveBaselines(sql)).rejects.toThrow(/refuse_batch/);
+      expect(await held()).toEqual([{ free_flow_kph: 73 }]);
+    } finally {
+      await sql`ALTER TABLE conditions.sensor_baseline DROP CONSTRAINT refuse_batch`;
+    }
+    await deriveBaselines(sql);
+    expect(await held()).toEqual([]);
+    await seed("retire", Array(30).fill(52), hour);
+    await deriveBaselines(sql);
+    expect(await held()).toEqual([{ free_flow_kph: 53 }]);
+    await sql`DELETE FROM conditions.observation_latest WHERE subject_key=${key}`;
+    await deriveBaselines(sql, { batchSites: 1 });
+    expect(await held()).toEqual([]);
+  });
+
+  it("removes all derived rows on an empty window and leaves native baselines intact", async () => {
+    const key = await seed("empty", Array(30).fill(90), inWindowBase(6));
+    await deriveBaselines(sql);
+    await sql`INSERT INTO conditions.sensor_baseline
+      (subject_key,source,dow_bucket,tod_bucket,free_flow_kph,method,sample_count,computed_at)
+      VALUES (${key},'src',-1,-1,88,'native',0,now())`;
+    expect(await deriveBaselines(sql, { windowDays: 1 })).toEqual({ upserted: 0 });
+    expect(
+      await sql`SELECT method FROM conditions.sensor_baseline WHERE subject_key=${key}`,
+    ).toEqual([{ method: "native" }]);
+  });
+
   it("upserts the overall derived row at the 85th percentile, and no row per weekday and hour", async () => {
     const base = inWindowBase(7); // 7 days ago → safely inside the 28-day window
     const speeds = Array.from({ length: 40 }, (_, i) => 60 + i); // 60..99

@@ -253,6 +253,11 @@ export const sensorBaseline = conditionsSchema.table(
     source: text("source").notNull(),
     dowBucket: smallint("dow_bucket").notNull(),
     todBucket: smallint("tod_bucket").notNull(),
+    /** The site used for training or an OSM lookup, including its last move. */
+    locationHash: text("location_hash"),
+    locationChangedAt: timestamp("location_changed_at", { withTimezone: true }),
+    /** When too few of the training samples remain in the window. */
+    validUntil: timestamp("valid_until", { withTimezone: true }),
     freeFlowKph: doublePrecision("free_flow_kph").notNull(),
     method: text("method").notNull(),
     contributorReceiptIds: text("contributor_receipt_ids").array(),

@@ -43,6 +43,8 @@ export type BaselineMethod = "native" | "derived" | "osm_maxspeed";
 export interface FlowBaseline {
   freeFlowKph: number;
   method: BaselineMethod;
+  /** A location-specific baseline must also match the incoming, still unpersisted reading. */
+  location?: unknown;
   /** Exact captured suppliers of an admitted historical-derived denominator. */
   upstream?: MergedSource["upstream"];
 }
