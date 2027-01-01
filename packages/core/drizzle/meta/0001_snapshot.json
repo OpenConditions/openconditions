@@ -1,6 +1,6 @@
 {
-  "id": "6489b53b-dfda-4c52-9bff-b598a753228a",
-  "prevId": "85b40b09-1f26-4c9e-bb52-84b963b9e9e0",
+  "id": "c5d6f2c8-07dd-4faa-bc6e-75e0be131444",
+  "prevId": "18249c23-bd87-4ea1-8cfa-6b5be0e7fc32",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3789,6 +3789,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "poll_started_at": {
+          "name": "poll_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "cadence_sec": {
           "name": "cadence_sec",
           "type": "integer",
@@ -4118,6 +4124,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "baseline": {
           "name": "baseline",
           "type": "integer",
@@ -4205,7 +4217,7 @@
           "isUnique": false,
           "with": {},
           "method": "btree",
-          "where": "\"conditions\".\"peer_member\".\"shared_version\" IS NOT NULL AND \"conditions\".\"peer_member\".\"expires_at\" IS NOT NULL",
+          "where": "\"conditions\".\"peer_member\".\"shared_version\" IS NOT NULL AND \"conditions\".\"peer_member\".\"expires_at\" IS NOT NULL\n        AND (\"conditions\".\"peer_member\".\"ends_at\" IS NULL OR \"conditions\".\"peer_member\".\"expires_at\" < \"conditions\".\"peer_member\".\"ends_at\")",
           "concurrently": false
         }
       },
@@ -12169,6 +12181,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "poll_started_at": {
+          "name": "poll_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "cadence_sec": {
           "name": "cadence_sec",
           "type": "integer",
@@ -12194,7 +12212,7 @@
           "notNull": false
         }
       },
-      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800,\n                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
+      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at,\n           (SELECT a.attempted_at FROM conditions.source_poll_attempt a\n             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,\n           s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800,\n                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
       "materialized": false,
       "isExisting": false
     }

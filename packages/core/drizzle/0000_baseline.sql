@@ -501,6 +501,7 @@ CREATE TABLE "conditions"."peer_grant" (
 	"missing" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"refused" integer DEFAULT 0 NOT NULL,
 	"polled_at" timestamp with time zone,
+	"poll_started_at" timestamp with time zone,
 	"cadence_sec" integer DEFAULT 0 NOT NULL,
 	"readings_until" timestamp with time zone,
 	"offers_until" timestamp with time zone,
@@ -552,6 +553,7 @@ CREATE TABLE "conditions"."peer_member" (
 	"shared_version" bigint,
 	"renewed_version" bigint,
 	"expires_at" timestamp with time zone,
+	"ends_at" timestamp with time zone,
 	"baseline" integer NOT NULL,
 	"class" text NOT NULL,
 	CONSTRAINT "peer_member_pkey" PRIMARY KEY("grant_ref","class","item"),
@@ -1723,7 +1725,8 @@ CREATE INDEX "peer_event_journalled_at_idx" ON "conditions"."peer_event" USING b
 CREATE INDEX "peer_grant_source_id_idx" ON "conditions"."peer_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "peer_member_grant_ref_class_position_key" ON "conditions"."peer_member" USING btree ("grant_ref","class","position");--> statement-breakpoint
 CREATE INDEX "peer_member_class_item_idx" ON "conditions"."peer_member" USING btree ("class","item");--> statement-breakpoint
-CREATE INDEX "peer_member_deadline_idx" ON "conditions"."peer_member" USING btree ("grant_ref","baseline","expires_at") WHERE "conditions"."peer_member"."shared_version" IS NOT NULL AND "conditions"."peer_member"."expires_at" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "peer_member_deadline_idx" ON "conditions"."peer_member" USING btree ("grant_ref","baseline","expires_at") WHERE "conditions"."peer_member"."shared_version" IS NOT NULL AND "conditions"."peer_member"."expires_at" IS NOT NULL
+        AND ("conditions"."peer_member"."ends_at" IS NULL OR "conditions"."peer_member"."expires_at" < "conditions"."peer_member"."ends_at");--> statement-breakpoint
 CREATE INDEX "peer_record_class_record_id_idx" ON "conditions"."peer_record" USING btree ("class","record_id");--> statement-breakpoint
 CREATE INDEX "peer_record_reach_idx" ON "conditions"."peer_record" USING gist ("reach");--> statement-breakpoint
 CREATE INDEX "peer_record_subject_id_idx" ON "conditions"."peer_record" USING btree ("subject_id") WHERE "conditions"."peer_record"."subject_id" IS NOT NULL;--> statement-breakpoint
@@ -1806,7 +1809,10 @@ CREATE INDEX "source_poll_attempt_running_idx" ON "conditions"."source_poll_atte
 CREATE INDEX "spent_token_expires_at_idx" ON "conditions"."spent_token" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld");--> statement-breakpoint
 CREATE VIEW "conditions"."source_evidence" AS (
-    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
+    SELECT s.source, s.accepted_finished_at AS polled_at,
+           (SELECT a.attempted_at FROM conditions.source_poll_attempt a
+             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,
+           s.accepted_cadence_sec AS cadence_sec,
            COALESCE(s.accepted_readings_at, s.accepted_finished_at)
              + make_interval(secs => GREATEST(1800,
                  2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
