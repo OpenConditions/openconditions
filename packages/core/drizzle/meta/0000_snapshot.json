@@ -1,5 +1,5 @@
 {
-  "id": "25b0783d-3ae5-4f0f-8131-fea3cb39f617",
+  "id": "9bef8cd2-d3d6-4383-b666-fcc57653a3eb",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -556,14 +556,14 @@
           "primaryKey": true,
           "notNull": true
         },
-        "execution": {
-          "name": "execution",
+        "reading": {
+          "name": "reading",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "schedule": {
-          "name": "schedule",
+        "role": {
+          "name": "role",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -574,23 +574,24 @@
           "primaryKey": false,
           "notNull": true
         },
-        "epoch": {
-          "name": "epoch",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "attempt_id": {
           "name": "attempt_id",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "failures": {
+          "name": "failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "retry_at": {
+          "name": "retry_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "measured_at": {
           "name": "measured_at",
@@ -604,8 +605,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "prior_sample": {
-          "name": "prior_sample",
+        "over_limit": {
+          "name": "over_limit",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -621,13 +622,17 @@
           "name": "storage_qualification_role_check",
           "value": "\"role\" IN ('primary', 'heavy')"
         },
-        "storage_qualification_sample_check": {
-          "name": "storage_qualification_sample_check",
-          "value": "(\"conditions\".\"storage_qualification\".\"measured_at\" IS NULL) = (\"conditions\".\"storage_qualification\".\"sample\" IS NULL)"
+        "storage_qualification_failures_check": {
+          "name": "storage_qualification_failures_check",
+          "value": "\"conditions\".\"storage_qualification\".\"failures\" >= 0"
         },
-        "storage_qualification_prior_check": {
-          "name": "storage_qualification_prior_check",
-          "value": "\"conditions\".\"storage_qualification\".\"sample\" IS NULL OR \"conditions\".\"storage_qualification\".\"prior_sample\" IS NULL"
+        "storage_qualification_measured_check": {
+          "name": "storage_qualification_measured_check",
+          "value": "\"conditions\".\"storage_qualification\".\"measured_at\" IS NULL OR (\"conditions\".\"storage_qualification\".\"sample\" IS NOT NULL AND \"conditions\".\"storage_qualification\".\"failures\" = 0 AND \"conditions\".\"storage_qualification\".\"retry_at\" IS NULL AND \"conditions\".\"storage_qualification\".\"attempt_id\" IS NULL)"
+        },
+        "storage_qualification_over_check": {
+          "name": "storage_qualification_over_check",
+          "value": "\"conditions\".\"storage_qualification\".\"over_limit\" IS NULL OR \"conditions\".\"storage_qualification\".\"measured_at\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false

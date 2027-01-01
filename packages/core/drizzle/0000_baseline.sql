@@ -79,18 +79,19 @@ CREATE TABLE "conditions"."raw_purge" (
 --> statement-breakpoint
 CREATE TABLE "conditions"."storage_qualification" (
 	"source_id" text PRIMARY KEY NOT NULL,
-	"execution" text NOT NULL,
-	"schedule" text NOT NULL,
-	"generation" integer NOT NULL,
-	"epoch" integer NOT NULL,
+	"reading" text NOT NULL,
 	"role" text NOT NULL,
-	"attempt_id" bigint NOT NULL,
+	"generation" integer NOT NULL,
+	"attempt_id" bigint,
+	"failures" integer DEFAULT 0 NOT NULL,
+	"retry_at" timestamp with time zone,
 	"measured_at" timestamp with time zone,
 	"sample" jsonb,
-	"prior_sample" jsonb,
+	"over_limit" jsonb,
 	CONSTRAINT "storage_qualification_role_check" CHECK ("role" IN ('primary', 'heavy')),
-	CONSTRAINT "storage_qualification_sample_check" CHECK (("conditions"."storage_qualification"."measured_at" IS NULL) = ("conditions"."storage_qualification"."sample" IS NULL)),
-	CONSTRAINT "storage_qualification_prior_check" CHECK ("conditions"."storage_qualification"."sample" IS NULL OR "conditions"."storage_qualification"."prior_sample" IS NULL)
+	CONSTRAINT "storage_qualification_failures_check" CHECK ("conditions"."storage_qualification"."failures" >= 0),
+	CONSTRAINT "storage_qualification_measured_check" CHECK ("conditions"."storage_qualification"."measured_at" IS NULL OR ("conditions"."storage_qualification"."sample" IS NOT NULL AND "conditions"."storage_qualification"."failures" = 0 AND "conditions"."storage_qualification"."retry_at" IS NULL AND "conditions"."storage_qualification"."attempt_id" IS NULL)),
+	CONSTRAINT "storage_qualification_over_check" CHECK ("conditions"."storage_qualification"."over_limit" IS NULL OR "conditions"."storage_qualification"."measured_at" IS NOT NULL)
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."storage_reservation" (
