@@ -35,6 +35,7 @@ const orNull = (value: unknown) => value ?? null;
 
 /** A record a page states, admitted and ready to be stored. */
 export interface TakenItem {
+  class: RecordClass;
   at: number;
   version: number;
   id: string;
@@ -128,7 +129,14 @@ export function admitItem(
   const implausible = geometry === null ? [] : (ctx.implausible?.(geometry) ?? []);
   if (implausible.length > 0) return refuse(`implausible geometry: ${implausible.join(", ")}`);
   const canonical = jcs(record);
-  const taken = { at: item.at, version: item.version, id, digest: sha256Hex(canonical), record };
+  const taken = {
+    class: cls,
+    at: item.at,
+    version: item.version,
+    id,
+    digest: sha256Hex(canonical),
+    record,
+  };
   if (cls !== "observation")
     return { ok: true, item: { ...taken, ...recordRow(cls, record, from) } };
   const template = templateOf(record);

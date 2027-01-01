@@ -35,6 +35,7 @@ export {
   erasureKeptUntil,
   GRANT_TTL_SEC,
   liftErasure,
+  namesOf,
   OPERATOR_ERASURE,
   recordErasure,
   standingErasures,

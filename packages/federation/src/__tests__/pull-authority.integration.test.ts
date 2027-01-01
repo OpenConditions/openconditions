@@ -482,6 +482,30 @@ describe("erasure", () => {
     expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([id("stays")]);
   });
 
+  it("applies a closed grant's erasure only to its own origin, even for the same ids", async () => {
+    await publishCatalogue(c);
+    for (const instance of [a, c]) {
+      await poll(instance, EVENTS, clock.now, { situations: [closure("same", clock.now)] });
+    }
+    await exchange.ask([HISTORY]);
+    await exchange.round();
+    await switchAuthority(b.sql, { sourceId: EVENTS, origin: c.id, by: "test", now: clock.now });
+    const other = new Exchange(publisherOf(c, clock), receiverOf(b, clock));
+    await other.ask([HISTORY]);
+    await other.round();
+    expect((await exchange.grants(true))[0]?.state).toBe("closed");
+    clock.advance(5);
+    await end(a, "same", "rights_revoked");
+    await exchange.controls();
+    expect(
+      await b.sql`SELECT origin FROM conditions.peer_record WHERE record_id=${id("same")}`,
+    ).toMatchObject([{ origin: c.id }]);
+    expect(
+      await b.sql`SELECT g.origin FROM conditions.peer_event e JOIN conditions.peer_grant g ON g.ref=e.grant_ref WHERE e.record_id=${id("same")}`,
+    ).toMatchObject([{ origin: c.id }]);
+    expect((await shown(b, "situation", clock.now)).has(id("same"))).toBe(true);
+  });
+
   it("still reaches a grant that ended", async () => {
     await poll(a, EVENTS, clock.now, { situations: [closure("late", clock.now)] });
     await exchange.ask([HISTORY]);

@@ -121,26 +121,51 @@ export const lockPeerErasures = (tx: Tx) =>
 export const sharePeerErasures = (tx: Tx) =>
   tx`SELECT pg_advisory_xact_lock_shared(hashtextextended(${PEER_ERASURE}, 0))`;
 
-/** Members name both records and series. A series owns its reading by cascade. */
-async function removeReceived(tx: Tx, id: string): Promise<string[]> {
-  const origins = await tx<{ origin: string }[]>`
+/** Signed records cannot be redacted in place. Drop the affected bodies and
+ * their memberships, wherever the operator saw them or just at the peer that
+ * erased them. Observations own a reading by cascade. */
+export async function removeReceived(
+  tx: Tx,
+  ids: readonly string[],
+  peer: string | null = null,
+): Promise<{ origins: string[]; count: number }> {
+  if (ids.length === 0) return { origins: [], count: 0 };
+  const mentions = (body: string) => `(
+    ${body} #>> '{subject,featureId}' = ANY($1::text[])
+    OR ${body} #>> '{subject,situationId}' = ANY($1::text[])
+    OR ${body} #>> '{subject,id}' = ANY($1::text[])
+    OR ${body} #> '{provenance,derivedFrom,records}' @> ANY(ARRAY(
+       SELECT jsonb_build_array(jsonb_build_object('id', x)) FROM unnest($1::text[]) x))
+    OR ${relatesTo(body, "$1")})`;
+  const rows = await tx.unsafe<{ origin: string; n: number }[]>(
+    `
     WITH records AS (
-      DELETE FROM conditions.peer_record WHERE record_id = ${id} OR subject_id = ${id}
+      DELETE FROM conditions.peer_record WHERE ($2::text IS NULL OR origin = $2)
+        AND (record_id = ANY($1::text[]) OR ${mentions("record")})
       RETURNING origin, class, ref, record_id
     ), series AS (
-      DELETE FROM conditions.peer_series WHERE feature_id = ${id} RETURNING origin, ref
+      DELETE FROM conditions.peer_series s USING conditions.peer_reading d
+       WHERE d.series = s.ref AND ($2::text IS NULL OR s.origin = $2)
+         AND (s.feature_id = ANY($1::text[]) OR ${mentions("s.template")} OR ${mentions("d.reading")}
+           OR ('oc:observation:' || (s.template ->> 'namespace') || ':' || (d.reading ->> 'id')) = ANY($1::text[]))
+      RETURNING s.origin, s.ref
     ), members AS (
       DELETE FROM conditions.peer_member m USING (
         SELECT class, ref FROM records UNION ALL SELECT 'observation', ref FROM series
       ) gone WHERE m.class = gone.class AND m.item = gone.ref
     ), events AS (
       DELETE FROM conditions.peer_event e USING conditions.peer_grant g
-      WHERE g.ref = e.grant_ref AND (e.record_id = ${id} OR e.record_id IN (SELECT record_id FROM records)
-        OR e.record #>> '{subject,featureId}' = ${id} OR e.record #>> '{subject,situationId}' = ${id})
+      WHERE g.ref = e.grant_ref AND ($2::text IS NULL OR g.origin = $2)
+        AND (e.record_id = ANY($1::text[]) OR ${mentions("e.record")}
+          OR (g.origin,e.record_id) IN (SELECT origin,record_id FROM records))
       RETURNING g.origin
     )
-    SELECT origin FROM records UNION SELECT origin FROM series UNION SELECT origin FROM events ORDER BY 1`;
-  return origins.map((row) => row.origin);
+    SELECT origin,count(*)::int AS n FROM (
+      SELECT origin FROM records UNION ALL SELECT origin FROM series UNION ALL SELECT origin FROM events
+    ) gone GROUP BY origin ORDER BY origin`,
+    [ids as string[], peer],
+  );
+  return { origins: rows.map((row) => row.origin), count: rows.reduce((n, row) => n + row.n, 0) };
 }
 
 /** What the record `id` says, by its digest; null where it is not held, or is not told by that. */
@@ -375,7 +400,7 @@ export async function eraseRecordWithOrigins(
     await lockPeerErasures(tx);
     const stood = (await standingErasures(tx)).names(ref.id);
     const statement = await statementOf(tx, ref.id);
-    const from = await removeReceived(tx, ref.id);
+    const { origins: from } = await removeReceived(tx, [ref.id]);
     const held =
       from.length + holding.records.length + holding.series.length + holding.referring.length > 0;
     if (stood && !held) return { outcome: "already erased", from };
