@@ -1,7 +1,7 @@
 import { CONTRIBUTOR_RECEIPT_VERSION } from "@openconditions/core";
 import { jcs, sha256Hex } from "@openconditions/model";
 import { insertRows, type Sql } from "./bulk.js";
-import type { Rec } from "./observation-rows.js";
+import type { Rec, SeriesTurnover } from "./observation-rows.js";
 
 export interface ReceiptAcquisition {
   row: Rec;
@@ -18,9 +18,14 @@ export interface ReceiptAcquisition {
 export interface ReceiptCache {
   keys: Map<string, string>;
   ids: Map<string, string>;
+  turnover?: SeriesTurnover;
 }
 
-export const receiptCache = (): ReceiptCache => ({ keys: new Map(), ids: new Map() });
+export const receiptCache = (turnover?: SeriesTurnover): ReceiptCache => ({
+  turnover,
+  keys: new Map(),
+  ids: new Map(),
+});
 
 /** Capture once per distinct actual provenance in a write, outside canonical record bodies. */
 export async function captureContributorReceipts(
@@ -102,7 +107,7 @@ export async function captureContributorReceipts(
     cache.ids.set(key, id);
     return { id, version: CONTRIBUTOR_RECEIPT_VERSION, contributors, provenance, created_at: now };
   });
-  await insertRows(
+  const added = await insertRows<{ bytes: number }>(
     tx,
     "contributor_receipt",
     [
@@ -114,6 +119,11 @@ export async function captureContributorReceipts(
     ],
     [...new Map(receipts.map((r) => [r.id, r])).values()],
     "ON CONFLICT (id) DO NOTHING",
+    cache.turnover ? "pg_column_size(contributor_receipt) AS bytes" : "",
   );
+  if (cache.turnover) {
+    cache.turnover.receipts += added.length;
+    for (const row of added) cache.turnover.bytes += row.bytes;
+  }
   assign();
 }

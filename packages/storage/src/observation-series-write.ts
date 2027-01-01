@@ -61,6 +61,7 @@ export interface SeriesWrite {
   /** Ends the stage under way (`readings/<stage>`). */
   lap: (stage: string) => void;
   receipts: ReceiptCache;
+  population: Map<string, { births: number; overlap: number }>;
 }
 
 /** Writes the readings of a slice of a write's series, keyed as `keyString` keys them. */
@@ -312,7 +313,7 @@ export async function writeSeries(
   lap("readings/receipts");
 
   const returning = "series_id, subject_key, property, qualifier_key, source_id";
-  type Written = { series_id: number } & Record<
+  type Written = { series_id: number; bytes?: number } & Record<
     "subject_key" | "property" | "qualifier_key" | "source_id",
     string
   >;
@@ -326,7 +327,9 @@ export async function writeSeries(
           AND (observation_latest.template->'location') IS DISTINCT FROM (excluded.template->'location')
           THEN GREATEST(observation_latest.location_changed_at,excluded.effective_from)
           ELSE observation_latest.location_changed_at END`,
-        returning,
+        returning: counts.turnover
+          ? `${returning}, pg_column_size(observation_latest) AS bytes`
+          : returning,
       })
     ).rows;
   // A series whose template did not change: only its reading moves.
@@ -356,6 +359,30 @@ export async function writeSeries(
     const k = seriesRowKey(w, w.source_id);
     ids.set(k, Number(w.series_id));
     writtenIds.set(k, Number(w.series_id));
+    if (counts.turnover && !latest.has(k)) counts.turnover.bytes += w.bytes ?? 0;
+  }
+  if (counts.turnover) {
+    // Use the full series key already compared in this slice. Count a
+    // repeated instant once, and include warm-cache hits in the overlap.
+    for (const [k, { key, drafts }] of slice) {
+      const first = drafts[0];
+      if (
+        !first ||
+        first["forecast"] ||
+        (first["subject"] as Rec)["kind"] !== "feature" ||
+        (first["provenance"] as Rec)["origin"] !== "feed" ||
+        (first["provenance"] as Rec)["accessMode"] !== "bulk" ||
+        (typeof first["validUntil"] === "string" && Date.parse(first["validUntil"]) <= now)
+      )
+        continue;
+      const held = latest.has(k) || cached.has(k);
+      if (!held && !writtenIds.has(k)) continue;
+      const tally = write.population.get(key.property) ?? { births: 0, overlap: 0 };
+      const field = held ? "overlap" : "births";
+      tally[field]++;
+      counts.turnover[field]++;
+      write.population.set(key.property, tally);
+    }
   }
   await pinDescriptors(
     tx,
@@ -366,6 +393,7 @@ export async function writeSeries(
       latest: latest.get(key),
       hash: newestHistoryOf.get(key) === row ? newestOf.get(key)?.templateHash : undefined,
     })),
+    counts.turnover,
   );
   // One statement may not touch a row twice: a reading repeated in one poll
   // keeps its last copy, however its source spelled the instants.

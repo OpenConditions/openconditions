@@ -9,7 +9,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { publishReadings } from "../pipeline/publish.js";
+import { publishFlows, publishReadings } from "../pipeline/publish.js";
 import { pollOf, recordPoll } from "./helpers/authority.js";
 
 const source = { id: "nl-ndw-flow", freshnessWindowSec: 300 };
@@ -267,4 +267,66 @@ describe("publishReadings", () => {
       await sql`SELECT outcome, published FROM conditions.source_poll_attempt WHERE id = ${poll.id}`,
     ).toEqual([{ outcome: "running", published: false }]);
   });
+});
+
+it("quarantines repeated same-size station renames before replacing the publication", async () => {
+  const flow = async (sites: string[], at: string, stableSeries = true, provider = "Stable") => {
+    const poll = await pollOf(sql, source, at);
+    const observations = sites.map((site) => {
+      const draft = reading(80, at);
+      draft["subject"] = { kind: "feature", featureId: `oc:feature:${source.id}:${site}` };
+      draft["provenance"] = {
+        ...provenance,
+        recordId: site,
+        attribution: { provider, license: "CC0-1.0" },
+      };
+      draft["id"] = observationId(source.id, draft as Parameters<typeof observationId>[1]);
+      return draft;
+    });
+    return publishFlows(sql, source, {
+      model,
+      poll,
+      now: at,
+      durationMs: 25,
+      rejected: 0,
+      output: { features: sites.map(feature), observations, situations: [] },
+      featuresComplete: true,
+      situationsComplete: true,
+      stableSeries,
+    });
+  };
+  const initial = await flow(["a", "b"], T1);
+  expect(initial.summary.observations.turnover).toMatchObject({
+    births: 2,
+    overlap: 0,
+    receipts: 1,
+    descriptors: 2,
+  });
+  expect(initial.summary.observations.turnover?.bytes).toBeGreaterThan(0);
+  const restated = await flow(["a", "b"], T2);
+  expect(restated.summary.observations.turnover).toMatchObject({
+    births: 0,
+    overlap: 2,
+    receipts: 0,
+    descriptors: 0,
+    bytes: 0,
+  });
+  const changed = await flow(["a", "b"], T3, true, "Revised");
+  expect(changed.summary.observations.turnover).toMatchObject({
+    births: 0,
+    overlap: 2,
+    receipts: 1,
+    descriptors: 2,
+  });
+  const before = await status();
+  for (const at of ["2026-10-01T10:03:05.000Z", "2026-10-01T10:04:05.000Z"]) {
+    await expect(flow(["c", "d"], at)).rejects.toThrow(/traffic.speed.*2 new.*0 of 2.*bytes/);
+  }
+  expect((await status())?.last_publication_at).toEqual(before?.last_publication_at);
+  expect(await sql`SELECT id FROM conditions.feature WHERE tombstoned_at IS NOT NULL`).toHaveLength(
+    0,
+  );
+  expect(await sql`SELECT series_id FROM conditions.observation_latest`).toHaveLength(2);
+  const renewed = await flow(["c", "d"], "2026-10-01T10:05:05.000Z", false);
+  expect(renewed.summary.observations.turnover?.births).toBe(2);
 });

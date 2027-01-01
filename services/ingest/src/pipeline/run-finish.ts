@@ -17,7 +17,7 @@ import { WorkSuperseded } from "../authority/permit.js";
 import { slotOf } from "../domains.js";
 import { loadBaselineMap } from "./baseline-store.js";
 import { bindRecords } from "./bind-records.js";
-import { heldBack, isReviewed, wholeOf } from "./completeness.js";
+import { heldBack, isReviewed, keepsIds, wholeOf } from "./completeness.js";
 import { leftOutOf, narrowed } from "./narrow.js";
 import {
   attributionStamp,
@@ -415,6 +415,12 @@ async function finishFlowPoll(
       // The service derives them itself, from whatever readings the poll has.
       situationsComplete: baselinesLoaded && poll.incomplete === undefined,
       featuresComplete: whole.features,
+      stableSeries:
+        keepsIds(slot, src) &&
+        poll.statesComplete &&
+        poll.incomplete === undefined &&
+        !decoded.truncated &&
+        skippedRecords(skipped) === 0,
       restatesTransient:
         update.transient === "restated" && poll.statesComplete && poll.incomplete === undefined,
       atomic: slot.atomicMeasurements === true,
@@ -430,7 +436,9 @@ async function finishFlowPoll(
   const { summary, counts, outcome } = published;
   await finishBoundPublication(poll, summary);
 
-  const { pastRollup } = summary.observations;
+  const { pastRollup, turnover } = summary.observations;
+  if (turnover && turnover.bytes > 0)
+    coreLog.info(`[ingest] ${src.id} series turnover ${JSON.stringify(turnover)}`);
   if (pastRollup > 0) {
     coreLog.warn(`[ingest] ${src.id}: refused ${pastRollup} reading(s) after their rollup closed`);
   }

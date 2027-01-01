@@ -116,7 +116,7 @@ export async function writeTransient(
     const sample = history.get(seriesRowKey(w, w.source_id));
     return sample === undefined ? [] : [{ ...sample, seriesId: Number(w.series_id) }];
   });
-  await pinDescriptors(tx, samples);
+  await pinDescriptors(tx, samples, counts.turnover);
   const rows = samples.map(({ row, seriesId }) => ({ ...row, series_id: seriesId }));
   const stored = await insertRows(
     tx,

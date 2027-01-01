@@ -12,7 +12,18 @@ import type { WriteContext } from "./write-records.js";
 
 export type Rec = Record<string, unknown>;
 
+export interface SeriesTurnover {
+  births: number;
+  overlap: number;
+  descriptors: number;
+  receipts: number;
+  /** PostgreSQL row bytes for new series, immutable descriptors and receipts, excluding indexes and WAL. */
+  bytes: number;
+}
+
 export interface ObservationCounts {
+  /** Growth of retained metadata on a flow publication. */
+  turnover?: SeriesTurnover;
   /** Readings that moved a series' latest row. */
   latest: number;
   /** Readings written to the history partitions. */
