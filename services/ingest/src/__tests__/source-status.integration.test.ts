@@ -1,3 +1,4 @@
+import { switchAuthority } from "@openconditions/federation";
 import type postgres from "postgres";
 import { beforeEach, describe, expect, it } from "vitest";
 import { closeAbandonedAttempts, guardEffects } from "../authority/permit.js";
@@ -8,6 +9,7 @@ import {
   upsertSourceStatus,
 } from "../pipeline/source-status.js";
 import { openAttempt, recordPoll, testAuthority } from "./helpers/authority.js";
+import { seedFlowSource } from "./helpers/flow-series.js";
 import { useTestSql } from "./helpers/integration-sql.js";
 
 let sql: postgres.Sql;
@@ -21,10 +23,42 @@ useTestSql(
 
 beforeEach(async () => {
   await sql`TRUNCATE conditions.source_poll_attempt, conditions.source_status,
-            conditions.source_approval, conditions.ingest_role_lease`;
+            conditions.source_approval, conditions.ingest_role_lease, conditions.source_authority`;
 });
 
 describe("durable source operational status", () => {
+  it.each(["local-a", "local-b"])(
+    "waits for all approved local acquisitions when %s finishes first",
+    async (first) => {
+      const last = first === "local-a" ? "local-b" : "local-a";
+      const names = [first, last, "peer-only"];
+      const success = { freshnessWindowSec: 900, outcome: "validated_unchanged" } as const;
+      for (const id of [first, last]) {
+        await seedFlowSource(sql, id);
+        await recordPoll(sql, id, { ...success, outcome: "failed" });
+      }
+      await sql`INSERT INTO conditions.source_authority
+        (source_id, logical_id, origin, shown_origin, shown_generation, chosen_at, chosen_by)
+        SELECT id, 'peer-only', 'peer', 'peer', 1, now(), 'test' FROM unnest(${names}::text[]) AS t(id)`;
+      await switchAuthority(sql, {
+        sourceId: "peer-only",
+        origin: null,
+        by: "test",
+        now: new Date().toISOString(),
+      });
+      const waiting = () => sql`SELECT source_id FROM conditions.source_authority
+        WHERE shown_origin = 'peer' AND shown_generation < generation`;
+      await recordPoll(sql, first, success);
+      expect(await waiting()).toHaveLength(3);
+      await recordPoll(sql, last, { ...success, outcome: "partial", networkValidated: true });
+      expect(await waiting()).toHaveLength(3);
+      await recordPoll(sql, last, { ...success, answered: { offers: null } });
+      expect(await waiting()).toHaveLength(3);
+      await recordPoll(sql, last, success);
+      expect(await waiting()).toEqual([]);
+    },
+  );
+
   it("records the payload hashes an attempt received, and none when it downloaded nothing", async () => {
     const hashes = ["a".repeat(64), "b".repeat(64)];
     await recordPoll(sql, "status-payloads", {

@@ -245,8 +245,12 @@ export async function switchAuthority(
       SELECT source_id, logical_id, origin, generation::text AS generation
         FROM conditions.source_authority WHERE source_id = ANY(${sources}::text[])`;
     const held = new Map(rows.map((row) => [row.source_id, row]));
-    // An id without a row is this instance's own, as it would be with one that says so.
-    const moved = sources.filter((id) => (held.get(id)?.origin ?? null) !== opts.origin);
+    // A name first joined on return must also wait for a new local poll,
+    // even if its own records were previously visible under a separate choice.
+    const handback = opts.origin === null && rows.some((row) => row.origin !== null);
+    const moved = handback
+      ? sources
+      : sources.filter((id) => (held.get(id)?.origin ?? null) !== opts.origin);
     const unnamed = sources.filter((id) => !held.has(id) && !moved.includes(id));
     const apart = rows.some((row) => row.logical_id !== opts.sourceId);
     const last = rows.reduce((max, row) => Math.max(max, Number(row.generation)), 0);
@@ -255,7 +259,12 @@ export async function switchAuthority(
     }
     // The revision serializes choices. A local poll settles what is shown under
     // its approval, so take approvals and attempts before writing the choice.
+    // Lock aliases in the same order as both local and received settlement.
     if (moved.length > 0) await endDirectWork(tx, moved);
+    const locked = await tx<
+      { shown_origin: string | null }[]
+    >`SELECT shown_origin FROM conditions.source_authority
+      WHERE source_id = ANY(${sources}::text[]) ORDER BY source_id FOR NO KEY UPDATE`;
     const generation = moved.length > 0 ? last + 1 : Math.max(last, 1);
     await tx`
       INSERT INTO conditions.source_authority
@@ -271,6 +280,13 @@ export async function switchAuthority(
         SET origin = excluded.origin, generation = excluded.generation,
             required_selections = '{}', chosen_at = excluded.chosen_at, chosen_by = excluded.chosen_by`;
     await joinIds(tx, sources, opts.sourceId);
+    const previous = handback && locked.find((row) => row.shown_origin !== null)?.shown_origin;
+    if (previous) {
+      // Generation zero hides local rows under a new alias without matching
+      // any grant ever issued for it. Keep the actual peer grants as they were.
+      await tx`UPDATE conditions.source_authority SET shown_origin = ${previous}, shown_generation = 0
+        WHERE source_id = ANY(${sources}::text[]) AND shown_origin IS NULL`;
+    }
     if (moved.length > 0) {
       await markOrigin(tx, moved);
       // Peers were granted what this instance spoke for.

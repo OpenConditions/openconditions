@@ -35,6 +35,7 @@ import {
   Exchange,
   FLOW,
   type Instance,
+  PARKING,
   poll,
   publishCatalogue,
   publisherOf,
@@ -441,6 +442,66 @@ it.each(["missing", "extra", "same id", "reordered"])(
     );
     expect(outcomes.every((o) => o.status === "malformed")).toBe(true);
     expect(await exchange.grants(true)).toEqual(held);
+  },
+);
+
+it.each([
+  { sourceId: EVENTS, joinOnReturn: false },
+  { sourceId: FLOW, joinOnReturn: false },
+  { sourceId: FLOW, joinOnReturn: true },
+])(
+  "hands every alias back on the local poll alone ($sourceId first, join on return $joinOnReturn)",
+  async ({ sourceId, joinOnReturn }) => {
+    await publishCatalogue(b);
+    const local = (source: string, key: string) => {
+      const event = closure(key, start);
+      return {
+        ...event,
+        id: `oc:situation:${source}:${key}`,
+        provenance: { ...(event["provenance"] as object), sourceId: source },
+      };
+    };
+    const other = local(PARKING, "other");
+    const mine = local(FLOW, "one");
+    await poll(b, PARKING, start, { situations: [other] });
+    await poll(b, FLOW, start, { situations: [mine] });
+    const choice = {
+      sourceId,
+      aliases: [sourceId === EVENTS ? FLOW : EVENTS, "name-only"],
+      by: "test",
+    };
+    if (!joinOnReturn) {
+      await switchAuthority(b.sql, { ...choice, origin: A, now: clock.advance(10) });
+    }
+    await exchange.ask([history]);
+    await exchange.walk(EVENTS);
+    await switchAuthority(b.sql, { ...choice, origin: null, now: clock.advance(10) });
+    const page = (cursor?: string) =>
+      listSituations(reader, {
+        limit: 1,
+        scope: "public",
+        at: new Date(clock.now),
+        ...(cursor && { cursor }),
+      });
+    const first = await page();
+    expect(first.records.map((r) => r["id"])).toEqual([other.id]);
+    expect((await page(first.next!)).records.map((r) => r["id"])).toEqual([id]);
+
+    // A reply that carried the old records forward does not confirm the event.
+    await b.sql`UPDATE conditions.source_status SET accepted_records_at = accepted_finished_at,
+      accepted_finished_at = ${clock.advance(10)} WHERE source = ${FLOW}`;
+    await b.sql`SELECT conditions.settle_authority(${FLOW}, ${clock.now})`;
+    expect((await publicList()).map((r) => r["id"])).toEqual([other.id, id]);
+
+    await b.sql`UPDATE conditions.source_status SET accepted_records_at = NULL WHERE source = ${FLOW}`;
+    await poll(b, FLOW, clock.advance(10), { situations: [mine] });
+    expect((await page(first.next!)).records).toEqual([]);
+    expect((await publicList()).map((r) => r["id"])).toEqual([other.id, mine.id]);
+    expect(
+      await b.sql`SELECT source_id FROM conditions.source_authority
+      WHERE shown_origin IS NOT NULL OR shown_generation <> generation`,
+    ).toEqual([]);
+    expect(await exchange.grants(true)).toMatchObject([{ state: "closed", reason: "displaced" }]);
   },
 );
 

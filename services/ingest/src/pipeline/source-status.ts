@@ -284,9 +284,14 @@ export async function upsertSourceStatus(
         ELSE conditions.source_status.last_error_at END,
       updated_at = now()
   `;
-  // What is shown of a source follows the choice of this instance once all of it was read since.
+  // Only a handback needs the group locks. The last accepted poll of any
+  // local alias can finish it for every name, including those only a peer uses.
   if (accepted !== undefined) {
-    await sql`SELECT conditions.settle_authority(${sourceId}, clock_timestamp())`;
+    await sql`SELECT conditions.settle_authority(a.source_id, clock_timestamp())
+      FROM conditions.source_authority a
+      WHERE a.source_id = ${sourceId} AND a.origin IS NULL AND EXISTS (
+        SELECT FROM conditions.source_authority s
+        WHERE s.logical_id = a.logical_id AND s.shown_generation < s.generation)`;
   }
   // A publication is the shrink tripwire's new baseline: a shrink pending
   // against the last one no longer stands. A not-modified answer restates

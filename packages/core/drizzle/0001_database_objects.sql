@@ -41,12 +41,28 @@ $$;
 --> statement-breakpoint
 -- Has what is shown of a source follow the choice of who speaks for it, as soon
 -- as the chosen one has been read whole since: a peer once no grant of the
--- source is still being read, this instance once every part of the source has
--- answered a poll admitted after the choice. The ids of one source that a peer
--- speaks for follow together. What the earlier choice was shown of ends here.
+-- source is still being read, this instance once every approved bulk feed
+-- and the polling id itself have answered in full since the choice. A name
+-- known only from the peer has no poll to wait for. All ids move together.
 -- Called with every walk of a peer's source that ends and every accepted poll.
 CREATE FUNCTION "conditions".settle_authority(src text, at timestamptz) RETURNS void
 LANGUAGE sql AS $$
+  -- The peer landing already locks its group. Local polls can finish on
+  -- different connections. Serialize them before reading sibling acceptances
+  -- in a fresh statement, in the same order as a switch and a peer landing.
+  SELECT 1 FROM "conditions".source_approval p
+    JOIN "conditions".source_authority a ON a.source_id = p.source_id
+   WHERE a.source_id = src AND a.origin IS NULL FOR SHARE OF p;
+  SELECT 1 FROM "conditions".source_authority a
+    JOIN "conditions".source_authority s USING (logical_id)
+   WHERE a.source_id = src AND a.origin IS NULL
+   ORDER BY s.source_id FOR NO KEY UPDATE OF s;
+  SELECT 1 FROM "conditions".source_authority a
+    JOIN "conditions".source_authority s USING (logical_id)
+    JOIN "conditions".peer_grant g ON g.source_id = s.source_id
+   WHERE a.source_id = src AND a.origin IS NULL AND g.state <> 'closed'
+   ORDER BY g.ref FOR UPDATE OF g;
+
   WITH required AS (
     SELECT s.source_id, s.origin, s.generation, unnest(s.required_selections) AS selection_hash
       FROM "conditions".source_authority a
@@ -64,14 +80,20 @@ LANGUAGE sql AS $$
        SET shown_origin = t.origin, shown_generation = t.generation
       FROM "conditions".source_authority a
      WHERE a.source_id = src AND t.shown_generation < t.generation
+       AND t.logical_id = a.logical_id AND t.origin IS NOT DISTINCT FROM a.origin
        AND CASE WHEN a.origin IS NULL
-             THEN t.source_id = src AND EXISTS (
-               SELECT 1 FROM "conditions".source_status p
-                WHERE p.source = src AND p.accepted_finished_at IS NOT NULL
-                  AND LEAST(p.accepted_finished_at, p.accepted_readings_at, p.accepted_offers_at,
-                            p.accepted_records_at) >= a.chosen_at)
-             ELSE t.logical_id = a.logical_id AND t.origin = a.origin
-               AND (SELECT read_whole FROM grants) END
+             THEN NOT EXISTS (
+               SELECT 1 FROM "conditions".source_authority s
+                 LEFT JOIN "conditions".source_status p ON p.source = s.source_id
+                WHERE s.logical_id = a.logical_id AND s.origin IS NULL
+                  AND (s.source_id = src OR EXISTS (
+                    SELECT 1 FROM "conditions".source_approval f
+                      JOIN "conditions".source c ON c.id = f.source_id
+                     WHERE f.source_id = s.source_id AND f.review IS NOT NULL AND c.access_mode = 'bulk'))
+                  AND (p.accepted_finished_at IS NULL
+                    OR LEAST(p.accepted_finished_at, p.accepted_readings_at, p.accepted_offers_at,
+                             p.accepted_records_at) < s.chosen_at))
+             ELSE (SELECT read_whole FROM grants) END
     RETURNING t.source_id, t.origin, t.generation)
   UPDATE "conditions".peer_grant g
      SET state = 'closed', reason = 'displaced', closed_at = at, walk = NULL
