@@ -1,6 +1,6 @@
 {
-  "id": "80d4edf4-de4e-4094-9f6b-dae8b8083a93",
-  "prevId": "cf43fad5-f7a4-4c18-89bc-1211ca4f55a6",
+  "id": "12adb9a2-da6a-4bde-81c4-dde2ee31709a",
+  "prevId": "85b62190-f98d-4590-99f6-cb728d0f0c44",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -12373,7 +12373,7 @@
           "notNull": false
         }
       },
-      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at,\n           (SELECT a.attempted_at FROM conditions.source_poll_attempt a\n             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,\n           s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800,\n                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
+      "definition": "\n    SELECT s.source,\n           COALESCE(s.accepted_finished_at,\n             GREATEST(s.accepted_records_at, s.accepted_offers_at)) AS polled_at,\n           (SELECT a.attempted_at FROM conditions.source_poll_attempt a\n             WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,\n           s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at, 'epoch')\n             + make_interval(secs => GREATEST(1800,\n                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec, 0))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at, 'epoch')\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at, 'epoch')\n             + make_interval(secs => GREATEST(3600,\n                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS records_until\n      FROM conditions.source_status s\n     WHERE num_nonnulls(s.accepted_finished_at, s.accepted_records_at, s.accepted_offers_at) > 0",
       "materialized": false,
       "isExisting": false
     }

@@ -1828,17 +1828,20 @@ CREATE INDEX "source_poll_attempt_running_idx" ON "conditions"."source_poll_atte
 CREATE INDEX "spent_token_expires_at_idx" ON "conditions"."spent_token" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld");--> statement-breakpoint
 CREATE VIEW "conditions"."source_evidence" AS (
-    SELECT s.source, s.accepted_finished_at AS polled_at,
+    SELECT s.source,
+           COALESCE(s.accepted_finished_at,
+             GREATEST(s.accepted_records_at, s.accepted_offers_at)) AS polled_at,
            (SELECT a.attempted_at FROM conditions.source_poll_attempt a
              WHERE a.id = s.accepted_attempt_id AND a.source = s.source) AS poll_started_at,
            s.accepted_cadence_sec AS cadence_sec,
-           COALESCE(s.accepted_readings_at, s.accepted_finished_at)
+           COALESCE(s.accepted_readings_at, s.accepted_finished_at, 'epoch')
              + make_interval(secs => GREATEST(1800,
-                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
-           COALESCE(s.accepted_offers_at, s.accepted_finished_at)
+                 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec, 0))) AS readings_until,
+           COALESCE(s.accepted_offers_at, s.accepted_finished_at, 'epoch')
              + make_interval(secs => GREATEST(3600,
-                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,
-           COALESCE(s.accepted_records_at, s.accepted_finished_at)
+                 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS offers_until,
+           COALESCE(s.accepted_records_at, s.accepted_finished_at, 'epoch')
              + make_interval(secs => GREATEST(3600,
-                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until
-      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL);
+                 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec, 0))) AS records_until
+      FROM conditions.source_status s
+     WHERE num_nonnulls(s.accepted_finished_at, s.accepted_records_at, s.accepted_offers_at) > 0);
