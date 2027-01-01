@@ -174,7 +174,9 @@ export async function ledgerRun(
       full: (payloads = entry.full.payloads) =>
         cells || slot.modes.includes("full")
           ? run({ ...requestOf(feed, at, bodiesOf(payloads)), mode: cells ? "cell" : "full" })
-          : stream(payloads["main"] as Body),
+          : [payloads["main"]].flat().length === 1
+            ? stream([payloads["main"]].flat()[0] as Body)
+            : Promise.reject(new Error("a streamed role is one document")),
       status: (statusIndex, payloads = entry.status?.payloads ?? {}) =>
         decode(reader, {
           ...requestOf(feed, at, bodiesOf(payloads)),

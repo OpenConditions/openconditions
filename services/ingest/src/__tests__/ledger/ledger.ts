@@ -98,6 +98,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/caltrans-lcs/d04.json" },
       gives: { situations: 1 },
     },
+    nothing: { main: json({ data: [] }) },
   },
   "roads/datex2": {
     kind: "situations",
@@ -106,6 +107,11 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       at: "2026-09-18T10:00:00.000Z",
       payloads: { main: "roads/hc-hr/events.datex3.xml" },
       gives: { situations: 3 },
+    },
+    nothing: {
+      main: Buffer.from(
+        '<messageContainer xmlns:sit="urn:sit"><payload xsi:type="sit:SituationPublication" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><publicationTime>2026-09-18T10:00:00Z</publicationTime></payload></messageContainer>',
+      ),
     },
   },
   "roads/open511": {
@@ -116,6 +122,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/drivebc/events.json" },
       gives: { situations: 4 },
     },
+    nothing: { main: json({ events: [], pagination: { offset: "0" } }) },
   },
   "roads/wzdx": {
     kind: "situations",
@@ -124,6 +131,9 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       at: "2026-09-18T10:00:00.000Z",
       payloads: { main: "roads/wzdx/feed.json" },
       gives: { situations: 3 },
+    },
+    nothing: {
+      main: json({ feed_info: { version: "4.2" }, type: "FeatureCollection", features: [] }),
     },
   },
   "roads/geojson": {
@@ -134,6 +144,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/nzta-nz/road-events.geojson" },
       gives: { situations: 6 },
     },
+    nothing: { main: json({ type: "FeatureCollection", features: [] }) },
   },
   "roads/cars": {
     kind: "situations",
@@ -143,6 +154,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/cars-ny/events.json" },
       gives: { situations: 4 },
     },
+    nothing: { main: json([]) },
   },
   "roads/ibi511": {
     kind: "situations",
@@ -152,6 +164,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/ibi511/events.json" },
       gives: { situations: 3 },
     },
+    nothing: { main: json([]) },
   },
   "roads/ibi511-conditions": {
     kind: "situations",
@@ -161,6 +174,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/ibi511/conditions.json" },
       gives: { situations: 2 },
     },
+    nothing: { main: json([]) },
   },
   "roads/lta": {
     kind: "situations",
@@ -170,6 +184,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/lta/incidents.json" },
       gives: { situations: 3 },
     },
+    nothing: { main: json({ "odata.metadata": "https://example.test/", value: [] }) },
   },
   "roads/gddkia": {
     kind: "situations",
@@ -179,6 +194,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/gddkia-pl/utrdane.xml" },
       gives: { situations: 6 },
     },
+    nothing: { main: Buffer.from('<utrudnienia gen="2026-09-18T11:55:00"></utrudnienia>') },
   },
   "roads/flatjson": {
     kind: "situations",
@@ -188,6 +204,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/longdo-th/events.json" },
       gives: { situations: 4 },
     },
+    nothing: { main: json([]) },
   },
   "roads/trafikverket": {
     kind: "situations",
@@ -197,6 +214,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/trafikverket/situations.json" },
       gives: { situations: 4 },
     },
+    nothing: { main: json({ RESPONSE: { RESULT: [{ Situation: [] }] } }) },
   },
   "roads/autobahn": {
     kind: "situations",
@@ -206,6 +224,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/autobahn/warning.json" },
       gives: { situations: 2 },
     },
+    nothing: { main: json({ warning: [] }) },
   },
   "roads/digitraffic": {
     kind: "situations",
@@ -214,6 +233,13 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       at: "2026-09-18T10:00:00.000Z",
       payloads: { main: "roads/digitraffic/v2-restrictions.json" },
       gives: { situations: 5 },
+    },
+    nothing: {
+      main: json({
+        type: "FeatureCollection",
+        dataUpdatedTime: "2026-09-18T09:59:00Z",
+        features: [],
+      }),
     },
   },
   "roads/ohgo-events": {
@@ -224,6 +250,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/ohgo-oh/construction.json" },
       gives: { situations: 2 },
     },
+    nothing: { main: json({ TotalResultCount: 0, Results: [] }) },
   },
   "roads/vic-disruptions": {
     kind: "situations",
@@ -233,6 +260,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/vic-au/planned.json" },
       gives: { situations: 2 },
     },
+    nothing: { main: json({ disruptions: [] }) },
   },
   "roads/wa-webeoc": {
     kind: "situations",
@@ -242,6 +270,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/wa-webeoc/2026-11-08.geojson" },
       gives: { situations: 6 },
     },
+    nothing: { main: json({ type: "FeatureCollection", features: [] }) },
   },
   "roads/cifs": {
     kind: "situations",
@@ -252,6 +281,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "roads/cifs/mobidata-bw.json" },
       gives: { situations: 2 },
     },
+    nothing: { main: json({ incidents: [] }) },
   },
   "roads/datex2-measured": {
     native: true,
@@ -405,6 +435,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       tables: { sites: { decoder: "bcn-trams-csv", document: "roads/flow/bcn-trams.csv" } },
       gives: { situations: 1, features: 2, observations: 2 },
     },
+    passes: { main: ["cut-row"] },
   },
   "roads/digitraffic-traffic-measurement": {
     kind: "measurements",
@@ -516,6 +547,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "parking/madrid.csv" },
       gives: { features: 4 },
     },
+    passes: { main: ["cut-row"] },
   },
   "parking/parkapi-v3": {
     kind: "features",
@@ -678,6 +710,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "charging/be-wal-spw.csv" },
       gives: { features: 4 },
     },
+    passes: { main: ["cut-row"] },
   },
   "charging/ocpi": {
     kind: "features",
@@ -798,6 +831,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "charging/bnetza.csv" },
       gives: { features: 12 },
     },
+    passes: { main: ["cut-row"] },
   },
   "charging/geofa": {
     kind: "features",
@@ -821,6 +855,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       gives: { features: 5, observations: 4, offers: 1 },
     },
     status: { payloads: { status: "charging/irve-dynamic.csv" }, gives: { observations: 4 } },
+    passes: { main: ["cut-row"], status: ["cut-row"], tariffs: ["cut-row"] },
   },
   "charging/afdc": {
     kind: "features",
@@ -866,6 +901,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       gives: { features: 13, offers: 13 },
       excerpt: true,
     },
+    passes: { main: ["cut-row"] },
   },
   "charging/dimenc": {
     kind: "features",
@@ -987,6 +1023,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       gives: { features: 47, observations: 61 },
       excerpt: true,
     },
+    passes: { main: ["cut-row"] },
   },
   "cameras/overpass": {
     kind: "features",
@@ -1017,6 +1054,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { status: "cameras/fi-digitraffic-data.json" },
       gives: { observations: 7 },
     },
+    // What a station's details and its image times add to the station list.
+    passes: { details: ["beside"], status: ["beside"] },
   },
   "cameras/trafikverket": {
     kind: "features",
@@ -1174,6 +1213,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { alerts: "hazards/eccc-datamart/T_WHCN13_C_CWTO_202610081959_1129882422.cap" },
       gives: { situations: 2 },
     },
+    passes: { alerts: ["among"] },
   },
   "hazards/nws": {
     kind: "situations",
@@ -1186,6 +1226,9 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { situations: 5 },
     },
+    // The shapes of the zones: without them an alert keeps its codes.
+    passes: { zones: ["beside"] },
+    nothing: { alerts: json({ type: "FeatureCollection", features: [] }) },
   },
   "hazards/meteoalarm": {
     kind: "situations",
@@ -1198,6 +1241,9 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { situations: 5 },
     },
+    // The shapes of the regions: without them a warning keeps its codes.
+    passes: { alerts: ["among"], geocodes: ["beside"] },
+    nothing: { alerts: json({ warnings: [] }) },
   },
   "hazards/firms": {
     kind: "measurements",
@@ -1207,6 +1253,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "hazards/firms-viirs-n21.csv" },
       gives: { observations: 4 },
     },
+    passes: { main: ["cut-row"] },
   },
   "hazards/slstr-frp": {
     kind: "measurements",
@@ -1219,6 +1266,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { observations: 9 },
     },
+    // A granule without an FRP file is one of many; no pixel ends by being absent.
+    passes: { fires: ["cut-row", "among"] },
   },
   "hazards/wfigs": {
     kind: "situations",
@@ -1231,6 +1280,10 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { situations: 4 },
     },
+    nothing: {
+      perimeters: json({ type: "FeatureCollection", features: [] }),
+      incidents: json({ type: "FeatureCollection", features: [] }),
+    },
   },
   "hazards/effis": {
     kind: "situations",
@@ -1240,6 +1293,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "hazards/effis-burnt-areas.geojson" },
       gives: { situations: 2 },
     },
+    nothing: { main: json({ type: "FeatureCollection", features: [] }) },
   },
   "hazards/hms": {
     kind: "situations",
@@ -1249,6 +1303,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "hazards/hms-smoke.geojson" },
       gives: { situations: 3 },
     },
+    nothing: { main: json({ type: "FeatureCollection", features: [] }) },
   },
   "hazards/usgs": {
     kind: "situations",
@@ -1261,6 +1316,10 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { situations: 5 },
     },
+    nothing: {
+      recent: json({ type: "FeatureCollection", features: [] }),
+      window: json({ type: "FeatureCollection", features: [] }),
+    },
   },
   "hazards/eonet": {
     kind: "situations",
@@ -1270,6 +1329,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { open: "hazards/eonet-open.json", closed: "hazards/eonet-closed.json" },
       gives: { situations: 3 },
     },
+    nothing: { open: json({ events: [] }), closed: json({ events: [] }) },
   },
   "hazards/gdacs": {
     kind: "situations",
@@ -1278,6 +1338,9 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       at: "2026-10-09T01:15:00Z",
       payloads: { events: "hazards/gdacs-rss.xml", areas: "hazards/gdacs-cap.xml" },
       gives: { situations: 9 },
+    },
+    nothing: {
+      events: Buffer.from('<rss version="2.0"><channel><title>GDACS</title></channel></rss>'),
     },
   },
   "weather/fmi-weather": {
@@ -1319,6 +1382,12 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
         rr: "weather/dwd/rr.zip",
       },
       gives: { features: 2, observations: 7 },
+    },
+    passes: {
+      tu_stations: ["cut-row"],
+      ff_stations: ["cut-row"],
+      fx_stations: ["cut-row"],
+      rr_stations: ["cut-row"],
     },
   },
   "weather/smhi-metobs": {
@@ -1388,6 +1457,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { status: "weather/fi-digitraffic-weather-data.json" },
       gives: { observations: 79 },
     },
+    // A station is written for what its details or its values say it measures.
+    passes: { details: ["beside", "among"], status: ["beside", "among"] },
   },
   "vehicles/iowa-avl": {
     kind: "measurements",
@@ -1409,6 +1480,8 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       },
       gives: { observations: 11 },
     },
+    // The trails behind the positions.
+    passes: { routes: ["beside"] },
   },
   "border/cbp-bwt": {
     kind: "features",
@@ -1427,6 +1500,7 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
       payloads: { main: "border/cbsa-bwt-eng.csv" },
       gives: { features: 30, observations: 57 },
     },
+    passes: { main: ["cut-row"] },
   },
   "border/granica-html": {
     kind: "features",

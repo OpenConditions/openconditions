@@ -32,6 +32,19 @@ export interface PlannedCall extends Pick<Call, "at" | "gives"> {
 }
 
 /**
+ * What a slot's reader lets pass of a body that is no whole answer, by role.
+ * Any other such body fails the decode, alone and beside good ones:
+ *
+ * - `cut-row`: a table cut at the end of a row, which has no end mark. The host
+ *   holds back a drop to half of what was published or less.
+ * - `beside`: a body beside the list, of which no record depends. It is left out
+ *   and counted as malformed.
+ * - `among`: one of several lists or messages. The others are published, it is
+ *   counted as malformed, and nothing ends by being absent from that poll.
+ */
+export type Passes = Readonly<Record<string, readonly ("cut-row" | "beside" | "among")[]>>;
+
+/**
  * What one slot has to do, written down apart from the descriptor that says
  * so of itself: a slot, a mode or a decoder that goes, comes or changes shows
  * here and nowhere else.
@@ -46,6 +59,9 @@ export interface SlotEntry {
   candidate?: false;
   /** The whole answer: of a poll, or of one cell. */
   full?: Call;
+  /** The publisher's answers where it has nothing to list, by role where there are several. */
+  nothing?: Call["payloads"];
+  passes?: Passes;
   /** Live states alone, placed through the index of the `full` call. */
   status?: Pick<Call, "payloads" | "gives"> & {
     /** New readings in the status fixture. All others must match the full decode. */

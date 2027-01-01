@@ -32,7 +32,8 @@ import {
   qualificationRelease,
   releaseInventory,
 } from "./helpers/qualify.js";
-import type { Call, SlotEntry } from "./ledger/entry.js";
+import type { Body, Call, SlotEntry } from "./ledger/entry.js";
+import { checkFacts, domainFacts, type SlotFacts } from "./ledger/facts/index.js";
 
 /**
  * Nothing a source answers with is read outside a built importer, and nothing a
@@ -108,19 +109,81 @@ async function requireReader(invoke: (cold: ImporterRunner) => Promise<unknown>)
 }
 
 const entries = Object.entries(SLOT_LEDGER);
+/** Facts are written for the fixtures of this checkout. */
+const domains = checkout ? await domainFacts() : new Map<string, SlotFacts>();
+const facts = new Map([...domains.values()].flatMap((stated) => Object.entries(stated)));
 const callable = entries.filter((e): e is [string, SlotEntry & { full: Call }] => !!e[1].full);
 const SIGN_IN = Buffer.from("<!doctype html><html><body>Please sign in</body></html>");
-/** The same roles, each with a page that is no data. */
-const refused = (payloads: Call["payloads"]): Call["payloads"] =>
-  Object.fromEntries(Object.keys(payloads).map((role) => [role, SIGN_IN]));
 
-/** A body that is no answer fails the decode, or gives nothing that could be published. */
-async function expectNothing(run: Promise<DecodeResult>): Promise<void> {
-  const settled = await run.then(
-    ({ output }) => given(output),
-    () => ({}),
+/** What a publisher or a proxy may answer with in place of `body`, none of it what was asked for. */
+function brokenBodies(body: Buffer): Record<string, Buffer> {
+  // Half of it, and not by chance a whole number of rows.
+  let half = Math.floor(body.length / 2);
+  while (body[half - 1] === 10 || body[half] === 10) half -= 3;
+  return {
+    "a sign-in page": SIGN_IN,
+    "an empty body": Buffer.alloc(0),
+    "a cut body": body.subarray(0, half),
+    "an error object": Buffer.from('{"error":"down"}'),
+    "an error element": Buffer.from("<error>down</error>"),
+    "a plain message": Buffer.from("Service unavailable, try again later"),
+  };
+}
+
+/** A body cut at the end of a line, which ends a table as its last row does. */
+function cutAtLine(body: Buffer): Buffer | undefined {
+  const end = body.lastIndexOf("\n", Math.floor(body.length / 2));
+  return end > 0 ? body.subarray(0, end + 1) : undefined;
+}
+
+/**
+ * Holds a reader to every role's broken bodies, each alone and beside the good
+ * ones. Only what the ledger says of the role may pass, and a list one body is
+ * missing from must not end anything by what it lacks.
+ */
+async function expectRefusals(
+  passes: NonNullable<SlotEntry["passes"]>,
+  payloads: Call["payloads"],
+  decode: (payloads: Call["payloads"]) => Promise<DecodeResult>,
+): Promise<void> {
+  const bodies = Object.fromEntries(
+    Object.entries(payloads).map(([role, given]) => [
+      role,
+      (typeof given === "string" || Buffer.isBuffer(given) ? [given] : given).map(bodyOf),
+    ]),
   );
-  expect(settled).toEqual({});
+  for (const [role, good] of Object.entries(bodies)) {
+    const allowed = passes[role] ?? [];
+    const first = good[0] as Buffer;
+    const settle = (of: readonly Buffer[]) =>
+      decode({ ...bodies, [role]: of }).then(
+        (result) => result,
+        () => undefined,
+      );
+    for (const [what, body] of Object.entries(brokenBodies(first))) {
+      const alone = await settle([body, ...good.slice(1)]);
+      const among = await settle([...good, body]);
+      // Beside other good bodies of its role, a lone one is one among many as well.
+      const passesAlone = allowed.includes("beside") || (allowed.includes("among") && !!good[1]);
+      expect(alone !== undefined, `${what} for ${role}`).toBe(passesAlone);
+      if (!allowed.includes("beside") && !allowed.includes("among"))
+        expect(among, `${what} beside a good ${role}`).toBeUndefined();
+      for (const result of [alone, among]) {
+        if (result === undefined) continue;
+        expect(result.skipped.malformed, `${what} for ${role} is counted`).toBeGreaterThan(0);
+        if (!allowed.includes("among")) continue;
+        const { situationsComplete, featuresComplete, observations } = result.output;
+        expect(
+          situationsComplete === false || featuresComplete === false || observations.length > 0,
+          `${what} for ${role} leaves the answer whole`,
+        ).toBe(true);
+      }
+    }
+    const cut = cutAtLine(first);
+    if (cut === undefined || allowed.includes("beside")) continue;
+    const result = await settle([cut, ...good.slice(1)]);
+    if (!allowed.includes("cut-row")) expect(result, `${role} cut at a line`).toBeUndefined();
+  }
 }
 
 /** Check the identity and catalogue credit of every draft before publication. */
@@ -150,6 +213,21 @@ function expectPublishable(
 }
 
 describe("the ledger", () => {
+  it("states facts of every slot of a domain that states any, and of no other", () => {
+    for (const [domain, stated] of domains) {
+      const slotsOf = Object.keys(SLOT_LEDGER).filter((key) => key.startsWith(`${domain}/`));
+      expect(Object.keys(stated).sort(), domain).toEqual(slotsOf.sort());
+    }
+  });
+
+  it("names the roles a cut shows in no more, where the descriptor says so", () => {
+    for (const [key, { passes = {} }] of entries) {
+      const unmarked = Object.values(passes).some((of) => of.includes("cut-row"));
+      const { end } = slotFacts(slots.get(key)!).completeness;
+      expect(unmarked ? "unmarked" : "marked", key).toBe(end);
+    }
+  });
+
   it("has every slot of the registry and no other", () => {
     if (checkout) expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...SLOTS.keys()].sort());
     else expect(Object.keys(SLOT_LEDGER).sort()).toEqual([...slots.keys()].sort());
@@ -236,18 +314,27 @@ describe("a built importer", { timeout: 60_000 }, () => {
       expect(whole.importer).toBe(digest);
       expect(given(whole.output)).toEqual(full.gives);
       expectPublishable(key, entry, whole.output, full);
+      checkFacts(key, facts.get(key) ?? [], whole.output);
       await requireReader((cold) => run.withReader(cold).full());
-      await expectNothing(run.full(refused(full.payloads)));
+      const { passes = {} } = entry;
+      // The reader has to refuse them by itself: not every feed declares a snapshot contract.
+      const bare = await ledgerRun(
+        runner,
+        key,
+        { ...entry, full: { ...full, excerpt: true } },
+        feeds,
+      );
+      await expectRefusals(passes, full.payloads, (payloads) => bare.full(payloads));
+      if (entry.nothing) expect(given((await run.full(entry.nothing)).output)).toEqual({});
 
       if (stream) {
         const streamed = await run.stream();
         expect(streamed.importer).toBe(digest);
         expect(streamed.output).toEqual(whole.output);
         await requireReader((cold) => run.withReader(cold).stream());
-        await expectNothing(run.stream(SIGN_IN));
         const document = bodyOf(full.payloads["main"] as string);
-        const half = document.subarray(0, document.length / 2);
-        await expect(run.stream(half)).rejects.toThrow();
+        for (const [what, body] of Object.entries(brokenBodies(document)))
+          await expect(run.stream(body), what).rejects.toThrow();
       }
       if (status) {
         const index = whole.statusIndex;
@@ -287,7 +374,15 @@ describe("a built importer", { timeout: 60_000 }, () => {
             await expect(run.status(index, { status: body })).rejects.toThrow();
           const header = Buffer.from("id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage\n");
           expect((await run.status(index, { status: header })).output.observations).toEqual([]);
-        } else await expectNothing(run.status(index, refused(status.payloads)));
+        }
+        for (const [role, of] of Object.entries(status.payloads)) {
+          const body = bodyOf((typeof of === "string" || Buffer.isBuffer(of) ? of : of[0]) as Body);
+          for (const [what, broken] of Object.entries(brokenBodies(body)))
+            await expect(
+              run.status(index, { ...status.payloads, [role]: broken }),
+              what,
+            ).rejects.toThrow();
+        }
       }
       for (const [role, input] of Object.entries(full.tables ?? {})) {
         const { decoder } = input;
