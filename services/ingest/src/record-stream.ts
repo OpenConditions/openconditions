@@ -14,8 +14,11 @@ interface Entry {
 
 /** Why a selection cannot be followed, or no longer. */
 export interface StreamLimit {
-  /** More matches than one stream may hold, or the streams together hold as much as they may now. */
-  reason: "too_many" | "no_room";
+  /**
+   * More matches than one stream may hold, the streams together hold as much as they
+   * may now, or the first read failed: nothing can be told of the selection yet.
+   */
+  reason: "too_many" | "no_room" | "unavailable";
   message: string;
 }
 
@@ -26,6 +29,10 @@ const TOO_MANY: StreamLimit = {
 const NO_ROOM: StreamLimit = {
   reason: "no_room",
   message: "the live streams hold as much as they may",
+};
+const UNAVAILABLE: StreamLimit = {
+  reason: "unavailable",
+  message: "the situations cannot be read at the moment",
 };
 
 /** A live stream that is asked for. */
@@ -181,6 +188,8 @@ export class RecordStreams {
           follower.request.onError(error);
           break;
         }
+        // Who was sent something waits for the next poll. Who still waits for an answer gets one.
+        if (snapshot.polls === 0 && wanted()) this.#end(filter, snapshot, UNAVAILABLE);
       }
       const rest = performance.now() - started;
       if (rest >= 1) await new Promise((resolve) => setTimeout(resolve, rest).unref());

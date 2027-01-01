@@ -133,6 +133,26 @@ describe("a stream of records", () => {
     ]);
     expect(onError).toHaveBeenCalledTimes(1);
   });
+
+  it("says so where its first read fails, and keeps no place for it", async () => {
+    const streams = streamsOf({ most: 2 });
+    const away = finding(new Error("temporary DB failure"));
+    const asked = () =>
+      request({ output: writer().output, read: away, begin: vi.fn(), refuse: vi.fn() });
+    const waiting = [asked(), asked()];
+    for (const each of waiting) streams.open(each);
+    expect(streams.size).toBe(2);
+    await vi.advanceTimersByTimeAsync(20);
+    for (const { begin, refuse } of waiting) {
+      expect(begin).not.toHaveBeenCalled();
+      expect(refuse).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ reason: "unavailable" }),
+      );
+    }
+    expect([streams.size, streams.snapshots]).toEqual([0, 0]);
+    expect(away).toHaveBeenCalledTimes(1);
+    expect(streams.refusal({ filter: "all", client: "192.0.2.1" })).toBeUndefined();
+  });
 });
 
 describe("streams of one filter", () => {

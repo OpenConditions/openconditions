@@ -423,6 +423,30 @@ describe("GET /stream", () => {
     }
   }, 15_000);
 
+  it("answers 503 where its first read fails, as often as a client asks", async () => {
+    const away = new Proxy(sql, {
+      get: (target, key) =>
+        key === "begin"
+          ? () => Promise.reject(new Error("the database is away"))
+          : Reflect.get(target, key),
+    });
+    const streaming = Fastify();
+    registerApiRoutes(streaming, away, { registry, streamPollMs: 50 });
+    try {
+      // More often than one client may have streams at once.
+      for (let i = 0; i < 6; i++) {
+        const res = await streaming.inject({ url: "/stream" });
+        expect([res.statusCode, res.headers["retry-after"], res.json()]).toEqual([
+          503,
+          "30",
+          { error: "the situations cannot be read at the moment" },
+        ]);
+      }
+    } finally {
+      await streaming.close();
+    }
+  }, 15_000);
+
   it("sends the live situations, then what changed and what went", async () => {
     await writeSituations(sql, "de-autobahn-events", [at("s1", 6.81, 51.2), at("s2", 6.82, 51.2)]);
     const streaming = Fastify();

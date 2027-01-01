@@ -1860,7 +1860,7 @@
             }
           },
           "503": {
-            "description": "The instance serves as many live streams as it allows, or has no memory left for another; `Retry-After` says when to retry. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
+            "description": "The instance serves as many live streams as it allows, has no memory left for another, or cannot read the situations at the moment; `Retry-After` says when to retry. The server holds as many answers as it can while their clients take them in; `Retry-After` says when to retry",
             "content": {
               "application/json": {}
             }

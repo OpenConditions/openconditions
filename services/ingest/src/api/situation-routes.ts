@@ -305,7 +305,7 @@ export function registerSituationRoutes(app: FastifyInstance, ctx: ApiContext): 
         refuse: ({ reason, message }) => {
           reply.raw.off("close", begin);
           answered(
-            reason === "no_room" ? busy(message) : reply.status(413).send({ error: message }),
+            reason === "too_many" ? reply.status(413).send({ error: message }) : busy(message),
           );
         },
         onError: (err) => req.log.error(err, "[stream] poll failed"),

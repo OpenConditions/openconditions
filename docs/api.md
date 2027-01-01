@@ -154,7 +154,7 @@ A use of data can be withdrawn at any time, for instance when a publisher change
 - **404** can mean the record has expired, was erased, is hidden from your scope or never existed.
 - **413** means the answer would hold too much. Ask for a smaller `limit`, area or selection. Any read of records can give it, and so can `/stream`.
 - **429** means the client's allowance ran out or too many of its requests wait already. Wait for `Retry-After` seconds. [Check proxy trust](reverse-proxies.md) if unrelated callers share a limit.
-- **503** with `Retry-After` means the server holds as many answers or streams as it can. Try again later.
+- **503** with `Retry-After` means the server holds as many answers or streams as it can, or cannot read the situations for a stream at the moment. Try again later.
 
 ### Stay within the limits
 

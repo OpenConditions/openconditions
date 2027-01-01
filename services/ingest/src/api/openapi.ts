@@ -152,7 +152,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     tooLarge:
       "More than 20,000 situations match, or more than the live streams may hold; ask for a smaller bbox, fewer kinds or one source",
     unavailable:
-      "The instance serves as many live streams as it allows, or has no memory left for another; `Retry-After` says when to retry",
+      "The instance serves as many live streams as it allows, has no memory left for another, or cannot read the situations at the moment; `Retry-After` says when to retry",
     tagged: false,
   },
   {
