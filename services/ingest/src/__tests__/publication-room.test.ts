@@ -5,8 +5,11 @@ import { spentBy } from "../authority/spent.js";
 import { NoRoom, StorageGuard } from "../capacity/guard.js";
 import { pollSpace, QualificationHeld } from "../capacity/poll.js";
 import { reservePublication } from "../capacity/publication.js";
+import { slotOf } from "../domains.js";
 import { DEFAULT_SETTINGS, withSettings } from "../instance/configuration.js";
 import { publishSituations, writeModel } from "../pipeline/publish.js";
+import { waitingForInput } from "../pipeline/run-fetch.js";
+import { createRoleState } from "../pipeline/run-types.js";
 import { repoFeed } from "./helpers/catalog.js";
 import { stubPermit } from "./helpers/stub-authority.js";
 
@@ -17,6 +20,27 @@ function admissionSql() {
     begin: (run: (tx: typeof query) => Promise<void>) => run(query),
   }) as never;
 }
+
+it("waits for absent optional inputs only when the scheduled poll must qualify", async () => {
+  const feed = repoFeed("fr-irve-charging");
+  const roles = createRoleState();
+  const due = ["main", "status"];
+  const missing = (trial: boolean) => waitingForInput(feed, slotOf(feed), roles, due, 0, trial);
+  expect(missing(false)).toBeUndefined();
+  expect(missing(true)).toMatch(/tariffs: no retained answer/);
+  const guard = new StorageGuard(async () => ({}));
+  const reserve = vi.spyOn(guard, "admit");
+  const check = (trial: boolean) => {
+    const reason = missing(trial);
+    if (reason) throw new Error(reason);
+  };
+  await expect(pollSpace(guard, admissionSql(), feed, stubPermit(feed.id), check)).rejects.toThrow(
+    /tariffs: no retained answer/,
+  );
+  expect(reserve).not.toHaveBeenCalled();
+  roles.payloads["tariffs"] = [];
+  expect(missing(true)).toBeUndefined();
+});
 
 it("keeps a failed trial spent after a schedule-only edit", async () => {
   const feed = repoFeed("fr-irve-charging");

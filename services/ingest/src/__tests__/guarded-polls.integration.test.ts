@@ -73,6 +73,7 @@ async function worker(
   role: IngestRole,
   options: {
     national?: boolean;
+    failTariffs?: boolean;
     memory?: FeedMemory;
     fetchState?: ReturnType<typeof createFetchState>;
   } = {},
@@ -102,6 +103,7 @@ async function worker(
           const etag = new Headers(init?.headers).get("if-none-match");
           calls.push(etag ? `${name} ${etag}` : name);
           states.push((await qualification())?.state);
+          if (options.failTariffs && name === "tariffs") return new Response(null, { status: 404 });
           if (etag) return new Response(null, { status: 304 });
           return new Response(answer(name, !!options.national, now), {
             headers: { etag: `"${name}"` },
@@ -262,4 +264,52 @@ it("keeps daily IRVE costs across a reviewed status move, but sends all inputs f
   const refreshed = (await qualification())!.sample!;
   for (const [name, part] of Object.entries(updated.transfers.byRole))
     expect(refreshed.transfers.byRole[name]!.key).not.toBe(part.key);
+}, 60_000);
+
+it("keeps the moved trial until the optional tariff file is due, even across a restart", async () => {
+  const day = 86_400;
+  const slower = permitAcquisition(
+    withSettings(feed, { ...DEFAULT_SETTINGS, cadence: { tariffs: 2 * day } }),
+  );
+  const primary = await worker(slower, "primary");
+  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
+  primary.job.retire("delegated");
+  const claim = () =>
+    db.sql`SELECT * FROM conditions.storage_qualification WHERE source_id=${feed.id}`;
+  const before = await claim();
+  const moved = await worker(slower, "heavy");
+  expect(await moved.tick(day)).toMatchObject({
+    outcome: "held",
+    error: expect.stringMatching(/tariffs: no retained answer/),
+  });
+  expect(moved.calls).toEqual([]);
+  expect(moved.job.waitsForRoom).toBe(false);
+  expect(await claim()).toEqual(before);
+  moved.job.stop();
+
+  const restarted = await worker(slower, "heavy");
+  expect(await restarted.tick(2 * day - 600)).toMatchObject({ outcome: "held" });
+  expect(restarted.calls).toEqual([]);
+  expect(await claim()).toEqual(before);
+  expect(await restarted.tick(2 * day)).toMatchObject({ outcome: "changed" });
+  expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
+  expect(restarted.states).toEqual(["running", "running", "running"]);
+  expect(await qualification()).toMatchObject({ state: "qualified", role: "heavy", generation: 2 });
+  expect(
+    await db.sql`SELECT 1 FROM conditions.offer WHERE source_id=${feed.id} AND tombstoned_at IS NULL`,
+  ).toHaveLength(1);
+  expect(await restarted.tick(2 * day + 600)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(restarted.calls.slice(3)).toEqual(['status "status"']);
+}, 60_000);
+
+it("keeps polling status when a qualified worker loses the optional tariff file", async () => {
+  const primary = await worker(feed, "primary");
+  expect(await primary.tick(0)).toMatchObject({ outcome: "changed" });
+  primary.job.retire("restart");
+  const restarted = await worker(feed, "primary", { failTariffs: true });
+  expect(await restarted.tick(86_400)).toMatchObject({ outcome: "changed" });
+  expect(restarted.calls).toEqual(["main", "status", "tariffs"]);
+  expect(await restarted.tick(87_000)).toMatchObject({ outcome: "validated_unchanged" });
+  expect(restarted.calls.slice(3)).toEqual(['status "status"']);
+  expect(await qualification()).toMatchObject({ state: "qualified", generation: 1 });
 }, 60_000);

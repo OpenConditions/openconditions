@@ -74,6 +74,9 @@ export {
   pollTickSec,
 } from "./run-types.js";
 
+/** A publisher interval will end this wait, independently of storage pressure. */
+class InputWait extends Error {}
+
 /**
  * Runs the full ingest pipeline for one feed source:
  *   1. Load its reference data (site table, station registry) on the
@@ -184,25 +187,21 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
       describe: (err) => feedErrorMessage(src, err, deps.credentials ?? NO_CREDENTIALS),
       run: async (work) => {
         try {
-          const wait =
-            deps.scheduled &&
-            waitingForInput(src, slot, roles?.candidate, due, Date.parse(attemptAt));
-          if (wait) {
-            // This wait ends on a publisher tick. It is not a storage hold.
-            await recordAttempt(work, {
-              outcome: "held",
-              attemptAt,
-              freshnessWindowSec: src.freshnessWindowSec,
-              error: wait,
-            });
-            return {
-              count: 0,
-              durationMs: Date.now() - started,
-              outcome: "held" as const,
-              error: wait,
-            };
-          }
-          if (deps.storage) space = await pollSpace(deps.storage, deps.sql, src, work.permit);
+          const checkInputs = (trial: boolean) => {
+            if (!deps.scheduled) return;
+            const wait = waitingForInput(
+              src,
+              slot,
+              roles?.candidate,
+              due,
+              Date.parse(attemptAt),
+              trial,
+            );
+            if (wait) throw new InputWait(wait);
+          };
+          if (deps.storage)
+            space = await pollSpace(deps.storage, deps.sql, src, work.permit, checkInputs);
+          else checkInputs(false);
           const limits = space?.limits ?? src.acquisitionLimits;
           if (limits) budget = acquisitionBudget(limits, deps.fetch, deps.signal, space?.progress);
           return await runAdmitted(
@@ -222,7 +221,7 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
             due,
           );
         } catch (error) {
-          if (!(error instanceof NoRoom) || work.closed) throw error;
+          if (!(error instanceof NoRoom || error instanceof InputWait) || work.closed) throw error;
           await recordAttempt(work, {
             outcome: "held",
             attemptAt,
@@ -233,10 +232,14 @@ export async function runSource(src: CatalogFeed, deps: RunDeps): Promise<RunRes
             count: 0,
             durationMs: Date.now() - started,
             outcome: "held" as const,
-            held: {
-              bytes: error.bytes,
-              ...(error instanceof QualificationHeld ? { qualification: true as const } : {}),
-            },
+            ...(error instanceof NoRoom
+              ? {
+                  held: {
+                    bytes: error.bytes,
+                    ...(error instanceof QualificationHeld ? { qualification: true as const } : {}),
+                  },
+                }
+              : {}),
             error: error.message,
           };
         }

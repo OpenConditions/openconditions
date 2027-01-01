@@ -130,11 +130,15 @@ export function waitingForInput(
   roles: RoleState | undefined,
   due: readonly string[],
   polledAt: number,
+  trial: boolean,
 ): string | undefined {
   const { holdsPayload } = retainedInputs(src, slot, roles, polledAt);
   for (const role of dataRoles(src)) {
     if (due.includes(role) || holdsPayload(role)) continue;
+    // Missing optional data warns on an ordinary poll, but that same warning
+    // would prevent a trial from qualifying even if every request succeeded.
     if (
+      trial ||
       slot.roles[role]?.required !== false ||
       due.some((name) => src.endpoints[name]?.each?.role === role)
     )

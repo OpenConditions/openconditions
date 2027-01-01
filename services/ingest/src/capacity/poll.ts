@@ -195,6 +195,7 @@ export async function pollSpace(
   sql: postgres.Sql,
   feed: CatalogFeed,
   permit: WorkPermit,
+  checkInputs?: (trial: boolean) => void,
 ) {
   const previous = (await qualifications(sql, [feed.id])).get(feed.id);
   const owner =
@@ -222,6 +223,8 @@ export async function pollSpace(
     throw new QualificationHeld(
       "held: storage qualification failed, expired or is running. Check costs, then pause and resume to retry",
     );
+  const trial = large && !sample;
+  checkInputs?.(trial);
   const limits = large ? trialLimits(feed) : feed.acquisitionLimits;
   const reserved = large
     ? (sample?.bytes ?? trialLimits(feed).bytes)
@@ -237,7 +240,7 @@ export async function pollSpace(
   try {
     if (factsOf(feed).retention.acquisition === "disk")
       raw = await guard.admit("readings", "raw", reserved * 2);
-    if (large && !sample) await startTrial(sql, feed, permit);
+    if (trial) await startTrial(sql, feed, permit);
     else
       await sql.begin(async (tx) => {
         const capacity = await currentLimits(tx);
@@ -379,7 +382,7 @@ export async function pollSpace(
     };
     return {
       limits,
-      trial: large && !sample,
+      trial,
       progress: async (bytes: number) => {
         if (bytes < nextCheck && bytes <= charged && performance.now() < nextTime) return;
         nextCheck = bytes + 4 * MIB;
