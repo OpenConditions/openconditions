@@ -19,7 +19,7 @@ import {
   type SiteInput,
   siteDraft,
 } from "../site.js";
-import { finite, text } from "./values.js";
+import { finite, listIn, text } from "./values.js";
 
 /** One facility of DB BahnPark's Parking Information API v2, as far as it is read. */
 interface BahnparkFacility {
@@ -145,13 +145,7 @@ function placed(f: BahnparkFacility): Placed {
 }
 
 /** The facilities of a body: a bare array, or a HAL envelope with `_embedded` as the array. */
-function facilitiesOf(body: Buffer): BahnparkFacility[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (Array.isArray(doc)) return doc as BahnparkFacility[];
-  const embedded = (doc as { _embedded?: unknown } | null)?._embedded;
-  if (!Array.isArray(embedded)) throw new Error("db-bahnpark: body has no facility array");
-  return embedded as BahnparkFacility[];
-}
+const facilitiesOf = (body: Buffer) => listIn<BahnparkFacility>(body, "db-bahnpark", "_embedded");
 
 function nameOf(f: BahnparkFacility): string | undefined {
   const byContext = (context: string) => text(f.name?.find((n) => n?.context === context)?.name);

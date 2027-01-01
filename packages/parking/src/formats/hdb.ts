@@ -1,9 +1,13 @@
 import {
   emptyParseOutput,
   type FeedPayloads,
+  getPath,
+  listAt,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readAnswer,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingVehicleType } from "@openconditions/model-parking";
@@ -197,11 +201,13 @@ function availabilityOf(
 ): Map<string, Availability> {
   const out = new Map<string, Availability>();
   for (const body of bodies) {
-    const doc = JSON.parse(body.toString("utf8")) as { items?: { carpark_data?: unknown }[] };
-    if (!Array.isArray(doc?.items)) throw new Error("hdb: availability body has no items array");
-    const data = doc.items[0]?.carpark_data;
-    const snapshot = instantIn(TIME_ZONE, (doc.items[0] as { timestamp?: unknown })?.timestamp);
-    for (const carPark of (Array.isArray(data) ? data : []) as HdbAvailability[]) {
+    const what = "the hdb availability body";
+    const [item, data] = readAnswer(body, what, (doc) => [
+      getPath(doc, "items.0") as { timestamp?: unknown } | undefined,
+      listAt(doc, what, "items.0.carpark_data") as HdbAvailability[],
+    ]);
+    const snapshot = instantIn(TIME_ZONE, item?.timestamp);
+    for (const carPark of data) {
       const id =
         typeof carPark === "object" && carPark !== null ? text(carPark.carpark_number) : undefined;
       if (id === undefined) {
@@ -241,12 +247,8 @@ function availabilityOf(
 }
 
 /** The car parks of the table body: CKAN's `{ result: { records } }`. */
-function carParksOf(body: Buffer): HdbCarPark[] {
-  const doc = JSON.parse(body.toString("utf8")) as { result?: { records?: unknown } };
-  const records = doc?.result?.records;
-  if (!Array.isArray(records)) throw new Error("hdb: table body has no result.records array");
-  return records as HdbCarPark[];
-}
+const carParksOf = (body: Buffer) =>
+  readList(body, "the hdb table body", "result.records") as HdbCarPark[];
 
 /**
  * A car park's point, or why it has none: `no_geometry` without a

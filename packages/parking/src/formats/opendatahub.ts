@@ -4,6 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingLayout, ParkingUserGroup } from "@openconditions/model-parking";
@@ -91,11 +92,8 @@ const GROUPS: Readonly<Record<string, ParkingUserGroup>> = {
 };
 
 /** The `data` array of a flat-view body. */
-function dataOf<T>(body: Buffer, role: string): T[] {
-  const data = (JSON.parse(body.toString("utf8")) as { data?: unknown } | null)?.data;
-  if (!Array.isArray(data)) throw new Error(`opendatahub: ${role} body has no data array`);
-  return data as T[];
-}
+const dataOf = <T>(body: Buffer, role: string): T[] =>
+  readList(body, `the opendatahub ${role} body`, "data") as T[];
 
 /**
  * South Tyrol's time, for a timestamp written without an offset; the API

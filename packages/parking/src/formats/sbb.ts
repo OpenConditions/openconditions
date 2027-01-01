@@ -4,6 +4,7 @@ import {
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingUserGroup } from "@openconditions/model-parking";
@@ -273,11 +274,7 @@ function rowsOf(pricing: SbbProperties["pricingModel"]): RateRow[] {
 }
 
 /** The features of the body: a GeoJSON FeatureCollection. */
-function featuresOf(body: Buffer): SbbFeature[] {
-  const features = (JSON.parse(body.toString("utf8")) as { features?: unknown } | null)?.features;
-  if (!Array.isArray(features)) throw new Error("sbb: body has no features array");
-  return features as SbbFeature[];
-}
+const featuresOf = (body: Buffer) => readList(body, "the sbb body", "features") as SbbFeature[];
 
 /**
  * SBB's bike-and-car-parking dataset (opentransportdata.swiss): each car

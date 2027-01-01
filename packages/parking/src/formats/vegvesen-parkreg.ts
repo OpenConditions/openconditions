@@ -3,6 +3,7 @@ import {
   type FeedPayloads,
   type ParseContext,
   type ParseOutput,
+  readList,
   recordSkipped,
 } from "@openconditions/ingest-framework/importer";
 import type { ParkingReaderFeed } from "../feed-schema.js";
@@ -36,8 +37,7 @@ function collection(payloads: FeedPayloads, role: string): Map<number, Record<st
   const body = bodies?.[0];
   if (bodies?.length !== 1 || body === undefined)
     throw new Error(`parkreg: missing or partitioned ${role} collection`);
-  const rows: unknown = JSON.parse(body.toString("utf8"));
-  if (!Array.isArray(rows)) throw new Error(`parkreg: invalid ${role} collection`);
+  const rows = readList(body, `the parkreg ${role} collection`);
   const byId = new Map<number, Record<string, unknown>>();
   for (const row of rows) {
     if (!object(row) || !validId(row["id"]) || byId.has(row["id"]))

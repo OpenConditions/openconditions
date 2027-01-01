@@ -5,6 +5,7 @@ import {
   xmlNodeToArray,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -123,6 +124,7 @@ function document(
   }
   if (!rows.size)
     throw new Error(`taipei: empty ${role} document is not qualified withdrawal evidence`);
+  accountFor(body);
   return { at, rows };
 }
 const categories: readonly {

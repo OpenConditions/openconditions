@@ -12,6 +12,7 @@ import {
   type XmlObject,
 } from "@openconditions/datex2";
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
   type ParseContext,
@@ -675,7 +676,9 @@ export function parseDatex2(
     const doc = parseXmlDocument(body);
     const target = targetOf(versionOf(doc));
     const publisher = publisherOf(doc);
-    for (const record of parseDatexParkingTable(doc, options)) {
+    const records = parseDatexParkingTable(doc, options);
+    accountFor(body);
+    for (const record of records) {
       if (record.type === "GroupOfParkingSites") {
         groupsOfSites.add(record.id);
         continue;
@@ -697,7 +700,9 @@ export function parseDatex2(
   for (const body of payloads["status"] ?? []) {
     const doc = parseXmlDocument(body);
     const target = targetOf(versionOf(doc));
-    for (const status of parseDatexParkingStatus(doc, options)) {
+    const statuses = parseDatexParkingStatus(doc, options);
+    accountFor(body);
+    for (const status of statuses) {
       if (groupsOfSites.has(status.recordId)) continue;
       unknown +=
         unknownCodes(status.statusCodes) +

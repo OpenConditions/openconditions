@@ -1,6 +1,9 @@
 import {
+  accountFor,
   emptyParseOutput,
   type FeedPayloads,
+  getPath,
+  listAt,
   type ParseContext,
   type ParseOutput,
   type RecordDraft,
@@ -415,11 +418,12 @@ function sitesOf(body: Buffer): { sites: LightSite[]; publishedAt?: string } {
   const doc = JSON.parse(body.toString("utf8"), (_key, value) =>
     typeof value === "string" ? repairMojibake(value) : value,
   ) as unknown;
-  if (Array.isArray(doc)) return { sites: doc as LightSite[] };
-  const publication = (doc as { parkingPublicationLight?: Record<string, unknown> } | null)
-    ?.parkingPublicationLight;
-  const sites = publication?.["parkingSite"];
-  if (!Array.isArray(sites)) throw new Error("datex2-light: body has no parkingSite array");
+  const what = "the datex2-light body";
+  const publication = getPath(doc, "parkingPublicationLight") as
+    | Record<string, unknown>
+    | undefined;
+  const sites = Array.isArray(doc) ? doc : listAt(publication, what, "parkingSite");
+  accountFor(body);
   const publishedAt = zonedInstant(publication?.["publicationTime"]);
   return { sites: sites as LightSite[], ...(publishedAt === undefined ? {} : { publishedAt }) };
 }

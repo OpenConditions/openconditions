@@ -38,7 +38,7 @@ import {
   validCount,
   zonedInstant,
 } from "../site.js";
-import { text } from "./values.js";
+import { listIn, text } from "./values.js";
 
 /**
  * One entry of a site's `restrictions[]`: an audience (`type`) the site, or
@@ -170,13 +170,7 @@ function coordinate(value: unknown): number | undefined {
 }
 
 /** A JSON body's items: `{ items: [...] }` or a bare array. */
-function items<T>(body: Buffer): T[] {
-  const doc = JSON.parse(body.toString("utf8")) as unknown;
-  if (Array.isArray(doc)) return doc as T[];
-  const list = (doc as { items?: unknown } | null)?.items;
-  if (!Array.isArray(list)) throw new Error("parkapi-v3: body has no items array");
-  return list as T[];
-}
+const items = <T>(body: Buffer): T[] => listIn<T>(body, "parkapi-v3", "items");
 
 /** A site's external identifiers that are objects; a null entry names nothing. */
 function externalIdentifiers(site: ParkApiSite): { type?: string; value?: string }[] {

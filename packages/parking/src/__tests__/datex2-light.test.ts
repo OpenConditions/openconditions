@@ -118,9 +118,7 @@ describe("datex2-light", () => {
     const out = parse(mobidromFeed(), body);
     expect(site(out, "test-1")?.["type"]).toBe("off_street");
     expect(site(out, "test-2")?.["type"]).toBe("park_and_ride");
-    expect(() => parse(mobidromFeed(), Buffer.from("{}"))).toThrow(
-      "datex2-light: body has no parkingSite array",
-    );
+    expect(() => parse(mobidromFeed(), Buffer.from("{}"))).toThrow("holds no list at parkingSite");
   });
 
   test("DATEX Light: a P+R zone makes a park_and_ride site", () => {
