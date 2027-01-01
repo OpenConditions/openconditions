@@ -119,6 +119,8 @@ A rollup keeps distinct receipts for its samples and counts each measurement onc
 
 Where allowed, [ingest](ingest.md#raw-payloads) stores distinct decoded responses as compressed blobs indexed by source and hash. The attempted poll ID ties files to a fetch. A repeated response reuses the existing blob. These files are private and separate from [public archives](archive.md).
 
+No raw file is kept of a source that denies retention, or while an [erasure](federation-gdpr.md) of one of its records stands. What was kept before is deleted from every volume that ever held files of the source, unfinished and cached downloads included. A volume whose process is not running stays pending. [`raw purge`](ingest.md#raw-payloads) lists what is left.
+
 | `rights.retention` | Eviction policy                                                                                                                      |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `false`            | Skip raw storage.                                                                                                                    |

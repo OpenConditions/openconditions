@@ -17,7 +17,7 @@ Leave the connection open. When nothing changes you can see `: ping` comments. P
 
 A `situation` event carries a full JSON record. Insert it or replace the record with the same ID. A `remove` event carries `{"id":"…"}`. Read the ID from the JSON body. A removal has no SSE `id` field. A removal means the record left the current selection. It needn't mean that the publisher deleted it.
 
-A change to freshness alone needn’t emit a new event. Recheck [paged situations](api.md#get-road-events) periodically even if the connection stays open. A new connection sends current matches again. The server polls about 15 seconds after the previous read and write finish. A failed poll retains the previous view and retries. Slow writers can be disconnected.
+The stream sends a record again when its deadline, evidence, origin or credits change, even if its words stay the same. Drop a record yourself once its `freshness.expiresAt` passes. Recheck [paged situations](api.md#get-road-events) periodically even if the connection stays open. A new connection sends current matches again. The server polls about 15 seconds after the previous read and write finish. A failed poll retains the previous view and retries. Slow writers can be disconnected.
 
 ## Reconnect after a gap
 

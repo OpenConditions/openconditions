@@ -48,7 +48,7 @@ Use `kind`, `type`, `subtype`, `minSeverity` or `origin` to narrow situations. A
 
 ### Read another page
 
-Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Stop when `next` is null, even if an earlier page was short. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
+Send the same filters and the previous `next` as `cursor`. Treat it as opaque. Its form can change, and one that no page gave out is answered with 400. Stop when `next` is null, even if an earlier page was short. Collections default to 500 records and accept limits from 1 to 5,000. Data can change between requests.
 
 ```bash
 cursor=$(printf '%s\n' "$page" | jq -r '.next // empty')
@@ -64,6 +64,19 @@ A single record read uses the **full** ID as one URL-encoded path segment. A lit
 id=$(printf '%s\n' "$page" | jq -r '.records[0].id // empty | @uri')
 if [ -n "$id" ]; then curl -fsS "$base/situations/$id"; fi
 ```
+
+### Reuse an answer
+
+A record can be withdrawn at any moment, so no answer stays valid for a stated time. Public answers carry `Cache-Control: no-cache` and an `ETag`. You can keep the body, but ask again before each use and send the tag as `If-None-Match`. HTTP 304 without a body means that your copy still stands.
+
+```bash
+curl -fsSG -D headers.txt -o situations.json "$base/situations" -d source=fi-digitraffic-events
+tag=$(tr -d '\r' < headers.txt | awk 'tolower($1) == "etag:" { print $2 }')
+curl -sSG -o /dev/null -w '%{http_code}\n' -H "If-None-Match: $tag" \
+  "$base/situations" -d source=fi-digitraffic-events
+```
+
+Expect `304` unless something changed in between. Configure a shared cache or CDN in front of the API to follow these headers. An own rule with a fixed lifetime goes on serving what was [erased](federation-gdpr.md) or restricted.
 
 ### Records from peers
 
@@ -120,5 +133,5 @@ Only trusted server clients should send `Authorization: Bearer <operator token>`
 Keep operator tokens out of browsers, query strings, logs and shared caches. Honor `Vary: Authorization` and `Cache-Control: private, no-store`.
 
 - **400** usually identifies an invalid or unknown parameter. Read `issues` if present.
-- **404** can mean the record has expired, is hidden from your scope or never existed.
+- **404** can mean the record has expired, was erased, is hidden from your scope or never existed.
 - **429** means the client's request allowance ran out. Wait for `Retry-After` seconds. The default bucket holds 120 requests and refills over 60 seconds. Operator and loopback requests and `/status` bypass it. [Check proxy trust](reverse-proxies.md) if unrelated callers share a limit.
