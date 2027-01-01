@@ -113,6 +113,32 @@ describe("instance", () => {
     expect((await instance("preview", "--approve", "xx-*")).err).toMatch(/matches no feed/);
   });
 
+  it("takes one literal retained feed, even when a pattern would match only one", async () => {
+    const file = join(directory, "retained.json");
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: "openconditions-configuration/1",
+        feeds: { [IRVE]: {}, "es-minetur-fuel": {} },
+      }),
+    );
+    for (const args of [
+      ["--retained", "*"],
+      ["--retained", "fr-irve-*"],
+      ["--retained", IRVE, "--retained", IRVE],
+      ["--retained", IRVE, "es-minetur-fuel"],
+      ["--file", file, "--retained", IRVE, "--retained", "es-minetur-fuel"],
+      ["--retained", IRVE, "--deselect", IRVE],
+    ]) {
+      const { code, err, out } = await instance("preview", ...args);
+      expect({ code, err, out: out.slice(0, 40) }, args.join(" ")).toMatchObject({
+        code: 2,
+        err: expect.stringMatching(/--retained/),
+        out: "",
+      });
+    }
+  });
+
   it("imports a bundle, and runs its code only for who names the publisher and each digest", async () => {
     await instance(...printed((await instance("preview", "--approve", IRVE)).out));
     const { image } = await openInstance(db.sql, INSTANCE, SecretsKey.parse(TEST_SECRETS_KEY), env);

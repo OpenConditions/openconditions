@@ -325,6 +325,23 @@ describe("a denial", () => {
         FROM conditions.source WHERE id = ${IRVE}`;
     expect(source?.["redistribute"]).toBe("yes");
   });
+
+  it("never lifts two holds in one decision, including directly embedded markers", async () => {
+    t = await testInstance();
+    await t.approve(IRVE, GEONET);
+    await t.operations.deny({ ...WHO, ids: [IRVE, GEONET], uses: ["display"] });
+    const marked = { retained: true as const };
+    const change = { feeds: { [IRVE]: marked, [GEONET]: marked } };
+    const waiting = await t.operations.preview({ feeds: { [IRVE]: {}, [GEONET]: {} } });
+    expect(waiting.feeds.map(({ actions }) => actions)).toEqual([["wait"], ["wait"]]);
+    await expect(t.operations.preview(change)).rejects.toThrow(/one feed/);
+    await expect(t.operations.apply({ ...WHO, change, expected: waiting })).rejects.toThrow(
+      /one feed/,
+    );
+    await t.apply({ feeds: { [IRVE]: marked } });
+    expect(await approvalOf(IRVE)).toMatchObject({ review: expect.any(String) });
+    expect(await approvalOf(GEONET)).toMatchObject({ review: null });
+  });
 });
 
 it("an update that was committed while its caller died is found, and not made again", async () => {

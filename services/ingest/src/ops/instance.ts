@@ -21,6 +21,8 @@ import {
   type ConfigurationFile,
   FEED_USES,
   type FeedChange,
+  retainedIdsSchema,
+  retaining,
 } from "../instance/configuration.js";
 import { openInstance } from "../instance/context.js";
 import type { Actor, Decision } from "../instance/decisions.js";
@@ -86,7 +88,7 @@ const USAGE = `usage: instance status
 A change is any of:
   --approve <feed>        select a feed and accept the terms the preview shows;
                           a pattern such as 'fi-*' stands for the feeds it matches
-  --retained <feed>       the same, and its evidence covers the material kept as well
+  --retained <feed>       approve one exact feed ID including its stored material
   --deselect <feed>       stop asking a feed's publisher; what is kept stays
   --role <feed>=<role>    have the ${INGEST_ROLES.join(" or the ")} process poll it
   --cadence <feed>.<endpoint>=<seconds>   ask less often; "default" goes back
@@ -310,10 +312,10 @@ async function changeFrom(
     feeds[id] = { ...known, ...part };
   };
   const approve = expand(values.approve ?? [], offered);
-  const retained = expand(values.retained ?? [], offered);
-  for (const id of [...approve, ...retained]) {
+  const retained = values.retained ?? [];
+  for (const id of [...approve, ...(values.file === undefined ? retained : [])]) {
     const { approve: _, ...known } = feeds[id] ?? {};
-    feeds[id] = { ...known, ...(retained.includes(id) ? { retained: true as const } : {}) };
+    feeds[id] = known;
   }
   for (const given of values.role ?? []) {
     const [id, role] = assigned("role", given);
@@ -386,7 +388,7 @@ async function changeFrom(
   };
   if (Object.keys(change).length === 0) throw new UsageError("name a change");
   const explicit: Values = { ...values, approve, retained, ...(digest ? { release: digest } : {}) };
-  return { change, options: optionsOf(explicit) };
+  return { change: retaining(change, retained), options: optionsOf(explicit) };
 }
 
 const quoted = (value: string) =>
@@ -545,6 +547,15 @@ interface Invocation {
 
 async function dispatch(call: Invocation): Promise<number> {
   const { command, rest, values, sql, url, env, deps } = call;
+  if (
+    values.retained &&
+    (rest.length ||
+      !["preview", "apply"].includes(command) ||
+      !retainedIdsSchema.safeParse(values.retained).success ||
+      values.deselect?.includes(values.retained[0] ?? ""))
+  ) {
+    throw new UsageError("--retained takes one exact feed ID to approve, once");
+  }
   const instanceId = resolveInstanceId(env);
   // Before anything a denial does not need: a release, a reader or a key that may be broken.
   if (command === "deny") return deny(call, instanceId);

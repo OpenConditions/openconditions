@@ -22,6 +22,7 @@ import {
   changeSchema,
   configurationFileSchema,
   feedOptionsSchema,
+  retainedIdsSchema,
 } from "../instance/configuration.js";
 import type { Decision } from "../instance/decisions.js";
 import type { FeedDetail, FeedView } from "../instance/feeds.js";
@@ -738,12 +739,10 @@ const ONE_CHANGE = "give either a change or a configuration";
 
 /** A change, or a whole configuration file the instance is to become: exactly one, with what else a request says. */
 function changeRequest<S extends z.ZodRawShape>(more: S) {
-  const retained = z
-    .array(feedId)
-    .max(1_000)
+  const retained = retainedIdsSchema
     .optional()
     .describe(
-      "The feeds whose evidence was found to cover the material kept of them as well, which gives back what is held of it. Each has to be one the request approves",
+      "One exact feed ID whose approval also covers stored material. Omit when the change already marks a feed for retained use.",
     );
   return z.union(
     [

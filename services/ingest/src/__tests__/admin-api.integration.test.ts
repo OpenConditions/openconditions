@@ -566,6 +566,31 @@ describe("who may administer", () => {
     ]);
   });
 
+  it("refuses bulk, repeated and mixed retained consent on preview and apply", async () => {
+    const feeds = { [IRVE]: {}, [FUEL]: {} };
+    const change = { feeds };
+    const configuration = { format: "openconditions-configuration/1", feeds };
+    const marked = { feeds: { ...feeds, [IRVE]: { retained: true } } };
+    for (const input of [
+      { change, retained: ["*"] },
+      { change, retained: [IRVE, FUEL] },
+      { change, retained: [IRVE, IRVE] },
+      { configuration, retained: [IRVE, FUEL] },
+      { configuration: { ...configuration, ...marked }, retained: [FUEL] },
+      { change: marked, retained: [FUEL] },
+      { change: marked, retained: [IRVE] },
+      { change: { feeds: { [IRVE]: { retained: true }, [FUEL]: { retained: true } } } },
+      { change: { feeds: { [IRVE]: { retained: true, approve: false } } } },
+    ]) {
+      const expected = { revision: 1, digest: "0".repeat(64) };
+      for (const path of ["/preview", "/apply"]) {
+        const body = path === "/preview" ? input : { ...input, ...who, expected };
+        const refused = await call(a.app, a.id, "POST", path, { body });
+        expect([400, 422], JSON.stringify(body)).toContain(refused.statusCode);
+      }
+    }
+  });
+
   it("may send so much a minute, and guess far less", async () => {
     const limited = createAdminServer({
       operations: {} as InstanceOperations,

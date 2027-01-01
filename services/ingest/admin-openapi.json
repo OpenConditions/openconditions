@@ -4026,8 +4026,9 @@
                         "description": "Touches only what it names"
                       },
                       "retained": {
-                        "description": "The feeds whose evidence was found to cover the material kept of them as well, which gives back what is held of it. Each has to be one the request approves",
-                        "maxItems": 1000,
+                        "description": "One exact feed ID whose approval also covers stored material. Omit when the change already marks a feed for retained use.",
+                        "minItems": 1,
+                        "maxItems": 1,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -4238,8 +4239,9 @@
                         "description": "What an export wrote: feeds, limits and definitions it does not name are taken out"
                       },
                       "retained": {
-                        "description": "The feeds whose evidence was found to cover the material kept of them as well, which gives back what is held of it. Each has to be one the request approves",
-                        "maxItems": 1000,
+                        "description": "One exact feed ID whose approval also covers stored material. Omit when the change already marks a feed for retained use.",
+                        "minItems": 1,
+                        "maxItems": 1,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -4630,8 +4632,9 @@
                         "description": "Touches only what it names"
                       },
                       "retained": {
-                        "description": "The feeds whose evidence was found to cover the material kept of them as well, which gives back what is held of it. Each has to be one the request approves",
-                        "maxItems": 1000,
+                        "description": "One exact feed ID whose approval also covers stored material. Omit when the change already marks a feed for retained use.",
+                        "minItems": 1,
+                        "maxItems": 1,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -4903,8 +4906,9 @@
                         "description": "What an export wrote: feeds, limits and definitions it does not name are taken out"
                       },
                       "retained": {
-                        "description": "The feeds whose evidence was found to cover the material kept of them as well, which gives back what is held of it. Each has to be one the request approves",
-                        "maxItems": 1000,
+                        "description": "One exact feed ID whose approval also covers stored material. Omit when the change already marks a feed for retained use.",
+                        "minItems": 1,
+                        "maxItems": 1,
                         "type": "array",
                         "items": {
                           "type": "string",
