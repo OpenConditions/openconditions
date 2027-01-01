@@ -43,7 +43,7 @@ interface ArchiveName {
 }
 
 /** The archive files in `dir` by name, and nothing else there; none before the first archive made it. */
-export async function archiveNames(dir: string): Promise<ArchiveName[]> {
+async function archiveNames(dir: string): Promise<ArchiveName[]> {
   const found = (await namesIn(dir)).flatMap((name) => {
     const [, cls, day] = ARCHIVE.exec(name) ?? [];
     return cls === undefined
