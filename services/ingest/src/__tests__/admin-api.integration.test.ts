@@ -236,7 +236,7 @@ describe("the command line, a file and the API", () => {
     await same("pauseFeeds", ["pause", IRVE, ...why], { body: { ids: [IRVE], ...who } });
     const paused = await same("getFeed", ["feeds", IRVE], { path: `/feeds/${IRVE}` });
     const { version } = paused;
-    await same("resumeFeeds", ["resume", IRVE, ...why], {
+    await same("resumeFeeds", ["resume", `${IRVE}=${version}`, ...why], {
       body: { feeds: [{ id: IRVE, version }], ...who },
     });
     const outdated = await call(other.app, other.id, "POST", "/apply", {

@@ -25,7 +25,7 @@ export async function claimRequest(sql: Sql, name: string, fingerprint: string) 
   if (claimed.count === 1) return undefined;
   await checkRequest(sql, name, fingerprint);
   const previous = await findRequest(sql, name);
-  if (!previous) throw new RequestConflict();
+  if (!previous || pendingActivation(previous)) throw new RequestConflict();
   return previous;
 }
 
@@ -62,6 +62,14 @@ export interface Decision extends Actor {
   result: unknown;
 }
 
+/** The reduction is final even when its activation still has no outcome. */
+export function pendingActivation(decision: Decision): boolean {
+  const result = decision.result as { blockers?: { code: string }[] };
+  return (
+    decision.outcome === "restricted" && !!result.blockers?.some(({ code }) => code === "undecided")
+  );
+}
+
 const text = (value: string) => value.slice(0, 1_000);
 
 /**
@@ -71,7 +79,7 @@ const text = (value: string) => value.slice(0, 1_000);
  */
 export async function recordDecision(
   sql: Sql,
-  decision: Omit<Decision, "id" | "at">,
+  { binding, ...decision }: Omit<Decision, "id" | "at"> & { binding?: string },
   opened?: Decision,
 ): Promise<Decision> {
   const { actor, reason, action, baseRevision, revision, preview, request, outcome } = decision;
@@ -81,11 +89,17 @@ export async function recordDecision(
          SET revision = ${revision ?? null}, outcome = ${outcome},
              review = ${sql.json(decision.review as never)},
              result = ${sql.json(decision.result as never)}
-       WHERE id = ${opened.id} AND outcome = 'restricted'`;
-    if (changed.count !== 1) throw new Error("the decision is made already, and its record stands");
+       WHERE id = ${opened.id} AND outcome = 'restricted'
+         AND result = ${sql.json(opened.result as never)}::jsonb`;
+    if (changed.count !== 1) throw new RequestConflict();
     return { ...decision, id: opened.id, at: opened.at };
   }
   const [row] = await sql<{ id: string; at: Date }[]>`
+    WITH bound AS (
+      INSERT INTO conditions.instance_request (name, fingerprint)
+      SELECT ${preview ?? null}::text, ${binding ?? null}::text
+      WHERE ${binding !== undefined && outcome !== "refused"}
+    )
     INSERT INTO conditions.instance_decision
       (actor, reason, action, base_revision, revision, preview, request, outcome, review, result)
     VALUES (${text(actor)}, ${text(reason)}, ${action}, ${baseRevision}, ${revision ?? null},

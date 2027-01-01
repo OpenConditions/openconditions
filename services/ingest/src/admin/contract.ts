@@ -329,7 +329,7 @@ export const attemptSchema = z
     state: z
       .enum(["decided", "running", "none"])
       .describe(
-        "decided: the recorded decision. running: work is under way here and any decision shown is already in force. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive.",
+        "decided: the recorded decision. running: local work or an unsettled activation. Any restriction shown is in force. If the owner stopped, settle the activation on the host. none: no decision or local work is visible. The outcome is unknown. A delayed request can still arrive.",
       ),
     decision: decisionSchema.optional(),
   })
@@ -640,7 +640,9 @@ export const statusSchema = describes<ShownStatus>()(
     setup: z
       .object({ exportedAt: instant, revision, current: z.boolean() })
       .optional()
-      .describe("The last setup export: not current once anything was decided since"),
+      .describe(
+        "Last verified local setup file. exportedAt starts the replay window. current compares instance revisions only. Reconcile trust, blocks and erasures separately.",
+      ),
     recovery: z
       .object({
         state: z.enum(["held", "rebuilding", "complete"]),

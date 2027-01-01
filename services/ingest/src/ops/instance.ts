@@ -30,7 +30,7 @@ import type { Intake } from "../instance/intake.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { PRESET_NAMES } from "../instance/presets.js";
 import type { Preview } from "../instance/preview.js";
-import { readPlainFile } from "../releases/release.js";
+import { readPlainFile, sha256 } from "../releases/release.js";
 import { holdUnnoted, unnotedRestore } from "../setup/database-mark.js";
 import { type Ask, askTerminal, readPipe } from "./ask.js";
 import { capacityLines } from "./capacity-text.js";
@@ -67,8 +67,9 @@ const USAGE = `usage: instance status
                       [--code-publisher <name> --code <digest>...]
                       [--accept-uncertain-cost]
        instance decision <token>
+       instance interrupt <token> --reason <text>
        instance pause <feed>... --reason <text>
-       instance resume <feed>... --reason <text>
+       instance resume <feed>=<version>... --reason <text>
        instance deny [--use <use>]... <feed>... --reason <text>
        instance repair --reason <text>
        instance export
@@ -82,6 +83,7 @@ const USAGE = `usage: instance status
        instance login import <account> [--access same|changed] --reason <text>
        instance setup export --out <file> --recovery-key <file> --reason <text>
        instance setup verify <file> --recovery-key <file>
+       instance setup migrate <file> --recovery-key <file> --reason <text>
        instance setup restore <file> --recovery-key <file> [--bundle <file>] [--without-sealed] --reason <text>
        instance setup hold [--backup <name>] [--taken-at <instant>]
        instance setup erased <record id>... --reason <text>
@@ -237,8 +239,22 @@ function wholeNumber(option: string, value: string): number {
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
-async function readJson(path: string): Promise<unknown> {
-  const text = (await readPlainFile(path, MAX_FILE_BYTES)).toString("utf8");
+/** Read once. A replay has to supply the original bytes even when no difference remains. */
+async function changeFiles(values: Values) {
+  const files = new Map<string, Buffer>();
+  for (const path of [
+    ...(values.file === undefined ? [] : [values.file]),
+    ...(values.define ?? []),
+  ]) {
+    if (!files.has(path)) files.set(path, await readPlainFile(path, MAX_FILE_BYTES));
+  }
+  return files;
+}
+
+function readJson(path: string, files: ReadonlyMap<string, Buffer>): unknown {
+  const bytes = files.get(path);
+  if (!bytes) throw new UsageError(`missing file: ${path}`);
+  const text = bytes.toString("utf8");
   const errors: Parameters<typeof parseJsonc>[1] = [];
   const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
   if (errors.length > 0) throw new UsageError(`${path} is no JSON`);
@@ -302,13 +318,14 @@ async function changeFrom(
   values: Values,
   ctx: Awaited<ReturnType<typeof openInstance>>,
   operations: InstanceOperations,
+  files: ReadonlyMap<string, Buffer>,
 ): Promise<{ change: Change; options: string[] }> {
   const basis = await readBasis(ctx);
   const offered = basis.installed?.catalog.feeds.map(({ id }) => id) ?? [];
   const base: Change =
     values.file === undefined
       ? {}
-      : await operations.changeOf((await readJson(values.file)) as ConfigurationFile);
+      : await operations.changeOf(readJson(values.file, files) as ConfigurationFile);
   const feeds: Record<string, FeedChange | null> = { ...base.feeds };
   const set = (id: string, part: FeedChange) => {
     // Settings alone accept no terms: an approval that ended stays ended.
@@ -370,7 +387,7 @@ async function changeFrom(
 
   const local: NonNullable<Change["local"]> = { ...base.local };
   for (const path of values.define ?? []) {
-    const feed = (await readJson(path)) as NonNullable<NonNullable<Change["local"]>[string]>;
+    const feed = readJson(path, files) as NonNullable<NonNullable<Change["local"]>[string]>;
     local[operations.localId(feed)] = feed;
   }
   for (const id of values.undefine ?? []) local[id] = null;
@@ -573,8 +590,10 @@ async function dispatch(call: Invocation): Promise<number> {
   if (command === "deny") return deny(call, instanceId);
   if (command === "credentials" && rest[0] === "revoke") return revoke(call, instanceId);
 
-  // A file is looked at without a database, and restored into one that is nobody's yet.
-  const unowned = command === "setup" && (rest[0] === "verify" || rest[0] === "restore");
+  // Verify needs no database, restore needs an empty one, and migrate verifies
+  // ownership on its exclusive connection. Leave this command's pool unopened.
+  const unowned =
+    command === "setup" && (rest[0] === "verify" || rest[0] === "restore" || rest[0] === "migrate");
   if (!unowned && (await verifyInstanceId(sql, instanceId)) !== "match") {
     throw new Error("the database belongs to no instance yet: start the primary once");
   }
@@ -610,7 +629,12 @@ async function dispatch(call: Invocation): Promise<number> {
       return intake.unsupported || intake.stagingFailure ? 1 : 0;
     }
     case "preview": {
-      const { change, options } = await changeFrom(values, ctx, operations);
+      const { change, options } = await changeFrom(
+        values,
+        ctx,
+        operations,
+        await changeFiles(values),
+      );
       const preview = await operations.preview(change);
       const token = tokenOf(preview);
       say({ token, ...preview }, () => [
@@ -636,20 +660,29 @@ async function dispatch(call: Invocation): Promise<number> {
         throw new UsageError("--preview takes the token a preview printed");
       const expected = expectedFrom(values.preview);
       const who = actorOf(values);
-      // Asked first: a request whose answer was lost must find it, whatever changed since.
-      const earlier = await operations.made(expected.digest);
-      if (earlier !== undefined) return decided(earlier);
-      const { change } = await changeFrom(values, ctx, operations);
+      const files = await changeFiles(values);
+      if (values.code && !values["code-publisher"])
+        throw new UsageError("--code needs --code-publisher");
       const publisher = values["code-publisher"];
       return decided(
         await operations.apply({
           ...who,
-          change,
+          resolve: async () => (await changeFrom(values, ctx, operations, files)).change,
+          intent: {
+            cli: optionsOf(values),
+            files: [...files.values()].map((bytes) => sha256(bytes)),
+          },
           expected,
           ...(publisher === undefined ? {} : { code: { publisher, digests: values.code ?? [] } }),
           ...(values["accept-uncertain-cost"] ? { uncertainCost: true as const } : {}),
         }),
       );
+    }
+    case "interrupt": {
+      if (rest.length !== 1) throw new UsageError("interrupt takes one preview token");
+      const interrupted = await operations.interrupt(expectedFrom(rest[0] ?? ""), actorOf(values));
+      say(interrupted, () => verdictLines(interrupted));
+      return 0;
     }
     case "decision": {
       const found = await operations.decision(expectedFrom(rest[0] ?? "").digest);
@@ -662,7 +695,12 @@ async function dispatch(call: Invocation): Promise<number> {
     case "resume":
       return decided(
         await operations.resumeFeeds(
-          named(rest).map((id) => ({ id })),
+          named(rest).map((arg) => {
+            const match = /^([a-z0-9-]+)=(\d+\.\d+)$/.exec(arg);
+            if (!match?.[1] || !match[2])
+              throw new UsageError("resume takes <feed>=<version> from instance feeds <feed>");
+            return { id: match[1], version: match[2] };
+          }),
           actorOf(values),
         ),
       );

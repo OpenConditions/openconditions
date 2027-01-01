@@ -74,9 +74,11 @@ async function publisherGuard(
   env: NodeJS.ProcessEnv,
   basis: Basis,
   { target: { release } }: Prepared,
+  resuming = false,
 ) {
   const { voucher, manifest, digest } = release;
-  if (voucher.origin !== "publisher" || basis.configuration.release === digest) return undefined;
+  if (voucher.origin !== "publisher" || (!resuming && basis.configuration.release === digest))
+    return undefined;
   const root = await readTrustRoot(env);
   const offers = await verifiedOffers(env, basis.trust, voucher, root);
   const stale = () =>
@@ -109,6 +111,8 @@ export interface CommitRecord extends Actor {
   baseRevision: number;
   /** The digest of the preview that was decided on. */
   preview?: string;
+  /** Keyed proof of the original apply inputs. Kept out of the decision response. */
+  binding?: string;
   review: unknown;
   result: Readonly<Record<string, unknown>>;
 }
@@ -214,7 +218,10 @@ export async function commitPrepared(
   const { stored, revision, configuration: before } = basis;
   const { next, configuration, target, selection } = prepared;
   const dependencies = dependenciesOf(target);
-  const guard = await publisherGuard(ctx.env, basis, prepared);
+  // Resuming changes the recovery row even when no approval changes. The
+  // installed publisher offer must still be valid at that point.
+  const resuming = record.action === "resume";
+  const guard = await publisherGuard(ctx.env, basis, prepared, resuming);
   return knownCommit(ctx.sql, async (tx) => {
     await holdBasis(tx, basis, owners);
     await assertStillDecided(tx, basis, prepared);
@@ -251,7 +258,7 @@ export async function commitPrepared(
       !replaced &&
       approvals.length + policies.length === 0 &&
       configurationDifferences(before, configuration).length === 0;
-    if (settled) {
+    if (settled && !resuming) {
       const { revision: since } = opened ?? {};
       return since === undefined
         ? undefined

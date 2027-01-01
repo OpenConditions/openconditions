@@ -145,7 +145,11 @@ it("replaces one importer while it runs: an unrelated poll finishes, and no base
   ]);
 }, 120_000);
 
-it("is taken up by a worker that came first, and follows an assignment without a restart", async () => {
+it("a worker starts before the next primary and follows an assignment without a restart", async () => {
+  const initial = live.launch("primary");
+  await initial.ready();
+  initial.child.kill("SIGTERM");
+  await initial.exited;
   const worker = live.launch("heavy");
   await worker.ready();
   expect(worker.log()).toContain("no feed is approved for this process");

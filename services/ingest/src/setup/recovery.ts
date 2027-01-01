@@ -1,5 +1,4 @@
 import {
-  coreLog,
   type InstanceRecovery,
   type RecoveryOrigin,
   recordErasure,
@@ -23,12 +22,12 @@ import { policiesOf } from "../acquisition/stored.js";
 import { knownCommit } from "../authority/known-commit.js";
 import { factsOf, slotOf } from "../domains.js";
 import { type Basis, type InstanceContext, readBasis, selectUnder } from "../instance/basis.js";
+import { commitPrepared } from "../instance/commit.js";
 import { InvalidChange } from "../instance/configuration.js";
 import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
-import { prepare } from "../instance/preview.js";
-import { commitChange } from "../instance/settle.js";
 import { JMA_DAILY_BYTES } from "../pipeline/jma-answers.js";
 import { type SetupNeeds, stillNeeded } from "./restore.js";
+import { recoveryTrial } from "./trial.js";
 
 /**
  * An installation that was restored, from the moment it is held until its data is back:
@@ -186,14 +185,14 @@ export async function resumeInstance(
   }
   if (!restrictionsCurrent) {
     throw new InvalidChange(
-      `the ${RESTORED_FROM[held.recovery.origin]} is of ${held.recovery.exportedAt.toISOString()}: deny, revoke, erase and block again what was since then, and confirm it`,
+      `the ${RESTORED_FROM[held.recovery.origin]} is of ${held.recovery.exportedAt.toISOString()}: deny, revoke, erase and block again what was since then, including earlier requests still pending at that time, and confirm it`,
     );
   }
   const { recovery } = held;
   const { feeds } = held.installed.catalog;
-  const approved = feeds.filter(({ id }) => held.stored.approvals.get(id)?.review != null);
-  const decision = await knownCommit(ctx.sql, async (tx) => {
-    const { revision } = await lockInstanceRevision(tx);
+  const trial = await recoveryTrial(ctx, held, held.installed, {});
+  const approved = feeds.filter(({ id }) => trial.ready.next.approvals.get(id)?.review != null);
+  const release = async (tx: postgres.TransactionSql) => {
     const [current] = await tx<
       {
         release: string | null;
@@ -206,48 +205,40 @@ export async function resumeInstance(
        FOR UPDATE OF r`;
     if (
       !current ||
-      revision !== held.revision.revision ||
       current.release !== held.configuration.release ||
       current.restored_at.getTime() !== recovery.restoredAt.getTime() ||
       Number(current.exported_revision) !== recovery.exportedRevision
     ) {
       throw new InvalidChange("the restored instance changed: check it again before resuming");
     }
+    await trial.recheck(tx);
     if (!(await releaseHold(tx))) throw new InvalidChange("it was resumed already");
     await holdUncertain(tx, feeds, ctx.env);
-    return recordDecision(tx, {
-      ...who,
-      action: "resume",
-      baseRevision: revision,
-      revision: await advanceInstanceRevision(tx),
-      outcome: "committed",
-      review: { previousStopped, restrictionsCurrent },
-      result: { feeds: approved.map(({ id }) => id).sort() },
-    });
-  });
-  // Only now the approvals. It is resumed whatever becomes of this: should it fail, or this
-  // process end before, the next start of the primary does it.
-  try {
-    await letFeedsGoOn(ctx, who);
-  } catch (err) {
-    coreLog.error("[instance] resumed, and its feeds wait for the next start of ingest:", err);
-  }
-  return decision;
-}
+  };
 
-/** Takes the hold off the approvals, over whatever was decided on the way. */
-async function letFeedsGoOn(ctx: InstanceContext, who: Actor): Promise<void> {
-  for (;;) {
-    const basis = await readBasis(ctx);
-    const { installed } = basis;
-    if (!installed) throw new InvalidChange(basis.unreadable ?? "no release is installed");
-    try {
-      const prepared = prepare(ctx, basis, {}, installed);
-      await commitChange(ctx, basis, prepared, installed, {}, "start", who);
-      return;
-    } catch (err) {
-      if (!(err instanceof StaleRevisionError)) throw err;
-    }
+  // Reconcile approvals, reserve the uncertain windows and release the hold
+  // together. A lost process cannot leave half a resumption in force.
+  try {
+    const decision = await commitPrepared(
+      ctx,
+      held,
+      trial.ready,
+      {
+        ...who,
+        action: "resume",
+        baseRevision: held.revision.revision,
+        review: { previousStopped, restrictionsCurrent, release: trial.ready.preview.release },
+        result: { feeds: approved.map(({ id }) => id).sort(), waiting: trial.waiting },
+      },
+      undefined,
+      trial.owners,
+      release,
+    );
+    if (!decision) throw new InvalidChange("resumption was not recorded");
+    return decision;
+  } catch (error) {
+    if (!(error instanceof StaleRevisionError)) throw error;
+    throw new InvalidChange(`the restored instance changed: ${error.message}`);
   }
 }
 

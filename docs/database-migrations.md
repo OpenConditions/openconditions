@@ -62,7 +62,11 @@ A connection failure during the checks after commit can leave prepared roles and
 
 ## Who migrates
 
-In normal operation both ingest processes claim their work before migrating. Under an advisory lock, ingest checks for PostGIS, creates `conditions` if absent and applies pending migrations together in one transaction. A failure during migration rolls back that transaction. Ingest then refreshes grants separately. Check the journal even if startup failed. Migrations run without statement or lock timeouts. If startup stalls, check for blocking database sessions.
+On first start, the primary checks for PostGIS and initializes an empty `conditions` schema in one transaction under a database lock. Start it with rolling handover disabled. Wait for a healthy `GET /status` before starting the heavy worker. The worker verifies the schema, instance ID and secrets key. It cannot initialize them.
+
+On an existing installation, both processes check every migration timestamp and SQL digest before taking a role. A normal primary start also refreshes grants. If the schema needs a supported change, [stop and drain all clients and run the migration](backup-restore-upgrade.md#upgrading). Lock waits time out after ten seconds. Check for blocking sessions before retrying.
+
+To check the last applied timestamp, run
 
 ```sql
 SELECT max(created_at) FROM conditions.__drizzle_migrations;
@@ -70,7 +74,7 @@ SELECT max(created_at) FROM conditions.__drizzle_migrations;
 
 Compare the result with the last `when` in the build's `dist/drizzle/meta/_journal.json`.
 
-- [Rolling handover](ingest.md#rolling-deployments) requires an exact match and skips both migrations and grants. To change the schema, stop all services and start the new primary with handover disabled.
+- [Rolling handover](ingest.md#rolling-deployments) requires an exact match and skips grant refreshes. The standby checks the schema again when it takes over.
 - Contributions and federation wait for at least that timestamp. They check every two seconds until `OPENCONDITIONS_SCHEMA_WAIT_TIMEOUT_MS` (default `300000`, five minutes). A missing schema, journal or read grant looks like a pending migration. If a service times out, check the primary's logs and the service role's `USAGE` on `conditions` and `SELECT` on the journal. Keep all services on the same release even when this version check passes.
 
 ### Database roles and grants
@@ -79,7 +83,7 @@ After migrations, the schema owner calls `conditions.grant_consumer_roles()` wit
 
 | Role                           | Access                                                                                                                                                                                                                                                               |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openconditions_ingest`        | Both ingest processes own the schema through this login. They migrate, manage partitions and refresh grants.                                                                                                                                                         |
+| `openconditions_ingest`        | Both ingest processes use this login. The primary initializes the schema, manages partitions and refreshes grants. Use the same login for a stopped migration.                                                                                                       |
 | `openconditions_contributions` | Works with reporters, blocks, votes, evidence, issuer keys, tokens and affected records. Publishes them with their version and events. The ingest sweep deletes reporters.                                                                                           |
 | `openconditions_federation`    | Reads sources, records and the archive index, stores keys, grants and what peers send, and maintains the journal. It changes your own records, readings and what was derived from them only to erase a record. Only the outbox can be truncated for an epoch change. |
 | `openmapx_tiles_owner`         | OpenMapX role without login. Reads traffic tile inputs, licence policy and the functions the tile needs. No access to credentials or crowd reports.                                                                                                                  |

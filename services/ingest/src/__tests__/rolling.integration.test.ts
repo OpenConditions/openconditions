@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { SecretsKey, sealInstanceId } from "@openconditions/core/server";
+import { SecretsKey, sealInstanceId, sealSecretsKeyCheck } from "@openconditions/core/server";
 import {
   createTestDatabase,
   TEST_SECRETS_KEY,
@@ -71,6 +71,7 @@ beforeEach(async () => {
     env: {},
   };
   await sealInstanceId(db.sql, instance);
+  await sealSecretsKeyCheck(db.sql, ctx.secretsKey);
   await settleInstance(ctx);
   operations = new InstanceOperations(ctx);
   const definition = {
@@ -281,6 +282,43 @@ it("keeps the active primary when a replacement fails validation, times out or i
   expect(await pollers()).toEqual(["primary 1"]);
   expect((await first.get("/feeds/status")).status).toBe(200);
 }, 90000);
+
+it.each(["primary", "heavy"])(
+  "does not let an ordinary %s with mismatched history take a role",
+  async (role) => {
+    await db.sql`UPDATE conditions.__drizzle_migrations SET hash = 'changed' WHERE id = 1`;
+    const bad = launch(role, { OPENCONDITIONS_INGEST_HANDOVER_MS: "0" });
+    expect(await bad.exited).toBe(1);
+    expect(bad.log()).toContain("requires schema");
+    expect(await owners()).toEqual([]);
+  },
+);
+
+it("gives up a role when another session holds the bootstrap lock", async () => {
+  await db.sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('openconditions'), hashtext('migrations'))`;
+    const blocked = launch("primary", { OPENCONDITIONS_INGEST_HANDOVER_MS: "0" });
+    await expect.poll(owners, { timeout: 10_000 }).toEqual([{ role: "primary", incarnation: 1 }]);
+    expect(await blocked.exited).toBe(1);
+    expect(blocked.log()).toContain("lock timeout");
+    expect(await owners()).toEqual([]);
+  });
+  await launch("primary").ready();
+}, 60_000);
+
+it("rechecks the schema on delayed promotion", async () => {
+  const active = launch("primary");
+  await active.ready();
+  const waiting = launch("primary");
+  expect(await waiting.ready()).toMatchObject({ work: "standby" });
+  await db.sql`UPDATE conditions.__drizzle_migrations SET hash = 'changed' WHERE id = 1`;
+  active.child.kill("SIGTERM");
+  await active.exited;
+  await lapse("primary");
+  expect(await waiting.exited).toBe(1);
+  expect(waiting.log()).toContain("requires schema");
+  expect(waiting.log()).not.toContain("[ingest] active");
+}, 60_000);
 
 it("refuses a schema mismatch without applying migrations", async () => {
   const [last] = await db.sql`DELETE FROM conditions.__drizzle_migrations

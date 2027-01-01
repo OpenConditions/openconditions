@@ -107,7 +107,7 @@ Run `instance costs`. Look for `qualified` after a complete publication fits the
 
 - `required` means the current selection still needs its trial. Check the database limit and the reason in `/feeds/status`.
 - `running` means the trial is underway.
-- `failed` means the trial did not complete successfully or the last qualifying publication is more than seven days old. Check the reason, correct the problem, then use `instance pause <feed> --reason "<why>"` and `instance resume <feed> --reason "<why>"` to allow another trial. A restart alone cannot retry it.
+- `failed` means the trial did not complete successfully or the last qualifying publication is more than seven days old. Check the reason, correct the problem, then use `instance pause <feed> --reason "<why>"`, check the version with `instance feeds <feed>` and run `instance resume <feed>=<version> --reason "<why>"` to allow another trial. A restart alone cannot retry it.
 
 ## When space runs out
 

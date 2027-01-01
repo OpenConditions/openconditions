@@ -44,7 +44,9 @@ Traffic feeds can be large. To keep only speeds, or to see the expected load fir
 
 The preview shows the publisher's servers and resources, the licence and terms, required notices, request limits, credential names and whether a reader's area is sent. It contacts no publisher and changes nothing. If you accept all of it, run the `instance apply` command it prints and replace `<why>` with your reason. The token in that command stands for what you read. If anything about the change or the instance is different by then, it is refused and you preview again.
 
-Polling starts within seconds and without a restart. Running polls of other feeds carry on. Check the result with `instance status`, which lists every selected feed, what each process took up and the last decisions. If you lost the answer of an apply, run the same command again. It repeats the decision and changes nothing twice.
+Polling starts within seconds and without a restart. Running polls of other feeds carry on. Check the result with `instance status`, which lists every selected feed, what each process took up and the last decisions. If you lose the reply, run `instance decision <token>` with the preview token. You can also repeat the apply command with the same actor, reason, options and exact file contents. A different request cannot claim the earlier result.
+
+If the decision says the rest of the change is still undecided, any restrictions it lists already apply. Check again after the importer trial. If the original process stopped, run `instance interrupt <token> --reason "<why>"` to close the attempt. This keeps the restrictions and prevents a delayed trial from committing. Preview the remaining changes again.
 
 A quoted pattern such as `'fi-*'` stands for the feeds it matches today, and the preview lists each one. When a catalogue entry groups several publishers, `/sources` shows the parent. Approve its children by their own IDs.
 
@@ -65,7 +67,9 @@ Every change works the same way. Combine options in one preview to have them tak
 | `--define <file>`                       | Adds or replaces [a feed of your own](configuration.md#catalogue-overrides).                                                               |
 | `--release <which>`                     | Installs [another importer release](importer-releases.md).                                                                                 |
 
-Two commands need no preview. `instance pause <feed> --reason "<why>"` stops a feed and keeps its approval, and `instance resume` lets it go on. To withdraw a feed in an emergency, run `instance deny <feed> --reason "<why>"`. It stops polling, withholds the feed's records from the public API, exports and federation, and works even if ingest is down. If it cannot confirm the denial, stop ingest, the public API and federation until it can.
+Run `instance pause <feed> --reason "<why>"` to stop a feed and keep its approval. To resume, check the pause with `instance feeds <feed>`. Copy the displayed version into `instance resume <feed>=<version> --reason "<why>"`. If the version has changed, check the latest decision before trying again.
+
+To withdraw a feed in an emergency, run `instance deny <feed> --reason "<why>"`. It stops polling, withholds the feed's records from the public API, exports and federation, and works even if ingest is down. If it cannot confirm the denial, stop ingest, the public API and federation until it can.
 
 ### When a feed needs another review
 

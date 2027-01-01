@@ -5,7 +5,7 @@ description: Choose a permanent name, keep the right key with your recovery mate
 
 # Protect your instance ID and secrets key
 
-Before starting ingest, give all OpenConditions services that share a database the same ID and secrets key. The first ingest process to start, including a heavy worker, records the ID and seals a check value with the key. Start primary ingest first. Contributions and federation wait for these checks before serving requests.
+Before starting ingest, give all OpenConditions services that share a database the same ID and secrets key. Start primary ingest first. It records the ID and seals a check value with the key. A heavy worker exits if either is missing. Contributions and federation wait for these checks before serving requests.
 
 ## The instance ID
 

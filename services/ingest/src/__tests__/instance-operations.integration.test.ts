@@ -201,7 +201,10 @@ describe("settings", () => {
     expect(paused.outcome).toBe("committed");
     expect(await approvalOf(IRVE)).toMatchObject({ blocked: "paused", generation: 2 });
     expect((await readRoleView(t.ctx, "primary")).plan.bulk).toEqual([]);
-    await t.operations.resumeFeeds([{ id: IRVE }], WHO);
+    await t.operations.resumeFeeds(
+      [{ id: IRVE, version: (await t.operations.feed(IRVE))!.version }],
+      WHO,
+    );
     expect(await approvalOf(IRVE)).toMatchObject({ blocked: null, epoch: 0, generation: 2 });
     await expect(t.operations.pause([MINETUR], WHO)).rejects.toThrow("not selected");
   });
@@ -633,7 +636,10 @@ describe("a publisher's release", () => {
       outcome: "restricted",
     });
     // Neither an edit, nor the very release again, brings it back.
-    await t.operations.resumeFeeds([{ id: IRVE }], WHO);
+    await t.operations.resumeFeeds(
+      [{ id: IRVE, version: (await t.operations.feed(IRVE))!.version }],
+      WHO,
+    );
     expect(await approvalOf(IRVE)).toMatchObject({ blocked: "withdrawn" });
     const forward = testRelease(3, { readers: readers({ irve: irveReader("irve 3") }) });
     await t.operations.import(await t.publisher.publish(forward, { previous: notice }), WHO);
@@ -794,7 +800,10 @@ describe("state its reader keeps", () => {
     expect((await t.apply(back)).outcome).toBe("committed");
     await t.operations.import(await t.publisher.publish(newest, { previous: first }), WHO);
     await t.apply({ release: { digest: newest.digest } });
-    await t.operations.resumeFeeds([{ id: GEONET }], WHO);
+    await t.operations.resumeFeeds(
+      [{ id: GEONET, version: (await t.operations.feed(GEONET))!.version }],
+      WHO,
+    );
     expect((await t.operations.status()).feeds).toMatchObject([{ id: GEONET, approved: true }]);
     expect(await t.sql`SELECT version, revision::int FROM conditions.importer_checkpoint`).toEqual([
       { version: 2, revision: 7 },

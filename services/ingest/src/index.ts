@@ -110,7 +110,7 @@ async function boot() {
   const secretsKey = readIngestSecretsKey(process.env);
   // Required: a missing or malformed id fails boot before the database is
   // touched, and, after the migrations, so does one other than the id the
-  // first ingest process sealed.
+  // primary sealed.
   const instanceId = resolveInstanceId();
   const crowd = resolveCrowdCredit(process.env, instanceId);
   // So does a malformed batch size, before a write would throw on it.
@@ -124,7 +124,15 @@ async function boot() {
   // An image whose own release is not whole fails here, before it takes a role.
   const instance = await openInstance(sql, instanceId, secretsKey);
   const credentials = credentialSource(sql, instance);
-  if (timeoutMs) await assertHandoverSchema(leaseSql);
+  const established = await rolesKnown(leaseSql);
+  if (!primary || timeoutMs || established) await assertHandoverSchema(leaseSql, timeoutMs > 0);
+  const verifyInstallation = async () => {
+    if ((await verifyInstanceId(sql, instanceId)) !== "match") {
+      throw new Error("no sealed instance id: start the primary first");
+    }
+    await checkIngestSecrets(sql, secretsKey, "verify");
+  };
+  if (!primary) await verifyInstallation();
   // Follows the instance once this process is at work; a lease renews before then.
   let follow: ((revision: InstanceRevision) => Promise<void>) | undefined;
   const answerPreflights = createPreflightResponder(instance);
@@ -162,27 +170,24 @@ async function boot() {
         : {}),
     });
   const unnoted = await unnotedRestore(leaseSql, instanceId, process.env);
-  // A conflicting process must fail before it changes the running service's
-  // schema; only a database that has no roles yet is migrated first.
-  let takeover = timeoutMs > 0 || (await rolesKnown(leaseSql)) ? await take() : undefined;
-  if (timeoutMs === 0) {
-    coreLog.info("[ingest] applying database migrations…");
-    await runMigrations(DATABASE_URL);
-    coreLog.info("[ingest] migrations applied");
-    takeover ??= await take();
-  }
-  if (takeover === undefined) throw new Error("no role was taken");
+  // Only a new installation needs its tables before there can be a lease.
+  if (!established && primary && timeoutMs === 0) await runMigrations(DATABASE_URL);
+  const takeover = await take();
   if (takeover.state === "active") hold(takeover.lease);
   else leaveStandby = takeover.leave;
+  // Refresh grants only after the primary has won its role.
+  if (established && primary && timeoutMs === 0) await runMigrations(DATABASE_URL);
   let standby = takeover.state === "standby";
-  await checkIngestSecrets(sql, secretsKey, standby ? "verify" : "seal");
   if (standby) {
-    if ((await verifyInstanceId(sql, instanceId)) !== "match") {
-      throw new Error("no sealed instance id to verify for ingest handover");
+    if (primary) {
+      await verifyInstallation();
+      validatePrimarySchedules();
     }
-    if (primary) validatePrimarySchedules();
   } else {
-    await sealInstanceId(sql, instanceId);
+    if (primary) {
+      await checkIngestSecrets(sql, secretsKey, "seal");
+      await sealInstanceId(sql, instanceId);
+    }
     if (unnoted !== undefined) await holdUnnoted(sql, unnoted);
     if (primary) await settleInstance(instance);
   }
@@ -430,6 +435,8 @@ async function boot() {
         if (lease === undefined) return;
         hold(lease);
         if (signal.aborted) return;
+        await assertHandoverSchema(leaseSql);
+        await verifyInstallation();
         if (primary) await settleInstance(instance);
         view = await readRoleView(instance, role);
         await assertStoredCodesRegistered(sql, model);

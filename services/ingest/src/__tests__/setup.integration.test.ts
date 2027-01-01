@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { promises as fs, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { recordErasure, SecretsKey } from "@openconditions/core/server";
 import {
@@ -9,13 +11,15 @@ import {
   TEST_SECRETS_KEY,
   type TestDatabase,
 } from "@openconditions/test-database";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { credentialSource } from "../credentials/source.js";
 import type { InstanceContext } from "../instance/basis.js";
 import { readBasis } from "../instance/basis.js";
 import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
+import { runSetup } from "../ops/instance-setup.js";
+import { recoveryLines } from "../ops/instance-text.js";
 import { ExecutionCache } from "../releases/store.js";
 import { SECTIONS } from "../setup/contents.js";
 import { openSetup } from "../setup/file.js";
@@ -26,10 +30,12 @@ import {
   INSTANCE,
   IRVE,
   MINETUR,
+  osmRelease,
   readers,
   type TestInstance,
   testInstance,
   testRelease,
+  tryingRunner,
   WHO,
 } from "./helpers/instance.js";
 import { ACCOUNT, KEYED, keyedFiles } from "./helpers/keyed.js";
@@ -82,7 +88,7 @@ async function setUp() {
     VALUES (${t.sql.json({ instanceId: INSTANCE })}, ${t.sql.json([{ instanceId: PEER, pinnedKeys: ["z6Mk"] }])})`;
 }
 
-const exported = async () => (await t.operations.exportSetup(RECOVERY, WHO)).file;
+const exported = async () => (await t.operations.exportSetup(RECOVERY)).file;
 
 /** A deployment of the same instance with a database nobody used, like the one that was lost but for `over`. */
 async function blank(over: Partial<InstanceContext> = {}) {
@@ -118,10 +124,192 @@ async function blank(over: Partial<InstanceContext> = {}) {
   };
 }
 
+const save = (operations: InstanceOperations, out: string) =>
+  runSetup(
+    {
+      args: ["export"],
+      options: { out },
+      env: { OPENCONDITIONS_RECOVERY_KEY: "5e".repeat(32) },
+      operations,
+      who: () => WHO,
+      say: () => {},
+      decided: () => 0,
+      misused: (message) => {
+        throw new Error(message);
+      },
+    },
+    t.db.url,
+  );
+
+describe("a stopped migration", () => {
+  it("authenticates the file and matches the receipt and every protected section after drain", async () => {
+    const path = join(directory, "setup");
+    await save(t.operations, path);
+    const stale = readFileSync(path);
+    await t.approve(IRVE);
+    const beforeErasure = join(directory, "before");
+    await save(t.operations, beforeErasure);
+    await recordErasure(t.sql, ERASED, new Date().toISOString());
+    const current = join(directory, "current");
+    await save(t.operations, current);
+    const noReceipt = await exported();
+    const migrate = (file: Uint8Array, recoveryKey = RECOVERY) =>
+      t.operations.migrateSetup({ ...WHO, databaseUrl: t.db.url, file, recoveryKey });
+    await expect(migrate(readFileSync(current), OTHER_KEY)).rejects.toThrow();
+    await expect(migrate(readFileSync(current))).rejects.toThrow(/drain/);
+    await t.sql.end();
+    await expect(migrate(noReceipt)).rejects.toThrow(/receipt/);
+    await expect(migrate(stale)).rejects.toThrow(/receipt/);
+    await expect(migrate(readFileSync(beforeErasure))).rejects.toThrow(/erasures/);
+    expect(await migrate(readFileSync(current))).toMatchObject({
+      action: "setup-migrate",
+      outcome: "committed",
+      result: { applied: 0 },
+    });
+  });
+});
+
 describe("a setup export", () => {
+  it("does not acknowledge an export killed between the write and verification", async () => {
+    const path = join(directory, "interrupted");
+    const preload = join(directory, "stop.mjs");
+    await writeFile(
+      preload,
+      `
+      import {promises as fs} from "node:fs";
+      const write = fs.writeFile;
+      fs.writeFile = async (...args) => {
+        await write(...args);
+        if (args[0] === process.env.TEST_OUTPUT) process.kill(process.pid, "SIGKILL");
+      };
+    `,
+    );
+    const child = spawn(
+      process.execPath,
+      [
+        "--import",
+        preload,
+        resolve(import.meta.dirname, "../../dist/instance.js"),
+        "setup",
+        "export",
+        "--out",
+        path,
+        "--reason",
+        "crash test",
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...t.ctx.env,
+          DATABASE_URL: t.db.url,
+          OPENCONDITIONS_INSTANCE_ID: INSTANCE,
+          OPENCONDITIONS_SECRETS_KEY: TEST_SECRETS_KEY,
+          OPENCONDITIONS_RECOVERY_KEY: "5e".repeat(32),
+          OPENCONDITIONS_STATE_DIR: directory,
+          TEST_OUTPUT: path,
+        },
+      },
+    );
+    let log = "";
+    child.stderr.on("data", (bytes) => {
+      log += bytes;
+    });
+    expect(await once(child, "close"), log).toEqual([null, "SIGKILL"]);
+    expect((await openSetup(RECOVERY, readFileSync(path))).header.instance).toBe(INSTANCE);
+    expect((await t.operations.status()).setup).toBeUndefined();
+    await save(t.operations, join(directory, "retry"));
+    expect((await t.operations.status()).setup?.current).toBe(true);
+  }, 60_000);
+
+  it("only acknowledges a verified new file and preserves it when recording fails", async () => {
+    const path = join(directory, "occupied");
+    await writeFile(path, "old file");
+    await expect(save(t.operations, path)).rejects.toMatchObject({ code: "EEXIST" });
+    expect(readFileSync(path, "utf8")).toBe("old file");
+    expect((await t.operations.status()).setup).toBeUndefined();
+
+    const full = vi
+      .spyOn(fs, "writeFile")
+      .mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" }));
+    try {
+      await expect(save(t.operations, join(directory, "full"))).rejects.toMatchObject({
+        code: "ENOSPC",
+      });
+    } finally {
+      full.mockRestore();
+    }
+    expect((await t.operations.status()).setup).toBeUndefined();
+    const unconfirmed = join(directory, "unconfirmed");
+    await t.sql`ALTER TABLE conditions.instance_decision
+      ADD CONSTRAINT refuse_receipt CHECK (action <> 'setup-export')`;
+    await expect(save(t.operations, unconfirmed)).rejects.toThrow(/receipt/);
+    const copy = await openSetup(RECOVERY, readFileSync(unconfirmed));
+    expect(copy.header.instance).toBe(INSTANCE);
+    expect((await t.operations.status()).setup).toBeUndefined();
+    await t.sql`ALTER TABLE conditions.instance_decision DROP CONSTRAINT refuse_receipt`;
+
+    const next = join(directory, "new");
+    await save(t.operations, next);
+    const { header, digest } = await openSetup(RECOVERY, readFileSync(next));
+    expect((await t.operations.status()).setup).toEqual({
+      current: true,
+      revision: header.revision,
+      exportedAt: header.exportedAt,
+    });
+    expect((await t.operations.decisions())[0]).toMatchObject({
+      action: "setup-export",
+      review: { digest, exportedAt: header.exportedAt },
+    });
+  });
+
+  it("replays a denial and erasure committed after the snapshot, including earlier starts", async () => {
+    await t.approve(IRVE);
+    const id = `oc:situation:${INSTANCE}:later`;
+    let overlap!: Date;
+    const path = join(directory, "copy");
+    await t.sql.begin(async (prior) => {
+      const [row] = await prior<{ at: Date }[]>`SELECT now() AS at`;
+      overlap = row!.at;
+      let changed = false;
+      const concurrent = new Proxy(t.sql, {
+        get(target, key) {
+          if (key !== "begin") return Reflect.get(target, key);
+          return async (...args: unknown[]) => {
+            const value = await Reflect.apply(target.begin, target, args);
+            if (!changed && typeof args[0] === "string" && args[0].includes("READ ONLY")) {
+              changed = true;
+              await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+              await recordErasure(prior, id, overlap.toISOString());
+            }
+            return value;
+          };
+        },
+      });
+      await save(new InstanceOperations({ ...t.ctx, sql: concurrent }), path);
+      expect(changed).toBe(true);
+    });
+    const copy = readFileSync(path);
+    const { header } = await openSetup(RECOVERY, copy);
+    expect(Date.parse(header.exportedAt)).toBeLessThanOrEqual(overlap.getTime());
+    expect((await t.operations.status()).setup).toMatchObject({
+      exportedAt: header.exportedAt,
+      current: false,
+    });
+    const recovered = await blank();
+    await recovered.restore(copy);
+    expect((await recovered.operations.status()).recovery?.exportedAt).toBe(header.exportedAt);
+    expect((await readBasis(recovered.ctx)).stored.approvals.get(IRVE)?.review).not.toBeNull();
+    for (let pass = 0; pass < 2; pass++) {
+      await recovered.operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+      await recovered.operations.repeatErasures([id], WHO);
+    }
+    await recovered.operations.resume({ ...WHO, ...CONFIRMED });
+    expect((await readBasis(recovered.ctx)).stored.approvals.get(IRVE)?.review).toBeNull();
+    expect(await recovered.sql`SELECT 1 FROM conditions.federation_tombstone`).toHaveLength(1);
+  }, 120_000);
   it("holds what was decided, no secret in clear, and grows with nothing that feeds send", async () => {
     await setUp();
-    const small = await t.operations.exportSetup(RECOVERY, WHO);
+    const small = await t.operations.exportSetup(RECOVERY);
     expect(small.counts).toMatchObject({
       settings: 4,
       approvals: 4,
@@ -142,7 +330,7 @@ describe("a setup export", () => {
     await t.sql`
       INSERT INTO conditions.provider_account (key, opened_at, requests)
       SELECT 'p' || i, now(), 1 FROM generate_series(1, 2000) i`;
-    const large = await t.operations.exportSetup(RECOVERY, WHO);
+    const large = await t.operations.exportSetup(RECOVERY);
     expect(large.counts).toEqual(small.counts);
     expect(Math.abs(large.file.length - small.file.length)).toBeLessThan(200);
 
@@ -153,10 +341,24 @@ describe("a setup export", () => {
       expect(text).not.toContain(secret);
       expect(plain).not.toContain(secret);
     }
+    expect((await t.operations.status()).setup).toBeUndefined();
+    await save(t.operations, join(directory, "copy"));
     expect((await t.operations.status()).setup).toMatchObject({ current: true });
     await t.operations.deny({ ...WHO, ids: [IRVE], uses: ["commercial"] });
     expect((await t.operations.status()).setup).toMatchObject({ current: false });
   });
+
+  it("qualifies a matching revision after independent trust and peer decisions", async () => {
+    await setUp();
+    await save(t.operations, join(directory, "copy"));
+    const before = await t.operations.status();
+    await t.operations.import(await t.publisher.publish(testRelease(4)), WHO);
+    await t.sql`DELETE FROM conditions.federation_blocklist`;
+    const now = await t.operations.status();
+    expect(now.trust).toBeDefined();
+    expect(now.revision).toBe(before.revision);
+    expect(recoveryLines(now).join(" ")).toMatch(/revision .*trust, blocks and erasures/);
+  }, 60_000);
 
   it("names each table it keeps, and none of what was collected or is made up again", async () => {
     const tables = (
@@ -203,7 +405,7 @@ describe("a setup export", () => {
     await expect(empty.operations.verifySetup(OTHER_KEY, file)).rejects.toThrow(
       /made with another recovery key/,
     );
-    await expect(t.operations.exportSetup(t.ctx.secretsKey, WHO)).rejects.toThrow(
+    await expect(t.operations.exportSetup(t.ctx.secretsKey)).rejects.toThrow(
       /is the instance's secrets key/,
     );
     const elsewhere = await blank({ instanceId: "other.example.org" });
@@ -222,6 +424,67 @@ describe("a setup export", () => {
 });
 
 describe("a restore", () => {
+  it("tries the pin on this host even while held, and rechecks the heavy reader before resume", async () => {
+    await t.apply({ feeds: { [GEONET]: { role: "heavy" } }, release: { pinned: true } });
+    const broken = new Map([["hazards/geonet", "cannot start here"]]);
+    const target = await blank({ importers: tryingRunner(broken) });
+    const result = await target.restore(await exported());
+    expect(result.installed).toBeUndefined();
+    expect(result.notInstalled).toContain("cannot start here");
+    expect((await target.operations.status()).recovery?.holds).toContain("release");
+    broken.clear();
+    const change = { release: { digest: t.ctx.image!.digest, pinned: true } };
+    const expected = await target.operations.preview(change);
+    expect((await target.operations.apply({ ...WHO, change, expected })).outcome).toBe("committed");
+    broken.set("hazards/geonet", "no longer starts");
+    await expect(target.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
+      /no longer starts/,
+    );
+    expect((await readBasis(target.ctx)).recovery?.resumedAt).toBeNull();
+    broken.clear();
+    const resumed = await target.operations.resume({ ...WHO, ...CONFIRMED });
+    expect(resumed.result).toMatchObject({ waiting: expect.arrayContaining(["heavy"]) });
+    expect((await readBasis(target.ctx)).stored.approvals.get(GEONET)?.blocked).toBeNull();
+  }, 120_000);
+
+  it("keeps the hold after a failed auxiliary trial even with no feeds selected", async () => {
+    const target = await blank({
+      image: t.placed(osmRelease(5)),
+      importers: tryingRunner(new Map([["roads/osm", "OSM unavailable"]])),
+    });
+    const result = await target.restore(await exported());
+    expect(result.installed).toBeUndefined();
+    expect(result.notInstalled).toContain("OSM unavailable");
+    expect((await target.operations.status()).recovery?.state).toBe("held");
+  }, 60_000);
+
+  it("refuses a restored workload that no longer fits, with the hold still in force", async () => {
+    await t.approve(IRVE);
+    const target = await blank();
+    await target.restore(await exported());
+    await target.sql`UPDATE conditions.instance_state SET capacity = '{"databaseBytes":1}'`;
+    await expect(target.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(/bytes/);
+    expect((await readBasis(target.ctx)).recovery?.resumedAt).toBeNull();
+  }, 60_000);
+
+  it("rolls back release of the hold if committing approvals fails after a successful trial", async () => {
+    await t.approve(IRVE);
+    const target = await blank();
+    await target.restore(await exported());
+    await target.sql`ALTER TABLE conditions.source_approval
+      ADD CONSTRAINT refuse_unblock CHECK (blocked IS NOT NULL)`;
+    await expect(target.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
+      /refuse_unblock/,
+    );
+    const held = await readBasis(target.ctx);
+    expect(held.recovery?.resumedAt).toBeNull();
+    expect(held.stored.approvals.get(IRVE)?.blocked).toBe("recovering");
+    expect(await target.sql`SELECT 1 FROM conditions.dispatch_reservation`).toHaveLength(0);
+    await target.sql`ALTER TABLE conditions.source_approval DROP CONSTRAINT refuse_unblock`;
+    await target.operations.resume({ ...WHO, ...CONFIRMED });
+    expect((await readBasis(target.ctx)).stored.approvals.get(IRVE)?.blocked).toBeNull();
+  }, 60_000);
+
   it("brings every decision back into an empty database, held, and recovers no collected data", async () => {
     await setUp();
     const before = await readBasis(t.ctx);
@@ -547,7 +810,7 @@ describe("a restore", () => {
       release: null,
       pinned: true,
     });
-    await expect(later.operations.exportSetup(RECOVERY, WHO)).rejects.toThrow(/pinned release/);
+    await expect(later.operations.exportSetup(RECOVERY)).rejects.toThrow(/pinned release/);
     await expect(later.operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
       /it has no release to go on with/,
     );

@@ -40,7 +40,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   await db.sql`TRUNCATE conditions.instance_state, conditions.source_approval, conditions.source,
-    conditions.feed_setting, conditions.local_feed, conditions.instance_decision,
+    conditions.feed_setting, conditions.local_feed, conditions.instance_decision, conditions.instance_request,
     conditions.importer_trust, conditions.importer_withdrawal CASCADE`;
   await sealInstanceId(db.sql, INSTANCE);
   // The release of the working tree, as the image would carry it.
@@ -98,12 +98,53 @@ describe("instance", () => {
     expect(status.out).toMatch(/configure by cli:.+: committed at 2 \(read and accepted\)$/m);
     // The same command again finds its decision, and a later one does not take it for its own.
     expect((await instance(...printed(shown.out))).out).toBe(applied.out);
+    const opposite = printed(shown.out).map((arg) => (arg === "--approve" ? "--deselect" : arg));
+    expect((await instance(...opposite)).code).toBe(1);
+    expect((await instance(...printed(shown.out), "--actor", "someone-else")).code).toBe(1);
+    const wrongRevision = printed(shown.out).map((arg) => arg.replace(/^1\./, "7."));
+    expect((await instance(...wrongRevision)).code).toBe(1);
+    expect((await instance(...printed(shown.out).slice(0, -1), "different reason")).code).toBe(1);
     const late = await instance("preview", "--deselect", IRVE);
     await instance("pause", IRVE, "--reason", "a look at it");
     const refused = await instance(...printed(late.out));
     expect(refused.code).toBe(1);
     expect(refused.err).toMatch(/is at revision 3, not 2[\s\S]*Nothing was changed/);
   });
+
+  it("compares the file bytes again on retry, even after the configuration changed", async () => {
+    const file = join(directory, "apply.json");
+    const contents = JSON.stringify({
+      format: "openconditions-configuration/1",
+      feeds: { [IRVE]: {} },
+    });
+    await writeFile(file, contents);
+    const args = printed((await instance("preview", "--file", file)).out);
+    const first = await instance(...args);
+    expect(first.code, first.err).toBe(0);
+    await instance("pause", IRVE, "--reason", "maintenance");
+    expect(await instance(...args)).toEqual(first);
+    await writeFile(file, `${contents}\n`);
+    expect((await instance(...args)).code).toBe(1);
+    await rm(file);
+    expect((await instance(...args)).code).toBe(1);
+    expect((await instance("decision", args[args.indexOf("--preview") + 1]!)).code).toBe(0);
+  }, 60_000);
+
+  it("requires the observed version to resume and leaves a subsequent pause in place", async () => {
+    const why = ["--reason", "maintenance"];
+    const approve = await instance(...printed((await instance("preview", "--approve", IRVE)).out));
+    expect(approve.code, approve.err).toBe(0);
+    await instance("pause", IRVE, ...why);
+    const listing = await instance("feeds", IRVE);
+    const seen = /version\s+(\d+\.\d+)/.exec(listing.out)?.[1];
+    expect(seen).toBeDefined();
+    expect((await instance("resume", IRVE, ...why)).code).toBe(2);
+    const again = ["resume", `${IRVE}=${seen}`, ...why];
+    expect((await instance(...again)).code).toBe(0);
+    await instance("pause", IRVE, ...why);
+    expect((await instance(...again)).code).toBe(1);
+    expect((await instance("feeds", IRVE)).out).toContain("paused");
+  }, 60_000);
 
   it("names the feeds a pattern stands for, so that nothing else can slip in", async () => {
     const { out } = await instance("preview", "--approve", "fi-digitraffic-*");
@@ -190,8 +231,12 @@ describe("instance", () => {
     const refused = await instance(...withoutCode, "--reason", "data, surely");
     expect(refused.code).toBe(1);
     expect(refused.out).toMatch(/^Refused; nothing changed\.\n {2}- it brings importers of Test/);
-    const done = await instance(...args);
+    // A caller can use the original alias. Once the release is installed the
+    // alias no longer resolves, but a retry still has the same inputs.
+    const staged = args.map((arg, i) => (args[i - 1] === "--release" ? "staged" : arg));
+    const done = await instance(...staged);
     expect(done).toMatchObject({ code: 0, err: "" });
+    expect(await instance(...staged)).toEqual(done);
     expect((await instance("status")).out).toMatch(/^ {2}release +2 /m);
 
     const back = await instance("preview", "--release", "previous", "--downgrade");

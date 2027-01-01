@@ -17,11 +17,13 @@ Ingest staggers catch-up requests by provider host, starting with a feed-specifi
 
 If a large feed keeps missing polls (`skipped_overlap`) or delays others, check [memory and database pressure](configuration.md#memory) first. Each process parses and writes one large poll at a time. A poll counts as large if its documents decode to more than a small importer can hold. That is about 7 MiB with 8 GB of memory and never more than 16 MiB. It includes `nl-ndw-flow` and `nl-ndw-traveltimes`, which are 1 to 2 MB on the wire, and large reference tables. Smaller polls take their turns beside it, four at a time. Feeds found in one registry share a turn, so a registry whose feeds are all due at once doesn't hold up the others. Downloads don't wait, and a place and a small importer are kept free for reads of on-demand sources. A separate worker gives expensive feeds their own queue, importers and memory limit.
 
-Each process holds a lease on its role in the database and renews it every few seconds. A second process for the same role normally exits before migrations or HTTP startup. Keep both processes on the same release, database, [identity and key](identity.md) and provider settings. Give each its **own** raw cache and writable volume. Check the [connection budget](database-migrations.md#connection-budget).
+Each process holds a lease on its role in the database and renews it every few seconds. A second process for the same role normally exits before HTTP startup. If startup stalls, the process stops renewing its lease after 15 minutes. Keep both processes on the same release, database, [identity and key](identity.md) and provider settings. Give each its **own** raw cache and writable volume. Check the [connection budget](database-migrations.md#connection-budget).
+
+For a poll that crossed an update, check `conditions.source_poll_attempt.build`. In a packaged image it records the Core version and a SHA-256 digest of the ingest JavaScript files. A compatible build change lets the poll finish. A change to how the feed is read ends the old attempt as `superseded`.
 
 ### Assign the feeds
 
-First start the worker. It waits without work until you give it a feed.
+On a new installation, wait for the primary to become healthy. Then start the worker. It waits without work until you give it a feed.
 
 - **Compose.** Add `heavy` to `COMPOSE_PROFILES` and apply the [Compose settings](compose.md#optional-services).
 - **Other standalone deployments.** Start a second process with `OPENCONDITIONS_INGEST_ROLE=heavy`. Use a separate port if both processes share a host network.
@@ -47,7 +49,7 @@ A running worker evicts files from its own volume even after a feed moves. Once 
 
 By default, stop the old process and wait for it to exit before starting its replacement. Use this order for a first deployment, for any change to the schema, the importer release of the image, optional network jobs or stored formats, and when turning rolling handover on or off. Follow [the upgrade procedure](backup-restore-upgrade.md#upgrading) for migrations. The supplied Compose files and OpenMapX manifests set `OPENCONDITIONS_INGEST_HANDOVER_MS=0`.
 
-If a standalone platform must see a new listener before stopping the old process, it can overlap compatible replacements. A positive handover timeout **skips migrations and grant refreshes**. The latest applied migration timestamp must match the build. Use a direct PostgreSQL connection without an `application_name` override. Allow enough connections and memory for both processes.
+If a standalone platform must see a new listener before stopping the old process, it can overlap compatible replacements. A positive handover timeout **skips migrations and grant refreshes**. The entire migration history must match the build. Use a direct PostgreSQL connection without an `application_name` override. Allow enough connections and memory for both processes.
 
 1. On an already migrated database, stop the current process. Start it with `OPENCONDITIONS_INGEST_HANDOVER_MS=120000`. This gives a replacement two minutes to take over. Allow more than the combined health checks, traffic switch and shutdown grace period.
 2. Keep one replica per assignment. Replace one at a time with the same timeout, role, database, credentials, ID and key. Both processes must support handover.

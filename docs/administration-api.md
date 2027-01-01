@@ -81,7 +81,7 @@ call "$admin/attempts/${ATTEMPT:?Set the name of the attempt or the digest}" | j
 ```
 
 - `decided` comes with the `decision`. For a check or upload, read `decision.result.intake` to see what the service took in.
-- `running` means that it is still being worked on. An included `decision` is what already holds. Ask again later and send nothing new meanwhile.
+- `running` means that a local request is active or a restriction took effect while the remaining change is still undecided. The restriction stands even if the original process stopped. Ask again later and send nothing new meanwhile. If the owner stopped, use [the host command](feeds.md#approve-feeds) to close the attempt with `instance interrupt <baseRevision>.<preview> --reason "<why>"` from the included decision.
 - `none` means the service sees no work or decision under that name. The outcome is still unknown. A delayed request can still arrive.
 
 If you retry, use the same name, operation, actor, reason and inputs, including the exact bytes of an upload. Never give a retry a new name. The service can return a recorded result after a restart. If it cannot verify a match, it refuses the retry with HTTP 409 and `conflict`. Look up the original attempt again and check the current state before deciding what to do next.
@@ -136,7 +136,7 @@ These operations of the `instance` command have no counterpart in the API.
 | [`setup hold`](backup-restore-upgrade.md#3-reconcile-the-restored-data-while-stopped)  | It belongs to restoring a database, before any service starts.                                                                                 |
 | [`setup erased` and `setup resume`](backup-restore-upgrade.md#have-the-instance-go-on) | Whoever resumes vouches that no process of the earlier installation runs and that later erasures are in. Both can be checked only on the host. |
 
-`GET /status` shows their state. `setup` names the last export and says with `current` whether anything was decided since. It is missing if there never was one. For a restored instance, `recovery` says from what it was restored, what it waits for under `holds` and what it still has to be given under `needs`.
+`GET /status` shows their state. `setup` describes the last local file the command wrote, verified and recorded. It is missing until then. `exportedAt` starts the replay window. `current` compares the instance revision with the exported revision. Trust, blocks and erasures can change while that revision stays the same. Keep a separate log and check the copy you take off the host. For a restored instance, `recovery` says from what it was restored, what it waits for under `holds` and what it still has to be given under `needs`.
 
 ## If a request is refused
 

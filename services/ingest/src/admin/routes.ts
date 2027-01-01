@@ -6,7 +6,7 @@ import {
   configurationFileSchema,
   retaining,
 } from "../instance/configuration.js";
-import type { Actor, Decision } from "../instance/decisions.js";
+import { type Actor, type Decision, pendingActivation } from "../instance/decisions.js";
 import type { InstanceOperations } from "../instance/operations.js";
 import type { Attempts } from "./attempts.js";
 import {
@@ -193,7 +193,8 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       return decided(
         operations.apply({
           ...recorded(body),
-          change: await changeIn(operations, body),
+          resolve: () => changeIn(operations, body),
+          intent: { api: body },
           expected,
           ...(code ? { code } : {}),
           ...(uncertainCost ? { uncertainCost } : {}),
@@ -215,7 +216,12 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
       const found =
         key.length === 64 ? await operations.decision(key) : await operations.requested(key);
       return {
-        state: running ? ("running" as const) : found ? ("decided" as const) : ("none" as const),
+        state:
+          running || (found && pendingActivation(found))
+            ? ("running" as const)
+            : found
+              ? ("decided" as const)
+              : ("none" as const),
         ...(found ? { decision: shownDecision(found) } : {}),
       };
     },

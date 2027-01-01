@@ -99,7 +99,7 @@ export interface InstanceStatus {
   withdrawn: { digest: string; reason: string }[];
   roles: RoleStatus[];
   feeds: FeedStatus[];
-  /** The last setup export, and whether anything was decided since; absent when none was ever made. */
+  /** The verified file covers this instance revision when current. Other stores can change independently. */
   setup?: { exportedAt: string; revision: number; current: boolean };
   /** How far an installation that was restored is; absent for any other. */
   recovery?: RecoveryStatus;
@@ -124,14 +124,14 @@ async function lastExport(
   { sql }: InstanceContext,
   revision: number,
 ): Promise<Pick<InstanceStatus, "setup">> {
-  const [last] = await sql<{ at: Date; revision: string }[]>`
-    SELECT at, base_revision AS revision FROM conditions.instance_decision
-     WHERE action = 'setup-export' ORDER BY id DESC LIMIT 1`;
+  const [last] = await sql<{ since: string; revision: string }[]>`
+    SELECT review ->> 'exportedAt' AS since, base_revision AS revision FROM conditions.instance_decision
+     WHERE action = 'setup-export' AND outcome = 'committed' ORDER BY id DESC LIMIT 1`;
   if (last === undefined) return {};
   const exported = Number(last.revision);
   return {
     setup: {
-      exportedAt: last.at.toISOString(),
+      exportedAt: last.since,
       revision: exported,
       current: exported === revision,
     },

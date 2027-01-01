@@ -1,5 +1,6 @@
 import { coreLog, holdRestored, type SecretsKey } from "@openconditions/core/server";
 import type { DataUse, LocalFeed } from "@openconditions/ingest-framework";
+import { jcs, wellFormed } from "@openconditions/model";
 import {
   advanceInstanceRevision,
   lockInstanceRevision,
@@ -15,9 +16,10 @@ import { type Bundle, readBundleFile } from "../releases/bundle.js";
 import { downloadBundle } from "../releases/origin.js";
 import { collectReleases, storeRelease } from "../releases/store.js";
 import { verifiedOffers } from "../releases/trust.js";
-import { type ExportedSetup, exportSetup } from "../setup/export.js";
+import { type ExportedSetup, exportSetup, saveSetup } from "../setup/export.js";
 import { type ResumeRequest, repeatErasures, resumeInstance } from "../setup/recovery.js";
 import {
+  migrateSetup,
   type RestoredSetup,
   type RestoreRequest,
   restoreSetup,
@@ -73,6 +75,7 @@ import {
   findDecision,
   findRequest,
   isInForce,
+  pendingActivation,
   RequestConflict,
   readDecisions,
   recordDecision,
@@ -89,6 +92,14 @@ export interface ApplyRequest extends Actor, Acceptance {
   change: Change;
   /** The preview's revision and digest. */
   expected: { revision: number; digest: string };
+}
+
+/** Resolve aliases and configuration differences only on the first attempt.
+ * The same inputs may produce another diff, or none, after a commit.
+ */
+interface DerivedApply extends Omit<ApplyRequest, "change"> {
+  intent: { cli: readonly string[]; files: readonly string[] } | { api: unknown };
+  resolve: () => Promise<Change>;
 }
 
 /** How often a pause is tried again when somebody else decides at the same time. */
@@ -115,18 +126,6 @@ export class InstanceOperations {
 
   claimRequest(name: string, fingerprint: string) {
     return claimRequest(this.ctx.sql, name, fingerprint);
-  }
-
-  /** An unnamed apply can be retried by preview only after it took effect. */
-  async applied(preview: string, fingerprint: string) {
-    const earlier = await this.made(preview);
-    if (earlier) await checkRequest(this.ctx.sql, preview, fingerprint);
-    return earlier;
-  }
-
-  async rememberApply(preview: string, fingerprint: string) {
-    await this.ctx.sql`
-      INSERT INTO conditions.instance_request (name, fingerprint) VALUES (${preview}, ${fingerprint})`;
   }
 
   status(): Promise<InstanceStatus> {
@@ -188,14 +187,17 @@ export class InstanceOperations {
   }
 
   /**
-   * Has paused feeds go on. That gives something back, so each may name the
+   * Has paused feeds go on. That gives something back, so each must name the
    * {@link FeedView.version} it was seen at: one that was paused again meanwhile,
    * or otherwise decided about, stays as it is, and {@link StalePreview} is thrown.
    */
-  resumeFeeds(feeds: readonly { id: string; version?: string }[], who: Actor): Promise<Decision> {
-    const seen = new Map(
-      feeds.flatMap(({ id, version }) => (version === undefined ? [] : [[id, version] as const])),
-    );
+  async resumeFeeds(
+    feeds: readonly { id: string; version: string }[],
+    who: Actor,
+  ): Promise<Decision> {
+    const seen = new Map(feeds.map(({ id, version }) => [id, version]));
+    if (!seen.size || seen.size !== feeds.length)
+      throw new InvalidChange("name each feed once with the version you saw");
     return this.#setPaused(
       feeds.map(({ id }) => id),
       false,
@@ -285,18 +287,30 @@ export class InstanceOperations {
    * nothing done, when the instance or what the change comes to is not what was
    * previewed.
    */
-  async apply(request: ApplyRequest): Promise<Decision> {
+  async apply(request: ApplyRequest | DerivedApply): Promise<Decision> {
     const { sql } = this.ctx;
-    const change = parsed(request.change);
     const { digest, revision } = request.expected;
-    const earlier = await this.made(digest);
-    if (earlier !== undefined) {
-      // The API checks the full request before calling apply. A preview
-      // committed by a different attempt in the meantime is not its answer.
-      if (request.actor.startsWith("api:")) throw new RequestConflict();
+    const input = [
+      "apply",
+      request.actor,
+      request.reason,
+      request.request ?? null,
+      revision,
+      digest,
+      "intent" in request ? request.intent : request.change,
+      request.code ?? null,
+      request.uncertainCost ?? false,
+    ];
+    if (wellFormed(input) !== input) throw new InvalidChange("expected valid Unicode");
+    const binding = this.requestFingerprint(jcs(input));
+    const earlier = await findDecision(sql, digest);
+    if (earlier && isInForce(earlier)) {
+      if (pendingActivation(earlier)) throw new RequestConflict();
+      await checkRequest(sql, digest, binding);
       return earlier;
     }
 
+    const change = parsed("intent" in request ? await request.resolve() : request.change);
     const first = await this.#prepare(change);
     // Only previews with a cost warning have a second, cost-bound digest. A plain
     // restriction can still proceed without waiting for measurements.
@@ -318,6 +332,7 @@ export class InstanceOperations {
       action: actionOf(change),
       baseRevision: revision,
       preview: digest,
+      binding,
       review: reviewOfChange(first.preview),
     };
     const activated = await activate(this.ctx, {
@@ -393,10 +408,25 @@ export class InstanceOperations {
     return importGrant(this.ctx, checked(grantImportSchema, grant), who, pending);
   }
 
-  /** What a preview that was applied is answered with from then on; undefined while it may be applied. */
-  async made(preview: string): Promise<Decision | undefined> {
-    const decision = await findDecision(this.ctx.sql, preview);
-    return decision && isInForce(decision) ? decision : undefined;
+  /** Settle an interrupted activation. The original owner can no longer commit over it. */
+  async interrupt({ digest, revision }: ApplyRequest["expected"], who: Actor): Promise<Decision> {
+    return knownCommit(this.ctx.sql, async (tx) => {
+      const prior = await findDecision(tx, digest);
+      if (!prior || prior.baseRevision !== revision || !pendingActivation(prior))
+        throw new RequestConflict();
+      const result = prior.result as { blockers: { code: string }[] };
+      const blockers = result.blockers.map((blocker) =>
+        blocker.code === "undecided"
+          ? {
+              code: "preflight",
+              message: "An operator ended this activation. The restrictions remain in force.",
+              remedy: "Preview the remaining change again.",
+            }
+          : blocker,
+      );
+      const interruption = { actor: who.actor, reason: who.reason, at: new Date().toISOString() };
+      return recordDecision(tx, { ...prior, result: { ...result, blockers, interruption } }, prior);
+    });
   }
 
   /** What became of a preview that was applied, for whoever did not get the answer. */
@@ -463,13 +493,26 @@ export class InstanceOperations {
   }
 
   /** What the instance was set up as, sealed in one file under a key that is kept apart. */
-  exportSetup(recoveryKey: SecretsKey, who: Actor): Promise<ExportedSetup> {
-    return exportSetup(this.ctx, recoveryKey, who);
+  exportSetup(recoveryKey: SecretsKey): Promise<ExportedSetup> {
+    return exportSetup(this.ctx, recoveryKey);
+  }
+
+  saveSetup(recoveryKey: SecretsKey, path: string, who: Actor) {
+    return saveSetup(this.ctx, recoveryKey, path, who);
   }
 
   /** Opens such a file and says whether it could be restored here; it writes nothing. */
   verifySetup(recoveryKey: SecretsKey, file: Uint8Array): Promise<VerifiedSetup> {
     return verifySetup(this.ctx, recoveryKey, file);
+  }
+
+  /** A stopped upgrade owns the only connection to the installed schema. */
+  migrateSetup({
+    actor,
+    reason,
+    ...request
+  }: Pick<RestoreRequest, "databaseUrl" | "file" | "recoveryKey"> & Actor) {
+    return migrateSetup(this.ctx, request, { actor, reason });
   }
 
   /** Restores one into an empty database, which is held from then on until it is resumed. */

@@ -62,13 +62,15 @@ docker compose cp ingest:/tmp/setup "./setup-$(date +%F)"
 docker compose exec -T ingest rm /tmp/setup /tmp/recovery-key
 ```
 
+The command creates a new file and refuses to overwrite an existing one. It records the revision only after it has flushed the file, read it back and verified the digest and contents. If the receipt is unconfirmed, keep the file and check `instance setup status`. Use a new path for another attempt. The receipt covers the local file. Keep a verified copy off the host.
+
 Check the copy before you rely on it. The command opens it with the key, compares it with this deployment and changes nothing. It lists what the file holds and what a restored instance would need again, such as logins and credentials that the deployment provides.
 
 ```bash
 instance setup verify <file> --recovery-key <file>
 ```
 
-Export again when `instance setup status` says that something was decided since. The file states the [restrictions](feeds.md#change-or-stop-a-feed) of the day it was made. Anything you deny, revoke, erase or block later has to be [repeated after a restore](#restore-the-setup), so keep those decisions in your log and export soon after them.
+Export again when `instance setup status` shows a different revision. Also export after changes to trust, peer settings, blocks or erasures. These can leave the revision unchanged. Keep a separate, protected log of [restrictions](feeds.md#change-or-stop-a-feed) and when they took effect so you can [repeat them after a restore](#restore-the-setup).
 
 ## Backing up
 
@@ -282,7 +284,7 @@ If you set a [peer delivery budget](capacity.md), federation data delivery waits
 
 #### Have the instance go on
 
-Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It runs migrations and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and hold the instance as shown [above](#3-reconcile-the-restored-data-while-stopped).
+Start primary ingest with rolling handover disabled (`OPENCONDITIONS_INGEST_HANDOVER_MS=0`). It checks the schema and refreshes the other roles' grants. `GET /status` answers with HTTP 200 and `"recovery": "held"`, and every other request gets HTTP 503. If it isn't held, stop ingest and hold the instance as shown [above](#3-reconcile-the-restored-data-while-stopped).
 
 Check in `instance status` that every later denial, revocation, erasure and block is in and that no process of the earlier installation runs any more. Nothing else can check this, so the two options of the next command are your word for it.
 
@@ -316,16 +318,18 @@ Take the steps in this order. Until you resume the instance, it contacts no publ
 
    The command refuses a database or volume that holds anything, a damaged file, another instance's file and a wrong key. It prints what to supply again. If the instance had pinned an importer release that the image does not carry, add `--bundle` with [its bundle](importer-releases.md#get-a-release).
 
-   If the setup was restored but the pinned release could not be installed, leave the instance on hold. Restarting primary ingest preserves the pin. Check the release number and digest in `instance status`. [Install the pinned release](importer-releases.md#install-it) if it is still trusted, or review and apply a replacement. Check that the release you chose is installed before resuming.
+   Restore checks the workload against your limits and tries the required importers on this host, including those assigned to the heavy process. If the setup was restored but the release could not be installed, leave the instance on hold. Restarting primary ingest preserves the pin. Check the release number and digest in `instance status`. [Install the pinned release](importer-releases.md#install-it) if it is still trusted, or review and apply a replacement. Check that the release you chose is installed before resuming.
 
 4. **Start primary ingest.** `GET /status` answers with `"recovery": "held"` and every other request with HTTP 503. Contributions and federation wait and report no health yet.
-5. **Repeat what was decided after the export**, from your log. Use `instance deny <feed>` and `instance credentials revoke <account>`. For each erased record run `instance setup erased <record id>`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
+5. **Reconcile the log with the restored setup.** Start at the replay time printed by `setup verify`, including that instant. Check earlier requests still in progress at that time, even if they carry an older timestamp. If you cannot establish when a decision took effect or the clocks disagree, check the full log. Work in commit order and compare the final restrictions with the restored state before repeating missing actions. Keep the instance on hold if any decision is uncertain. Use `instance deny <feed> --reason "<why>"` and `instance credentials revoke <account> --reason "<why>"`. For each erased record run `instance setup erased <record id> --reason "<why>"`, which keeps it out whether a feed or a peer brings it. Repeat [peer and reporter blocks](#replay-erasures-and-blocks). If a publisher withdrew importers since, import its current bundle.
 6. **Supply what the export could not hold.** Log in to the accounts it listed and set the deployment's credentials, tokens and federation peers again.
 7. **Resume.** The two options are your confirmation of steps 1 and 5, which nothing else can check.
 
    ```bash
    instance setup resume --previous-stopped --restrictions-current --reason "checked against the log"
    ```
+
+Resume repeats those checks before lifting the hold. A missing process checks its assignments when it starts. Check `instance status` for feeds still waiting. If a reader fails or the workload exceeds a limit, keep the hold in place, correct the problem or pause the affected feeds and try again.
 
 Polling starts again a few minutes later, once no request of the earlier installation can still be under way. Nobody knows how much of a provider's daily quota was used before the loss, so feeds with such a quota wait until it renews. `instance setup status` lists each product as `rebuilding`, `waiting` or `current` with the reason, and what is lost for good. While a product is `rebuilding`, an empty answer does not mean that nothing is happening. Peers get nothing of a source until it was read completely once, and the nightly archive waits up to seven days after resume for approved bulk feeds to return. A success from before a database restore does not count. After seven days the scheduler logs a warning if it builds a partial archive. Check the product list before relying on its coverage.
 
@@ -337,11 +341,18 @@ An ordinary restart or update is no recovery. It keeps every key, position and h
 
 For bundled PostGIS, follow the [Compose update order](compose.md#updates). Read the [release notes](https://github.com/OpenConditions/openconditions/tree/main/docs/release-notes) of every version between yours and the new one. A database created by 0.12.0 or an earlier release [cannot be upgraded](database-migrations.md#databases-of-earlier-releases).
 
-1. Stop every OpenConditions service, the primary ingest service last.
-2. Save the [backup set](#what-to-preserve), including the setup, a logical dump and the versions you are leaving. Export the setup before you stop primary ingest.
-3. Start the new primary with `OPENCONDITIONS_INGEST_HANDOVER_MS=0`. It applies pending migrations in one transaction and then refreshes grants. Wait for a healthy `GET /status`. [Check service grants](database-migrations.md#preparing-a-standalone-database) before reconnecting clients.
-4. Start the other services on the same version.
-5. Check that [poll times advance](feeds.md#check-the-result) and verify a known record.
+1. Stop writes and automatic restarts. Stop the optional services and heavy worker, then [export and verify the setup](#save-the-setup). Stop primary ingest last.
+2. Save the [backup set](#what-to-preserve), including a logical dump and the versions you are leaving. Close all connections that can use `conditions`, including idle pools, tile readers and operator sessions. Keep PostgreSQL running.
+3. If the release notes specify a supported schema change, run the following command once with the **new** ingest image, the original instance ID and secrets key, and the ingest database login. Mount the setup file and its key read-only. This checkout has a fresh baseline only. It cannot convert earlier databases.
+
+   ```bash
+   node dist/instance.js setup migrate /backup/setup --recovery-key /keys/recovery-key --reason "scheduled upgrade"
+   ```
+
+   Wait for `Schema and setup verified`. The command checks the recorded export, current revision and protected rows, locks the tables and checks for other clients. It applies the pending migrations and records the decision together. If a client remains, drain it and retry. If the setup changed, export again with the original version before proceeding. After a lost reply, [check the journal](database-migrations.md#who-migrates) before retrying.
+
+4. Start the new primary with `OPENCONDITIONS_INGEST_HANDOVER_MS=0`. Wait for a healthy `GET /status`. [Check service grants](database-migrations.md#preparing-a-standalone-database) before reconnecting clients.
+5. Start the other services on the same version. Check that [poll times advance](feeds.md#check-the-result) and verify a known record.
 
 [Rolling handover](ingest.md#rolling-deployments) skips migrations. Use it only with matching schema, importer release and stored formats. To check the schema, set `INGEST_IMAGE` to the full target image reference, including its digest. Compare the last journal entry's `when` to the database timestamp. A match alone cannot establish compatibility.
 
@@ -364,7 +375,7 @@ After a format change, restore unless the release notes explicitly allow the old
 
 An older image leaves newer importers installed if it can run them. To return to its own, [go back to its release](importer-releases.md#go-back) before you change the image.
 
-**A healthy old image does not prove a downgrade is safe.** Bootstrap refuses a migration journal newer than the one in its image. Starting ingest directly can skip that check. The old code may start successfully and still read or write the new format incorrectly.
+**A healthy old image does not prove a downgrade is safe.** Ingest checks the migration journal, but an older image can still misread a changed data format on the same schema.
 
 ## Rehearsing a restore
 

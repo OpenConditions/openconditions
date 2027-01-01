@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   coreLog,
   runMigrations,
@@ -11,17 +12,16 @@ import { knownCommit } from "../authority/known-commit.js";
 import { SECRET_VARIABLES } from "../credentials/provisioned.js";
 import type { InstanceContext, VouchedRelease } from "../instance/basis.js";
 import { readBasis, resolveRelease, viewOf } from "../instance/basis.js";
+import { commitPrepared } from "../instance/commit.js";
 import type { Change } from "../instance/configuration.js";
-import { type Actor, recordDecision } from "../instance/decisions.js";
+import { type Actor, type Decision, recordDecision } from "../instance/decisions.js";
 import { takeBundle } from "../instance/intake.js";
-import { prepare } from "../instance/preview.js";
-import { commitChange } from "../instance/settle.js";
 import { archiveDir } from "../pipeline/archive-build.js";
 import { rawArchiveOptionsFromEnv } from "../raw/archive.js";
 import type { Bundle } from "../releases/bundle.js";
-import { verifiedOffers } from "../releases/trust.js";
 import {
   contentsSchema,
+  readSection,
   SECTION_NAMES,
   type SectionName,
   type SetupContents,
@@ -29,6 +29,7 @@ import {
 } from "./contents.js";
 import { countsOf, rememberedSettings, type SetupCounts } from "./export.js";
 import { openSetup, type SetupHeader, UnusableExport } from "./file.js";
+import { recoveryTrial } from "./trial.js";
 
 /** An export opened and found whole. */
 interface OpenedSetup {
@@ -166,6 +167,51 @@ function verified(deployment: Deployment, opened: OpenedSetup): VerifiedSetup {
     needs: needsOf(contents, deployment.env),
     problems,
   };
+}
+
+/** An authenticated file must still describe the installation being changed.
+ * Blocks, trust and erasures can change without advancing the instance revision.
+ */
+export async function migrateSetup(
+  ctx: InstanceContext,
+  request: Pick<RestoreRequest, "databaseUrl" | "file" | "recoveryKey">,
+  who: Actor,
+): Promise<Decision> {
+  const opened = await open(request.recoveryKey, request.file);
+  const { revision, digest, instance, problems } = verified(ctx, opened);
+  // A pinned release already in storage need not be bundled in the new image.
+  const invalid = problems.find(({ code }) => code !== "release");
+  if (invalid) throw new UnusableExport(invalid.message);
+  let decision: Decision | undefined;
+  await runMigrations(request.databaseUrl, async (tx, applied) => {
+    const [lease] = await tx`
+      SELECT 1 FROM conditions.ingest_role_lease
+       WHERE released_at IS NULL AND expires_at > clock_timestamp() LIMIT 1`;
+    if (lease) throw new Error("stop and drain all ingest roles before migrating");
+    const [receipt] = await tx`
+      SELECT 1 FROM conditions.instance_decision d
+       WHERE d.action = 'setup-export' AND d.outcome = 'committed'
+         AND d.base_revision = ${revision} AND d.review->>'digest' = ${digest}
+         AND EXISTS (SELECT 1 FROM conditions.instance_identity WHERE instance_id = ${instance})
+         AND EXISTS (SELECT 1 FROM conditions.instance_state WHERE revision = ${revision})`;
+    if (!receipt)
+      throw new UnusableExport("no current setup receipt for this installation: export again");
+    for (const name of SECTION_NAMES) {
+      if (!isDeepStrictEqual(await readSection(tx, name), opened.contents.sections[name])) {
+        throw new UnusableExport(`the setup changed (${name}): export again before migrating`);
+      }
+    }
+    decision = await recordDecision(tx, {
+      ...who,
+      action: "setup-migrate",
+      baseRevision: revision,
+      outcome: "committed",
+      review: { digest },
+      result: { applied },
+    });
+  });
+  if (!decision) throw new Error("missing migration decision");
+  return decision;
 }
 
 /** Opens an export and holds it against this deployment; it needs no database and changes nothing. */
@@ -391,12 +437,21 @@ async function install(
   };
   const basis = await readBasis(ctx);
   const view = await viewOf(target, basis.configuration);
-  const offers = (await verifiedOffers(ctx.env, basis.trust, target.voucher)) ?? new Map();
-  const prepared = prepare(ctx, basis, change, view, { offers });
-  const { blockers } = prepared.preview;
-  if (blockers.length > 0) {
-    throw new Error(blockers.map(({ message, remedy }) => `${message}; ${remedy}`).join(". "));
-  }
-  await commitChange(ctx, basis, prepared, view, change, "restore", who);
+  const trial = await recoveryTrial(ctx, basis, view, change);
+  await commitPrepared(
+    ctx,
+    basis,
+    trial.held,
+    {
+      ...who,
+      action: "restore",
+      baseRevision: basis.revision.revision,
+      review: { change, release: trial.held.preview.release },
+      result: { waiting: trial.waiting, restricted: trial.held.preview.restricts },
+    },
+    undefined,
+    trial.owners,
+    trial.recheck,
+  );
   return { digest: target.digest, sequence: target.manifest.sequence };
 }

@@ -8,9 +8,11 @@ import * as origin from "../releases/origin.js";
 import {
   INSTANCE,
   IRVE,
+  MINETUR,
   type TestInstance,
   testInstance,
   testRelease,
+  tryingRunner,
   WHO,
 } from "./helpers/instance.js";
 import { ACCOUNT, keyedFiles } from "./helpers/keyed.js";
@@ -87,6 +89,82 @@ it.each([true, false])("binds the whole apply even by preview alone (named %s)",
   ])
     await conflict(post("apply", { ...body, ...altered }));
 });
+
+it("binds an unnamed apply alongside its decision, even if the response is lost", async () => {
+  const change = { feeds: { [IRVE]: {} } };
+  const { revision, digest } = await t.operations.preview(change);
+  await t.sql`CREATE FUNCTION conditions.require_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NOT EXISTS (SELECT FROM conditions.instance_request WHERE name = NEW.preview)
+        THEN RAISE EXCEPTION 'missing apply proof'; END IF;
+      RETURN NEW;
+    END $$`;
+  await t.sql`CREATE CONSTRAINT TRIGGER require_binding AFTER INSERT ON conditions.instance_decision
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION conditions.require_binding()`;
+  const body = { change, expected: { revision, digest } };
+  const first = await post("apply", body);
+  expect(first.json().outcome).toBe("committed");
+  await restart();
+  expect((await post("apply", body)).json()).toEqual(first.json());
+});
+
+it.each(["success", "failure", "interrupt"])(
+  "distinguishes a pending restriction across listeners (%s)",
+  async (end) => {
+    await t.approve(MINETUR);
+    const change = { feeds: { [MINETUR]: null, [IRVE]: {} } };
+    const { revision, digest } = await t.operations.preview(change);
+    const body = { ...who, request, change, expected: { revision, digest } };
+    let started!: () => void;
+    let finish!: () => void;
+    const ready = new Promise<void>((done) => {
+      started = done;
+    });
+    const gate = new Promise<void>((done) => {
+      finish = done;
+    });
+    t.ctx.importers = tryingRunner(new Map(), async () => {
+      started();
+      await gate;
+      if (end === "failure") throw new Error("broken trial");
+    });
+    const first = post("apply", body);
+    const other = listener();
+    try {
+      await ready;
+      const find = (key: string) =>
+        other.inject({ method: "GET", headers, url: `/admin/v1/attempts/${key}` });
+      for (const key of [request, digest]) {
+        expect((await find(key)).json()).toMatchObject({
+          state: "running",
+          decision: { outcome: "restricted" },
+        });
+      }
+      await conflict(
+        other.inject({ method: "POST", headers, url: "/admin/v1/apply", payload: body }),
+      );
+      if (end === "interrupt") await t.operations.interrupt({ digest, revision }, WHO);
+      finish();
+      const reply = await first;
+      const outcome = end === "success" ? "committed" : "restricted";
+      if (end !== "interrupt") expect(reply.json().outcome).toBe(outcome);
+      expect((await find(request)).json()).toMatchObject({
+        state: "decided",
+        decision: { outcome },
+      });
+      expect((await post("apply", body)).json().outcome).toBe(outcome);
+      expect(
+        await t.sql`SELECT 1 FROM conditions.instance_decision WHERE request = ${request}`,
+      ).toHaveLength(1);
+      expect((await t.operations.feed(IRVE))?.selected).toBe(end === "success");
+    } finally {
+      finish();
+      await first;
+      await other.close();
+    }
+  },
+  60_000,
+);
 
 it("cannot start the same check in a second listener or after an unconfirmed outcome", async () => {
   let stop!: () => void;
@@ -176,4 +254,18 @@ it("binds credential inputs and account without retaining the submitted values",
   for (const table of ["instance_request", "instance_decision"]) {
     expect(dumpHolds(await dumpTable(t.sql, table), password)).toBe(false);
   }
+});
+
+it("replays the original resume receipt without lifting a second pause", async () => {
+  await t.approve(IRVE);
+  await t.operations.pause([IRVE], WHO);
+  const version = (await t.operations.feed(IRVE))!.version;
+  const body = { feeds: [{ id: IRVE, version }], request };
+  const first = await post("resume", body);
+  expect(first.json().outcome).toBe("committed");
+  await t.operations.pause([IRVE], { ...WHO, reason: "another pause" });
+  await restart();
+  expect((await post("resume", body)).json()).toEqual(first.json());
+  expect((await post("resume", { feeds: body.feeds })).statusCode).toBe(409);
+  expect((await t.operations.feed(IRVE))!.state).toBe("paused");
 });
