@@ -77,6 +77,7 @@ export async function sourceDescendants(sql: Sql, ids: readonly string[]): Promi
 export async function applySourcePolicies(
   tx: postgres.TransactionSql,
   transitions: ReadonlyMap<string, PolicyTransition>,
+  withdrawnExtras: readonly string[] = [],
 ): Promise<void> {
   if (transitions.size === 0) return;
   const rows = [...transitions]
@@ -111,12 +112,15 @@ export async function applySourcePolicies(
       ? [{ id, target: "derived" }]
       : [];
   });
+  // Earlier builds must lose these fields even if sharing resumes before cleanup.
+  for (const id of withdrawnExtras) withdrawals.push({ id, target: "extras" });
   if (withdrawals.length > 0) {
     await tx`
       INSERT INTO conditions.archive_withdrawal (namespace, target)
       SELECT id, target FROM jsonb_to_recordset(${tx.json(withdrawals)}) AS w(id text, target text)`;
   }
   if (
+    withdrawnExtras.length > 0 ||
     before.some(({ id, withheld }) => !withheld.includes("copy") && transitions.get(id)?.tightened)
   ) {
     await tx`DELETE FROM conditions.archive_file`;

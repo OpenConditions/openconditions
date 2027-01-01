@@ -165,6 +165,7 @@ function fateOf({ erasures, sources, derived, history }: Withdrawn) {
   let older: Erasures | undefined;
   const all = new Set<string>();
   const products = new Set<string>();
+  const extras = new Set<string>();
   return (
     { sourceId, origin, record: json }: ArchiveRow,
     generation: string | undefined,
@@ -176,20 +177,27 @@ function fateOf({ erasures, sources, derived, history }: Withdrawn) {
       const cutoff = history.findIndex((entry) => entry.marker === generation);
       all.clear();
       products.clear();
+      extras.clear();
       const records = [];
       for (const entry of history.slice(cutoff + 1)) {
         if (entry.target === "source") all.add(entry.namespace);
         else if (entry.target === "derived") products.add(entry.namespace);
+        else if (entry.target === "extras") extras.add(entry.namespace);
         else records.push({ namespace: entry.namespace, digest: entry.target, statement: null });
       }
       older = new Erasures(records);
     }
     if (sources.has(sourceId) || all.has(sourceId)) return "drop";
     if (origin === "derived" && (derived.has(sourceId) || products.has(sourceId))) return "drop";
-    if (!erasures.mayConcern(json) && !older.mayConcern(json)) return "keep";
+    const stripExtras = extras.has(sourceId);
+    if (!stripExtras && !erasures.mayConcern(json) && !older.mayConcern(json)) return "keep";
     const record = JSON.parse(json) as ArchivableRecord;
     if (erasures.concern(record) || older.concern(record)) return "drop";
     const bare = older.withoutRelations(erasures.withoutRelations(record));
+    if (stripExtras && bare.extras !== undefined) {
+      const { extras: _extras, ...rest } = bare;
+      return { ...rest, contentHash: contentHash(rest) };
+    }
     return bare === record ? "keep" : { ...bare, contentHash: contentHash(bare) };
   };
 }

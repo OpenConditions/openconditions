@@ -238,7 +238,11 @@ export async function commitPrepared(
     if (replaced) await retireChangedJobs(tx, basis.installed, target);
     const approvals = movedApprovals(stored, next);
     const policies = movedPolicies(stored, next);
-    await syncSourcesIn(tx, catalogueSources(selection.catalog), next.policies);
+    const { withdrewExtras } = await syncSourcesIn(
+      tx,
+      catalogueSources(selection.catalog),
+      next.policies,
+    );
     await writeApprovals(tx, approvals);
     const previous = new Map(prepared.before?.catalog.feeds.map((feed) => [feed.id, feed.outputs]));
     let removing = false;
@@ -256,6 +260,7 @@ export async function commitPrepared(
     });
     const settled =
       !replaced &&
+      !withdrewExtras &&
       approvals.length + policies.length === 0 &&
       configurationDifferences(before, configuration).length === 0;
     if (settled && !resuming) {
@@ -267,7 +272,7 @@ export async function commitPrepared(
     const advanced = await advanceInstanceRevision(tx, {
       expected: revision.revision,
       // An archive started before removal cannot become a new export afterwards.
-      restricts: removing || policies.some(([, step]) => step.tightened),
+      restricts: removing || withdrewExtras || policies.some(([, step]) => step.tightened),
     });
     const decision = await recordDecision(
       tx,

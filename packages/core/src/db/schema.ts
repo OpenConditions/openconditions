@@ -946,7 +946,7 @@ export const archiveWithdrawal = conditionsSchema.table("archive_withdrawal", {
   generation: bigint("generation", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
   marker: uuid("marker").notNull().defaultRandom(),
   namespace: text("namespace").notNull(),
-  /** A record digest, `source` for all its records or `derived` for its derived records. */
+  /** A record digest, `source` for all its records, `derived` for derived records or `extras` for extra fields only. */
   target: text("target").notNull(),
 });
 

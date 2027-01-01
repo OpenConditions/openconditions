@@ -9,6 +9,7 @@ import {
   transitionPolicy,
 } from "@openconditions/ingest-framework";
 import type postgres from "postgres";
+import { advanceInstanceRevision, lockInstanceRevision } from "./instance-state.js";
 import { applySourcePolicies, readSourceStandings, sourcesWithMaterial } from "./source-policy.js";
 
 /** The catalogue fields of one loaded source that SQL joins read. */
@@ -105,9 +106,10 @@ export async function syncSources(
   { restore = false }: { restore?: boolean } = {},
 ) {
   await sql.begin(async (tx) => {
+    await lockInstanceRevision(tx);
     const standings = await readSourceStandings(tx);
     const material = await sourcesWithMaterial(tx, [...standings.keys()]);
-    await syncSourcesIn(
+    const { withdrewExtras } = await syncSourcesIn(
       tx,
       sources,
       new Map(
@@ -122,13 +124,15 @@ export async function syncSources(
         ]),
       ),
     );
+    if (withdrewExtras) await advanceInstanceRevision(tx, { restricts: true });
   });
 }
 
 /**
  * {@link syncSources} within the caller's transaction, with what it commits
  * beside the catalogue, under the policies the caller came to: one for every
- * given source.
+ * given source. The caller holds the instance revision and must advance its
+ * restrictive revision if this sync withdraws federated extras.
  */
 export async function syncSourcesIn(
   tx: postgres.TransactionSql,
@@ -176,6 +180,11 @@ export async function syncSourcesIn(
   await tx`DELETE FROM conditions.public_license_policy WHERE NOT (license = ANY(${publicLicenses}::text[]))`;
   await tx`INSERT INTO conditions.public_license_policy(license)
     SELECT unnest(${publicLicenses}::text[]) ON CONFLICT DO NOTHING`;
+  // Read the old flag before replacing it. An extras-only withdrawal leaves
+  // the source's copy permission intact.
+  const withdrawals = await tx<{ id: string }[]>`
+    SELECT id FROM conditions.source
+     WHERE extras_federate AND id = ANY(${rows.filter((r) => !r.extras_federate).map((r) => r.id)}::text[])`;
   if (rows.length > 0) {
     await tx`
       INSERT INTO conditions.source (
@@ -220,5 +229,10 @@ export async function syncSourcesIn(
   await tx`
     UPDATE conditions.source s SET copy_withheld_since = now()
      WHERE copy_withheld_since IS NULL AND ${tx.unsafe(withheldFrom("s", "copy"))}`;
-  await applySourcePolicies(tx, policies);
+  await applySourcePolicies(
+    tx,
+    policies,
+    withdrawals.map(({ id }) => id),
+  );
+  return { withdrewExtras: withdrawals.length > 0 };
 }

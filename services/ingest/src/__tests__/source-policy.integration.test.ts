@@ -9,7 +9,9 @@ import {
   effectiveRights,
   permissionsOf,
 } from "@openconditions/ingest-framework";
+import { contentHash } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
+import { readRecordArchive } from "@openconditions/publishers";
 import {
   readInstanceRevision,
   reconcileFederation,
@@ -28,6 +30,7 @@ import { commitRestrictions } from "../instance/commit.js";
 import { runInstanceCommand } from "../ops/instance.js";
 import { runRawCommand } from "../ops/raw.js";
 import { buildDailyArchive, pruneWithdrawnArchives } from "../pipeline/archive-build.js";
+import { sha256Of } from "../pipeline/archive-files.js";
 import { createRawArchive } from "../raw/archive.js";
 import { purgeForbiddenRaw } from "../raw/purge.js";
 import { decider, type Selected } from "./helpers/decisions.js";
@@ -518,10 +521,89 @@ describe("raw files that may be kept no longer", () => {
 describe("an archive built around a restriction", () => {
   const files = async (dir: string) => (await readdir(dir)).filter((f) => f.endsWith(".parquet"));
 
+  it("withdraws only the affected extras from earlier nights, even after a lift or during a build", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oc-archive-extras-"));
+    const configure = (enabled: boolean) =>
+      start(
+        { [FEED]: {}, [OTHER]: {} },
+        {
+          ...catalog,
+          feeds: catalog.feeds.map((feed) =>
+            feed.id === FEED || feed.id === OTHER
+              ? { ...feed, extrasAllow: ["note"], extrasFederate: enabled || feed.id === OTHER }
+              : feed,
+          ),
+        },
+      );
+    const night = (day: number, progress?: () => Promise<void>) =>
+      buildDailyArchive(sql, {
+        outputDir: dir,
+        now: () => new Date(Date.UTC(2026, 11, day)),
+        progress,
+      });
+    const latest = "archive-situation.parquet";
+    const earlier = "archive-situation-2026-12-28.parquet";
+    const read = async (file: string) => {
+      const records: Record<string, unknown> = {};
+      for await (const page of readRecordArchive(join(dir, file))) {
+        for (const record of page) {
+          expect(record["contentHash"]).toBe(contentHash(record));
+          const { sourceId } = record["provenance"] as { sourceId: string };
+          records[sourceId] = record["extras"] ?? null;
+        }
+      }
+      return records;
+    };
+    const full = { [FEED]: { note: FEED }, [OTHER]: { note: OTHER } };
+    const reduced = { ...full, [FEED]: null };
+    try {
+      await configure(true);
+      for (const id of [FEED, OTHER]) {
+        await writeSituations(sql, id, [situationDraft("S1", { extras: { note: id } }, id)]);
+      }
+      expect(await night(28)).not.toBeNull();
+      expect(await read(latest)).toEqual(full);
+      const before = await readInstanceRevision(sql);
+      await configure(false);
+      const after = await readInstanceRevision(sql);
+      expect(after.restrictedRevision).toBeGreaterThan(before.revision);
+      expect(await sql`SELECT 1 FROM conditions.archive_file`).toHaveLength(0);
+      // Re-enable before cleanup. A later build can use the local data, the dated copy cannot.
+      await configure(true);
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(1);
+      expect(await read(earlier)).toEqual(reduced);
+      expect(await read(latest)).toEqual(reduced);
+      expect(
+        await sql`SELECT file_name, sha256 FROM conditions.archive_file WHERE record_class = 'situation'`,
+      ).toEqual([{ file_name: earlier, sha256: await sha256Of(join(dir, earlier)) }]);
+      expect(await night(29)).not.toBeNull();
+      expect(await read(latest)).toEqual(full);
+      expect(await read(earlier)).toEqual(reduced);
+
+      // A withdrawal after the build read its policy must invalidate that attempt.
+      let changed = false;
+      expect(
+        await night(30, async () => {
+          if (changed) return;
+          changed = true;
+          await configure(false);
+        }),
+      ).not.toBeNull();
+      expect(changed).toBe(true);
+      for (const file of (await files(dir)).filter((name) =>
+        name.startsWith("archive-situation"),
+      )) {
+        expect(await read(file), file).toEqual(reduced);
+      }
+      expect(await pruneWithdrawnArchives(sql, dir)).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("applies a lifted source restriction to prior files only", async () => {
     await published();
     const dir = await mkdtemp(join(tmpdir(), "oc-archive-"));
-    const { readRecordArchive } = await import("@openconditions/publishers");
     const sources = async (night: string) => {
       const result: string[] = [];
       for await (const page of readRecordArchive(join(dir, `archive-situation-${night}.parquet`))) {
@@ -572,7 +654,6 @@ describe("an archive built around a restriction", () => {
     expect(denied).toBe(true);
     expect(await archived()).toBe(4);
     expect(await files(dir)).toHaveLength(12);
-    const { readRecordArchive } = await import("@openconditions/publishers");
     for (const name of (await files(dir)).filter((f) => f.startsWith("archive-situation"))) {
       const sources = [];
       for await (const page of readRecordArchive(join(dir, name))) {
