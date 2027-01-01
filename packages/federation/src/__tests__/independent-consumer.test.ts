@@ -340,16 +340,136 @@ it("discards a walk even when only the last page withheld a record", () => {
   expect(restart["next"]).toBeUndefined();
 });
 
+function reset(subscriber: Subscriber, highWaterMark = "9007199254740992.9") {
+  return {
+    epoch: subscriber.history!.epoch,
+    highWaterMark,
+    orderedItems: [],
+    gap: { reason: "restricted", reset: true, scope: "a".repeat(64), classes: ["situation"] },
+  };
+}
+
+it("waits for the overlap after an exit overtakes a replacement page", () => {
+  const index = vector.steps.findIndex((s) => /first page of the situations/.test(s.name));
+  const subscriber = follow(index);
+  const { at, answer: first } = vector.steps[index]!;
+  const source = first!["source"];
+  subscriber.beginHandover(source);
+  const request = subscriber.page(source);
+  const item = first!["intervals"][0].items[0];
+  const exit = {
+    operation: "exit",
+    sourceId: source,
+    sourceEpoch: first!["epoch"],
+    position: item.at,
+    version: 99,
+    recordClass: "situation",
+    recordId: item.record.id,
+  };
+  subscriber.pushed({ orderedItems: [exit] }, at);
+  subscriber.take(request, first!, at);
+  const last = vector.steps[index + 1]!.answer!;
+  subscriber.take(subscriber.page(source), last, at);
+  expect(subscriber.holds(at)).toEqual([]);
+  expect(subscriber.check()["checks"][0].base).toBeUndefined();
+  const overlap = subscriber.page(source);
+  expect(overlap["base"]).toBe(last["done"].base);
+  const update = convergence.steps[0]!.beforeAnswer!.orderedItems[0]!;
+  subscriber.take(
+    overlap,
+    {
+      ...last,
+      walk: overlap["walk"],
+      page: 1,
+      startVersion: 99,
+      version: 99,
+      baseVersion: 98,
+      intervals: [
+        {
+          class: "situation",
+          after: 0,
+          through: 1006,
+          mode: "changes",
+          items: [{ at: item.at, version: 99, record: update.record }],
+        },
+      ],
+    },
+    at,
+  );
+  expect(subscriber.holds(at)).toHaveLength(5);
+  expect(subscriber.holds(at).find((r) => r.id === item.record.id)?.says).toBe("changes, and did");
+});
+
+function resetAndRepair() {
+  const index = vector.steps.findIndex((s) => /first page of the situations/.test(s.name));
+  const subscriber = follow(index + 2);
+  const { at } = vector.steps[index]!;
+  const page = reset(subscriber);
+  subscriber.pushed(page, at);
+  expect(subscriber.holds(at)).toEqual([]);
+  for (const step of vector.steps.slice(index, index + 2)) {
+    const current = subscriber.page(step.answer!["source"]);
+    subscriber.take(current, { ...step.answer, walk: current["walk"] }, at);
+  }
+  expect(subscriber.holds(at)).toHaveLength(5);
+  return { subscriber, page, at };
+}
+
+it("applies a reset once per verified history and channel but always processes erasures", () => {
+  const { subscriber, page, at } = resetAndRepair();
+  subscriber.pushed(page, at);
+  subscriber.pushed(reset(subscriber, "9007199254740991.99"), at);
+  subscriber.pushed(
+    { ...page, epoch: crypto.randomUUID(), highWaterMark: "9007199254740993.0" },
+    at,
+  );
+  expect(subscriber.holds(at)).toHaveLength(5);
+  const erase = convergence.steps[2]!.pushed!.orderedItems;
+  subscriber.pushed({ ...page, orderedItems: erase }, at);
+  expect(subscriber.holds(at)).toHaveLength(4);
+  expect(subscriber.holds(at).some((r) => r.id.endsWith(":erased"))).toBe(false);
+  subscriber.pushed(reset(subscriber, "9007199254740992.10"), at);
+  expect(subscriber.holds(at)).toEqual([]);
+});
+
+it.each([
+  ["priority", { priorityRestricted: true }],
+  ["scope", { scope: "b".repeat(64) }],
+  ["classes", { classes: ["situation", "feature"] }],
+  ["next transaction", { highWaterMark: "9007199254740993.0" }],
+] as const)("keeps reset cursors distinct by %s", (_channel, change) => {
+  const { subscriber, page, at } = resetAndRepair();
+  const next =
+    "scope" in change || "classes" in change
+      ? { ...page, gap: { ...page.gap, ...change } }
+      : { ...page, ...change };
+  subscriber.pushed(next, at);
+  expect(subscriber.holds(at)).toEqual([]);
+});
+
+it("rejects an incomplete reset before applying even a valid entry", () => {
+  const { subscriber, page, at } = resetAndRepair();
+  const erase = convergence.steps[2]!.pushed!.orderedItems;
+  const before = subscriber.holds(at);
+  for (const invalid of [
+    { gap: { reset: true, reason: "restricted" } },
+    { highWaterMark: "09.1" },
+    { epoch: "unknown" },
+  ]) {
+    expect(() => subscriber.pushed({ ...page, orderedItems: erase, ...invalid }, at)).toThrow(
+      ProtocolError,
+    );
+    expect(subscriber.holds(at)).toEqual(before);
+  }
+});
+
 it("keeps the readings and sites when a situations-only subscription resets", () => {
   const index = vector.steps.findIndex((s) => /reads what changed, and learns/.test(s.name));
   const subscriber = follow(index);
   const { at } = vector.steps[index]!;
   const before = subscriber.holds(at).filter((r) => r.source === "nl-ndw-flow");
   expect(before).toHaveLength(3);
-  subscriber.pushed(
-    { orderedItems: [], gap: { reason: "restricted", reset: true, classes: ["situation"] } },
-    at,
-  );
+  subscriber.pushed(reset(subscriber), at);
   expect(subscriber.holds(at)).toEqual(before);
   expect(subscriber.happenings(at)).toEqual([]);
   expect(subscriber.happenings()).toHaveLength(7);
@@ -483,7 +603,13 @@ it("takes an equal-version body under its grant after an exit, then resets on a 
   subscriber.take(asked, page, at);
   expect(has()).toBe(true);
   const events = subscriber.happenings();
-  subscriber.pushed({ orderedItems: [], gap: { reason: "unproven", reset: true } }, at);
+  subscriber.pushed(
+    {
+      ...reset(subscriber),
+      gap: { reason: "unproven", reset: true, scope: "b".repeat(64) },
+    },
+    at,
+  );
   expect(subscriber.holds(at)).toEqual([]);
   expect(subscriber.happenings()).toEqual(events);
 });

@@ -16,6 +16,7 @@ interface At {
 const PROTOCOL = "0.4";
 const WEEK_MS = 7 * 86_400_000;
 const CLASSES = ["feature", "situation", "observation", "offer"];
+const JOURNAL = ["feature", "situation", "offer"];
 const USES = ["display", "alerts", "routing"];
 /** The reasons after which nothing received under a grant is kept. */
 const DELETES = ["withdrawn", "unknown"];
@@ -78,7 +79,8 @@ interface Grant {
   ended: Map<string, number>;
   /** Instants in ms; null when the source is never polled, undefined before any was heard. */
   evidence?: Limits | null;
-  pushed?: number;
+  /** Highest version seen on a page or push, even if a walk finished behind it. */
+  received?: number;
   events: { at: At; place: string; operation: string; id: string; record?: Json }[];
   gaps: Json[];
   eventsTo?: At;
@@ -137,6 +139,33 @@ function bodyOf(record: Json) {
   return JSON.stringify(sorted({ ...record, freshness }));
 }
 
+function resetOf(page: Json) {
+  const gap = page["gap"];
+  if (gap === undefined) return;
+  const classes = gap?.classes === undefined ? JOURNAL : gap.classes;
+  const priority = page["priorityRestricted"];
+  const cursor = page["highWaterMark"];
+  if (
+    gap?.reset !== true ||
+    !["restricted", "oversize", "unproven"].includes(gap.reason) ||
+    !/^[0-9a-f]{64}$/.test(gap.scope) ||
+    !Array.isArray(classes) ||
+    !classes.length ||
+    !classes.every((cls) => JOURNAL.includes(cls)) ||
+    (priority !== undefined && typeof priority !== "boolean") ||
+    !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(page["epoch"]) ||
+    typeof cursor !== "string" ||
+    !/^[1-9]\d{0,19}\.(0|[1-9]\d{0,15})$/.test(cursor)
+  )
+    throw new ProtocolError("invalid webhook reset");
+  const [transaction, sequence] = cursor.split(".");
+  const tx = BigInt(transaction!);
+  const seq = Number(sequence);
+  must(tx < 2n ** 64n && Number.isSafeInteger(seq), "invalid reset cursor");
+  const channel = JSON.stringify([gap.scope, !!priority, [...new Set(classes)].sort()]);
+  return { channel, classes, tx, seq };
+}
+
 export class Subscriber {
   readonly grants = new Map<string, Grant>();
   history: { epoch: string; startedAt: string } | undefined;
@@ -146,6 +175,8 @@ export class Subscriber {
   readonly #erasedPlaces = new Set<string>();
   /** Local request metadata. A page sent before an erasure cannot land even after repair. */
   readonly #issued = new WeakMap<Json, { baseline: number; controls: number }>();
+  readonly #resets = new Map<string, { tx: bigint; seq: number }>();
+  readonly #switching = new Map<string, string[]>();
 
   constructor(
     readonly self: string,
@@ -177,8 +208,30 @@ export class Subscriber {
 
   #complete(g: Grant): boolean {
     return (
-      g.missing.length === 0 && g.walk === undefined && (g.pushed ?? 0) <= (g.baseVersion ?? 0)
+      g.missing.length === 0 && g.walk === undefined && (g.received ?? 0) <= (g.baseVersion ?? 0)
     );
+  }
+
+  /** During an explicit switch, none of the new origin is visible until all selections agree. */
+  beginHandover(source: string, selections = this.selections): void {
+    this.#switching.set(
+      source,
+      selections.filter((s) => s["source"] === source).map(selectionName),
+    );
+  }
+
+  #settle(source: string, now: string) {
+    const required = this.#switching.get(source);
+    if (
+      required?.length &&
+      required.every((name) => {
+        const g = this.grants.get(name);
+        return (
+          g?.state === "current" && g.controls === "clear" && g.until > ms(now) && this.#complete(g)
+        );
+      })
+    )
+      this.#switching.delete(source);
   }
 
   check(): Json {
@@ -322,6 +375,7 @@ export class Subscriber {
       must(ms(history.startedAt) > ms(known.startedAt), "an installation that was replaced");
       // Nobody can tell any more what was erased of it, so nothing of it stays.
       for (const g of this.grants.values()) this.#discard(g, "epoch");
+      this.#resets.clear();
     }
     this.history = { epoch: history.epoch, startedAt: history.startedAt };
   }
@@ -355,10 +409,11 @@ export class Subscriber {
     delete g.base;
     delete g.walk;
     delete g.evidence;
-    delete g.pushed;
+    delete g.received;
   }
 
   #granted(selections: Json[], answer: Json, now: string): void {
+    for (const source of this.#switching.keys()) this.beginHandover(source, selections);
     const wanted = new Set<string>();
     for (const [i, selection] of selections.entries()) {
       const result = answer["results"][i];
@@ -615,7 +670,9 @@ export class Subscriber {
     g.state = "current";
     g.base = done.base;
     g.baseVersion = startVersion;
+    g.received = Math.max(version, g.received ?? 0);
     for (const [place, since] of g.ended) if (since <= startVersion) g.ended.delete(place);
+    this.#settle(g.selection["source"], now);
   }
 
   #store(g: Grant, cls: string, item: Json): void {
@@ -804,6 +861,7 @@ export class Subscriber {
 
   /** What a push brings: early word, under a grant held, of nothing that has ended. */
   pushed(page: Json, now: string): void {
+    const reset = resetOf(page);
     for (const entry of page["orderedItems"] as Json[]) {
       for (const g of this.grants.values()) {
         const { recordClass: cls, position, version, operation, recordId, record } = entry as any;
@@ -823,7 +881,7 @@ export class Subscriber {
         const held = g.records.get(place);
         if (operation === "exit" || operation === "delete" || !this.#covers(g, record)) {
           const through = operation === "exit" ? version - 1 : version;
-          if (operation === "exit") g.pushed = Math.max(version, g.pushed ?? 0);
+          if (operation === "exit") g.received = Math.max(version, g.received ?? 0);
           g.ended.set(place, Math.max(through, g.ended.get(place) ?? 0));
           if (held && held.version <= through) g.records.delete(place);
         } else {
@@ -831,16 +889,21 @@ export class Subscriber {
           must(record.id === recordId, "another record than it names");
           this.#store(g, cls, { at: position, version, record });
           if (g.records.get(place)?.version === version)
-            g.pushed = Math.max(version, g.pushed ?? 0);
+            g.received = Math.max(version, g.received ?? 0);
         }
       }
     }
-    if (page["gap"]?.reset === true) {
-      const classes: string[] = page["gap"].classes ?? ["situation", "feature", "offer"];
-      for (const g of this.grants.values()) {
-        if (g.state !== "ended" && classes.some((cls) => g.selection["coverage"][cls]))
-          this.#void(g);
-      }
+    if (!reset || page["epoch"] !== this.history?.epoch) return;
+    const previous = this.#resets.get(reset.channel);
+    if (
+      previous &&
+      (previous.tx > reset.tx || (previous.tx === reset.tx && previous.seq >= reset.seq))
+    )
+      return;
+    this.#resets.set(reset.channel, reset);
+    for (const g of this.grants.values()) {
+      if (g.state !== "ended" && reset.classes.some((cls) => g.selection["coverage"][cls]))
+        this.#void(g);
     }
   }
 
@@ -860,10 +923,19 @@ export class Subscriber {
 
   // What to show.
 
+  #visible(g: Grant, now: string, use: string) {
+    return (
+      g.state === "current" &&
+      !this.#switching.has(g.selection["source"]) &&
+      g.uses.includes(use) &&
+      g.until > ms(now)
+    );
+  }
+
   holds(now: string, use = "display"): Shown[] {
     const shown = new Map<string, Shown>();
     for (const g of this.grants.values()) {
-      if (g.state !== "current" || !g.uses.includes(use)) continue;
+      if (!this.#visible(g, now, use)) continue;
       for (const [place, { record, deadline }] of g.records) {
         const cls = place.split(" ")[0] as string;
         const carried =
@@ -892,12 +964,7 @@ export class Subscriber {
 
   #history(now: string | undefined, use: string) {
     return [...this.grants.values()].filter(
-      (g) =>
-        now === undefined ||
-        (g.controls === "clear" &&
-          g.state === "current" &&
-          g.until > ms(now) &&
-          g.uses.includes(use)),
+      (g) => now === undefined || (g.controls === "clear" && this.#visible(g, now, use)),
     );
   }
 
