@@ -584,7 +584,8 @@ BEGIN
       "conditions"."observation_rollup_progress", "conditions"."source_status",
       "conditions"."source_poll_attempt", "conditions"."event_publication",
       "conditions"."secrets_key_check", "conditions"."instance_identity",
-      "conditions"."instance_recovery" TO openconditions_contributions;
+      "conditions"."instance_recovery", "conditions"."federation_tombstone"
+      TO openconditions_contributions;
     GRANT INSERT ON "conditions"."situation_revision" TO openconditions_contributions;
     GRANT SELECT, INSERT ON "conditions"."issuer_key", "conditions"."spent_token",
       "conditions"."report_evidence", "conditions"."sub_claim", "conditions"."contributor_receipt",
@@ -626,7 +627,9 @@ BEGIN
       TO openconditions_federation;
     -- What this instance publishes it only reads. The operator's erasure of a
     -- record of its own is what it writes: the record's end, and the canonical
-    -- view and fused rows without it, crowd readings re-keyed with them.
+    -- view and fused rows without it, crowd readings re-keyed with them. With
+    -- it goes what was worked out of it, and the revision moves on, so that
+    -- ingest frees the files: kept archives and raw payloads are its to write.
     GRANT SELECT, UPDATE ON conditions.situation, conditions.feature, conditions.offer
       TO openconditions_federation;
     GRANT SELECT, INSERT, UPDATE ON conditions.source_publication, conditions.binding_queue
@@ -642,6 +645,18 @@ BEGIN
       TO openconditions_federation;
     GRANT SELECT (key_id, reputation_alpha, reputation_beta, corroborated_count),
       UPDATE (reputation_alpha, reputation_beta, corroborated_count) ON conditions.reporter
+      TO openconditions_federation;
+    GRANT SELECT, UPDATE, DELETE ON conditions.derivation_gate TO openconditions_federation;
+    GRANT SELECT, DELETE ON conditions.observation_rollup_hourly,
+      conditions.observation_rollup_daily, conditions.observation_revision,
+      conditions.record_binding, conditions.record_segment, conditions.sensor_segment,
+      conditions.sensor_match_failure, conditions.sensor_baseline, conditions.segment_observation,
+      conditions.segment_speed, conditions.segment_profile, conditions.travel_time_binding,
+      conditions.travel_time_speed TO openconditions_federation;
+    GRANT DELETE ON conditions.archive_file, conditions.federation_tombstone,
+      conditions.binding_queue TO openconditions_federation;
+    GRANT SELECT, INSERT (id, revision, restricted_revision),
+      UPDATE (revision, restricted_revision, updated_at) ON conditions.instance_state
       TO openconditions_federation;
   END IF;
 END;

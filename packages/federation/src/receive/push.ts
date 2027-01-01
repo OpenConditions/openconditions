@@ -129,7 +129,7 @@ async function landEntry(
       await dropOrphans(tx, new Map([[cls, [item.ref]]]));
       return "landed";
     }
-    if ((await erasedAmong(tx, held.origin, [entry.recordId], now)).size > 0) return "unused";
+    if ((await erasedAmong(tx, held.origin, [admitted.item], now)).size > 0) return "unused";
     const stored = await storeItems(tx, cls, from, [admitted.item]);
     await joinMembers(tx, held, cls, [admitted.item], stored.refs);
     await tx`UPDATE conditions.peer_grant SET ahead = true WHERE ref = ${held.ref} AND NOT ahead`;

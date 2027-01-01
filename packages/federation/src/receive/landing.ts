@@ -1,4 +1,4 @@
-import { erasureKeptUntil } from "@openconditions/core/server";
+import { erasureKeptUntil, standingErasures } from "@openconditions/core/server";
 import type { RecordClass } from "@openconditions/model";
 import { sha256Hex } from "@openconditions/model";
 import type postgres from "postgres";
@@ -140,11 +140,31 @@ function namedIn(
 }
 
 /**
- * The ids among `ids` erased by this instance or by the peer they come from.
- * Asked under {@link lockReceived} only: what was looked up before the lock
+ * The ids among `sent` erased by this instance or by the peer they come from,
+ * and those of records about one this instance's operator erased, or that say the
+ * same. Asked under {@link lockReceived} only: what was looked up before the lock
  * may be erased by the time it is held.
  */
 export async function erasedAmong(
+  tx: Tx,
+  origin: string,
+  sent: readonly { id: string; record?: Record<string, unknown> | undefined }[],
+  now: string,
+): Promise<Set<string>> {
+  const erased = await erasedById(
+    tx,
+    origin,
+    sent.map(({ id }) => id),
+    now,
+  );
+  const standing = await standingErasures(tx);
+  for (const { id, record } of standing.none ? [] : sent) {
+    if (record !== undefined && standing.cover(record)) erased.add(id);
+  }
+  return erased;
+}
+
+async function erasedById(
   tx: Tx,
   origin: string,
   ids: readonly string[],
@@ -270,7 +290,7 @@ export async function landCurrentPage(
     const erased = await erasedAmong(
       tx,
       held.origin,
-      [...intervals, ...named].flatMap(({ items }) => items.map((item) => item.id)),
+      [...intervals, ...named].flatMap(({ items }) => items),
       receivedAt,
     );
     const missing: Record<string, number[]> = structuredClone(held.missing);
@@ -653,7 +673,10 @@ export async function landEventsPage(
     const erased = await erasedAmong(
       tx,
       held.origin,
-      taken.map((event) => event.id),
+      taken.map(({ id, record }) => ({
+        id,
+        record: record as Record<string, unknown> | undefined,
+      })),
       receivedAt,
     );
     const kept = taken.filter((event) => !erased.has(event.id));

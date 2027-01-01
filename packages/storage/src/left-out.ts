@@ -1,6 +1,7 @@
 import type { Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { updateCanonicalView } from "./canonical-view.js";
+import { removeDerived, stopDerivations } from "./derivations.js";
 import { deleteSeriesHistory } from "./observation-partitions.js";
 import { openSourcePublication, type SourcePublication } from "./publication.js";
 import { removeRows } from "./published-rows.js";
@@ -137,18 +138,15 @@ export async function removeLeftOut(
     });
   }
   if (left.history) {
-    await inBatches(async ({ tx }, after) => {
+    await inBatches(async (publication, after) => {
+      const tx = await stopDerivations(publication.tx);
       const rows = await tx<{ id: string }[]>`
         SELECT series_id::text AS id FROM conditions.observation_latest
          WHERE source_id = ${sourceId} AND series_id > ${after === "" ? "0" : after}::bigint
          ORDER BY series_id LIMIT ${BATCH}`;
       const ids = rows.map(({ id }) => id);
-      const samples = await deleteSeriesHistory(tx, ids);
-      const hourly = await tx`
-        DELETE FROM conditions.observation_rollup_hourly WHERE series_id = ANY(${ids}::bigint[])`;
-      const daily = await tx`
-        DELETE FROM conditions.observation_rollup_daily WHERE series_id = ANY(${ids}::bigint[])`;
-      if (samples + hourly.count + daily.count > 0) removed.histories += ids.length;
+      await removeDerived(tx, ids, { readings: false });
+      if ((await deleteSeriesHistory(tx, ids)) > 0) removed.histories += ids.length;
       return ids;
     });
   }
@@ -162,7 +160,7 @@ async function removeReadings(
   left: LeftOutRecords,
   { registry, instanceId, now }: RemoveLeftOutOptions,
 ): Promise<readonly string[]> {
-  const { tx } = publication;
+  const tx = await stopDerivations(publication.tx);
   const rows = await tx<{ id: string }[]>`
     SELECT series_id::text AS id FROM conditions.observation_latest
      WHERE source_id = ${sourceId} AND access_mode = 'bulk'
@@ -171,6 +169,7 @@ async function removeReadings(
      ORDER BY series_id LIMIT ${BATCH}`;
   const ids = rows.map(({ id }) => id);
   if (ids.length === 0) return ids;
+  await removeDerived(tx, ids, { readings: true });
   await deleteSeriesHistory(tx, ids);
   const gone = await removeRows<{ feature_id: string | null; property: string }>(
     publication,

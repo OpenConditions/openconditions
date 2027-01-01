@@ -1,4 +1,4 @@
-import type { RevisionedClass } from "@openconditions/core/server";
+import type { Erasures, RevisionedClass } from "@openconditions/core/server";
 import {
   type ColumnSpec,
   insertInto,
@@ -55,6 +55,22 @@ function assertOwn(written: { count: number }, rows: number, table: string, sour
   }
 }
 
+/**
+ * Refuses a write of what the operator erased. The writers leave it out before
+ * they come here ({@link Erasures.cover}); one that forgot to stores nothing.
+ */
+async function assertAdmitted(
+  publication: SourcePublication,
+  rows: readonly Rec[],
+  recordOf: (row: Rec) => Rec,
+  table: string,
+): Promise<void> {
+  const erasures = await publication.erasures();
+  if (!erasures.none && rows.some((row) => erasures.concern(recordOf(row)))) {
+    throw new Error(`a ${table} row the operator erased was about to be written`);
+  }
+}
+
 /** Inserts or replaces whole records of one source and class, and never one of another source. */
 export async function upsertRecords(
   publication: SourcePublication,
@@ -64,6 +80,7 @@ export async function upsertRecords(
   rows: readonly Rec[],
 ): Promise<void> {
   if (rows.length === 0) return;
+  await assertAdmitted(publication, rows, (row) => row["record"] as Rec, cls);
   const moved = `${recordSelection(cls)} IS DISTINCT FROM ${recordSelection("excluded")}`;
   const written = await publication.write(sourceId, (version) =>
     insertInto(publication.tx, cls, columns, rows, {
@@ -84,7 +101,20 @@ const TOMBSTONE_COLUMNS: ColumnSpec[] = [
   { name: "tombstoned_at", type: "timestamptz" },
 ];
 
-/** Marks records of one source and class ended; an erased one also loses its place. */
+/** The columns that repeat what a record said, emptied once it is erased. */
+const SAID_IN = ["geom", "country", "subdivision", "expires_at"];
+const SAID_BY: Record<RevisionedClass, readonly string[]> = {
+  situation: ["valid_from", "valid_to", "group_id"],
+  feature: [],
+  offer: ["component_key", "valid_from", "valid_to", "min_price", "max_price"],
+};
+const unsaid = (cls: RevisionedClass) =>
+  [
+    ...[...SAID_IN, ...SAID_BY[cls]].map((column) => `${column} = NULL`),
+    ...(cls === "offer" ? ["subject_id = ''"] : []),
+  ].join(", ");
+
+/** Marks records of one source and class ended; an erased one also loses what its columns said. */
 export async function endRecords(
   publication: SourcePublication,
   sourceId: string,
@@ -97,7 +127,31 @@ export async function endRecords(
     updateIn(publication.tx, cls, { name: "id", type: "text" }, TOMBSTONE_COLUMNS, rows, {
       constants: { publication_version: version, selection_version: version },
       where: `t.source_id = ${literal(sourceId)}`,
-      ...(erased ? { set: "geom = NULL" } : {}),
+      ...(erased ? { set: unsaid(cls) } : {}),
+    }),
+  );
+  assertOwn(written, rows.length, cls, sourceId);
+}
+
+const REWRITTEN_COLUMNS: ColumnSpec[] = [
+  { name: "record", type: "jsonb" },
+  { name: "revision", type: "integer" },
+  { name: "recorded_at", type: "timestamptz" },
+  { name: "content_hash", type: "text" },
+];
+
+/** Replaces what records of one source and class state, where nothing a reader selects by changes. */
+export async function restateRecords(
+  publication: SourcePublication,
+  sourceId: string,
+  cls: RevisionedClass,
+  rows: readonly Rec[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const written = await publication.write(sourceId, (version) =>
+    updateIn(publication.tx, cls, { name: "id", type: "text" }, REWRITTEN_COLUMNS, rows, {
+      constants: { publication_version: version },
+      where: `t.source_id = ${literal(sourceId)}`,
     }),
   );
   assertOwn(written, rows.length, cls, sourceId);
@@ -212,7 +266,7 @@ const SERIES_ID: ColumnSpec = { name: "series_id", type: "bigint" };
  * stored already. `conflict` is the rest of the `DO UPDATE`: further
  * assignments, and what a stored row must be like to be replaced.
  */
-export function upsertSeries<R extends Rec>(
+export async function upsertSeries<R extends Rec>(
   publication: SourcePublication,
   sourceId: string,
   key: readonly string[],
@@ -220,6 +274,8 @@ export function upsertSeries<R extends Rec>(
   rows: readonly Rec[],
   { set = "", where = "", returning }: { set?: string; where?: string; returning: string },
 ): Promise<Written<R>> {
+  const subjectOf = (row: Rec) => ({ subject: { featureId: row["feature_id"] } });
+  await assertAdmitted(publication, rows, subjectOf, "observation_latest");
   return publication.write(sourceId, (version) =>
     insertInto<R>(publication.tx, "observation_latest", columns, rows, {
       constants: stamps(version),

@@ -783,21 +783,25 @@ export const federationJournal = conditionsSchema.table(
 
 /**
  * The erasure fact, keyed by `record_id_hash` and the instance that erased it.
- * When a record is erased (here or by the peer that owns it) the digest of its
- * id is recorded, and no delivery of the record is taken while the fact is
- * live, whatever copy of its history the sender came back from. An erasure
- * that arrives before the record records the fact all the same. A peer's
- * erasure (`peer_instance_id` that peer) refuses only that peer's deliveries,
- * so no peer can block another's records; this instance's own
- * (`peer_instance_id` empty) refuses every peer's. `expires_at` moves on while
- * the fact still keeps something out, and the records sweep deletes the row
- * once it passes. The ROW is the deletion fact, never the erased content.
+ * This instance's own (`peer_instance_id` empty) is a standing decision of its
+ * operator: nothing brings the record back, from wherever, until the operator
+ * lifts it, so its `expires_at` is `infinity`. What may be stored, kept or
+ * published is decided by these rows in one place (`Erasures`).
+ * `statement_hash` tells a situation's same statement under another id, `namespace` is the
+ * source (or, of a crowd report, the instance) the id is of, whose raw files are
+ * then not kept. A peer's erasure (`peer_instance_id` that peer) refuses only that
+ * peer's deliveries, so no peer can block another's records, whatever copy of its
+ * history it came back from. Its `expires_at` moves on while it still keeps
+ * something out, and the records sweep deletes the row once it passes. The ROW
+ * is the deletion fact, never the erased content: only digests of it.
  */
 export const federationTombstone = conditionsSchema.table(
   "federation_tombstone",
   {
     recordIdHash: text("record_id_hash").notNull(),
     peerInstanceId: text("peer_instance_id").notNull().default(""),
+    namespace: text("namespace").notNull(),
+    statementHash: text("statement_hash"),
     reason: text("reason").notNull(),
     tombstonedAt: timestamp("tombstoned_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -806,14 +810,20 @@ export const federationTombstone = conditionsSchema.table(
     primaryKey({ name: "federation_tombstone_pkey", columns: [t.recordIdHash, t.peerInstanceId] }),
     index("federation_tombstone_expires_at_idx").on(t.expiresAt),
     check("federation_tombstone_reason_check", sql.raw(enumCheckSql("reason", TOMBSTONE_REASONS))),
+    check(
+      "federation_tombstone_standing_check",
+      sql`${t.peerInstanceId} <> '' OR ${t.expiresAt} = 'infinity'`,
+    ),
   ],
 );
 
 /**
- * The erasures the kept nightly archive files are already free of, each
- * keyed by the SHA-256 digest of the complete record id, so a night rescans the files
- * only for an erasure it has not applied. Kept in the database, not beside the
- * files, because the archive directory is served as it is.
+ * The withdrawals every kept archive file was verified to be free of, each
+ * keyed by a digest (an erased record's id, a withheld source and when it was
+ * withheld), so a night reads the files again only for one that is not noted.
+ * Noted last, once every name a file is served under was checked. Kept in the
+ * database, not beside the files, because the archive directory is served as it
+ * is.
  */
 export const archiveErasure = conditionsSchema.table("archive_erasure", {
   key: text("key").primaryKey(),

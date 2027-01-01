@@ -9,6 +9,7 @@ exports[`a setup export > names each table it keeps, and none of what was collec
   "bulletin_decision",
   "bulletin_message",
   "contributor_receipt",
+  "derivation_gate",
   "dispatch_reservation",
   "event_publication",
   "feature",

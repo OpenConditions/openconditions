@@ -34,6 +34,8 @@ export interface ObservationCounts {
    * closed: they arrived after its lateness allowance and never reach it.
    */
   pastRollup: number;
+  /** Readings left out because the operator erased what they are about. */
+  erased: number;
   /**
    * Polled series a poll stating all of its source's readings did not state,
    * change-only ones and, from a source restating them, transient ones: ended now.

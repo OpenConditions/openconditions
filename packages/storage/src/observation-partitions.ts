@@ -1,6 +1,7 @@
 import type { PropertyEntry, Registry } from "@openconditions/model";
 import type postgres from "postgres";
 import { isLockTimeout } from "./db-timeouts.js";
+import type { RemovalTx } from "./derivations.js";
 import { rollupFrontiers } from "./observation-latest-lookup.js";
 
 const HOUR_MS = 3_600_000;
@@ -22,16 +23,23 @@ export function retentionDaysOf(entry: Pick<PropertyEntry, "retention">): number
  * whose class changed, or whose property keeps no history any more, may hold
  * readings in several, and those of the keep-everything class would never be
  * dropped. The primary key leads with the series, so each partition is one
- * index probe. Returns the rows deleted.
+ * index probe, and with them their hourly and daily summaries. No derivation
+ * runs beside it: a summary of what it deletes would come after. Returns the
+ * rows deleted.
  */
 export async function deleteSeriesHistory(
-  sql: postgres.Sql | postgres.TransactionSql,
+  tx: RemovalTx,
   seriesIds: readonly string[],
 ): Promise<number> {
   if (seriesIds.length === 0) return 0;
-  const result = await sql`
-    DELETE FROM conditions.observation WHERE series_id = ANY(${seriesIds}::bigint[])`;
-  return result.count;
+  const ids = seriesIds as string[];
+  const samples = await tx`
+    DELETE FROM conditions.observation WHERE series_id = ANY(${ids}::bigint[])`;
+  const hourly = await tx`
+    DELETE FROM conditions.observation_rollup_hourly WHERE series_id = ANY(${ids}::bigint[])`;
+  const daily = await tx`
+    DELETE FROM conditions.observation_rollup_daily WHERE series_id = ANY(${ids}::bigint[])`;
+  return samples.count + hourly.count + daily.count;
 }
 
 /** The readings a class of properties keeps, and how their partitions are cut. */

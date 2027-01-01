@@ -9,6 +9,7 @@ import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase } from "@openconditions/test-database";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { stopDerivations } from "../derivations.js";
 import {
   analyzeClosedObservationPartitions,
   deleteSeriesHistory,
@@ -35,6 +36,9 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.close();
 }, 30_000);
+
+const removeHistory = (sql: postgres.Sql, ids: readonly string[]) =>
+  sql.begin(async (tx) => deleteSeriesHistory(await stopDerivations(tx), ids));
 
 const NOW = new Date("2026-10-01T12:00:00Z");
 
@@ -482,7 +486,7 @@ describe("days cut into hours", () => {
       RETURNING tableoid::regclass::text AS partition`;
     expect(readings).toHaveLength(4 * 48);
     expect(new Set(readings.map((r) => r.partition)).size).toBe(4 * 24);
-    await deleteSeriesHistory(own.sql, ["900001"]);
+    await removeHistory(own.sql, ["900001"]);
   });
 
   it("keep one key over a series' hours, in every partition", async () => {
@@ -498,7 +502,7 @@ describe("days cut into hours", () => {
       VALUES (900002, 1, '2026-10-01T10:59:59Z', now(), now(), 'live', 'mean', 42)`;
     await insert();
     await expect(insert()).rejects.toMatchObject({ code: "23505" });
-    await deleteSeriesHistory(own.sql, ["900002"]);
+    await removeHistory(own.sql, ["900002"]);
   });
 
   it("take what arrives late or early around midnight, and leave out what is too far off", async () => {
@@ -612,11 +616,11 @@ describe("deleting whole series", () => {
              (7101, 0, ${start}, now(), now(), 'live', 'mean', 4),
              (7103, 2, ${start}, now(), now(), 'live', 'mean', 5),
              (7102, 3, ${start}, now(), now(), 'live', 'mean', 6)`;
-    expect(await deleteSeriesHistory(sql, ["7101", "7103"])).toBe(5);
+    expect(await removeHistory(sql, ["7101", "7103"])).toBe(5);
     expect(
       await sql`SELECT series_id::int AS series, retention_days AS days
         FROM conditions.observation WHERE series_id IN (7101, 7102, 7103) ORDER BY 1, 2`,
     ).toEqual([{ series: 7102, days: 3 }]);
-    expect(await deleteSeriesHistory(sql, [])).toBe(0);
+    expect(await removeHistory(sql, [])).toBe(0);
   });
 });

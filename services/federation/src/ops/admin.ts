@@ -6,10 +6,11 @@
  *  - `block <instanceId> [--reason <text>]`, `unblock <instanceId>` and
  *    `blocked`: the block list, a transport control that refuses a peer's
  *    requests from then on and leaves what it delivered as it is;
- *  - `erase <class> <recordId>`: erases a record held here (a GDPR request,
- *    a takedown), tombstoning it `rights_revoked` and journalling the
- *    erasure for the peers, or deletes what peers sent of it and keeps it
- *    out; prints what it did, or `not found`, exiting non-zero;
+ *  - `erase <class> <recordId>`: erases a record (a GDPR request, a takedown),
+ *    what is held of it here and what peers sent of it, journals the erasure for
+ *    the peers it went to and keeps the record out from then on, also where
+ *    nothing was held of it;
+ *  - `lift <recordId>`: ends an erasure, so that the record may come back;
  *  - `origin <sourceId> <instanceId|local> [--alias <sourceId>]...`: chooses
  *    who a source is read from here, under every id it is known by. What was
  *    received of it before is hidden by the same commit; the new origin shows
@@ -22,7 +23,7 @@
  * non-zero. Nothing secret is read or printed.
  */
 import { pathToFileURL } from "node:url";
-import { eraseRecord } from "@openconditions/contributions-api/federation/tombstone";
+import { eraseRecord, liftRecord } from "@openconditions/contributions-api/federation/tombstone";
 import {
   coreLog,
   type RevisionedClass,
@@ -46,6 +47,7 @@ const USAGE = `usage: federation-admin block <instanceId> [--reason <text>]
        federation-admin unblock <instanceId>
        federation-admin blocked
        federation-admin erase <situation|feature|offer> <recordId>
+       federation-admin lift <recordId>
        federation-admin origin <sourceId> <instanceId|local> [--alias <sourceId>]...
        federation-admin received
        federation-admin granted`;
@@ -116,20 +118,25 @@ export async function runAdminCommand(args: readonly string[], deps: AdminDeps):
     const [cls, recordId, ...extra] = rest;
     if (!cls || !recordId || extra.length > 0) return usage();
     if (!(ERASABLE as readonly string[]).includes(cls)) return usage();
-    const outcome = await eraseRecord(
-      deps.sql,
-      deps.registry,
-      { class: cls as RevisionedClass, id: recordId },
-      deps.now(),
-      deps.instanceId,
-    );
-    // Not this instance's own: what peers sent of it is erased just the same.
-    const from =
-      outcome === "not found"
-        ? await eraseReceivedHere(deps.sql, cls as RevisionedClass, recordId, deps.now())
-        : [];
-    deps.out(from.length > 0 ? `erased what was received from ${from.join(", ")}` : outcome);
-    return outcome === "not found" && from.length === 0 ? 1 : 0;
+    const { registry, instanceId } = deps;
+    const now = deps.now();
+    const ref = { class: cls as RevisionedClass, id: recordId };
+    const outcome = await eraseRecord(deps.sql, ref, { registry, instanceId, now });
+    const from = await eraseReceivedHere(deps.sql, ref.class, recordId, now);
+    const own =
+      outcome === "kept out" && from.length === 0
+        ? "nothing is held of it here: kept out from now on"
+        : outcome;
+    deps.out(from.length > 0 ? `erased what was received from ${from.join(", ")}` : own);
+    return 0;
+  }
+
+  if (command === "lift") {
+    const [recordId, ...extra] = rest;
+    if (!recordId || extra.length > 0) return usage();
+    const lifted = await liftRecord(deps.sql, recordId);
+    deps.out(lifted ? "lifted: it may come back" : "no erasure of it stands here");
+    return lifted ? 0 : 1;
   }
 
   if (command === "origin") {

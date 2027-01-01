@@ -209,8 +209,13 @@ const PATHS: Path[] = [
   {
     name: "an operator's erasure",
     changes: ["situation"],
-    before: async () => (id = await seedFeedSituation(sql, `erased-${++n}`)),
-    act: () => eraseRecord(sql, registry, { class: "situation", id }, LATER, INSTANCE),
+    before: async () => {
+      // Each in words of its own: what says the same as an erased report is taken for it.
+      const local = `erased-${++n}`;
+      id = await seedFeedSituation(sql, local, { headline: [{ lang: "de", text: local }] });
+    },
+    act: () =>
+      eraseRecord(sql, { class: "situation", id }, { registry, instanceId: INSTANCE, now: LATER }),
   },
 ];
 
