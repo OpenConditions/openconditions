@@ -21,7 +21,9 @@ An entry can appear here even if your instance never contacts its publisher. If 
 
 ## Approve feeds
 
-A new instance contacts no publisher. You choose each feed by ID after reading what it asks for and under which terms. The approval covers scheduled polls, [on-demand reads](#on-demand-feeds) and nightly requests for that feed. Choosing a feed records your decision. It does not replace a permission or account the provider requires.
+A new instance contacts no publisher. You choose each feed by ID after reading what it asks for and under which terms. When you change an interval, the preview shows when the last accepted readings, offers and records expire. Changing a timer does not extend those deadlines. Compare them with the earliest time the new interval allows a request. A daily station list can expire separately from its live updates. Individual records can expire sooner, and scheduling or publisher limits can delay a poll. If a deadline or request time is unknown, the preview cannot rule out a gap. The health window controls how long a feed reports as fresh.
+
+The approval covers scheduled polls, [on-demand reads](#on-demand-feeds) and nightly requests for that feed. Choosing a feed records your decision. It does not replace a permission or account the provider requires.
 
 The instance keeps its selection in its database. The `instance` command shows a change first and then applies exactly what it showed. Run it next to a started ingest service. Define a shell function for your installation, so that the commands below and the ones it prints work as they are.
 

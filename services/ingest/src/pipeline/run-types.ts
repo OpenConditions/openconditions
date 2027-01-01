@@ -470,6 +470,18 @@ export interface StatesHeard {
   standIn: boolean;
 }
 
+/** Which endpoint answers set each deadline of the accepted source. */
+export function evidenceRoles(src: CatalogFeed) {
+  const specs = slotOf(src).roles;
+  const data = dataRoles(src);
+  const live = liveRoles(src);
+  const offers = data.filter((role) => specs[role]?.offers === true);
+  const records = data.filter(
+    (role) => !live.includes(role) && !offers.includes(role) && specs[role]?.required !== false,
+  );
+  return { readings: live, offers, records };
+}
+
 /**
  * When the parts of a feed last answered, by what they state: its live roles
  * the readings, the roles its offers are read from those, and the roles it
@@ -482,13 +494,7 @@ export function partsAnswered(
   at: string,
 ): PartsAnswered {
   if (roles === undefined) return {};
-  const specs = slotOf(src).roles;
-  const data = dataRoles(src);
-  const live = liveRoles(src);
-  const offers = data.filter((role) => specs[role]?.offers === true);
-  const records = data.filter(
-    (role) => !live.includes(role) && !offers.includes(role) && specs[role]?.required !== false,
-  );
+  const { readings: live, offers, records } = evidenceRoles(src);
   const last = (kind: keyof PartsAnswered, parts: readonly string[]): PartsAnswered => {
     const instants = parts.map((role) => roles.lastFetchedAt[role]);
     if (instants.includes(undefined)) return { [kind]: null };
@@ -510,6 +516,9 @@ export function pollTickSec(cadenceSec: number): number {
 /** How much sooner than another tick one may fire: a timer's own lateness, and nothing an interval could be cut by. */
 const TICK_JITTER_MS = 10_000;
 
+export const tickAllowanceMs = (src: CatalogFeed) =>
+  Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
+
 /**
  * The data roles due this poll. A cron tick fires a little after its slot, now
  * more and now less, so a role counts as due that much early: the roles on the
@@ -528,7 +537,7 @@ export function rolesDue(
   for (const [role, at] of Object.entries(roles.lastFetchedAt)) {
     if (at > now) roles.lastFetchedAt[role] = now;
   }
-  const early = Math.min(pollTickSec(src.cadenceSec) * 500, TICK_JITTER_MS);
+  const early = tickAllowanceMs(src);
   // A reserved request may never have answered. It delays another request
   // but says nothing about the age of an answer or what can be published.
   const last = { ...roles.lastFetchedAt };

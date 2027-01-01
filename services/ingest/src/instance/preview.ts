@@ -4,7 +4,7 @@ import { type FeedBlock, INGEST_ROLES, type IngestRole } from "@openconditions/c
 import { type ImporterArtifact, releaseContents, slotKey } from "@openconditions/importer-contract";
 import type { CatalogFeed } from "@openconditions/ingest-framework";
 import { jcs } from "@openconditions/model";
-import { executionDigest, scheduleOf } from "../acquisition/execution.js";
+import { executionDigest, scheduleKey, scheduleOf } from "../acquisition/execution.js";
 import {
   type AcquisitionPlan,
   demandOf,
@@ -78,6 +78,15 @@ export interface OutputsPreview {
   stored?: { readings: number; situations: number };
 }
 
+/** Observed at preview time only. Neither request timing nor a new answer is guaranteed. */
+export interface IntervalCoverage {
+  part: "readings" | "offers" | "records";
+  until?: string;
+  expired?: boolean;
+  requestFrom?: string;
+  gapSec?: number;
+}
+
 export interface FeedPreview {
   id: string;
   actions: FeedAction[];
@@ -95,8 +104,8 @@ export interface FeedPreview {
   retained?: RetainedImpact;
   /** What the feed has no credentials to go by for, by name; it waits for them without a request. */
   credentials?: CredentialGap;
-  /** The seconds between polls, before and after, and how long its data then lapses in between. */
-  interval?: { was?: number; now: number; gapSec?: number };
+  /** Configured poll interval and excess over the health window, in seconds. */
+  interval?: { was?: number; now: number; gapSec?: number; coverage?: IntervalCoverage[] };
   /** What is kept of it, where the change selects that. */
   outputs?: OutputsPreview;
   /** Why it is not asked although it is approved: what is selected of it serves nothing. */
@@ -560,7 +569,7 @@ function outputsOf(
   return { outputs: { kept, adds, removes, ends, peers } };
 }
 
-/** The interval where it changes, and the time a reading then lapses before the next poll. */
+/** Report changes to individual roles even when the fastest interval stays the same. */
 function intervalOf(
   feed: CatalogFeed,
   prior: CatalogFeed | undefined,
@@ -568,8 +577,7 @@ function intervalOf(
 ): Pick<FeedPreview, "interval"> {
   const now = scheduleOf(feed);
   const was = known && prior ? scheduleOf(prior) : undefined;
-  const same =
-    was?.cadenceSec === now.cadenceSec && was.slowestCadenceSec === now.slowestCadenceSec;
+  const same = known && prior && scheduleKey(prior) === scheduleKey(feed);
   const gapSec = now.cadenceSec - now.freshnessWindowSec;
   if (same || (was === undefined && gapSec <= 0)) return {};
   return {

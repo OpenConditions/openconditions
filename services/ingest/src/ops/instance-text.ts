@@ -129,8 +129,23 @@ function feedLines(feed: FeedPreview): string[] {
       ? line(
           "interval",
           `${interval.was === undefined ? "" : `${interval.was} s -> `}${interval.now} s` +
-            (interval.gapSec ? `; its data lapses ${interval.gapSec} s before the next poll` : ""),
+            (interval.gapSec ? ` (${interval.gapSec} s beyond the health window)` : ""),
         )
+      : []),
+    ...(interval?.coverage ?? []).flatMap(({ part, until, expired, requestFrom, gapSec }) =>
+      line(
+        part,
+        [
+          until ? `${expired ? "expired" : "valid until"} ${until}` : "no accepted deadline",
+          requestFrom ? `earliest request ${requestFrom}` : "request time unknown",
+          ...(gapSec ? [`possible gap of ${gapSec} s`] : []),
+        ].join(", "),
+      ),
+    ),
+    ...(interval?.coverage
+      ? [
+          "  These are source deadlines. Individual records can expire sooner and the next poll can run later.",
+        ]
       : []),
     ...line("not asked", feed.unused),
     ...(feed.outputs ? outputLines(feed.outputs) : []),

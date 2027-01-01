@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs";
+import { withPolledValidity } from "@openconditions/core";
+import { productionRegistry } from "@openconditions/model-registry";
 import { lockInstanceRevision } from "@openconditions/storage";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pollKey } from "../acquisition/execution.js";
 import { readApprovals } from "../acquisition/stored.js";
+import { previewSchema } from "../admin/contract.js";
 import { createPreflightResponder } from "../instance/adoption.js";
 import { InvalidChange, retaining } from "../instance/configuration.js";
 import { InstanceOperations, StalePreview } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
+import { previewLines } from "../ops/instance-text.js";
 import {
   CATALOGUE,
   GEONET,
@@ -173,6 +178,62 @@ describe("settings", () => {
     await t.apply({ feeds: { [IRVE]: { cadence: { status: null } } } });
     expect((await approvalOf(IRVE))?.schedule).toBe(was?.schedule);
   });
+
+  it("compares the old reading deadline with the new request interval without changing approval", async () => {
+    t = await testInstance();
+    await t.approve(IRVE);
+    const { sql } = t;
+    const feed = (await readRoleView(t.ctx, "primary")).plan.bulk.find(({ id }) => id === IRVE)!;
+    const preview = (status: number) =>
+      t.operations.preview({ feeds: { [IRVE]: { cadence: { status } } } });
+    const empty = await preview(3600);
+    expect(previewLines(empty).join("\n")).toContain("no accepted deadline");
+    const start = new Date(Date.now() - 3_000);
+    const until = new Date(start.getTime() + 1800_000).toISOString();
+    await sql`INSERT INTO conditions.source_status
+       (source, accepted_finished_at, accepted_cadence_sec, accepted_slowest_cadence_sec, accepted_freshness_window_sec, accepted_records_at)
+       VALUES (${IRVE}, ${start}, 600, 86400, 3600, now() - interval '3 days')`;
+    await sql`INSERT INTO conditions.provider_account (key, opened_at) VALUES (${pollKey(feed, "status")}, ${start})`;
+    const current = async () => {
+      const runner = {
+        execute: async (query: string, params?: unknown[]) => sql.unsafe(query, params as never),
+      };
+      const [reading] = await withPolledValidity(runner as never, productionRegistry(), [
+        {
+          property: "charging.evse_status",
+          provenance: { origin: "feed", accessMode: "bulk", sourceId: IRVE },
+        },
+      ]);
+      return (reading as { validUntil?: string }).validUntil;
+    };
+    expect(await current()).toBe(until);
+    for (const seconds of [900, 1800, 3600, 7200]) {
+      const checked = await preview(seconds);
+      const interval = previewSchema.parse(checked).feeds[0]!.interval!;
+      const reading = interval.coverage!.find(({ part }) => part === "readings")!;
+      expect(reading.until).toBe(until);
+      expect(reading.requestFrom).toBe(
+        new Date(start.getTime() + (seconds - 10) * 1000).toISOString(),
+      );
+      expect(reading.gapSec).toBe(seconds > 1800 ? seconds - 1810 : undefined);
+      expect(interval.coverage).toContainEqual(
+        expect.objectContaining({ part: "records", expired: true }),
+      );
+      expect(previewLines(checked).join("\n")).toContain(until);
+      if (seconds === 3600) expect(checked.digest).toBe(empty.digest);
+    }
+    await sql`UPDATE conditions.source_status SET accepted_finished_at = accepted_finished_at - interval '1 hour' WHERE source=${IRVE}`;
+    await sql`UPDATE conditions.provider_account SET opened_at=opened_at - interval '1 hour' WHERE key=${pollKey(feed, "status")}`;
+    const delayed = await preview(3600);
+    expect(delayed.digest).toBe(empty.digest);
+    expect(delayed.feeds[0]!.interval!.coverage).toContainEqual(
+      expect.objectContaining({ part: "readings", expired: true }),
+    );
+    expect(
+      await sql`SELECT 1 FROM conditions.source_poll_attempt WHERE source=${IRVE}`,
+    ).toHaveLength(0);
+    expect(await current()).toBe(new Date(Date.parse(until) - 3600_000).toISOString());
+  }, 60_000);
 
   it("never ask a publisher for more than the catalogue does", async () => {
     t = await testInstance();

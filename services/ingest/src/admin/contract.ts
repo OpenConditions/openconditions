@@ -512,7 +512,31 @@ export const previewSchema = describes<Preview>()(
         retained: retainedSchema.optional(),
         credentials: gapSchema.optional(),
         interval: z
-          .object({ was: z.number().optional(), now: z.number(), gapSec: z.number().optional() })
+          .object({
+            was: z.number().optional(),
+            now: z.number(),
+            gapSec: z.number().optional().describe("Seconds beyond the configured health window"),
+            coverage: z
+              .array(
+                z.object({
+                  part: z.enum(["readings", "offers", "records"]),
+                  until: z
+                    .string()
+                    .optional()
+                    .describe("Deadline from the accepted poll, if known"),
+                  expired: z.boolean().optional(),
+                  requestFrom: z
+                    .string()
+                    .optional()
+                    .describe("Earliest request allowed by the interval at preview time"),
+                  gapSec: z
+                    .number()
+                    .optional()
+                    .describe("Possible gap in seconds before that request"),
+                }),
+              )
+              .optional(),
+          })
           .optional(),
         outputs: z
           .object({
