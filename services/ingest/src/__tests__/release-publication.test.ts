@@ -68,6 +68,14 @@ describe("publishing an importer release", () => {
     return release;
   };
   const roots = () => ["--roots", at("trust")];
+  /** Records what was published, as the owners do in a pull request. */
+  const record = async (bundle?: string) =>
+    writeFile(
+      at("trust/published.json"),
+      bundle === undefined
+        ? '{ "targets": null, "withdrawn": [] }'
+        : ok(["record", at(bundle), ...roots()]),
+    );
   const decision = async (bundle: string) =>
     verifyTrust(await readFile(at("trust/1.root.json")), [], await readBundleFile(at(bundle)));
 
@@ -79,6 +87,7 @@ describe("publishing an importer release", () => {
       await writeFile(at(`${name}.pem`), pem(privateKey));
     }
     ceremony(1, "release");
+    await record();
   });
   afterAll(() => rm(directory, { recursive: true, force: true }));
 
@@ -91,6 +100,7 @@ describe("publishing an importer release", () => {
     );
 
     const previous = (name: string) => ["--previous", at(name), ...roots()];
+    await record("one");
     ok(["refresh", "--out", at("renewed"), ...previous("one")], {
       IMPORTER_TIMESTAMP_KEY: signing().IMPORTER_TIMESTAMP_KEY,
     });
@@ -106,9 +116,66 @@ describe("publishing an importer release", () => {
 
     const withdraw = ["withdraw", first.digest, "--reason", "reads prices wrong"];
     ok([...withdraw, "--out", at("three"), ...previous("two")], signing("next-release"));
+    await record("three");
     const last = await decision("three");
     expect([...last.releases.keys()]).toEqual([2]);
     expect(last.withdrawn).toMatchObject([{ digest: first.digest, reason: "reads prices wrong" }]);
+
+    // A bundle from before the withdrawal is signed like any other, and stands no more.
+    const key = { IMPORTER_TIMESTAMP_KEY: signing().IMPORTER_TIMESTAMP_KEY };
+    const renew = (name: string) => run(["refresh", "--out", at("again"), ...previous(name)], key);
+    expect(renew("two")).toMatchObject({
+      status: 1,
+      stderr: expect.stringContaining("which version 3 superseded"),
+    });
+    await reviewed(5);
+    for (const command of [
+      ["describe", at("5")],
+      ["sign", at("5"), "--out", at("again")],
+      [...withdraw, "--out", at("again")],
+    ]) {
+      const { status, stderr } = run([...command, ...previous("two")], signing("next-release"));
+      expect({ status, stderr }).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining("superseded"),
+      });
+    }
+    const unheard = run(
+      ["sign", at("5"), "--out", at("again"), ...roots()],
+      signing("next-release"),
+    );
+    expect(unheard.stderr).toContain("version 3 was published: sign on from that");
+    expect(renew("three").status).toBe(0);
+
+    // What nobody recorded yet is signed on from by hand alone.
+    ok(["sign", at("5"), "--out", at("five"), ...previous("three")], signing("next-release"));
+    expect(renew("five").stderr).toContain("not recorded in published.json yet");
+    expect((await decision("five")).withdrawn).toMatchObject([{ digest: first.digest }]);
+  }, 60_000);
+
+  it("never loses a withdrawal that is on record, whatever it signs on from", async () => {
+    const digest = "e".repeat(64);
+    const entry = { digest, reason: "a mistake", at: "2027-01-01T00:00:00Z" };
+    await record();
+    const release = await reviewed(6);
+    ok(["sign", at("6"), "--out", at("six"), ...roots()], signing("next-release"));
+    const { targets } = JSON.parse(ok(["record", at("six"), ...roots()])) as { targets: object };
+    await writeFile(at("trust/published.json"), JSON.stringify({ targets, withdrawn: [entry] }));
+    const key = { IMPORTER_TIMESTAMP_KEY: signing().IMPORTER_TIMESTAMP_KEY };
+    const previous = ["--previous", at("six"), ...roots()];
+    expect(run(["refresh", "--out", at("bad"), ...previous], key).stderr).toContain(
+      `does not say that ${digest} was withdrawn`,
+    );
+    // Started over as another publisher, the first bundle says it all the same.
+    await writeFile(
+      at("trust/published.json"),
+      JSON.stringify({ targets: null, withdrawn: [entry] }),
+    );
+    ok(["sign", at("6"), "--out", at("anew"), ...roots()], signing("next-release"));
+    const anew = await decision("anew");
+    expect(anew.withdrawn).toMatchObject([entry]);
+    expect(anew.releases.get(6)?.digest).toBe(release.digest);
+    await record();
   }, 60_000);
 
   it("signs nothing that was altered on its way", async () => {
@@ -119,10 +186,12 @@ describe("publishing an importer release", () => {
     expect(sign.stderr).toContain("is not the bytes the release names");
 
     await reviewed(4);
+    await record();
     ok(["sign", at("4"), "--out", at("four"), ...roots()], signing("next-release"));
     const bundle = await readBundleFile(at("four"));
     const planted = new Map([...bundle.content].map(([digest]) => [digest, Buffer.from("x")]));
     await writeFile(at("planted"), await encodeBundle({ ...bundle, content: planted }));
+    await record("four");
     const refresh = ["refresh", "--out", at("bad"), "--previous", at("planted"), ...roots()];
     expect(run(refresh, signing()).stderr).toContain("was altered");
     expect(run(["verify", at("planted"), "--release", at("4"), ...roots()]).status).toBe(1);

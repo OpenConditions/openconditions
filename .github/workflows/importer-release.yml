@@ -189,10 +189,57 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+  # Says again that what is on record as published stands, and nothing else does: nobody looks
+  # at this signature. It cannot write to the repository, so neither to that record.
+  refresh:
+    if: >-
+      github.repository == 'OpenConditions/openconditions' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || inputs.operation == 'refresh')
+    environment: importer-timestamp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      replaces: ${{ steps.published.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build what signing and verifying import
+        run: >-
+          pnpm turbo run build --output-logs=errors-only
+          --filter=@openconditions/importer-contract... --filter=@openconditions/model...
+      - name: Fetch what is published
+        id: published
+        run: |
+          commit=$(node scripts/importer-branch.mjs fetch "$RUNNER_TEMP/published.bundle")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Sign
+        if: steps.published.outputs.commit != ''
+        env:
+          IMPORTER_TIMESTAMP_KEY: ${{ secrets.IMPORTER_TIMESTAMP_KEY }}
+        run: |
+          pnpm --silent --filter @openconditions/ingest run importer-release \
+            refresh --previous "$RUNNER_TEMP/published.bundle" --out "$RUNNER_TEMP/importers.bundle"
+      - if: steps.published.outputs.commit != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle
+          path: ${{ runner.temp }}/importers.bundle
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
   # Has no key: it checks the bundle as a server would, from the repository's own first root.
   publish:
-    needs: [review, sign]
-    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    needs: [review, sign, refresh]
+    if: >-
+      !cancelled() && (needs.sign.result == 'success' ||
+      (needs.refresh.result == 'success' && needs.refresh.outputs.replaces != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -246,52 +293,19 @@ jobs:
       - name: Publish it to every server
         env:
           GH_TOKEN: ${{ github.token }}
-          REPLACES: ${{ needs.sign.outputs.replaces }}
+          REPLACES: ${{ needs.sign.outputs.replaces || needs.refresh.outputs.replaces }}
         run: |
           gh auth setup-git
           node scripts/importer-branch.mjs push "$RUNNER_TEMP/bundle/importers.bundle" "$REPLACES"
-  # Says again that what is published stands. Its key can sign nothing else.
-  refresh:
-    if: >-
-      github.repository == 'OpenConditions/openconditions' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || inputs.operation == 'refresh')
-    environment: importer-timestamp
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build what signing and verifying import
-        run: >-
-          pnpm turbo run build --output-logs=errors-only
-          --filter=@openconditions/importer-contract... --filter=@openconditions/model...
-      - name: Fetch what is published
-        id: published
-        run: |
-          commit=$(node scripts/importer-branch.mjs fetch "$RUNNER_TEMP/published.bundle")
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-      - name: Sign and verify
-        if: steps.published.outputs.commit != ''
-        env:
-          IMPORTER_TIMESTAMP_KEY: ${{ secrets.IMPORTER_TIMESTAMP_KEY }}
+      # Until it is on record, no renewal signs it again.
+      - name: Say what to record
+        if: needs.sign.result == 'success'
         run: |
           pnpm --silent --filter @openconditions/ingest run importer-release \
-            refresh --previous "$RUNNER_TEMP/published.bundle" --out "$RUNNER_TEMP/importers.bundle"
-          pnpm --silent --filter @openconditions/ingest run importer-release verify "$RUNNER_TEMP/importers.bundle"
-      - name: Publish it to every server
-        if: steps.published.outputs.commit != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPLACES: ${{ steps.published.outputs.commit }}
-        run: |
-          gh auth setup-git
-          node scripts/importer-branch.mjs push "$RUNNER_TEMP/importers.bundle" "$REPLACES"
+            record "$RUNNER_TEMP/bundle/importers.bundle" > "$RUNNER_TEMP/published.json"
+          {
+            echo 'Put this into `services/ingest/trust/published.json` in a pull request:'
+            echo '```json'
+            cat "$RUNNER_TEMP/published.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

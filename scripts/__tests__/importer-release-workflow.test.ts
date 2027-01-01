@@ -53,7 +53,7 @@ function runStep(
 }
 
 describe("the importer release workflow", () => {
-  it("gives each key to one protected job, and the release key to one that cannot write", () => {
+  it("gives each key to a protected job that cannot write, neither to the branch nor to the record", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
     const holders = (key: string) =>
       jobs.filter(([, job]) => JSON.stringify(job).includes(`secrets.${key}`)).map(([id]) => id);
@@ -62,10 +62,11 @@ describe("the importer release workflow", () => {
     expect(workflow.jobs.sign).toMatchObject({ environment: "importer-release" });
     expect(workflow.jobs.sign?.permissions).toBeUndefined();
     expect(workflow.jobs.refresh).toMatchObject({ environment: "importer-timestamp" });
+    expect(workflow.jobs.refresh?.permissions).toBeUndefined();
     expect(jobs.filter(([, { permissions }]) => permissions).map(([id]) => id)).toEqual([
       "publish",
-      "refresh",
     ]);
+    expect(JSON.stringify(workflow.jobs.publish)).not.toContain("_KEY");
   });
 
   it("pins what it uses, and puts no input into a script", () => {
@@ -83,6 +84,26 @@ describe("the importer release workflow", () => {
       expect(fetch("echo abc")).toMatchObject({ status: 0, output: "commit=abc\n" });
       expect(fetch("exit 0")).toMatchObject({ status: 0, output: "commit=\n" });
     }
+  });
+
+  it("has what either job signed verified and published, and a publication put on record", () => {
+    const { publish } = workflow.jobs as unknown as Record<string, { needs: string[]; if: string }>;
+    expect(publish?.needs).toEqual(["review", "sign", "refresh"]);
+    expect(publish?.if).toContain("needs.refresh.result == 'success'");
+    const names = workflow.jobs.publish?.steps.flatMap(({ name }) => name ?? []);
+    expect(names?.slice(-4)).toEqual([
+      "Verify it",
+      "Keep the release",
+      "Publish it to every server",
+      "Say what to record",
+    ]);
+    const summary = runStep("publish", "Say what to record", {
+      env: { GITHUB_STEP_SUMMARY: "/dev/stdout" },
+      program: "pnpm",
+      script: 'shift 4; echo "$@"',
+    });
+    expect(summary.stdout).toContain("record $TEMP/bundle/importers.bundle");
+    expect(summary.stdout).toContain("services/ingest/trust/published.json");
   });
 
   it("signs on from what is published, or withdraws from it", () => {

@@ -19,6 +19,8 @@ A release is a directory with a manifest, `release.json`, that names every byte 
 
 The roots are in [`services/ingest/trust`](https://github.com/OpenConditions/openconditions/tree/main/services/ingest/trust), and an image carries the newest one. They are separate from the [federation registry's](federation-registry.md). The branch and the release assets are only a way to deliver a bundle. Whoever can write to them can withhold news but not forge a release.
 
+A signature doesn't tell whether something newer was signed since. That is on record in `services/ingest/trust/published.json`, which names the version and digest of the published list of releases and every withdrawal so far. It changes only in a reviewed pull request, and neither job with a key can write to the repository. The scheduled renewal signs exactly what is on record. Publishing and withdrawing refuse to go on from anything older or anything that lacks a recorded withdrawal.
+
 ## Create the keys
 
 Each root holder needs OpenSSL 3 and makes a key on a machine they control. Only the `.pub` file leaves it. Keep two protected copies in different places.
@@ -66,9 +68,15 @@ Two holders, one after the other, check the key IDs, the thresholds and the publ
 
 The signing job checks that digest again, signs and cannot write to the repository. Another job without a key verifies the bundle from the first root on, keeps it as an asset of the release `importers-<number>` and puts it on the `importers` branch. On an empty instance, confirm with `instance check` and `instance preview --release staged`. If a run stops in between, rerun its failed jobs. They continue with the bundle that was signed.
 
+5. [Record what was published](#record-a-publication).
+
 Ship a service image from the same commit if the release needs a newer service. A server with an older one refuses it with an explanation.
 
 Raise `sequence` also before a product release if importers or feeds changed since the last published number. A server that installed the published release keeps it when an image brings other contents under the same number.
+
+## Record a publication
+
+Every publication and every withdrawal ends with a summary that holds the new content of `services/ingest/trust/published.json`. Compare its withdrawals and its version with what you meant to publish, then merge it in a pull request. To make the content yourself, run `tool record <bundle>` with the [published bundle](importer-releases.md#get-a-release). Until it is merged, the scheduled renewal fails and says that the version is not recorded.
 
 ## Renew the signatures
 
@@ -76,7 +84,7 @@ The scheduled run signs the timestamp again twice a month. If it fails, servers 
 
 ## Withdraw a release or an importer
 
-Run the workflow with `withdraw`, the full digest and a reason operators can act on. To withdraw a whole release, use its manifest digest. To withdraw one importer or file in every release that has it, use the digest from the manifest. That stops the feeds that rest on it: those the importer reads or whose registry it reads, those a region's file defines and those a registry snapshot lists. Any other file, such as `feeds/credentials.jsonc`, may be part of every feed, so withdrawing it stops the whole release. A withdrawal cannot be taken back. Publish a fixed release under the next number, and announce the withdrawal. Servers learn of it only when they check or import.
+Run the workflow with `withdraw`, the full digest and a reason operators can act on. To withdraw a whole release, use its manifest digest. To withdraw one importer or file in every release that has it, use the digest from the manifest. That stops the feeds that rest on it: those the importer reads or whose registry it reads, those a region's file defines and those a registry snapshot lists. Any other file, such as `feeds/credentials.jsonc`, may be part of every feed, so withdrawing it stops the whole release. A withdrawal cannot be taken back. [Record it](#record-a-publication), publish a fixed release under the next number, and announce the withdrawal. Servers learn of it only when they check or import.
 
 ## Replace a key
 
@@ -87,8 +95,8 @@ Servers follow the chain of roots in the bundle and need no change.
 ## If a key may be compromised
 
 1. Delete the secrets from both environments and disable the workflow.
-2. Compare the `importers` branch with the assets of the `importers-*` releases and your own record. If it holds a bundle you didn't publish, put the last good asset back with `node scripts/importer-branch.mjs push <bundle> <commit on the branch>`, as an owner the ruleset lets through.
+2. Compare the `importers` branch with the assets of the `importers-*` releases and your own record. If it holds a bundle you didn't publish, put back the one that is on record in `services/ingest/trust/published.json` with `node scripts/importer-branch.mjs push <bundle> <commit on the branch>`, as an owner the ruleset lets through.
 3. [Replace](#replace-a-key) both the release and the timestamp key in one new root, whichever of them is affected. Servers then no longer go by anything the old keys signed.
 4. Publish, and withdraw the digest of each release you didn't make. Announce both with the digests.
 
-If two root keys are compromised, servers can no longer tell a new root from a forged one. A server that took in forged roots refuses every root of the same publisher with a lower number, and nobody knows how many there are. So start over as another publisher. Remove the earlier files from `services/ingest/trust`, [create a root](#create-the-keys) with entirely new keys, `--version 1` and a `--publisher` name that was never used, such as "OpenConditions 2". Ship it in a new service release. Tell operators to install that image and to expect the new name when they approve code. Sign the first bundle under it by hand without `--previous` and with every withdrawal so far repeated, and put it on the branch as above. In the meantime operators should not run `instance check`.
+If two root keys are compromised, servers can no longer tell a new root from a forged one. A server that took in forged roots refuses every root of the same publisher with a lower number, and nobody knows how many there are. So start over as another publisher. Remove the earlier files from `services/ingest/trust`, [create a root](#create-the-keys) with entirely new keys, `--version 1` and a `--publisher` name that was never used, such as "OpenConditions 2". Ship it in a new service release. Tell operators to install that image and to expect the new name when they approve code. Set `targets` in `published.json` to `null` and keep its `withdrawn`, which every bundle repeats. Sign the first bundle under the new root by hand without `--previous`, put it on the branch as above and record it. In the meantime operators should not run `instance check`.

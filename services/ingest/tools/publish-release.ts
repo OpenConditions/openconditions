@@ -12,6 +12,7 @@ import {
 import { type Bundle, encodeBundle, readBundleFile } from "../src/releases/bundle.js";
 import { assertContent, directoryRelease, type Release } from "../src/releases/release.js";
 import { decisionExpiry, verifyTrust } from "../src/releases/trust.js";
+import { assertStands, readRecord, recordOf } from "./published-record.js";
 import { assertPublished, createRoot, publish, refresh, signRoot } from "./sign-release.js";
 
 /**
@@ -27,6 +28,7 @@ const USAGE = `usage: publish-release build <directory>
        publish-release withdraw <digest> --reason <text> --previous <bundle> --out <bundle>
        publish-release refresh --previous <bundle> --out <bundle>
        publish-release verify <bundle> [--release <directory>]
+       publish-release record <bundle>
        publish-release create-root --publisher <name> --version <n> --threshold <n>
                                    --root-key <public.pem>... --release-key <public.pem>
                                    --timestamp-key <public.pem> --out <root.json>
@@ -35,7 +37,9 @@ const USAGE = `usage: publish-release build <directory>
 sign and withdraw take the private keys, as Ed25519 PEM, from IMPORTER_RELEASE_KEY
 and IMPORTER_TIMESTAMP_KEY; refresh takes the second alone. --roots names another
 directory than services/ingest/trust. --rotated accepts a previous bundle signed by
-what the root before the newest allowed.`;
+what the root before the newest allowed. Each holds the previous bundle to the
+published.json beside the roots, refresh to exactly that; record prints the one a
+published bundle needs.`;
 
 const ROOTS = fileURLToPath(new URL("../trust", import.meta.url));
 
@@ -158,12 +162,15 @@ async function run(): Promise<string[]> {
   const { values, positionals } = parse();
   const [command, subject] = positionals;
   const roots = values.roots ?? ROOTS;
-  const published = async (path: string) => {
-    const bundle = await readBundleFile(path);
-    assertPublished(bundle, await readRoots(roots), { rotated: values.rotated });
-    return bundle;
+  /** The bundle to go on from, which has to be signed and to stand still. */
+  const standing = async (options: { exactly?: boolean } = {}) => {
+    const path = values.previous;
+    const bundle = path === undefined ? undefined : await readBundleFile(path);
+    if (bundle) assertPublished(bundle, await readRoots(roots), { rotated: values.rotated });
+    const record = await readRecord(roots);
+    assertStands(bundle, record, options);
+    return { previous: bundle, recorded: record.withdrawn };
   };
-  const previous = values.previous === undefined ? undefined : await published(values.previous);
   const write = async (bundle: Bundle) => {
     await writeFile(need(values.out, "--out"), await encodeBundle(bundle));
     return [`wrote ${values.out}`];
@@ -187,13 +194,16 @@ async function run(): Promise<string[]> {
     }
     case "describe": {
       const release = await whole(await directoryRelease(need(subject, "the directory")));
+      const { previous } = await standing();
       return describe(release, previous && manifestOf(previous));
     }
     case "sign": {
       const release = await whole(await directoryRelease(need(subject, "the directory")));
+      const { previous, recorded } = await standing();
       return write(
         await publish({
           ...(await signers()),
+          recorded,
           ...(previous ? { previous } : {}),
           release: { manifest: release.bytes, parsed: release.manifest, read: release.read },
         }),
@@ -205,20 +215,30 @@ async function run(): Promise<string[]> {
         reason: need(values.reason, "--reason"),
         at: new Date().toISOString(),
       };
+      need(values.previous, "--previous");
+      const { previous, recorded } = await standing();
       return write(
         await publish({
           ...(await signers()),
-          previous: need(previous, "--previous"),
+          recorded,
+          previous: previous as Bundle,
           withdraw: [withdrawal],
         }),
       );
     }
-    case "refresh":
-      return write(
-        refresh(need(previous, "--previous"), signingKey("IMPORTER_TIMESTAMP_KEY"), new Date()),
-      );
+    case "refresh": {
+      need(values.previous, "--previous");
+      // Nobody looks at what this signs, so it signs again what is on record and nothing else.
+      const { previous } = await standing({ exactly: true });
+      return write(refresh(previous as Bundle, signingKey("IMPORTER_TIMESTAMP_KEY"), new Date()));
+    }
     case "verify":
       return verify(need(subject, "the bundle"), roots, values.release);
+    case "record": {
+      const path = need(subject, "the bundle");
+      await verify(path, roots, undefined);
+      return [JSON.stringify(recordOf(await readBundleFile(path)), null, 2)];
+    }
     case "create-root": {
       const keys = await Promise.all(need(values["root-key"], "--root-key").map(publicKey));
       const threshold = Number(need(values.threshold, "--threshold"));

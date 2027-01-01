@@ -172,6 +172,8 @@ export interface Publication {
   roots: readonly Buffer[];
   /** What is published now; absent for the first publication. */
   previous?: Bundle;
+  /** Every withdrawal on record, which the next bundle says again whatever the one before does. */
+  recorded?: readonly Withdrawal[];
   release?: {
     /** The exact bytes that were reviewed. */
     manifest: Buffer;
@@ -209,6 +211,7 @@ export async function publish(publication: Publication): Promise<Bundle> {
   const withdrawals = new Map(
     [
       ...(publication.withdraw ?? []),
+      ...(publication.recorded ?? []),
       ...(earlier ? withdrawalsSchema.parse(JSON.parse(earlier.toString("utf8"))).withdrawn : []),
     ]
       // The first entry of a digest is the last one set: what was said at first stands.
