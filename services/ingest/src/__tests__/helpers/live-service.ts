@@ -56,7 +56,7 @@ export const fetch = (input, init = {}) => {
 `;
 
 /** One request the double was sent, and how it was answered. */
-export interface Asked {
+interface Asked {
   url: string;
   at: number;
   conditional: boolean;
@@ -64,7 +64,7 @@ export interface Asked {
 }
 
 /** Answers for publishers: each address has one body, an ETag of it, and can be held up. */
-export class ProviderDouble {
+class ProviderDouble {
   readonly asked: Asked[] = [];
   readonly #bodies = new Map<string, Buffer>();
   readonly #held = new Map<string, (() => void)[]>();
@@ -121,7 +121,7 @@ export class ProviderDouble {
 }
 
 /** One process of the service. */
-export interface ServiceProcess {
+interface ServiceProcess {
   child: ChildProcess;
   exited: Promise<unknown>;
   log: () => string;

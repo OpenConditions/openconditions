@@ -142,10 +142,11 @@ export class TestPublisher {
     this.roots.push(signers.reduce((root, key) => signRoot(root, key), unsigned));
   }
 
-  /** Replaces the release key by a new root, signed by `signers` of the old one. */
-  rotate(signers: readonly KeyObject[] = this.root.slice(0, 2)): KeyObject {
+  /** Replaces the release key, or both keys, by a new root, signed by `signers` of the old one. */
+  rotate(signers: readonly KeyObject[] = this.root.slice(0, 2), both = false): KeyObject {
     const retired = this.release;
     this.release = newKey();
+    if (both) this.timestamp = newKey();
     this.#newRoot(signers);
     return retired;
   }

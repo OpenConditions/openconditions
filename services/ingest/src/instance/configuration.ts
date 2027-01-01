@@ -25,7 +25,7 @@ const feedOptionsSchema = z.strictObject({
   keepRaw: z.literal(false).optional(),
 });
 
-export type FeedOptions = z.infer<typeof feedOptionsSchema>;
+type FeedOptions = z.infer<typeof feedOptionsSchema>;
 
 /** What is set for one selected feed. */
 export interface FeedSettings {

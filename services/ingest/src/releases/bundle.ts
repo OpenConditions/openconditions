@@ -12,7 +12,6 @@ import {
   frameHeader,
   MAX_CHUNK_BYTES,
   RELEASE_LIMITS,
-  sha256Schema,
 } from "@openconditions/importer-contract";
 import { z } from "zod";
 
@@ -203,6 +202,3 @@ export async function decodeBundle(source: AsyncIterable<Uint8Array>): Promise<B
 
 export const readBundleFile = (path: string): Promise<Bundle> =>
   decodeBundle(createReadStream(path));
-
-/** Whether `name` can be the digest of release content. */
-export const isDigest = (name: string): boolean => sha256Schema.safeParse(name).success;

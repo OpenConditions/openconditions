@@ -13,7 +13,7 @@ interface KnownRelease {
 }
 
 /** One role's process, and how far it has followed what is committed. */
-export interface RoleStatus {
+interface RoleStatus {
   role: IngestRole;
   /** Whether a process holds it now. */
   live: boolean;
@@ -27,7 +27,7 @@ export interface RoleStatus {
 }
 
 /** One selected feed: what is committed of it, and what actually runs. */
-export interface FeedStatus {
+interface FeedStatus {
   id: string;
   role: IngestRole;
   approved: boolean;

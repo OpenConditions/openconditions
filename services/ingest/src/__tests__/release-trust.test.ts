@@ -117,6 +117,36 @@ describe("what a publisher's bundle proves", () => {
     await expect(verifyTrust(lone.trustRoot, [], weak)).rejects.toThrow(UntrustedRelease);
   });
 
+  it("leaves what a thief of both keys published behind, once a new root replaces them", async () => {
+    const robbed = new TestPublisher();
+    const last = await robbed.publish(release(1));
+    let forged = last;
+    for (const sequence of [2, 3, 4]) {
+      forged = await robbed.publish(release(sequence, "forged"), { previous: forged });
+    }
+    const known = (await verifyTrust(robbed.trustRoot, [], forged)).metadata;
+    robbed.rotate(undefined, true);
+    const next = await robbed.publish(release(2), { previous: last });
+    const decision = await verifyTrust(robbed.trustRoot, known, next);
+    expect(decision.releases.get(2)?.digest).toBe(release(2).digest);
+    await expect(verifyTrust(robbed.trustRoot, decision.metadata, forged)).rejects.toThrow(
+      UntrustedRelease,
+    );
+  });
+
+  it("is judged by its own publisher's history alone, when a deployment changes publishers", async () => {
+    const first = new TestPublisher("First");
+    first.rotate();
+    first.rotate();
+    const known = (await verifyTrust(first.trustRoot, [], await first.publish(release(7))))
+      .metadata;
+    const second = new TestPublisher("Second");
+    const bundle = await second.publish(release(1));
+    await expect(verifyTrust(second.trustRoot, known, bundle)).resolves.toMatchObject({
+      publisher: "Second",
+    });
+  });
+
   it("refuses to publish a sequence twice or a build of no commit", async () => {
     const first = await publisher.publish(release(4));
     await expect(publisher.publish(release(4, "other"), { previous: first })).rejects.toThrow(

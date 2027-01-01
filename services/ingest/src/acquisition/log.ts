@@ -24,13 +24,13 @@ export function logAcquisition(
   const held = selected("review_required").filter((id) => plan.decisions.get(id)?.held);
   if (held.length > 0) {
     log.warn(
-      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with instance approve --retained <feed id>`,
+      `[ingest] ${names(held)}: paused, a use is held back from the material kept. Settle each with instance preview --retained <feed id>`,
     );
   }
   const pending = selected("review_required").filter((id) => !held.includes(id));
   if (pending.length > 0) {
     log.warn(
-      `[ingest] ${names(pending)}: selected but not approved. Run instance approve for the current terms`,
+      `[ingest] ${names(pending)}: selected but not approved. Read the current terms with instance preview --approve <feed id>`,
     );
   }
   for (const state of ["paused", "withdrawn"] as const) {

@@ -57,8 +57,6 @@ export {
   importerReleaseContent,
   importerTrust,
   importerWithdrawal,
-  RELEASE_ORIGINS,
-  type ReleaseOrigin,
   releaseContent,
   TRUST_METADATA,
   type TrustMetadata,

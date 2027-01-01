@@ -149,16 +149,20 @@ const STORED: readonly TrustMetadata[] = ["timestamp", "snapshot", "targets"];
  * Verifies a bundle's metadata from the deployment's root on, against what was
  * verified before: metadata older than that, of another key, expired or
  * inconsistent throws {@link UntrustedRelease}, and so does one that knows an
- * older root than this instance does.
+ * older root than this instance does. What another publisher's root vouched
+ * for, before the deployment was given this one, counts for nothing here.
  */
 export async function verifyTrust(
   root: Buffer,
-  stored: readonly VerifiedMetadata[],
+  known: readonly VerifiedMetadata[],
   bundle: Pick<Bundle, "metadata" | "targets">,
   env: NodeJS.ProcessEnv = process.env,
   options: { withdrawals?: "known" } = {},
 ): Promise<TrustDecision> {
-  checkRoot(root, env);
+  const configured = checkRoot(root, env);
+  const before = known.find(({ name }) => name === "root")?.data;
+  const same = before !== undefined && checkRoot(before, env).publisher === configured.publisher;
+  const stored = same ? known : [];
   const directory = await mkdtemp(join(tmpdir(), "oc-importer-trust-"));
   try {
     await writeFile(join(directory, "root.json"), root);

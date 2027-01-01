@@ -51,7 +51,7 @@ const line = (label: string, value: string | undefined) =>
   value === undefined || value === "" ? [] : [`  ${label.padEnd(12)} ${value}`];
 
 /** What a review covers: every part of the description, each on its own line. */
-export function descriptionLines(
+function descriptionLines(
   description: ReviewDescription,
   missing: readonly string[] = [],
 ): string[] {
@@ -115,7 +115,7 @@ const HEADLINES: Record<FeedPreview["actions"][number], string> = {
 };
 
 /** One feed of a preview with everything its operator decides on. */
-export function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
+function feedLines(feed: FeedPreview, material?: RetainedMaterial): string[] {
   const { interval, held, state_version: state } = feed;
   return [
     `${feed.id}: ${feed.actions.map((action) => HEADLINES[action]).join(", ")}`,

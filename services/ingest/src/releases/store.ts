@@ -23,9 +23,6 @@ import type { VerifiedMetadata } from "./trust.js";
 
 type Sql = postgres.Sql | postgres.TransactionSql;
 
-/** A release of the database whose voucher does not open, or that is not there. */
-export class UnknownRelease extends Error {}
-
 /** A release this instance holds, as its row describes it. */
 export interface HeldRelease {
   digest: string;
@@ -134,7 +131,7 @@ export async function storeRelease(
 async function storedContent(sql: Sql, digest: string): Promise<Buffer> {
   const [row] = await sql<{ data: Buffer }[]>`
     SELECT data FROM conditions.release_content WHERE digest = ${digest}`;
-  if (row === undefined) throw new UnknownRelease(`the content ${digest} is not stored`);
+  if (row === undefined) throw new Error(`the content ${digest} is not stored`);
   if (sha256(row.data) !== digest) throw new Error(`the stored content ${digest} was altered`);
   return row.data;
 }
@@ -202,7 +199,7 @@ export class ExecutionCache {
 }
 
 /**
- * A release as the database holds it. Throws {@link UnknownRelease} unless its
+ * A release as the database holds it. Throws unless it is there and its
  * voucher opens; every part is checked each time it is read. What the image
  * carries too is taken from there, and a reader is otherwise run from `cache`.
  */
@@ -215,7 +212,7 @@ export async function storedRelease(
 ): Promise<Release & { held: HeldRelease }> {
   const held = (await heldReleases(sql, key)).find((release) => release.digest === digest);
   if (held === undefined) {
-    throw new UnknownRelease(`no release ${digest.slice(0, 12)} is held that anyone vouches for`);
+    throw new Error(`no release ${digest.slice(0, 12)} is held that anyone vouches for`);
   }
   if (image?.digest === digest) return { ...image, held };
   const bytes = await storedContent(sql, digest);

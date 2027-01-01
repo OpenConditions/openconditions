@@ -12,10 +12,6 @@ import {
 } from "drizzle-orm/pg-core";
 import { bytea, conditionsSchema, sealedSecretCheck, tstz } from "./columns.js";
 
-/** Who vouches for a release: the image that carries it, or a publisher's signature. */
-export const RELEASE_ORIGINS = ["image", "publisher"] as const;
-export type ReleaseOrigin = (typeof RELEASE_ORIGINS)[number];
-
 /**
  * The bytes importer releases are made of, each once by its SHA-256: manifests,
  * readers, catalogue files. That they are stored says nothing of who made them.

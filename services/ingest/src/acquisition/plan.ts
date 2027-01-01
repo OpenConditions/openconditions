@@ -246,7 +246,7 @@ export const demandOf = ({ advances, policy }: PolicyTransition): ReviewDemand =
 });
 
 /** A feed's approval as an operator is shown it: what is asked, what changed, and how to grant it. */
-export function reviewStanding(
+function reviewStanding(
   { description, fingerprint }: { description: ReviewDescription; fingerprint: string },
   approval: Pick<Approval, "epoch" | "review" | "reviewed"> | undefined,
   policy: StandingPolicy | undefined,

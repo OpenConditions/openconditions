@@ -34,7 +34,7 @@ import { type Basis, type InstanceContext, type ReleaseView, selectUnder } from 
 import { type Change, type Configuration, changed, settingIssue } from "./configuration.js";
 
 /** What a change does to one feed. */
-export type FeedAction =
+type FeedAction =
   /** Its publisher may be contacted from now on, under the review shown. */
   | "approve"
   /** Its approval ends; what is kept of it stays. */

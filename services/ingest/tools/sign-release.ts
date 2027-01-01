@@ -33,7 +33,7 @@ const SPEC = "1.0.31";
 const DAY_MS = 86_400_000;
 
 /** How long each kind of metadata counts as current, in days. */
-export const EXPIRY_DAYS = { root: 730, targets: 400, snapshot: 60, timestamp: 60 } as const;
+const EXPIRY_DAYS = { root: 730, targets: 400, snapshot: 60, timestamp: 60 } as const;
 
 const utc = (date: Date, days: number) =>
   new Date(date.getTime() + days * DAY_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -41,7 +41,7 @@ const utc = (date: Date, days: number) =>
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** The public half of an Ed25519 key as metadata names it. */
-export function tufKey(key: KeyObject): Key {
+function tufKey(key: KeyObject): Key {
   const publicKey = key.type === "public" ? key : createPublicKey(key);
   if (publicKey.asymmetricKeyType !== "ed25519") throw new Error("the key is no Ed25519 key");
   const { x } = publicKey.export({ format: "jwk" });
