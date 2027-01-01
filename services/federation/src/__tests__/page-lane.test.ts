@@ -7,7 +7,7 @@ function pages(lane: PageLane) {
   const ends: (() => void)[] = [];
   return {
     begun,
-    ask: (peer: string, name = peer) =>
+    ask: (peer: string, name = peer, gone?: AbortSignal) =>
       lane.run(
         peer,
         () =>
@@ -15,6 +15,7 @@ function pages(lane: PageLane) {
             begun.push(name);
             ends.push(() => resolve(name));
           }),
+        gone,
       ),
     async endNext() {
       ends.shift()?.();
@@ -53,6 +54,35 @@ describe("the page lane", () => {
     ]);
     expect(await Promise.all(others)).toEqual(["b0", "c1", "b2"]);
     expect((await Promise.all(many)).filter((page) => page === undefined)).toHaveLength(18);
+  });
+
+  it("makes no page for a request whose peer hung up while it waited", async () => {
+    const { begun, ask, endNext } = pages(new PageLane(1, 2));
+    const gone = new AbortController();
+    const first = ask("a", "a1");
+    const left = [ask("a", "a2", gone.signal), ask("b", "b1", gone.signal)];
+    const stays = ask("a", "a3");
+    gone.abort();
+    expect(await Promise.all(left)).toEqual([undefined, undefined]);
+    // Its place is free again at once.
+    const later = ask("a", "a4");
+    for (let i = 0; i < 3; i += 1) await endNext();
+    expect(await Promise.all([first, stays, later])).toEqual(["a1", "a3", "a4"]);
+    expect(begun).toEqual(["a1", "a3", "a4"]);
+  });
+
+  it("keeps the peer's other requests when one that had its turn hangs up", async () => {
+    const { begun, ask, endNext } = pages(new PageLane(1));
+    const answered = new AbortController();
+    const all = [ask("a", "a1"), ask("a", "a2", answered.signal)];
+    await endNext();
+    await endNext();
+    all.push(ask("a", "a3"), ask("a", "a4"));
+    answered.abort();
+    await endNext();
+    await endNext();
+    expect(await Promise.all(all)).toEqual(["a1", "a2", "a3", "a4"]);
+    expect(begun).toHaveLength(4);
   });
 
   it("lets so many peers have a page at once, and goes on after one that failed", async () => {
