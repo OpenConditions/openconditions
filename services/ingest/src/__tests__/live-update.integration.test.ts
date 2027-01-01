@@ -102,10 +102,10 @@ it("replaces one importer while it runs: an unrelated poll finishes, and no base
 
   // A fuel poll is on its way, and stays so over the whole update.
   const letGo = provider.hold(STATIONS);
-  await expect
-    .poll(async () => (await attempts(FUEL)).at(-1)?.outcome, within(8_000))
-    .toBe("running");
+  // The held one, not one that had its answer already and is just ending.
+  await expect.poll(() => provider.waiting(STATIONS), within(8_000)).toBe(1);
   const unrelated = (await attempts(FUEL)).at(-1)!;
+  expect(unrelated.outcome).toBe("running");
   const mapped = await derived(quick, 3, {
     readers: {
       "charging/irve": (code) => code.replace('occupe:"occupied"', 'occupe:"reserved"'),

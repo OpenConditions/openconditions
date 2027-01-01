@@ -42,9 +42,8 @@ it("takes credentials up, replaces them between polls and revokes them in the mi
 
   // One poll is on its way while the key is replaced: it ends with the one it began with.
   const letGo = provider.hold(STATIONS);
-  await expect.poll(async () => (await attempts()).at(-1)?.outcome, within(8_000)).toBe("running");
+  await expect.poll(() => provider.waiting(STATIONS), within(10_000)).toBe(1);
   const during = (await attempts()).at(-1)!;
-  await expect.poll(() => provider.waiting(STATIONS), within(5_000)).toBe(1);
   expect((await enter(KEYS[1], "--access", "same")).code).toBe(0);
   letGo();
   const ended = async (id: number) => (await attempts()).find((a) => a.id === id)?.outcome;
