@@ -10,7 +10,7 @@
  * enrolled key and a token issuance/redemption stay unlinkable in the logs.
  */
 
-import rateLimit, { normalizeIP } from "@fastify/rate-limit";
+import rateLimit from "@fastify/rate-limit";
 import {
   CLAIM_VERSION,
   checkGeometryPlausibility,
@@ -295,8 +295,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
 
   await app.register(rateLimit, {
     global: false,
-    // Retain the reporter route's IPv6 /64 grouping after handling malformed input.
-    keyGenerator: (req) => normalizeIP(clientAddressKey(req.ip)),
+    keyGenerator: (req) => clientAddressKey(req.ip),
   });
 
   // A relayed enrollment is counted in the relay's

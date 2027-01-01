@@ -1,11 +1,26 @@
 import { BlockList, isIP, isIPv4, isIPv6, SocketAddress } from "node:net";
 
-/** One rate key per address, including alternate spellings of a mapped IPv4
- * address. Never meter unparseable forwarded text as a new client. */
-export function clientAddressKey(address: string): string {
+/** An address in its one spelling, a mapped IPv4 address as that; undefined for other text. */
+function plainAddress(address: string): string | undefined {
   if (isIPv4(address)) return address;
-  if (!isIPv6(address)) return "unknown";
+  if (!isIPv6(address)) return undefined;
   return new SocketAddress({ address, family: "ipv6" }).address.replace(/^::ffff:(?=\d+\.)/, "");
+}
+
+/**
+ * What a client is limited by: its IPv4 address, or the /64 network of its IPv6
+ * address, since one host is usually handed all of that and would otherwise have
+ * a new allowance at every address in it. Text that is no address is one client.
+ */
+export function clientAddressKey(address: string): string {
+  const plain = plainAddress(address);
+  if (plain === undefined) return "unknown";
+  if (isIPv4(plain)) return plain;
+  const [head = "", tail] = plain.split("::");
+  const groups = (part: string) => (part === "" ? [] : part.split(":"));
+  const missing = tail === undefined ? 0 : 8 - groups(head).length - groups(tail).length;
+  const all = [...groups(head), ...Array<string>(missing).fill("0"), ...groups(tail ?? "")];
+  return `${all.slice(0, 4).join(":")}::/64`;
 }
 
 type Range = { start: number; end: number };
@@ -22,8 +37,8 @@ function ipv4Range(address: string, hostBits: number): Range | undefined {
     rule.addSubnet(address, 128 - hostBits, "ipv6");
     return rule.check("0.0.0.0") ? { start: 0, end: 2 ** 32 } : undefined;
   }
-  const ip = clientAddressKey(address);
-  if (!isIPv4(ip)) return undefined;
+  const ip = plainAddress(address);
+  if (ip === undefined || !isIPv4(ip)) return undefined;
   const value = ip.split(".").reduce((n, octet) => n * 256 + Number(octet), 0);
   const size = 2 ** hostBits;
   const start = value - (value % size);

@@ -25,21 +25,18 @@ export interface RateLimiterOptions {
   max: number;
   /** Window over which a full `max` tokens regenerate, in milliseconds. */
   windowMs: number;
-  /** Client key; defaults to forwarded IP + TCP peer (XFF-rotation resistant). */
+  /** Client key; default {@link clientKey}. */
   keyFn?: (req: FastifyRequest) => string;
   /** Injectable clock — defaults to Date.now (tests pass a controllable one). */
   now?: () => number;
 }
 
 /**
- * Composite key of the proxy-derived IP and the real TCP peer. Behind Traefik
- * `req.ip` is the forwarded client; the peer pins direct-exposure clients so a
- * spoofed X-Forwarded-For can't mint a fresh bucket per request.
+ * Who a request counts for: the address that connected, or the client a proxy
+ * the operator named forwards it for ({@link createTrustProxy}). Everything a
+ * client may only do so much of goes by this one key.
  */
-export function clientKey(req: FastifyRequest): string {
-  const peer = req.socket?.remoteAddress ?? "unknown";
-  return `${clientAddressKey(req.ip)}|${peer}`;
-}
+export const clientKey = (req: FastifyRequest): string => clientAddressKey(req.ip);
 
 export class RateLimiter {
   private readonly buckets = new Map<string, Bucket>();
@@ -110,22 +107,30 @@ export class RateLimiter {
   }
 }
 
-// Internal callers (the container healthcheck, a co-located CLI) reach us over
-// the loopback peer and skip the limiter entirely.
-const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+/** How often a forwarding header nobody vouches for is said to be ignored. */
+const FORWARDED_WARNING_MS = 10 * 60_000;
 
 /**
- * Applies `limiter` to every request but the health probe (`/status`),
- * loopback peers and the operator. Register it after `registerScope`, whose
- * hook decides the scope this one reads.
+ * Applies `limiter` to every request but the health probe (`/status`) and the
+ * operator's. A loopback peer is limited like any other: a proxy on the same host
+ * connects from there. Register it after `registerScope`, whose hook decides the
+ * scope this one reads.
  */
 export function registerRateLimit(app: FastifyInstance, limiter: RateLimiter): void {
   const rateLimit = limiter.hook();
+  let warnedAt = Number.NEGATIVE_INFINITY;
   app.addHook("onRequest", async (req, reply) => {
+    const ignored =
+      req.headers["x-forwarded-for"] !== undefined && req.ip === req.socket.remoteAddress;
+    if (ignored && Date.now() - warnedAt >= FORWARDED_WARNING_MS) {
+      warnedAt = Date.now();
+      // Without the address: a client can send the header itself.
+      req.log.warn(
+        "an X-Forwarded-For was ignored, since TRUST_PROXY_CIDRS does not name who sent it: if that is your reverse proxy, name it, or all clients behind it share one limit",
+      );
+    }
     if (req.url === "/status" || req.url.startsWith("/status?")) return;
     if (scopeOf(req) === "operator") return;
-    const peer = req.socket?.remoteAddress;
-    if (peer && LOOPBACK.has(peer)) return;
     return rateLimit(req, reply);
   });
 }

@@ -30,24 +30,26 @@ OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES=172.18.0.2
 
 For Compose, put each setting in the corresponding service file, `ingest.env`, `contributions-api.env` or `federation.env`. Recreate the affected containers. [Configure forwarding](#proxy-configurations) and [check the client address](#check-your-setup).
 
-Ingest uses the resolved client address and the immediate socket address for its [rate limit](configuration.md#http-access). If the proxy connects over `127.0.0.1` or `::1`, ingest skips rate limiting. Enforce the limit at the proxy in that case.
+Ingest uses the resolved client address for its [limits](configuration.md#http-access). A proxy on the same host connects from `127.0.0.1`, `::1` or the address of a container bridge. Name that address too, or all its clients share one limit.
 
 The contributions API uses the resolved client address for direct enrollments and `GET /contrib/reporter/me`. A relay such as OpenMapX’s API sends no user address. Enrollments bearing its [relay token](contributions.md#behind-a-relay) share a separate allowance even behind a trusted proxy.
 
-Ingest and direct enrollment count individual IPv6 addresses. A client with a rotating address can therefore receive more than one allowance. If you need a per-network limit, enforce it at the proxy too. Reporter reads and anonymous federation reads already group IPv6 clients by /64.
+Every service counts an IPv6 client by its /64 network, since one host can usually use any address in it.
+
+OpenMapX’s API reads with the [operator token](configuration.md#http-access), which has no limit, and sends no user address. If OpenMapX’s own proxy also publishes ingest to clients, set `TRUST_PROXY_CIDRS` to that proxy’s address. Name a whole container network only if nothing but the proxy can connect from it.
 
 ## What each service trusts
 
-| Service           | Setting                                             | Default                                                          |
-| ----------------- | --------------------------------------------------- | ---------------------------------------------------------------- |
-| Ingest            | `TRUST_PROXY_CIDRS` for the proxy that connects     | Loopback, link-local and private ranges, for that one proxy only |
-| Ingest            | `TRUST_PROXY_CHAIN_CIDRS` for the proxies before it | None, so one proxy hop is accepted                               |
-| Contributions API | `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES`      | None                                                             |
-| Federation        | `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES`         | None                                                             |
+| Service           | Setting                                             | Default                            |
+| ----------------- | --------------------------------------------------- | ---------------------------------- |
+| Ingest            | `TRUST_PROXY_CIDRS` for the proxy that connects     | None                               |
+| Ingest            | `TRUST_PROXY_CHAIN_CIDRS` for the proxies before it | None, so one proxy hop is accepted |
+| Contributions API | `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES`      | None                               |
+| Federation        | `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES`         | None                               |
 
 Use comma-separated IPv4 or IPv6 addresses or subnets. Only `TRUST_PROXY_CIDRS` also accepts `loopback`, `linklocal` and `uniquelocal`. In the contributions and federation lists include every proxy, even the one connecting to the service.
 
-A service reads addresses from the nearest proxy outwards. It treats the first untrusted address as the client and ignores entries beyond it. If a client connects directly from an untrusted address, its headers have no effect. Set `TRUST_PROXY_CIDRS` explicitly if other machines or containers on private addresses can reach ingest.
+A service reads addresses from the nearest proxy outwards. It treats the first untrusted address as the client and ignores entries beyond it. If a client connects directly from an untrusted address, its headers have no effect.
 
 Both ingest roles validate `TRUST_PROXY_CHAIN_CIDRS` at startup. This setting and `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES` reject hostnames, hop counts and combinations that cover all IPv4 or all IPv6 addresses. This includes two complementary `/1` ranges and `::ffff:0:0/96`. Even an accepted range such as `2000::/3` can include real clients. Federation accepts universal ranges, which would let anyone choose their client address. Use only your proxies' addresses.
 
@@ -75,7 +77,7 @@ Nginx and Caddy can check the chain themselves and forward a single address. Kee
 - Use the CDN’s origin authentication or restrict the origin firewall to its ranges. A direct connection can bypass the CDN’s protections.
 - A CDN's ranges can be shared by all its customers. An address range alone does not prove that a request passed through your configuration of the CDN.
 - Take the ranges from the list the CDN publishes and check it regularly. A missing range makes the clients behind it share one limit. A range the CDN has given up lets its next owner choose client addresses. The services read the settings at start, so restart them after a change.
-- Have the CDN append the connecting address to `X-Forwarded-For` or replace the header with that address. The services ignore vendor headers such as `CF-Connecting-IP`. Send bare addresses. Malformed client entries such as `203.0.113.1:50000` and `unknown` stop the lookup and share a fallback allowance. Ingest also includes the immediate socket address in its rate key.
+- Have the CDN append the connecting address to `X-Forwarded-For` or replace the header with that address. The services ignore vendor headers such as `CF-Connecting-IP`. Send bare addresses. Malformed client entries such as `203.0.113.1:50000` and `unknown` stop the lookup and share a fallback allowance.
 
 ## Peer certificates
 

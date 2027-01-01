@@ -100,7 +100,7 @@ The operator token only reads. It opens no administration. Keep it out of public
 
 On-demand fetches leave one of the API's database connections free for reads from storage, so keep `OPENCONDITIONS_DB_API_MAX` at 2 or more. The request log names the method and route. It leaves out the query, the record ID and the caller's address.
 
-The limiter skips `/status` and loopback connections. Set [`TRUST_PROXY_CIDRS` and `TRUST_PROXY_CHAIN_CIDRS`](reverse-proxies.md) before sharing the API. For a separate, private metrics listener, see [Prometheus](monitoring.md).
+The limiter skips `/status` only. It counts IPv6 clients by /64 network. Without [`TRUST_PROXY_CIDRS` and `TRUST_PROXY_CHAIN_CIDRS`](reverse-proxies.md), ingest believes no forwarded address and all clients behind a reverse proxy share one limit. For a separate, private metrics listener, see [Prometheus](monitoring.md).
 
 ## Outgoing requests
 

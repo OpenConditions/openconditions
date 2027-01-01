@@ -260,8 +260,8 @@
       "TRUST_PROXY_CIDRS": {
         "type": "string",
         "title": "Trusted proxy ranges",
-        "description": "Address ranges of proxies that connect directly to primary ingest. These ranges apply only to the first hop.",
-        "default": "loopback,linklocal,uniquelocal",
+        "description": "Addresses or subnets of the reverse proxies that connect to primary ingest and whose X-Forwarded-For names the client its limits go by. Empty: nobody is believed, and all clients behind a proxy share one limit. Name only proxies, never a network clients are on.",
+        "default": "",
         "x-openmapx-secret": false
       },
       "TRUST_PROXY_CHAIN_CIDRS": {

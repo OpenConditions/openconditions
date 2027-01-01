@@ -361,8 +361,8 @@ const SERVICE_FIELDS: Readonly<Record<string, ServiceField>> = {
   TRUST_PROXY_CIDRS: {
     title: "Trusted proxy ranges",
     description:
-      "Address ranges of proxies that connect directly to primary ingest. These ranges apply only to the first hop.",
-    default: "loopback,linklocal,uniquelocal",
+      "Addresses or subnets of the reverse proxies that connect to primary ingest and whose X-Forwarded-For names the client its limits go by. Empty: nobody is believed, and all clients behind a proxy share one limit. Name only proxies, never a network clients are on.",
+    default: "",
   },
   TRUST_PROXY_CHAIN_CIDRS: {
     title: "Trusted proxies beyond the first",
