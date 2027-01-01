@@ -246,7 +246,13 @@ it("trains only on the current location, independent of delivery order and corre
     } else {
       await acquire([...first, ...samples(1, a, 100), latest]);
       if (site === "corrected") await acquire(samples(1, b, 40));
-      if (site === "return") await acquire(samples(2, a, 60));
+      if (site === "return") {
+        // Record the return at the hour boundary. A single batch ending at
+        // :00:29 would conservatively exclude the entire move hour.
+        const returned = samples(2, a, 60);
+        await acquire(returned.slice(0, 1));
+        await acquire(returned.slice(1));
+      }
     }
     await bindSite(sql, siteKey("src", site), segmentId, at(3), 0, 1);
   }
