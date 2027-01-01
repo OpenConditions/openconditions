@@ -116,7 +116,7 @@ it("reaches the same visible records, history and cursors as the independent sub
         const page = await exchange.heard(ControlsPage.parse(answer));
         expect(
           await landControlsPage(ctx, await grant(), ControlsRequest.parse(request), page),
-        ).toEqual({ status: "landed", erased: 1 });
+        ).toEqual({ status: "landed", erased: 1, unknown: [] });
         return;
       }
       case "GrantRefusal":

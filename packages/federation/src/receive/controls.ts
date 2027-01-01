@@ -2,7 +2,7 @@ import { ENDED_GRANT_TOLD_SEC, recordErasure } from "@openconditions/core/server
 import type { RecordClass } from "@openconditions/model";
 import { lockInstanceRevision, suppressReceived } from "@openconditions/storage";
 import type postgres from "postgres";
-import type { ControlsPage, ControlsRequest } from "../contract/messages.js";
+import { type ControlsPage, type ControlsRequest, isErasure } from "../contract/messages.js";
 import { PROTOCOL_VERSION } from "../contract/selection.js";
 import { PURGED_REASONS } from "./authority.js";
 import { disposeBatch } from "./disposal.js";
@@ -121,7 +121,12 @@ async function eraseAt(
 }
 
 export type ControlsLanded =
-  | { status: "landed"; erased: number }
+  | {
+      status: "landed";
+      erased: number;
+      /** The kinds of the controls passed over, one for each: this release does not know them. */
+      unknown: string[];
+    }
   | { status: "stale" }
   | { status: "malformed"; reason: string };
 
@@ -173,7 +178,7 @@ export async function landControlsPage(
     const erased = await eraseAt(
       tx,
       held,
-      page.controls.map(({ class: cls, position, at, referred }) => ({
+      page.controls.filter(isErasure).map(({ class: cls, position, at, referred }) => ({
         class: cls,
         position,
         version: at.version,
@@ -187,7 +192,8 @@ export async function landControlsPage(
              controls_pending = ${page.more}, control_revision = control_revision + 1,
              shown_until = CASE WHEN ${page.more} THEN shown_until ELSE ${shownUntil(now)}::timestamptz END
        WHERE ref = ${held.ref}`;
-    return { status: "landed", erased };
+    const unknown = page.controls.flatMap((c) => (isErasure(c) ? [] : [c.kind]));
+    return { status: "landed", erased, unknown };
   });
   // Release the instance, grants and erasure lock before physical disposal.
   if (!deferDisposal && result.status === "landed" && result.erased)

@@ -564,7 +564,8 @@ export const ControlsRequest = request("ControlsRequest", {
 export type ControlsRequest = z.output<typeof ControlsRequest>;
 
 /**
- * What a receiver applies before anything else. `erase` names the place of a
+ * What a receiver applies before anything else, and the only kind this build
+ * knows. `erase` names the place of a
  * record whose content is to be deleted, its events included, and never taken
  * again. It is told to everyone whose grant covers the class: whoever holds
  * the record was given its position with it, and a position nobody gave it
@@ -580,10 +581,28 @@ export const Control = z.object({
 });
 export type Control = z.output<typeof Control>;
 
+/**
+ * A control of a kind this build does not know, by what every kind has. It is
+ * passed over and counted: a kind may be added to this version of the protocol
+ * only if it loosens something, so whoever does not know it shows too little
+ * and never too much. One that demands something takes a new version.
+ */
+export const UnknownControl = z.object({
+  at: EventPosition,
+  kind: Reason.refine((kind) => kind !== "erase", "an erasure names its place").meta({
+    not: { const: "erase" },
+  }),
+});
+export type UnknownControl = z.output<typeof UnknownControl>;
+
+/** Whether a control is one this build applies. */
+export const isErasure = (control: Control | UnknownControl): control is Control =>
+  control.kind === "erase";
+
 export const ControlsPage = answer("ControlsPage", {
   grant: GrantId,
   epoch: Epoch,
-  controls: z.array(Control).max(CONTROL_PAGE_LIMIT),
+  controls: z.array(z.union([Control, UnknownControl])).max(CONTROL_PAGE_LIMIT),
   through: EventPosition,
   more: z.boolean(),
 });

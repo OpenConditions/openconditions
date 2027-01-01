@@ -53,55 +53,95 @@
       "maxItems": 200,
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "at": {
+        "anyOf": [
+          {
             "type": "object",
             "properties": {
-              "version": {
+              "at": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ordinal": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "version",
+                  "ordinal"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "erase"
+              },
+              "class": {
+                "type": "string",
+                "enum": [
+                  "feature",
+                  "situation",
+                  "observation",
+                  "offer"
+                ]
+              },
+              "position": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
-              "ordinal": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 2147483647
+              "referred": {
+                "type": "boolean"
               }
             },
             "required": [
-              "version",
-              "ordinal"
+              "at",
+              "kind",
+              "class",
+              "position",
+              "referred"
             ]
           },
-          "kind": {
-            "type": "string",
-            "const": "erase"
-          },
-          "class": {
-            "type": "string",
-            "enum": [
-              "feature",
-              "situation",
-              "observation",
-              "offer"
+          {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ordinal": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "version",
+                  "ordinal"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z_]*$",
+                "not": {
+                  "const": "erase"
+                }
+              }
+            },
+            "required": [
+              "at",
+              "kind"
             ]
-          },
-          "position": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "referred": {
-            "type": "boolean"
           }
-        },
-        "required": [
-          "at",
-          "kind",
-          "class",
-          "position",
-          "referred"
         ]
       }
     },

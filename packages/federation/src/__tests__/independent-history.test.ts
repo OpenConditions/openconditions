@@ -145,7 +145,9 @@ function talk(source: string, over: Json = {}) {
           type: "ControlsPage",
           ...head,
           ...about(request),
-          controls: [{ at: { version, ordinal: 1 }, class: "situation", position, referred }],
+          controls: [
+            { at: { version, ordinal: 1 }, kind: "erase", class: "situation", position, referred },
+          ],
           through: { version, ordinal: 2147483647 },
           more: false,
         },

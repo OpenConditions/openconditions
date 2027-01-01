@@ -1,7 +1,12 @@
 import { eraseRecordWithOrigins, liftRecord, readInstanceRevision } from "@openconditions/storage";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type EventsPage, type EventsRequest, PROTOCOL_VERSION } from "../contract/index.js";
+import {
+  ControlsPage,
+  type EventsPage,
+  type EventsRequest,
+  PROTOCOL_VERSION,
+} from "../contract/index.js";
 import { PAGE_BUDGET, readControls, readEvents } from "../publish/index.js";
 import { hideUntilRead } from "../receive/grants.js";
 import {
@@ -282,6 +287,41 @@ it("drops a page of events that lands while its publisher's erasure does", async
   expect(told).toMatchObject([{ landed: { status: "landed", erased: 1 } }]);
   expect(landed).toEqual({ status: "stale" });
   await nothingLeft();
+});
+
+it("passes over a control it does not know, and counts it", async () => {
+  await exchange.round();
+  await eraseRecordWithOrigins(
+    a.sql,
+    { class: "situation", id: ERASED },
+    { registry, instanceId: A, now: clock.advance(5) },
+  );
+  await exchange.check();
+  const held = await exchange.grant(EVENTS);
+  const request = controlsRequest(exchange.receiver, held);
+  const read = await readControls(exchange.publisher, B, request);
+  if (!read.ok) throw new Error("refused");
+  const [erase] = read.value.controls;
+  const at = { ...erase!.at, ordinal: erase!.at.ordinal + 1 };
+  const page = ControlsPage.parse({
+    ...read.value,
+    controls: [erase, { at, kind: "restore", class: "situation", position: 7, since: 1 }],
+  });
+  const landed = await landControlsPage(exchange.receiver, held, request, page);
+  expect(landed).toEqual({ status: "landed", erased: 1, unknown: ["restore"] });
+  expect([...(await shown(b, "situation", clock.now)).keys()]).not.toContain(ERASED);
+  // It is over with them: none is asked for again, and the source is read on.
+  expect(await exchange.grant(EVENTS)).toMatchObject({
+    control_version: page.through.version,
+    controls_pending: false,
+  });
+  await exchange.round();
+  expect((await exchange.check()).due).toEqual([]);
+  // Its place among the others has to be right all the same.
+  const next = await exchange.grant(EVENTS);
+  expect(
+    await landControlsPage(exchange.receiver, next, controlsRequest(exchange.receiver, next), page),
+  ).toEqual({ status: "malformed", reason: "erasures are out of order" });
 });
 
 it("gets a record back with the next check once its erasure here is lifted", async () => {
@@ -770,7 +810,7 @@ it("drops a bodyless exit before the current record that was derived from the er
       },
       { deferDisposal: true },
     ),
-  ).toEqual({ status: "landed", erased: 1 });
+  ).toEqual({ status: "landed", erased: 1, unknown: [] });
   expect([...(await shown(b, "situation", clock.now)).keys()]).toEqual([
     `oc:situation:${EVENTS}:two`,
   ]);
@@ -1110,7 +1150,7 @@ it("suppresses a known site at commit and resumes bounded disposal while another
         await landControlsPage(exchange.receiver, grant, control, page, {
           deferDisposal: true,
         }),
-      ).toEqual({ status: "landed", erased: 1 });
+      ).toEqual({ status: "landed", erased: 1, unknown: [] });
       disposal = disposeBatch(b.sql);
       await waiting(1);
       // The control transaction is complete, not merely partway through.

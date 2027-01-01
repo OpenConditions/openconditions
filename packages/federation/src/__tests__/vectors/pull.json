@@ -1,6 +1,6 @@
 {
   "protocolVersion": "0.4",
-  "note": "Messages no peer accepts, each one change away from a message of exchange.json. \"schema\" ones fail the JSON Schema, \"contract\" ones only a rule of the specification. Then selections with the name each is granted under.",
+  "note": "Messages no peer accepts, each one change away from a message of exchange.json. \"schema\" ones fail the JSON Schema, \"contract\" ones only a rule of the specification. Then messages every peer accepts though it may not know all of them, and selections with the name each is granted under.",
   "refused": [
     {
       "name": "another protocol version",
@@ -1105,6 +1105,50 @@
             "kind": "erase",
             "class": "situation",
             "position": 1006,
+            "referred": false
+          }
+        ],
+        "through": {
+          "version": 103,
+          "ordinal": 2147483647
+        },
+        "more": false
+      }
+    }
+  ],
+  "accepted": [
+    {
+      "name": "a control of a kind that is added later, beside an erasure",
+      "message": {
+        "type": "ControlsPage",
+        "protocol": "0.4",
+        "origin": "a.example.org",
+        "audience": "b.example.org",
+        "history": {
+          "epoch": "00000000-0000-4000-8000-000000000001",
+          "startedAt": "2026-10-01T10:00:00.000Z"
+        },
+        "grant": "00000000-0000-4000-8000-000000000002",
+        "epoch": "00000000-0000-4000-8000-000000000003",
+        "controls": [
+          {
+            "at": {
+              "version": 103,
+              "ordinal": 1
+            },
+            "kind": "restore",
+            "class": "situation",
+            "position": 1002,
+            "since": 101
+          },
+          {
+            "at": {
+              "version": 103,
+              "ordinal": 2
+            },
+            "kind": "erase",
+            "class": "situation",
+            "position": 1003,
             "referred": false
           }
         ],

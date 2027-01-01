@@ -204,6 +204,23 @@ describe("controls and retained history", () => {
     expect(subscriber.askForEvents(source)["after"]).toBeUndefined();
   });
 
+  it("passes over a control of a kind it does not know, and counts it", () => {
+    const subscriber = history();
+    const [erase] = controls["controls"];
+    const unknown = { at: { ...erase.at, ordinal: erase.at.ordinal + 1 }, kind: "restore" };
+    subscriber.take(
+      subscriber.askForErasures(source),
+      { ...controls, controls: [erase, unknown] },
+      at,
+    );
+    expect(subscriber.passedOver).toEqual(["restore"]);
+    expect(subscriber.askForErasures(source)["after"]).toEqual(controls["through"]);
+    const known = history();
+    known.take(known.askForErasures(source), controls, at);
+    expect(subscriber.happenings(at)).toEqual(known.happenings(at));
+    expect(subscriber.holds(at)).toEqual(known.holds(at));
+  });
+
   it("retains history on release but checks it before reuse and replays after rights change", () => {
     const subscriber = history();
     const grant = subscriber.grants.get(selectionName(vector.selections[0]!))!;

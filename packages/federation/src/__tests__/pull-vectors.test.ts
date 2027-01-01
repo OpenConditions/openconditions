@@ -16,6 +16,7 @@ type Message = { type: ContractMessage };
 interface Vectors {
   protocolVersion: string;
   refused: { name: string; by: "schema" | "contract"; message: { type: ContractMessage } }[];
+  accepted: { name: string; message: { type: ContractMessage } }[];
   selections: { selection: unknown; canonical: string; hash: string }[];
 }
 
@@ -61,6 +62,12 @@ describe("the pull contract's vectors", () => {
   it.each(vectors.refused)("refuse $name", ({ by, message }) => {
     expect(parses(message)).toBe(false);
     expect(validators.get(message.type)?.(message)).toBe(by === "contract");
+  });
+
+  it.each(vectors.accepted)("accept $name", ({ message }) => {
+    expect(parses(message)).toBe(true);
+    const validate = validators.get(message.type);
+    expect(validate?.(message), JSON.stringify(validate?.errors)).toBe(true);
   });
 
   it.each(vectors.selections)("name $canonical", ({ selection, hash }) => {

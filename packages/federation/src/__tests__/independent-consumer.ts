@@ -297,6 +297,8 @@ export class Subscriber {
   /** Positions stay erased through a full read, even when the ID was unknown. */
   readonly #erasedPlaces = new Set<string>();
   /** Local request metadata. A page sent before an erasure cannot land even after repair. */
+  /** The kinds of the controls it was sent and does not know. */
+  readonly passedOver: string[] = [];
   readonly #issued = new WeakMap<Json, { baseline: number; controls: number }>();
   /** How far the erasures of each grant were read when a check was sent. */
   readonly #asked = new WeakMap<Json, Map<string, number>>();
@@ -968,8 +970,12 @@ export class Subscriber {
       last = control["at"];
     }
     must(!last || !later(last, page["through"]), "control cursor went backwards");
-    for (const control of page["controls"] as Json[])
-      this.#eraseAt(asked, control["class"], control["position"], control["referred"]);
+    for (const control of page["controls"] as Json[]) {
+      if (control["kind"] === "erase")
+        this.#eraseAt(asked, control["class"], control["position"], control["referred"]);
+      // A kind added later only loosens something.
+      else this.passedOver.push(control["kind"]);
+    }
     asked.controlsTo = page["through"];
     asked.controls = page["more"] ? "drain" : "clear";
     if (!page["more"]) asked.answered = ms(now);

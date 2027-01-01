@@ -795,6 +795,12 @@ export class PeerPull {
         `${peer.instanceId} erased ${landed.erased} known ids of ${grant.source_id}`,
       );
     }
+    if (landed.status === "landed" && landed.unknown.length > 0) {
+      this.deps.log.warn(
+        `${peer.instanceId} sent ${landed.unknown.length} controls of ${grant.source_id} of a kind this release does not know ` +
+          `(${[...new Set(landed.unknown)].join(", ")}): passed over`,
+      );
+    }
     return landed.status === "landed" && answer.value.more;
   }
 

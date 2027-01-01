@@ -22,6 +22,8 @@ The command answers `erased`, `already erased`, `erased what was received from <
 
 An erasure has no end. While it stands, your instance stores nothing of the record again, whether a feed, an on-demand answer, a peer or a restored file brings it. To allow the record back, run `node dist/admin.js lift <recordId>`. What its publisher still states returns with the next poll. What was deleted does not.
 
+**Lifting an erasure doesn't reach your peers.** Every peer that had the record keeps it out for 400 days, and longer while you send it. No command on their side brings it back. The record reaches them only if it is published under another ID. Check the ID before you erase.
+
 ### What goes with the record
 
 - **The record and its past.** Its content, revisions and events go. Until the [history sweep](storage.md) purges it, the database keeps a row with class, kind, identifiers, source and terms, so that peers can be told. `GET /situations/<id>` and the other reads answer 404.
