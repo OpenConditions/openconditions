@@ -1,4 +1,4 @@
-import { enumCheckSql } from "@openconditions/model";
+import { enumCheckSql, RECORD_CLASSES } from "@openconditions/model";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -36,8 +36,15 @@ export const sourcePublication = conditionsSchema.table(
      * rewritten. A reader holding such a version compares everything.
      */
     repairFloor: bigint("repair_floor", { mode: "number" }).notNull().default(0),
-    /** Events up to this version may be gone from the journal. */
+    /** History before a database reset, across every class. */
     eventFloor: bigint("event_floor", { mode: "number" }).notNull().default(0),
+    /** Last removed event per class, including a partially pruned version. */
+    eventFloors: jsonb("event_floors")
+      .$type<Record<string, { version: number; ordinal: number }>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    /** Advances even if a class is turned off and on with no intervening write. */
+    eventGeneration: bigint("event_generation", { mode: "number" }).notNull().default(0),
     /**
      * By record class, the version from which every change of the source is in
      * the journal. A class that is not captured has none.
@@ -108,7 +115,7 @@ export const federationErasure = conditionsSchema.table(
     }),
     check(
       "federation_erasure_record_class_check",
-      sql.raw(enumCheckSql("record_class", REVISIONED_CLASSES)),
+      sql.raw(enumCheckSql("record_class", RECORD_CLASSES)),
     ),
   ],
 );

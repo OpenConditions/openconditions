@@ -560,7 +560,7 @@ CREATE TABLE "conditions"."federation_erasure" (
 	"erased_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"record_class" text NOT NULL,
 	CONSTRAINT "federation_erasure_pkey" PRIMARY KEY("source_id","version","ordinal"),
-	CONSTRAINT "federation_erasure_record_class_check" CHECK ("record_class" IN ('situation', 'feature', 'offer'))
+	CONSTRAINT "federation_erasure_record_class_check" CHECK ("record_class" IN ('feature', 'situation', 'observation', 'offer'))
 );
 --> statement-breakpoint
 CREATE TABLE "conditions"."source_publication" (
@@ -569,6 +569,8 @@ CREATE TABLE "conditions"."source_publication" (
 	"version" bigint DEFAULT 0 NOT NULL,
 	"repair_floor" bigint DEFAULT 0 NOT NULL,
 	"event_floor" bigint DEFAULT 0 NOT NULL,
+	"event_floors" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"event_generation" bigint DEFAULT 0 NOT NULL,
 	"events_since" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"withheld" boolean DEFAULT false NOT NULL,
 	"pending" boolean DEFAULT false NOT NULL,
@@ -946,6 +948,8 @@ CREATE TABLE "conditions"."federation_journal" (
 	"epoch" uuid NOT NULL,
 	"started_at" timestamp with time zone NOT NULL,
 	"seen_xid" "xid8" NOT NULL,
+	"pruned_xid" "xid8",
+	"pruned_seq" bigint,
 	"timeline_id" integer,
 	"database_oid" bigint,
 	"system_identifier" bigint,
@@ -1374,6 +1378,9 @@ CREATE TABLE "conditions"."source_status" (
 	"accepted_readings_at" timestamp with time zone,
 	"accepted_offers_at" timestamp with time zone,
 	"accepted_records_at" timestamp with time zone,
+	"accepted_readings_cadence_sec" integer,
+	"accepted_offers_cadence_sec" integer,
+	"accepted_records_cadence_sec" integer,
 	"accepted_cadence_sec" integer,
 	"accepted_slowest_cadence_sec" integer,
 	"accepted_freshness_window_sec" integer,
@@ -1489,6 +1496,7 @@ CREATE TABLE "conditions"."source" (
 	"rights" jsonb,
 	"effective_policy" jsonb DEFAULT '{"permissions":{"display":"unknown","redistribute":"unknown","derive":"unknown","retain":"unknown","commercial":"unknown"},"duties":{"attributionRequired":null,"changeNotice":null,"shareAlike":false,"notices":[]},"denied":[],"hold":null}'::jsonb NOT NULL,
 	"effective_reason" text DEFAULT 'declared' NOT NULL,
+	"policy_generation" bigint DEFAULT 0 NOT NULL,
 	"effective_since" timestamp with time zone DEFAULT now() NOT NULL,
 	"withheld" text[] GENERATED ALWAYS AS (array_remove(ARRAY[CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' THEN 'read' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'share' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,retain}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'copy' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,derive}' = 'no' THEN 'derive' END, CASE WHEN "effective_policy" #>> '{permissions,display}' = 'no' OR "effective_policy" #>> '{permissions,redistribute}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{permissions,derive}' IS DISTINCT FROM 'yes' OR "effective_policy" #>> '{duties,shareAlike}' = 'true' THEN 'share_derived' END, CASE WHEN "effective_policy" #>> '{permissions,retain}' = 'no' THEN 'keep' END]::text[], NULL)) STORED NOT NULL,
 	"copy_withheld_since" timestamp with time zone,
@@ -1576,6 +1584,9 @@ CREATE INDEX "observation_latest_effective_from_idx" ON "conditions"."observatio
 CREATE INDEX "observation_latest_crowd_record_id_idx" ON "conditions"."observation_latest" USING btree ("crowd_record_id") WHERE "conditions"."observation_latest"."crowd_record_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "observation_rollup_daily_day_utc_idx" ON "conditions"."observation_rollup_daily" USING btree ("day_utc");--> statement-breakpoint
 CREATE INDEX "observation_rollup_hourly_hour_utc_idx" ON "conditions"."observation_rollup_hourly" USING btree ("hour_utc");--> statement-breakpoint
+CREATE INDEX "federation_grant_open_idx" ON "conditions"."federation_grant" USING btree ("audience","id") WHERE closed_at IS NULL;--> statement-breakpoint
+CREATE INDEX "federation_grant_closed_idx" ON "conditions"."federation_grant" USING btree ("closed_at") WHERE closed_at IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "federation_grant_selection_idx" ON "conditions"."federation_grant" USING btree ("audience","selection_hash");--> statement-breakpoint
 CREATE INDEX "federation_grant_source_id_idx" ON "conditions"."federation_grant" USING btree ("source_id");--> statement-breakpoint
 CREATE INDEX "peer_event_class_record_id_idx" ON "conditions"."peer_event" USING btree ("class","record_id");--> statement-breakpoint
 CREATE INDEX "peer_event_journalled_at_idx" ON "conditions"."peer_event" USING btree ("journalled_at");--> statement-breakpoint
@@ -1637,6 +1648,9 @@ CREATE INDEX "importer_release_sequence_idx" ON "conditions"."importer_release" 
 CREATE INDEX "importer_release_content_digest_idx" ON "conditions"."importer_release_content" USING btree ("digest");--> statement-breakpoint
 CREATE INDEX "federation_nonce_expires_at_idx" ON "conditions"."federation_nonce" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "federation_outbox_record_class_record_id_seq_idx" ON "conditions"."federation_outbox" USING btree ("record_class","record_id","seq");--> statement-breakpoint
+CREATE INDEX "federation_outbox_class_frontier_idx" ON "conditions"."federation_outbox" USING btree ("source_id","record_class","version","ordinal") WHERE operation <> 'erase';--> statement-breakpoint
+CREATE INDEX "federation_outbox_offer_subject_idx" ON "conditions"."federation_outbox" USING btree ((COALESCE("snapshot" #>> '{subject,featureId}', "snapshot" #>> '{subject,situationId}'))) WHERE record_class='offer';--> statement-breakpoint
+CREATE INDEX "federation_outbox_inputs_idx" ON "conditions"."federation_outbox" USING gin (("snapshot" #> '{provenance,derivedFrom,records}') jsonb_path_ops) WHERE snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "federation_outbox_txid_seq_idx" ON "conditions"."federation_outbox" USING btree ("txid","seq");--> statement-breakpoint
 CREATE INDEX "federation_outbox_created_at_idx" ON "conditions"."federation_outbox" USING btree ("created_at");--> statement-breakpoint
 CREATE INDEX "federation_subscription_peer_id_idx" ON "conditions"."federation_subscription" USING btree ("peer_id");--> statement-breakpoint
@@ -1659,9 +1673,9 @@ CREATE INDEX "source_withheld_idx" ON "conditions"."source" USING gin ("withheld
 CREATE VIEW "conditions"."source_evidence" AS (
     SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
            COALESCE(s.accepted_readings_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,
+             + make_interval(secs => GREATEST(1800, 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
            COALESCE(s.accepted_offers_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,
+             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,
            COALESCE(s.accepted_records_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until
+             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until
       FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL);

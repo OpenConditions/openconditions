@@ -57,6 +57,9 @@ export const federationGrant = conditionsSchema.table(
       t.sourceId,
       t.selectionHash,
     ),
+    index("federation_grant_open_idx").on(t.audience, t.id).where(sql`closed_at IS NULL`),
+    index("federation_grant_closed_idx").on(t.closedAt).where(sql`closed_at IS NOT NULL`),
+    index("federation_grant_selection_idx").on(t.audience, t.selectionHash),
     index("federation_grant_source_id_idx").on(t.sourceId),
     check(
       "federation_grant_closed_check",

@@ -320,3 +320,78 @@ describe("upsertSourceStatus — the unchanged/304 write path", () => {
     expect(row[0]!.last_row_count).toBe(42);
   }, 30_000);
 });
+
+it("keeps a retained part on the cadence that confirmed it when another part slows down", async () => {
+  const source = "parts";
+  const confirm = (
+    at: string,
+    cadenceSec: number,
+    answered: { readings?: string | null; records?: string | null },
+  ) =>
+    recordPoll(
+      sql,
+      source,
+      {
+        attemptAt: at,
+        freshnessWindowSec: 900,
+        outcome: "validated_unchanged",
+        networkValidated: true,
+        answered,
+      },
+      { cadenceSec, slowestCadenceSec: cadenceSec },
+    );
+  const at = "2026-09-11T10:00:00.000Z";
+  await confirm(at, 120, { readings: at, records: at });
+  const evidence = async () =>
+    (
+      await sql`SELECT readings_until,records_until,offers_until FROM conditions.source_evidence WHERE source=${source}`
+    )[0]!;
+  const before = await evidence();
+  await confirm("2026-09-11T10:05:00.000Z", 3600, { readings: null, records: at });
+  const after = await evidence();
+  expect(after["readings_until"]).toEqual(before["readings_until"]);
+  expect(after["records_until"]).toEqual(before["records_until"]);
+  expect(after["offers_until"]).not.toEqual(before["offers_until"]);
+});
+
+it("does not renew the entire part on a partial or rejected publication", async () => {
+  const source = "incomplete-part";
+  const at = "2026-09-11T10:00:00.000Z";
+  await recordPoll(
+    sql,
+    source,
+    {
+      attemptAt: at,
+      freshnessWindowSec: 900,
+      outcome: "validated_unchanged",
+      answered: { records: at },
+    },
+    { cadenceSec: 120, slowestCadenceSec: 120 },
+  );
+  for (const outcome of ["partial", "changed"] as const) {
+    const later = "2026-09-11T10:05:00.000Z";
+    await recordPoll(
+      sql,
+      source,
+      {
+        attemptAt: later,
+        freshnessWindowSec: 900,
+        outcome,
+        networkValidated: true,
+        answered: { records: later },
+        publication: {
+          activeEvents: 1,
+          rowCount: 1,
+          inserted: 1,
+          updated: 0,
+          deleted: 0,
+          rejected: outcome === "changed" ? 1 : 0,
+        },
+      },
+      { cadenceSec: 3600, slowestCadenceSec: 3600 },
+    );
+    const [accepted] =
+      await sql`SELECT records_until FROM conditions.source_evidence WHERE source=${source}`;
+    expect(accepted?.records_until).toEqual(new Date("2026-09-11T11:00:00.000Z"));
+  }
+});

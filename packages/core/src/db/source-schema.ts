@@ -1,6 +1,6 @@
 import { ACCESS_MODES, enumCheckSql, SOURCE_TIERS } from "@openconditions/model";
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, text } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, jsonb, text } from "drizzle-orm/pg-core";
 import { type SourceExit, withheldExitsSql } from "../source-exits.js";
 import { bytea, conditionsSchema, sealedSecretCheck, tstz } from "./columns.js";
 
@@ -58,6 +58,8 @@ export const source = conditionsSchema.table(
       }),
     /** Why the policy is what it is: `declared`, `terms`, `evidence`, `operator` or `restored`. */
     effectiveReason: text("effective_reason").notNull().default("declared"),
+    /** Fence for grants, including a denial followed immediately by a restoration. */
+    policyGeneration: bigint("policy_generation", { mode: "number" }).notNull().default(0),
     /** When what the policy allows last changed. */
     effectiveSince: tstz("effective_since").notNull().defaultNow(),
     /**
