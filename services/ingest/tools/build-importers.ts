@@ -23,6 +23,7 @@ import {
   nativeUnavailable,
 } from "../src/importers/artifacts.js";
 import { ImporterChild } from "../src/importers/child-process.js";
+import { confineFile } from "../src/importers/confine.js";
 import { type FamilyDescriptor, families } from "../src/importers/registry.js";
 
 /**
@@ -243,6 +244,20 @@ async function nativeArtifacts(
   return found;
 }
 
+/** Copies what the Node readers run under for each platform it is built for, and names those. */
+async function placeConfines(directory: string): Promise<NativePlatform[]> {
+  const placed: NativePlatform[] = [];
+  for (const platform of NATIVE_PLATFORMS) {
+    const source = join(NATIVE, platform, "confine");
+    if (!existsSync(source)) continue;
+    const bytes = await readFile(source);
+    checkExecutable(bytes, platform);
+    await place(directory, confineFile(platform), bytes, 0o755);
+    placed.push(platform);
+  }
+  return placed;
+}
+
 /** Starts an artifact as a host would: it must run and serve what its index entry says. */
 async function checkServed(artifact: InstalledArtifact): Promise<void> {
   const { family, slots, auxiliary = [] } = artifact;
@@ -315,7 +330,11 @@ export async function buildImporters(directory: string): Promise<ArtifactIndex> 
   };
   await Promise.all([work(), work(), work(), work()]);
   artifacts.sort((a, b) => a.file.localeCompare(b.file));
-  if (artifacts.some(({ target }) => target === "native")) {
+  const confines = await placeConfines(directory);
+  if (required && HOST_PLATFORM !== undefined && !confines.includes(HOST_PLATFORM)) {
+    throw new Error("confine: importers/build.sh has not built it");
+  }
+  if (confines.length > 0 || artifacts.some(({ target }) => target === "native")) {
     await copyFile(join(NATIVE, NATIVE_NOTICES), join(directory, NATIVE_NOTICES));
   }
   const index: ArtifactIndex = { protocol: PROTOCOL_VERSION, artifacts };

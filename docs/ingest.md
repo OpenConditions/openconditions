@@ -15,7 +15,7 @@ Ingest staggers catch-up requests by provider host, starting with a feed-specifi
 
 ## A second ingest process
 
-If a large feed keeps missing polls (`skipped_overlap`) or delays others, check [memory and database pressure](configuration.md#memory) first. Each process parses and writes one large poll at a time. A poll counts as large if its documents decode to at least 16 MiB. That includes `nl-ndw-flow` and `nl-ndw-traveltimes`, which are 1 to 2 MB on the wire. Downloads and smaller feeds don't wait. A separate worker gives expensive feeds their own queue, importers and memory limit.
+If a large feed keeps missing polls (`skipped_overlap`) or delays others, check [memory and database pressure](configuration.md#memory) first. Each process parses and writes one large poll at a time. A poll counts as large if its documents decode to more than a small importer can hold. That is about 7 MiB with 8 GB of memory and never more than 16 MiB. It includes `nl-ndw-flow` and `nl-ndw-traveltimes`, which are 1 to 2 MB on the wire, and large reference tables. Downloads and smaller feeds don't wait, and a small importer is kept free for reads of on-demand sources. A separate worker gives expensive feeds their own queue, importers and memory limit.
 
 Plan a short interruption to move feeds. Each process holds PostgreSQL session locks for its assigned feeds. A second claimant normally exits before migrations or HTTP startup. Keep both processes on the same release, database, [identity and key](identity.md), catalogue, [approved feeds](feeds.md#approve-feeds) and provider settings. Give each its **own** raw cache and writable volume. Check the [connection budget](database-migrations.md#connection-budget).
 

@@ -1,7 +1,7 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { readFile, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import type { Readable, Writable } from "node:stream";
 import {
   CHUNK_FRAME,
@@ -28,6 +28,7 @@ import {
 } from "@openconditions/importer-contract";
 import { scrubFeedMessage } from "../feed-error.js";
 import type { InstalledArtifact } from "./artifacts.js";
+import { assertFiltered, confine, nodeUnfit } from "./confine.js";
 
 /** How long a child may take from its start to the handshake. */
 const START_MS = 30_000;
@@ -80,44 +81,43 @@ type Process = ChildProcessByStdio<Writable, Readable, Readable>;
  * Starts an artifact's process. It may read its own file and nothing else: no
  * network, no other file, no process, worker or addon. Node holds its reader
  * to that, whose environment has the time zone alone, so that it dates nothing
- * by where the host stands. A native reader gives all of it up itself before
- * it reads anything, {@link assertContained} checks that it did, and the
- * memory it is told is the whole of its address space.
+ * by where the host stands, and where there is a {@link confine} it runs under
+ * that too, since Node lets it signal the process that started it. A native
+ * reader gives all of it up itself before it reads anything, and the memory it is
+ * told is the whole of its address space.
  */
 function start(artifact: InstalledArtifact, path: string, heapMb: number): Process {
+  const stdio: ["pipe", "pipe", "pipe"] = ["pipe", "pipe", "pipe"];
   switch (artifact.target) {
-    case "node":
-      return spawn(
+    case "node": {
+      const unfit = nodeUnfit();
+      if (unfit !== undefined) throw new Error(unfit);
+      const reader = [
         process.execPath,
-        ["--permission", `--allow-fs-read=${path}`, `--max-old-space-size=${heapMb}`, path],
-        { env: { TZ: "UTC" }, cwd: "/", stdio: ["pipe", "pipe", "pipe"] },
-      );
+        "--permission",
+        `--allow-fs-read=${path}`,
+        `--max-old-space-size=${heapMb}`,
+        path,
+      ];
+      const confined = confine();
+      const [file = process.execPath, ...args] = confined ? [confined, ...reader] : reader;
+      return spawn(file, args, { env: { TZ: "UTC" }, cwd: "/", stdio });
+    }
     case "native":
-      return spawn(path, [String(heapMb * 1024 * 1024)], {
-        env: {},
-        cwd: "/",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      return spawn(path, [String(heapMb * 1024 * 1024)], { env: {}, cwd: "/", stdio });
   }
 }
 
-/**
- * Throws unless a native child says it is contained and the kernel, asked
- * about that very process, says the same: it can gain no privilege, and a
- * system call filter it cannot lift is in force.
- */
-async function assertContained(ready: Ready, pid: number | undefined): Promise<void> {
-  if (ready.containment === undefined) throw new Error("does not say what contains it");
-  const [child, host] = await Promise.all(
-    [String(pid), "self"].map((of) => readFile(`/proc/${of}/status`, "utf8")),
-  );
-  const field = (status: string | undefined, name: string) =>
-    Number(new RegExp(`^${name}:\\s*(\\d+)$`, "m").exec(status ?? "")?.[1]);
-  // A container has a filter on everything in it already: the reader's is one more.
-  const own = field(child, "Seccomp_filters") > field(host, "Seccomp_filters");
-  if (field(child, "NoNewPrivs") !== 1 || !own) {
-    throw new Error("runs without the containment it names");
+/** Asks the kernel about a child that should be contained: a native one has to say so itself as well. */
+async function assertContained(
+  { target }: InstalledArtifact,
+  ready: Ready,
+  pid: number | undefined,
+): Promise<void> {
+  if (target === "native" && ready.containment === undefined) {
+    throw new Error("does not say what contains it");
   }
+  if (target === "native" || confine() !== undefined) await assertFiltered(pid);
 }
 
 /** One running artifact: it serves one invocation at a time and dies on the first it breaks. */
@@ -181,7 +181,7 @@ export class ImporterChild {
       if (ready.artifact !== artifact.digest) {
         throw new Error("runs other bytes than the ones verified");
       }
-      if (artifact.target === "native") await assertContained(ready, child.pid);
+      await assertContained(artifact, ready, child.pid);
       child.served = ready.slots;
       child.auxiliary = ready.auxiliary ?? [];
     } catch (err) {

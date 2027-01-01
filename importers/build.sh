@@ -43,6 +43,8 @@ for platform in "$@"; do
   mkdir -p "dist/$platform"
   # A family's executable has its crate's name, the domain first.
   cp "$target_dir/$target/release/roads-datex2-measured" "dist/$platform/"
+  # What the Node readers run under.
+  cp "$target_dir/$target/release/confine" "dist/$platform/"
 done
 python3 notices.py > dist/native-notices.txt
 [ -z "${NATIVE_OWNER:-}" ] || chown -R "$NATIVE_OWNER" dist

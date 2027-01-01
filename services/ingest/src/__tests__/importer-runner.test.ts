@@ -17,7 +17,8 @@ import {
   type InstalledArtifact,
   installedArtifacts,
 } from "../importers/artifacts.js";
-import { ImporterError } from "../importers/child-process.js";
+import { ImporterChild, ImporterError } from "../importers/child-process.js";
+import { confine, nodeUnfit } from "../importers/confine.js";
 import { decode, factsFor } from "../importers/decode.js";
 import { importerMemoryMb, isLarge, LARGE_BYTES, laneLayout, laneOf } from "../importers/lanes.js";
 import { SLOTS } from "../importers/registry.js";
@@ -253,7 +254,7 @@ describe("a reader in its child", { timeout: 60_000 }, () => {
 
 describe("a child that fails", { timeout: 60_000 }, () => {
   it.each([
-    ["is killed on the way", { do: "die" }, /was killed by SIGKILL/],
+    ["ends on the way", { do: "die" }, /was killed by SIGABRT/],
     ["outgrows its heap", { do: "exhaust" }, /heap out of memory/],
   ])(
     "%s takes its invocation with it, and the next one starts afresh",
@@ -356,12 +357,57 @@ describe("a child that fails", { timeout: 60_000 }, () => {
         write: denied,
         spawn: denied,
         worker: denied,
-        // Node covers the network in its permission model from version 25 on.
-        net: process.allowedNodeEnvironmentFlags.has("--allow-net") ? denied : "ECONNREFUSED",
+        net: denied,
+        signal: ["undefined", "undefined", "undefined", "undefined"],
       });
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("a reader on Linux", { timeout: 60_000 }, () => {
+  it.skipIf(HOST_PLATFORM === undefined)(
+    "is held by the kernel as well, once that is built",
+    async () => {
+      if (process.env["OPENCONDITIONS_NATIVE_IMPORTERS"] === "required") {
+        expect(confine()).toBeDefined();
+      }
+      const child = await ImporterChild.start(probe, { heapMb: 96, log: () => {} });
+      try {
+        const status = readFileSync(`/proc/${child.pid}/status`, "utf8");
+        if (confine() !== undefined) expect(status).toMatch(/^NoNewPrivs:\t1$/m);
+        // It is Node by now, whatever started it.
+        expect(readFileSync(`/proc/${child.pid}/cmdline`, "utf8")).toMatch(/^[^\0]*node/);
+      } finally {
+        await child.kill();
+      }
+    },
+  );
+});
+
+describe("a runtime that cannot keep a reader from the network", () => {
+  it("is refused before a publisher is asked, and says what it takes", async () => {
+    const flags = vi.spyOn(process, "allowedNodeEnvironmentFlags", "get");
+    flags.mockReturnValue(new Set(["--permission"]));
+    try {
+      const runner = runnerOf({ "fuel/registers": probe });
+      const needs = `importers need Node.js 25 or later: ${process.version} cannot keep them`;
+      await expect(runner.artifact("fuel/registers")).rejects.toThrow(needs);
+      await expect(order(runner, { do: "nothing" })).rejects.toThrow(needs);
+      await expect(ImporterChild.start(probe, { heapMb: 96, log: () => {} })).rejects.toThrow(
+        needs,
+      );
+      expect(runner.children().small).toEqual([]);
+    } finally {
+      flags.mockRestore();
+    }
+  });
+
+  it("is told apart by the flag Node has for it, not by its version", () => {
+    expect(nodeUnfit(new Set(["--allow-net"]), "v24.0.0")).toBeUndefined();
+    expect(nodeUnfit(new Set(), "v26.0.0")).toMatch(/v26\.0\.0 cannot keep them/);
+    expect(nodeUnfit()).toBeUndefined();
   });
 });
 

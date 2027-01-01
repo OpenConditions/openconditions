@@ -4,6 +4,7 @@ Readers of feeds too large for a TypeScript importer, written in Rust. Ingest ru
 
 - `protocol/` is the child's side of the protocol: frames, strict JSON, messages, the service loop, and the containment a process enters before it reads anything. Its `host` feature is the other side, for tests.
 - `datex2-measured/` reads DATEX II measured traffic and the site tables it joins (`roads/datex2-measured`).
+- `confine/` is no importer. It starts the TypeScript ones on Linux, so that the kernel holds them where Node.js does not.
 
 ## Build and test
 
@@ -13,7 +14,7 @@ The toolchain is pinned in `rust-toolchain.toml` and the crates in `Cargo.lock`.
 importers/build.sh
 ```
 
-This builds static executables for Linux on arm64 and x64 into `importers/dist`, with the licences of everything linked into them. The same sources make the same bytes on any machine of one CPU kind, wherever the checkout is. An arm64 machine makes other bytes than an x64 one, so compare digests of like builds. Without cargo, it builds in Docker with the image `services/ingest/Dockerfile` pins. The ingest build picks up what is there. Set `OPENCONDITIONS_NATIVE_IMPORTERS=required` to make a missing executable an error.
+This builds static executables for Linux on arm64 and x64 into `importers/dist`, the importers and `confine`, with the licences of everything linked into them. The same sources make the same bytes on any machine of one CPU kind, wherever the checkout is. An arm64 machine makes other bytes than an x64 one, so compare digests of like builds. Without cargo, it builds in Docker with the image `services/ingest/Dockerfile` pins. The ingest build picks up what is there. Set `OPENCONDITIONS_NATIVE_IMPORTERS=required` to make a missing executable an error.
 
 With cargo, run the checks from `importers/`:
 
@@ -36,6 +37,14 @@ Set `OPENCONDITIONS_TEST_SEED` to another number to generate other documents.
 A reader closes inherited descriptors, takes no environment, gives up new privileges and limits its memory. Landlock then denies it every file and socket, where the kernel has it. A system call filter ends the process on anything but reading standard input, writing standard output and error, and managing its own memory. If any part but Landlock is missing, it exits before the handshake and says why. The host checks the digest of the file, and asks the kernel whether the process it started is contained, before it sends a feed's data.
 
 `unsafe` code is denied outside `protocol/src/contain.rs`, which needs it for three system calls.
+
+An importer written in TypeScript runs in Node.js under its permission model, which denies it every file but its own, the network, processes, threads and addons. Ingest refuses to start one on a version that cannot deny the network, which is any before 25. The permission model does not cover signals, and the importer has the same user as ingest. On Linux, `confine` therefore gives up new privileges and installs a system call filter before it becomes Node.js. An importer under it cannot signal, trace or change any process but itself, nor open a socket. The host asks the kernel about the filter before it sends any data. The image always has `confine`, and its build fails without it. A checkout has it after `importers/build.sh`.
+
+What remains is this:
+
+- On macOS, and on Linux without `confine`, only JavaScript keeps an importer from signalling ingest: the functions that do so are removed before its code is loaded. Ingest logs that once.
+- Files are denied to a TypeScript importer by Node.js alone. A fault in Node.js that got around its permission model could read what ingest's user can, its environment in `/proc` included.
+- Its heap is limited, its other memory is not. The container's memory limit is the bound for both.
 
 ## Answer as the reference does
 

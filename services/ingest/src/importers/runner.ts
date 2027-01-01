@@ -8,6 +8,7 @@ import {
   ImporterChild,
   ImporterError,
 } from "./child-process.js";
+import { nodeUnfit } from "./confine.js";
 import { isLarge, type LaneLayout, type LaneSize, laneLayout, laneOf } from "./lanes.js";
 import { Places, type Wanted } from "./places.js";
 import { WorkTurn } from "./work-turn.js";
@@ -47,8 +48,8 @@ interface RunRequest
 export interface ImporterRunner {
   /**
    * The artifact a family's next invocation runs; throws when none is
-   * installed, or when it is native and this host turns out unable to contain
-   * it. Asked before a publisher is.
+   * installed, or when this host turns out unable to contain it. Asked before a
+   * publisher is.
    */
   artifact(family: string): Promise<InstalledArtifact>;
   /** Runs one invocation with `artifact`; rejects with nothing of it kept. */
@@ -206,8 +207,10 @@ export function createImporterRunner(opts: {
   const log = (family: string) => (line: string) => coreLog.warn(`[importer] ${family}: ${line}`);
   /** The native artifacts that ran contained here, by digest. */
   const contained = new Set<string>();
-  /** Starts a native artifact once, to learn whether this kernel contains it. */
+  /** Learns whether an artifact can be held here: a native one is started once, to ask this kernel. */
   const activate = async (artifact: InstalledArtifact) => {
+    const unfit = artifact.target === "node" ? nodeUnfit() : undefined;
+    if (unfit !== undefined) throw new Error(unfit);
     if (artifact.target !== "native" || contained.has(artifact.digest)) return;
     await verifyArtifact(artifact);
     const heapMb = layout.small.heapMb;

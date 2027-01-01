@@ -140,6 +140,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oc-confine"
+version = "0.1.0"
+dependencies = [
+ "oc-importer-protocol",
+]
+
+[[package]]
 name = "oc-importer-protocol"
 version = "0.1.0"
 dependencies = [

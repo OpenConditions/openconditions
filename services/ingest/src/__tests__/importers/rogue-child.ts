@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
+import { kill } from "node:process";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import {
@@ -58,7 +59,11 @@ async function reach(): Promise<Record<string, unknown>> {
       return (err as { code?: string }).code ?? (err as Error).message;
     }
   };
+  const signals = process as unknown as Record<string, unknown>;
   return {
+    signal: [kill, signals["kill"], signals["_kill"], signals["_debugProcess"]].map(
+      (way) => typeof way,
+    ),
     env: Object.keys(process.env).filter((name) => !name.startsWith("__")),
     fetch: typeof globalThis.fetch,
     read: await attempt(() => readFileSync("/etc/hosts")),

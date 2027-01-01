@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["protocol", "datex2-measured"]
+members = ["protocol", "confine", "datex2-measured"]
 
 [workspace.package]
 version = "0.1.0"

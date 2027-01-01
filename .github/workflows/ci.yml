@@ -361,11 +361,13 @@ jobs:
           pnpm turbo run build --output-logs=errors-only
           --filter=@openconditions/ingest^...
 
-      # Without a native reader these run its TypeScript reference instead.
-      - name: Compare the native readers with their references
+      # Without a native reader these run its TypeScript reference instead, and
+      # the TypeScript readers without the filter that is built beside it.
+      - name: Compare the native readers with their references and hold the others
         run: >-
           pnpm exec vitest run --project unit
           services/ingest/src/__tests__/native-measured.test.ts
+          services/ingest/src/__tests__/importer-runner.test.ts
           services/ingest/src/__tests__/build-importers.test.ts
           services/ingest/src/__tests__/skip-reasons-gate.test.ts
         env:

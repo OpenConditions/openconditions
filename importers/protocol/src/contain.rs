@@ -19,7 +19,7 @@ pub fn enter(_memory: u64) -> Result<Containment, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::enter;
+pub use linux::{confine, enter};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -62,6 +62,57 @@ mod linux {
         let program = filter().map_err(|err| format!("the system call filter: {err}"))?;
         apply_filter(&program).map_err(|err| format!("the system call filter: {err}"))?;
         Ok(Containment { landlock })
+    }
+
+    /// Keeps this process, and the program it is about to become, from every
+    /// other process and from the network, and from gaining a privilege. Anything
+    /// else it may still do: for a program that is itself held by its runtime.
+    pub fn confine() -> Outcome<()> {
+        no_new_privileges()?;
+        let program = reach().map_err(|err| format!("the system call filter: {err}"))?;
+        apply_filter(&program).map_err(|err| format!("the system call filter: {err}"))
+    }
+
+    /// Refuses the system calls that reach another process, and sockets.
+    fn reach() -> Result<BpfProgram, seccompiler::BackendError> {
+        let own = u64::from(std::process::id());
+        let isnt = |arg, value: u64| When::new(arg, Width::Dword, Is::Ne, value);
+        // A process may name itself by its id, or by 0 where that means the caller.
+        let another = |arg| SeccompRule::new(vec![isnt(arg, own)?]);
+        let neither = |arg| SeccompRule::new(vec![isnt(arg, own)?, isnt(arg, 0)?]);
+        let rules: BTreeMap<i64, Vec<SeccompRule>> = [
+            // 0 is the process group here, which the parent is in.
+            (libc::SYS_kill, vec![another(0)?]),
+            (libc::SYS_tgkill, vec![another(0)?]),
+            (libc::SYS_tkill, vec![another(0)?]),
+            (libc::SYS_rt_sigqueueinfo, vec![another(0)?]),
+            (libc::SYS_rt_tgsigqueueinfo, vec![another(0)?]),
+            (libc::SYS_pidfd_open, vec![]),
+            (libc::SYS_pidfd_getfd, vec![]),
+            (libc::SYS_pidfd_send_signal, vec![]),
+            (libc::SYS_ptrace, vec![]),
+            (libc::SYS_process_vm_readv, vec![]),
+            (libc::SYS_process_vm_writev, vec![]),
+            (libc::SYS_prlimit64, vec![neither(0)?]),
+            (libc::SYS_setpriority, vec![neither(1)?]),
+            (libc::SYS_sched_setaffinity, vec![neither(0)?]),
+            (libc::SYS_sched_setattr, vec![neither(0)?]),
+            (libc::SYS_sched_setparam, vec![neither(0)?]),
+            (libc::SYS_sched_setscheduler, vec![neither(0)?]),
+            (libc::SYS_ioprio_set, vec![neither(1)?]),
+            (libc::SYS_socket, vec![]),
+            // It would make the same calls out of the filter's sight.
+            (libc::SYS_io_uring_setup, vec![]),
+        ]
+        .into_iter()
+        .collect();
+        SeccompFilter::new(
+            rules,
+            SeccompAction::Allow,
+            SeccompAction::Errno(libc::EPERM.unsigned_abs()),
+            std::env::consts::ARCH.try_into()?,
+        )?
+        .try_into()
     }
 
     /// The outcome of a call that returns -1 and sets `errno` when it fails.

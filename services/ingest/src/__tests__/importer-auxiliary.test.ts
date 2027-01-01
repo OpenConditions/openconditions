@@ -109,7 +109,7 @@ describe("an auxiliary operation", { timeout: 60_000 }, () => {
   it("fails with its child, and starts another for the next", async () => {
     const runner = runnerOf(probe);
     const pid = await pidOf(runner);
-    await expect(order(runner, "way", "die")).rejects.toThrow(/was killed by SIGKILL/);
+    await expect(order(runner, "way", "die")).rejects.toThrow(/was killed by SIGABRT/);
     expect(await pidOf(runner)).not.toBe(pid);
   });
 

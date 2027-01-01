@@ -23,7 +23,7 @@ function extract(): AuxiliaryReader {
   let line = "";
   let ways = 0;
   const obey = (order: string): object[] => {
-    if (order === "die") process.kill(process.pid, "SIGKILL");
+    if (order === "die") process.abort();
     if (order === "die" || order === "hang") for (;;);
     if (order === "refuse") throw new Error("no roads at https://example.org/a?key=s3cret");
     if (order === "pid") return [way(process.pid)];

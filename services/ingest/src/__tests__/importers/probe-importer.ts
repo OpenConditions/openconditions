@@ -39,7 +39,7 @@ function obey(feedId: string, order: Order): ParseOutput {
     case "hang":
       return hang();
     case "die":
-      process.kill(process.pid, "SIGKILL");
+      process.abort();
       return hang();
     case "exhaust": {
       const held: unknown[] = [];

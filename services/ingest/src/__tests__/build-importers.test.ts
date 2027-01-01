@@ -16,6 +16,7 @@ import {
   writeArtifact,
 } from "../../tools/build-importers.js";
 import { ARTIFACT_INDEX, HOST_PLATFORM } from "../importers/artifacts.js";
+import { confineFile } from "../importers/confine.js";
 import { AUXILIARY, SLOTS } from "../importers/registry.js";
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -35,10 +36,11 @@ describe("the importer build", { timeout: 60_000 }, () => {
   it("writes one file for each family, named with its bytes in the index", () => {
     const written = JSON.parse(readFileSync(join(directory, ARTIFACT_INDEX), "utf8"));
     expect(artifactIndexSchema.parse(written)).toEqual(index);
-    // What is linked into a native reader comes with its licences.
-    const notices = native.length > 0 ? ["native-notices.txt"] : [];
+    // What keeps the others to themselves is built with the native ones, for the same platforms,
+    // and what is linked into either comes with its licences.
+    const beside = native.flatMap(({ platform }) => [confineFile(platform), "native-notices.txt"]);
     expect(readdirSync(directory).sort()).toEqual(
-      [ARTIFACT_INDEX, ...notices, ...index.artifacts.map(({ file }) => file)].sort(),
+      [ARTIFACT_INDEX, ...new Set(beside), ...index.artifacts.map(({ file }) => file)].sort(),
     );
     for (const { file, digest, bytes } of index.artifacts) {
       const data = readFileSync(join(directory, file));

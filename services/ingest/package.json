@@ -5,6 +5,9 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
+  "engines": {
+    "node": ">=25"
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
