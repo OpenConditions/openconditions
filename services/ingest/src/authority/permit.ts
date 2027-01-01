@@ -324,7 +324,8 @@ async function open(
      WHERE source_id = ${sourceId} AND clear_at > clock_timestamp()
        AND CASE WHEN settled_at IS NULL
              THEN id <> ALL(${over}::bigint[])
-              AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation})
+              AND (scope = ${scope} OR role <> ${owner.role} OR generation <> ${generation}
+                   OR (incarnation <> ${owner.incarnation} AND ${work.publisher.perMinute !== undefined}))
              ELSE role <> ${owner.role} OR incarnation <> ${owner.incarnation} END`;
   if (outstanding?.wait_ms != null) {
     return { refused: { reason: "outstanding", waitMs: Math.max(0, outstanding.wait_ms) } };

@@ -15,6 +15,8 @@ const SEND_MARGIN_MS = 10_000;
 /** A pause that is over this soon is waited for; a longer one ends the request. */
 const SHORT_PAUSE_MS = 5_000;
 
+const paceOf = (permit: WorkPermit) => (permit.publisher.perMinute === undefined ? 0 : 60_000);
+
 /** The publisher asked for a pause that is not over: the request was not sent. */
 class PublisherPaused extends Error {
   constructor(
@@ -40,6 +42,9 @@ async function reserve(
   { host, timeoutMs }: DispatchRequest,
 ): Promise<number> {
   const { accounts } = permit.publisher;
+  // A crash leaves no settlement. Protect both the latest possible start's
+  // minute and any longer transport, including the delay before the send.
+  const protectedMs = Math.max(timeoutMs, paceOf(permit)) + SEND_MARGIN_MS;
   let reserved: number | undefined;
   let started = 0;
   let wall = 0;
@@ -58,7 +63,7 @@ async function reserve(
           (source_id, scope, attempt_id, role, incarnation, generation, host, reserved_at, clear_at)
         VALUES (${permit.sourceId}, ${permit.scope}, ${permit.attemptId}, ${permit.role},
                 ${permit.incarnation}, ${permit.generation}, ${host}, clock_timestamp(),
-                clock_timestamp() + make_interval(secs => ${(timeoutMs + SEND_MARGIN_MS) / 1000}))
+                clock_timestamp() + make_interval(secs => ${protectedMs / 1000}))
         RETURNING id`;
       reserved = Number(row?.id);
       return reserved;
@@ -112,10 +117,10 @@ export interface WorkGate {
  * cancellation, stays reserved until it can no longer be under way.
  */
 export function workGate(authority: WorkAuthority, permit: WorkPermit): WorkGate {
-  const { perMinute, accounts } = permit.publisher;
+  const { accounts } = permit.publisher;
   const sql = authority.store;
   const settling = new Set<Promise<void>>();
-  const paceMs = perMinute === undefined ? 0 : 60_000;
+  const paceMs = paceOf(permit);
   const reserveNow = async (request: DispatchRequest) => {
     authority.signal.throwIfAborted();
     if (!authority.assured) throw new WorkSuperseded(permit, "its role is in doubt");
