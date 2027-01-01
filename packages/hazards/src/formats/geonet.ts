@@ -303,16 +303,70 @@ function featureDifferences(a: Rec, b: Rec): string[] {
   return fields;
 }
 const millisecondBucket = (t: string) => /\.\d{3}Z$/.test(t);
+const MAGNITUDE_TOLERANCE = 1e-6;
+
+/** Multiple magnitude estimates can share the API's millisecond. The undated
+ * detail must name one of those rows in full. Planning can then ask for the
+ * exact event, whose preferred magnitude must distinguish that row on decode.
+ * Never use this to replace an already accepted value under the same clock. */
+function resolveMagnitudes(
+  detail: Rec,
+  tied: Rec[],
+  prior: Rec | undefined,
+  exact: GeonetSolution | "pending" | undefined,
+): Rec | undefined {
+  const p = obj(detail["properties"]);
+  const value = num(p["magnitude"]);
+  if (p["modificationTime"] !== undefined || p["quality"] === "deleted" || value === undefined)
+    return undefined;
+  const selected = tied.find((f) => f !== prior && featureDifferences(f, detail).length === 0);
+  if (!selected) return undefined;
+  const preferred = exact === "pending" ? undefined : exact?.magnitude?.value;
+  if (exact !== "pending") {
+    const update = String(obj(selected["properties"])["modificationTime"]);
+    const stamp = exact && solutionUpdate(exact);
+    if (
+      preferred === undefined ||
+      exact?.id !== p["publicID"] ||
+      !stamp ||
+      !apiClockMatches(update, stamp) ||
+      Math.abs(preferred - value) > MAGNITUDE_TOLERANCE
+    )
+      return undefined;
+  }
+  for (const f of tied) {
+    const row = obj(f["properties"]);
+    if (!millisecondBucket(String(row["modificationTime"]))) return undefined;
+    const diff = featureDifferences(f, detail);
+    if (!diff.length) continue;
+    const alternate = num(row["magnitude"]);
+    if (
+      f === prior ||
+      alternate === undefined ||
+      !diff.includes("magnitude") ||
+      diff.some((k) => k !== "magnitude" && k !== "mmi") ||
+      (preferred !== undefined && Math.abs(preferred - alternate) <= MAGNITUDE_TOLERANCE)
+    )
+      return undefined;
+  }
+  return selected;
+}
 
 /** Undated current detail must match the newest history solution before inheriting its clock. */
-export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: string): Rec {
-  for (const f of [detail, ...history]) {
+export function geonetRevision(
+  detail: Rec,
+  history: readonly Rec[],
+  fetchedAt: string,
+  { prior, exact }: { prior?: Rec; exact?: GeonetSolution | "pending" } = {},
+): Rec {
+  const revisions = prior ? [...history, prior] : history;
+  for (const f of [detail, ...revisions]) {
     validateFeature(f);
     const t = clock(obj(f["properties"])["modificationTime"]);
     if (t && ticks(t) > ticks(fetchedAt)) throw new Error("Future GeoNet revision");
   }
   const id = obj(detail["properties"])["publicID"];
-  const applicable = history.filter((f) => obj(f["properties"])["publicID"] === id);
+  const applicable = revisions.filter((f) => obj(f["properties"])["publicID"] === id);
   const dated = [detail, ...applicable].filter(
     (f) => obj(f["properties"])["modificationTime"] !== undefined,
   );
@@ -324,18 +378,22 @@ export function geonetRevision(detail: Rec, history: readonly Rec[], fetchedAt: 
     // Exact evidence outranks a truncated millisecond, then keep the finest spelling.
     return Number(millisecondBucket(x)) - Number(millisecondBucket(y)) || y.length - x.length;
   });
-  const newest = dated[0];
+  let newest = dated[0];
   if (!newest) {
     if (applicable.some((f) => featureDifferences(f, detail).length > 0))
       throw new Error("Incomparable GeoNet history");
     return detail;
   }
-  const t = obj(newest["properties"])["modificationTime"];
+  const t = ticks(String(obj(newest["properties"])["modificationTime"]));
+  const sameClock = (f: Rec) => ticks(String(obj(f["properties"])["modificationTime"])) === t;
   for (const f of dated) {
-    if (ticks(String(obj(f["properties"])["modificationTime"])) !== ticks(String(t))) break;
+    if (!sameClock(f)) break;
     const differences = featureDifferences(f, newest);
-    if (differences.length > 0)
-      throw new Error(`Conflicting GeoNet history clock (${differences.join(", ")})`);
+    if (differences.length === 0) continue;
+    const selected = resolveMagnitudes(detail, dated.filter(sameClock), prior, exact);
+    if (!selected) throw new Error(`Conflicting GeoNet history clock (${differences.join(", ")})`);
+    newest = selected;
+    break;
   }
   if (
     obj(detail["properties"])["modificationTime"] === undefined &&
@@ -482,7 +540,7 @@ export function geonetDraft(
         Math.abs(depth * 1000 - solution.depth) > 0.001) ||
       (magnitude !== undefined &&
         solution.magnitude &&
-        Math.abs(magnitude - solution.magnitude.value) > 1e-6)
+        Math.abs(magnitude - solution.magnitude.value) > MAGNITUDE_TOLERANCE)
     )
       throw new Error("GeoNet API/XML measurement conflict");
   }

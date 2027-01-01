@@ -514,6 +514,33 @@ describe("GeoNet conflicting and malformed revisions retain publication atomical
       details: { magnitude: { value: 2.1407037605271118, scale: "MLv" } },
     });
   });
+  it("checks a tied history against the exact event on every poll before committing", async () => {
+    await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;
+    Object.assign(feature, structuredClone(captured));
+    delete feature.properties.modificationTime;
+    xml = capturedXml;
+    exactXml = undefined;
+    const alternate = structuredClone(captured);
+    Object.assign(alternate.properties, { magnitude: 2.7, mmi: 4 });
+    historyRows = [alternate, captured];
+    now = "2026-11-08T12:02:10Z";
+    expect((await poll()).error).toBeUndefined();
+    const before = await kept();
+    expect(before.record).toMatchObject({
+      details: { magnitude: { value: 2.1407037605271118, scale: "MLv" } },
+      extras: { geonetLocalityMmi: 3 },
+    });
+    historyRows.reverse();
+    now = "2026-11-08T12:02:20Z";
+    expect((await poll()).error).toBeUndefined();
+    const covered = await cursor();
+    xmlMissing = true;
+    now = "2026-11-08T12:02:30Z";
+    expect((await poll()).error).toContain("Conflicting GeoNet history clock");
+    expect(await cursor()).toEqual(covered);
+    expect(await kept()).toEqual(before);
+    xmlMissing = false;
+  });
   it("accepts contractual absent measurements with XML 204", async () => {
     // Independent cold-start missing-measurement scenario.
     await db.sql`DELETE FROM conditions.importer_checkpoint WHERE source_id = ${feed.id}`;

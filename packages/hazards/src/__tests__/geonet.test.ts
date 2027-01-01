@@ -418,6 +418,57 @@ it("compares origin instants without discarding submillisecond disagreements", (
   expect(() => geonetRevision(detail, [copy], AT)).toThrow("Conflicting GeoNet history clock");
 });
 
+describe("GeoNet magnitude updates in the same API millisecond", () => {
+  const undated = () => {
+    const detail = newest();
+    delete props(detail)["modificationTime"];
+    return detail;
+  };
+  const alternative = () => {
+    const row = newest();
+    Object.assign(props(row), { magnitude: 2.7, mmi: 4 });
+    return row;
+  };
+  const exact = geonetSolutions(body("event.xml"))[0]!;
+
+  it("requires independent detail and exact confirmation in either history order", () => {
+    const other = alternative();
+    const matching = newest();
+    const detail = undated();
+    for (const rows of [
+      [matching, other],
+      [other, matching],
+    ]) {
+      expect(geonetRevision(detail, rows, AT, { exact })).toBe(matching);
+      expect(() => geonetRevision(detail, rows, AT)).toThrow("Conflicting");
+      expect(() => geonetRevision(detail, rows, AT, { prior: alternative(), exact })).toThrow(
+        "Conflicting",
+      );
+      expect(() =>
+        geonetRevision(detail, rows, AT, {
+          exact: { ...exact, magnitude: { value: 2.7, scale: "MLv" } },
+        }),
+      ).toThrow("Conflicting");
+    }
+    expect(() => geonetRevision(detail, [other], AT, { exact })).toThrow("detail/history conflict");
+  });
+
+  it.each([
+    ["magnitude", props(newest())["magnitude"]],
+    ["magnitude", Number(props(newest())["magnitude"]) + 1e-8],
+    ["magnitude", null],
+    ["quality", "deleted"],
+    ["depth", 10],
+    ["modificationTime", "2026-11-06T20:06:22.536000Z"],
+  ] as const)("refuses ambiguous or unrelated changes to %s (%s)", (key, value) => {
+    const other = alternative();
+    props(other)[key] = value;
+    expect(() => geonetRevision(undated(), [newest(), other], AT, { exact })).toThrow(
+      "Conflicting",
+    );
+  });
+});
+
 it("rejects conflicting history ties with equivalent clock spellings", () => {
   const a = newest(),
     b = newest();
