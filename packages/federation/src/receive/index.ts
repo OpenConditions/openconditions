@@ -30,4 +30,12 @@ export {
 } from "./grants.js";
 export { landCurrentPage, landEventsPage, type PageContext } from "./landing.js";
 export { landPushedPage, PushedPageError, type PushLanded } from "./push.js";
-export { backoffSec, type GrantClock, MAX_QUIET_SEC, nextCheck } from "./schedule.js";
+export {
+  backoffSec,
+  CONTROL_TIMEOUT_MS,
+  type GrantClock,
+  MAX_QUIET_SEC,
+  MIN_SLOT_SEC,
+  nextCheck,
+  releaseUnserviceable,
+} from "./schedule.js";

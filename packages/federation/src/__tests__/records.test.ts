@@ -198,29 +198,14 @@ describe("the subscriber filter on records", () => {
     expect(ids({ minEvidenceTier: "self_reported" })).toEqual([1, 2, 3]);
   });
 
-  it("passes a crowd update that turns negated or expired, whatever the tier asked for", () => {
+  it("does not identify withdrawn crowd reports without proof of a prior match", () => {
     const turned = ["negated", "expired"].map((state, i) => ({
       ...entry(crowdAccident(state), 10 + i),
       operation: "update" as const,
     }));
-    expect(applyRecordFilter(turned, undefined, NOW).map((e) => e.seq)).toEqual([10, 11]);
-    expect(
-      applyRecordFilter(turned, { minEvidenceTier: "externally_resolved" }, NOW).map((e) => e.seq),
-    ).toEqual([10, 11]);
+    expect(applyRecordFilter(turned, undefined, NOW)).toEqual([]);
+    expect(applyRecordFilter(turned, { minEvidenceTier: "externally_resolved" }, NOW)).toEqual([]);
     expect(applyRecordFilter(turned, { kinds: ["closure"] }, NOW)).toEqual([]);
-  });
-
-  it("sends a withdrawn crowd report as a retraction, never with what it said", () => {
-    const turned = ["negated", "expired"].map((state, i) => ({
-      ...entry(crowdAccident(state), 10 + i),
-      operation: "update" as const,
-    }));
-    const out = applyRecordFilter(turned, undefined, NOW);
-    expect(out.map((e) => [e.operation, e.reason, e.record])).toEqual([
-      ["delete", "withdrawn", undefined],
-      ["delete", "expired", undefined],
-    ]);
-    expect(out.every((e) => e.tombstone === true)).toBe(true);
   });
 
   it("filters by class, kind and domain, from the journal's columns", () => {
@@ -260,7 +245,7 @@ describe("the subscriber filter on records", () => {
     expect(tag("2026-10-01T11:01:02Z", 0)).toBe(after);
   });
 
-  it("filters by age and box, and always passes a retraction", () => {
+  it("filters by age and box, and requires prior facts for a retraction", () => {
     expect(ids({ maxAgeSec: 1800 })).toEqual([3]);
     expect(ids({ bbox: [5, 52, 6, 53] })).toEqual([]);
     const retraction: OutboxEntry = {
@@ -271,7 +256,7 @@ describe("the subscriber filter on records", () => {
       tombstone: true,
       reason: "withdrawn",
     };
-    expect(applyRecordFilter([retraction], { kinds: ["alert"] }, NOW)).toEqual([retraction]);
+    expect(applyRecordFilter([retraction], { kinds: ["alert"] }, NOW)).toEqual([]);
   });
 });
 

@@ -48,6 +48,8 @@ export type ErasureOutcome = "erased" | "already erased" | "kept out";
 interface Holding {
   /** Records to end as erased, by class and source: the record, offers on it, what was derived from it. */
   records: { class: RevisionedClass; id: string; source_id: string }[];
+  /** The journal can outlive a record and its ordinary tombstone. */
+  history: Holding["records"];
   /** Readings about it. */
   series: { id: string; source_id: string }[];
   /** Records, ended ones too, that only refer to it, which stay without the reference. */
@@ -75,6 +77,15 @@ async function holdingOf(tx: Tx, ids: readonly string[]): Promise<Holding> {
          AND s.record @> ANY(ARRAY(SELECT jsonb_array_elements(${tx.json(refs as never)}))::jsonb[])) held
      WHERE tombstone_reason IS DISTINCT FROM ${ERASURE_REASON}
      ORDER BY 1, 2`;
+  const history = await tx<Holding["history"]>`
+    SELECT DISTINCT record_class AS class, record_id AS id, source_id
+      FROM conditions.federation_outbox
+     WHERE (record_class = ANY(${[...REVISIONED_CLASSES]}::text[]) AND record_id = ANY(${wanted}::text[]))
+        OR (record_class='offer' AND
+            COALESCE(snapshot #>> '{subject,featureId}', snapshot #>> '{subject,situationId}') = ANY(${wanted}::text[]))
+        OR (snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL AND
+            snapshot #> '{provenance,derivedFrom,records}' @> ANY(ARRAY(
+              SELECT jsonb_build_array(jsonb_build_object('id', x)) FROM unnest(${wanted}::text[]) x)))`;
   const series = await tx<Holding["series"]>`
     SELECT series_id::text AS id, source_id FROM conditions.observation_latest
      WHERE feature_id = ANY(${wanted}::text[]) AND source_id <> ALL(${[...FUSED_SOURCE_IDS]}::text[])
@@ -94,7 +105,7 @@ async function holdingOf(tx: Tx, ids: readonly string[]): Promise<Holding> {
     ).join(" UNION ALL ")} ORDER BY 1, 2`,
     [wanted, sources],
   );
-  return { records, series, referring };
+  return { records, history, series, referring };
 }
 
 const namespacesOf = (ids: readonly string[]) => [
@@ -107,8 +118,8 @@ const relatesTo = (json: string, ids: string) =>
      SELECT jsonb_build_array(jsonb_build_object('ref', jsonb_build_object('id', x)))
        FROM unnest(${ids}::text[]) x))`;
 
-const sourcesOf = ({ records, series, referring }: Holding) =>
-  [...records, ...series, ...referring].map((row) => row.source_id);
+const sourcesOf = ({ records, history, series, referring }: Holding) =>
+  [...records, ...history, ...series, ...referring].map((row) => row.source_id);
 
 function bySource<T extends { source_id: string }>(rows: readonly T[]): [string, T[]][] {
   const grouped = new Map<string, T[]>();
@@ -175,6 +186,8 @@ async function statementOf(tx: Tx, id: string): Promise<string | null> {
   const [row] = await tx<{ record: Rec }[]>`
     SELECT record FROM conditions.situation WHERE id = ${id}
     UNION ALL SELECT record FROM conditions.peer_record WHERE class = 'situation' AND record_id = ${id}
+    UNION ALL (SELECT snapshot FROM conditions.federation_outbox WHERE record_class = 'situation'
+      AND record_id = ${id} AND snapshot IS NOT NULL ORDER BY version DESC, ordinal DESC LIMIT 1)
     LIMIT 1`;
   return (row && statementDigest(row.record)) ?? null;
 }
@@ -308,11 +321,23 @@ async function removeHolding(
 ): Promise<void> {
   for (const [sourceId, rows] of bySource(holding.series)) {
     const series = rows.map((row) => row.id);
+    await publication.erasePositions(sourceId, "observation", series.map(Number));
     await removeDerived(tx, series, { readings: true });
     await deleteSeriesHistory(tx, series);
     await removeRows(publication, sourceId, "observation_latest", series, { ended: false });
   }
-  const erased = [...new Set([...ids, ...holding.records.map((row) => row.id)])];
+  const current = new Set(holding.records.map((row) => row.id));
+  const historical = holding.history.filter((row) => !current.has(row.id));
+  for (const [sourceId, rows] of bySource(historical)) {
+    for (const cls of REVISIONED_CLASSES) {
+      await publication.eraseRecords(
+        sourceId,
+        cls,
+        rows.filter((row) => row.class === cls).map((row) => row.id),
+      );
+    }
+  }
+  const erased = [...new Set([...ids, ...current, ...historical.map((row) => row.id)])];
   for (const [sourceId, rows] of bySource(holding.records)) {
     for (const cls of REVISIONED_CLASSES) {
       const of = rows.filter((row) => row.class === cls).map((row) => row.id);
@@ -404,7 +429,12 @@ export async function eraseRecordWithOrigins(
     const statement = await statementOf(tx, ref.id);
     const { origins: from } = await removeReceived(tx, [ref.id]);
     const held =
-      from.length + holding.records.length + holding.series.length + holding.referring.length > 0;
+      from.length +
+        holding.records.length +
+        holding.history.length +
+        holding.series.length +
+        holding.referring.length >
+      0;
     if (stood && !held) return { outcome: "already erased", from };
     const removal = await stopDerivations(tx);
     await recordErasure(tx, ref.id, ctx.now, "", statement);
@@ -467,6 +497,18 @@ export async function enforceErasures(
            `SELECT id FROM conditions.${cls} r
              WHERE r.tombstone_reason IS DISTINCT FROM '${ERASURE_REASON}' AND ${standing("r.id")}`,
        ).join(" UNION ALL ")}
+       UNION ALL
+       SELECT o.record_id FROM conditions.federation_outbox o
+        WHERE o.record_id IS NOT NULL AND ${standing("o.record_id")}
+       UNION ALL
+       SELECT subject FROM (
+         SELECT COALESCE(snapshot #>> '{subject,featureId}', snapshot #>> '{subject,situationId}') AS subject
+           FROM conditions.federation_outbox WHERE record_class='offer'
+         UNION ALL
+         SELECT i->>'id' FROM conditions.federation_outbox
+           CROSS JOIN LATERAL jsonb_array_elements(snapshot #> '{provenance,derivedFrom,records}') i
+          WHERE snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL
+       ) inputs WHERE subject IS NOT NULL AND ${standing("subject")}
        UNION ALL
        SELECT o.subject_id FROM conditions.offer o
         WHERE o.tombstone_reason IS DISTINCT FROM '${ERASURE_REASON}' AND ${standing("o.subject_id")}

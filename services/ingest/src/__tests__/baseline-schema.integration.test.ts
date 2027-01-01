@@ -47,6 +47,9 @@ describe("baseline schema", () => {
  * PostgreSQL's 63-byte identifier limit is shortened.
  */
 const NAMED_BY_PURPOSE: Record<string, string> = {
+  federation_outbox_class_frontier_idx: "federation_outbox",
+  federation_outbox_inputs_idx: "federation_outbox",
+  federation_outbox_offer_subject_idx: "federation_outbox",
   federation_subscription_target_key: "federation_subscription",
   feature_external_ids_idx: "feature",
   feature_id_bytes_idx: "feature",
@@ -308,6 +311,7 @@ describe("schema conventions", () => {
        ORDER BY 1`;
     expect(identity).toEqual(
       [
+        "archive_withdrawal.generation",
         "dispatch_reservation.id",
         "feature.position",
         "federation_outbox.seq",

@@ -20,6 +20,7 @@ import {
   type GrantRow,
   type PublishedSource,
   type PublisherContext,
+  refusal,
 } from "./grants.js";
 import { given } from "./rows.js";
 
@@ -114,7 +115,10 @@ async function knownGaps(
   floor: string,
 ): Promise<EventGap[]> {
   const gaps: EventGap[] = [];
-  if (after.version < source.eventFloor) {
+  if (
+    precedes(after, { version: source.eventFloor, ordinal: LAST_ORDINAL }) &&
+    source.eventFloor > 0
+  ) {
     gaps.push({
       reason: "retention",
       after,
@@ -124,6 +128,7 @@ async function knownGaps(
   const [old] = await tx<{ version: string; ordinal: number }[]>`
     SELECT o.version::text AS version, o.ordinal FROM conditions.federation_outbox o
      WHERE o.source_id = ${source.id} AND o.created_at < ${floor}
+       AND o.record_class = ANY(${[...classes]}::text[]) AND o.operation <> 'erase'
        AND (o.version, o.ordinal) > (${after.version}::bigint, ${after.ordinal}::integer)
      ORDER BY o.version DESC, o.ordinal DESC LIMIT 1`;
   if (old !== undefined) {
@@ -134,10 +139,14 @@ async function knownGaps(
     });
   }
   for (const cls of classes) {
+    const lost = source.eventFloors[cls];
+    if (lost !== undefined && precedes(after, lost)) {
+      gaps.push({ reason: "retention", after, through: lost, class: cls });
+    }
     const since = source.eventsSince[cls as keyof PublishedSource["eventsSince"]];
     // Journalled from `since` on: a change before it was never written down.
     const through = since === undefined ? source.version : since - 1;
-    if (through > after.version) {
+    if (through > 0 && precedes(after, { version: through, ordinal: LAST_ORDINAL })) {
       gaps.push({
         reason: "not_journalled",
         after,
@@ -173,8 +182,14 @@ export async function readEvents(
       Date.parse(ctx.now()) - eventWindowOf(ctx, audience) * 1000,
     ).toISOString();
     const after = request.after ?? START;
+    if (after.version > source.version)
+      return {
+        ok: false,
+        refusal: refusal(head, grant.id, { status: "invalid", reason: "token" }),
+      };
     const classes = eventClassesOf(grant.selection);
-    const gaps = classes.length === 0 ? [] : await knownGaps(tx, source, classes, after, floor);
+    const known = classes.length === 0 ? [] : await knownGaps(tx, source, classes, after, floor);
+    const gaps: EventGap[] = [];
     const rows = await tx<EventRow[]>`
       SELECT o.seq::text AS seq, o.version::text AS version, o.ordinal,
              o.position::text AS position, o.operation, o.record_class, o.record_id, o.revision,
@@ -218,6 +233,11 @@ export async function readEvents(
       bytes += sizeOf(said);
       if (event === undefined) gaps.push(said as EventGap);
       else events.push(event);
+    }
+    // An acknowledgement covers only this page, including its part of each gap.
+    for (const gap of known) {
+      if (precedes(gap.after, through))
+        gaps.push({ ...gap, through: precedes(through, gap.through) ? through : gap.through });
     }
     const page: EventsPage = {
       type: "EventsPage",

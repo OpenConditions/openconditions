@@ -439,10 +439,16 @@ describe("events", () => {
     const events = await eventsOf(EVENTS);
     const amsterdam = { kind: "incident", bbox: [4.9, 52.37, 4.9, 52.37], priority: true };
     const berlin = { kind: "incident", bbox: [13.4, 52.5, 13.4, 52.5], priority: true };
+    const previous = {
+      domain: "roads",
+      origin: "feed",
+      privacy: "authoritative",
+      statedAt: "2026-10-01T10:00:00.000Z",
+    };
     expect(events.map((e) => [e.operation, e.before, e.after])).toEqual([
       ["create", null, amsterdam],
-      ["update", amsterdam, berlin],
-      ["delete", berlin, null],
+      ["update", { ...amsterdam, ...previous }, berlin],
+      ["delete", { ...berlin, ...previous }, null],
     ]);
     expect(events[2]!.snapshot).toBeNull();
   });

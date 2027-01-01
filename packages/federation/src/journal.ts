@@ -219,7 +219,7 @@ async function epochTransaction(
   await advanceInstanceRevision(tx, { restricts: true });
   await tx`LOCK TABLE conditions.source_publication IN EXCLUSIVE MODE`;
   await tx`
-    UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version`;
+    UPDATE conditions.source_publication SET epoch = gen_random_uuid(), event_floor = version, event_floors = '{}'`;
   await tx`TRUNCATE conditions.federation_outbox, conditions.federation_erasure`;
   await tx`
     UPDATE conditions.federation_subscription

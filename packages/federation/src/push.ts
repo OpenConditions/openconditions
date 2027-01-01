@@ -36,6 +36,8 @@ import { signMessage } from "./http-signature.js";
 import type { InstanceKey } from "./keys.js";
 import { type OutboxPage, readOutbox, type WithheldEntry } from "./outbox.js";
 import { isPeerBlocked } from "./peer-blocklist.js";
+import type { PeerRecord } from "./peers.js";
+import { publicationPermit } from "./publish/permit.js";
 import { type FederationSubscription, getSubscription } from "./subscriptions.js";
 
 /** Consecutive push failures that flip a subscription to `push_disabled`. */
@@ -47,6 +49,7 @@ const DEFAULT_RETRY_AFTER_SEC = 60;
 export interface DeliverWebhookOptions {
   /** The instance signing key (the pushed page is RFC-9421 signed with it). */
   signingKey: InstanceKey;
+  findPeer?: (peerId: string) => PeerRecord | undefined;
   /** Egress fetch — defaults to the caller's guarded fetch; injectable for tests. */
   fetchImpl: typeof fetch;
   /** The `partOf` collection URL stamped on the pushed page. */
@@ -138,7 +141,13 @@ export async function deliverWebhook(
   const now = opts.now ?? new Date().toISOString();
   const threshold = opts.failureThreshold ?? PUSH_FAILURE_THRESHOLD;
 
+  const { findPeer } = opts;
+  const { valid, ...offer } = await publicationPermit(
+    sql,
+    findPeer === undefined ? undefined : () => findPeer(subscription.peerId),
+  );
   const page = await readOutbox(sql, {
+    ...offer,
     after: subscription.cursor,
     filter: subscription.filter,
     ...(subscription.priorityOnly ? { priorityOnly: true } : {}),
@@ -205,6 +214,19 @@ export async function deliverWebhook(
         keyId: opts.signingKey.keyId,
         privateKey: opts.signingKey.privateKey,
       });
+      const current = await getSubscription(
+        sql,
+        subscription.id,
+        opts.now ?? new Date().toISOString(),
+      );
+      if (
+        current?.revision !== subscription.revision ||
+        current.status !== "active" ||
+        current.inboxUrl !== inboxUrl ||
+        (await isPeerBlocked(sql, subscription.peerId)) ||
+        !(await valid())
+      )
+        return { status: "obsolete" };
       const res = await opts.fetchImpl(inboxUrl, {
         method: "POST",
         headers: signed.headers,

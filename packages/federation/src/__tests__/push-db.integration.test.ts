@@ -902,3 +902,22 @@ describe("runWebhookDeliveryCycle — who is pushed what", () => {
     expect(result.disabled).toEqual([{ subscriptionId: silent.id, peerId: PEER_ID }]);
   });
 });
+
+it("does not send a signed webhook across a narrowing of the source offer", async () => {
+  const sub = await webhookSubFromNow({ priorityOnly: true, bbox: [10, 51, 11, 53] });
+  await insertEvent("narrow", { lon: 10.4 });
+  const { fetchImpl, captured } = mockInbox(200);
+  let lookups = 0;
+  const findPeer = (instanceId: string) => ({
+    instanceId,
+    trustTier: 1 as const,
+    pinnedKeys: ["pin"],
+    actorUrl: "https://peer.example.org/actor",
+    offer: { sources: ++lookups === 1 ? ["nl-ndw-events"] : ["nl-rws"] },
+  });
+  const opts = { signingKey, fetchImpl, partOf: PARTOF, now: NOW, findPeer };
+  expect((await deliverWebhook(sql, sub, opts)).status).toBe("obsolete");
+  expect((await getSubscription(sql, sub.id, NOW))?.cursor).toBe(sub.cursor);
+  expect((await deliverWebhook(sql, sub, opts)).status).toBe("empty");
+  expect(captured).toHaveLength(0);
+});

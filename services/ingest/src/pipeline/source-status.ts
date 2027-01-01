@@ -107,32 +107,46 @@ export async function upsertSourceStatus(
   const outcome = update.outcome === "error" ? "failed" : update.outcome;
   const networkValidated = update.networkValidated ?? outcome === "validated_unchanged";
   const fresh = networkValidated && update.publicationFresh !== false;
+  // A partial answer proves only the individual updates it actually published.
+  const complete =
+    fresh &&
+    ["changed", "validated_unchanged", "complete_empty"].includes(outcome) &&
+    !update.publication?.rejected;
   const { publication } = update;
   const error = update.error ? scrubFeedMessage(update.error).slice(0, 1_000) : undefined;
   const durationMs = update.durationMs == null ? null : Math.max(0, Math.round(update.durationMs));
   const skipped =
     update.skipped && Object.keys(update.skipped).length > 0 ? sql.json(update.skipped) : null;
 
-  const accepted = fresh ? await acceptedTiming(sql, update) : undefined;
+  const accepted = complete ? await acceptedTiming(sql, update) : undefined;
   const { readings, offers, records } = update.answered ?? {};
-  /** The instant of one part with an accepted poll: its own, or as it was when it did not answer. */
-  const part = (column: string, answered: string | null | undefined) => {
-    const held = `conditions.source_status.${column}`;
-    return sql`${sql(column)} = CASE WHEN excluded.accepted_finished_at IS NOT NULL
-        AND (conditions.source_status.last_network_success_at IS NULL
-          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
-        THEN ${
-          answered === null
-            ? sql`COALESCE(${sql.unsafe(held)}, conditions.source_status.accepted_finished_at)`
-            : sql`excluded.${sql(column)}`
-        } ELSE ${sql.unsafe(held)} END`;
+  // An unanswered part has no initial confirmation. A retained input can
+  // shorten its original window, but a slower sibling cannot extend it.
+  const instant = (at: string | null | undefined) => (at === null ? new Date(0) : (at ?? null));
+  const part = (kind: "readings" | "offers" | "records", answered: string | null | undefined) => {
+    const column = `accepted_${kind}_at`;
+    const cadence = `accepted_${kind}_cadence_sec`;
+    const heldAt = sql`COALESCE(conditions.source_status.${sql(column)}, conditions.source_status.accepted_finished_at)`;
+    const heldCadence = sql`COALESCE(conditions.source_status.${sql(cadence)}, conditions.source_status.${sql(kind === "readings" ? "accepted_cadence_sec" : "accepted_slowest_cadence_sec")})`;
+    const accept = sql`excluded.accepted_finished_at IS NOT NULL AND
+       (conditions.source_status.last_network_success_at IS NULL
+          OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)`;
+    const retained = sql`${answered === null} OR excluded.${sql(column)} <= ${heldAt}`;
+    return sql`
+      ${sql(column)} = CASE WHEN ${accept} THEN
+        ${answered === null ? sql`COALESCE(${heldAt},excluded.${sql(column)})` : sql`excluded.${sql(column)}`}
+        ELSE conditions.source_status.${sql(column)} END,
+      ${sql(cadence)} = CASE WHEN ${accept} THEN
+        CASE WHEN ${retained} THEN LEAST(${heldCadence}, excluded.${sql(cadence)})
+          ELSE excluded.${sql(cadence)} END
+        ELSE conditions.source_status.${sql(cadence)} END`;
   };
   await sql`
     INSERT INTO conditions.source_status (
       source, last_attempt_at, last_success_at, last_network_success_at,
       freshness_deadline, last_publication_at, publication_revision, last_outcome,
       accepted_attempt_id, accepted_finished_at, accepted_readings_at, accepted_offers_at,
-      accepted_records_at, accepted_cadence_sec,
+      accepted_records_at, accepted_readings_cadence_sec, accepted_offers_cadence_sec, accepted_records_cadence_sec, accepted_cadence_sec,
       accepted_slowest_cadence_sec, accepted_freshness_window_sec, last_row_count,
       active_event_count,
       last_inserted, last_updated, last_deleted, last_rejected, last_skipped, last_duration_ms,
@@ -144,7 +158,9 @@ export async function upsertSourceStatus(
       ${publication ? attemptedAt : null}, ${publication ? 1 : 0}, ${outcome},
       ${accepted?.attemptId ?? null},
       CASE WHEN ${accepted !== undefined} THEN clock_timestamp() END,
-      ${readings ?? null}, ${offers ?? null}, ${records ?? null}, ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
+      ${instant(readings)}, ${instant(offers)}, ${instant(records)},
+      ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
+      ${accepted?.cadenceSec ?? null}, ${accepted?.slowestCadenceSec ?? null},
       ${accepted?.freshnessWindowSec ?? null}, ${publication?.rowCount ?? null},
       ${publication?.activeEvents ?? null}, ${publication?.inserted ?? null},
       ${publication?.updated ?? null}, ${publication?.deleted ?? null},
@@ -179,9 +195,9 @@ export async function upsertSourceStatus(
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)
         THEN excluded.accepted_finished_at
         ELSE conditions.source_status.accepted_finished_at END,
-      ${part("accepted_readings_at", readings)},
-      ${part("accepted_offers_at", offers)},
-      ${part("accepted_records_at", records)},
+      ${part("readings", readings)},
+      ${part("offers", offers)},
+      ${part("records", records)},
       accepted_cadence_sec = CASE WHEN excluded.accepted_finished_at IS NOT NULL
         AND (conditions.source_status.last_network_success_at IS NULL
           OR excluded.last_network_success_at >= conditions.source_status.last_network_success_at)

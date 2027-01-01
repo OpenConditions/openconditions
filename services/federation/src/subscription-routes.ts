@@ -26,9 +26,9 @@ import {
   type FederationSubscription,
   getSubscription,
   type InboxHosts,
-  isPeerBlocked,
   listSubscriptions,
   OUTBOX_CURSOR_START,
+  publicationPermit,
   readCursorStanding,
   readOutbox,
   SubscriptionConflictError,
@@ -315,8 +315,12 @@ export function registerSubscriptionRoutes(
     const activePump = new SseStreamPump(
       {
         readPage: async (after) => {
+          const { valid, ...offer } = await publicationPermit(ctx.sql, () =>
+            ctx.peers.find(peerId),
+          );
           const read = await ctx.streams.read({ peerId, tier, after }, async () => {
             const page = await readOutbox(ctx.sql, {
+              ...offer,
               after,
               filter,
               ...(priorityOnly ? { priorityOnly } : {}),
@@ -335,15 +339,15 @@ export function registerSubscriptionRoutes(
           // Recheck after the scan, including on drain. Every PATCH bumps the
           // revision. Stop the pump before it can write a stale page, leaving
           // the client to resume under the new filter from its last event id.
-          const [current, blocked] = await Promise.all([
+          const [current, permitted] = await Promise.all([
             getSubscription(ctx.sql, subscription.id, ctx.now()),
-            isPeerBlocked(ctx.sql, peerId),
+            valid(),
           ]);
           const peer = ctx.peers.find(peerId);
           if (isDisconnected()) {
             cleanup();
           } else if (
-            blocked ||
+            !permitted ||
             current?.peerId !== peerId ||
             current.revision !== subscription.revision ||
             Date.parse(current.expiresAt) <= Date.parse(ctx.now()) ||

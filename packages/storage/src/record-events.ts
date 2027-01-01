@@ -32,6 +32,14 @@ export interface SelectionFacts {
   evidence?: string;
 }
 
+/** Only the previous side needs these filters. A new state already has its snapshot. */
+export interface PriorSelectionFacts extends SelectionFacts {
+  domain: string;
+  privacy?: string;
+  statedAt?: string;
+  origin?: string;
+}
+
 /** An event before its place in the source's order. */
 export interface RecordEvent {
   operation: "create" | "update" | "delete";
@@ -42,7 +50,7 @@ export interface RecordEvent {
   revision: unknown;
   snapshot: Rec | null;
   tombstone_reason: string | null;
-  before: SelectionFacts | null;
+  before: PriorSelectionFacts | null;
   after: SelectionFacts | null;
 }
 
@@ -90,6 +98,29 @@ function selectionOf(
     bbox: bboxOf((record["location"] as { geometry?: unknown } | undefined)?.geometry),
     priority: cls === "situation" && isUrgent(record),
     ...(evidence === undefined ? {} : { evidence }),
+  };
+}
+
+function beforeOf(
+  cls: RevisionedClass,
+  record: Rec | undefined,
+  rights: SourceRights,
+): PriorSelectionFacts | null {
+  const facts = selectionOf(cls, record, rights);
+  if (!facts || !record) return null;
+  const { origin, privacy, sourceUpdatedAt } = record["provenance"] as {
+    origin?: string;
+    privacy?: { class?: string };
+    sourceUpdatedAt?: string;
+  };
+  const statedAt =
+    sourceUpdatedAt ?? (record["freshness"] as { fetchedAt?: string } | undefined)?.fetchedAt;
+  return {
+    ...facts,
+    domain: record["domain"] as string,
+    ...(origin === undefined ? {} : { origin }),
+    ...(privacy?.class === undefined ? {} : { privacy: privacy.class }),
+    ...(statedAt === undefined ? {} : { statedAt }),
   };
 }
 
@@ -155,7 +186,7 @@ export function eventOf(
   change: RecordChange,
   rights: SourceRights,
 ): RecordEvent | undefined {
-  const before = selectionOf(cls, change.before, rights);
+  const before = beforeOf(cls, change.before, rights);
   const after = selectionOf(cls, change.after, rights);
   if (after === null) return before === null ? undefined : endOf(cls, change, rights);
   return {
@@ -182,7 +213,7 @@ export function endOf(
     operation: "delete",
     snapshot: null,
     tombstone_reason: reasonOf(after),
-    before: selectionOf(cls, before, { ...rights, withheld: [] }),
+    before: beforeOf(cls, before, { ...rights, withheld: [] }),
     after: null,
   };
 }

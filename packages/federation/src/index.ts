@@ -175,6 +175,7 @@ export {
 export type { PeerRecord, PinVerification } from "./peers.js";
 export { loadPeers, verifyActorAgainstPin } from "./peers.js";
 export * from "./publish/index.js";
+export { publicationPermit } from "./publish/permit.js";
 export type {
   DeliverWebhookOptions,
   DeliverWebhookOutcome,

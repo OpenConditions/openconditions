@@ -46,12 +46,14 @@
  */
 import { createHash } from "node:crypto";
 import { recordWithheld, type SourceExit } from "@openconditions/core";
-import { federatedSnapshot } from "@openconditions/ingest-framework";
+import { federatedSnapshot, isPublicLicense } from "@openconditions/ingest-framework";
 import type { RecordClass } from "@openconditions/model";
+import type { PriorSelectionFacts } from "@openconditions/storage";
 import type postgres from "postgres";
 import {
   applyRecordFilter,
   type FederatedRecord,
+  matchedBefore,
   type OutboxEntry,
   type RecordFilter,
 } from "./record-filter.js";
@@ -117,6 +119,7 @@ export interface OutboxQuery {
    *  (e.g. a prior page's `highWaterMark` replayed straight back). */
   after?: OutboxCursor | string;
   filter?: RecordFilter;
+  offeredSources?: readonly string[];
   /**
    * The PUSH-CHANNEL restriction: when set, the SQL scan returns ONLY priority
    * entries (a situation that closes a road or all its lanes, or is an incident,
@@ -237,6 +240,9 @@ interface JournalRow {
   canonical_id: string | null;
   kind: string | null;
   domain: string | null;
+  before: PriorSelectionFacts | null;
+  license: string | null;
+  access_mode: string | null;
   after: { bbox: [number, number, number, number] | null } | null;
   tombstone_reason: string | null;
   revision: number | null;
@@ -256,13 +262,11 @@ const SNAPSHOTS_AT_ONCE = 32;
 const endsRecord = ({ operation }: JournalRow) => operation === "delete" || operation === "erase";
 
 /**
- * Whether an entry may be sent, as far as it says so without its record: a
- * change of a source withheld since, or read from a peer since, is not, while an
- * end always is, so a subscriber ends its copy.
+ * Whether the new body could match, before loading a snapshot. Retractions
+ * are evaluated separately using only the facts of the previous body.
  */
 function maySend(row: JournalRow, filter: RecordFilter | undefined): boolean {
-  if (endsRecord(row)) return true;
-  if (!row.own || row.withheld?.includes("copy")) return false;
+  if (endsRecord(row)) return false;
   if (filter?.classes !== undefined && !filter.classes.includes(row.record_class)) return false;
   if (filter?.kinds !== undefined && !filter.kinds.includes(row.kind ?? "")) return false;
   if (filter?.domains !== undefined && !filter.domains.includes(row.domain ?? "")) return false;
@@ -392,8 +396,8 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const rows = await sql<JournalRow[]>`
     SELECT o.seq::text AS seq, o.txid::text AS txid, o.source_id, o.version::text AS version,
            o.ordinal, o.position::text AS position, o.operation, o.record_class, o.record_id,
-           o.canonical_id, o.kind, o.domain, o.after, o.tombstone_reason, o.revision, o.created_at,
-           p.epoch::text AS source_epoch, src.extras_federate, src.withheld,
+           o.canonical_id, o.kind, o.domain, o.before, o.after, o.tombstone_reason, o.revision, o.created_at,
+           p.epoch::text AS source_epoch, src.extras_federate, src.withheld, src.license,src.access_mode,
            conditions.source_is_own(o.source_id) AS own
     FROM conditions.federation_outbox o
     LEFT JOIN conditions.source src ON src.id = o.source_id
@@ -407,7 +411,14 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
 
   // An entry is never rewritten, so its record is read after it and only if it
   // may be sent. An erasure may have deleted it since: its own entry follows.
-  const waiting = rows.filter((row) => !endsRecord(row) && maySend(row, q.filter));
+  const offered = (row: JournalRow) =>
+    (q.offeredSources === undefined || q.offeredSources.includes(row.source_id)) &&
+    (row.operation === "erase" ||
+      (row.own &&
+        !row.withheld?.includes("copy") &&
+        (row.access_mode === null ||
+          (row.access_mode === "bulk" && isPublicLicense(row.license ?? "")))));
+  const waiting = rows.filter((row) => offered(row) && maySend(row, q.filter));
   const snapshots = new Map<string, FederatedRecord>();
   const snapshotOf = async (row: JournalRow): Promise<FederatedRecord | undefined> => {
     const at = waiting.indexOf(row);
@@ -428,11 +439,35 @@ export async function readOutbox(sql: postgres.ISql, q: OutboxQuery): Promise<Ou
   const orderedItems: OutboxEntry[] = [];
   const withheld: WithheldEntry[] = [];
   for (const row of rows) {
-    const stated = maySend(row, q.filter)
-      ? rowToEntry(row, endsRecord(row) ? undefined : await snapshotOf(row))
-      : undefined;
-    // The filter may turn an entry into another: a withdrawn report into a delete.
-    const [entry] = stated === undefined ? [] : applyRecordFilter([stated], q.filter, now);
+    let entry: OutboxEntry | undefined;
+    if (offered(row)) {
+      if (row.operation === "erase") entry = rowToEntry(row, undefined);
+      else {
+        const stated = maySend(row, q.filter) ? rowToEntry(row, await snapshotOf(row)) : undefined;
+        const [after] = stated === undefined ? [] : applyRecordFilter([stated], q.filter, now);
+        if (after?.record !== undefined) entry = after;
+        else if (
+          row.before &&
+          !recordWithheld(row.withheld ?? [], row.before.origin, "copy") &&
+          matchedBefore(row.before, row.record_class, q.filter, now)
+        ) {
+          // Never send the replacement body's kind, domain or canonical id outside its scope.
+          entry = rowToEntry(
+            {
+              ...row,
+              operation: "delete",
+              kind: row.before.kind,
+              domain: row.before.domain,
+              canonical_id: row.operation === "delete" ? row.canonical_id : null,
+              tombstone_reason:
+                row.tombstone_reason ??
+                (stated?.record?.evidence?.state === "expired" ? "expired" : "withdrawn"),
+            },
+            undefined,
+          );
+        }
+      }
+    }
     if (entry !== undefined) {
       const size = entryBytes(entry);
       if (size > OUTBOX_PAGE_MAX_ENTRY_BYTES) {

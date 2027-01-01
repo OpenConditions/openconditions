@@ -431,13 +431,14 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const ARCHIVE_URL = "https://conditions.example.org/archive";
 
-function peersEnv(peer: InstanceKey, tier: 0 | 1 | 2): Record<string, string> {
+function peersEnv(peer: InstanceKey, tier: 0 | 1 | 2, sources?: string[]): Record<string, string> {
   return {
     ...ENABLED_ENV,
     OPENCONDITIONS_FEDERATION_ARCHIVE_URL: ARCHIVE_URL,
     OPENCONDITIONS_FEDERATION_PEERS: JSON.stringify([
       {
         instanceId: "peer-snap",
+        ...(sources === undefined ? {} : { offer: { sources } }),
         actorUrl: "https://a.example.net/.well-known/openconditions/actor.json",
         trustTier: tier,
         pinnedKeys: [peer.keyId],
@@ -497,6 +498,31 @@ describe("GET /peer/outbox — the tier-bounded public snapshot", () => {
       await app.close();
     }
   }, 30_000);
+
+  it("applies the peer's source offer to the signed journal only", async () => {
+    await seed("anonymous-only");
+    const peer = await generateInstanceKey(new Date().toISOString());
+    const app = await build({
+      sql,
+      env: peersEnv(peer, 1, ["nl-rws"]),
+      logger: false,
+      now: () => NOW,
+    });
+    try {
+      const path = "/peer/outbox?limit=500";
+      const anonymous = await app.inject({ method: "GET", url: path });
+      expect(ids(anonymous.json() as OutboxPage)).toContain(situationId("anonymous-only"));
+      const signed = await app.inject({
+        method: "GET",
+        url: path,
+        headers: await signedGet(peer, path),
+      });
+      expect(signed.statusCode).toBe(200);
+      expect(ids(signed.json() as OutboxPage)).not.toContain(situationId("anonymous-only"));
+    } finally {
+      await app.close();
+    }
+  });
 
   it("binds a signed page to the signed request it answers, query included", async () => {
     const peer = await generateInstanceKey(new Date().toISOString());

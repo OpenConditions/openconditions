@@ -34,6 +34,7 @@ import {
   outboxEtag,
   PEERS_WELL_KNOWN_PATH,
   type PublicInstanceKey,
+  publicationPermit,
   type RateLimiter,
   readJournalLag,
   recordPeerFailure,
@@ -262,7 +263,8 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     if (auth.peerId !== null && (await respondIfBlocked(sql, auth.peerId, reply))) {
       return reply;
     }
-    const tier: 0 | 1 | 2 = auth.peerId !== null ? (peers.find(auth.peerId)?.trustTier ?? 0) : 0;
+    const { peerId } = auth;
+    const tier = peerId === null ? 0 : (peers.find(peerId)?.trustTier ?? 0);
 
     // Behind a reverse proxy that is not named as trusted, every anonymous
     // reader arrives from the proxy's address and shares one budget, which a
@@ -328,9 +330,25 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
     // into the ETag: a different page size or window is a different
     // representation, not a false 304. The page is the tier-bounded live tail;
     // an after-cursor before the floor is pointed to the static archive.
-    const archive = await loadArchive(sql, archiveUrl);
+    const { valid, ...offer } = await publicationPermit(
+      sql,
+      peerId === null ? undefined : () => peers.find(peerId),
+    );
+    const retry = () =>
+      reply.status(503).header("Retry-After", "1").send({ error: "publication changed, retry" });
+    if (peerId !== null && peers.find(peerId)?.trustTier !== tier) return retry();
+    const archive =
+      offer.offeredSources === undefined ? await loadArchive(sql, archiveUrl) : undefined;
     const read = await lane.run(auth.peerId ?? ANONYMOUS, () =>
-      readOutboxWindow(sql, { ...parsed, tier, limit, partOf, archive, now: now() }),
+      readOutboxWindow(sql, {
+        ...parsed,
+        ...offer,
+        tier,
+        limit,
+        partOf,
+        ...(archive === undefined ? {} : { archive }),
+        now: now(),
+      }),
     );
     if (read === undefined) {
       return reply
@@ -365,6 +383,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
         status: 304,
         request: answered,
       });
+      if (!(await valid())) return retry();
       return reply.status(304).headers(signed.headers).send();
     }
 
@@ -380,6 +399,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
       status: 200,
       request: answered,
     });
+    if (!(await valid())) return retry();
     return reply.status(200).headers(signed.headers).send(body);
   });
 

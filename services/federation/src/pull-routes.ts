@@ -18,6 +18,7 @@ import {
   CurrentRequest,
   EventsRequest,
   GrantsRequest,
+  grantsStand,
   MESSAGE_MAX_BYTES,
   type OfferTerms,
   type PeerRatePolicy,
@@ -25,6 +26,7 @@ import {
   PROTOCOL_VERSION,
   ProductsRequest,
   type PublisherContext,
+  publicationPermit,
   type RateKind,
   readChecks,
   readControls,
@@ -88,7 +90,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     schema: Schema<T>,
     kind: RateKind,
     alsoCosts?: (message: T) => RateKind | undefined,
-  ): Promise<{ peer: PeerRecord; message: T } | null> {
+  ): Promise<{ peer: PeerRecord; message: T; valid: () => Promise<boolean> } | null> {
     const body = (req.body as Buffer | undefined) ?? Buffer.alloc(0);
     const peerId = await requirePeer(ctx, req, reply, body);
     if (peerId === null) return null;
@@ -126,24 +128,30 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     }
     const costs = alsoCosts?.(message);
     if (costs !== undefined && !(await withinRate(ctx, peerId, costs, reply))) return null;
-    return { peer, message };
+    const { valid } = await publicationPermit(ctx.sql, () => ctx.peers.find(peerId));
+    return { peer, message, valid };
   }
 
   /** Sends what a grant answered: its message, or its refusal as a conflict with what the peer holds. */
   const send = (
     req: FastifyRequest,
     reply: FastifyReply,
+    valid: () => Promise<boolean>,
     answered: Answered<{ type: ContractMessage }>,
   ) =>
     answered.ok
-      ? sendSigned(ctx, req, reply, 200, answered.value)
-      : sendSigned(ctx, req, reply, 409, answered.refusal);
+      ? sendSigned(ctx, req, reply, 200, answered.value, valid)
+      : sendSigned(ctx, req, reply, 409, answered.refusal, valid);
 
   /** Makes a page in its turn, or asks the peer to come back. */
   async function inTurn(
     req: FastifyRequest,
     reply: FastifyReply,
-    peer: PeerRecord,
+    {
+      peer,
+      valid,
+      message,
+    }: { peer: PeerRecord; valid: () => Promise<boolean>; message: CurrentRequest | EventsRequest },
     make: () => Promise<Answered<{ type: ContractMessage }>>,
   ) {
     const hungUp = new AbortController();
@@ -155,7 +163,10 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
         .header("Retry-After", "5")
         .send({ error: "too many of your pages are waiting; retry later" });
     }
-    return send(req, reply, answered);
+    const permitted = async () =>
+      (!answered.ok || (await grantsStand(ctx.publisher, peer.instanceId, [message]))) &&
+      (await valid());
+    return send(req, reply, permitted, answered);
   }
 
   /** Nothing larger than the message may be is read, let alone parsed. */
@@ -172,6 +183,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
       reply,
       200,
       await readProducts(ctx.publisher, asked.peer.instanceId, asked.message.after),
+      asked.valid,
     );
   });
 
@@ -184,18 +196,27 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
       reply,
       200,
       await requestGrants(ctx.publisher, asked.peer.instanceId, asked.message.selections),
+      asked.valid,
     );
   });
 
   app.post(PULL_ROUTES.checks, route("ChecksRequest"), async (req, reply) => {
     const asked = await admit(req, reply, ChecksRequest, "control");
     if (asked === null) return reply;
+    const answer = await readChecks(ctx.publisher, asked.peer.instanceId, asked.message);
+    const affirmed = asked.message.checks.filter((_, index) => {
+      const result = answer.results[index];
+      return result?.status === "unchanged" || result?.status === "changed";
+    });
     return sendSigned(
       ctx,
       req,
       reply,
       200,
-      await readChecks(ctx.publisher, asked.peer.instanceId, asked.message),
+      answer,
+      async () =>
+        (await grantsStand(ctx.publisher, asked.peer.instanceId, affirmed)) &&
+        (await asked.valid()),
     );
   });
 
@@ -205,6 +226,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
     return send(
       req,
       reply,
+      asked.valid,
       await readControls(ctx.publisher, asked.peer.instanceId, asked.message),
     );
   });
@@ -215,7 +237,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
       m.page === 1 && m.base === undefined ? "walk" : undefined,
     );
     if (asked === null) return reply;
-    return inTurn(req, reply, asked.peer, async () => {
+    return inTurn(req, reply, asked, async () => {
       const read = await readCurrentPage(ctx.publisher, asked.peer.instanceId, asked.message);
       if (!read.ok) return read;
       warnWithheld(read.value.withheld);
@@ -226,7 +248,7 @@ export function registerPullRoutes(app: FastifyInstance, ctx: PullRouteContext):
   app.post(PULL_ROUTES.events, route("EventsRequest"), async (req, reply) => {
     const asked = await admit(req, reply, EventsRequest, "read");
     if (asked === null) return reply;
-    return inTurn(req, reply, asked.peer, () =>
+    return inTurn(req, reply, asked, () =>
       readEvents(ctx.publisher, asked.peer.instanceId, asked.message),
     );
   });

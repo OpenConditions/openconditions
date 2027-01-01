@@ -3,6 +3,7 @@ import {
   FEDERATION_POOL_DEFAULTS,
   federationLockPoolOptions,
   federationPoolOptions,
+  pullPools,
 } from "../db.js";
 
 describe("federation database pool budget", () => {
@@ -32,4 +33,13 @@ describe("federation database pool budget", () => {
       /OPENCONDITIONS_DB_POOL_MAX/,
     );
   });
+});
+
+it("reserves a control connection within the configured maximum", () => {
+  const { api, control } = pullPools(federationPoolOptions({}));
+  expect(api.max + control.max).toBe(FEDERATION_POOL_DEFAULTS.api);
+  expect(control.connection).toMatchObject({ statement_timeout: 2000, lock_timeout: 500 });
+  expect(() => pullPools(federationPoolOptions({ OPENCONDITIONS_DB_POOL_MAX: "1" }))).toThrow(
+    /at least 2/,
+  );
 });

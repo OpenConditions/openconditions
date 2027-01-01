@@ -132,6 +132,8 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "iso_instant",
       "observation_fusion_provenance",
       "observation_record",
+      "peer_event_gaps",
+      "peer_events",
       "peer_features",
       "peer_grants_in_force",
       "peer_offers",
@@ -139,11 +141,17 @@ it("after a fresh migrate, segment_flow, the helper functions and the reporter s
       "peer_records",
       "peer_shown",
       "peer_situations",
+      "peer_source_allows",
+      "reconsider_received",
       "reporter_strip_key",
+      "reset_received",
       "segment_flow",
       "segment_speeds_current",
+      "settle_authority",
+      "source_is_own",
       "source_is_received",
       "this_database",
+      "trusted_now",
     ]);
     // OpenMapX renders traffic tiles through this signature.
     const [tile] = await db.sql<{ body: string }[]>`

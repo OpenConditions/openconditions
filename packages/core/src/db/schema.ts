@@ -80,6 +80,9 @@ export const sourceStatus = conditionsSchema.table(
     acceptedReadingsAt: timestamp("accepted_readings_at", { withTimezone: true }),
     acceptedOffersAt: timestamp("accepted_offers_at", { withTimezone: true }),
     acceptedRecordsAt: timestamp("accepted_records_at", { withTimezone: true }),
+    acceptedReadingsCadenceSec: integer("accepted_readings_cadence_sec"),
+    acceptedOffersCadenceSec: integer("accepted_offers_cadence_sec"),
+    acceptedRecordsCadenceSec: integer("accepted_records_cadence_sec"),
     acceptedCadenceSec: integer("accepted_cadence_sec"),
     acceptedSlowestCadenceSec: integer("accepted_slowest_cadence_sec"),
     acceptedFreshnessWindowSec: integer("accepted_freshness_window_sec"),
@@ -131,11 +134,11 @@ export const sourceEvidence = conditionsSchema
   .as(sql`
     SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,
            COALESCE(s.accepted_readings_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,
+             + make_interval(secs => GREATEST(1800, 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,
            COALESCE(s.accepted_offers_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,
+             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,
            COALESCE(s.accepted_records_at, s.accepted_finished_at)
-             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until
+             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until
       FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL`);
 
 /**
@@ -767,6 +770,18 @@ export const federationOutbox = conditionsSchema.table(
   (t) => [
     unique("federation_outbox_source_id_version_ordinal_key").on(t.sourceId, t.version, t.ordinal),
     index("federation_outbox_record_class_record_id_seq_idx").on(t.recordClass, t.recordId, t.seq),
+    index("federation_outbox_class_frontier_idx")
+      .on(t.sourceId, t.recordClass, t.version, t.ordinal)
+      .where(sql`operation <> 'erase'`),
+    // An operator may erase a parent long after its own row has been swept.
+    index("federation_outbox_offer_subject_idx")
+      .on(
+        sql`(COALESCE(${t.snapshot} #>> '{subject,featureId}', ${t.snapshot} #>> '{subject,situationId}'))`,
+      )
+      .where(sql`record_class='offer'`),
+    index("federation_outbox_inputs_idx")
+      .using("gin", sql`(${t.snapshot} #> '{provenance,derivedFrom,records}') jsonb_path_ops`)
+      .where(sql`snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL`),
     index("federation_outbox_txid_seq_idx").on(t.txid, t.seq),
     // The daily retention prune deletes the oldest entries first.
     index("federation_outbox_created_at_idx").on(t.createdAt),
@@ -826,6 +841,9 @@ export const federationJournal = conditionsSchema.table(
     epoch: uuid("epoch").notNull(),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
     seenXid: xid8("seen_xid").notNull(),
+    /** Last (transaction, entry) pruned from this journal epoch. */
+    prunedXid: xid8("pruned_xid"),
+    prunedSeq: bigint("pruned_seq", { mode: "number" }),
     timelineId: integer("timeline_id"),
     databaseOid: bigint("database_oid", { mode: "number" }),
     systemIdentifier: bigint("system_identifier", { mode: "bigint" }),

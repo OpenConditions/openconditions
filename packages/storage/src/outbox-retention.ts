@@ -88,7 +88,7 @@ function resolveFloorSec(retentionSec: number | undefined, governanceWindowSec: 
  * nothing. Returns the number deleted and the computed floor (the retention
  * boundary, not the archive-adjusted effective cutoff).
  *
- * A source's `event_floor` rises with the events that go, in the same
+ * A source's per-class floors rise with the events that go, in the same
  * transaction, so what is provable stays known after every event has aged
  * out. One source's row and entries at a time, the row first, as its writers
  * take them: the two never wait on each other in a cycle.
@@ -147,18 +147,34 @@ export async function pruneOutbox(
         await tx`
           SELECT 1 FROM conditions.source_publication
            WHERE source_id = ${source_id} FOR NO KEY UPDATE`;
-        const gone = await tx<{ version: string | null }[]>`
-          DELETE FROM conditions.federation_outbox
-           WHERE seq IN (
-             SELECT seq FROM conditions.federation_outbox
-              WHERE source_id = ${source_id} AND ${due(tx)}
-              ORDER BY created_at LIMIT ${batchSize})
-          RETURNING version::text AS version`;
-        const floor = gone.reduce((max, row) => Math.max(max, Number(row.version ?? 0)), 0);
-        await tx`
-          UPDATE conditions.source_publication SET event_floor = ${floor}
-           WHERE source_id = ${source_id} AND event_floor < ${floor}`;
-        return gone.length;
+        const [result] = await tx<{ count: number }[]>`
+          WITH gone AS (
+            DELETE FROM conditions.federation_outbox
+             WHERE seq IN (
+               SELECT seq FROM conditions.federation_outbox
+                WHERE source_id = ${source_id} AND ${due(tx)}
+                ORDER BY created_at, seq LIMIT ${batchSize})
+            RETURNING record_class, operation, version, ordinal, txid, seq
+          ), last_events AS (
+            SELECT DISTINCT ON (record_class) record_class, version, ordinal FROM gone
+             WHERE operation <> 'erase' ORDER BY record_class, version DESC, ordinal DESC
+          ), progress AS (
+            UPDATE conditions.source_publication p
+               SET event_floors = p.event_floors || COALESCE((
+                 SELECT jsonb_object_agg(record_class, jsonb_build_object('version', version, 'ordinal', ordinal))
+                   FROM last_events e
+                  WHERE (e.version, e.ordinal) >
+                    (COALESCE((p.event_floors -> e.record_class ->> 'version')::bigint, 0),
+                     COALESCE((p.event_floors -> e.record_class ->> 'ordinal')::integer, 0))
+               ), '{}'::jsonb)
+             WHERE p.source_id = ${source_id} AND EXISTS (SELECT 1 FROM last_events)
+          ), journal AS (
+            UPDATE conditions.federation_journal j
+               SET pruned_xid = last.txid, pruned_seq = last.seq
+              FROM (SELECT txid, seq FROM gone ORDER BY txid DESC, seq DESC LIMIT 1) last
+             WHERE j.pruned_xid IS NULL OR (j.pruned_xid, j.pruned_seq) < (last.txid, last.seq)
+          ) SELECT count(*)::int AS count FROM gone`;
+        return result?.count ?? 0;
       });
       deleted += count;
     } while (count === batchSize);

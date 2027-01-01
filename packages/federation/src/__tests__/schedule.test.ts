@@ -13,10 +13,10 @@ describe("the latency model of a source polled every 120 s whose records stand 1
   const margin = 180 - 120;
 
   it.each([
-    ["a check every 30 s", 30, OVERHEADS, -33.4],
-    ["a check every 10 s", 10, OVERHEADS, 6.6],
-    ["a check every 10 s behind a whole transfer", 10, { ...OVERHEADS, waitingPages: 456 }, -84.4],
-    ["a check every 10 s over a slow line", 10, { ...OVERHEADS, roundTripSec: 4 }, -1],
+    ["a check every 30 s", 30, OVERHEADS, -42],
+    ["a check every 10 s", 10, OVERHEADS, -2],
+    ["a check every 10 s behind a whole transfer", 10, { ...OVERHEADS, waitingPages: 456 }, -914],
+    ["a check every 10 s over a slow line", 10, { ...OVERHEADS, roundTripSec: 4 }, -6],
   ])("leaves %s", (_what, slot, overheads, left) => {
     expect(margin - worstDelaySec(slot, overheads)).toBeCloseTo(left, 6);
   });
@@ -26,15 +26,15 @@ describe("the latency model of a source polled every 120 s whose records stand 1
     const first = nextCheck(clock, sec(5));
     expect(first.at).toBe(sec(123));
     expect(first).toMatchObject({ keepsDeadline: true });
-    expect(first.slotSec).toBeCloseTo((margin - 33.4) / 2, 6);
+    expect(first.slotSec).toBe(8);
     // The poll does not show: the next check comes a slot later.
     expect(nextCheck(clock, sec(130)).at).toBeCloseTo(sec(130 + first.slotSec), 0);
   });
 
-  it("says when a deadline cannot be kept, and still never asks more than every 10 s", () => {
+  it("says when a deadline cannot be kept, and still never asks more than every 8 s", () => {
     const tight = { polledAt: NOW, cadenceSec: 120, deadline: sec(150), boundary: null };
-    expect(nextCheck(tight, sec(121))).toMatchObject({ slotSec: 10, keepsDeadline: false });
-    expect(nextCheck(tight, sec(121)).at).toBe(sec(131));
+    expect(nextCheck(tight, sec(121))).toMatchObject({ slotSec: 8, keepsDeadline: false });
+    expect(nextCheck(tight, sec(121)).at).toBe(sec(129));
   });
 });
 
@@ -57,4 +57,13 @@ describe("the next check", () => {
 
 it("a failing peer is left alone twice as long each time, up to ten minutes", () => {
   expect([1, 2, 3, 7, 50].map(backoffSec)).toEqual([10, 20, 40, 600, 600]);
+});
+
+it("reserves time strictly inside the margin, including one lost response", () => {
+  const clock = { polledAt: NOW, cadenceSec: 120, deadline: sec(180), boundary: null };
+  const next = nextCheck(clock, NOW);
+  expect(worstDelaySec(next.slotSec)).toBeLessThan(60);
+  expect(nextCheck({ ...clock, deadline: sec(120 + worstDelaySec(8)) }, NOW).keepsDeadline).toBe(
+    false,
+  );
 });

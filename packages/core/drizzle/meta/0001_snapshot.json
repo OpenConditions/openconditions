@@ -1,6 +1,6 @@
 {
-  "id": "5c88c17d-8824-47fc-9d00-2c8643272526",
-  "prevId": "d0ac843c-2491-4fe9-9a0b-25b6e1d66125",
+  "id": "06d0beaa-cbce-4cb3-a0ae-3d24d1ab8ff7",
+  "prevId": "b1e815e3-10d8-491e-8a04-4b949d14f83f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2728,6 +2728,65 @@
         }
       },
       "indexes": {
+        "federation_grant_audience_id_idx": {
+          "name": "federation_grant_audience_id_idx",
+          "columns": [
+            {
+              "expression": "audience",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "closed_at IS NULL",
+          "concurrently": false
+        },
+        "federation_grant_closed_at_idx": {
+          "name": "federation_grant_closed_at_idx",
+          "columns": [
+            {
+              "expression": "closed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "closed_at IS NOT NULL",
+          "concurrently": false
+        },
+        "federation_grant_audience_selection_hash_idx": {
+          "name": "federation_grant_audience_selection_hash_idx",
+          "columns": [
+            {
+              "expression": "audience",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "selection_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "federation_grant_source_id_idx": {
           "name": "federation_grant_source_id_idx",
           "columns": [
@@ -4261,7 +4320,7 @@
       "checkConstraints": {
         "federation_erasure_record_class_check": {
           "name": "federation_erasure_record_class_check",
-          "value": "\"record_class\" IN ('situation', 'feature', 'offer')"
+          "value": "\"record_class\" IN ('feature', 'situation', 'observation', 'offer')"
         }
       },
       "isRLSEnabled": false
@@ -4299,6 +4358,20 @@
         },
         "event_floor": {
           "name": "event_floor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "event_floors": {
+          "name": "event_floors",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "event_generation": {
+          "name": "event_generation",
           "type": "bigint",
           "primaryKey": false,
           "notNull": true,
@@ -7424,6 +7497,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "pruned_xid": {
+          "name": "pruned_xid",
+          "type": "xid8",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pruned_seq": {
+          "name": "pruned_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "timeline_id": {
           "name": "timeline_id",
           "type": "integer",
@@ -7663,6 +7748,72 @@
           "isUnique": false,
           "with": {},
           "method": "btree",
+          "concurrently": false
+        },
+        "federation_outbox_class_frontier_idx": {
+          "name": "federation_outbox_class_frontier_idx",
+          "columns": [
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "record_class",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ordinal",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "operation <> 'erase'",
+          "concurrently": false
+        },
+        "federation_outbox_offer_subject_idx": {
+          "name": "federation_outbox_offer_subject_idx",
+          "columns": [
+            {
+              "expression": "(COALESCE(\"snapshot\" #>> '{subject,featureId}', \"snapshot\" #>> '{subject,situationId}'))",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "record_class='offer'",
+          "concurrently": false
+        },
+        "federation_outbox_inputs_idx": {
+          "name": "federation_outbox_inputs_idx",
+          "columns": [
+            {
+              "expression": "(\"snapshot\" #> '{provenance,derivedFrom,records}') jsonb_path_ops",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "gin",
+          "where": "snapshot #> '{provenance,derivedFrom,records}' IS NOT NULL",
           "concurrently": false
         },
         "federation_outbox_txid_seq_idx": {
@@ -10214,6 +10365,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "accepted_readings_cadence_sec": {
+          "name": "accepted_readings_cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_offers_cadence_sec": {
+          "name": "accepted_offers_cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_records_cadence_sec": {
+          "name": "accepted_records_cadence_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "accepted_cadence_sec": {
           "name": "accepted_cadence_sec",
           "type": "integer",
@@ -10926,6 +11095,13 @@
           "notNull": true,
           "default": "'declared'"
         },
+        "policy_generation": {
+          "name": "policy_generation",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "effective_since": {
           "name": "effective_since",
           "type": "timestamp with time zone",
@@ -11217,7 +11393,7 @@
           "notNull": false
         }
       },
-      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800, 2 * s.accepted_cadence_sec)) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * s.accepted_slowest_cadence_sec)) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
+      "definition": "\n    SELECT s.source, s.accepted_finished_at AS polled_at, s.accepted_cadence_sec AS cadence_sec,\n           COALESCE(s.accepted_readings_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(1800, 2 * COALESCE(s.accepted_readings_cadence_sec, s.accepted_cadence_sec))) AS readings_until,\n           COALESCE(s.accepted_offers_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_offers_cadence_sec, s.accepted_slowest_cadence_sec))) AS offers_until,\n           COALESCE(s.accepted_records_at, s.accepted_finished_at)\n             + make_interval(secs => GREATEST(3600, 2 * COALESCE(s.accepted_records_cadence_sec, s.accepted_slowest_cadence_sec))) AS records_until\n      FROM conditions.source_status s WHERE s.accepted_finished_at IS NOT NULL",
       "materialized": false,
       "isExisting": false
     }

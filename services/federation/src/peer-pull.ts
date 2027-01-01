@@ -3,9 +3,8 @@
  * receive, asks for grants, checks them when their sources should have
  * something new, and reads what changed.
  *
- * A round of one peer always does the most urgent thing next: checks that are
- * due, then erasures, then one page of a walk, then one page of events. So
- * nothing small ever waits for more than the one page asked for already.
+ * Checks and erasures can run while a data page is in flight. Data turns
+ * alternate between current walks and history when both are waiting.
  * Pages are paced by what the peer serves in a minute, and wait alone: checks
  * and erasures go on while they do. Everything a round has done is in the
  * database, and a restart goes on from the page it had reached. Each peer has
@@ -14,11 +13,13 @@
  * A peer nothing is wanted of any more is still asked for the erasures of what
  * it gave, as often as any other, for as long as anything of it is held here.
  */
+
 import {
   type Answered,
   backoffSec,
   type CheckResult,
   ChecksAnswer,
+  CONTROL_TIMEOUT_MS,
   ControlsPage,
   CurrentPage,
   checksRequest,
@@ -52,6 +53,7 @@ import {
   reclaimReceived,
   recordAvailability,
   recordPeerFailure,
+  releaseUnserviceable,
   selectionHash,
   signedPeerRequest,
   takeChecks,
@@ -62,6 +64,7 @@ import {
   type WantedSource,
 } from "@openconditions/federation";
 import type { Registry } from "@openconditions/model";
+import { readInstanceRevision } from "@openconditions/storage";
 import type postgres from "postgres";
 import { PULL_ROUTES } from "./pull-routes.js";
 
@@ -86,9 +89,11 @@ const JITTER_MS = 2000;
 
 export interface PullDeps {
   sql: postgres.Sql;
+  controlSql?: postgres.Sql;
+  controlFetch?: typeof fetch;
   registry: Registry;
   localInstanceId: string;
-  signingKey: () => Promise<InstanceKey | undefined>;
+  signingKey: (sql: postgres.Sql) => Promise<InstanceKey | undefined>;
   fetchImpl: typeof fetch;
   nonceStore: NonceStore;
   now: () => string;
@@ -201,6 +206,11 @@ export class PeerPull {
   #askedAt = Number.NEGATIVE_INFINITY;
   #retryMs = UNHELD_RETRY_MS;
   #failures = 0;
+  #checking = false;
+  #controlRetry = 0;
+  #controlFailures = 0;
+  #nextDiscovery = 0;
+  #eventsNext = false;
   readonly #pages = new Pace();
   readonly #wholeWalks = new Pace();
   /** What was last said of each source, so a lasting refusal is said once. */
@@ -225,7 +235,7 @@ export class PeerPull {
       const wait = await this.#run(peer, peerVersions);
       if (this.#failures > 0) log.info(`${peer.instanceId} answers again`);
       this.#failures = 0;
-      await recordAvailability(sql, peer.instanceId, true, now());
+      if (this.#controlFailures === 0) await recordAvailability(sql, peer.instanceId, true, now());
       return wait;
     } catch (err) {
       if (err instanceof PeerPaced) return err.retryAfterSec * 1000;
@@ -249,6 +259,71 @@ export class PeerPull {
     return Date.parse(this.deps.now());
   }
 
+  /** A separate timer, connection and request budget. A stalled page never owns this turn. */
+  async controlRound(peer: PeerRecord, force = false): Promise<void> {
+    if (this.#checking || this.#clock() < this.#controlRetry) return;
+    const pending = [...this.#work.values()].some((t) => t.controls);
+    if (!force && !pending) {
+      if (
+        this.#due.size === 0
+          ? this.#clock() < this.#nextDiscovery
+          : ![...this.#due.values()].some((t) => t <= this.#clock())
+      )
+        return;
+    }
+    const sql = this.deps.controlSql ?? this.deps.sql;
+    this.#checking = true;
+    this.#nextDiscovery = this.#clock() + UNHELD_RETRY_MS;
+    try {
+      if (await isPeerBlocked(sql, peer.instanceId)) {
+        this.#controlRetry = this.#nextDiscovery;
+        return;
+      }
+      const peerVersions = await loadPeerVersions(sql, peer.instanceId);
+      if (!peerVersions) {
+        this.#controlRetry = this.#nextDiscovery;
+        return;
+      }
+      const ctx: PageContext = {
+        sql,
+        peerVersions,
+        registry: this.deps.registry,
+        localInstanceId: this.deps.localInstanceId,
+        now: this.deps.now,
+      };
+      const started = performance.now();
+      do {
+        const held = await heldGrants(sql, peer.instanceId, { closed: true });
+        const refs = new Set(held.map((g) => g.ref));
+        for (const ref of this.#due.keys())
+          if (!refs.has(ref)) {
+            this.#due.delete(ref);
+            this.#work.delete(ref);
+            this.#invalid.delete(ref);
+          }
+        const due = held
+          .filter((g) => (this.#due.get(g.ref) ?? 0) <= this.#clock())
+          .sort((a, b) => (this.#due.get(a.ref) ?? 0) - (this.#due.get(b.ref) ?? 0));
+        if (due.length) await this.#check(ctx, peer, due.slice(0, MAX_CHECKS));
+        else if (!(await this.#workOnce(ctx, peer, held, true))) break;
+      } while (performance.now() - started < CONTROL_TIMEOUT_MS);
+      this.#controlFailures = 0;
+    } catch (error) {
+      const retry =
+        error instanceof PeerPaced || error instanceof PeerUnavailable ? error.retryAfterSec : 0;
+      this.#controlFailures++;
+      this.#controlRetry =
+        this.#clock() + (retry || Math.min(8, 2 ** this.#controlFailures)) * 1000;
+      if (error instanceof PeerUnavailable)
+        await recordAvailability(sql, peer.instanceId, false, this.deps.now());
+      if (error instanceof PeerFault)
+        await recordPeerFailure(sql, peer.instanceId, error.failure, this.deps.now());
+      this.deps.log.warn(`control check of ${peer.instanceId}: ${String(error)}`);
+    } finally {
+      this.#checking = false;
+    }
+  }
+
   async #run(peer: PeerRecord, peerVersions: readonly string[]): Promise<number> {
     const { sql, registry, localInstanceId, now, implausible } = this.deps;
     const ctx: PageContext = {
@@ -267,9 +342,13 @@ export class PeerPull {
         await this.#askForGrants(ctx, peer);
         continue;
       }
-      const due = held.filter((g) => (this.#due.get(g.ref) ?? 0) <= this.#clock());
-      if (due.length > 0) {
-        await this.#check(ctx, peer, due.slice(0, MAX_CHECKS));
+      if (this.#checking) break;
+      const urgent =
+        held.some((g) => (this.#due.get(g.ref) ?? 0) <= this.#clock()) ||
+        [...this.#work.values()].some((t) => t.controls);
+      if (urgent) {
+        if (this.#controlRetry > this.#clock()) break;
+        await this.controlRound(peer, true);
         continue;
       }
       if (!(await this.#workOnce(ctx, peer, held))) break;
@@ -287,7 +366,7 @@ export class PeerPull {
         ),
       ),
     );
-    return Math.max(0, next - this.#clock());
+    return Math.max(this.#checking ? 250 : 0, Math.max(next, this.#controlRetry) - this.#clock());
   }
 
   /** Deletes at once what nothing may be kept of: a grant whose rights are gone, or that nobody tells of erasures. */
@@ -313,6 +392,7 @@ export class PeerPull {
   }
 
   async #askForGrants(ctx: PageContext, peer: PeerRecord): Promise<void> {
+    const { restrictedRevision } = await readInstanceRevision(ctx.sql);
     const answer = await this.#ask(peer, "GrantsAnswer", PULL_ROUTES.grants, GrantsAnswer, {
       type: "GrantsRequest",
       protocol: PROTOCOL_VERSION,
@@ -323,7 +403,13 @@ export class PeerPull {
     if (!answer.ok) throw new PeerFault("schema", "a request for grants was refused as a grant");
     this.#pages.allow(answer.value.budget.pages);
     this.#wholeWalks.allow(answer.value.budget.walks);
-    const outcomes = await takeGrants(ctx, peer.instanceId, this.wanted, answer.value);
+    const outcomes = await takeGrants(
+      ctx,
+      peer.instanceId,
+      this.wanted,
+      answer.value,
+      restrictedRevision,
+    );
     for (const outcome of outcomes) this.#say(peer, outcome);
     this.#askedAt = this.#clock();
     this.#retryMs = outcomes.some(
@@ -374,7 +460,8 @@ export class PeerPull {
     const held = new Map(
       (await heldGrants(ctx.sql, peer.instanceId, { closed: true })).map((g) => [g.ref, g]),
     );
-    for (const grant of grants) this.#schedule(held.get(grant.ref), results.get(grant.grant_id));
+    for (const grant of grants)
+      await this.#schedule(ctx, held.get(grant.ref), results.get(grant.grant_id));
     this.#disposal ||= answer.value.results.some(
       (r) => r.status === "ended" || r.status === "stale",
     );
@@ -408,12 +495,16 @@ export class PeerPull {
     this.#due.set(grant.ref, this.#clock() + backoffSec(times) * 1000);
   }
 
-  #schedule(grant: HeldGrant | undefined, result?: CheckResult): void {
-    if (grant === undefined) return;
+  async #schedule(
+    ctx: PageContext,
+    grant: HeldGrant | undefined,
+    result?: CheckResult,
+  ): Promise<boolean> {
+    if (grant === undefined) return false;
     const now = this.#clock();
     if (grant.state === "closed") {
       this.#due.set(grant.ref, now + MAX_QUIET_SEC * 1000);
-      return;
+      return false;
     }
     const polled = result?.evidence;
     const next = nextCheck(
@@ -426,12 +517,17 @@ export class PeerPull {
       },
       now,
     );
-    if (!next.keepsDeadline) {
-      const line = `${grant.source_id} of ${grant.origin} is renewed too close to its end: a lost answer lets its records lapse until the next`;
+    if (!next.keepsDeadline && grant.state === "current" && result === undefined) {
+      const line = `${grant.source_id} of ${grant.origin} was released because its confirmation deadline cannot survive one lost answer`;
       if (this.#said.get(`deadline ${grant.ref}`) !== line) this.deps.log.warn(line);
       this.#said.set(`deadline ${grant.ref}`, line);
+      await releaseUnserviceable(ctx.sql, grant, ctx.now());
+      this.#retryMs = REFUSED_RETRY_MS;
+      this.#due.set(grant.ref, now + MAX_QUIET_SEC * 1000);
+      return false;
     }
     this.#due.set(grant.ref, next.at + this.#random() * JITTER_MS);
+    return true;
   }
 
   /** When a step for a grant may be taken: erasures at once, pages as the peer's budget lets them. */
@@ -449,8 +545,18 @@ export class PeerPull {
   }
 
   /** Does the most urgent thing left that may be done now; false when there is none. */
-  async #workOnce(ctx: PageContext, peer: PeerRecord, held: HeldGrant[]): Promise<boolean> {
-    for (const step of ["controls", "walk", "events"] as const) {
+  async #workOnce(
+    ctx: PageContext,
+    peer: PeerRecord,
+    held: HeldGrant[],
+    controls = false,
+  ): Promise<boolean> {
+    const steps = controls
+      ? (["controls"] as const)
+      : this.#eventsNext
+        ? (["events", "walk"] as const)
+        : (["walk", "events"] as const);
+    for (const step of steps) {
       for (const [ref, todo] of this.#work) {
         if (!todo[step]) continue;
         const grant = held.find((g) => g.ref === ref);
@@ -464,6 +570,9 @@ export class PeerPull {
               : step === "walk"
                 ? await this.#page(ctx, peer, grant)
                 : await this.#events(ctx, peer, grant));
+        if (step !== "controls") this.#eventsNext = step === "walk";
+        // An independent check may have scheduled fresh work during this request.
+        if (this.#work.get(ref) !== todo) return true;
         // Moved behind the others, so grants take turns.
         this.#work.delete(ref);
         const rest = { ...todo, [step]: more };
@@ -523,9 +632,10 @@ export class PeerPull {
         `${landed.withheld} records of ${grant.source_id} of ${peer.instanceId} are too large for it to send`,
       );
     }
+    if (first !== undefined || landed.withheld > 0) return false;
     if (!landed.done) return true;
     const [done] = (await heldGrants(ctx.sql, peer.instanceId)).filter((g) => g.ref === grant.ref);
-    this.#schedule(done);
+    if (!(await this.#schedule(ctx, done))) return false;
     return Object.keys(done?.missing ?? {}).length > 0 || done?.walk != null;
   }
 
@@ -605,19 +715,21 @@ export class PeerPull {
     message: unknown,
     paced: readonly number[] = [429],
   ): Promise<Answered<T>> {
-    const key = await this.deps.signingKey();
+    const control = type === "ChecksAnswer" || type === "ControlsPage";
+    const sql = control ? (this.deps.controlSql ?? this.deps.sql) : this.deps.sql;
+    const key = await this.deps.signingKey(sql);
     if (key === undefined) throw new Error("this instance has no active signing key");
     let res: Response;
     let body: Uint8Array;
     let sent: Awaited<ReturnType<typeof signedPeerRequest>>["request"];
     try {
       ({ response: res, request: sent } = await signedPeerRequest(
-        this.deps.fetchImpl,
+        control ? (this.deps.controlFetch ?? this.deps.fetchImpl) : this.deps.fetchImpl,
         key,
         "POST",
         peerRouteUrl(peer, path),
         message,
-        AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+        AbortSignal.timeout(control ? CONTROL_TIMEOUT_MS : ANSWER_TIMEOUT_MS),
       ));
       body = await readCapped(res, MESSAGE_MAX_BYTES[type]);
     } catch (err) {
@@ -657,7 +769,7 @@ export class PeerPull {
     if (about.origin !== peer.instanceId || about.audience !== this.deps.localInstanceId) {
       throw new PeerFault("schema", `the answer at ${path} is between two other instances`);
     }
-    if (await takeHistory(this.deps.sql, peer.instanceId, about.history, this.deps.now())) {
+    if (await takeHistory(sql, peer.instanceId, about.history, this.deps.now())) {
       this.deps.log.warn(
         `${peer.instanceId} answers from a new history: what was read of the one before is deleted and read anew`,
       );

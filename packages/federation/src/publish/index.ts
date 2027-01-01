@@ -12,9 +12,11 @@ export {
   type Answered,
   closeLapsedGrants,
   EVENT_WINDOW_SEC,
+  grantsStand,
   type OfferTerms,
   type PeerOffer,
   type PublisherContext,
+  pruneClosedGrants,
   readProducts,
   requestGrants,
 } from "./grants.js";
